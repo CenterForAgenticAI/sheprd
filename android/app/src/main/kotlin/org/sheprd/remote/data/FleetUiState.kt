@@ -1,10 +1,10 @@
 package org.sheprd.remote.data
 
+import org.sheprd.fleetlog.FleetStatus
 import org.sheprd.github.PullRequestLists
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Computer
 import org.sheprd.model.Cursor
-import org.sheprd.model.FleetStatus
 import org.sheprd.model.Home
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PendingFavorites
@@ -99,7 +99,7 @@ data class FleetUiState(
     val agentTerminals: List<TerminalItem>
         get() = terminalItems.filter { it.agent != null }
 
-    fun voiceCatalog(): VoiceCatalog = VoiceCatalog(
+    fun voiceCatalog(recentAgent: String? = null): VoiceCatalog = VoiceCatalog(
         computers = machines.map { VoiceCatalog.Host(it.computer.device, it.computer.name) },
         chats = chatItems.map { VoiceCatalog.Chat(it.key, it.chat.title, it.computer.name, it.question != null) },
         repositories = machines.flatMap { m ->
@@ -107,5 +107,6 @@ data class FleetUiState(
                 VoiceCatalog.Repo(m.computer.device, ws.worktree?.label ?: ws.label, ws.cwd)
             }
         },
+        recentAgent = recentAgent?.takeIf { it.isNotBlank() },
     )
 }

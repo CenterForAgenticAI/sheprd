@@ -66,36 +66,75 @@ struct AgentFavoritesWireTests {
 }
 
 struct PendingFavoritesTests {
-    @Test func togglesOptimisticallyAndSettlesWithHome() {
+    @Test func togglesOptimisticallyAndSettlesOnlyAfterConfirmation() {
         var pending = PendingFavorites<String>()
         #expect(!pending.favorite(for: "d1/p1", server: false))
 
-        let token = pending.begin("d1/p1", favorite: true)
-        #expect(pending.favorite(for: "d1/p1", server: true))
+        let (token, shouldStart) = pending.begin("d1/p1", favorite: true)
+        #expect(shouldStart)
+        #expect(pending.nextToSend(for: "d1/p1") == .init(favorite: true, token: token))
         #expect(pending.favorite(for: "d1/p1", server: false))
 
-        // A stale home still carrying false does not revert the optimistic star.
+        // While the write is in flight, even a matching home does not clear it.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
+        #expect(pending.favorite(for: "d1/p1", server: false))
+
+        // Confirming before home catches up keeps the override until home reports true.
+        let keepGoing = pending.complete("d1/p1", token: token, matchesServer: false)
+        #expect(!keepGoing)
         pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
         #expect(pending.favorite(for: "d1/p1", server: false))
 
-        pending.confirm("d1/p1", token: token, matchesServer: false)
-        #expect(pending.favorite(for: "d1/p1", server: false))
-
-        // Once home reflects true, the override settles and future server changes show through.
         pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
         #expect(!pending.favorite(for: "d1/p1", server: false))
     }
 
-    @Test func failureRevertsOnlyMatchingToken() {
+    @Test func quickReversalCoalescesAndStaysProtectedAcrossDelayedHomes() {
         var pending = PendingFavorites<String>()
-        let first = pending.begin("d1/p1", favorite: true)
-        let second = pending.begin("d1/p1", favorite: false)
+        let (first, startFirst) = pending.begin("d1/p1", favorite: true)
+        #expect(startFirst)
 
-        // Late failure from the first tap must not clobber the second tap.
-        pending.fail("d1/p1", token: first)
+        // Reverse while the first write is still pending: reuses the active loop.
+        let (second, startSecond) = pending.begin("d1/p1", favorite: false)
+        #expect(!startSecond)
         #expect(!pending.favorite(for: "d1/p1", server: true))
 
-        pending.fail("d1/p1", token: second)
+        // A delayed unstarred home must not clear the second tap before its request finishes.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
+        #expect(!pending.favorite(for: "d1/p1", server: true))
+
+        // First request finishes -> loop continues with the second tap.
+        let afterFirst = pending.complete("d1/p1", token: first, matchesServer: false)
+        #expect(afterFirst)
+        #expect(pending.nextToSend(for: "d1/p1") == .init(favorite: false, token: second))
+
+        // Even if the first request's starred home arrives now, UI stays unstarred.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
+        #expect(!pending.favorite(for: "d1/p1", server: true))
+
+        // Second request finishes; because the burst coalesced, wait for a matching home.
+        let afterSecond = pending.complete("d1/p1", token: second, matchesServer: true)
+        #expect(!afterSecond)
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
+        #expect(!pending.favorite(for: "d1/p1", server: true))
+
+        // Once home settles on false, the override clears.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
+        #expect(pending.favorite(for: "d1/p1", server: true))
+    }
+
+    @Test func failureRevertsOnlyLatestToken() {
+        var pending = PendingFavorites<String>()
+        let (first, _) = pending.begin("d1/p1", favorite: true)
+        let (second, _) = pending.begin("d1/p1", favorite: false)
+
+        // Late failure from the superseded tap keeps the loop going for the newer tap.
+        let keepAfterFirst = pending.fail("d1/p1", token: first)
+        #expect(keepAfterFirst)
+        #expect(!pending.favorite(for: "d1/p1", server: true))
+
+        let keepAfterSecond = pending.fail("d1/p1", token: second)
+        #expect(!keepAfterSecond)
         #expect(pending.favorite(for: "d1/p1", server: true))
     }
 

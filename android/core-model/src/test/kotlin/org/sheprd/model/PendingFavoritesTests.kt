@@ -8,47 +8,94 @@ import org.junit.Test
 
 class PendingFavoritesTests {
     @Test
-    fun togglesOptimisticallyAndSettlesWithHome() {
+    fun togglesOptimisticallyAndSettlesOnlyAfterConfirmation() {
         var pending = PendingFavorites<String>()
         assertFalse(pending.favorite("d1/p1", server = false))
 
-        val (started, token) = pending.begin("d1/p1", favorite = true)
-        pending = started
+        val began = pending.begin("d1/p1", favorite = true)
+        pending = began.state
+        assertTrue(began.shouldStart)
+        assertEquals(PendingFavorites.Request(favorite = true, token = began.token), pending.nextToSend("d1/p1"))
         assertTrue(pending.favorite("d1/p1", server = false))
-        assertTrue(pending.favorite("d1/p1", server = true))
 
-        // A stale home still carrying false does not revert the optimistic star.
+        // While the write is in flight, even a matching home does not clear it.
+        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { true })
+        assertTrue(pending.favorite("d1/p1", server = false))
+
+        // Confirming before home catches up keeps the override until home reports true.
+        val completed = pending.complete("d1/p1", began.token, matchesServer = false)
+        assertFalse(completed.keepGoing)
+        pending = completed.state
         pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { false })
         assertTrue(pending.favorite("d1/p1", server = false))
 
-        pending = pending.confirm("d1/p1", token, matchesServer = false)
-        assertTrue(pending.favorite("d1/p1", server = false))
-
-        // Once home reflects true, the override settles and future server updates show through.
         pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { true })
         assertFalse(pending.favorite("d1/p1", server = false))
     }
 
     @Test
-    fun failureRevertsOnlyMatchingToken() {
+    fun quickReversalCoalescesAndStaysProtectedAcrossDelayedHomes() {
         var pending = PendingFavorites<String>()
-        val (p1, first) = pending.begin("d1/p1", favorite = true)
-        val (p2, second) = p1.begin("d1/p1", favorite = false)
-        pending = p2
+        val first = pending.begin("d1/p1", favorite = true)
+        assertTrue(first.shouldStart)
+        pending = first.state
 
-        // Late failure from the first tap must not clobber the second tap.
-        pending = pending.fail("d1/p1", first)
+        // Reverse while the first write is still pending: reuses the active loop.
+        val second = pending.begin("d1/p1", favorite = false)
+        assertFalse(second.shouldStart)
+        pending = second.state
         assertFalse(pending.favorite("d1/p1", server = true))
 
-        pending = pending.fail("d1/p1", second)
+        // A delayed unstarred home must not clear the second tap before its request finishes.
+        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { false })
+        assertFalse(pending.favorite("d1/p1", server = true))
+
+        // First request finishes -> loop continues with the second tap.
+        val afterFirst = pending.complete("d1/p1", first.token, matchesServer = false)
+        assertTrue(afterFirst.keepGoing)
+        pending = afterFirst.state
+        assertEquals(PendingFavorites.Request(favorite = false, token = second.token), pending.nextToSend("d1/p1"))
+
+        // Even if the first request's starred home arrives now, UI stays unstarred.
+        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { true })
+        assertFalse(pending.favorite("d1/p1", server = true))
+
+        // Second request finishes; because the burst coalesced, wait for a matching home.
+        val afterSecond = pending.complete("d1/p1", second.token, matchesServer = true)
+        assertFalse(afterSecond.keepGoing)
+        pending = afterSecond.state
+        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { true })
+        assertFalse(pending.favorite("d1/p1", server = true))
+
+        // Once home settles on false, the override clears.
+        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { false })
+        assertTrue(pending.favorite("d1/p1", server = true))
+    }
+
+    @Test
+    fun failureRevertsOnlyLatestToken() {
+        var pending = PendingFavorites<String>()
+        val first = pending.begin("d1/p1", favorite = true)
+        val second = first.state.begin("d1/p1", favorite = false)
+        pending = second.state
+
+        // Late failure from the superseded tap keeps the loop going for the newer tap.
+        val failedFirst = pending.fail("d1/p1", first.token)
+        assertTrue(failedFirst.keepGoing)
+        pending = failedFirst.state
+        assertFalse(pending.favorite("d1/p1", server = true))
+
+        val failedSecond = pending.fail("d1/p1", second.token)
+        assertFalse(failedSecond.keepGoing)
+        pending = failedSecond.state
         assertTrue(pending.favorite("d1/p1", server = true))
     }
 
     @Test
     fun settleDropsMissingPaneAndForgetDropsDevice() {
         var pending = PendingFavorites<String>()
-        pending = pending.begin("d1/p1", favorite = true).first
-        pending = pending.begin("d2/p2", favorite = true).first
+        pending = pending.begin("d1/p1", favorite = true).state
+        pending = pending.begin("d2/p2", favorite = true).state
 
         pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { null })
         assertFalse(pending.favorite("d1/p1", server = false))

@@ -2,6 +2,7 @@ package org.sheprd.remote.data
 
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -417,29 +418,45 @@ class FleetController(
             }
             return
         }
-        var token = 0L
+        var shouldStart = false
         _state.update { st ->
-            val (next, issued) = st.pendingFavorites.begin(key, favorite)
-            token = issued
-            st.copy(pendingFavorites = next)
+            val began = st.pendingFavorites.begin(key, favorite)
+            shouldStart = began.shouldStart
+            st.copy(pendingFavorites = began.state)
         }
-        scope.launch {
-            runCatching {
+        if (shouldStart) {
+            scope.launch { runFavoriteLoop(key) }
+        }
+    }
+
+    private suspend fun runFavoriteLoop(key: PaneKey) {
+        while (true) {
+            val next = _state.value.pendingFavorites.nextToSend(key) ?: return
+            val result = runCatching {
                 val (client, bearer) = sessionFor(key.device)
-                client.setFavorite(favorite, key.pane, bearer)
-            }.onSuccess {
+                client.setFavorite(next.favorite, key.pane, bearer)
+            }
+            var keepGoing = false
+            if (result.isSuccess) {
                 _state.update { st ->
                     val current = st.machines.firstOrNull { it.computer.device == key.device }?.home?.favoriteState(key.pane)
-                    st.copy(pendingFavorites = st.pendingFavorites.confirm(key, token, matchesServer = current == favorite))
+                    val step = st.pendingFavorites.complete(key, next.token, matchesServer = current == next.favorite)
+                    keepGoing = step.keepGoing
+                    st.copy(pendingFavorites = step.state)
                 }
-            }.onFailure { err ->
+            } else {
+                val err = result.exceptionOrNull()
+                if (err is CancellationException) throw err
                 _state.update { st ->
+                    val step = st.pendingFavorites.fail(key, next.token)
+                    keepGoing = step.keepGoing
                     st.copy(
-                        pendingFavorites = st.pendingFavorites.fail(key, token),
-                        notice = err.message ?: if (favorite) "Could not add to Favorites" else "Could not remove from Favorites",
+                        pendingFavorites = step.state,
+                        notice = if (step.keepGoing) st.notice else err?.message ?: if (next.favorite) "Could not add to Favorites" else "Could not remove from Favorites",
                     )
                 }
             }
+            if (!keepGoing) return
         }
     }
 
@@ -550,7 +567,13 @@ class FleetController(
     private suspend fun recordRecentAgent(agent: String) {
         val id = agent.trim()
         if (id.isEmpty()) return
-        repository.updateSettings { if (it.recentAgent == id) it else it.copy(recentAgent = id) }
+        try {
+            repository.updateSettings { if (it.recentAgent == id) it else it.copy(recentAgent = id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Preference persistence must not fail an already-completed remote action.
+        }
     }
 
     suspend fun startTerminal(device: String, workspaceId: String): Result<PaneKey> {

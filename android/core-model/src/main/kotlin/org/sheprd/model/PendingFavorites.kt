@@ -3,50 +3,113 @@ package org.sheprd.model
 /**
  * Optimistic favorite toggles sent from this phone before the computer's next
  * `home` reflects them, so tapping the star responds at once and stays put
- * across in-flight snapshots until the computer confirms or refuses the change.
+ * across in-flight snapshots and quick reversals until the computer confirms or
+ * refuses the latest choice.
+ *
+ * Writes for the same key are serialized through a single per-key loop: rapid
+ * taps update the latest desired state and coalesce rather than racing
+ * concurrent HTTP requests.
  */
 data class PendingFavorites<K>(
     private val entries: Map<K, Entry> = emptyMap(),
     private val nextToken: Long = 1L,
 ) {
+    data class Request(
+        val favorite: Boolean,
+        val token: Long,
+    )
+
+    data class BeginResult<K>(
+        val state: PendingFavorites<K>,
+        val token: Long,
+        val shouldStart: Boolean,
+    )
+
+    data class StepResult<K>(
+        val state: PendingFavorites<K>,
+        val keepGoing: Boolean,
+    )
+
     data class Entry(
         val favorite: Boolean,
         val token: Long,
+        val sending: Boolean,
         val confirmed: Boolean = false,
+        val coalesced: Boolean = false,
     )
 
-    /** Records a toggle of [key] to [favorite] and returns the updated state and its token. */
-    fun begin(key: K, favorite: Boolean): Pair<PendingFavorites<K>, Long> {
+    /** Records a toggle of [key] to [favorite] and reports whether to start a per-key write loop. */
+    fun begin(key: K, favorite: Boolean): BeginResult<K> {
+        val existing = entries[key]
+        val alreadySending = existing?.sending == true
         val token = nextToken
         val updated = copy(
-            entries = entries + (key to Entry(favorite = favorite, token = token)),
+            entries = entries + (
+                key to Entry(
+                    favorite = favorite,
+                    token = token,
+                    sending = true,
+                    confirmed = false,
+                    coalesced = existing?.coalesced ?: false,
+                )
+            ),
             nextToken = token + 1L,
         )
-        return updated to token
+        return BeginResult(state = updated, token = token, shouldStart = !alreadySending)
     }
 
-    /** Reverts the toggle for [token] on error; leaves a newer tap alone. */
-    fun fail(key: K, token: Long): PendingFavorites<K> {
-        if (entries[key]?.token != token) return this
-        return copy(entries = entries - key)
+    /** The next unconfirmed request the per-key write loop should send. */
+    fun nextToSend(key: K): Request? {
+        val entry = entries[key] ?: return null
+        if (!entry.sending || entry.confirmed) return null
+        return Request(favorite = entry.favorite, token = entry.token)
     }
 
-    /** Marks the toggle accepted, dropping it immediately if the server already matches. */
-    fun confirm(key: K, token: Long, matchesServer: Boolean): PendingFavorites<K> {
-        val entry = entries[key] ?: return this
-        if (entry.token != token) return this
-        return if (matchesServer) copy(entries = entries - key)
-        else copy(entries = entries + (key to entry.copy(confirmed = true)))
+    /**
+     * Marks [token] accepted by the computer. [StepResult.keepGoing] is `true`
+     * when a newer tap superseded [token] so the write loop sends the latest
+     * desired state next.
+     */
+    fun complete(key: K, token: Long, matchesServer: Boolean): StepResult<K> {
+        val entry = entries[key] ?: return StepResult(this, keepGoing = false)
+        if (entry.token != token) {
+            return StepResult(
+                state = copy(entries = entries + (key to entry.copy(coalesced = true))),
+                keepGoing = true,
+            )
+        }
+        if (matchesServer && !entry.coalesced) {
+            return StepResult(state = copy(entries = entries - key), keepGoing = false)
+        }
+        return StepResult(
+            state = copy(entries = entries + (key to entry.copy(sending = false, confirmed = true))),
+            keepGoing = false,
+        )
     }
 
-    /** Drops pending toggles in [scope] once the computer's latest home matches or removes the pane. */
+    /**
+     * Records that [token] failed. [StepResult.keepGoing] is `true` when a
+     * newer tap superseded [token] so the stale failure is ignored; otherwise
+     * the optimistic entry is reverted.
+     */
+    fun fail(key: K, token: Long): StepResult<K> {
+        val entry = entries[key] ?: return StepResult(this, keepGoing = false)
+        if (entry.token != token) return StepResult(this, keepGoing = true)
+        return StepResult(state = copy(entries = entries - key), keepGoing = false)
+    }
+
+    /**
+     * Drops pending toggles in [scope] once the latest write has been confirmed
+     * with no request in flight and `home` shows that state, or once `home` no
+     * longer lists the pane.
+     */
     fun settle(scope: (K) -> Boolean, serverState: (K) -> Boolean?): PendingFavorites<K> {
         if (entries.isEmpty()) return this
         val remaining = entries.filterNot { (key, entry) ->
             if (!scope(key)) false
             else {
                 val current = serverState(key)
-                current == null || current == entry.favorite
+                current == null || (entry.confirmed && !entry.sending && current == entry.favorite)
             }
         }
         return if (remaining.size == entries.size) this else copy(entries = remaining)

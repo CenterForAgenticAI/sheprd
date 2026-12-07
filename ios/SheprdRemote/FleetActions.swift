@@ -23,29 +23,71 @@ extension Fleet {
     }
 
     /// Stars or unstars the agent in `key`'s pane on its computer, which
-    /// every device then lists first. Updates optimistically so taps respond
-    /// immediately and reverts if the computer refuses or cannot be reached.
+    /// every device then lists first. Updates optimistically, serializes
+    /// writes per pane so rapid reversals coalesce in order, and reverts if
+    /// the latest request fails.
     func setFavorite(_ favorite: Bool, for key: PaneKey) async throws {
         if demo {
             setDemoFavorite(favorite, for: key)
             return
         }
-        let token = pendingFavorites.begin(key, favorite: favorite)
-        let pane = key.pane
-        do {
-            try await call(key.device) { client, bearer in
-                try await client.setFavorite(favorite, pane: pane, bearer: bearer)
+        let (token, shouldStart) = pendingFavorites.begin(key, favorite: favorite)
+        // Earlier taps for this pane were superseded by the newer choice.
+        resumeFavoriteWaiters(for: key, result: .success(()))
+        try await withCheckedThrowingContinuation { continuation in
+            favoriteWaiters[key, default: []].append((token, continuation))
+            if shouldStart {
+                Task { await runFavoriteLoop(for: key) }
             }
-            let current = machines.first { $0.id == key.device }?.home.flatMap { Self.favoriteState(for: pane, in: $0) }
-            pendingFavorites.confirm(key, token: token, matchesServer: current == favorite)
-        } catch {
-            pendingFavorites.fail(key, token: token)
-            throw error
         }
     }
 
-    /// Drops pending favorite overrides for `device` once `home` reflects
-    /// them or no longer lists the pane.
+    private func runFavoriteLoop(for key: PaneKey) async {
+        let pane = key.pane
+        while let next = pendingFavorites.nextToSend(for: key) {
+            do {
+                try await call(key.device) { client, bearer in
+                    try await client.setFavorite(next.favorite, pane: pane, bearer: bearer)
+                }
+                let current = machines.first { $0.id == key.device }?.home.flatMap { Self.favoriteState(for: pane, in: $0) }
+                let keepGoing = pendingFavorites.complete(key, token: next.token, matchesServer: current == next.favorite)
+                if !keepGoing {
+                    resumeFavoriteWaiters(for: key, upTo: next.token, result: .success(()))
+                    return
+                }
+            } catch {
+                let keepGoing = pendingFavorites.fail(key, token: next.token)
+                if !keepGoing {
+                    resumeFavoriteWaiters(for: key, upTo: next.token, result: .failure(error))
+                    return
+                }
+            }
+        }
+        resumeFavoriteWaiters(for: key, result: .success(()))
+    }
+
+    private func resumeFavoriteWaiters(for key: PaneKey, upTo token: UInt64? = nil, result: Result<Void, Error>) {
+        guard let waiters = favoriteWaiters[key] else { return }
+        var remaining: [(UInt64, CheckedContinuation<Void, Error>)] = []
+        for (waiterToken, continuation) in waiters {
+            if let token, waiterToken > token {
+                remaining.append((waiterToken, continuation))
+            } else {
+                continuation.resume(with: result)
+            }
+        }
+        favoriteWaiters[key] = remaining.isEmpty ? nil : remaining
+    }
+
+    func forgetFavorites(for device: String) {
+        pendingFavorites.forget { $0.device == device }
+        for key in Array(favoriteWaiters.keys) where key.device == device {
+            resumeFavoriteWaiters(for: key, result: .success(()))
+        }
+    }
+
+    /// Drops pending favorite overrides for `device` once the latest write is
+    /// confirmed and `home` reflects it, or once `home` no longer lists the pane.
     func settleFavorites(for device: String, home: Home) {
         pendingFavorites.settle(where: { $0.device == device }) { key in
             Self.favoriteState(for: key.pane, in: home)

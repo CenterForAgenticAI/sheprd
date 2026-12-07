@@ -46,6 +46,7 @@ final class Fleet {
     private(set) var demo = false
     private var drafts = DraftMarks<PaneKey>()
     var pendingFavorites = PendingFavorites<PaneKey>()
+    @ObservationIgnored var favoriteWaiters: [PaneKey: [(UInt64, CheckedContinuation<Void, Error>)]] = [:]
     private var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
     private var chats: [PaneKey: ChatStore] = [:]
@@ -140,7 +141,7 @@ final class Fleet {
             cache.clear(machine.id)
             unreported[machine.id] = nil
             drafts.forget { $0.device == machine.id }
-            pendingFavorites.forget { $0.device == machine.id }
+            forgetFavorites(for: machine.id)
             seededQuestions = seededQuestions.filter { $0.key.device != machine.id }
         }
         machines = computers.map { computer in
@@ -910,6 +911,7 @@ final class Fleet {
             if machines[index].watching, machines[index].home?.sameApartFromLoad(home) == true {
                 let now = Date.now
                 machines[index].home = home
+                settleFavorites(for: device, home: home)
                 machines[index].updated = now
                 if FleetHealth.shouldPersistLastSeen(lastSaved: machines[index].lastSeenSaved, now: now) {
                     machines[index].lastSeenSaved = now

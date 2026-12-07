@@ -71,7 +71,7 @@ fun VoiceCommandSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val catalog = remember(fleetState) { fleetState.voiceCatalog() }
+    val catalog = remember(fleetState, settings.recentAgent) { fleetState.voiceCatalog(settings.recentAgent) }
     var spokenText by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
