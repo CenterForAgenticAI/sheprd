@@ -144,15 +144,19 @@ impl Local {
     pub fn open() -> Self {
         Self {
             // A Mac has no NVIDIA driver to ask.
+            // Nor does the demo run a tool on this machine.
             nvidia: Probe {
-                installed: !cfg!(target_os = "macos"),
+                installed: !cfg!(target_os = "macos") && !crate::demo::active(),
                 ..Probe::new("nvidia-smi", NVIDIA_ARGS)
             },
             #[cfg(target_os = "macos")]
-            ioreg: Probe::new(
-                "ioreg",
-                &["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],
-            ),
+            ioreg: Probe {
+                installed: !crate::demo::active(),
+                ..Probe::new(
+                    "ioreg",
+                    &["-r", "-d", "1", "-w", "0", "-c", "IOAccelerator"],
+                )
+            },
         }
     }
 
