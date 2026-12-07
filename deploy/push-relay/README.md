@@ -1,25 +1,25 @@
 # Running the push relay
 
 `sheprd-push-relay` forwards sealed pushes from each user's
-`sheprd-remote-control` daemon to Apple, so the TestFlight and App Store app
-can get Live Activities and alerts without the APNs key leaving our hands.
-`docs/apns-relay-plan.md` has the design.
+`sheprd-remote-control` daemon to Apple (APNs) and Google (FCM HTTP v1), so
+the iOS and Android apps can get alerts and Live Activities without any push
+key leaving our hands. `docs/apns-relay-plan.md` has the design.
 
-One relay serves one APNs environment, and the daemon knows each by a name
-compiled into it (`crates/sheprd-apns/src/relay.rs`), so there are exactly
-two:
+One relay serves one push environment (APNs only, FCM only, or both), and the
+daemon knows each by a name compiled into it (`crates/sheprd-apns/src/relay.rs`),
+so there are exactly two:
 
 | Environment | Name | For |
 | --- | --- | --- |
-| `production` | `push.sheprd.org` | TestFlight and App Store builds |
-| `sandbox` | `push-sandbox.sheprd.org` | Builds from Xcode |
+| `production` | `push.sheprd.org` | TestFlight / App Store iOS builds and signed release Android builds |
+| `sandbox` | `push-sandbox.sheprd.org` | Builds from Xcode and Android debug builds |
 
-Phones get the credentials their handles carry from `POST /v1/attest`, after
-App Attest. Until the iOS app does that (plan, phase 4), a relay answers
-`/healthz` and attestations but has no phone to push to. The sandbox relay
-takes only Xcode builds, whose App Attest environment is development; the
-production relay takes only TestFlight and App Store builds. Bringing up the
-sandbox relay now still rehearses the deploy and the recovery below.
+Phones get the credentials their handles carry from `POST /v1/attest` (iOS
+App Attest) or `POST /v1/attest/android` (Android Keystore Key Attestation).
+The sandbox relay takes only Xcode builds (development App Attest) and
+sandbox-configured Android builds (for example `org.sheprd.remote.debug`); the
+production relay takes only TestFlight / App Store iOS builds and release
+Android builds.
 
 ## The image
 
@@ -58,14 +58,17 @@ others can read:
 
 | File | What |
 | --- | --- |
-| `apns/AuthKey.p8` | The APNs key from the Apple Developer site, for this environment |
-| `apns/config.json` | `team_id`, `key_id`, `topic` (`so.pen.herdr.remote`), and `sandbox`; or a list of apps (below) |
+| `apns/AuthKey.p8` | Optional (required when `apns/config.json` is present): the APNs key from the Apple Developer site, for this environment |
+| `apns/config.json` | Optional (at least one of APNs or FCM is required): `team_id`, `key_id`, `topic` (`so.pen.herdr.remote`), and `sandbox`; or a list of apps (below) |
+| `fcm/config.json` | Optional (at least one of APNs or FCM is required): `package_name`, `signature_digests` (APK signing certificate SHA-256 hex), `sandbox`, optional `allow_software_attestation`; or a list of apps (below) |
+| `fcm/service-account.json` | Required when `fcm/config.json` is present (or each `service_account_file` named in a list): Firebase / Google Cloud service account JSON with `Firebase Cloud Messaging API Admin` (`firebase.messaging`) permission |
+| `fcm/attestation-roots.pem` | Required when `fcm/config.json` is present: PEM-encoded Google Android Key Attestation root CA certificates |
 | `relay-key.pem` | The relay's P-256 key (PKCS#8 PEM); phones seal handles to its public half |
 | `relay-key-previous.pem` | Optional: the key before a rotation, so older handles still open |
 | `credential-secret` | 32 random bytes as hex, keying the device credentials |
 | `dashboard-token` | Optional: the token for `/dashboard` and `/metrics` (24 or more characters; `make-secrets.sh` writes 32 random bytes as hex). Without it, neither is served |
 
-Make them on your own machine, once per environment:
+Make the base APNs + relay secrets on your own machine, once per environment:
 
 ```sh
 deploy/push-relay/make-secrets.sh sandbox ~/Downloads/AuthKey_XYZ9876543.p8 ABCDE12345 XYZ9876543 ~/sheprd-push-sandbox
@@ -74,11 +77,50 @@ deploy/push-relay/make-secrets.sh sandbox ~/Downloads/AuthKey_XYZ9876543.p8 ABCD
 It refuses a directory that exists, and prints the relay's public key, which
 the offline root key signs once attestation is built.
 
+### Android (FCM)
+
+To enable Android push notifications on the same relay (or on an FCM-only
+relay), create `fcm/` inside your secrets directory with `0600` permissions:
+
+1. Fetch Google's current Android Hardware Attestation root certificates
+   (includes the 2026 RKP ECDSA P-384 root):
+
+   ```sh
+   (umask 077; mkdir -p ~/sheprd-push-production/fcm && \
+     curl -fsSL https://android.googleapis.com/attestation/root | jq -r '.[]' \
+       > ~/sheprd-push-production/fcm/attestation-roots.pem)
+   ```
+
+2. Place the Firebase service account JSON (Firebase Console > Project
+   settings > Service accounts > Generate new private key) at
+   `fcm/service-account.json` (`chmod 600`).
+3. Write `fcm/config.json` (`chmod 600`) for one Android app, or a list of
+   apps (below):
+
+   ```json
+   {
+     "package_name": "org.sheprd.remote",
+     "signature_digests": [
+       "<release-keystore-sha256-hex>",
+       "<google-play-app-signing-sha256-hex>"
+     ],
+     "sandbox": false,
+     "allow_software_attestation": false
+   }
+   ```
+
+   For `push-sandbox.sheprd.org`, use `"package_name": "org.sheprd.remote.debug"`,
+   your debug keystore SHA-256, and `"sandbox": true`.
+
 ### Several apps
 
-One relay can push for several iOS apps, each with its own topic, team, and
-APNs key, instead of running one relay per app. Replace `apns/config.json`
-with a list, and put each key it names in `apns/`:
+One relay can push for several iOS apps (each with its own topic, team, and
+APNs key) and several Android apps (each with its own package name, signing
+certificate digests, and Firebase service account), instead of running one
+relay per app.
+
+For iOS, replace `apns/config.json` with a list, and put each key it names in
+`apns/`:
 
 ```json
 {
@@ -91,31 +133,59 @@ with a list, and put each key it names in `apns/`:
 }
 ```
 
-- `key_file` is a file name in `apns/` ending in `.p8`, `AuthKey.p8` when
-  left out. `install-secrets.sh` copies every `apns/*.p8`, so the relay
-  refuses any other name. Two apps of one team may name the same key file
-  with the same `key_id`; one file named with another team or key id is
-  refused.
-- `sandbox` defaults to `false`, and every app must agree with the others
-  and with the droplet: one relay still serves one APNs environment.
+For Android, replace `fcm/config.json` with a list, and put each service
+account `.json` it names in `fcm/`:
+
+```json
+{
+  "apps": [
+    {
+      "package_name": "org.sheprd.remote",
+      "signature_digests": ["<64-hex-sha256>"],
+      "service_account_file": "service-account.json"
+    },
+    {
+      "package_name": "com.example.notes",
+      "signature_digests": ["<64-hex-sha256>"],
+      "service_account_file": "notes-service-account.json"
+    }
+  ]
+}
+```
+
+- `key_file` (APNs) is a file name in `apns/` ending in `.p8` (`AuthKey.p8`
+  when left out). `service_account_file` (FCM) is a file name in `fcm/` ending
+  in `.json` other than `config.json` (`service-account.json` when left out).
+  `install-secrets.sh` copies every `apns/*.p8` and every `fcm/*.json`, so the
+  relay refuses any other name.
+- Two iOS apps of one team may share the same `key_file` with the same
+  `key_id`; one file named with another team or key id is refused. Two Android
+  apps in one Firebase project may share the same `service_account_file`, or
+  separate projects may each have their own `.json` file.
+- `sandbox` defaults to `false`, and every APNs and FCM app must agree with
+  the others and with the droplet: one relay still serves one environment.
 - **Keep the app the relay served alone first.** Credentials phones got
-  before the list name no app, and belong to the first. Newer credentials
-  name their app by a hash of `TEAM_ID.bundle.id`, so reordering the rest
-  later does not move them.
-- A phone's attestation says which app it is (its RP ID hash is the SHA-256
-  of `TEAM_ID.bundle.id`), so the relay issues a credential only to an app
-  in the list, and a handle pushes only with its own app's topic and key.
+  before the list name no app, and belong to the first app on that platform.
+  Newer credentials name their app by a hash of `TEAM_ID.bundle.id` (iOS) or
+  `package_name` (Android), so reordering the rest later does not move them.
+- A phone's attestation says which app it is (App Attest's RP ID hash on iOS,
+  or `attestationApplicationId` package name + APK signing digest on Android),
+  so the relay issues a credential only to a configured app, and a handle
+  pushes only with its own app's APNs key or Firebase service account.
   Removing an app refuses its handles; their phones attest again and are
   refused too.
-- The single-app config keeps working unchanged, as the list's only app.
-- Android (FCM) is unchanged: a relay serves at most one Android app.
+- Single-app `apns/config.json` and `fcm/config.json` files keep working
+  unchanged, as each platform's first app.
 
-`sheprd-push-relay --secrets DIR --check` loads the list as the relay would
-and logs each app it would push for. `install-secrets.sh` copies every
-`apns/*.p8`. A droplet made before this change checks for
-`apns/AuthKey.p8` and a top-level `sandbox` in its `start.sh`, so before
-moving one to a list, rebuild it with `create-droplet.sh` (see Recovery,
-step 3, which keeps the reserved IP).
+`sheprd-push-relay --secrets DIR --check` loads both lists as the relay would
+and logs each APNs and FCM app it would push for. `install-secrets.sh` copies
+every `apns/*.p8`, `fcm/*.json`, and `fcm/attestation-roots.pem`. A droplet
+made before multi-app APNs checks for `apns/AuthKey.p8` and a top-level
+`sandbox` in its `start.sh`; an existing dual APNs+FCM droplet created after
+multi-app APNs can accept `fcm/` secrets right away (its `start.sh` unpacks
+everything and validates it with `--check`), while FCM-only droplets need the
+updated `start.sh` from `create-droplet.sh` (see Recovery, step 3, which keeps
+the reserved IP).
 
 **Keep that directory offline**, in a password manager or on an encrypted
 disk. `relay-key.pem` and `credential-secret` must survive the droplet: a
@@ -152,7 +222,8 @@ key and its own secrets.
 
 Adding a DigitalOcean Cloud Firewall in front is worth it: inbound TCP 80 and
 443, and 22 from your own address only. Outbound needs DNS, APNs
-(`17.0.0.0/8`, TCP 443), Let's Encrypt, GHCR, and Ubuntu's mirrors.
+(`17.0.0.0/8`, TCP 443), FCM & Google OAuth (`fcm.googleapis.com` and
+`oauth2.googleapis.com`, TCP 443), Let's Encrypt, GHCR, and Ubuntu's mirrors.
 
 ### What a droplet runs
 
@@ -160,9 +231,10 @@ Adding a DigitalOcean Cloud Firewall in front is worth it: inbound TCP 80 and
 time holds its lock, from staging new secrets to the relay answering; a
 second run while one is going refuses to start.
 
-1. It checks the secrets: every file is there, and `apns/config.json` (one
-   app, or every app in a list) is for the environment this droplet serves. New secrets from
-   `install-secrets.sh` arrive on stdin and are unpacked into `secrets.new`.
+1. It checks the secrets: every file is there, and `apns/config.json` and/or
+   `fcm/config.json` (one app, or every app in a list) are for the environment
+   this droplet serves. New secrets from `install-secrets.sh` arrive on stdin
+   and are unpacked into `secrets.new`.
 2. Like the relay's droplets, it installs cosign by pinned SHA-256, verifies
    `ghcr.io/sheprd-labs/sheprd-push-relay:latest` against
    `push-relay-image.yml` on `main`, and writes the digest the signature
@@ -227,10 +299,11 @@ itself. What they count, all since the relay started:
 | --- | --- |
 | `sheprd_push_relay_pushes_total{outcome}` | Pushes by the reply the daemon got: `delivered`, `gone`, `refused`, `limited`, `expired`, `invalid`, `unavailable` |
 | `sheprd_push_relay_push_types_total{type}` | Pushes asked for, by `alert`, `background`, `liveactivity` |
+| `sheprd_push_relay_push_platforms_total{platform}` | Pushes routed upstream, by `apns` and `fcm` |
 | `sheprd_push_relay_attestations_total{outcome}` | `issued`, `invalid`, `refused`, `limited`, `unavailable` |
 | `sheprd_push_relay_challenges_total{outcome}` | `issued`, `limited`, `unavailable` |
 | `sheprd_push_relay_revocations_total{outcome}` | Revocations by reply |
-| `sheprd_push_relay_limited_total{limit}` | Refusals by rate limit: `source`, `attest`, `device`, `handle`, `revoke`, and `apns` for Apple's own 429 |
+| `sheprd_push_relay_limited_total{limit}` | Refusals by rate limit: `source`, `attest`, `device`, `handle`, `revoke`, `apns` (Apple's 429), and `fcm` (Google's 429) |
 | `sheprd_push_relay_attested_devices` | Distinct devices that attested |
 | `sheprd_push_relay_active_devices{window}` | Distinct devices pushed to in the last `24h` and `7d` |
 | `sheprd_push_relay_device_events_skipped_total{count}` | Attestations (`attested`) and pushes (`active`) left out of the device counts because they were full; each event counts, so one device can be skipped many times |

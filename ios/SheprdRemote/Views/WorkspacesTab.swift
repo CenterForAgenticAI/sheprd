@@ -311,6 +311,12 @@ struct WorkspaceMark: View {
 struct WorkspacePullRequestBadge: View {
     var workspace: Home.Workspace
 
+    /// Whether this workspace has a pull request or unopened-commits badge to draw.
+    @MainActor
+    static func shows(for workspace: Home.Workspace) -> Bool {
+        GitHubDirect.shared.badge(for: workspace) != nil || workspace.unopenedCommits != nil
+    }
+
     var body: some View {
         // GitHub's own answer when the phone read it, else the computer's.
         if let pullRequest = GitHubDirect.shared.badge(for: workspace) {

@@ -192,6 +192,36 @@ impl SheprdWindow {
         started
     }
 
+    /// Every saved remote device in this window that can be paused (saved SSH
+    /// and cloud devices; never Local or WSL).
+    pub(crate) fn pausable_remote_devices(&self) -> Vec<String> {
+        self.endpoints[1..]
+            .iter()
+            .filter(|endpoint| {
+                endpoint.id != crate::endpoint::LOCAL && self.device_pausable(&endpoint.id)
+            })
+            .map(|endpoint| endpoint.id.clone())
+            .collect()
+    }
+
+    /// Whether every pausable remote device is paused, or `None` when there
+    /// are no pausable remote devices.
+    pub(crate) fn remote_devices_paused(&self) -> Option<bool> {
+        let ids = self.pausable_remote_devices();
+        (!ids.is_empty()).then(|| ids.iter().all(|id| self.device_paused(id)))
+    }
+
+    /// Pauses every pausable remote device (leaving Local alone), or resumes
+    /// them all when every one of them is already paused.
+    pub(crate) fn toggle_remote_devices_paused(&mut self, cx: &mut Context<Self>) {
+        let ids = self.pausable_remote_devices();
+        if ids.is_empty() {
+            return;
+        }
+        let all_paused = ids.iter().all(|id| self.device_paused(id));
+        self.set_devices_paused(&ids, !all_paused, cx);
+    }
+
     /// How request `ticket` for `id` ended, or `None` while it is pending.
     /// A request a later one replaced ends as that one does.
     pub(crate) fn pause_outcome(&self, id: &str, ticket: Ticket) -> Option<Outcome> {

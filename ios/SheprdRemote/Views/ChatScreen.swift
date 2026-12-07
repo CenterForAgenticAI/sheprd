@@ -327,6 +327,7 @@ private struct ChatDocument: View {
         )
         .equatable()
         .onChange(of: filter.promptsOnly) { _, now in
+            chrome.showTopBars()
             if now {
                 chrome.scrollToBottom(animated: true)
             }
@@ -353,20 +354,23 @@ private struct ChatDocument: View {
         // (not inside `.safeAreaBar`), so toggling them during scroll neither
         // rebuilds `ChatDocument` nor changes `table.adjustedContentInset`.
         .overlay(alignment: .top) {
-            ChatPinnedPromptOverlay(chrome: chrome, hidden: filter.promptsOnly)
+            ChatTopChromeOverlay(
+                chrome: chrome,
+                title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
+                subtitle: observer.subtitle,
+                favorite: observer.favoriteTarget,
+                canOpenSession: canOpenSession,
+                promptsOnly: filter.promptsOnly,
+                openSession: openSession,
+                toggleFavorite: {
+                    if let target = observer.favoriteTarget { model.toggleFavorite(target) }
+                }
+            )
         }
         .overlay(alignment: .bottomTrailing) {
             ChatJumpButtonOverlay(chrome: chrome)
         }
         .opacity(observer.stale ? 0.6 : 1)
-        .safeAreaBar(edge: .top) {
-            ChatTitleRibbon(
-                title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
-                subtitle: observer.subtitle,
-                canOpenSession: canOpenSession,
-                openSession: openSession
-            )
-        }
         // A bar, not an inset: what scrolls under it fades as under the
         // system's own toolbars.
         .safeAreaBar(edge: .bottom) {
@@ -531,8 +535,10 @@ private struct ActiveToolbarGlass: ViewModifier {
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
+    let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
+    let toggleFavorite: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -553,6 +559,19 @@ private struct ChatTitleRibbon: View {
             .accessibilityIdentifier("chat-session-title")
             .disabled(!canOpenSession)
             .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
+            if let favorite {
+                Button(action: toggleFavorite) {
+                    FavoriteStarIcon(favorite: favorite.favorite)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .haptic(.selection, trigger: favorite.favorite)
+                .accessibilityIdentifier("chat-favorite-button")
+                .accessibilityLabel(favorite.favorite ? "Remove from Favorites" : "Add to Favorites")
+                .accessibilityAddTraits(favorite.favorite ? .isSelected : [])
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -574,25 +593,44 @@ private extension View {
     }
 }
 
-/// Isolated overlay for the pinned prompt bar so `chrome.promptAbove` toggles
-/// never rebuild `ChatDocument` or resize `.safeAreaBar(edge: .top)` mid-scroll.
-private struct ChatPinnedPromptOverlay: View {
+/// Isolated overlay for the floating session title ribbon and pinned prompt so
+/// scroll-driven visibility flips never rebuild `ChatDocument` or resize
+/// `table.adjustedContentInset`.
+private struct ChatTopChromeOverlay: View {
     let chrome: ChatChromeState
-    let hidden: Bool
+    let title: String
+    let subtitle: String
+    let favorite: FavoriteTarget?
+    let canOpenSession: Bool
+    let promptsOnly: Bool
+    let openSession: () -> Void
+    let toggleFavorite: () -> Void
 
     var body: some View {
-        let shown = !hidden && chrome.promptAbove && chrome.latestPrompt != nil && chrome.latestTurnId != nil
-        if let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
-            PinnedPrompt(text: prompt) {
-                chrome.scrollToPrompt(latestId, animated: true)
+        let barsVisible = !chrome.topBarsHidden
+        let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && chrome.latestPrompt != nil && chrome.latestTurnId != nil
+        VStack(spacing: 6) {
+            if barsVisible {
+                ChatTitleRibbon(
+                    title: title,
+                    subtitle: subtitle,
+                    favorite: favorite,
+                    canOpenSession: canOpenSession,
+                    openSession: openSession,
+                    toggleFavorite: toggleFavorite
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .padding(.top, 4)
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : -12)
-            .allowsHitTesting(shown)
-            .accessibilityHidden(!shown)
-            .animation(.snappy, value: shown)
+
+            if promptVisible, let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
+                PinnedPrompt(text: prompt) {
+                    chrome.scrollToPrompt(latestId, animated: true)
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
+        .animation(.snappy(duration: 0.25), value: barsVisible)
+        .animation(.snappy(duration: 0.25), value: promptVisible)
     }
 }
 
@@ -643,6 +681,7 @@ struct PinnedPrompt: View {
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
         .padding(.bottom, 2)
+        .accessibilityIdentifier("chat-pinned-prompt")
         .accessibilityLabel("Your prompt: \(text)")
         .accessibilityHint("Scrolls to it")
     }
