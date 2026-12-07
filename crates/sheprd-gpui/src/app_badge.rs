@@ -364,12 +364,12 @@ pub(super) fn sync_core(
     }
 }
 
-#[cfg(all(not(test), target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn publish_native(count: usize, cx: &mut App) {
     linux::publish(count, cx);
 }
 
-#[cfg(not(all(not(test), target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 fn publish_native(count: usize, _: &mut App) {
     set_native(count);
 }
