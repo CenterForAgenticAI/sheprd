@@ -71,7 +71,7 @@ fun VoiceCommandSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val catalog = remember(fleetState) { fleetState.voiceCatalog() }
+    val catalog = remember(fleetState, settings.recentAgent) { fleetState.voiceCatalog(settings.recentAgent) }
     var spokenText by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -238,7 +238,7 @@ fun VoiceCommandSheet(
                                                     NewWorkspaceRequest(
                                                         cwd = folder,
                                                         branch = NewWorkspaceRequest.proposedBranch(),
-                                                        agent = plan.draft.agent ?: "claude",
+                                                        agent = plan.draft.agent ?: settings.recentAgent.ifBlank { "claude" },
                                                         prompt = plan.draft.task.orEmpty(),
                                                     ),
                                                 ).onSuccess { pane -> if (pane != null) onOpenChat(pane, plan.draft.agent ?: "Chat") }

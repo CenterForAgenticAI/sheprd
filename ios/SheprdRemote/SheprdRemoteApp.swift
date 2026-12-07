@@ -19,7 +19,7 @@ struct SheprdRemoteApp: App {
                 .modifier(Appearance())
                 .browsesLinks(othersToSystem: true)
                 .onOpenURL { model.open($0) }
-                .onChange(of: model.fleet.waiting, initial: true) { _, _ in
+                .onChange(of: model.fleet.signals.waiting, initial: true) { _, _ in
                     // While the app is in front, the badge follows the live
                     // counts; pushes set it otherwise, from the same counts.
                     if phase == .active { UNUserNotificationCenter.current().setBadgeCount(model.fleet.recordBadge()) }

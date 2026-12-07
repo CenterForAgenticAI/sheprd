@@ -18,6 +18,10 @@ sidebar-host-paused = paused
 # they all are; its tooltip and its name for screen readers.
 sidebar-collapse-all-hosts = Collapse all hosts
 sidebar-expand-all-hosts = Expand all hosts
+# The heading's button that pauses every saved remote host (leaving Local
+# connected), or resumes them all when every one of them is already paused.
+sidebar-pause-all-but-local = Pause all but local
+sidebar-resume-all-remote = Resume all remote hosts
 # Shown in place of the agents list when it is empty.
 sidebar-no-agents = no agents
 sidebar-no-matching-agents = no matching agents

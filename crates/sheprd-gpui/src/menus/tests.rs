@@ -2,14 +2,14 @@ use super::*;
 use crate::config::Layout;
 
 #[test]
-fn badge_preview_is_available_only_in_the_macos_qa_menu() {
+fn badge_preview_is_available_in_desktop_qa_menus() {
     let qa = qa_menu();
     for (label, enabled) in [("Enable badge", true), ("Disable badge preview", false)] {
         let action = qa.items.iter().find_map(|item| match item {
             MenuItem::Action { name, action, .. } if name.as_ref() == label => Some(action),
             _ => None,
         });
-        if cfg!(any(target_os = "macos", windows)) {
+        if cfg!(any(target_os = "macos", target_os = "linux", windows)) {
             assert!(
                 action
                     .unwrap()

@@ -26,12 +26,14 @@ pub(super) fn project(
 ) -> Layout {
     let (file, scope) = saved.unzip();
     let tabs = core::tmux_tabs(file, scope, named);
-    let placements: HashMap<&TerminalId, (&str, Option<&String>)> = tabs
+    // Where each saved terminal is: its tab's workspace, the tab, and the
+    // name the user gave it.
+    let placements: HashMap<&TerminalId, (&str, &str, Option<&String>)> = tabs
         .iter()
         .flat_map(|tab| {
             tab.panes
                 .iter()
-                .map(|(id, name)| (id, (tab.workspace.as_str(), name.as_ref())))
+                .map(|(id, name)| (id, (tab.workspace.as_str(), tab.id.as_str(), name.as_ref())))
         })
         .collect();
     let mut layout = Layout::default();
@@ -50,9 +52,13 @@ pub(super) fn project(
         if endpoints.len() >= MAX_CHATS || !endpoints.insert(endpoint.clone()) {
             continue;
         }
-        let (workspace, name) = placements.get(&info.id).copied().unzip();
-        let workspace = workspace.map_or_else(|| labelled(&info), str::to_owned);
+        let placed = placements.get(&info.id).copied();
+        let workspace = placed.map_or_else(|| labelled(&info), |(w, _, _)| w.to_owned());
+        let name = placed.map(|(_, _, name)| name);
         let pane = crate::control::favorites::tmux_pane(info.id.as_str());
+        // In its saved tab, as a Herdr 2 chat is, so a phone's rename of it
+        // reaches that tab; a chat no tab holds is its own.
+        let tab = placed.map_or_else(|| pane.clone(), |(_, tab, _)| tab.to_owned());
         let title = name
             .flatten()
             .cloned()
@@ -63,7 +69,7 @@ pub(super) fn project(
         row(&mut layout, saved, &workspace, &info)
             .chats
             .push(ChatRow {
-                tab: pane.clone(),
+                tab,
                 pane,
                 endpoint,
                 agent: info.reporter,

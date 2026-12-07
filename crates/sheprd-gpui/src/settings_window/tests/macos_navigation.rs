@@ -20,7 +20,29 @@ fn drill_down_breadcrumb_and_history_navigate_between_parent_and_subpage(cx: &mu
     assert!(cx.debug_bounds("settings-mini-preview").is_some());
     assert!(cx.debug_bounds("settings-breadcrumb-parent").is_none());
 
-    let tabs_drill = cx.debug_bounds("workspace-drill-tabs").unwrap().center();
+    let drill_card = cx.debug_bounds("workspace-drill-card").unwrap();
+    let first_drill = cx.debug_bounds("workspace-drill-tabs").unwrap();
+    let last_drill = cx.debug_bounds("workspace-drill-indicators").unwrap();
+    for (label, row) in [("first", first_drill), ("last", last_drill)] {
+        assert!(
+            (row.left() - (drill_card.left() + px(1.))).abs() < px(0.5),
+            "{label} drill row should span card left edge: row={row:?} card={drill_card:?}"
+        );
+        assert!(
+            (row.right() - (drill_card.right() - px(1.))).abs() < px(0.5),
+            "{label} drill row should span card right edge: row={row:?} card={drill_card:?}"
+        );
+    }
+    assert!(
+        (first_drill.top() - (drill_card.top() + px(1.))).abs() < px(0.5),
+        "first drill row should touch card top border: row={first_drill:?} card={drill_card:?}"
+    );
+    assert!(
+        (last_drill.bottom() - (drill_card.bottom() - px(1.))).abs() < px(0.5),
+        "last drill row should touch card bottom border: row={last_drill:?} card={drill_card:?}"
+    );
+
+    let tabs_drill = first_drill.center();
     cx.simulate_click(tabs_drill, Default::default());
     cx.run_until_parked();
     view.read_with(cx, |view, _| assert_eq!(view.section, Section::Tabs));

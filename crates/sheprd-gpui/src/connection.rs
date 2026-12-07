@@ -446,8 +446,10 @@ impl ConnectionBridge {
         Ok(id)
     }
 
-    /// [`Self::request_dialog`] for a request a background worktree creation
-    /// waits on, in the creation's own slot, which no dialog takes.
+    /// [`Self::request_dialog`] for a request a background worktree or space
+    /// creation waits on, in the creation's own slot, which no dialog takes.
+    /// Callers coordinate single-flight access per host through
+    /// [`crate::menu::Creations::waiting_on`].
     pub(crate) fn request_creation(
         &self,
         boot_id: &str,

@@ -26,6 +26,7 @@ fn configure(dir: &Path, hooks: &Path) {
         ("user.name", "Test"),
         ("user.email", "test@example.invalid"),
         ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
         ("core.hooksPath", hooks.to_str().unwrap()),
     ] {
         git_in(dir, &["config", key, value]);
@@ -66,6 +67,8 @@ impl Fixture {
         let status = Command::new("git")
             .args([
                 "clone",
+                "-c",
+                "core.autocrlf=false",
                 "--quiet",
                 remote.to_str().unwrap(),
                 peer.to_str().unwrap(),
@@ -91,6 +94,8 @@ impl Fixture {
         let status = Command::new("git")
             .args([
                 "clone",
+                "-c",
+                "core.autocrlf=false",
                 "--quiet",
                 remote.to_str().unwrap(),
                 main_tree.to_str().unwrap(),
@@ -563,4 +568,76 @@ fn scheduler_deduplicates_worktrees_and_polls_worker() {
     assert_eq!(git_in(&fixture.main_tree, &["rev-parse", "HEAD"]), new_main);
     auto_pull.reset();
     assert!(auto_pull.entries.is_empty());
+}
+
+#[test]
+fn strips_windows_verbatim_drive_and_unc_prefixes() {
+    use ops::strip_windows_verbatim_prefix;
+
+    assert_eq!(
+        strip_windows_verbatim_prefix(
+            r"\\?\C:\Users\runneradmin\AppData\Local\Temp\.tmp123\main\.git"
+        ),
+        r"C:\Users\runneradmin\AppData\Local\Temp\.tmp123\main\.git"
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(r"\\?\d:\repo\.git"),
+        r"d:\repo\.git"
+    );
+    assert_eq!(strip_windows_verbatim_prefix(r"\\?\C:\"), r"C:\");
+    assert_eq!(
+        strip_windows_verbatim_prefix(r"\\?\UNC\server\share"),
+        r"\\server\share"
+    );
+    assert_eq!(
+        strip_windows_verbatim_prefix(r"\\?\UNC\server\share\repo\.git"),
+        r"\\server\share\repo\.git"
+    );
+
+    for unchanged in [
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\repo\.git",
+        r"\\?\Volume{00000000-0000-0000-0000-000000000000}\repo\.git",
+        r"\\?\C:",
+        r"\\?\UNC\",
+        r"\\?\UNC\server",
+        r"\\?\UNC\server\",
+        r"\\?\UNC\\share",
+        r"\\?\UNC\server\\repo",
+        r"C:\Users\dev\repo\.git",
+        r"\\server\share\repo\.git",
+        "/tmp/repo/.git",
+        "",
+    ] {
+        assert_eq!(
+            strip_windows_verbatim_prefix(unchanged),
+            unchanged,
+            "{unchanged}"
+        );
+    }
+}
+
+#[test]
+fn resolve_common_dir_strips_verbatim_prefix_and_accepts_canonical_repo_key() {
+    let fixture = Fixture::new();
+    let common = resolve_common_dir(
+        &fixture.seed_main(),
+        Instant::now() + LOCAL_TIMEOUT,
+        &|| false,
+    )
+    .unwrap();
+    assert!(
+        !common.starts_with(r"\\?\"),
+        "common_dir must not keep Windows verbatim prefix: {common}"
+    );
+    let expected = std::fs::canonicalize(fixture.main_tree.join(".git")).unwrap();
+    assert_eq!(std::fs::canonicalize(&common).unwrap(), expected);
+
+    let key_only = Input {
+        repo_key: Some(expected.to_str().unwrap().to_owned()),
+        branch: "main".into(),
+        checkout: None,
+    };
+    let from_key =
+        resolve_common_dir(&key_only, Instant::now() + LOCAL_TIMEOUT, &|| false).unwrap();
+    assert_eq!(from_key, common);
 }
