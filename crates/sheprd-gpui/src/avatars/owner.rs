@@ -55,6 +55,9 @@ pub(super) fn target(status: StatusCode, location: Option<&str>) -> Option<&str>
 /// picture, and caches the picture under the owner address. The agent
 /// follows no redirects itself, so nothing else is ever fetched.
 pub(super) fn download(agent: &ureq::Agent, url: &str) -> Option<Arc<Image>> {
+    if crate::demo::active() {
+        return None;
+    }
     download_with(
         url,
         cache::root().as_deref(),

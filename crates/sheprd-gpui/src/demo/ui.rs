@@ -15,15 +15,20 @@ pub(crate) const HEIGHT: f32 = 24.;
 /// Set while Reset starts the next demo, so a second press does nothing.
 static RESETTING: AtomicBool = AtomicBool::new(false);
 
-/// The strip's height in this app: [`HEIGHT`] in the demo, else nothing.
+/// The strip's height in this app: [`HEIGHT`] in the demo (unless `--bare`),
+/// else nothing.
 pub(crate) fn height() -> f32 {
-    if super::active() { HEIGHT } else { 0. }
+    if super::active() && !super::bare() {
+        HEIGHT
+    } else {
+        0.
+    }
 }
 
-/// The strip that says this is a demo, with Reset and Exit; `None` outside
-/// the demo.
+/// The strip that says this is a demo, with Journal, Reset and Exit; `None`
+/// outside the demo or when `--bare` hides it for captures.
 pub(crate) fn banner() -> Option<Div> {
-    super::active().then(|| {
+    (super::active() && !super::bare()).then(|| {
         let resetting = RESETTING.load(Ordering::Acquire);
         div()
             .debug_selector(|| "demo-banner".into())
@@ -49,6 +54,18 @@ pub(crate) fn banner() -> Option<Div> {
                     .truncate()
                     .child(fl!("demo-banner-detail")),
             )
+            .child(button(
+                "demo-journal",
+                fl!("demo-journal-button"),
+                |_, window, cx| {
+                    window.dispatch_action(
+                        Box::new(crate::RunCommand {
+                            command: crate::controls::Command::DemoJournal,
+                        }),
+                        cx,
+                    );
+                },
+            ))
             .child(if resetting {
                 div().flex_none().child(fl!("demo-resetting"))
             } else {
@@ -82,6 +99,12 @@ fn button(
 pub(crate) fn menu_items() -> Vec<MenuItem> {
     if super::active() {
         return vec![
+            MenuItem::action(
+                fl!("demo-journal-menu"),
+                crate::RunCommand {
+                    command: crate::controls::Command::DemoJournal,
+                },
+            ),
             MenuItem::action(fl!("demo-reset"), crate::actions::ResetDemo),
             MenuItem::action(fl!("demo-exit"), crate::actions::ExitDemo),
         ];
@@ -98,6 +121,7 @@ pub(crate) fn preset_name(preset: sheprd_demo::Preset) -> String {
         sheprd_demo::Preset::Starter => fl!("demo-preset-starter"),
         sheprd_demo::Preset::Team => fl!("demo-preset-team"),
         sheprd_demo::Preset::Warrior => fl!("demo-preset-warrior"),
+        sheprd_demo::Preset::Stress => fl!("demo-preset-stress"),
     }
 }
 
@@ -107,6 +131,7 @@ fn preset_label(preset: sheprd_demo::Preset) -> String {
         sheprd_demo::Preset::Starter => fl!("demo-preset-starter-item"),
         sheprd_demo::Preset::Team => fl!("demo-preset-team-item"),
         sheprd_demo::Preset::Warrior => fl!("demo-preset-warrior-item"),
+        sheprd_demo::Preset::Stress => fl!("demo-preset-stress-item"),
     }
 }
 
@@ -145,11 +170,11 @@ pub(crate) fn reset(cx: &mut App) {
         return;
     }
     cx.refresh_windows();
-    let preset = super::preset().unwrap_or_default();
+    let options = super::launch_options().cloned().unwrap_or_default();
     // A fresh demo shows on phones as this one did.
     let phone = super::current().and_then(super::Profile::phone);
     let started = cx.background_spawn(async move {
-        super::home().and_then(|home| super::launch(&home, preset, phone))
+        super::home().and_then(|home| super::launch_with(&home, &options, phone, None))
     });
     cx.spawn(async move |cx| {
         let result = started.await;

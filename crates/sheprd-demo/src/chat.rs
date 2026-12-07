@@ -104,6 +104,8 @@ pub(crate) struct Chat {
     turn_started: u64,
     /// Whether a turn ended that nobody has followed up on.
     finished: bool,
+    /// Words streamed per clock tick (from `--tps`).
+    words_per_tick: usize,
     /// The status the terminal last reported, so a change made between
     /// ticks, such as a prompt, is reported on the next one.
     reported: serde_json::Value,
@@ -133,10 +135,11 @@ impl Chat {
             doing: None,
             turn_started: 0,
             finished: false,
+            words_per_tick: WORDS_PER_TICK,
             reported: serde_json::Value::Null,
         };
-        for (prompt, steps) in story.history() {
-            chat.user(prompt);
+        for (prompt, steps) in chat.story.history() {
+            chat.user(&prompt);
             for step in steps {
                 chat.instant(step);
             }
@@ -148,24 +151,153 @@ impl Chat {
         });
         chat.reported = chat.status();
         if working {
-            let (prompt, steps) = story.opening();
-            chat.user(prompt);
+            let (prompt, steps) = chat.story.opening();
+            chat.user(&prompt);
             chat.begin(steps);
         }
         chat
     }
 
-    /// The OSC 7501 status the agent's terminal reports: working while a
-    /// turn runs, blocked while it asks, done once a turn ended unread.
+    /// The reported app identifier (e.g. `"claude"`, `"codex"`).
+    pub(crate) fn app(&self) -> &str {
+        self.story.app()
+    }
+
+    /// Sets how many words stream per 500 ms tick.
+    pub(crate) fn set_words_per_tick(&mut self, words: usize) {
+        self.words_per_tick = words.max(1);
+    }
+
+    fn resolve_pending_permissions(&mut self) {
+        for permission in self.transcript.permissions.clone() {
+            self.apply(Change::PermissionResolved { id: permission.id });
+        }
+    }
+
+    /// Forces the chat into `state` (for `sheprd demo set`), keeping the chat
+    /// transcript and terminal status synchronized.
+    pub(crate) fn set_state(&mut self, state: crate::spec::AgentState) {
+        match state {
+            crate::spec::AgentState::Working => {
+                self.resolve_pending_permissions();
+                if matches!(self.doing, Some(Doing::Asking { .. })) {
+                    self.doing = None;
+                }
+                if self.turn_started == 0 {
+                    let (_, steps) = self.story.opening();
+                    self.begin(steps);
+                } else {
+                    if self.doing.is_none() && self.steps.is_empty() {
+                        self.steps = self.story.opening().1.into();
+                    }
+                    if self.transcript.status != Status::Working {
+                        self.apply(Change::Status {
+                            status: Status::Working,
+                        });
+                    }
+                }
+            }
+            crate::spec::AgentState::Blocked => {
+                self.finished = false;
+                if self.turn_started == 0 {
+                    let (prompt, steps) = self.story.opening();
+                    self.user(&prompt);
+                    self.begin(steps);
+                } else {
+                    if self.steps.is_empty() {
+                        self.steps.push_back(Step::Say(
+                            "Permission granted — verification command succeeded.",
+                        ));
+                    }
+                    if self.transcript.status != Status::Working {
+                        self.apply(Change::Status {
+                            status: Status::Working,
+                        });
+                    }
+                }
+                if !matches!(self.doing, Some(Doing::Asking { .. })) {
+                    self.start(Step::Ask {
+                        title: "Run verification command in sandbox",
+                    });
+                }
+            }
+            crate::spec::AgentState::Done => {
+                self.resolve_pending_permissions();
+                if self.turn_started > 0 {
+                    self.end_turn(TurnEnd::Done);
+                } else {
+                    self.doing = None;
+                    self.steps.clear();
+                    self.finished = true;
+                    if self.transcript.turn.is_some() {
+                        self.apply(Change::Turn { turn: None });
+                    }
+                    if self.transcript.status != Status::Idle {
+                        self.apply(Change::Status {
+                            status: Status::Idle,
+                        });
+                    }
+                }
+            }
+            crate::spec::AgentState::Idle => {
+                self.resolve_pending_permissions();
+                if self.turn_started > 0 {
+                    self.end_turn(TurnEnd::Cancelled);
+                } else {
+                    self.doing = None;
+                    self.steps.clear();
+                    if self.transcript.turn.is_some() {
+                        self.apply(Change::Turn { turn: None });
+                    }
+                    if self.transcript.status != Status::Idle {
+                        self.apply(Change::Status {
+                            status: Status::Idle,
+                        });
+                    }
+                }
+                self.finished = false;
+            }
+            crate::spec::AgentState::Failed => {
+                self.resolve_pending_permissions();
+                if self.turn_started > 0 {
+                    self.end_turn(TurnEnd::Failed);
+                } else {
+                    self.doing = None;
+                    self.steps.clear();
+                    if self.transcript.turn.is_some() {
+                        self.apply(Change::Turn { turn: None });
+                    }
+                }
+                self.finished = false;
+                self.apply(Change::Status {
+                    status: Status::Failed {
+                        message: "Turn failed".to_owned(),
+                    },
+                });
+            }
+        }
+        self.reported = self.status();
+    }
+
+    /// The OSC 7501 status the agent's terminal reports: derived directly from
+    /// the transcript and active turn so chat and sidebar views always agree.
     pub(crate) fn status(&self) -> serde_json::Value {
         let app = self.story.app();
         let title = self.story.title();
+        if matches!(self.transcript.status, Status::Failed { .. }) {
+            return serde_json::json!({
+                "app": app, "state": "error", "msg": "Turn failed", "title": title,
+            });
+        }
         match &self.doing {
             Some(Doing::Asking { .. }) => serde_json::json!({
                 "app": app, "state": "blocked", "kind": "permission",
                 "msg": "Waiting for permission", "title": title,
             }),
             Some(_) => {
+                serde_json::json!({"app": app, "state": "working", "msg": "", "title": title})
+            }
+            None if self.turn_started > 0 => {
                 serde_json::json!({"app": app, "state": "working", "msg": "", "title": title})
             }
             None if self.finished => {
@@ -207,9 +339,8 @@ impl Chat {
     pub(crate) fn tick(&mut self) -> Changed {
         match self.doing.take() {
             Some(Doing::Streaming { id, mut rest }) => {
-                let chunk: Vec<_> = (0..WORDS_PER_TICK)
-                    .filter_map(|_| rest.pop_front())
-                    .collect();
+                let words = self.words_per_tick;
+                let chunk: Vec<_> = (0..words).filter_map(|_| rest.pop_front()).collect();
                 if !chunk.is_empty() {
                     self.apply(Change::Append {
                         id,
@@ -487,6 +618,9 @@ impl Chat {
                         self.steps.push_back(Step::Say(
                             "Understood, I won't run it. Tell me how you'd like to continue.",
                         ));
+                    }
+                    if self.turn_started == 0 {
+                        self.turn_started = now_ms();
                     }
                 }
             }

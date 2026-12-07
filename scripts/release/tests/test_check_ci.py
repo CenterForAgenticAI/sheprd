@@ -89,6 +89,29 @@ class CheckCi(unittest.TestCase):
                         CI.require_ci(SHA, wait=True)
                 self.assertEqual(gh.call_args.args[:3], ("run", "watch", "123"))
 
+    def test_wait_resumes_when_watch_drops_while_run_is_still_pending(self):
+        pending = {**run(), "status": "in_progress", "conclusion": None}
+        responses = [{"workflow_runs": [pending]},
+                     {"workflow_runs": [pending]},
+                     {"workflow_runs": [run()]},
+                     [{"jobs": jobs()}]]
+        with mock.patch.object(CI, "api", side_effect=responses), \
+                mock.patch.object(CI, "gh") as gh, \
+                mock.patch.object(CI.time, "sleep") as sleep:
+            CI.require_ci(SHA, wait=True)
+        self.assertEqual(gh.call_count, 2)
+        sleep.assert_called_once_with(CI.WATCH_RETRY_DELAY)
+
+    def test_wait_stops_after_retry_limit_when_watch_keeps_dropping(self):
+        pending = {**run(), "status": "in_progress", "conclusion": None}
+        with mock.patch.object(CI, "api", return_value={"workflow_runs": [pending]}), \
+                mock.patch.object(CI, "gh") as gh, \
+                mock.patch.object(CI.time, "sleep") as sleep, \
+                self.assertRaises(CI.CiError):
+            CI.require_ci(SHA, wait=True)
+        self.assertEqual(gh.call_count, CI.WATCH_RETRIES)
+        self.assertEqual(sleep.call_count, CI.WATCH_RETRIES - 1)
+
     def test_api_errors_fail_closed(self):
         with mock.patch.object(CI, "api", side_effect=OSError("network unavailable")):
             with self.assertRaises(OSError):

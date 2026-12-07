@@ -169,7 +169,7 @@ esac
             core_tabs: vec![Panes::single(
                 sheprd_backend::TerminalId::new("t1").unwrap(),
             )],
-            core_preferred: true,
+            terminals: TerminalBackend::Core,
         };
         let destination = Candidate {
             place: Place {

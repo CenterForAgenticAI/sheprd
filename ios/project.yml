@@ -116,6 +116,17 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIAppFonts:
+          - FiraCode-Regular.ttf
+          - FiraCode-Bold.ttf
+          - MonaspaceNeon-Regular.otf
+          - MonaspaceNeon-Bold.otf
+          - MonaspaceKrypton-Regular.otf
+          - MonaspaceKrypton-Bold.otf
+          - VictorMono-Regular.otf
+          - VictorMono-Bold.otf
+          - FantasqueSansMono-Regular.otf
+          - FantasqueSansMono-Bold.otf
     entitlements:
       path: SheprdRemote/SheprdRemote.entitlements
       properties:

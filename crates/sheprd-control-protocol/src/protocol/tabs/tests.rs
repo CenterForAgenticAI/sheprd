@@ -203,6 +203,7 @@ fn kinds_are_named_as_json_spells_them() {
         TabKind::Review,
         TabKind::Orchestrator,
         TabKind::Devices,
+        TabKind::DemoJournal,
         TabKind::Editor,
     ] {
         assert_eq!(

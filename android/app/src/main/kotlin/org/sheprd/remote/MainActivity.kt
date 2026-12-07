@@ -40,6 +40,8 @@ class MainActivity : FragmentActivity() {
             SheprdTheme(
                 appearance = settings.appearance,
                 dynamicColor = settings.dynamicColor,
+                appFont = settings.appFont,
+                textSize = settings.textSize,
             ) {
                 RootScreen(
                     fleet = app.fleet,
@@ -53,9 +55,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        SheprdApp.from(this).serverDeploy.onActivityResumed()
+        val app = SheprdApp.from(this)
+        app.fleet.onForeground()
+        app.serverDeploy.onActivityResumed()
     }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)

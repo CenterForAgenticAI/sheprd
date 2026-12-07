@@ -17,6 +17,7 @@ use std::time::Instant;
 
 mod attachments;
 mod menu_keys;
+pub(super) mod space_title;
 pub(super) mod visuals;
 
 impl SheprdWindow {
@@ -159,6 +160,7 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
         self.poll_chat_components(window, cx);

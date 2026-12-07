@@ -98,7 +98,7 @@ pub(crate) fn run(inputs: &Sender<Input>) -> anyhow::Result<()> {
     }
     let _ = execute!(out, DisableMouseCapture);
     let _ = execute!(out, DisableBracketedPaste);
-    let _ = write!(out, "\x1b]7501;state=clear\x1b\\");
+    let _ = write!(out, "\x1b]7501;state=clear\x1b\\\x1b]2;\x1b\\");
     ratatui::restore();
     let ended = result?;
     eprintln!("{}", closing_line(&ended, opened.elapsed()));
@@ -176,12 +176,22 @@ fn event_loop(
     let mut session = attach(inputs, None);
     let mut tick = 0_usize;
     let mut reported = None;
+    let mut reported_title = None;
     loop {
         let status = view::program_status(&view.transcript);
-        if reported != Some(status) {
-            reported = Some(status);
+        let title = view::terminal_title(&view.transcript);
+        if reported != Some(status) || reported_title != title {
             let mut out = stdout();
-            let _ = write!(out, "\x1b]7501;state={status}:app=herdr-acp\x1b\\");
+            if reported != Some(status) {
+                reported = Some(status);
+                let _ = write!(out, "\x1b]7501;state={status}:app=herdr-acp\x1b\\");
+            }
+            if reported_title != title {
+                if let Some(title) = &title {
+                    let _ = write!(out, "\x1b]2;{title}\x1b\\");
+                }
+                reported_title = title;
+            }
             let _ = out.flush();
         }
         terminal.draw(|frame| render::draw(frame, &mut view, tick))?;
