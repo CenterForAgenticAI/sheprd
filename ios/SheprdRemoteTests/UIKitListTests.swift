@@ -1,3 +1,4 @@
+import MoonKit
 import Observation
 import os
 import SheprdGitHub
@@ -229,5 +230,32 @@ final class UIKitListTests: XCTestCase {
         XCTAssertEqual(observer.activeQuestion?.id, pushed.id)
         XCTAssertFalse(observer.hasTranscript)
         observer.detach()
+    }
+
+    func testMoonNodeLayoutWrapsTwoLineTitleAndCachesByDigest() {
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        let style = MoonNodeStyle(traits: traits, stylesheet: Stylesheet())
+        let title = "Teleport: carry checkpoints across hosts and keep their labels when the worktree moves"
+        let row = Node(.fields([
+            "type": .string("link"),
+            "route": .fields(["pull": .string("pr-1")]),
+            "children": .bool(false),
+        ]))
+        XCTAssertTrue(MoonNodeLayout.canRenderNatively(row))
+
+        let textNode = Node(.table(array: [
+            .fields(["type": .string("text"), "text": .string(title), "lines": .number(2)]),
+        ], fields: [
+            "type": .string("column"),
+            "gap": .number(5),
+        ]))
+        let narrow = style.layout(for: textNode, width: 260)
+        let wide = style.layout(for: textNode, width: 900)
+        let cached = style.layout(for: textNode, width: 260)
+        XCTAssertTrue(narrow === cached, "MoonNodeStyle should cache compiled layouts by (digest, width)")
+        XCTAssertGreaterThan(narrow.height, wide.height, "2-line title should wrap taller at narrow widths than single-line wide width")
+
+        let buttonNode = Node(.fields(["type": .string("button"), "label": .string("Tap")]))
+        XCTAssertFalse(MoonNodeLayout.canRenderNatively(buttonNode), "interactive buttons must fall back to MoonCanvas")
     }
 }
