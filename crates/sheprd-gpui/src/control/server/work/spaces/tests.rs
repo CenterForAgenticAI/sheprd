@@ -598,3 +598,44 @@ fn creates_herdr_1_space_guards_concurrent_creation_slot_and_sanitizes_errors(
     });
     client.handle.disconnect();
 }
+
+#[gpui::test]
+fn prepare_or_probe_checks_unknown_tmux_and_falls_back_when_unavailable(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            Remembered::record_space_backend(TerminalBackend::Tmux, cx);
+
+            let args = CreateArgs {
+                cwd: None,
+                label: None,
+                backend: None,
+                focus: false,
+            };
+            let first = prepare_or_probe(view, &Caller::default(), &args, cx).unwrap();
+            #[cfg(feature = "tmux")]
+            assert!(
+                matches!(first, PrepareResult::NeedTmuxProbe { .. }),
+                "unknown tmux availability must trigger an off-UI-thread probe"
+            );
+            #[cfg(not(feature = "tmux"))]
+            assert!(matches!(
+                first,
+                PrepareResult::Ready { plan, .. } if plan.backend == TerminalBackend::Core
+            ));
+
+            // Once the probe confirms tmux is unavailable on this host, prepare
+            // falls back to Herdr 2 without probing again.
+            view.core_terminals.record_tmux_state(&Host::Local, false);
+            let after_failure = prepare_or_probe(view, &Caller::default(), &args, cx).unwrap();
+            assert!(matches!(
+                after_failure,
+                PrepareResult::Ready { plan, .. } if plan.backend == TerminalBackend::Core
+            ));
+        });
+    });
+}

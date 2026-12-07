@@ -70,8 +70,9 @@ pub(crate) use checkouts::CachedCheckouts;
 pub(crate) use commands::acts_on_panes;
 pub(crate) use error::Error;
 pub(crate) use fallback::Holder;
-pub(crate) use hosts::Host;
+pub(crate) use hosts::{Host, target_supports_tmux};
 pub(crate) use hub::{Hub, Start, State, restart_local};
+pub(crate) use infos::TmuxState;
 pub(crate) use sheprd_session::panes;
 #[cfg(test)]
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;

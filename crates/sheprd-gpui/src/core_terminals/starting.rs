@@ -51,11 +51,23 @@ impl SheprdWindow {
         let info = match outcome {
             // Known at once, so a chat it labels attaches without waiting
             // for the next list.
-            Ok(info) => match self.core_terminals.infos_of_mut(&host) {
-                Some(infos) => infos.insert(info),
-                None => info,
-            },
+            Ok(info) => {
+                if info.id.is_tmux() {
+                    self.core_terminals.record_tmux_state(&host, true);
+                }
+                match self.core_terminals.infos_of_mut(&host) {
+                    Some(infos) => infos.insert(info),
+                    None => info,
+                }
+            }
             Err(error) => {
+                #[cfg(feature = "tmux")]
+                if matches!(
+                    error,
+                    Error::Tmux(sheprd_tmux::Error::Command(_) | sheprd_tmux::Error::Io(_))
+                ) {
+                    self.core_terminals.record_tmux_state(&host, false);
+                }
                 if let Some(tx) = notify {
                     let _ = tx.send(Err(error.to_string()));
                 }

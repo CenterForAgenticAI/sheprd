@@ -68,6 +68,26 @@ impl SheprdWindow {
             host.as_ref()
                 .is_none_or(|host| !self.core_terminals.lacks_core(host))
         };
+        let tmux_host_ok = || {
+            if !cfg!(feature = "tmux") {
+                return false;
+            }
+            if let Some(index) = index
+                && let Some(endpoint) = self.endpoints.get(index)
+            {
+                let scope = crate::browser::scope(endpoint);
+                let target = self
+                    .saved_target(&scope)
+                    .unwrap_or(&endpoint.connection.target);
+                if target.is_remote() && !crate::core_terminals::target_supports_tmux(target) {
+                    return false;
+                }
+            }
+            host.as_ref().is_none_or(|host| {
+                self.core_terminals.tmux_state(host)
+                    != crate::core_terminals::TmuxState::Unavailable
+            })
+        };
         match backend {
             Backend::HERDR => match (destination, index) {
                 (Some(Destination::Sandbox(_)), _) => true,
@@ -75,7 +95,7 @@ impl SheprdWindow {
                 (_, None) => false,
             },
             Backend::CORE => core(),
-            Backend::TMUX => cfg!(feature = "tmux"),
+            Backend::TMUX => tmux_host_ok(),
             Backend::T3 => {
                 self.config.features.acp_chats
                     && (self.config.terminal_backend == TerminalBackend::Tmux || core())
@@ -103,21 +123,35 @@ impl SheprdWindow {
         {
             return Backend::T3;
         }
+        let tmux_state = self
+            .space_backend_availability(self.selected_endpoint, cx)
+            .tmux;
+        let auto_serves = |backend: Backend| match backend {
+            Backend::TMUX => {
+                tmux_state == crate::core_terminals::TmuxState::Available
+                    && self.worktree_backend_serves(Backend::TMUX, None)
+            }
+            other => self.worktree_backend_serves(other, None),
+        };
         if let Some(last) = crate::worktree_landing::Remembered::space_backend(cx)
             .map(Backend::Terminal)
-            .filter(|last| self.worktree_backend_serves(*last, None))
+            .filter(|last| auto_serves(*last))
         {
             return last;
         }
-        if let Some(last) = crate::worktree_landing::Remembered::backend(cx)
-            .filter(|last| self.worktree_backend_serves(*last, None))
+        if let Some(last) =
+            crate::worktree_landing::Remembered::backend(cx).filter(|last| auto_serves(*last))
         {
             return last;
         }
         let available = crate::space_backend::Availability {
             herdr: self.worktree_backend_serves(Backend::HERDR, None),
             core: self.worktree_backend_serves(Backend::CORE, None),
-            tmux: self.worktree_backend_serves(Backend::TMUX, None),
+            tmux: if self.worktree_backend_serves(Backend::TMUX, None) {
+                tmux_state
+            } else {
+                crate::core_terminals::TmuxState::Unavailable
+            },
         };
         let caller = match keeper {
             Keeper::App => Some(match self.kept_worktree_backend() {

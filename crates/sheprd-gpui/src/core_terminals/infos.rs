@@ -22,6 +22,17 @@ struct Listed {
     tmux: Option<Inventory>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TmuxState {
+    /// Tmux has not been probed on this host yet (or polling paused).
+    #[default]
+    Unknown,
+    /// Tmux answered a probe or terminal start on this host.
+    Available,
+    /// Tmux failed a probe or terminal start on this host, or is unsupported.
+    Unavailable,
+}
+
 #[derive(Default)]
 pub(super) struct Infos {
     /// Terminals started since the last list was asked for, which a list
@@ -34,7 +45,7 @@ pub(super) struct Infos {
     /// Lists read so far.
     lists: u64,
     core_read: Option<Instant>,
-    tmux_available: bool,
+    tmux_state: TmuxState,
     /// The list on its way, and when it was asked for.
     pending: Option<(Instant, Receiver<Listed>)>,
 }
@@ -88,14 +99,30 @@ impl Infos {
     }
 
     pub(super) fn tmux_available(&self) -> bool {
-        self.tmux_available
+        self.tmux_state == TmuxState::Available
+    }
+
+    pub(super) fn tmux_state(&self) -> TmuxState {
+        self.tmux_state
+    }
+
+    pub(super) fn set_tmux_state(&mut self, state: TmuxState) -> bool {
+        let was_available = self.tmux_available();
+        self.tmux_state = state;
+        was_available != self.tmux_available()
     }
 
     /// Forgets a previous tmux reachability result once tmux is no longer
     /// being polled for this host, so a closed remote tmux session cannot
-    /// leave an unreachable machine appearing online.
+    /// leave an unreachable machine appearing online. Keeps unknown
+    /// availability separate from a confirmed failure.
     pub(super) fn clear_tmux_available(&mut self) -> bool {
-        std::mem::replace(&mut self.tmux_available, false)
+        if self.tmux_state == TmuxState::Available {
+            self.tmux_state = TmuxState::Unknown;
+            true
+        } else {
+            false
+        }
     }
 
     /// How many lists have been read; none means nothing is known yet.
@@ -145,7 +172,11 @@ impl Infos {
     /// Marks tmux as available or unavailable on this host for tests.
     #[cfg(test)]
     pub(super) fn set_tmux_available_for_test(&mut self, available: bool) {
-        self.tmux_available = available;
+        self.tmux_state = if available {
+            TmuxState::Available
+        } else {
+            TmuxState::Unavailable
+        };
     }
 
     /// Records a terminal just started, until the next list replaces it,
@@ -179,9 +210,14 @@ impl Infos {
                     let mut succeeded = false;
                     for (tmux, result) in [(false, listed.core), (true, listed.tmux)] {
                         if tmux {
-                            let available = result.as_ref().is_some_and(Result::is_ok);
-                            changed |= available != self.tmux_available;
-                            self.tmux_available = available;
+                            if let Some(outcome) = result.as_ref() {
+                                let next = if outcome.is_ok() {
+                                    TmuxState::Available
+                                } else {
+                                    TmuxState::Unavailable
+                                };
+                                changed |= self.set_tmux_state(next);
+                            }
                         } else if result.as_ref().is_some_and(Result::is_ok) {
                             self.core_read = Some(asked);
                         }

@@ -13,7 +13,7 @@ use crate::{
         Caller, ErrorCode, Response,
         work::{Reply, SPACE_CREATE_WAIT_SECONDS, SpaceInfo},
     },
-    core_terminals::{Purpose, StartReply},
+    core_terminals::{Host, Purpose, StartReply},
     menu::endpoint_error,
     state::{Answer, LiveState},
 };
@@ -37,6 +37,7 @@ const MAX_PATH: usize = 4096;
 const MAX_ERROR: usize = 512;
 const MAX_CODE: usize = 64;
 
+#[derive(Clone)]
 pub(super) struct CreateArgs {
     pub(super) cwd: Option<String>,
     pub(super) label: Option<String>,
@@ -94,7 +95,25 @@ enum CreateStep {
     WaitingKept(KeptWait),
 }
 
+enum PrepareResult {
+    Ready {
+        plan: Plan,
+        check_local_dir: Option<String>,
+    },
+    NeedTmuxProbe {
+        host: Host,
+        probe: Box<dyn FnOnce() -> bool + Send>,
+        check_local_dir: Option<String>,
+    },
+}
+
 enum Park {
+    Probing {
+        rx: Receiver<Result<(Option<String>, bool), Response>>,
+        host: Host,
+        caller: Caller,
+        args: Option<CreateArgs>,
+    },
     CheckingDir {
         rx: Receiver<Result<String, Response>>,
         plan: Option<Plan>,
@@ -124,7 +143,8 @@ pub(super) fn create(
             return;
         }
     };
-    let prepared = match handle.read_with(cx, |view, cx| prepare(view, &caller, args, cx)) {
+    let prepared = match handle.update(cx, |view, _, cx| prepare_or_probe(view, &caller, &args, cx))
+    {
         Ok(Ok(prepared)) => prepared,
         Ok(Err(response)) => {
             incoming.respond(response);
@@ -135,29 +155,72 @@ pub(super) fn create(
             return;
         }
     };
-    let (plan, check_local_dir) = prepared;
-    let initial = if let Some(dir) = check_local_dir {
-        let (send, rx) = sync_channel(1);
-        let spawned = std::thread::Builder::new()
-            .name("space-dir-check".into())
-            .spawn(move || {
-                let checked = check_local_directory(&dir);
-                let _ = send.send(checked);
-            });
-        if let Err(error) = spawned {
-            tracing::warn!(%error, "Could not start the space folder check");
-            incoming.respond(Response::error(
-                ErrorCode::Failed,
-                "Could not check the requested folder",
-            ));
-            return;
+    let initial = match prepared {
+        PrepareResult::NeedTmuxProbe {
+            host,
+            probe,
+            check_local_dir,
+        } => {
+            let (send, rx) = sync_channel(1);
+            let spawned = std::thread::Builder::new()
+                .name("space-tmux-probe".into())
+                .spawn(move || {
+                    let dir = match check_local_dir {
+                        Some(dir) => match check_local_directory(&dir) {
+                            Ok(canonical) => Some(canonical),
+                            Err(response) => {
+                                let _ = send.send(Err(response));
+                                return;
+                            }
+                        },
+                        None => None,
+                    };
+                    let tmux_ok = probe();
+                    let _ = send.send(Ok((dir, tmux_ok)));
+                });
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "Could not start the tmux availability probe");
+                incoming.respond(Response::error(
+                    ErrorCode::Failed,
+                    "Could not check tmux availability on this host",
+                ));
+                return;
+            }
+            Park::Probing {
+                rx,
+                host,
+                caller,
+                args: Some(args),
+            }
         }
-        Park::CheckingDir {
-            rx,
-            plan: Some(plan),
+        PrepareResult::Ready {
+            plan,
+            check_local_dir: Some(dir),
+        } => {
+            let (send, rx) = sync_channel(1);
+            let spawned = std::thread::Builder::new()
+                .name("space-dir-check".into())
+                .spawn(move || {
+                    let checked = check_local_directory(&dir);
+                    let _ = send.send(checked);
+                });
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "Could not start the space folder check");
+                incoming.respond(Response::error(
+                    ErrorCode::Failed,
+                    "Could not check the requested folder",
+                ));
+                return;
+            }
+            Park::CheckingDir {
+                rx,
+                plan: Some(plan),
+            }
         }
-    } else {
-        match handle.update(cx, |view, window, cx| start_create(view, plan, window, cx)) {
+        PrepareResult::Ready {
+            plan,
+            check_local_dir: None,
+        } => match handle.update(cx, |view, window, cx| start_create(view, plan, window, cx)) {
             Ok(CreateStep::Done(response)) => {
                 incoming.respond(response);
                 return;
@@ -168,7 +231,7 @@ pub(super) fn create(
                 incoming.respond(Response::error(ErrorCode::NoWindow, "The window closed"));
                 return;
             }
-        }
+        },
     };
     let mut state = Some(initial);
     watches.add(
@@ -177,6 +240,54 @@ pub(super) fn create(
         move |cx| {
             let current = state.take()?;
             match current {
+                Park::Probing {
+                    rx,
+                    host,
+                    caller,
+                    mut args,
+                } => match rx.try_recv() {
+                    Err(TryRecvError::Empty) => {
+                        state = Some(Park::Probing {
+                            rx,
+                            host,
+                            caller,
+                            args,
+                        });
+                        None
+                    }
+                    Err(TryRecvError::Disconnected) => Some(Response::error(
+                        ErrorCode::Failed,
+                        "Could not check tmux availability on this host",
+                    )),
+                    Ok(Err(response)) => Some(response),
+                    Ok(Ok((canonical_dir, tmux_ok))) => {
+                        let mut args = args.take()?;
+                        if let Some(canonical) = canonical_dir {
+                            args.cwd = Some(canonical);
+                        }
+                        match handle.update(cx, |view, window, cx| {
+                            view.core_terminals.record_tmux_state(&host, tmux_ok);
+                            let (plan, _) = match prepare(view, &caller, args, cx) {
+                                Ok(prepared) => prepared,
+                                Err(response) => return CreateStep::Done(response),
+                            };
+                            start_create(view, plan, window, cx)
+                        }) {
+                            Ok(CreateStep::Done(response)) => Some(response),
+                            Ok(CreateStep::WaitingHerdr(wait)) => {
+                                state = Some(Park::WaitingHerdr(wait));
+                                None
+                            }
+                            Ok(CreateStep::WaitingKept(wait)) => {
+                                state = Some(Park::WaitingKept(wait));
+                                None
+                            }
+                            Err(_) => {
+                                Some(Response::error(ErrorCode::NoWindow, "The window closed"))
+                            }
+                        }
+                    }
+                },
                 Park::CheckingDir { rx, mut plan } => match rx.try_recv() {
                     Err(TryRecvError::Empty) => {
                         state = Some(Park::CheckingDir { rx, plan });
@@ -270,34 +381,90 @@ fn check_local_directory(dir: &str) -> Result<String, Response> {
     })
 }
 
-fn prepare(
-    view: &SheprdWindow,
-    caller: &Caller,
-    args: CreateArgs,
-    cx: &App,
-) -> Result<(Plan, Option<String>), Response> {
+struct LocatedTarget {
+    index: usize,
+    caller_ws: Option<(Keeper, String)>,
+    default_cwd: Option<String>,
+}
+
+fn locate_target(view: &SheprdWindow, caller: &Caller) -> Result<LocatedTarget, Response> {
     let caller_addressed = caller.workspace_id.is_some()
         || caller.terminal_id.is_some()
         || caller.pane_id.is_some()
         || caller.daemon_socket.is_some();
-    let (index, caller_ws, default_cwd) = if caller_addressed {
+    if caller_addressed {
         let found = find(view, caller)?;
         let keeper = if found.herdr.is_some() {
             Keeper::Herdr1
         } else {
             Keeper::App
         };
-        let cwd = (!found.workspace.cwd.is_empty()).then_some(found.workspace.cwd);
-        (found.index, Some((keeper, found.workspace.id)), cwd)
+        let default_cwd = (!found.workspace.cwd.is_empty()).then_some(found.workspace.cwd);
+        Ok(LocatedTarget {
+            index: found.index,
+            caller_ws: Some((keeper, found.workspace.id)),
+            default_cwd,
+        })
     } else {
         if view.endpoints.get(view.selected_endpoint).is_none() {
             return Err(not_found("The window has no host"));
         }
-        let cwd = view
+        let default_cwd = view
             .front_workspace_cwd()
             .map(|path| path.to_string_lossy().into_owned());
-        (view.selected_endpoint, None, cwd)
-    };
+        Ok(LocatedTarget {
+            index: view.selected_endpoint,
+            caller_ws: None,
+            default_cwd,
+        })
+    }
+}
+
+fn prepare_or_probe(
+    view: &mut SheprdWindow,
+    caller: &Caller,
+    args: &CreateArgs,
+    cx: &App,
+) -> Result<PrepareResult, Response> {
+    let LocatedTarget {
+        index, caller_ws, ..
+    } = locate_target(view, caller)?;
+    let caller_ref = caller_ws
+        .as_ref()
+        .map(|(keeper, id)| (*keeper, id.as_str()));
+    if view.space_needs_tmux_probe(index, args.backend, caller_ref, cx) {
+        let endpoint = &view.endpoints[index];
+        let check_local_dir = (!endpoint.connection.target.is_remote())
+            .then(|| args.cwd.clone())
+            .flatten();
+        let host = Host::of(&crate::browser::scope(endpoint));
+        if let Some(probe) = view.probe_tmux_provider(&host) {
+            return Ok(PrepareResult::NeedTmuxProbe {
+                host,
+                probe,
+                check_local_dir,
+            });
+        }
+        view.core_terminals.record_tmux_state(&host, false);
+    }
+    let (plan, check_local_dir) = prepare(view, caller, args.clone(), cx)?;
+    Ok(PrepareResult::Ready {
+        plan,
+        check_local_dir,
+    })
+}
+
+fn prepare(
+    view: &SheprdWindow,
+    caller: &Caller,
+    args: CreateArgs,
+    cx: &App,
+) -> Result<(Plan, Option<String>), Response> {
+    let LocatedTarget {
+        index,
+        caller_ws,
+        default_cwd,
+    } = locate_target(view, caller)?;
     let caller_ref = caller_ws
         .as_ref()
         .map(|(keeper, id)| (*keeper, id.as_str()));

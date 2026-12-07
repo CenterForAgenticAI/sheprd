@@ -8,7 +8,7 @@ use sheprd_backend::TerminalId;
 const ALL: Availability = Availability {
     herdr: true,
     core: true,
-    tmux: true,
+    tmux: TmuxState::Available,
 };
 
 #[test]
@@ -38,10 +38,27 @@ fn explicit_backend_wins_when_available_and_fails_when_not() {
             Availability {
                 herdr: true,
                 core: true,
-                tmux: false,
+                tmux: TmuxState::Unavailable,
             },
         ),
         None
+    );
+    // Explicit --backend tmux may still proceed when availability is Unknown,
+    // keeping unknown separate from a confirmed failure.
+    assert_eq!(
+        pick(
+            Some(TerminalBackend::Tmux),
+            Some(TerminalBackend::Core),
+            Counts::default(),
+            None,
+            TerminalBackend::Core,
+            Availability {
+                herdr: true,
+                core: true,
+                tmux: TmuxState::Unknown,
+            },
+        ),
+        Some(TerminalBackend::Tmux)
     );
 }
 
@@ -78,10 +95,67 @@ fn last_used_wins_over_most_used_when_available() {
             Availability {
                 herdr: false,
                 core: true,
-                tmux: true,
+                tmux: TmuxState::Available,
             },
         ),
         Some(TerminalBackend::Tmux)
+    );
+    // Automatic choice does NOT select tmux when its availability is Unknown
+    // or Unavailable, falling back to a working backend instead.
+    let unknown_tmux = Availability {
+        herdr: true,
+        core: true,
+        tmux: TmuxState::Unknown,
+    };
+    assert_eq!(
+        pick(
+            None,
+            Some(TerminalBackend::Tmux),
+            Counts::default(),
+            None,
+            TerminalBackend::Core,
+            unknown_tmux,
+        ),
+        Some(TerminalBackend::Core)
+    );
+    assert!(unknown_tmux.needs_tmux_probe(
+        None,
+        Some(TerminalBackend::Tmux),
+        Counts::default(),
+        None,
+        TerminalBackend::Core,
+    ));
+    // When Core is already last-used and available, no tmux probe is needed.
+    assert!(!unknown_tmux.needs_tmux_probe(
+        None,
+        Some(TerminalBackend::Core),
+        Counts::default(),
+        None,
+        TerminalBackend::Core,
+    ));
+    // Confirmed unavailable tmux never requests a probe and falls back cleanly.
+    let no_tmux = Availability {
+        herdr: true,
+        core: false,
+        tmux: TmuxState::Unavailable,
+    };
+    assert!(!no_tmux.needs_tmux_probe(
+        None,
+        Some(TerminalBackend::Tmux),
+        Counts::default(),
+        None,
+        TerminalBackend::Tmux,
+    ));
+    assert_eq!(
+        pick(
+            None,
+            Some(TerminalBackend::Tmux),
+            Counts::default(),
+            None,
+            TerminalBackend::Tmux,
+            no_tmux,
+        ),
+        Some(TerminalBackend::Herdr)
     );
 }
 
@@ -174,7 +248,7 @@ fn empty_counts_fall_back_to_configured_then_available() {
             Availability {
                 herdr: false,
                 core: true,
-                tmux: false,
+                tmux: TmuxState::Unavailable,
             },
         ),
         Some(TerminalBackend::Core)
@@ -189,7 +263,7 @@ fn empty_counts_fall_back_to_configured_then_available() {
             Availability {
                 herdr: false,
                 core: false,
-                tmux: false,
+                tmux: TmuxState::Unavailable,
             },
         ),
         None
@@ -254,6 +328,68 @@ fn counts_open_spaces_across_herdr_core_and_tmux(cx: &mut gpui::TestAppContext) 
                 view.space_backend_for(0, None, None, cx),
                 Some(TerminalBackend::Core)
             );
+        });
+    });
+}
+
+#[gpui::test]
+fn unprobed_and_unavailable_tmux_fall_back_to_working_backend(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            // Fresh host with no tmux tabs starts as Unknown (not Available) when
+            // tmux is compiled in, or Unavailable when built without tmux.
+            let initial = view.space_backend_availability(0, cx);
+            assert_eq!(
+                initial.tmux,
+                if cfg!(feature = "tmux") {
+                    TmuxState::Unknown
+                } else {
+                    TmuxState::Unavailable
+                }
+            );
+            // User last used tmux locally, but this host has not confirmed tmux yet:
+            // automatic pick must not blindly choose tmux, and signals a probe when
+            // tmux is compiled in.
+            Remembered::record_space_backend(TerminalBackend::Tmux, cx);
+            assert_eq!(
+                view.space_needs_tmux_probe(0, None, None, cx),
+                cfg!(feature = "tmux")
+            );
+            assert_eq!(
+                view.space_backend_for(0, None, None, cx),
+                Some(TerminalBackend::Core)
+            );
+
+            // Recording a confirmed tmux failure keeps it Unavailable (no probe)
+            // and falls back to Herdr 2.
+            view.core_terminals.record_tmux_state(&Host::Local, false);
+            assert_eq!(
+                view.space_backend_availability(0, cx).tmux,
+                TmuxState::Unavailable
+            );
+            assert!(!view.space_needs_tmux_probe(0, None, None, cx));
+            assert_eq!(
+                view.space_backend_for(0, None, None, cx),
+                Some(TerminalBackend::Core)
+            );
+
+            // Recording confirmed tmux availability enables automatic selection.
+            #[cfg(feature = "tmux")]
+            {
+                view.core_terminals.record_tmux_state(&Host::Local, true);
+                assert_eq!(
+                    view.space_backend_availability(0, cx).tmux,
+                    TmuxState::Available
+                );
+                assert!(!view.space_needs_tmux_probe(0, None, None, cx));
+                assert_eq!(
+                    view.space_backend_for(0, None, None, cx),
+                    Some(TerminalBackend::Tmux)
+                );
+            }
         });
     });
 }

@@ -1,9 +1,13 @@
 //! Choosing which backend (`herdr`, `herdr-core`, or `tmux`) a new Sheprd
 //! space runs on: the one the user used last when the host can run it, else
 //! the one with the most open spaces, else the configured terminal backend.
-use crate::{SheprdWindow, browser::scope, core_terminals::Host};
+use crate::{
+    SheprdWindow,
+    browser::{Location, Scope, Store, scope},
+    core_terminals::{Host, TmuxState, target_supports_tmux},
+};
 use gpui::App;
-use sheprd_backend::TerminalBackend;
+use sheprd_backend::{TerminalBackend, TerminalId};
 use sheprd_session::Keeper;
 
 const ORDER: [TerminalBackend; 3] = [
@@ -44,20 +48,54 @@ impl Counts {
 }
 
 /// Which terminal backends a host can create a space on right now.
+///
+/// Keeps tmux's unknown reachability separate from a confirmed failure so
+/// automatic selection only picks tmux once the target host is known to run it,
+/// while callers can probe unknown hosts off the UI thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Availability {
     pub(crate) herdr: bool,
     pub(crate) core: bool,
-    pub(crate) tmux: bool,
+    pub(crate) tmux: TmuxState,
 }
 
 impl Availability {
-    pub(crate) fn supports(self, backend: TerminalBackend) -> bool {
+    /// Whether `backend` may be chosen automatically without prompting/probing.
+    pub(crate) fn supports_auto(self, backend: TerminalBackend) -> bool {
         match backend {
             TerminalBackend::Herdr => self.herdr,
             TerminalBackend::Core => self.core,
-            TerminalBackend::Tmux => self.tmux,
+            TerminalBackend::Tmux => self.tmux == TmuxState::Available,
         }
+    }
+
+    /// Whether an explicit request for `backend` may proceed on this host.
+    pub(crate) fn supports_explicit(self, backend: TerminalBackend) -> bool {
+        match backend {
+            TerminalBackend::Herdr => self.herdr,
+            TerminalBackend::Core => self.core,
+            TerminalBackend::Tmux => self.tmux != TmuxState::Unavailable,
+        }
+    }
+
+    /// Whether an automatic choice would select tmux if the host supports it,
+    /// and tmux availability on that host is still unknown.
+    pub(crate) fn needs_tmux_probe(
+        self,
+        explicit: Option<TerminalBackend>,
+        last: Option<TerminalBackend>,
+        counts: Counts,
+        caller: Option<TerminalBackend>,
+        configured: TerminalBackend,
+    ) -> bool {
+        if explicit.is_some() || self.tmux != TmuxState::Unknown {
+            return false;
+        }
+        let optimistic = Self {
+            tmux: TmuxState::Available,
+            ..self
+        };
+        pick(None, last, counts, caller, configured, optimistic) == Some(TerminalBackend::Tmux)
     }
 }
 
@@ -72,7 +110,7 @@ pub(crate) fn most_used(
 ) -> Option<TerminalBackend> {
     let best = ORDER
         .into_iter()
-        .filter(|&backend| available.supports(backend))
+        .filter(|&backend| available.supports_auto(backend))
         .map(|backend| counts.get(backend))
         .max()
         .unwrap_or(0);
@@ -80,7 +118,7 @@ pub(crate) fn most_used(
         return None;
     }
     let tied =
-        |backend: TerminalBackend| available.supports(backend) && counts.get(backend) == best;
+        |backend: TerminalBackend| available.supports_auto(backend) && counts.get(backend) == best;
     if let Some(caller) = caller.filter(|&backend| tied(backend)) {
         return Some(caller);
     }
@@ -92,7 +130,7 @@ pub(crate) fn most_used(
 
 /// Picks the backend for a new space:
 /// 1. `explicit`, if requested (returning `None` if unavailable on the host).
-/// 2. `last` (what the user last used), if available.
+/// 2. `last` (what the user last used), if confirmed available.
 /// 3. The available backend with the most open spaces (`counts`).
 /// 4. `configured` (Settings > Terminal backend), then `caller`, then `ORDER`.
 pub(crate) fn pick(
@@ -104,33 +142,46 @@ pub(crate) fn pick(
     available: Availability,
 ) -> Option<TerminalBackend> {
     if let Some(backend) = explicit {
-        return available.supports(backend).then_some(backend);
+        return available.supports_explicit(backend).then_some(backend);
     }
-    if let Some(last) = last.filter(|&backend| available.supports(backend)) {
+    if let Some(last) = last.filter(|&backend| available.supports_auto(backend)) {
         return Some(last);
     }
     if let Some(most) = most_used(counts, caller, configured, available) {
         return Some(most);
     }
-    if available.supports(configured) {
+    if available.supports_auto(configured) {
         return Some(configured);
     }
-    if let Some(caller) = caller.filter(|&backend| available.supports(backend)) {
+    if let Some(caller) = caller.filter(|&backend| available.supports_auto(backend)) {
         return Some(caller);
     }
     ORDER
         .into_iter()
-        .find(|&backend| available.supports(backend))
+        .find(|&backend| available.supports_auto(backend))
+}
+
+fn store_has_tmux_tab(scope: &Scope, cx: &App) -> bool {
+    cx.try_global::<Store>().is_some_and(|store| {
+        store.tabs().any(|tab| {
+            tab.scope == *scope
+                && matches!(
+                    &tab.location,
+                    Some(Location::CoreTerminal { panes, .. })
+                        if panes.terminals().into_iter().any(TerminalId::is_tmux)
+                )
+        })
+    })
 }
 
 impl SheprdWindow {
     /// Which backends host `index` can create a space on right now.
-    pub(crate) fn space_backend_availability(&self, index: usize) -> Availability {
+    pub(crate) fn space_backend_availability(&self, index: usize, cx: &App) -> Availability {
         let Some(endpoint) = self.endpoints.get(index) else {
             return Availability {
                 herdr: false,
                 core: false,
-                tmux: false,
+                tmux: TmuxState::Unavailable,
             };
         };
         let live = self.live_at(index);
@@ -143,7 +194,22 @@ impl SheprdWindow {
         let host = Host::of(&scope);
         let host_enabled = matches!(host, Host::Local) || self.saved_target(&scope).is_some();
         let core = host_enabled && !self.core_terminals.lacks_core(&host);
-        let tmux = cfg!(feature = "tmux") && host_enabled;
+        let tmux = if !cfg!(feature = "tmux") || !host_enabled {
+            TmuxState::Unavailable
+        } else if let Host::Remote(ref remote_scope) = host
+            && self
+                .saved_target(remote_scope)
+                .is_none_or(|target| !target_supports_tmux(target))
+        {
+            TmuxState::Unavailable
+        } else {
+            match self.core_terminals.tmux_state(&host) {
+                TmuxState::Available => TmuxState::Available,
+                TmuxState::Unavailable => TmuxState::Unavailable,
+                TmuxState::Unknown if store_has_tmux_tab(&scope, cx) => TmuxState::Available,
+                TmuxState::Unknown => TmuxState::Unknown,
+            }
+        };
         Availability { herdr, core, tmux }
     }
 
@@ -202,7 +268,7 @@ impl SheprdWindow {
         caller_workspace: Option<(Keeper, &str)>,
         cx: &App,
     ) -> Option<TerminalBackend> {
-        let available = self.space_backend_availability(index);
+        let available = self.space_backend_availability(index, cx);
         let last = crate::worktree_landing::Remembered::space_backend(cx);
         let counts = self.space_backend_counts(index, cx);
         let caller = caller_workspace
@@ -215,6 +281,23 @@ impl SheprdWindow {
             self.config.terminal_backend,
             available,
         )
+    }
+
+    /// Whether host `index` should be probed for tmux off the UI thread before
+    /// finalizing an automatic backend choice.
+    pub(crate) fn space_needs_tmux_probe(
+        &self,
+        index: usize,
+        explicit: Option<TerminalBackend>,
+        caller_workspace: Option<(Keeper, &str)>,
+        cx: &App,
+    ) -> bool {
+        let available = self.space_backend_availability(index, cx);
+        let last = crate::worktree_landing::Remembered::space_backend(cx);
+        let counts = self.space_backend_counts(index, cx);
+        let caller = caller_workspace
+            .and_then(|(keeper, id)| self.workspace_single_backend(index, keeper, id, cx));
+        available.needs_tmux_probe(explicit, last, counts, caller, self.config.terminal_backend)
     }
 
     /// Records `backend` as the terminal backend last used to create a space
