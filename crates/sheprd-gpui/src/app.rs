@@ -221,7 +221,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         });
     }
     crate::endpoint::watch_network();
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::app_badge::install(cx);
     cx.on_action(|_: &Quit, cx| crate::machine::request_quit(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());

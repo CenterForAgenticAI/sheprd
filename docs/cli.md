@@ -178,7 +178,7 @@ opened a network socket.
 | `browser back\|forward ID` | |
 | `browser zoom ID +\|-\|reset\|PERCENT` | Zoom a page tab a step, back to 100%, or to 50-300%; the tab keeps it |
 | `browser text ID` | Read the page’s text in the background |
-| `browser screenshot ID PATH` | Capture the page without selecting the tab, at most 2000 px a side (macOS). Both screenshot and text report busy if an inactive Mac window would need to create the page |
+| `browser screenshot ID PATH` | Capture the page without selecting the tab, at most 2000 px a side (macOS and Linux X11/XWayland). Both screenshot and text report busy if an inactive Mac window would need to create the page |
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
@@ -600,7 +600,7 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone show TEXT` | A note on the phone, from this computer's agent (at most 500 characters); tapping it opens the caller's chat |
 | `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
 | `phone luau DIR --reset` | Back to the bundled Luau of that screen |
-| `phone share FILE` | Publish a private copy on this computer and print its seven-day iOS chat link. With `--json`, read the `url` field |
+| `phone share FILE` | Publish a private copy on this computer and print its seven-day chat link. With `--json`, read the `url` field. For an iOS (`.ipa`) or Android (`.apk`) app, also open its install link on a relay that serves them and print its page; `--json` adds `install` (`page`, `install`, `title`, `version`), or `install_error` |
 | `phone links [COMPUTER]` | How the phone reaches each paired computer: status, why it is offline, the address in use, and when it was last seen. With COMPUTER (its name on the phone or device id there), also each address's last try (trying, answered, or failed and why) in the order the phone tries them, then the relay, and the phone's recent link log. Only this computer's own entry names its addresses, device id, and log; another computer's gives each try by kind of address (Tailscale, Local network, relay) and its result. Refused while the app is locked |
 | `phone retry [COMPUTER]` | The phone retries every link not online at once, or reconnects COMPUTER's. Works while the app is locked, where COMPUTER is ignored so the answer never says which computers are paired |
 | `phone open computer COMPUTER` | Show a paired computer's page, with its addresses and their last tries |

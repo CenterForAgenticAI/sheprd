@@ -84,7 +84,8 @@ rcgen                    = { optional = true, workspace = true }
 rustls                   = { optional = true, workspace = true }
 rustls-platform-verifier = { optional = true, workspace = true }
 secrecy                  = { optional = true, workspace = true }
-tokio                    = { optional = true, workspace = true }
+# `io-util`: the in-process pipe an install link's fetch is spliced to.
+tokio                    = { features = ["io-util"], optional = true, workspace = true }
 tokio-rustls             = { optional = true, workspace = true }
 tokio-tungstenite        = { optional = true, workspace = true }
 tracing                  = { optional = true, workspace = true }

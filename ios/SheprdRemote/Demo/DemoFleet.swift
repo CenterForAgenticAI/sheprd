@@ -16,8 +16,40 @@ enum DemoFleet {
     static func machines(now: Date = .now) -> [Fleet.Machine] {
         computers.map { computer in
             Fleet.Machine(computer: computer, status: .online(origin: DemoData.origin),
-                          home: DemoData.home(of: computer.device, now: now), stale: false, updated: now, watching: true)
+                          home: scaled(DemoData.home(of: computer.device, now: now)), stale: false, updated: now, watching: true)
         }
+    }
+
+    /// `-demoScale N` repeats each computer's workspaces N times, so Home
+    /// lists as many agents as a busy fleet does (`HomeBench`).
+    private static func scaled(_ home: Home?) -> Home? {
+        #if DEBUG
+        let times = UserDefaults.standard.integer(forKey: "demoScale")
+        guard times > 1, var home else { return home }
+        let workspaces = home.workspaces
+        home.workspaces = (0..<times).flatMap { copy in
+            workspaces.map { workspace in
+                guard copy > 0 else { return workspace }
+                var workspace = workspace
+                workspace.id += "-\(copy)"
+                workspace.label += " \(copy)"
+                workspace.chats = workspace.chats.map { chat in
+                    var chat = chat
+                    chat.pane += "-\(copy)"
+                    return chat
+                }
+                workspace.terminals = workspace.terminals.map { terminal in
+                    var terminal = terminal
+                    terminal.tab += "-\(copy)"
+                    return terminal
+                }
+                return workspace
+            }
+        }
+        return home
+        #else
+        return home
+        #endif
     }
 
     /// Opening a chat reads its reply in the in-memory demo, just as a

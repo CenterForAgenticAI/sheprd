@@ -19,4 +19,11 @@ struct SharedFileLinkTests {
             #expect(SharedFileLink(url) == nil)
         }
     }
+
+    @Test func knowsAnIOSAppFromItsExtension() throws {
+        for (name, app) in [("Sheprd.ipa", true), ("Sheprd.IPA", true), ("ipa", false), ("demo.mp4", false)] {
+            let url = try #require(URL(string: prefix + name))
+            #expect(SharedFileLink(url)?.isApp == app, "\(name)")
+        }
+    }
 }

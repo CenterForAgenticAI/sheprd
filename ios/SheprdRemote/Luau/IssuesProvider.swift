@@ -13,7 +13,7 @@ import UIKit
 /// `{ refresh = true }`, `{ resetFilter = true }`, `{ github = true }`,
 /// `{ worktree = id }`, `{ device = id, workspace = id }`, and `{ web = id }`.
 @MainActor
-final class IssuesProvider: Provider {
+final class IssuesProvider: Provider, MoonListProvider {
     let name = "issues"
 
     var openWorkspace: (WorkspaceKey) -> Void = { _ in }
@@ -21,12 +21,17 @@ final class IssuesProvider: Provider {
     var openPage: (URL) -> Void = { _ in }
     var openGitHubSettings: () -> Void = {}
     var resetFilter: () -> Void = {}
+    var isScrolling: () -> Bool = { false }
 
     private let model: AppModel
     private var link: ProviderLink?
     private var query = ""
     private var refreshing = false
+    private var paused = false
+    private var stale = false
+    private var queued = false
     private var last = IssuesSnapshot()
+    private var hasPublished = false
 
     private var direct: GitHubDirect { GitHubDirect.shared }
 
@@ -36,6 +41,26 @@ final class IssuesProvider: Provider {
 
     func start(_ link: ProviderLink) {
         self.link = link
+        follow()
+    }
+
+    func pause() {
+        paused = true
+        queued = false
+        stale = false
+    }
+
+    func resume() {
+        let wasPaused = paused
+        paused = false
+        if wasPaused || !hasPublished {
+            follow()
+        }
+    }
+
+    func settleIfNeeded() {
+        guard stale, !paused, !isScrolling() else { return }
+        stale = false
         follow()
     }
 
@@ -75,8 +100,41 @@ final class IssuesProvider: Provider {
     }
 
     private func follow() {
+        guard !paused else { return }
+        queued = false
+        stale = false
         withObservationTracking { publish() } onChange: { [weak self] in
-            Task { @MainActor in self?.follow() }
+            Task { @MainActor in self?.modelChanged() }
+        }
+    }
+
+    private func modelChanged() {
+        guard !paused else { return }
+        if isScrolling() {
+            if !stale {
+                stale = true
+                settleSoon()
+            }
+            return
+        }
+        guard !queued else { return }
+        queued = true
+        Task { @MainActor [weak self] in
+            guard let self, self.queued, !self.paused else { return }
+            self.follow()
+        }
+    }
+
+    private func settleSoon() {
+        Task { @MainActor [weak self] in
+            while let self, self.stale, !self.paused {
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !self.paused else { return }
+                if !self.isScrolling() {
+                    self.settleIfNeeded()
+                    return
+                }
+            }
         }
     }
 
@@ -112,7 +170,7 @@ final class IssuesProvider: Provider {
 
     private func publish() {
         guard let link else { return }
-        last = IssuesSnapshot(
+        let next = IssuesSnapshot(
             lists: direct.issueLists,
             loading: direct.loadingIssueLists,
             refreshing: refreshing,
@@ -122,6 +180,9 @@ final class IssuesProvider: Provider {
             device: UIDevice.current.model,
             computers: computers
         )
+        if hasPublished, next.value == last.value { return }
+        last = next
+        hasPublished = true
         link.publish(last.value)
     }
 }
