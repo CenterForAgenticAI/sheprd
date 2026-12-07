@@ -162,7 +162,7 @@ impl Localize for Error {
             Self::Path { path: file, source } => {
                 fl!("error-path", path = path(file), error = source.localize())
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::PopupOpener => fl!("error-popup-opener"),
             Self::PortForward(error) => error.localize(),
             Self::PreferencesPath => fl!("error-preferences-path"),

@@ -153,3 +153,7 @@ mod en_xa;
 /// Terminal padding beside a page; only builds that show pages open one.
 #[cfg(any(target_os = "macos", windows))]
 mod terminal_padding;
+
+/// Popup window.close() and NewWindow fallback adoption in editor groups.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod popups;

@@ -50,7 +50,7 @@ mod page;
 mod page_keys;
 #[cfg(target_os = "macos")]
 mod parking;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod popup;
 mod preview;
 mod px0;
