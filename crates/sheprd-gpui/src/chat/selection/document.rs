@@ -478,6 +478,7 @@ impl Builder {
                 // text. A range across it must never reveal the hidden payload.
                 Part::Diagram { .. }
                 | Part::Html { .. }
+                | Part::Luau { .. }
                 | Part::Widget(_)
                 | Part::Screen(_)
                 | Part::Interaction(_)

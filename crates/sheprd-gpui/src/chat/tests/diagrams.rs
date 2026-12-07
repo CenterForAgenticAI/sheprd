@@ -188,14 +188,10 @@ fn switching_diagrams_closes_message_pages_and_forgets_part_choices(cx: &mut Tes
     };
     view.update(cx, |view, _| {
         let pane = view.chats.pane_mut("w1:p1").unwrap();
-        pane.pages.push(ChatPage {
-            key: html,
-            id: crate::browser::TabId::panel(9_001),
-        });
-        pane.pages.push(ChatPage {
-            key: tool,
-            id: crate::browser::TabId::panel(9_002),
-        });
+        pane.pages
+            .push(ChatPage::new(html, crate::browser::TabId::panel(9_001)));
+        pane.pages
+            .push(ChatPage::new(tool, crate::browser::TabId::panel(9_002)));
         pane.code.set_shows_code(html, true);
         pane.code.set_diagram_source(
             PageKey {

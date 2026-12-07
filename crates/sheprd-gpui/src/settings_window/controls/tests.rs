@@ -46,8 +46,8 @@ fn notification_rows_stack_inside_the_body_and_descriptions_wrap(cx: &mut TestAp
             // so the titles are what stack.
             for title_id in [
                 "notif-delivery-title",
+                "notif-when-closed-title",
                 "notif-finished-title",
-                "notif-show-title",
                 "notif-delay-title",
                 "notif-position-title",
                 "notif-sound-title",
@@ -65,17 +65,9 @@ fn notification_rows_stack_inside_the_body_and_descriptions_wrap(cx: &mut TestAp
                 previous_top = title.top();
             }
             if width == 680. {
-                // The delay row is local, so it keeps its description on
-                // every platform. The shared delivery row shows it only where
-                // Herdr's file is writable; elsewhere its reason replaces it.
-                let mut wrapping = vec!["notif-delay-description"];
-                if cfg!(unix) {
-                    wrapping.push("notif-delivery-description");
-                } else {
-                    assert!(cx.debug_bounds("notif-delivery-description").is_none());
-                    assert!(cx.debug_bounds("notif-delivery-reason").is_some());
-                }
-                for id in wrapping {
+                // Both rows are Sheprd's own, so they keep their
+                // descriptions on every platform.
+                for id in ["notif-delay-description", "notif-delivery-description"] {
                     let note = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
                     assert!(note.size.height > px(18.), "narrow {id} must wrap");
                 }

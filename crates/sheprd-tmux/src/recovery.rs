@@ -1,5 +1,6 @@
-//! Reopen a saved pane on a new host boot. Only a login shell or an exact
-//! provider session may be resumed. A provider may keep its history outside
+//! Reopen a saved pane on a new host boot, or on the same boot once the tmux
+//! server that ran it has stopped. Only a login shell or an exact provider
+//! session may be resumed; a chat's helper proves its old agent gone first. A provider may keep its history outside
 //! the default location, so its session directory overrides travel with it.
 use super::{Error, Result, Tmux};
 use base64::Engine as _;
@@ -192,7 +193,8 @@ impl Tmux {
     }
 
     /// The remote service can resume an explicitly recorded chat after a
-    /// host reboot even if the desktop stays closed. Shells require a view.
+    /// host reboot or a stopped tmux server even if the desktop stays
+    /// closed. Shells require a view.
     pub fn recover_chat(&self, id: &TerminalId) -> Result<Option<TerminalInfo>> {
         self.recover_saved(id, true)
     }
@@ -224,7 +226,7 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
-    fn only_a_new_boot_can_revive_an_open_saved_pane() {
+    fn a_recipe_without_its_server_reopens_only_on_a_new_boot() {
         let dir = tempfile::tempdir().unwrap();
         let id = Tmux::named_id("qa").unwrap();
         let run = |action, json| {
@@ -257,6 +259,70 @@ mod tests {
         assert_eq!(run("read", ""), "shell\n");
         run("forget", "");
         assert_eq!(run("read", ""), "");
+    }
+
+    /// A PID no process holds: a child that already ended.
+    fn ended_pid() -> u32 {
+        let mut child = sheprd_client::new_command("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
+    }
+
+    #[test]
+    fn a_pane_reopens_on_the_same_boot_only_once_its_server_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = Tmux::named_id("same-boot").unwrap();
+        let run = |action, json, server: Option<u32>| {
+            let mut cmd = sheprd_client::new_command("/bin/sh");
+            cmd.env("XDG_STATE_HOME", dir.path()).env_remove("TMUX");
+            if let Some(server) = server {
+                cmd.env("TMUX", format!("/tmp/tmux-1/sheprd,{server},0"));
+            }
+            let out = cmd
+                .args(["-c", &script(action, &id, json).unwrap()])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{action}: {:?}", out.stderr);
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let file = dir.path().join("herdr/acp/restore/tmux").join(id.as_str());
+        let live = std::process::id();
+        let gone = ended_pid();
+
+        // The server that runs the chat is alive: nothing to reopen.
+        run("chat", "chat", Some(live));
+        assert_eq!(run("read", "", None), "");
+        // A desktop's own TMUX never stamps a recipe.
+        run("chat", "chat", None);
+        assert_eq!(run("read", "", Some(gone)), "");
+
+        // That server stopped: the chat reopens, once.
+        run("chat", "chat", Some(gone));
+        assert_eq!(run("read", "", None), "chat\n");
+        run("claim", "chat", Some(live));
+        let claimed = fs::read_to_string(file.with_extension("chat")).unwrap();
+        assert_eq!(claimed.lines().nth(1), Some("chat"));
+        assert!(
+            !claimed.lines().next().unwrap().contains(' '),
+            "a claim stamps the boot alone: {claimed:?}"
+        );
+        assert_eq!(run("read", "", None), "", "a failed resume is not retried");
+
+        // A shell keeps its server stamp when it moves.
+        run("shell", "started", Some(gone));
+        run("cwd", "moved", None);
+        run("close-chat", "", None);
+        assert_eq!(run("read", "", None), "moved\n");
+        fs::write(file.with_extension("agent"), "{}").unwrap();
+        fs::write(file.with_extension("lock"), "").unwrap();
+        run("forget", "", None);
+        assert!(!file.with_extension("agent").exists());
+        assert!(!file.with_extension("lock").exists());
+        assert_eq!(run("read", "", None), "");
     }
 
     #[test]

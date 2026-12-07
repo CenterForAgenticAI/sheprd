@@ -130,9 +130,10 @@ as arguments, so the runner must not have untrusted local users. No GUI executab
 is run, including for version probing. Signing works on a copy of the input app.
 
 The bundle holds `Contents/MacOS/sheprd`, the `sheprd-acp` chat runner,
-`sheprd-remote-control`, `sheprd-automate`, `sheprd-nearby`, and the pinned
-upstream `herdr-core`. Packaging takes the helpers from beside each architecture's
-`sheprd` and includes real legacy `herdr-*` helper copies for saved service paths.
+`sheprd-remote-control`, `sheprd-automate`, `sheprd-notify`, `sheprd-nearby`, and
+the pinned upstream `herdr-core`. Packaging takes the helpers from beside each
+architecture's `sheprd` and includes real legacy `herdr-*` helper copies for saved
+service paths (none for `sheprd-notify`, which is newer than the rename).
 All helpers and their compatibility copies are signed first without the
 app's entitlements, then `sheprd`, then the bundle, all with hardened runtime and secure
 timestamps. The zipped app must receive JSON status `Accepted`, then the app is
@@ -156,7 +157,8 @@ the Windows target graphs, each the app's joined with those of the programs ship
 The caller must supply the matching release binary; packaging does not cross-build
 or resolve shared libraries. Output is `Sheprd-VERSION-TARGET.tar.gz`, with a
 same-named root containing `bin/sheprd`, `bin/sheprd-acp`,
-`bin/sheprd-remote-control`, `bin/sheprd-automate`, and `bin/sheprd-nearby`, the
+`bin/sheprd-remote-control`, `bin/sheprd-automate`, `bin/sheprd-notify`, the
+daemon that posts notifications while the app is closed, and `bin/sheprd-nearby`, the
 Bluetooth helper for nearby pairing and presence (all taken from beside the binary), a scalable SVG icon, desktop entry, license and
 notice under `share/`, plus `herdr-gpui -> sheprd` and real legacy helper copies.
 The relative main-command symlink follows standalone updates to `sheprd`.
@@ -207,7 +209,8 @@ zip tool) writes one `Sheprd-VERSION-TARGET.zip` per target with a same-named ro
 containing `sheprd.exe`, the windowed `sheprd-launcher.exe` that the
 installer's Start menu shortcut opens, `sheprd-acp.exe`, which the app starts
 chats with, `sheprd-remote-control.exe`, the remote control daemon it runs as a
-scheduled task, `sheprd-automate.exe`, the automation daemon, and
+scheduled task, `sheprd-automate.exe`, the automation daemon,
+`sheprd-notify.exe`, which posts notifications while the app is closed, and
 `sheprd-nearby.exe`, the Bluetooth helper for nearby pairing and presence (all
 taken from beside `BINARY`), the pinned `herdr-core.exe`, real legacy executable
 and helper copies, and `licenses/` holding the same license
@@ -264,7 +267,7 @@ fails instead of falling back to unsigned. When signing is on:
 2. `azure/login` signs in to Azure with the job's OIDC token, and
    `azure/artifact-signing-action` signs `sheprd.exe`,
    `sheprd-launcher.exe`, `sheprd-acp.exe`, `sheprd-remote-control.exe`,
-   `sheprd-automate.exe`, `sheprd-nearby.exe`, and `herdr-core.exe` with SHA-256 and an RFC 3161 timestamp from
+   `sheprd-automate.exe`, `sheprd-notify.exe`, `sheprd-nearby.exe`, and `herdr-core.exe` with SHA-256 and an RFC 3161 timestamp from
    `http://timestamp.acs.microsoft.com`.
 3. `windows-signing.py repack` refuses unless the tree holds exactly the zip's
    files and each executable differs from the tested one only by its appended

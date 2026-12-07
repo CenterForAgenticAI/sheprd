@@ -157,7 +157,7 @@ pub(crate) fn follow(link: Link, handle: MainWindow, cx: &mut App) -> Response {
 fn follow_link(link: Link, handle: MainWindow, cx: &mut App) -> Result<Response, Refusal> {
     match link {
         Link::Notification { tag } => {
-            if crate::window::system_notifications::open(&tag, cx) {
+            if crate::window::system_notifications::open_link(&tag, cx) {
                 // i18n: data
                 Ok(Response::done("Opened the notification's pane"))
             } else {

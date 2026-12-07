@@ -1,6 +1,6 @@
 # Herdr 2 clipboard images and file delivery
 
-Herdr 2 terminal views acquire clipboard contents on a background worker using
+Herdr 2 and tmux terminal views (one `CoreTerminalView`) acquire clipboard contents on a background worker using
 the same bounded native reader and image preparation as Herdr 1. Copied files
 take precedence over text, then bitmap images. PNG/JPEG/GIF/WebP/BMP and TIFF
 clipboard conversion follow the existing image limits and resize policy.

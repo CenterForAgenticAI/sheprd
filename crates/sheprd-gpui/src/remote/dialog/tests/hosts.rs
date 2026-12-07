@@ -50,10 +50,9 @@ fn allowing_a_phone_allows_the_machines_left_ticked(cx: &mut TestAppContext) {
             vec![known("ssh:1", "devbox"), known("ssh:2", "gpu box")],
         );
     });
-    open(&view, cx);
     // The window's own endpoints would replace the list on its next poll.
     view.update(cx, |view, _| {
-        view.menu.remote_pairing.as_mut().unwrap().hosts = super::super::hosts::choices(vec![
+        view.dialog.hosts = super::super::hosts::choices(vec![
             known("ssh:1", "devbox").host,
             known("ssh:2", "gpu box").host,
         ]);
@@ -85,7 +84,7 @@ fn allowing_a_phone_allows_the_machines_left_ticked(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_later_request_is_asked_about_and_closing_declines(cx: &mut TestAppContext) {
     LOG.lock().unwrap().clear();
-    let (view, cx) = window(cx, true, claimed_daemon);
+    let (view, cx) = main_window(cx, true, claimed_daemon);
     let job = crate::remote::links::Job {
         pairing: HostPairing {
             device: DeviceId("d1".into()),

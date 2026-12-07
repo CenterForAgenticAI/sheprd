@@ -3,10 +3,14 @@
 //! publishes whole percentages and a load average in tenths, so a home goes
 //! out again only when a figure moves by a step, and at most once per
 //! [`INTERVAL`]. The core count and load average let a phone rank computers
-//! by spare cores, as the desktop's dispatch does.
+//! by spare cores, as the desktop's dispatch does, and with the memory
+//! total they show on the computer's page. Every sample also goes into the
+//! [`history`] a phone charts.
+
+pub(crate) mod history;
 
 use serde::{Deserialize, Serialize};
-use std::{thread, time::Duration};
+use std::{sync::Arc, thread, time::Duration, time::SystemTime};
 use tokio::sync::watch;
 
 /// How often the figures are read.
@@ -24,6 +28,9 @@ pub(crate) struct Load {
     pub(crate) load5_tenths: Option<u16>,
     /// Share of memory in use, 0..=100.
     pub(crate) memory: u8,
+    /// Total memory in bytes; older daemons leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) memory_bytes: Option<u64>,
 }
 
 impl Load {
@@ -41,6 +48,7 @@ impl Load {
             cpu: whole(f64::from(cpu)),
             load5_tenths: load5.map(tenths),
             memory: whole(used as f64 / total as f64 * 100.),
+            memory_bytes: Some(total),
         })
     }
 }
@@ -55,9 +63,10 @@ fn tenths(load: f64) -> u16 {
     (load.max(0.) * 10.).round() as u16
 }
 
-/// Starts the sampling thread. The thread ends once every receiver is gone;
-/// until its first reading, and when it could not start, the load is None.
-pub(crate) fn start() -> watch::Receiver<Option<Load>> {
+/// Starts the sampling thread, which also records into `history`. The
+/// thread ends once every receiver is gone; until its first reading, and
+/// when it could not start, the load is None.
+pub(crate) fn start(history: Arc<history::Store>) -> watch::Receiver<Option<Load>> {
     let (sender, receiver) = watch::channel(None);
     let spawned = thread::Builder::new()
         .name("herdr-remote-load".into())
@@ -76,6 +85,9 @@ pub(crate) fn start() -> watch::Receiver<Option<Load>> {
                     system.cpus().len(),
                     load5(),
                 );
+                if let Some(load) = load {
+                    history.record(SystemTime::now(), load.cpu, load.memory);
+                }
                 sender.send_if_modified(|current| {
                     let changed = *current != load;
                     *current = load;

@@ -67,7 +67,12 @@ final class PushTests {
         case .delivered:
             status[key] = .waiting
         case .gone:
-            status[key] = .failed("APNs no longer knows this phone's token. Reopen the app to send a new one, then try again.")
+            // A revoked handle answers as a dead token does; a new one
+            // settles which it was on the next try.
+            let failure = await tokens.pushRelayGone(for: computer)
+            status[key] = .failed(failure.map {
+                "The push relay or APNs no longer took this phone's handle, and sending \(computer.name) a new one failed: \($0)"
+            } ?? "The push relay or APNs no longer took this phone's handle. A new one was sent to \(computer.name); try again.")
             return
         case .limited:
             status[key] = .failed("APNs or the push relay is limiting pushes to this phone. Try again in a minute.")
@@ -108,7 +113,7 @@ final class PushTests {
             ownStatus = .failed("The push relay has not let this phone in: \(relay.lastError ?? "turn the push relay off and on again.")")
             return
         }
-        guard let handle = relay.handle(for: token, kind: .alert, credential: credential) else {
+        guard let handle = relay.handle(for: token, kind: .alert, credential: credential, holder: .thisPhone) else {
             ownStatus = .failed("Could not make a push relay handle for this phone's notification token.")
             return
         }
@@ -131,6 +136,7 @@ final class PushTests {
         if let failure = outcome.failure {
             // The next try attests again rather than reuse what failed.
             if outcome.needsNewCredential { relay.rejected() }
+            if outcome == .gone { relay.gone(handle) }
             ownStatus = .failed(failure)
             return
         }

@@ -12,8 +12,8 @@ import org.sheprd.model.PaneKey
 import org.sheprd.remote.SheprdApp
 
 /**
- * Handles inline permission answer buttons and Direct Reply inputs straight from
- * Android notifications without bringing the app to the foreground.
+ * Handles inline permission answer buttons, Direct Reply inputs, and the suggested next
+ * message straight from Android notifications without bringing the app to the foreground.
  */
 class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -42,6 +42,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
                             ?.trim()
                         if (!reply.isNullOrEmpty()) {
                             fleet.sendChatCommand(key, ChatCommand.Prompt(reply))
+                        }
+                    }
+
+                    // The agent's suggested next message, sent the way Direct Reply sends one.
+                    SheprdNotifications.ACTION_NEXT -> {
+                        val next = intent.getStringExtra(SheprdNotifications.EXTRA_NEXT_TEXT)?.trim()
+                        if (!next.isNullOrEmpty() && fleet.sendChatCommand(key, ChatCommand.Prompt(next)) == null) {
+                            SheprdNotifications.cancelChatAlert(context, device, pane)
                         }
                     }
                 }

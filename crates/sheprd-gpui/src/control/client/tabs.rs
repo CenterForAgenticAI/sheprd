@@ -316,7 +316,17 @@ pub(super) fn machine(command: MachineCommand, context: &Context) -> crate::Resu
         }),
         MachineCommand::Suspend { name } => on.act(TabOp::MachineSuspend { name }),
         MachineCommand::Delete { name } => on.act(TabOp::MachineDelete { name }),
-        MachineCommand::New { name, image } => on.act(TabOp::MachineNew { name, image }),
+        MachineCommand::New {
+            name,
+            image,
+            os,
+            iso,
+        } => on.act(TabOp::MachineNew {
+            name,
+            image,
+            os,
+            iso,
+        }),
         MachineCommand::ImageList => machine_images(on.call(TabOp::MachineImageList)?),
         MachineCommand::ImageSave { machine, image } => {
             on.act(TabOp::MachineImageSave { machine, image })
@@ -413,10 +423,10 @@ fn machines(response: Response) -> crate::Result<Output> {
         }
     }
     if let Some(reason) = lending.and_then(|lending| lending.reason()) {
-        lines.push(format!("Does not lend its virtual Macs: {reason}")); // i18n: data
+        lines.push(format!("Does not lend its virtual machines: {reason}")); // i18n: data
     }
     if machines.is_empty() {
-        lines.push("No virtual Macs".into());
+        lines.push("No virtual machines".into());
         return Ok(Output::data(lines.join("\n"), &json)?.nothing());
     }
     lines.extend(machines.iter().map(machine_line));

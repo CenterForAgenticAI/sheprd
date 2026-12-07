@@ -81,20 +81,37 @@ fn a_worktree_dialog_refuses_a_herdr_workspace_instead_of_routing_elsewhere(
     });
 }
 
-/// A Herdr 1 worktree comes from Herdr 1's daemon, which only the dialog
-/// asks, so a creation without the dialog refuses it rather than making a
-/// herdr-core one instead.
-#[test]
-fn a_creation_without_the_dialog_refuses_the_herdr_1_backend() {
-    use sheprd_backend::WorktreeBackend as Backend;
-    let refused = worktrees::at_once(Some(Backend::HERDR)).unwrap_err();
-    assert_eq!(error_code(&refused), Some(ErrorCode::Unsupported));
-    for backend in [
-        None,
-        Some(Backend::CORE),
-        Some(Backend::TMUX),
-        Some(Backend::T3),
-    ] {
-        assert!(worktrees::at_once(backend).is_ok(), "{backend:?}");
-    }
+/// Any workspace can ask for a new worktree on any backend: a Herdr 1
+/// workspace's dialog opens for a creation, while opening and deleting stay
+/// with Herdr's own command.
+#[gpui::test]
+fn a_herdr_workspace_may_create_a_worktree(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            connected(view);
+            let create = worktrees::Dialog::Create(
+                Some("feat/any".into()),
+                Some(sheprd_backend::WorktreeBackend::CORE),
+                None,
+            );
+            let response = worktrees::dialog(view, &caller(Some("w3")), create, window, cx);
+            assert!(matches!(response, Response::Done { .. }), "{response:?}");
+            assert_eq!(
+                view.menu.page,
+                Some(crate::menu::Page::Dialog(
+                    crate::menu::WorkspaceAction::NewWorktree
+                ))
+            );
+            view.dismiss_menu(window, cx);
+            let open = worktrees::dialog(
+                view,
+                &caller(Some("w3")),
+                worktrees::Dialog::Open,
+                window,
+                cx,
+            );
+            assert_eq!(error_code(&open), Some(ErrorCode::Unsupported));
+        })
+    });
 }

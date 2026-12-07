@@ -49,6 +49,8 @@ pub enum Error {
     Herdr(#[from] crate::herdr::Error),
     #[error(transparent)]
     HerdrCore(#[from] crate::herdr_core::Error),
+    #[error(transparent)]
+    Tmux(#[from] crate::tmux::Error),
     #[error("worktree scripts need a Unix shell")]
     NeedsUnixShell,
     #[error("{} has no {name} script", path.display())]
@@ -478,9 +480,9 @@ fn worktree(
             let created = herdr.create_worktree(repo, name, base)?;
             (created.path, Some(created.pane))
         }
-        // herdr-core has no workspace to open a shell in; the checkout is
-        // what later steps use.
-        Drive::HerdrCore(_) => {
+        // herdr-core and tmux have no workspace to open a shell in; the
+        // checkout is what later steps use.
+        Drive::HerdrCore(_) | Drive::Tmux(_) => {
             let checkout = HerdrCore::create_worktree(repo, name, base, until)?;
             (checkout.to_string_lossy().into_owned(), None)
         }
@@ -500,7 +502,7 @@ fn notify(context: &StepContext<'_>, text: &str, until: Until<'_>) -> Outcome {
             herdr.ensure_server()?;
             herdr.notify(context.script_name, text)?;
         }
-        Drive::HerdrCore(_) => {
+        Drive::HerdrCore(_) | Drive::Tmux(_) => {
             crate::notify::show(context.script_name, text, || until.check().is_err())?
         }
     }

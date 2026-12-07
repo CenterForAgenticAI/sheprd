@@ -291,3 +291,25 @@ fn messages_the_program_dropped_are_forgotten() {
     assert!(effects.bubble_since(EntryId(1), 0).is_none());
     assert!(effects.playing(now).is_none());
 }
+
+#[test]
+fn a_suggested_next_message_is_never_shown() {
+    assert_eq!(shape("Done.\n::next Commit and open a PR"), ["text:Done."]);
+    assert_eq!(shape("Done.\n::next\n::next   "), ["text:Done."]);
+    assert_eq!(shape("::nextish"), ["text:::nextish"]);
+    // In code it is the code's.
+    assert_eq!(shape("```\n::next Commit\n```"), ["text:::next Commit"]);
+    // Inside a bubble or an interaction block, too.
+    for (text, kind) in [
+        (":::slam\nShipped\n::next Tag a release\n:::", "bubble:slam"),
+        (
+            ":::modal Review\nReady\n::next Tag a release\n:::",
+            "interaction:modal",
+        ),
+    ] {
+        let (prepared, shape) = visual::message(text);
+        assert_eq!(shape, [kind]);
+        let body = prepared.body(EntryId(1)).unwrap();
+        assert!(!format!("{body:?}").contains("Tag a release"), "{body:?}");
+    }
+}

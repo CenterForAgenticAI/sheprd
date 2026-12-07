@@ -30,10 +30,7 @@ fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
 #[test]
 fn pairing_off_shows_only_messages_under_en_xa() {
     under_en_xa("remote pairing off en-XA leak", |cx, recorder| {
-        let (view, cx) = window(cx, false, daemon);
-        draw(cx);
-        recorder.take();
-        open(&view, cx);
+        let (_view, cx) = window(cx, false, daemon);
         draw(cx);
         assert_translated("pairing off", &uncut(recorder.take()), &[]);
     });
@@ -42,10 +39,7 @@ fn pairing_off_shows_only_messages_under_en_xa() {
 #[test]
 fn pairing_shows_only_messages_under_en_xa() {
     under_en_xa("remote pairing en-XA leak", |cx, recorder| {
-        let (view, cx) = window(cx, true, daemon);
-        draw(cx);
-        recorder.take();
-        open(&view, cx);
+        let (_view, cx) = window(cx, true, daemon);
         wait(cx);
         draw(cx);
         // The addresses a phone reaches this computer at are data.
@@ -65,11 +59,11 @@ fn pairing_shows_only_messages_under_en_xa() {
 #[test]
 fn the_relay_question_shows_only_messages_under_en_xa() {
     under_en_xa("remote pairing relays en-XA leak", |cx, recorder| {
-        let (view, cx) = window(cx, true, daemon);
-        view.update(cx, |view, _| view.config.remote.relays = None);
-        draw(cx);
-        recorder.take();
-        open(&view, cx);
+        let remote = RemoteConfig {
+            relays: None,
+            ..on()
+        };
+        let (_view, cx) = window_with(cx, remote, daemon, None);
         draw(cx);
         assert_translated("relay question", &uncut(recorder.take()), &[]);
     });

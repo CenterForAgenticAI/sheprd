@@ -30,9 +30,6 @@ fn defaults_and_path_precedence_without_environment_mutation() -> anyhow::Result
     let settings = parsed("")?;
     assert_eq!(settings.theme_name, "catppuccin");
     assert!(settings.sound_enabled);
-    assert_eq!(settings.toast_delivery, ToastDelivery::Off);
-    assert_eq!(settings.toast_delay_seconds, 1);
-    assert_eq!(settings.toast_position, ToastPosition::BottomRight);
     assert!(settings.clipboard.enabled);
     assert_eq!(settings.clipboard.position, ClipboardPosition::BottomCenter);
     assert_eq!(
@@ -71,21 +68,10 @@ enabled = false
 position = "top-center"
 "#,
     )?;
-    assert_eq!(settings.toast_delivery, ToastDelivery::System);
-    assert_eq!(settings.toast_delay_seconds, 3600);
-    assert_eq!(settings.toast_position, ToastPosition::TopLeft);
     assert_eq!(settings.clipboard.position, ClipboardPosition::TopCenter);
     assert!(!settings.clipboard.enabled);
     assert!(settings.sound_enabled);
     assert!(!parsed("[ui.sound]\nenabled = false")?.sound_enabled);
-    assert_eq!(
-        parsed("[ui.toast]\nenabled = true")?.toast_delivery,
-        ToastDelivery::Herdr
-    );
-    assert_eq!(
-        parsed("[ui.toast]\nenabled = false\ndelivery = 'terminal'")?.toast_delivery,
-        ToastDelivery::Terminal
-    );
     Ok(())
 }
 
@@ -160,9 +146,6 @@ fn values_from_a_newer_herdr_fall_back_one_by_one() -> anyhow::Result<()> {
         let defaults = parsed("")?;
         assert_eq!(settings.agent_sort, defaults.agent_sort, "{text}");
         assert_eq!(settings.sound_enabled, defaults.sound_enabled, "{text}");
-        assert_eq!(settings.toast_delivery, defaults.toast_delivery, "{text}");
-        assert_eq!(settings.toast_delay_seconds, 1, "{text}");
-        assert_eq!(settings.toast_position, defaults.toast_position, "{text}");
         assert_eq!(
             settings.clipboard.enabled, defaults.clipboard.enabled,
             "{text}"
@@ -191,9 +174,6 @@ fn values_from_a_newer_herdr_fall_back_one_by_one() -> anyhow::Result<()> {
          [ui.toast.clipboard]\nenabled = false\nposition = 'middle'",
     )?;
     assert_eq!(settings.theme_name, "nord");
-    assert_eq!(settings.toast_delivery, ToastDelivery::Herdr);
-    assert_eq!(settings.toast_delay_seconds, 9);
-    assert_eq!(settings.toast_position, ToastPosition::TopLeft);
     assert!(!settings.clipboard.enabled);
     assert_eq!(settings.clipboard.position, ClipboardPosition::BottomCenter);
     Ok(())

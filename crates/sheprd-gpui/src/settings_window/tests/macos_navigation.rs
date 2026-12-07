@@ -379,11 +379,12 @@ fn modified_reports_individual_padding_sides_and_changed_shared_settings(cx: &mu
             "tabs-position",
             "tabs-hide-single",
             "tabs-pane-history",
-            "notif-delivery",
             "notif-sound",
         ] {
             assert!(view.is_modified(id), "{id} should be marked modified");
         }
+        // Herdr's own delivery is not Sheprd's.
+        assert!(!view.is_modified("notif-delivery"));
     });
 }
 

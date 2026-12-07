@@ -45,11 +45,12 @@ macro_rules! html_renders {
 
 html_renders! {
     /// The page loads in the message as soon as it is drawn, without a click.
+    #[default]
     Always => "always", "chat-html-render-always";
     /// The fence shows its code.
     Never => "never", "chat-html-render-never";
-    /// A card that loads the page when its button is clicked.
-    #[default]
+    /// A card that loads the page when its button is clicked. Its config
+    /// name is from when it was the default.
     Default => "default", "chat-html-render-default";
 }
 

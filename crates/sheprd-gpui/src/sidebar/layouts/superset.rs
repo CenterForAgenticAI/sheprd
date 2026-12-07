@@ -1,5 +1,5 @@
 //! Superset's single-line rows: one icon slot that reports the row's state,
-//! the name, and the pull request's change counts on the right. The focused
+//! the name, and the pull request number and change counts on the right. The focused
 //! row is filled and marked with a stripe down its leading edge. Rows Herdr's
 //! sidebar config defines replace the name with its lines; the slot keeps its
 //! dot only when those lines lead with the status.
@@ -229,6 +229,12 @@ fn text_color(state: RowState, theme: &Theme) -> u32 {
     }
 }
 
+/// Change-count colors stay inked on every row, selected or not, so pull
+/// request and local diff stats read the same across the sidebar.
+fn count_colors(theme: &Theme) -> (u32, u32) {
+    (theme.ink(theme.palette[2]), theme.ink(theme.palette[1]))
+}
+
 impl RowLayout for Superset {
     fn workspace(&self, row: WorkspaceRow<'_>, state: RowState, cx: &RowContext<'_>) -> Div {
         let (status, upstream) = (row.status(), row.upstream());
@@ -325,12 +331,9 @@ impl RowLayout for Superset {
             }
             None => slot,
         };
-        let counts = if state.selected {
-            (theme.ink(theme.palette[2]), theme.ink(theme.palette[1]))
-        } else {
-            (theme.muted, theme.muted)
-        };
-        let line = Line::new(cx.look.content_width(cx.width) - indent, m.gap).fixed(m.icon, slot);
+        let counts = count_colors(theme);
+        let line_width = cx.look.content_width(cx.width) - indent;
+        let line = Line::new(line_width, m.gap).fixed(m.icon, slot);
         let line = if lines.is_empty() {
             line.fill(
                 div()
@@ -383,13 +386,49 @@ impl RowLayout for Superset {
                 dirty && !changes.is_some_and(|changes| changes.local),
                 |line| line.fixed(dirty_size, parts::dirty(label, dirty_size, theme)),
             )
-            // The amount takes the change counts' place while work runs.
+            // The amount takes the pull request's place while work runs.
             .when_some(progress, |line, progress| {
                 let size = (cx.font, m.small);
                 let width = super::super::progress::amount_width(progress.state, cx.font, m.small);
                 let amount =
                     super::super::progress::amount_text(label, progress.state, size, theme);
                 line.fixed(width, amount)
+            })
+            // Kept, not shrunk: a long name ellipsizes before the pull request
+            // number gives way.
+            .when_some(pr.filter(|_| progress.is_none()), |line, pr| {
+                if closed && let Some(url) = pr.url.clone() {
+                    let width = (super::super::row::visible_chars(&pr.label) as f32 * m.glyph)
+                        .ceil()
+                        .min(0.4 * line_width);
+                    let id = format!("pr-link-{label}-{url}");
+                    let badge = div().debug_selector(|| format!("pr-{label}")).child(
+                        div()
+                            .id(SharedString::from(id))
+                            .debug_selector(|| format!("pr-link-{label}"))
+                            .text_size(px(m.small))
+                            .text_color(rgb(pr.color))
+                            .truncate()
+                            .cursor_pointer()
+                            .hover(|style| style.underline())
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                cx.open_url(&url);
+                            })
+                            .child(super::super::label_text(&pr.label)),
+                    );
+                    line.shrink(width, badge)
+                } else {
+                    line.keep(
+                        div()
+                            .debug_selector(|| format!("pr-{label}"))
+                            .text_size(px(m.small))
+                            .text_color(rgb(pr.color)),
+                        pr.label.as_str(),
+                        m.glyph,
+                        0.4,
+                    )
+                }
             })
             .when_some(changes.filter(|_| progress.is_none()), |line, changes| {
                 if changes.local {

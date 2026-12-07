@@ -4,8 +4,9 @@
 //
 //   herdr.send("Picked variant B", { variant: "B" });
 //
-// The app only queues it as a note in the page's notes panel: nothing
-// reaches the agent until the user presses Send there.
+// The app only queues it as a note in the page's notes panel, or, for a
+// page shown in a chat message, puts it in the chat's message box: nothing
+// reaches the agent until the user sends it.
 (function () {
   "use strict";
   // The script stays with the view wherever it navigates; only the local

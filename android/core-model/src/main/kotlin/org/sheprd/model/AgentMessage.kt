@@ -381,7 +381,7 @@ data class AgentInteraction(
     }
 }
 
-private fun directiveLine(line: String): String? {
+internal fun directiveLine(line: String): String? {
     var indent = 0
     while (indent < line.length && (line[indent] == ' ' || line[indent] == '\t')) {
         if (line[indent] == '\t') return null
@@ -608,10 +608,14 @@ sealed class MarkdownBlock {
     }
 }
 
-/** Parsed agent reply with effects, interactions, cues, and Markdown blocks. */
+/**
+ * Parsed agent reply with effects, interactions, cues, and Markdown blocks. [next] is the
+ * agent's suggested next message from its hidden `::next` line ([NextStep]).
+ */
 data class AgentMessage(
     val parts: List<Part>,
     val screen: ScreenEffect? = null,
+    val next: String? = null,
 ) {
     sealed class Part {
         data class Markdown(val blocks: List<MarkdownBlock>) : Part()
@@ -637,8 +641,15 @@ data class AgentMessage(
     companion object {
         const val MAX_BUBBLES = 8
 
+        /**
+         * A list row's one-line excerpt of [line], without directives. A `::next` line is
+         * dropped whole; in text already flattened to one line, everything from its `::next`.
+         */
         fun rowLine(line: String): String {
-            val words = line.split(Regex("\\s+")).filter { token ->
+            val kept = line.split("\n").filter { NextStep.fromLine(it.removeSuffix("\r")) == null }
+            val tokens = kept.joinToString(" ").split(Regex("\\s+"))
+            val flattenedNext = tokens.indexOf(NextStep.DIRECTIVE)
+            val words = (if (flattenedNext >= 0) tokens.take(flattenedNext) else tokens).filter { token ->
                 token.isNotEmpty() &&
                     token != ":::" &&
                     token != "::cue" &&
@@ -653,10 +664,18 @@ data class AgentMessage(
             val lines = text.split("\n").map { it.removeSuffix("\r") }
             val parts = mutableListOf<Part>()
             var screen: ScreenEffect? = null
+            var next: String? = null
             val md = mutableListOf<String>()
             var fence: Pair<Char, Int>? = null
             var bubbles = 0
             var i = 0
+
+            // A `::next` line is never shown; the last one with a suggestion wins.
+            fun hidesNext(line: String): Boolean {
+                val suggestion = NextStep.fromLine(line) ?: return false
+                if (suggestion.isNotEmpty()) next = suggestion
+                return true
+            }
 
             fun flush() {
                 if (md.isNotEmpty()) {
@@ -679,6 +698,7 @@ data class AgentMessage(
                     md.add(line)
                     continue
                 }
+                if (hidesNext(line)) continue
                 val screenHit = ScreenEffect.fromLine(line)
                 if (screenHit != null) {
                     if (screen == null) screen = screenHit
@@ -701,6 +721,8 @@ data class AgentMessage(
                             if (MarkdownBlock.closesFence(l, innerFence.first, innerFence.second)) innerFence = null
                         } else if (BubbleEffect.closes(l)) {
                             break
+                        } else if (hidesNext(l)) {
+                            continue
                         } else {
                             MarkdownBlock.parseFence(l)?.let { innerFence = it.first to it.second }
                         }
@@ -720,6 +742,8 @@ data class AgentMessage(
                             if (MarkdownBlock.closesFence(l, innerFence.first, innerFence.second)) innerFence = null
                         } else if (BubbleEffect.closes(l)) {
                             break
+                        } else if (hidesNext(l)) {
+                            continue
                         } else {
                             val nestedScreen = ScreenEffect.fromLine(l)
                             if (nestedScreen != null) {
@@ -744,7 +768,7 @@ data class AgentMessage(
                 md.add(line)
             }
             flush()
-            return AgentMessage(parts, screen)
+            return AgentMessage(parts, screen, next)
         }
     }
 }

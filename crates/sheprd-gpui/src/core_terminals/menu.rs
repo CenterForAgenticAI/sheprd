@@ -392,7 +392,13 @@ impl SheprdWindow {
                 && self
                     .core_terminals
                     .reported(&shown.host, terminal)
-                    .is_some_and(|info| sheprd_core_client::convert::movable(info).is_ok())
+                    .is_some_and(|info| {
+                        if terminal.is_tmux() {
+                            sheprd_core_client::convert::movable_in_tmux(info).is_ok()
+                        } else {
+                            sheprd_core_client::convert::movable(info).is_ok()
+                        }
+                    })
         };
         if agent(&shown.active) {
             return Some(shown.active.clone());

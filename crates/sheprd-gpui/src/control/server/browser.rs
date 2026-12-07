@@ -36,20 +36,26 @@ pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
         Ok(location) => location,
         Err(response) => return response,
     };
-    if !crate::browser::EMBEDDED {
-        let Location::Web { url } = &location else {
-            return Response::error(
-                ErrorCode::Unsupported,
-                "Local pages need browser tabs, which this platform's build does not have",
-            );
-        };
-        if request.focus {
-            cx.open_url(url.as_str());
-            return Response::Opened {
-                opened_in: OpenedIn::SystemBrowser,
-                workspace_id: None,
-                placement: Placement::Tab,
-            };
+    if !crate::browser::embedded() {
+        match &location {
+            Location::Web { url } if request.focus => {
+                cx.open_url(url.as_str());
+                return Response::Opened {
+                    opened_in: OpenedIn::SystemBrowser,
+                    workspace_id: None,
+                    placement: Placement::Tab,
+                };
+            }
+            Location::Web { .. } => {}
+            Location::Local { file } => {
+                return open_local_in_system_browser(file, &request.caller, cx);
+            }
+            _ => {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "Local pages need browser tabs, which this platform's build does not have",
+                );
+            }
         }
     }
     let mut windows = main_windows(cx);
@@ -102,6 +108,112 @@ pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
             None => "No Sheprd window shows a workspace".into(),
         },
     )
+}
+
+/// Serves `file` over loopback HTTP and opens its token-scoped URL in the
+/// system browser when this build has no embedded web views.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn open_local_in_system_browser(file: &LocalFile, caller: &Caller, cx: &mut App) -> Response {
+    let recipient = local_page_recipient(caller, cx);
+    let page = crate::browser::loopback::ServedPage {
+        file: file.clone(),
+        recipient,
+        daemon: caller
+            .daemon_socket
+            .as_deref()
+            .map(std::path::PathBuf::from),
+        window: caller.window,
+    };
+    let theme = current_theme(cx);
+    let url = {
+        let loopback = cx.default_global::<crate::browser::loopback::Loopback>();
+        if let Some(theme) = &theme {
+            loopback.set_theme(theme);
+        }
+        match loopback.register(page) {
+            Ok(url) => url,
+            Err(error) => {
+                return Response::error(
+                    ErrorCode::Failed,
+                    format!("Could not start local page server: {error}"),
+                );
+            }
+        }
+    };
+    cx.open_url(&url);
+    Response::Opened {
+        opened_in: OpenedIn::SystemBrowser,
+        workspace_id: None,
+        placement: Placement::Tab,
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+fn open_local_in_system_browser(_: &LocalFile, _: &Caller, _: &mut App) -> Response {
+    Response::error(
+        ErrorCode::Unsupported,
+        "Local pages need browser tabs, which this platform's build does not have",
+    )
+}
+
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+fn local_page_recipient(caller: &Caller, cx: &App) -> Option<FeedbackKey> {
+    let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())?;
+    let core = core_scope_in(&pane, caller.window, cx);
+    if pane.starts_with("core@") {
+        return core.map(|scope| FeedbackKey {
+            scope,
+            pane_id: pane.into_owned(),
+        });
+    }
+    let scope = core
+        .or_else(|| {
+            caller
+                .daemon_socket
+                .as_deref()
+                .map(|daemon| Scope::local(Path::new(daemon)))
+        })
+        .or_else(|| {
+            let target = super::target(caller);
+            main_windows(cx)
+                .into_iter()
+                .filter(|handle| {
+                    caller
+                        .window
+                        .is_none_or(|id| handle.window_id().as_u64() == id)
+                })
+                .find_map(|handle| {
+                    handle
+                        .read_with(cx, |view, _| {
+                            view.control_target(&target, true)
+                                .or_else(|| view.control_target(&target, false))
+                                .map(|(index, _)| crate::browser::scope(&view.endpoints[index]))
+                        })
+                        .ok()
+                        .flatten()
+                })
+        })
+        .or_else(|| {
+            sheprd_client::ConnectTarget::Local
+                .socket_path()
+                .ok()
+                .map(|path| Scope::local(&path))
+        })?;
+    Some(FeedbackKey {
+        scope,
+        pane_id: pane.into_owned(),
+    })
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn current_theme(cx: &App) -> Option<crate::config::Theme> {
+    main_windows(cx)
+        .into_iter()
+        .find_map(|handle| handle.read_with(cx, |view, _| view.theme.clone()).ok())
+        .or_else(|| {
+            cx.try_global::<crate::app::InitialAppearance>()
+                .map(|appearance| appearance.theme.clone())
+        })
 }
 
 /// Puts the windows holding the caller's herdr-core `terminal` first, keeping

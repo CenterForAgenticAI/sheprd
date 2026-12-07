@@ -109,6 +109,32 @@ impl Hub {
         }
         let program = self.program().ok_or(super::Error::ProgramMissing)?;
         let claim = self.moving.claim(pane)?;
+        #[cfg(feature = "tmux")]
+        if let Some(address) = pane.strip_prefix("tmux:") {
+            let terminal = sheprd_backend::TerminalId::new(address)
+                .ok()
+                .filter(sheprd_backend::TerminalId::is_tmux)
+                .ok_or(convert::Error::Moved)?;
+            let home = self
+                .home
+                .clone()
+                .or_else(sheprd_client::local_path::home_dir)
+                .ok_or(Error::Home)?;
+            let cancelled = claim.cancelled.clone();
+            // The chat publishes its endpoint in the pane's tmux session,
+            // where the hub's inventory finds it.
+            tokio::task::spawn_blocking(move || {
+                sheprd_tmux::Tmux::new(0).convert(&terminal, agent, &program, &home, &cancelled)
+            })
+            .await
+            .map_err(|_| Error::Worker)?
+            .map_err(|error| match error {
+                sheprd_tmux::Error::Convert(refused) => Error::Refused(refused),
+                error => super::Error::from(error).into(),
+            })?;
+            drop(claim);
+            return Ok(());
+        }
         if core::owns(&params) {
             let core = self
                 .core
