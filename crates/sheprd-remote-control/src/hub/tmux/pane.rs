@@ -1,6 +1,7 @@
 //! Herdr's pane API for a phone's tmux terminals: reads, keys, pastes, and
 //! closing, each one `tmux` command. A tab's layout, its splits, zoom, and
-//! names, is the desktop's, which keeps the tab: those requests are refused.
+//! names, is Sheprd's saved tab, which phones change through its keeper
+//! (`super::arrange`), never here: those requests are refused.
 
 use crate::hub::{ApiMethod, Error, Hub, Layout, Result};
 use serde_json::{Value, json};
@@ -132,7 +133,7 @@ fn listed_pane(pane: Option<&str>, layout: &Layout) -> Result<TerminalId> {
     terminal_id(pane).ok_or(Error::UnknownChat)
 }
 
-fn terminal_id(pane: &str) -> Option<TerminalId> {
+pub(super) fn terminal_id(pane: &str) -> Option<TerminalId> {
     pane.strip_prefix("tmux:")
         .and_then(|id| TerminalId::new(id).ok())
         .filter(TerminalId::is_tmux)

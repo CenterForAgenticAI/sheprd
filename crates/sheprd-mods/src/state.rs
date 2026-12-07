@@ -47,6 +47,26 @@ named! {
     }
 }
 
+named! {
+    /// Who keeps a workspace, and so carries out what is asked of it.
+    pub enum Keeper {
+        /// The Herdr 1 daemon, which owns its tabs and panes.
+        Herdr = "herdr",
+        /// Sheprd, for terminals herdr-core or tmux runs.
+        Sheprd = "sheprd",
+    }
+}
+
+named! {
+    /// What runs a tab's or an agent's terminal.
+    pub enum Backend {
+        Herdr = "herdr",
+        /// herdr-core (Herdr 2).
+        Core = "core",
+        Tmux = "tmux",
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub hosts: Vec<Host>,
@@ -156,6 +176,7 @@ pub struct Workspace {
     pub host: String,
     pub name: String,
     pub focused: bool,
+    pub keeper: Keeper,
     pub tabs: Vec<Tab>,
 }
 
@@ -164,6 +185,7 @@ pub struct Tab {
     pub id: String,
     pub name: String,
     pub focused: bool,
+    pub backend: Backend,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +195,7 @@ pub struct Agent {
     pub workspace: String,
     pub name: String,
     pub status: AgentStatus,
+    pub backend: Backend,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,11 +307,13 @@ impl State {
                     table.raw_set("host", workspace.host.as_str())?;
                     table.raw_set("name", workspace.name.as_str())?;
                     table.raw_set("focused", workspace.focused)?;
+                    table.raw_set("keeper", workspace.keeper.name())?;
                     let tabs = list(lua, &workspace.tabs, |lua, tab| {
                         let table = lua.create_table()?;
                         table.raw_set("id", tab.id.as_str())?;
                         table.raw_set("name", tab.name.as_str())?;
                         table.raw_set("focused", tab.focused)?;
+                        table.raw_set("backend", tab.backend.name())?;
                         Ok(frozen(table))
                     })?;
                     table.raw_set("tabs", tabs)?;
@@ -308,6 +333,7 @@ fn agent(lua: &Lua, agent: &Agent) -> mlua::Result<Table> {
     table.raw_set("workspace", agent.workspace.as_str())?;
     table.raw_set("name", agent.name.as_str())?;
     table.raw_set("status", agent.status.name())?;
+    table.raw_set("backend", agent.backend.name())?;
     Ok(frozen(table))
 }
 

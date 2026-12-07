@@ -398,6 +398,7 @@ impl SheprdWindow {
                 | Command::ToggleMenuBar
                 | Command::ToggleModPanel
                 | Command::ToggleAllHosts
+                | Command::TogglePauseRemoteHosts
                 | Command::FocusNextRegion
                 | Command::FocusPreviousRegion
                 | Command::ToggleZenMode

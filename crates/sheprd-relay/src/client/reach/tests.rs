@@ -88,6 +88,7 @@ fn missing_listen_token_is_refused_before_dialing_quic() {
         cards: false,
         invitations: false,
         share_viewer: false,
+        install_links: false,
         listen_token: false,
         protocol: 1,
         quic: None,

@@ -1,6 +1,8 @@
-//! Only an authenticated device can fetch a file published on this host.
+//! Only an authenticated device can fetch a file published on this host,
+//! or open an install link for a shared iOS app (`crate::relay::install`).
 use super::{ApiError, Device, Shared};
 use crate::app::shared_files;
+use axum::Json;
 use axum::{
     body::Body,
     extract::{Path, State},
@@ -38,4 +40,34 @@ pub(super) async fn download(
         Body::from_stream(chunks),
     )
         .into_response())
+}
+
+/// Opens the install link of a shared `.ipa` or `.apk`, on the nearest
+/// relay that serves them, and says where it is.
+pub(super) async fn install(
+    _: Device,
+    State(state): State<Shared>,
+    Path(key): Path<String>,
+) -> Result<Json<crate::control::InstallLink>, ApiError> {
+    use crate::relay::install::{Refusal, open};
+    let opening = state.clone();
+    tokio::task::spawn_blocking(move || {
+        open(&opening, &key)
+    })
+    .await
+    .map_err(|_| ApiError::NotFound)?
+    .map(Json)
+    .map_err(|refusal| match refusal {
+        Refusal::Gone => ApiError::NotFound,
+        Refusal::NotAnApp(why) => {
+            tracing::info!(%why, "a shared file has no install link");
+            ApiError::Invalid("this file is not an iOS or Android app that can be installed")
+        }
+        Refusal::Full => ApiError::Invalid(
+            "this computer names as many devices as a relay takes, leaving no room for an install link: revoke one to make room",
+        ),
+        Refusal::NoRelay => ApiError::Invalid(
+            "none of this computer's relays serves install links: turn them on (--install-links on) on a relay it listens on",
+        ),
+    })
 }

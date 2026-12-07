@@ -897,6 +897,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         sandbox_image_builds: Default::default(),
         scrollbar_drag: None,
         security: Default::default(),
+        auto_rename: Default::default(),
         automations: Default::default(),
         security_search: crate::security::SecuritySearch::new(cx),
         split_drag: None,
