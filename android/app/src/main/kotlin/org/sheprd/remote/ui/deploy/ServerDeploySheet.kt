@@ -56,12 +56,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import org.sheprd.deploy.ArchFilter
 import org.sheprd.deploy.BootstrapStepState
 import org.sheprd.deploy.CodingAgentChoice
-import org.sheprd.deploy.DigitalOceanConstants
 import org.sheprd.deploy.DropletSummary
+import org.sheprd.deploy.ProviderOAuthAvailability
 import org.sheprd.deploy.ServerDeployStep
 import org.sheprd.deploy.ServerPreset
+import org.sheprd.deploy.ServerProvider
 import org.sheprd.remote.deploy.ServerDeployController
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -102,7 +104,7 @@ fun ServerDeploySheet(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Full Sheprd + private relay on a beefy DigitalOcean droplet in ~2 min.",
+                            "Full Sheprd + private relay on DigitalOcean, Hetzner, Linode, or Vultr in ~2 min.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -264,8 +266,34 @@ fun ServerDeploySheet(
                 }
             }
 
-            // DigitalOcean Account section (in-app OAuth primary, API token fallback)
+            // Cloud provider picker
             item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Cloud Provider", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        ServerProvider.entries.forEach { p ->
+                            FilterChip(
+                                selected = ui.provider == p,
+                                onClick = {
+                                    if (!ui.isDeploying) {
+                                        controller.selectProvider(p)
+                                    }
+                                },
+                                label = { Text(p.displayName) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Provider Account section (in-app OAuth primary when ready, API token fallback)
+            item {
+                val provider = ui.provider
+                val avail = ui.oauthAvailability
+                val showTokenFields = showTokenFallback || avail !is ProviderOAuthAvailability.Ready
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -274,11 +302,15 @@ fun ServerDeploySheet(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("DigitalOcean Account", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${provider.displayName} Account",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         if (ui.tokenSaved) {
                             Text(
                                 if (ui.signedInWithOAuth) {
-                                    "Signed in to DigitalOcean (OAuth tokens refresh automatically)."
+                                    "Signed in to ${provider.displayName} (OAuth)."
                                 } else {
                                     "API token saved encrypted in Android Keystore."
                                 },
@@ -307,67 +339,97 @@ fun ServerDeploySheet(
                                 }
                             }
                         } else {
-                            Text(
-                                "Sign in right inside Sheprd — no API tokens to copy or paste.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            if (ui.signingIn) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Button(
-                                        onClick = {},
-                                        modifier = Modifier.weight(1f),
-                                        enabled = false,
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        Text(" Signing in…")
-                                    }
-                                    OutlinedButton(onClick = { controller.cancelSignIn() }) {
-                                        Text("Cancel")
+                            when (avail) {
+                                is ProviderOAuthAvailability.Ready -> {
+                                    Text(
+                                        "Sign in right inside Sheprd — no API tokens to copy or paste.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (ui.signingIn) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Button(
+                                                onClick = {},
+                                                modifier = Modifier.weight(1f),
+                                                enabled = false,
+                                            ) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                Text(" Signing in…")
+                                            }
+                                            OutlinedButton(onClick = { controller.cancelSignIn() }) {
+                                                Text("Cancel")
+                                            }
+                                        }
+                                    } else {
+                                        Button(
+                                            onClick = { controller.signInWithOAuth(context) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = !ui.isDeploying,
+                                        ) {
+                                            Text("Sign in with ${provider.displayName}")
+                                        }
                                     }
                                 }
-                            } else {
-                                Button(
-                                    onClick = { controller.signInWithDigitalOcean(context) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = !ui.isDeploying,
-                                ) {
-                                    Text("Sign in with DigitalOcean")
+                                is ProviderOAuthAvailability.NeedsClientId -> {
+                                    Text(
+                                        "OAuth ready — register a ${provider.displayName} OAuth app and configure its client ID, or use an API token below.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(avail.appsUrl)))
+                                            }
+                                        },
+                                    ) {
+                                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Text(" Open ${provider.displayName} OAuth Apps")
+                                    }
+                                }
+                                is ProviderOAuthAvailability.Unsupported -> {
+                                    Text(
+                                        provider.tokenHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !ui.isDeploying) { showTokenFallback = !showTokenFallback }
-                                .padding(vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "Or use an API token",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Icon(
-                                if (showTokenFallback) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                            )
+                        if (avail is ProviderOAuthAvailability.Ready) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !ui.isDeploying) { showTokenFallback = !showTokenFallback }
+                                    .padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Or use an API token",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Icon(
+                                    if (showTokenFallback) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                )
+                            }
                         }
 
-                        if (showTokenFallback) {
+                        if (showTokenFields && !(ui.tokenSaved && avail !is ProviderOAuthAvailability.Ready)) {
                             OutlinedTextField(
                                 value = ui.token,
                                 onValueChange = controller::updateToken,
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                                 enabled = !ui.isDeploying,
-                                placeholder = { Text("dop_v1_…") },
+                                placeholder = { Text(provider.tokenPlaceholder) },
                                 visualTransformation = PasswordVisualTransformation(),
                             )
                             Row(
@@ -384,7 +446,7 @@ fun ServerDeploySheet(
                                     onClick = {
                                         runCatching {
                                             context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse(DigitalOceanConstants.TOKENS_URL)),
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(provider.tokensUrl)),
                                             )
                                         }
                                     },
@@ -398,15 +460,33 @@ fun ServerDeploySheet(
                 }
             }
 
-            // Beefy Presets + All Sizes (up to biggest droplets)
+            // Beefy Presets + optional Hetzner ARM64/x86 toggle + All Sizes
             item {
+                val provider = ui.provider
+                val arch = ui.archFilter
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (provider.supportsArchChoice) {
+                        Text("Architecture", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ArchFilter.entries.forEach { option ->
+                                FilterChip(
+                                    selected = arch == option,
+                                    onClick = { if (!ui.isDeploying) controller.selectArchFilter(option) },
+                                    label = { Text(option.label) },
+                                )
+                            }
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Server Size", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Server Size (${provider.displayName})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                         TextButton(
                             onClick = { showAllSizes = !showAllSizes },
                             enabled = !ui.isDeploying,
@@ -424,7 +504,9 @@ fun ServerDeploySheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ServerPreset.entries.forEach { preset ->
-                            val selected = ui.selectedSizeSlug == preset.slug
+                            val slug = preset.slugFor(provider, arch)
+                            val fb = preset.fallbackSize(provider, arch)
+                            val selected = ui.selectedSizeSlug == slug
                             Card(
                                 modifier = Modifier
                                     .clickable(enabled = !ui.isDeploying) { controller.selectPreset(preset) },
@@ -441,10 +523,14 @@ fun ServerDeploySheet(
                                 ),
                             ) {
                                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                    Text(preset.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                    Text("${preset.vcpus} vCPU · ${preset.memoryGb} GB", style = MaterialTheme.typography.bodySmall)
                                     Text(
-                                        "~\$${preset.estMonthlyUsd}/mo",
+                                        if (provider.supportsArchChoice) "${preset.title} · ${fb.architecture.label}" else preset.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text("${fb.vcpus} vCPU · ${fb.memoryGb} GB", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "~${fb.currency.symbol}${fb.priceMonthly.toInt()}/mo",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -664,7 +750,7 @@ fun ServerDeploySheet(
             onDismissRequest = { confirmingDestroy = null },
             title = { Text("Destroy ${droplet.name}?") },
             text = {
-                Text("Permanently destroys ${droplet.sizeSlug} in ${droplet.region} on DigitalOcean and stops hourly billing immediately.")
+                Text("Permanently destroys ${droplet.sizeSlug} in ${droplet.region} on ${droplet.provider.displayName} and stops hourly billing immediately.")
             },
             confirmButton = {
                 Button(

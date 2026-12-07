@@ -143,4 +143,50 @@ class ServerDeployTest {
         assertEquals("Verifying private relay...", step.title)
         assertTrue(step.progress > 0.65f && step.progress < 0.70f)
     }
+
+    @Test
+    fun multiProviderPresetsArchFilterGzipAndOAuth() {
+        val hzSizes = listOf(
+            DropletSize("cax31", 16384, 8, 160, 12.49, 0.02, listOf("nbg1"), true, "Ampere ARM64", ServerCurrency.EUR, CpuArch.ARM64),
+            DropletSize("ccx33", 32768, 8, 240, 48.49, 0.077, listOf("nbg1"), true, "Dedicated x86", ServerCurrency.EUR, CpuArch.X86_64),
+        )
+        assertEquals(listOf("cax31"), DropletSizing.sizesForRegion(hzSizes, "nbg1", ArchFilter.ARM64).map { it.slug })
+        assertEquals(listOf("ccx33"), DropletSizing.sizesForRegion(hzSizes, "nbg1", ArchFilter.X86_64).map { it.slug })
+        assertEquals("cax31", ServerPreset.FAST.slugFor(ServerProvider.HETZNER, ArchFilter.ARM64))
+        assertEquals("ccx23", ServerPreset.FAST.slugFor(ServerProvider.HETZNER, ArchFilter.X86_64))
+        assertTrue(hzSizes[0].displayLabel.contains("€"))
+        assertTrue(hzSizes[0].displayLabel.contains("ARM64"))
+
+        val yaml = ServerCloudInit.render(
+            ServerCloudInit.Params(
+                serverName = "sheprd-us-east-1",
+                listenToken = "tok_abc",
+                bootstrapSecret = "sec_xyz",
+                phone = ServerCloudInit.PhoneEnrollment("d1", "Pixel", "pk", "d", "t"),
+                agents = listOf(CodingAgentChoice.CLAUDE, CodingAgentChoice.CODEX),
+            ),
+        )
+        val gz = ServerProviderOAuth.gzipCloudInit(yaml)
+        assertEquals(0x1f.toByte(), gz[0])
+        assertEquals(0x8b.toByte(), gz[1])
+        assertTrue(Base64.getEncoder().encodeToString(gz).length < 16384)
+
+        val pendingVultr = DropletSummary(ServerProvider.VULTR, "uuid-1", "box", "active", "ewr", "voc-c-8c-16gb-150s-amd", 8, 16384, "0.0.0.0", "")
+        assertTrue(!pendingVultr.isReady)
+        val readyVultr = pendingVultr.copy(ipv4 = "203.0.113.5")
+        assertTrue(readyVultr.isReady)
+
+        val linodeUrl = ServerProviderOAuth.buildLinodeAuthorizeUrl(clientId = "lin-cid", state = "st1")
+        assertTrue(linodeUrl.contains("response_type=token"))
+        val linodeTokens = ServerProviderOAuth.parseLinodeCallback(
+            "herdr-remote://oauth/linode#access_token=lin_tok&expires_in=7200&state=st1",
+            clientId = "lin-cid",
+            expectedState = "st1",
+        )
+        assertEquals("lin_tok", linodeTokens.accessToken)
+
+        val vultrUrl = ServerProviderOAuth.buildVultrAuthorizeUrl(clientId = "vultr-cid", state = "vs1", codeChallenge = "chal1")
+        assertTrue(vultrUrl.contains("response_type=code"))
+        assertTrue(vultrUrl.contains("code_challenge=chal1"))
+    }
 }

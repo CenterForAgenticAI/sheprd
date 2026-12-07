@@ -3,25 +3,27 @@ import Foundation
 import SheprdRemoteCore
 import UIKit
 
-/// Coordinates DigitalOcean authentication (OAuth 2.0 PKCE + DCR via in-app
-/// `ASWebAuthenticationSession`, or Keychain-stored API token fallback), live
-/// droplet catalog loading up to the largest droplets, parallel server + relay
-/// deployment, and zero-touch encrypted pairing into `AppModel`.
+/// Coordinates multi-provider cloud authentication (OAuth 2.0 via in-app
+/// `ASWebAuthenticationSession` for DigitalOcean, Linode, and Vultr, plus
+/// Keychain-stored API tokens for all 4 including Hetzner), live server catalog
+/// loading (including Hetzner ARM64 & x86), parallel server + relay deployment,
+/// and zero-touch encrypted pairing into `AppModel`.
 @MainActor
 @Observable
 final class ServerDeployModel {
-    private static let tokenAccount = "digitalocean.api.token"
+    var provider: ServerProvider = .digitalOcean
+    var archFilter: ArchFilter = .all
 
     var token = ""
     private(set) var storedAuth: DigitalOceanStoredAuth?
     private(set) var signingIn = false
     private(set) var loadingCatalog = false
-    private(set) var catalog = DigitalOceanCatalog()
+    private(set) var catalog = ServerCatalog()
 
     var preset: ServerPreset = .fast
-    var selectedSizeSlug = ServerPreset.fast.slug
-    var region = "nyc3"
-    var serverName = ServerCloudInit.defaultServerName(region: "nyc3")
+    var selectedSizeSlug = ServerPreset.fast.slug(for: .digitalOcean, arch: .all)
+    var region = ServerProvider.digitalOcean.defaultRegion
+    var serverName = ServerCloudInit.defaultServerName(region: ServerProvider.digitalOcean.defaultRegion)
     var customDomain = ""
     var selectedAgents: Set<CodingAgentChoice> = [.claude, .codex]
     var addRelayToPhone = true
@@ -31,36 +33,75 @@ final class ServerDeployModel {
     private(set) var completedServerName: String?
     private(set) var completedRelayURL: String?
     private(set) var errorMessage: String?
-    private(set) var destroyingIDs: Set<Int> = []
+    private(set) var destroyingIDs: Set<String> = []
 
     private var deployTask: Task<Void, Never>?
     private var deployGeneration: UInt64 = 0
+    private var loadGeneration: UInt64 = 0
     private var timerTask: Task<Void, Never>?
     private var authAnchor: WebAuthAnchor?
-    private let client = DigitalOceanClient()
-    private let oauth = DigitalOceanOAuth()
+    private let oauth = ServerProviderOAuth()
+    private let poller = BootstrapPoller()
 
     var isDeploying: Bool { activeStep != nil }
     var tokenSaved: Bool { storedAuth != nil }
     var isSignedInWithOAuth: Bool { storedAuth?.isOAuth == true }
+    var oauthAvailability: ProviderOAuthAvailability {
+        ServerProviderOAuth.availability(for: provider)
+    }
     var hasAccount: Bool {
         storedAuth != nil || !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    var availableSizes: [DropletSize] {
-        let live = DropletSizing.sizes(in: region, from: catalog.sizes)
-        return live.isEmpty ? ServerPreset.allCases.map(\.fallbackSize) : live
+    var availableSizes: [ServerSize] {
+        let live = DropletSizing.sizes(in: region, from: catalog.sizes, arch: archFilter)
+        return live.isEmpty
+            ? ServerPreset.allCases.map { $0.fallbackSize(for: provider, arch: archFilter) }
+            : live
     }
 
-    var selectedSize: DropletSize? {
+    var selectedSize: ServerSize? {
         availableSizes.first(where: { $0.slug == selectedSizeSlug })
     }
 
+    func selectProvider(_ next: ServerProvider) async {
+        guard next != provider, !isDeploying else { return }
+        provider = next
+        archFilter = .all
+        storedAuth = nil
+        token = ""
+        errorMessage = nil
+        region = next.defaultRegion
+        preset = .fast
+        selectedSizeSlug = ServerPreset.fast.slug(for: next, arch: .all)
+        serverName = ServerCloudInit.defaultServerName(region: next.defaultRegion)
+        catalog = ServerCatalog(regions: ServerRegion.defaults(for: next))
+        destroyingIDs = []
+        await loadSavedTokenAndCatalog()
+    }
+
+    func selectArchFilter(_ next: ArchFilter) {
+        guard next != archFilter, !isDeploying else { return }
+        archFilter = next
+        let desired = preset.slug(for: provider, arch: next)
+        selectedSizeSlug = DropletSizing.resolve(
+            desiredSlug: desired,
+            in: region,
+            from: catalog.sizes,
+            provider: provider,
+            arch: next
+        ) ?? desired
+    }
+
     func loadSavedTokenAndCatalog() async {
-        if let data = try? Keychain.read(Self.tokenAccount, group: nil),
+        loadGeneration &+= 1
+        let gen = loadGeneration
+        let activeProvider = provider
+        if let data = try? Keychain.read(activeProvider.keychainAccount, group: nil),
            let saved = String(data: data, encoding: .utf8),
            let auth = DigitalOceanStoredAuth.decodeStored(saved)
         {
+            guard loadGeneration == gen, provider == activeProvider else { return }
             storedAuth = auth
             if !auth.isOAuth {
                 token = auth.bearer
@@ -69,27 +110,37 @@ final class ServerDeployModel {
         }
     }
 
-    /// Launches in-app DigitalOcean OAuth 2.0 PKCE sign-in via `ASWebAuthenticationSession`.
-    func signInWithDigitalOcean() async {
+    /// Launches in-app OAuth 2.0 sign-in via `ASWebAuthenticationSession` for
+    /// DigitalOcean, Linode, or Vultr.
+    func signInWithOAuth() async {
         guard !signingIn, !isDeploying else { return }
+        let activeProvider = provider
         signingIn = true
         errorMessage = nil
         do {
-            let authRequest = try await oauth.beginAuthorization()
-            let callbackURL = try await runWebAuthSession(url: authRequest.authorizeURL)
-            let code = try DigitalOceanOAuth.parseCallback(url: callbackURL, expectedState: authRequest.state)
-            let tokens = try await oauth.exchangeCode(request: authRequest, code: code)
+            let pending = try await oauth.beginAuthorization(for: activeProvider)
+            let callbackURL = try await runWebAuthSession(url: pending.authorizeURL)
+            let tokens = try await oauth.completeAuthorization(session: pending, callbackURL: callbackURL)
+            guard provider == activeProvider else {
+                signingIn = false
+                return
+            }
             let auth = DigitalOceanStoredAuth.oauth(tokens)
-            persistAuth(auth)
+            persistAuth(auth, for: activeProvider)
             storedAuth = auth
             token = ""
             loadingCatalog = true
+            let client = ServerDeployProviders.client(for: activeProvider)
             let loaded = try await client.fetchCatalog(token: tokens.accessToken)
-            applyCatalog(loaded)
+            if provider == activeProvider {
+                applyCatalog(loaded)
+            }
         } catch let err as ASWebAuthenticationSessionError where err.code == .canceledLogin {
             // User dismissed the in-app auth sheet.
         } catch {
-            errorMessage = error.localizedDescription
+            if provider == activeProvider {
+                errorMessage = error.localizedDescription
+            }
         }
         loadingCatalog = false
         signingIn = false
@@ -97,66 +148,80 @@ final class ServerDeployModel {
     }
 
     func saveTokenAndRefresh() async {
+        let activeProvider = provider
         errorMessage = nil
         do {
             let cleaned = try DigitalOceanClient.cleanToken(token)
             token = cleaned
             loadingCatalog = true
+            let client = ServerDeployProviders.client(for: activeProvider)
             let loaded = try await client.fetchCatalog(token: cleaned)
+            guard provider == activeProvider else { return }
             let auth = DigitalOceanStoredAuth.personalToken(cleaned)
-            persistAuth(auth)
+            persistAuth(auth, for: activeProvider)
             storedAuth = auth
             applyCatalog(loaded)
         } catch {
-            errorMessage = error.localizedDescription
+            if provider == activeProvider {
+                errorMessage = error.localizedDescription
+            }
         }
         loadingCatalog = false
     }
 
     func refreshCatalog() async {
         guard hasAccount else { return }
+        let activeProvider = provider
         loadingCatalog = true
         errorMessage = nil
         do {
-            let bearer = try await resolveBearerToken()
+            let bearer = try await resolveBearerToken(for: activeProvider)
+            let client = ServerDeployProviders.client(for: activeProvider)
             let loaded = try await client.fetchCatalog(token: bearer)
-            applyCatalog(loaded)
+            if provider == activeProvider {
+                applyCatalog(loaded)
+            }
         } catch {
-            errorMessage = error.localizedDescription
+            if provider == activeProvider {
+                errorMessage = error.localizedDescription
+            }
         }
         loadingCatalog = false
     }
 
     func forgetToken() {
+        let activeProvider = provider
         let oldAuth = storedAuth
-        try? Keychain.delete(Self.tokenAccount, group: nil)
+        try? Keychain.delete(activeProvider.keychainAccount, group: nil)
         storedAuth = nil
         token = ""
-        catalog = DigitalOceanCatalog()
+        catalog = ServerCatalog(regions: ServerRegion.defaults(for: activeProvider))
         errorMessage = nil
         if case let .oauth(tokens) = oldAuth {
             let oauthClient = oauth
-            Task { await oauthClient.revoke(token: tokens.accessToken) }
+            Task { await oauthClient.revoke(provider: activeProvider, token: tokens.accessToken) }
         }
     }
 
-    private func persistAuth(_ auth: DigitalOceanStoredAuth) {
+    private func persistAuth(_ auth: DigitalOceanStoredAuth, for provider: ServerProvider) {
         if let encoded = auth.encodeStored() {
-            try? Keychain.write(Data(encoded.utf8), account: Self.tokenAccount, group: nil)
+            try? Keychain.write(Data(encoded.utf8), account: provider.keychainAccount, group: nil)
         }
     }
 
-    private func resolveBearerToken() async throws -> String {
+    private func resolveBearerToken(for activeProvider: ServerProvider) async throws -> String {
         if let current = storedAuth {
             switch current {
             case let .personalToken(pat):
                 return try DigitalOceanClient.cleanToken(pat)
             case let .oauth(tokens):
-                if tokens.isExpiring(), let refresh = tokens.refreshToken {
-                    let refreshed = try await oauth.refresh(clientID: tokens.clientID, refreshToken: refresh)
+                if tokens.isExpiring(), tokens.refreshToken != nil {
+                    let refreshed = try await oauth.refresh(provider: activeProvider, tokens: tokens)
                     let updated = DigitalOceanStoredAuth.oauth(refreshed)
-                    persistAuth(updated)
-                    storedAuth = updated
+                    persistAuth(updated, for: activeProvider)
+                    if provider == activeProvider {
+                        storedAuth = updated
+                    }
                     return refreshed.accessToken
                 }
                 return tokens.accessToken
@@ -164,8 +229,10 @@ final class ServerDeployModel {
         }
         let cleaned = try DigitalOceanClient.cleanToken(token)
         let auth = DigitalOceanStoredAuth.personalToken(cleaned)
-        persistAuth(auth)
-        storedAuth = auth
+        persistAuth(auth, for: activeProvider)
+        if provider == activeProvider {
+            storedAuth = auth
+        }
         return cleaned
     }
 
@@ -188,19 +255,32 @@ final class ServerDeployModel {
             session.presentationContextProvider = anchor
             session.prefersEphemeralWebBrowserSession = false
             if !session.start() {
-                continuation.resume(throwing: DigitalOceanOAuthError.invalidResponse("Could not start DigitalOcean sign-in sheet."))
+                continuation.resume(throwing: DigitalOceanOAuthError.invalidResponse("Could not start sign-in sheet."))
             }
         }
     }
 
     func selectPreset(_ preset: ServerPreset) {
         self.preset = preset
-        selectedSizeSlug = DropletSizing.resolve(desiredSlug: preset.slug, in: region, from: catalog.sizes) ?? preset.slug
+        let desired = preset.slug(for: provider, arch: archFilter)
+        selectedSizeSlug = DropletSizing.resolve(
+            desiredSlug: desired,
+            in: region,
+            from: catalog.sizes,
+            provider: provider,
+            arch: archFilter
+        ) ?? desired
     }
 
     func selectRegion(_ newRegion: String) {
         region = newRegion
-        if let resolved = DropletSizing.resolve(desiredSlug: selectedSizeSlug, in: newRegion, from: catalog.sizes) {
+        if let resolved = DropletSizing.resolve(
+            desiredSlug: selectedSizeSlug,
+            in: newRegion,
+            from: catalog.sizes,
+            provider: provider,
+            arch: archFilter
+        ) {
             selectedSizeSlug = resolved
         }
         serverName = ServerCloudInit.defaultServerName(region: newRegion)
@@ -210,12 +290,14 @@ final class ServerDeployModel {
         guard !isDeploying else { return }
         deployGeneration &+= 1
         let gen = deployGeneration
+        let activeProvider = provider
+        let activeArch = archFilter
         errorMessage = nil
         completedServerName = nil
         completedRelayURL = nil
 
         // Immediate synchronous feedback before any await or network round trip.
-        activeStep = .creatingDroplet
+        activeStep = .creatingServer(provider: activeProvider)
         elapsedSeconds = 0
         startElapsedTimer(for: gen)
 
@@ -224,21 +306,21 @@ final class ServerDeployModel {
         let currentName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentDomain = customDomain.trimmingCharacters(in: .whitespacesAndNewlines)
         let agents = CodingAgentChoice.allCases.filter { selectedAgents.contains($0) }
-        let sshKeys = catalog.sshKeys.map(\.id)
+        let sshKeys = catalog.sshKeys
         let liveSizes = catalog.sizes
         let deviceName = UIDevice.current.name
         let shouldAddRelay = addRelayToPhone
-        let client = self.client
+        let client = ServerDeployProviders.client(for: activeProvider)
+        let poller = self.poller
 
         deployTask = Task { [weak self] in
             guard let self else { return }
-            var createdDroplet: DropletSummary?
+            var createdServer: ServerSummary?
             var bearerForCleanup: String?
             do {
-                let cleanedToken = try await self.resolveBearerToken()
+                let cleanedToken = try await self.resolveBearerToken(for: activeProvider)
                 bearerForCleanup = cleanedToken
 
-                // Generate phone keys locally; private halves NEVER leave this phone.
                 let deviceKey = try DeviceKey.create()
                 let deviceID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
                 let publicKeyB64 = DeviceKeyEncoding.publicKey(deviceKey.publicKey)
@@ -254,7 +336,9 @@ final class ServerDeployModel {
                 guard let resolvedSize = DropletSizing.resolve(
                     desiredSlug: currentSize,
                     in: currentRegion,
-                    from: liveSizes
+                    from: liveSizes,
+                    provider: activeProvider,
+                    arch: activeArch
                 ) else {
                     throw DigitalOceanClient.Failure.api(status: 422, message: "Selected size is unavailable in \(currentRegion).")
                 }
@@ -277,24 +361,26 @@ final class ServerDeployModel {
                 ))
 
                 try Task.checkCancellation()
-                let created = try await client.createDroplet(
+                let created = try await client.createServer(
                     token: cleanedToken,
-                    name: resolvedName,
-                    region: currentRegion,
-                    size: resolvedSize,
-                    sshKeys: sshKeys,
-                    userData: userData
+                    spec: CreateServerSpec(
+                        name: resolvedName,
+                        region: currentRegion,
+                        size: resolvedSize,
+                        sshKeys: sshKeys,
+                        userData: userData
+                    )
                 )
-                createdDroplet = created
-                self.upsertDroplet(created)
+                createdServer = created
+                self.upsertServer(created)
                 try Task.checkCancellation()
 
                 if self.deployGeneration == gen {
                     self.activeStep = .waitingForIP(name: created.name)
                 }
-                let active = try await client.waitForPublicIP(token: cleanedToken, dropletID: created.id)
-                createdDroplet = active
-                self.upsertDroplet(active)
+                let active = try await client.waitForPublicIP(token: cleanedToken, serverID: created.id)
+                createdServer = active
+                self.upsertServer(active)
                 guard let ip = active.ipv4 else { throw DigitalOceanClient.Failure.noPublicIP }
                 let relayURL = resolvedDomain.map { "https://\($0)" }
                     ?? "https://\(ip.replacingOccurrences(of: ".", with: "-")).sslip.io"
@@ -302,7 +388,7 @@ final class ServerDeployModel {
                 if self.deployGeneration == gen {
                     self.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL, status: nil)
                 }
-                let info = try await client.pollBootstrap(
+                let info = try await poller.pollBootstrap(
                     relayURL: relayURL,
                     bootstrapSecret: bootstrapSecret,
                     onRelayUp: { [weak self] in
@@ -353,19 +439,19 @@ final class ServerDeployModel {
                     _ = appModel.addRelay(relayURL)
                 }
 
-                self.upsertDroplet(active)
+                self.upsertServer(active)
                 if self.deployGeneration == gen {
                     self.completedServerName = info.computer
                     self.completedRelayURL = relayURL
                     self.finishDeploy(for: gen)
                 }
             } catch is CancellationError {
-                if let created = createdDroplet, let bearer = bearerForCleanup {
-                    let dropletID = created.id
+                if let created = createdServer, let bearer = bearerForCleanup {
+                    let serverID = created.id
                     Task.detached { [weak self] in
-                        if (try? await client.destroyDroplet(token: bearer, id: dropletID)) != nil {
+                        if (try? await client.destroyServer(token: bearer, id: serverID)) != nil {
                             await MainActor.run {
-                                self?.catalog.droplets.removeAll { $0.id == dropletID }
+                                self?.catalog.servers.removeAll { $0.id == serverID }
                             }
                         }
                     }
@@ -387,35 +473,42 @@ final class ServerDeployModel {
         clearDeployUI()
     }
 
-    func destroyDroplet(_ droplet: DropletSummary) async {
-        guard !destroyingIDs.contains(droplet.id) else { return }
-        destroyingIDs.insert(droplet.id)
+    func destroyServer(_ server: ServerSummary) async {
+        guard !destroyingIDs.contains(server.id) else { return }
+        destroyingIDs.insert(server.id)
         errorMessage = nil
         do {
-            let bearer = try await resolveBearerToken()
-            try await client.destroyDroplet(token: bearer, id: droplet.id)
-            catalog.droplets.removeAll { $0.id == droplet.id }
+            let bearer = try await resolveBearerToken(for: server.provider)
+            let client = ServerDeployProviders.client(for: server.provider)
+            try await client.destroyServer(token: bearer, id: server.id)
+            catalog.servers.removeAll { $0.id == server.id }
         } catch {
             errorMessage = error.localizedDescription
         }
-        destroyingIDs.remove(droplet.id)
+        destroyingIDs.remove(server.id)
     }
 
-    private func applyCatalog(_ loaded: DigitalOceanCatalog) {
+    private func applyCatalog(_ loaded: ServerCatalog) {
         catalog = loaded
         if !loaded.regions.contains(where: { $0.slug == region }), let first = loaded.regions.first {
             region = first.slug
         }
-        if let resolved = DropletSizing.resolve(desiredSlug: selectedSizeSlug, in: region, from: loaded.sizes) {
+        if let resolved = DropletSizing.resolve(
+            desiredSlug: selectedSizeSlug,
+            in: region,
+            from: loaded.sizes,
+            provider: provider,
+            arch: archFilter
+        ) {
             selectedSizeSlug = resolved
         }
     }
 
-    private func upsertDroplet(_ droplet: DropletSummary) {
-        if let idx = catalog.droplets.firstIndex(where: { $0.id == droplet.id }) {
-            catalog.droplets[idx] = droplet
+    private func upsertServer(_ server: ServerSummary) {
+        if let idx = catalog.servers.firstIndex(where: { $0.id == server.id }) {
+            catalog.servers[idx] = server
         } else {
-            catalog.droplets.insert(droplet, at: 0)
+            catalog.servers.insert(server, at: 0)
         }
     }
 

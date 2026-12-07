@@ -18,12 +18,13 @@ import org.sheprd.deploy.DigitalOceanCatalog
 import org.sheprd.deploy.DigitalOceanConstants
 import org.sheprd.deploy.DigitalOceanOAuth
 import org.sheprd.deploy.DigitalOceanOAuthTokens
-import org.sheprd.deploy.DigitalOceanSshKey
 import org.sheprd.deploy.DropletRegion
 import org.sheprd.deploy.DropletSize
 import org.sheprd.deploy.DropletSummary
 import org.sheprd.deploy.ServerBootstrapInfo
 import org.sheprd.deploy.ServerBootstrapStatus
+import org.sheprd.deploy.ServerProvider
+import org.sheprd.deploy.ServerSshKey
 import org.sheprd.model.SheprdJson
 import java.io.File
 import java.security.KeyStore
@@ -96,7 +97,9 @@ class DigitalOceanTokenStore(context: Context) {
  */
 class DigitalOceanClient(
     private val baseUrl: String = DigitalOceanConstants.API_BASE,
-) {
+) : ServerDeployProvider {
+    override val kind: ServerProvider = ServerProvider.DIGITALOCEAN
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -106,7 +109,7 @@ class DigitalOceanClient(
 
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun fetchCatalog(token: String): DigitalOceanCatalog = withContext(Dispatchers.IO) {
+    override suspend fun fetchCatalog(token: String): DigitalOceanCatalog = withContext(Dispatchers.IO) {
         val tok = cleanToken(token)
         val sizes = SheprdJson.decodeFromString<SizesResponse>(get("/sizes?per_page=200", tok)).sizes
         val regions = SheprdJson.decodeFromString<RegionsResponse>(get("/regions?per_page=200", tok))
@@ -116,6 +119,7 @@ class DigitalOceanClient(
             .ifEmpty { DropletRegion.defaults }
         val keys = runCatching {
             SheprdJson.decodeFromString<KeysResponse>(get("/account/keys?per_page=200", tok)).sshKeys
+                .map { ServerSshKey(it.id.toString(), it.name, it.fingerprint, it.publicKey) }
         }.getOrDefault(emptyList())
         val droplets = runCatching {
             SheprdJson.decodeFromString<DropletsResponse>(
@@ -126,38 +130,32 @@ class DigitalOceanClient(
         DigitalOceanCatalog(sizes = sizes, regions = regions, sshKeys = keys, droplets = droplets)
     }
 
-    suspend fun createDroplet(
-        token: String,
-        name: String,
-        region: String,
-        size: String,
-        sshKeys: List<Long>,
-        userData: String,
-    ): DropletSummary = withContext(Dispatchers.IO) {
-        val tok = cleanToken(token)
-        val body = SheprdJson.encodeToString(
-            CreateDropletBody(
-                name = name,
-                region = region,
-                size = size,
-                image = DigitalOceanConstants.DROPLET_IMAGE,
-                monitoring = true,
-                tags = listOf(DigitalOceanConstants.SERVER_TAG, DigitalOceanConstants.RELAY_TAG),
-                sshKeys = sshKeys,
-                userData = userData,
-            ),
-        )
-        val raw = post("/droplets", body, tok)
-        SheprdJson.decodeFromString<DropletResponse>(raw).droplet.toSummary()
-    }
+    override suspend fun createServer(token: String, spec: CreateServerSpec): DropletSummary =
+        withContext(Dispatchers.IO) {
+            val tok = cleanToken(token)
+            val body = SheprdJson.encodeToString(
+                CreateDropletBody(
+                    name = spec.name,
+                    region = spec.region,
+                    size = spec.size,
+                    image = DigitalOceanConstants.DROPLET_IMAGE,
+                    monitoring = true,
+                    tags = listOf(DigitalOceanConstants.SERVER_TAG, DigitalOceanConstants.RELAY_TAG),
+                    sshKeys = spec.sshKeys.mapNotNull { it.id.toLongOrNull() },
+                    userData = spec.userData,
+                ),
+            )
+            val raw = post("/droplets", body, tok)
+            SheprdJson.decodeFromString<DropletResponse>(raw).droplet.toSummary()
+        }
 
-    suspend fun getDroplet(token: String, id: Long): DropletSummary = withContext(Dispatchers.IO) {
+    override suspend fun getServer(token: String, id: String): DropletSummary = withContext(Dispatchers.IO) {
         val tok = cleanToken(token)
         val raw = get("/droplets/$id", tok)
         SheprdJson.decodeFromString<DropletResponse>(raw).droplet.toSummary()
     }
 
-    suspend fun destroyDroplet(token: String, id: Long) = withContext(Dispatchers.IO) {
+    override suspend fun destroyServer(token: String, id: String) = withContext(Dispatchers.IO) {
         val tok = cleanToken(token)
         val req = Request.Builder()
             .url("${baseUrl.trimEnd('/')}/droplets/$id")
@@ -168,15 +166,6 @@ class DigitalOceanClient(
             if (resp.code == 204 || resp.code == 200 || resp.code == 404) return@withContext
             throw apiError(resp.code, resp.body?.string().orEmpty())
         }
-    }
-
-    suspend fun waitForPublicIp(token: String, dropletId: Long): DropletSummary {
-        repeat(60) {
-            val droplet = getDroplet(token, dropletId)
-            if (droplet.status == "active" && droplet.ipv4 != null) return droplet
-            delay(3_000)
-        }
-        throw DigitalOceanApiException("The droplet did not receive a public IP address in time.")
     }
 
     suspend fun pollBootstrap(
@@ -258,8 +247,8 @@ class DigitalOceanClient(
 
     fun cleanToken(raw: String): String {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() || trimmed.length > 512 || trimmed.any { it.isWhitespace() }) {
-            throw DigitalOceanApiException("Enter a valid DigitalOcean API token.")
+        if (trimmed.isEmpty() || trimmed.length > 2048 || trimmed.any { it.isWhitespace() }) {
+            throw DigitalOceanApiException("Enter a valid API token.")
         }
         return trimmed
     }
@@ -304,7 +293,13 @@ class DigitalOceanClient(
     @Serializable private data class ErrorBody(val message: String? = null)
     @Serializable private data class SizesResponse(val sizes: List<DropletSize> = emptyList())
     @Serializable private data class RegionsResponse(val regions: List<DropletRegion> = emptyList())
-    @Serializable private data class KeysResponse(@SerialName("ssh_keys") val sshKeys: List<DigitalOceanSshKey> = emptyList())
+    @Serializable private data class RawKey(
+        val id: Long,
+        val name: String,
+        val fingerprint: String = "",
+        @SerialName("public_key") val publicKey: String? = null,
+    )
+    @Serializable private data class KeysResponse(@SerialName("ssh_keys") val sshKeys: List<RawKey> = emptyList())
     @Serializable private data class DropletsResponse(val droplets: List<RawDroplet> = emptyList())
     @Serializable private data class DropletResponse(val droplet: RawDroplet)
 
@@ -337,7 +332,8 @@ class DigitalOceanClient(
         @Serializable data class RawNet(@SerialName("ip_address") val ipAddress: String, val type: String)
 
         fun toSummary(): DropletSummary = DropletSummary(
-            id = id,
+            provider = ServerProvider.DIGITALOCEAN,
+            id = id.toString(),
             name = name,
             status = status,
             region = region?.slug.orEmpty(),

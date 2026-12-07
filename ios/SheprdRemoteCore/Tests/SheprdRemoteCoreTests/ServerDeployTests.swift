@@ -153,4 +153,61 @@ struct ServerDeployTests {
         #expect(step.title == "Verifying private relay...")
         #expect(step.progress > 0.65 && step.progress < 0.70)
     }
+
+    @Test func multiProviderPresetsArchFilterAndGzipFitLinodeLimit() throws {
+        // Hetzner supports both ARM64 (cax*) and x86 Dedicated (ccx*) with EUR pricing.
+        let hzSizes: [ServerSize] = [
+            .init(slug: "cax31", memoryMB: 16384, vcpus: 8, diskGB: 160, priceMonthly: 12.49, priceHourly: 0.02, regions: ["nbg1"], available: true, description: "Ampere ARM64", currency: .eur, architecture: .arm64),
+            .init(slug: "ccx33", memoryMB: 32768, vcpus: 8, diskGB: 240, priceMonthly: 48.49, priceHourly: 0.077, regions: ["nbg1"], available: true, description: "Dedicated x86", currency: .eur, architecture: .x86_64),
+        ]
+        #expect(DropletSizing.sizes(in: "nbg1", from: hzSizes, arch: .arm64).map(\.slug) == ["cax31"])
+        #expect(DropletSizing.sizes(in: "nbg1", from: hzSizes, arch: .x86_64).map(\.slug) == ["ccx33"])
+        #expect(ServerPreset.fast.slug(for: .hetzner, arch: .arm64) == "cax31")
+        #expect(ServerPreset.fast.slug(for: .hetzner, arch: .x86_64) == "ccx23")
+        #expect(hzSizes[0].displayLabel.contains("€"))
+        #expect(hzSizes[0].displayLabel.contains("ARM64"))
+
+        // Linode gzip-compressed base64 cloud-init fits well under 16,384 bytes.
+        let yaml = try ServerCloudInit.render(.init(
+            serverName: "sheprd-us-east-1",
+            listenToken: "tok_abc",
+            bootstrapSecret: "sec_xyz",
+            phone: .init(deviceID: "d1", name: "iPhone", publicKey: "pk", dial: "d", tunnel: "t"),
+            agents: [.claude, .codex]
+        ))
+        let gz = try #require(GzipEncoder.compress(yaml))
+        #expect(gz.prefix(2) == Data([0x1f, 0x8b]))
+        #expect(gz.base64EncodedString().count < 16384)
+
+        // Vultr 0.0.0.0 placeholder IP is not considered ready.
+        let pendingVultr = ServerSummary(provider: .vultr, id: "uuid-1", name: "box", status: "active", region: "ewr", sizeSlug: "voc-c-8c-16gb-150s-amd", vcpus: 8, memoryMB: 16384, ipv4: "0.0.0.0", createdAt: "")
+        #expect(!pendingVultr.isReady)
+        let readyVultr = ServerSummary(provider: .vultr, id: "uuid-1", name: "box", status: "active", region: "ewr", sizeSlug: "voc-c-8c-16gb-150s-amd", vcpus: 8, memoryMB: 16384, ipv4: "203.0.113.5", createdAt: "")
+        #expect(readyVultr.isReady)
+    }
+
+    @Test func linodeAndVultrOAuthURLsAndCallbacks() throws {
+        let linodeURL = try ServerProviderOAuth.buildLinodeAuthorizeURL(
+            clientID: "linode-cid",
+            redirectURI: ServerProviderOAuth.linodeMobileRedirectURI,
+            state: "st99"
+        )
+        #expect(linodeURL.absoluteString.contains("response_type=token"))
+        #expect(linodeURL.absoluteString.contains("client_id=linode-cid"))
+
+        let callback = URL(string: "herdr-remote://oauth/linode#access_token=lin_tok&expires_in=7200&state=st99")!
+        let tokens = try ServerProviderOAuth.parseLinodeCallback(url: callback, clientID: "linode-cid", expectedState: "st99")
+        #expect(tokens.accessToken == "lin_tok")
+        #expect(tokens.expiresAtUnix != nil)
+
+        let vultrURL = try ServerProviderOAuth.buildVultrAuthorizeURL(
+            clientID: "vultr-cid",
+            redirectURI: ServerProviderOAuth.vultrMobileRedirectURI,
+            state: "vst1",
+            challenge: "chal123"
+        )
+        #expect(vultrURL.absoluteString.contains("response_type=code"))
+        #expect(vultrURL.absoluteString.contains("code_challenge=chal123"))
+        #expect(vultrURL.absoluteString.contains("code_challenge_method=S256"))
+    }
 }

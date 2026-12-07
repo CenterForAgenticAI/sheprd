@@ -7,6 +7,9 @@ use std::{
     thread,
 };
 
+#[path = "tests_providers.rs"]
+mod providers_tests;
+
 /// Reads an entire HTTP/1.1 request (headers up to `\r\n\r\n` plus the full
 /// `Content-Length` body) so mock servers never observe split header/body TCP packets.
 fn read_http_request(stream: &mut TcpStream) -> String {
@@ -54,6 +57,8 @@ fn sample_sizes() -> Vec<DropletSize> {
             regions: vec!["nyc3".into(), "fra1".into()],
             available: true,
             description: "Basic".into(),
+            currency: Currency::Usd,
+            architecture: CpuArch::X86_64,
         },
         DropletSize {
             slug: "c-8".into(),
@@ -65,6 +70,8 @@ fn sample_sizes() -> Vec<DropletSize> {
             regions: vec!["nyc3".into()],
             available: true,
             description: "CPU-Optimized".into(),
+            currency: Currency::Usd,
+            architecture: CpuArch::X86_64,
         },
         DropletSize {
             slug: "c-60".into(),
@@ -76,6 +83,8 @@ fn sample_sizes() -> Vec<DropletSize> {
             regions: vec!["nyc3".into(), "fra1".into()],
             available: true,
             description: "CPU-Optimized".into(),
+            currency: Currency::Usd,
+            architecture: CpuArch::X86_64,
         },
         DropletSize {
             slug: "m3-32vcpu-256gb".into(),
@@ -87,6 +96,8 @@ fn sample_sizes() -> Vec<DropletSize> {
             regions: vec!["nyc3".into(), "fra1".into()],
             available: true,
             description: "Memory-Optimized".into(),
+            currency: Currency::Usd,
+            architecture: CpuArch::X86_64,
         },
     ]
 }
@@ -255,12 +266,12 @@ fn client_fetches_catalog_and_destroys_against_mock_server() {
     assert_eq!(catalog.sizes[0].slug, "c-60");
     assert_eq!(catalog.regions.len(), 1);
     assert_eq!(catalog.ssh_keys.len(), 1);
-    assert_eq!(catalog.droplets.len(), 1);
+    assert_eq!(catalog.servers.len(), 1);
     assert_eq!(
-        catalog.droplets[0].relay_url().as_deref(),
+        catalog.servers[0].relay_url().as_deref(),
         Some("https://203-0-113-10.sslip.io")
     );
-    client.destroy_droplet("dop_v1_test", 99).unwrap();
+    client.destroy_droplet("dop_v1_test", "99").unwrap();
     server.join().unwrap();
 }
 
@@ -485,22 +496,30 @@ fn cancelling_deploy_destroys_created_droplet() {
     let client = Client::new(format!("http://{addr}"));
     let cancel = AtomicBool::new(false);
     let request = DeployRequest {
+        provider: ServerProvider::DigitalOcean,
         token: "dop_v1_test".into(),
         server_name: "sheprd-nyc3-canc".into(),
         region: "nyc3".into(),
         size_slug: "c-8".into(),
+        arch_filter: ArchFilter::All,
         custom_domain: None,
-        ssh_key_ids: vec![],
+        ssh_keys: vec![],
         enrollment: None,
         agents: vec![],
         live_sizes: sample_sizes(),
     };
-    let err = deploy_server(&client, &request, &cancel, |step| {
-        if let DeployStep::WaitingForIp { droplet } = step {
-            assert_eq!(droplet.id, 777);
-            cancel.store(true, Ordering::Release);
-        }
-    })
+    let err = deploy_server_with(
+        client.provider(),
+        client.poller(),
+        &request,
+        &cancel,
+        |step| {
+            if let DeployStep::WaitingForIp { server } = step {
+                assert_eq!(server.id, "777");
+                cancel.store(true, Ordering::Release);
+            }
+        },
+    )
     .unwrap_err();
     assert!(matches!(err, Error::Cancelled));
     server.join().unwrap();

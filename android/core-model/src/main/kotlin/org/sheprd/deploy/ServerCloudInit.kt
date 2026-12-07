@@ -417,6 +417,7 @@ object ServerCloudInit {
           DOMAIN="${d}CUSTOM_DOMAIN"
         else
           IP=${d}(curl -fsS --max-time 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \
+            || curl -fsS --max-time 3 http://169.254.169.254/hetzner/v1/metadata/public-ipv4 2>/dev/null | cut -d/ -f1 \
             || curl -fsS --max-time 3 http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null \
             || curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null \
             || curl -fsS --max-time 5 https://ifconfig.me/ip)

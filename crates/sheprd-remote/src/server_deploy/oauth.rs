@@ -406,13 +406,13 @@ fn read_request_target(stream: &mut TcpStream) -> Option<String> {
     parts.next().map(ToOwned::to_owned)
 }
 
-fn random_url_safe(bytes: usize) -> Result<String> {
+pub(super) fn random_url_safe(bytes: usize) -> Result<String> {
     let mut buf = vec![0u8; bytes];
     getrandom::fill(&mut buf).map_err(Error::Entropy)?;
     Ok(URL_SAFE_NO_PAD.encode(&buf))
 }
 
-fn extract_oauth_error(body: &str, status: u16) -> String {
+pub(super) fn extract_oauth_error(body: &str, status: u16) -> String {
     #[derive(Deserialize)]
     struct ErrBody {
         #[serde(default)]

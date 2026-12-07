@@ -1,9 +1,8 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// One-tap deployment of a full persistent Sheprd server + private relay on a
-/// beefy DigitalOcean droplet (up to the biggest SKUs), ready to manage from
-/// your phone within ~2 minutes.
+/// One-tap deployment of a full persistent Sheprd server + private relay on
+/// DigitalOcean, Hetzner Cloud (ARM64 & x86), Linode (Akamai), or Vultr.
 struct ServerDeployView: View {
     @Environment(AppModel.self) private var appModel
     @Environment(\.dismiss) private var dismiss
@@ -12,7 +11,7 @@ struct ServerDeployView: View {
     @State private var showAllSizes = false
     @State private var showOptions = false
     @State private var showTokenFallback = false
-    @State private var confirmingDestroy: DropletSummary?
+    @State private var confirmingDestroy: ServerSummary?
 
     var body: some View {
         NavigationStack {
@@ -47,6 +46,7 @@ struct ServerDeployView: View {
                     }
                 }
 
+                providerSection
                 accountSection
                 powerSection
                 regionSection
@@ -78,8 +78,8 @@ struct ServerDeployView: View {
                     Text("Deploys full Sheprd (herdr-core, sheprd-acp, remote control) plus your own private QUIC + WebSocket relay with automatic HTTPS and zero-touch encrypted pairing.")
                 }
 
-                if !deploy.catalog.droplets.isEmpty {
-                    activeDropletsSection
+                if !deploy.catalog.servers.isEmpty {
+                    activeServersSection
                 }
             }
             .navigationTitle("Deploy Server")
@@ -92,25 +92,46 @@ struct ServerDeployView: View {
             .task { await deploy.loadSavedTokenAndCatalog() }
             .sheet(isPresented: $showAllSizes) {
                 AllSizesSheet(
+                    provider: deploy.provider,
                     sizes: deploy.availableSizes,
                     selectedSlug: $deploy.selectedSizeSlug
                 )
             }
             .alert(
-                "Destroy droplet?",
+                "Destroy \(confirmingDestroy?.provider.instanceNoun ?? "server")?",
                 isPresented: Binding(
                     get: { confirmingDestroy != nil },
                     set: { if !$0 { confirmingDestroy = nil } }
                 ),
                 presenting: confirmingDestroy
-            ) { droplet in
+            ) { server in
                 Button("Destroy", role: .destructive) {
-                    Task { await deploy.destroyDroplet(droplet) }
+                    Task { await deploy.destroyServer(server) }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { droplet in
-                Text("Permanently destroys \(droplet.name) (\(droplet.sizeSlug)) on DigitalOcean and stops billing immediately.")
+            } message: { server in
+                Text("Permanently destroys \(server.name) (\(server.sizeSlug)) on \(server.provider.displayName) and stops billing immediately.")
             }
+        }
+    }
+
+    private var providerSection: some View {
+        Section {
+            Picker("Provider", selection: Binding(
+                get: { deploy.provider },
+                set: { next in
+                    showTokenFallback = (ServerProviderOAuth.availability(for: next) != .ready)
+                    Task { await deploy.selectProvider(next) }
+                }
+            )) {
+                ForEach(ServerProvider.allCases) { p in
+                    Text(p.displayName).tag(p)
+                }
+            }
+            .pickerStyle(.segmented)
+            .disabled(deploy.isDeploying)
+        } header: {
+            Text("Cloud Provider")
         }
     }
 
@@ -183,13 +204,15 @@ struct ServerDeployView: View {
     }
 
     private var accountSection: some View {
-        Section {
+        let provider = deploy.provider
+        let avail = deploy.oauthAvailability
+        return Section {
             if deploy.tokenSaved {
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark.seal.fill")
                         .foregroundStyle(.green)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(deploy.isSignedInWithOAuth ? "Signed in to DigitalOcean" : "API Token Saved")
+                        Text(deploy.isSignedInWithOAuth ? "Signed in to \(provider.displayName)" : "API Token Saved")
                             .font(.subheadline.weight(.semibold))
                         Text("Saved in your iPhone Keychain.")
                             .font(.caption)
@@ -211,74 +234,123 @@ struct ServerDeployView: View {
                 }
                 .disabled(deploy.isDeploying)
             } else {
-                Button {
-                    Task { await deploy.signInWithDigitalOcean() }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if deploy.signingIn {
-                            ProgressView().controlSize(.small)
-                            Text("Signing in…").font(.headline)
-                        } else {
-                            Image(systemName: "person.badge.key.fill")
-                            Text("Sign in with DigitalOcean").font(.headline)
-                        }
-                        Spacer()
-                    }
-                    .padding(.vertical, 2)
-                }
-                .disabled(deploy.signingIn || deploy.isDeploying)
-            }
-
-            DisclosureGroup("Or use an API token", isExpanded: $showTokenFallback) {
-                SecureField("dop_v1_…", text: $deploy.token)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .disabled(deploy.isDeploying)
-                HStack {
+                switch avail {
+                case .ready:
                     Button {
-                        Task { await deploy.saveTokenAndRefresh() }
+                        Task { await deploy.signInWithOAuth() }
                     } label: {
-                        if deploy.loadingCatalog {
-                            HStack(spacing: 6) {
+                        HStack {
+                            Spacer()
+                            if deploy.signingIn {
                                 ProgressView().controlSize(.small)
-                                Text("Loading sizes…")
+                                Text("Signing in…").font(.headline)
+                            } else {
+                                Image(systemName: "person.badge.key.fill")
+                                Text("Sign in with \(provider.displayName)").font(.headline)
                             }
-                        } else {
-                            Text("Save & Load Sizes")
+                            Spacer()
                         }
+                        .padding(.vertical, 2)
                     }
-                    .disabled(deploy.loadingCatalog || deploy.isDeploying || deploy.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    Spacer()
-
-                    Button("Get Token") { openURL(DigitalOceanConstants.tokensURL) }
+                    .disabled(deploy.signingIn || deploy.isDeploying)
+                case let .needsClientID(appsURL, infoPlistKey, _):
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("OAuth ready — add \(infoPlistKey) in Info.plist to enable 1-tap \(provider.displayName) sign-in, or use an API token below.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Open \(provider.displayName) OAuth Apps") { openURL(appsURL) }
+                            .font(.caption)
+                    }
+                case .unsupported:
+                    EmptyView()
                 }
             }
-            .disabled(deploy.isDeploying)
+
+            if avail == .ready {
+                DisclosureGroup("Or use an API token", isExpanded: $showTokenFallback) {
+                    tokenFields(provider: provider)
+                }
+                .disabled(deploy.isDeploying)
+            } else if !deploy.tokenSaved {
+                tokenFields(provider: provider)
+            }
         } header: {
-            Text("DigitalOcean Account")
+            Text("\(provider.displayName) Account")
         } footer: {
             Text(deploy.tokenSaved
-                 ? "Ready to deploy with 1 tap. OAuth tokens refresh automatically."
-                 : "Signs in right inside Sheprd — no API tokens to copy or paste.")
+                 ? "Ready to deploy with 1 tap."
+                 : (avail == .ready
+                    ? "Signs in right inside Sheprd — no API tokens to copy or paste."
+                    : provider.tokenHint))
+        }
+    }
+
+    @ViewBuilder
+    private func tokenFields(provider: ServerProvider) -> some View {
+        SecureField(provider.tokenPlaceholder, text: $deploy.token)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .disabled(deploy.isDeploying)
+        HStack {
+            Button {
+                Task { await deploy.saveTokenAndRefresh() }
+            } label: {
+                if deploy.loadingCatalog {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading sizes…")
+                    }
+                } else {
+                    Text("Save & Load Sizes")
+                }
+            }
+            .disabled(deploy.loadingCatalog || deploy.isDeploying || deploy.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            Spacer()
+
+            Button("Get Token") { openURL(provider.tokensURL) }
         }
     }
 
     private var powerSection: some View {
-        Section {
+        let provider = deploy.provider
+        let arch = deploy.archFilter
+        return Section {
+            if provider.supportsArchChoice {
+                Picker("Architecture", selection: Binding(
+                    get: { deploy.archFilter },
+                    set: { deploy.selectArchFilter($0) }
+                )) {
+                    ForEach(ArchFilter.allCases) { a in
+                        Text(a.label).tag(a)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .disabled(deploy.isDeploying)
+            }
+
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                 ForEach(ServerPreset.allCases) { preset in
-                    let isSelected = deploy.selectedSizeSlug == preset.slug
+                    let slug = preset.slug(for: provider, arch: arch)
+                    let fb = preset.fallbackSize(for: provider, arch: arch)
+                    let isSelected = deploy.selectedSizeSlug == slug
                     Button {
                         deploy.selectPreset(preset)
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(preset.title).font(.subheadline.weight(.semibold))
-                            Text("\(preset.vcpus) vCPU · \(preset.memoryGB) GB")
+                            HStack {
+                                Text(preset.title).font(.subheadline.weight(.semibold))
+                                if provider.supportsArchChoice {
+                                    Spacer()
+                                    Text(fb.architecture.label)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text("\(fb.vcpus) vCPU · \(fb.memoryGB) GB")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                            Text("~$\(preset.estMonthlyUSD)/mo")
+                            Text("~\(fb.currency.symbol)\(Int(fb.priceMonthly.rounded()))/mo")
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -323,7 +395,7 @@ struct ServerDeployView: View {
             }
             .disabled(deploy.isDeploying)
         } header: {
-            Text("Server Size (up to biggest droplets)")
+            Text("Server Size (\(provider.displayName))")
         }
     }
 
@@ -369,25 +441,25 @@ struct ServerDeployView: View {
         }
     }
 
-    private var activeDropletsSection: some View {
+    private var activeServersSection: some View {
         Section {
-            ForEach(deploy.catalog.droplets) { droplet in
+            ForEach(deploy.catalog.servers) { server in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(droplet.name).font(.subheadline.weight(.medium))
-                        Text("\(droplet.sizeSlug) · \(droplet.vcpus) vCPU · \(droplet.memoryGB) GB · \(droplet.region)")
+                        Text(server.name).font(.subheadline.weight(.medium))
+                        Text("\(server.sizeSlug) · \(server.vcpus) vCPU · \(server.memoryGB) GB · \(server.region)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        if let ip = droplet.ipv4 {
+                        if let ip = server.ipv4 {
                             Text(ip).font(.caption2.monospaced()).foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
-                    if deploy.destroyingIDs.contains(droplet.id) {
+                    if deploy.destroyingIDs.contains(server.id) {
                         ProgressView().controlSize(.small)
                     } else {
                         Button("Destroy", role: .destructive) {
-                            confirmingDestroy = droplet
+                            confirmingDestroy = server
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -395,25 +467,27 @@ struct ServerDeployView: View {
                 }
             }
         } header: {
-            Text("Running Sheprd Servers")
+            Text("Running \(deploy.provider.displayName) Servers")
         } footer: {
-            Text("Destroy a server when you land to stop DigitalOcean hourly billing immediately.")
+            Text("Destroy a server when you land to stop \(deploy.provider.displayName) hourly billing immediately.")
         }
     }
 }
 
 private struct AllSizesSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let sizes: [DropletSize]
+    let provider: ServerProvider
+    let sizes: [ServerSize]
     @Binding var selectedSlug: String
     @State private var query = ""
 
-    private var filtered: [DropletSize] {
+    private var filtered: [ServerSize] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return sizes }
         return sizes.filter {
             $0.slug.lowercased().contains(q)
                 || $0.tier.lowercased().contains(q)
+                || $0.architecture.label.lowercased().contains(q)
                 || "\($0.vcpus) vcpu".contains(q)
                 || "\($0.memoryGB) gb".contains(q)
         }
@@ -448,8 +522,8 @@ private struct AllSizesSheet: View {
                 }
                 .foregroundStyle(.primary)
             }
-            .searchable(text: $query, prompt: "Search vCPU, RAM, or slug")
-            .navigationTitle("All Droplet Sizes")
+            .searchable(text: $query, prompt: "Search vCPU, RAM, arch, or slug")
+            .navigationTitle("All \(provider.displayName) Sizes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
