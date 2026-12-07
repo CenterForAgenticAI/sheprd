@@ -1,6 +1,8 @@
 import Foundation
 import os
 import SheprdRemoteCore
+import UIKit
+import UniformTypeIdentifiers
 
 private let log = Logger(subsystem: "so.pen.herdr.remote", category: "agents")
 
@@ -34,6 +36,17 @@ final class AgentControl {
     }
     private var guidingDevice: String?
 
+    var visibleBanner: Banner? {
+        if let banner, banner.showsOverGuide { return banner }
+        return guide ?? banner
+    }
+
+    func dismiss(_ item: Banner) {
+        guard visibleBanner?.id == item.id else { return }
+        banner = nil
+        if guide?.id == item.id { clearGuide() }
+    }
+
     func clearGuide() {
         guide = nil
         highlight = nil
@@ -57,6 +70,9 @@ final class AgentControl {
         /// opens.
         var from: AgentScreen? = nil
         var device: String? = nil
+
+        /// Clipboard changes need a visible confirmation even during a guide.
+        var showsOverGuide = false
 
         /// How long it stays unless tapped away.
         var shown: Duration { note ? .seconds(8) : .seconds(3) }
@@ -136,6 +152,19 @@ final class AgentControl {
         case let .show(text, from):
             banner = Banner(computer: model.displayName(computer), text: text, note: true, from: from, device: computer.device)
             answer(.done(state(for: computer, model: model)))
+        case let .paste(text, from):
+            guard Self.copy(text, to: .general, while: UIApplication.shared.applicationState) else {
+                return answer(.refused(.other))
+            }
+            log.notice("an agent on \(computer.name, privacy: .public) put \(text.count) characters on the clipboard")
+            // Says what happened without repeating the text, which may be
+            // a secret on a screen others can see.
+            banner = Banner(
+                computer: model.displayName(computer),
+                text: "Copied to the clipboard for 10 minutes. Paste it where you need it.",
+                note: true, from: from, device: computer.device, showsOverGuide: true
+            )
+            answer(.done(state(for: computer, model: model)))
         case let .luau(screen, files):
             #if DEBUG
             let report = LuauLive.shared.apply(screen: screen, files: files)
@@ -171,11 +200,21 @@ final class AgentControl {
         }
     }
 
+    /// Only change the clipboard while the person can see the confirmation.
+    static func copy(_ text: String, to pasteboard: UIPasteboard, while state: UIApplication.State) -> Bool {
+        guard state == .active, AgentCommand.validPaste(text) else { return false }
+        pasteboard.setItems(
+            [[UTType.utf8PlainText.identifier: text]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(AgentCommand.pasteLifetime)]
+        )
+        return true
+    }
+
     /// A tap on `banner`: dismisses it and opens the chat or terminal of
     /// the agent that showed it, when it named one this app still lists.
     func tapped(_ banner: Banner, model: AppModel) {
-        self.banner = nil
-        clearGuide()
+        guard visibleBanner?.id == banner.id else { return }
+        dismiss(banner)
         guard let from = banner.from, let device = banner.device,
               let computer = model.computers.first(where: { $0.device == device }), allows(computer),
               !LockState.shared.hidesNames

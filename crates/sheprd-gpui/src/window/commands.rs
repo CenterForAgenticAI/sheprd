@@ -562,6 +562,7 @@ impl SheprdWindow {
             // A new workspace starts where the one in front is.
             Command::Workspace if self.new_workspaces_use_core() => {
                 let cwd = self.front_workspace_cwd();
+                self.record_kept_space_backend(cx);
                 self.dismiss_menu(window, cx);
                 self.new_kept_workspace(None, cwd, cx);
                 return;
@@ -664,6 +665,10 @@ impl SheprdWindow {
                 self.toggle_all_devices(cx);
                 return;
             }
+            Command::TogglePauseRemoteHosts => {
+                self.toggle_remote_devices_paused(cx);
+                return;
+            }
             Command::ToggleZenMode => {
                 self.toggle_zen(window, cx);
                 return;
@@ -682,13 +687,21 @@ impl SheprdWindow {
             }
             Command::NewTmuxTerminal => {
                 #[cfg(feature = "tmux")]
-                self.new_provider_terminal(Some(crate::config::TerminalBackend::Tmux), window, cx);
+                {
+                    self.new_provider_terminal(
+                        Some(crate::config::TerminalBackend::Tmux),
+                        window,
+                        cx,
+                    );
+                    self.record_space_backend(crate::config::TerminalBackend::Tmux, cx);
+                }
                 #[cfg(not(feature = "tmux"))]
                 self.show_flash(Flash::warning(fl!("core-terminals-tmux-disabled")), cx);
                 return;
             }
             Command::NewCoreTerminal => {
                 self.new_provider_terminal(Some(crate::config::TerminalBackend::Core), window, cx);
+                self.record_space_backend(crate::config::TerminalBackend::Core, cx);
                 return;
             }
             // A herdr-core pane with the keyboard mirrors itself above.
@@ -839,6 +852,9 @@ impl SheprdWindow {
         if let Some(snapshot) = &self.live.snapshot
             && let Some((method, params)) = controls::request(command, snapshot)
         {
+            if method == sheprd_client::Method::WorkspaceCreate {
+                self.record_space_backend(crate::config::TerminalBackend::Herdr, cx);
+            }
             self.request_focus_change(method.as_str(), None, |handle, boot| {
                 handle.request(boot, method, params)
             });

@@ -52,7 +52,9 @@ pub enum Placement {
 /// 26: `host` `automation_run` (triggering approved automations with
 /// `--selection` or explicit typed inputs).
 /// 27: `work` `closed_list` and `closed_forget` (closed Spaces rows).
-pub const PROTOCOL_VERSION: u32 = 27;
+/// 28: `work` `space_create` (create a space on the last-used, most-used, or
+/// requested backend).
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

@@ -45,8 +45,9 @@ final class HomeCardCell: UITableViewCell {
     static let reuseID = "HomeCard"
 
     private let back = UIImageView()
-    private let tile = makeStaticLayer()
+    private let rail = makeStaticLayer()
     private let title = UILabel()
+    private let status = UILabel()
     private let subtitle = UILabel()
     private let question = UILabel()
     private let opener = UIControl()
@@ -66,7 +67,10 @@ final class HomeCardCell: UITableViewCell {
         backgroundConfiguration = .clear()
         selectionStyle = .none
         back.isUserInteractionEnabled = false
+        rail.cornerRadius = HomeRowStyle.railWidth / 2
         title.textColor = .label
+        status.text = Home.AgentStatus.blocked.label
+        status.textAlignment = .right
         subtitle.textColor = .secondaryLabel
         question.numberOfLines = 0
         question.textColor = .label
@@ -77,8 +81,8 @@ final class HomeCardCell: UITableViewCell {
         opener.accessibilityTraits = .button
         opener.accessibilityHint = String(localized: "Opens the chat")
         contentView.addSubview(back)
-        contentView.layer.addSublayer(tile)
-        for view in [title, subtitle, question, problem, opener] {
+        contentView.layer.addSublayer(rail)
+        for view in [title, status, subtitle, question, problem, opener] {
             contentView.addSubview(view)
         }
     }
@@ -90,14 +94,16 @@ final class HomeCardCell: UITableViewCell {
     /// while an answer is on its way.
     func show(_ item: ChatItem, asked: Permission, layout: HomeCardLayout, state: HomeCardState, style: HomeRowStyle) {
         self.layout = layout
-        let scale = traitCollection.displayScale
+        let traits = traitCollection
+        let scale = traits.displayScale
         back.image = style.art.card()
-        tile.contentsScale = scale
-        tile.contents = style.art.tile(AgentMark.named(item.chat.agent), side: HomeCardLayout.tileSide).cgImage
+        rail.contentsScale = scale
+        rail.backgroundColor = UIColor(Home.AgentStatus.blocked.color).resolvedColor(with: traits).cgColor
         title.font = style.cardTitle
         title.text = item.chat.title
-        subtitle.font = style.caption
-        subtitle.text = HomeCardLayout.subtitle(item)
+        status.font = style.captionSemibold
+        status.textColor = UIColor(Home.AgentStatus.blocked.color)
+        subtitle.attributedText = HomeCardLayout.subtitleText(item, style: style)
         question.font = style.title
         question.text = asked.title
         problem.font = style.footnote
@@ -145,8 +151,9 @@ final class HomeCardCell: UITableViewCell {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         back.frame = layout.card
-        tile.frame = layout.tile
+        rail.frame = layout.rail
         title.frame = layout.title
+        status.frame = layout.status
         subtitle.frame = layout.subtitle
         question.frame = layout.question
         opener.frame = layout.opener
@@ -175,8 +182,9 @@ struct HomeCardState: Equatable {
 struct HomeCardLayout {
     var height: CGFloat = 0
     var card = CGRect.zero
-    var tile = CGRect.zero
+    var rail = CGRect.zero
     var title = CGRect.zero
+    var status = CGRect.zero
     var subtitle = CGRect.zero
     var tags: [CGRect] = []
     var question = CGRect.zero
@@ -185,9 +193,9 @@ struct HomeCardLayout {
     var buttons: [CGRect] = []
     var problem = CGRect.zero
 
-    nonisolated static let tileSide: CGFloat = 24
-    /// Inside the card's edge.
+    /// Inside the card's edge (wider on the leading side for the status rail).
     private static let padding: CGFloat = 14
+    private static let leadingPadding: CGFloat = 18
     /// Between the card's parts.
     private static let spacing: CGFloat = 10
     /// Between buttons on one line.
@@ -198,18 +206,20 @@ struct HomeCardLayout {
     @MainActor
     init(_ item: ChatItem, asked: Permission, style: HomeRowStyle, width: CGFloat, problem: String?) {
         let pad = Self.padding
-        let inner = max(width - pad * 2, 0)
+        let lead = Self.leadingPadding
+        let inner = max(width - lead - pad, 0)
         var y = Self.outside + pad
 
         let titleHeight = ceil(style.cardTitle.lineHeight)
+        let statusHeight = ceil(style.captionSemibold.lineHeight)
+        let statusWidth = min(TextMeasure.width(Home.AgentStatus.blocked.label, font: style.captionSemibold), inner)
         let subtitleHeight = ceil(style.caption.lineHeight)
-        let header = max(Self.tileSide, titleHeight + subtitleHeight)
-        tile = CGRect(x: pad, y: y + floor((header - Self.tileSide) / 2), width: Self.tileSide, height: Self.tileSide)
-        let textX = tile.maxX + 8
-        let textY = y + floor((header - titleHeight - subtitleHeight) / 2)
-        title = CGRect(x: textX, y: textY, width: max(pad + inner - textX, 0), height: titleHeight)
-        subtitle = CGRect(x: textX, y: title.maxY, width: title.width, height: subtitleHeight)
-        y += header + Self.spacing
+        let titleWidth = max(inner - statusWidth - 8, 0)
+        title = CGRect(x: lead, y: y, width: titleWidth, height: titleHeight)
+        let statusY = round(y + style.cardTitle.ascender - style.captionSemibold.ascender)
+        status = CGRect(x: lead + inner - statusWidth, y: statusY, width: statusWidth, height: statusHeight)
+        subtitle = CGRect(x: lead, y: title.maxY + 2, width: inner, height: subtitleHeight)
+        y = subtitle.maxY + Self.spacing
 
         var origin = CGPoint.zero
         var lineHeight: CGFloat = 0
@@ -220,7 +230,7 @@ struct HomeCardLayout {
                 origin = CGPoint(x: 0, y: origin.y + lineHeight + HomeRowStyle.tagGap)
                 lineHeight = 0
             }
-            tags.append(CGRect(origin: CGPoint(x: pad + origin.x, y: y + origin.y), size: size))
+            tags.append(CGRect(origin: CGPoint(x: lead + origin.x, y: y + origin.y), size: size))
             origin.x += size.width + HomeRowStyle.tagGap
             lineHeight = max(lineHeight, size.height)
         }
@@ -228,7 +238,7 @@ struct HomeCardLayout {
 
         let text = NSAttributedString(string: asked.title, attributes: [.font: style.title])
         let questionHeight = TextMeasure.height(text, width: inner, lines: 0)
-        question = CGRect(x: pad, y: y, width: inner, height: questionHeight)
+        question = CGRect(x: lead, y: y, width: inner, height: questionHeight)
         opener = CGRect(x: 0, y: Self.outside, width: width, height: question.maxY - Self.outside)
         y += questionHeight + Self.spacing
 
@@ -239,7 +249,7 @@ struct HomeCardLayout {
             let natural = sizes.reduce(0) { $0 + $1.width } + gaps
             let even = options.isEmpty ? 0 : (inner - gaps) / CGFloat(options.count)
             let height = sizes.map(\.height).max() ?? 0
-            var x = pad
+            var x = lead
             for size in sizes {
                 let width = natural > inner ? even : size.width
                 buttons.append(CGRect(x: x, y: y, width: width, height: height))
@@ -250,7 +260,7 @@ struct HomeCardLayout {
             for (index, option) in options.enumerated() {
                 if index > 0 { y += Self.spacing }
                 let size = style.buttonSize(option.name, prominent: false, width: inner)
-                buttons.append(CGRect(x: pad, y: y, width: inner, height: size.height))
+                buttons.append(CGRect(x: lead, y: y, width: inner, height: size.height))
                 y += size.height
             }
         }
@@ -259,11 +269,12 @@ struct HomeCardLayout {
             y += Self.spacing
             let said = NSAttributedString(string: problem, attributes: [.font: style.footnote])
             let problemHeight = TextMeasure.height(said, width: inner, lines: 0)
-            self.problem = CGRect(x: pad, y: y, width: inner, height: problemHeight)
+            self.problem = CGRect(x: lead, y: y, width: inner, height: problemHeight)
             y += problemHeight
         }
         y += pad
         card = CGRect(x: 0, y: Self.outside, width: width, height: y - Self.outside)
+        rail = CGRect(x: 6, y: card.minY + 14, width: HomeRowStyle.railWidth, height: max(card.height - 28, 16))
         height = ceil(y + Self.outside)
     }
 
@@ -273,7 +284,18 @@ struct HomeCardLayout {
         return asked.options.allSatisfy { $0.kind != .other } && asked.options.count <= 4
     }
 
-    static func subtitle(_ item: ChatItem) -> String { "\(item.computer.name) · \(item.workspace.label)" }
+    static func subtitle(_ item: ChatItem) -> String { "\(item.workspace.label) · \(item.computer.name)" }
+
+    @MainActor
+    static func subtitleText(_ item: ChatItem, style: HomeRowStyle) -> NSAttributedString {
+        let base: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
+        let out = NSMutableAttributedString()
+        var wsAttrs = base
+        if item.workspace.merged { wsAttrs[.foregroundColor] = UIColor(Home.PullRequest.Tone.merged.color) }
+        out.append(NSAttributedString(string: item.workspace.label, attributes: wsAttrs))
+        out.append(NSAttributedString(string: " · \(item.computer.name)", attributes: base))
+        return out
+    }
 
     static func tags(_ item: ChatItem) -> [String] { item.workspace.rowLabels(agent: item.chat.labels) }
 }

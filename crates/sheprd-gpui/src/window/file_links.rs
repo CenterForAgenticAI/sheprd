@@ -188,7 +188,7 @@ fn opened(path: &Path) -> Option<PathBuf> {
 impl FileLink {
     /// A regular, non-executable local file for a background thumbnail job.
     /// Use the same symlink/network policy as the explicit file opener.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn thumbnail_path(&self) -> Option<PathBuf> {
         let home = crate::config::home().ok();
         let real = real_path(&self.resolve(home.as_deref())?).ok()?;

@@ -16,17 +16,17 @@ final class HomeRowContent {
     struct Face: Equatable {
         var title: String
         var unread: Bool
-        /// The agent's logo (`AgentMark`).
-        var mark: String
-        /// The badge on the tile, none while idle.
-        var badge: Home.AgentStatus?
+        /// The leading status rail's status, none while idle or unknown.
+        var rail: Home.AgentStatus?
         var drafted = false
         var trailing = Trailing.none
-        /// The symbol starting the detail line.
+        /// The symbol starting the preview line.
         var symbol: String?
-        /// The detail line's parts, joined by " · ".
-        var parts: [Part]
-        /// The detail is in the text's own color, not dimmed.
+        /// The preview text shown below the title.
+        var detail: String
+        /// The footer's place parts (`worktree · host`), empty when grouped.
+        var place: [Part]
+        /// The preview is in the text's own color, not dimmed.
         var detailPrimary = false
         var pill: Pill?
         var tags: [String] = []
@@ -82,7 +82,7 @@ final class HomeRowContent {
     /// A chat waiting on a question, drawn as `AnswerCard` instead.
     let card: ChatItem?
 
-    private var strings: (style: ObjectIdentifier, title: NSAttributedString, detail: NSAttributedString)?
+    private var strings: (style: ObjectIdentifier, title: NSAttributedString, detail: NSAttributedString, place: NSAttributedString)?
     private var measured: (key: LayoutKey, layout: HomeRowLayout)?
     private var measuredCard: (key: LayoutKey, problem: String?, layout: HomeCardLayout)?
 
@@ -129,10 +129,9 @@ final class HomeRowContent {
     private static func chat(_ item: ChatItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date) -> HomeRowContent {
         let title = RowText.title(of: item)
         let (symbol, said) = RowText.detail(of: item)
-        var parts = place(item.computer, item.workspace, shows: !grouped)
-        if let said { parts.append(Part(text: said)) }
-        if parts.isEmpty { parts = [Part(text: RowText.emptyLine(item))] }
-        let badge = badge(item.question != nil ? .blocked : item.chat.status)
+        let detail = said ?? RowText.emptyLine(item)
+        let place = Self.place(item.computer, item.workspace, shows: !grouped)
+        let rail = Self.rail(item.question != nil ? .blocked : item.chat.status)
         var trailing = Trailing.none
         if item.working, let started = item.chat.summary?.turnStartedMs {
             let start = Date(timeIntervalSince1970: Double(started) / 1000)
@@ -142,13 +141,13 @@ final class HomeRowContent {
         }
         let tags = item.workspace.rowLabels(agent: item.chat.labels)
         let face = Face(
-            title: title, unread: item.unread, mark: AgentMark.named(item.chat.agent), badge: badge,
-            drafted: item.drafted, trailing: trailing, symbol: symbol, parts: parts,
+            title: title, unread: item.unread, rail: rail,
+            drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags,
             accessibility: spoken(
-                unread: item.unread, title: title, badge: badge, drafted: item.drafted,
+                unread: item.unread, title: title, rail: rail, drafted: item.drafted,
                 lastAnswer: trailing == .none || item.working ? nil : item.lastAnswer,
-                detail: parts.map(\.text).joined(separator: ", "), pill: pill, tags: tags
+                detail: detail, place: place, pill: pill, tags: tags
             )
         )
         let close = CloseTarget.chat(item.key, title: item.chat.title)
@@ -159,22 +158,22 @@ final class HomeRowContent {
     }
 
     private static func agent(_ item: TerminalItem, id: String, grouped: Bool, pill: Pill?, row: HomeRow, now: Date) -> HomeRowContent {
-        var parts = grouped ? [Part(text: RowText.tabName(of: item))] : place(item.computer, item.workspace, shows: true)
-        if let preview = RowText.preview(of: item) { parts.append(Part(text: preview)) }
-        let badge = badge(item.agent?.status ?? .unknown)
+        let detail = RowText.terminalPreview(of: item, showsWorkspace: !grouped)
+        let place = Self.place(item.computer, item.workspace, shows: !grouped)
+        let rail = Self.rail(item.agent?.status ?? .unknown)
         var trailing = Trailing.none
         if !item.needsYou, !item.working, let date = item.changed {
             trailing = .time(LastAnswer.label(date, now: now), unread: item.unread)
         }
         let tags = item.workspace.rowLabels(agent: item.agent?.labels)
-        let detail = parts.map(\.text).joined(separator: ", ")
         let face = Face(
-            title: item.title, unread: item.unread, mark: AgentMark.named(item.agent?.name), badge: badge,
-            trailing: trailing, symbol: "apple.terminal", parts: parts, pill: pill, tags: tags,
+            title: item.title, unread: item.unread, rail: rail,
+            trailing: trailing, symbol: "apple.terminal", detail: detail, place: place,
+            detailPrimary: item.unread, pill: pill, tags: tags,
             accessibility: spoken(
-                unread: item.unread, title: item.title, badge: badge, drafted: false,
+                unread: item.unread, title: item.title, rail: rail, drafted: false,
                 lastAnswer: trailing == .none ? nil : item.changed,
-                detail: String(localized: "Terminal: \(detail)"), pill: pill, tags: tags
+                detail: String(localized: "Terminal: \(detail)"), place: place, pill: pill, tags: tags
             )
         )
         return HomeRowContent(
@@ -183,15 +182,14 @@ final class HomeRowContent {
         )
     }
 
-    /// Where an agent runs: its computer and workspace, unless its section
-    /// names them.
+    /// Where an agent runs: its worktree and host, unless its section names them.
     private static func place(_ computer: Computer, _ workspace: Home.Workspace, shows: Bool) -> [Part] {
         guard shows else { return [] }
-        return [Part(text: computer.name), Part(text: workspace.label, merged: workspace.merged)]
+        return [Part(text: workspace.label, merged: workspace.merged), Part(text: computer.name)]
     }
 
-    /// The badge `StatusMark` shows for `status`: none while idle.
-    private static func badge(_ status: Home.AgentStatus) -> Home.AgentStatus? {
+    /// The status `StatusRail` draws for `status`: none while idle or unknown.
+    private static func rail(_ status: Home.AgentStatus) -> Home.AgentStatus? {
         switch status {
         case .blocked, .working, .done: status
         case .idle, .unknown: nil
@@ -199,18 +197,19 @@ final class HomeRowContent {
     }
 
     private static func spoken(
-        unread: Bool, title: String, badge: Home.AgentStatus?, drafted: Bool, lastAnswer: Date?,
-        detail: String, pill: Pill?, tags: [String]
+        unread: Bool, title: String, rail: Home.AgentStatus?, drafted: Bool, lastAnswer: Date?,
+        detail: String, place: [Part], pill: Pill?, tags: [String]
     ) -> String {
         var words: [String] = []
         if unread { words.append(String(localized: "Unread")) }
         words.append(title)
-        if let badge { words.append(badge.label) }
+        if let rail { words.append(rail.label) }
         if drafted { words.append(String(localized: "Draft not sent")) }
         if let lastAnswer {
             words.append(String(localized: "Last answered \(lastAnswer.formatted(.relative(presentation: .named)))"))
         }
         words.append(detail)
+        if !place.isEmpty { words.append(place.map(\.text).joined(separator: ", ")) }
         switch pill {
         case let .pullRequest(number, tone)?: words.append(String(localized: "Pull request \(number), \(tone.label)"))
         case .unopened?: words.append(String(localized: "No pull request"))
@@ -222,30 +221,34 @@ final class HomeRowContent {
 
     // MARK: Drawing
 
-    /// The title and detail as the row's labels draw them in `style`.
-    func text(_ style: HomeRowStyle) -> (title: NSAttributedString, detail: NSAttributedString) {
-        if let strings, strings.style == ObjectIdentifier(style) { return (strings.title, strings.detail) }
+    /// The title, preview, and footer place as the row's labels draw them in `style`.
+    func text(_ style: HomeRowStyle) -> (title: NSAttributedString, detail: NSAttributedString, place: NSAttributedString) {
+        if let strings, strings.style == ObjectIdentifier(style) { return (strings.title, strings.detail, strings.place) }
         let title = NSAttributedString(string: face.title, attributes: [
             .font: face.unread ? style.titleBold : style.title,
             .foregroundColor: UIColor.label,
         ])
         let color: UIColor = face.detailPrimary ? .label : .secondaryLabel
-        let base: [NSAttributedString.Key: Any] = [.font: style.detail, .foregroundColor: color]
+        let detailBase: [NSAttributedString.Key: Any] = [.font: style.detail, .foregroundColor: color]
         let detail = NSMutableAttributedString()
         if let symbol = face.symbol, let image = style.art.symbol(symbol, font: style.detail) {
             detail.append(NSAttributedString(attachment: NSTextAttachment(image: image.withTintColor(color))))
-            detail.append(NSAttributedString(string: " ", attributes: base))
+            detail.append(NSAttributedString(string: " ", attributes: detailBase))
         }
-        let merged = UIColor(Home.PullRequest.Tone.merged.color)
-        for (index, part) in face.parts.enumerated() {
-            if index > 0 { detail.append(NSAttributedString(string: " · ", attributes: base)) }
-            var attributes = base
-            if part.merged { attributes[.foregroundColor] = merged }
-            detail.append(NSAttributedString(string: part.text, attributes: attributes))
-        }
+        detail.append(NSAttributedString(string: face.detail, attributes: detailBase))
         detail.addAttributes([.font: style.detail], range: NSRange(location: 0, length: detail.length))
-        strings = (ObjectIdentifier(style), title, detail)
-        return (title, detail)
+
+        let placeBase: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
+        let place = NSMutableAttributedString()
+        let merged = UIColor(Home.PullRequest.Tone.merged.color)
+        for (index, part) in face.place.enumerated() {
+            if index > 0 { place.append(NSAttributedString(string: " · ", attributes: placeBase)) }
+            var attributes = placeBase
+            if part.merged { attributes[.foregroundColor] = merged }
+            place.append(NSAttributedString(string: part.text, attributes: attributes))
+        }
+        strings = (ObjectIdentifier(style), title, detail, place)
+        return (title, detail, place)
     }
 
     /// The text of the trailing time at `now`.
@@ -300,13 +303,13 @@ final class HomeRowContent {
 /// The frames of a Home row's parts, in its content view.
 struct HomeRowLayout {
     var height: CGFloat = HomeRowStyle.minimumHeight
+    var rail = CGRect.zero
     var dot = CGRect.zero
-    var tile = CGRect.zero
-    var disc = CGRect.zero
     var title = CGRect.zero
     var draft = CGRect.zero
     var time = CGRect.zero
     var detail = CGRect.zero
+    var place = CGRect.zero
     var pill = CGRect.zero
     var tags: [CGRect] = []
     var chevron = CGRect.zero
@@ -317,15 +320,14 @@ struct HomeRowLayout {
     init(_ content: HomeRowContent, style: HomeRowStyle, width: CGFloat, leading: CGFloat, trailing: CGFloat) {
         let face = content.face
         let text = content.text(style)
-        let tileSide = HomeRowArt.tileSide
-        let textX = leading + tileSide + HomeRowStyle.tileGap
+        let textX = leading
         let chevronSize = style.chevron?.size ?? .zero
         let chevronX = width - trailing - chevronSize.width
         let right = chevronX - HomeRowStyle.chevronGap
         let available = max(right - textX, 0)
         separator = textX
 
-        // The title's line: the title, then a draft's pencil and the time.
+        // The title's line: title, then draft pencil, unread dot, and timestamp.
         var used: CGFloat = 0
         var timeWidth: CGFloat = 0
         let timeFont = Self.timeFont(face, style)
@@ -334,18 +336,31 @@ struct HomeRowLayout {
         case let .timer(_, long): timeWidth = TextMeasure.width(long ? "00:00:00" : "00:00", font: timeFont)
         case let .time(text, _): timeWidth = TextMeasure.width(text, font: timeFont)
         }
-        if timeWidth > 0 { used += timeWidth + HomeRowStyle.itemGap }
-        let draftSize = face.drafted ? (style.art.symbol("pencil.circle.fill", font: style.title)?.size ?? .zero) : .zero
+        let dotSide = HomeRowStyle.dotSide
+        if timeWidth > 0 {
+            used += timeWidth
+            if face.unread { used += HomeRowStyle.dotGap + dotSide }
+            used += HomeRowStyle.itemGap
+        } else if face.unread {
+            used += dotSide + HomeRowStyle.itemGap
+        }
+        let draftSize = face.drafted ? (style.art.symbol("pencil.circle.fill", font: style.footnote)?.size ?? .zero) : .zero
         if face.drafted { used += draftSize.width + HomeRowStyle.itemGap }
         let titleWidth = max(available - used, 0)
         let titleHeight = TextMeasure.height(text.title, width: titleWidth, lines: style.titleLines)
 
-        // The detail's line, with the pull request's pill after it.
-        let pillSize = face.pill.map { Self.pill($0, style).size } ?? .zero
-        let detailWidth = max(available - (face.pill == nil ? 0 : pillSize.width + HomeRowStyle.itemGap), 0)
-        let detailHeight = TextMeasure.height(text.detail, width: detailWidth, lines: style.detailLines)
+        // The preview runs the full width.
+        let detailHeight = TextMeasure.height(text.detail, width: available, lines: style.detailLines)
 
-        // Tags wrap under it.
+        // Quiet metadata footer: worktree · host and right-aligned pull request pill.
+        let pillSize = face.pill.map { Self.pill($0, style).size } ?? .zero
+        let hasPlace = !face.place.isEmpty
+        let hasFooter = hasPlace || face.pill != nil
+        let placeWidth = max(available - (face.pill == nil ? 0 : pillSize.width + HomeRowStyle.itemGap), 0)
+        let placeHeight = hasPlace ? ceil(style.caption.lineHeight) : 0
+        let footerHeight = hasFooter ? max(placeHeight, pillSize.height) : 0
+
+        // Tags wrap under the footer (or preview when no footer shows).
         var tagFrames: [CGRect] = []
         var origin = CGPoint.zero
         var lineHeight: CGFloat = 0
@@ -363,21 +378,44 @@ struct HomeRowLayout {
         let tagsHeight = tagFrames.isEmpty ? 0 : origin.y + lineHeight
 
         var column = titleHeight + HomeRowStyle.lineGap + detailHeight
-        if tagsHeight > 0 { column += HomeRowStyle.lineGap + tagsHeight }
+        if hasFooter { column += HomeRowStyle.lineGap + 1 + footerHeight }
+        if tagsHeight > 0 { column += HomeRowStyle.lineGap + 2 + tagsHeight }
         height = ceil(max(HomeRowStyle.minimumHeight, column + HomeRowStyle.verticalPadding * 2))
         let top = floor((height - column) / 2)
 
-        tile = CGRect(x: leading, y: floor((height - tileSide) / 2), width: tileSide, height: tileSide)
-        let discSide = HomeRowArt.discSide
-        disc = CGRect(x: tile.maxX - discSide + 6, y: tile.maxY - discSide + 6, width: discSide, height: discSide)
-        dot = CGRect(x: leading - 15, y: floor(height / 2 - 5), width: 10, height: 10)
+        if style.differentiateWithoutColor {
+            let side = HomeRowStyle.railSymbolSide
+            rail = CGRect(
+                x: leading - HomeRowStyle.railSymbolInset,
+                y: round(top + (style.title.lineHeight - side) / 2),
+                width: side,
+                height: side
+            )
+        } else {
+            rail = CGRect(
+                x: leading - HomeRowStyle.railInset,
+                y: top + 2,
+                width: HomeRowStyle.railWidth,
+                height: max(column - 4, 16)
+            )
+        }
         title = CGRect(x: textX, y: top, width: titleWidth, height: titleHeight)
         var x = right
+        let timeBaseline = top + style.title.ascender
         if timeWidth > 0 {
             x -= timeWidth
-            // On the title's first baseline.
-            let y = top + style.title.ascender - timeFont.ascender
+            let y = timeBaseline - timeFont.ascender
             time = CGRect(x: x, y: round(y), width: timeWidth, height: ceil(timeFont.lineHeight))
+            if face.unread {
+                x -= HomeRowStyle.dotGap + dotSide
+                let dotY = round(timeBaseline - 3.5 - dotSide / 2)
+                dot = CGRect(x: x, y: dotY, width: dotSide, height: dotSide)
+            }
+            x -= HomeRowStyle.itemGap
+        } else if face.unread {
+            x -= dotSide
+            let dotY = round(timeBaseline - 3.5 - dotSide / 2)
+            dot = CGRect(x: x, y: dotY, width: dotSide, height: dotSide)
             x -= HomeRowStyle.itemGap
         }
         if face.drafted {
@@ -385,12 +423,29 @@ struct HomeRowLayout {
             draft = CGRect(x: x, y: round(top + (style.title.lineHeight - draftSize.height) / 2), width: draftSize.width, height: draftSize.height)
         }
         let detailY = top + titleHeight + HomeRowStyle.lineGap
-        detail = CGRect(x: textX, y: detailY, width: detailWidth, height: detailHeight)
-        if face.pill != nil {
-            let y = detailY + style.detail.ascender - (Self.pillVertical + style.pill.ascender)
-            pill = CGRect(x: right - pillSize.width, y: round(y), width: pillSize.width, height: pillSize.height)
+        detail = CGRect(x: textX, y: detailY, width: available, height: detailHeight)
+        var cursorY = detailY + detailHeight
+        if hasFooter {
+            let footerY = cursorY + HomeRowStyle.lineGap + 1
+            if hasPlace {
+                place = CGRect(
+                    x: textX,
+                    y: round(footerY + (footerHeight - placeHeight) / 2),
+                    width: placeWidth,
+                    height: placeHeight
+                )
+            }
+            if face.pill != nil {
+                pill = CGRect(
+                    x: right - pillSize.width,
+                    y: round(footerY + (footerHeight - pillSize.height) / 2),
+                    width: pillSize.width,
+                    height: pillSize.height
+                )
+            }
+            cursorY = footerY + footerHeight
         }
-        let tagsY = detailY + detailHeight + HomeRowStyle.lineGap
+        let tagsY = cursorY + HomeRowStyle.lineGap + 2
         tags = tagFrames.map { $0.offsetBy(dx: textX, dy: tagsY) }
         chevron = CGRect(
             x: chevronX, y: floor((height - chevronSize.height) / 2), width: chevronSize.width, height: chevronSize.height
@@ -401,8 +456,11 @@ struct HomeRowLayout {
 
     @MainActor
     static func timeFont(_ face: HomeRowContent.Face, _ style: HomeRowStyle) -> UIFont {
-        if case .time(_, unread: true) = face.trailing { return style.timeBold }
-        return style.time
+        switch face.trailing {
+        case .time(_, unread: true): style.timeBold
+        case .timer: style.timeMedium
+        case .time(_, unread: false), .none: style.time
+        }
     }
 
     @MainActor

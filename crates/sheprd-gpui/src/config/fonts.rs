@@ -345,6 +345,58 @@ fn missing_families<'a>(
         .collect()
 }
 
+/// The system's font database on Linux, built once off the UI thread when
+/// font resolution first needs it (bitmap checks, aliases, or weights).
+#[cfg(target_os = "linux")]
+pub(super) fn system_fonts() -> &'static fontdb::Database {
+    use std::sync::OnceLock;
+    static FONTS: OnceLock<fontdb::Database> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let mut fonts = fontdb::Database::new();
+        fonts.load_system_fonts();
+        fonts
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn fontdb_family(family: &str) -> fontdb::Family<'_> {
+    let trimmed = family.trim();
+    if trimmed.eq_ignore_ascii_case("serif") {
+        fontdb::Family::Serif
+    } else if trimmed.eq_ignore_ascii_case("sans-serif")
+        // i18n: data
+        || trimmed.eq_ignore_ascii_case("sans serif")
+    {
+        fontdb::Family::SansSerif
+    } else if trimmed.eq_ignore_ascii_case("monospace") {
+        fontdb::Family::Monospace
+    } else if trimmed.eq_ignore_ascii_case("cursive") {
+        fontdb::Family::Cursive
+    } else if trimmed.eq_ignore_ascii_case("fantasy") {
+        fontdb::Family::Fantasy
+    } else {
+        fontdb::Family::Name(trimmed)
+    }
+}
+
+/// Whether `fonts` resolves `family`, either as a Fontconfig generic family
+/// (such as `monospace` or `sans-serif`) or through any of a face's family
+/// names (including localized or legacy aliases GPUI's enumeration omits).
+#[cfg(target_os = "linux")]
+pub(super) fn database_resolves_alias(fonts: &fontdb::Database, family: &str) -> bool {
+    let query_family = fontdb_family(family);
+    let resolved = fonts.family_name(&query_family);
+    if resolved.is_empty() {
+        return false;
+    }
+    let target = resolved.to_lowercase();
+    fonts.faces().any(|face| {
+        face.families
+            .iter()
+            .any(|(name, _)| name.to_lowercase() == target)
+    })
+}
+
 fn resolves_platform_alias(family: &str) -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -353,11 +405,15 @@ fn resolves_platform_alias(family: &str) -> bool {
             .select_family_by_name(family)
             .is_ok()
     }
+    #[cfg(target_os = "linux")]
+    {
+        database_resolves_alias(system_fonts(), family)
+    }
     #[cfg(windows)]
     {
         crate::localized_fonts::resolves(family)
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         // Preserve enumeration-based validation on the other platforms.
         let _ = family;

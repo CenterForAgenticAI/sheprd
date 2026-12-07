@@ -32,9 +32,9 @@ use std::{fs, net::SocketAddr, path::Path};
 use tower::ServiceExt as _;
 use x509_parser::{certificate::X509Certificate, prelude::FromDer as _};
 
-const ANDROID_PKG: &str = "org.sheprd.remote";
-const ANDROID_SIG: [u8; 32] = [0x42; 32];
-const SAMPLE_FCM_TOKEN: &str =
+pub(super) const ANDROID_PKG: &str = "org.sheprd.remote";
+pub(super) const ANDROID_SIG: [u8; 32] = [0x42; 32];
+pub(super) const SAMPLE_FCM_TOKEN: &str =
     "dGhpcy1pcy1hLXJlYWwtZmNtLXRva2Vu:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx";
 
 fn der_tlv(tag: &[u8], value: &[u8]) -> Vec<u8> {
@@ -86,11 +86,14 @@ fn der_octets(bytes: &[u8]) -> Vec<u8> {
 fn key_description_der(
     security_level: u8,
     challenge_hash: &[u8],
-    package_name: &str,
+    packages: &[&str],
     sig_digest: &[u8],
 ) -> Vec<u8> {
-    let pkg_info = der_seq(&[der_octets(package_name.as_bytes()), der_int(1)]);
-    let app_id = der_seq(&[der_set(&[pkg_info]), der_set(&[der_octets(sig_digest)])]);
+    let pkg_infos: Vec<Vec<u8>> = packages
+        .iter()
+        .map(|name| der_seq(&[der_octets(name.as_bytes()), der_int(1)]))
+        .collect();
+    let app_id = der_seq(&[der_set(&pkg_infos), der_set(&[der_octets(sig_digest)])]);
     // Context-specific constructed tag [709]: 0xbf 0x85 0x45
     let tag_709 = der_tlv(&[0xbf, 0x85, 0x45], &der_octets(&app_id));
     let software_enforced = der_seq(&[tag_709]);
@@ -107,16 +110,16 @@ fn key_description_der(
     ])
 }
 
-struct AndroidPki {
-    root_der: Vec<u8>,
-    root_pem: String,
+pub(super) struct AndroidPki {
+    pub(super) root_der: Vec<u8>,
+    pub(super) root_pem: String,
     intermediate_der: Vec<u8>,
     intermediate_key: KeyPair,
     intermediate_params: CertificateParams,
 }
 
 impl AndroidPki {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let valid_from = date_time_ymd(2026, 1, 1);
         let valid_until = date_time_ymd(2027, 1, 1);
 
@@ -154,7 +157,7 @@ impl AndroidPki {
         }
     }
 
-    fn verifier(&self, allow_software: bool) -> AndroidVerifier {
+    pub(super) fn verifier(&self, allow_software: bool) -> AndroidVerifier {
         AndroidVerifier::new(
             ANDROID_PKG.to_owned(),
             vec![ANDROID_SIG],
@@ -163,11 +166,21 @@ impl AndroidPki {
         )
     }
 
-    fn attest_chain(
+    pub(super) fn attest_chain(
         &self,
         security_level: u8,
         challenge: &str,
         package_name: &str,
+        sig_digest: &[u8],
+    ) -> (Vec<Vec<u8>>, [u8; 32]) {
+        self.attest_chain_packages(security_level, challenge, &[package_name], sig_digest)
+    }
+
+    pub(super) fn attest_chain_packages(
+        &self,
+        security_level: u8,
+        challenge: &str,
+        packages: &[&str],
         sig_digest: &[u8],
     ) -> (Vec<Vec<u8>>, [u8; 32]) {
         let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
@@ -183,7 +196,7 @@ impl AndroidPki {
         let challenge_hash: [u8; 32] = Sha256::digest(challenge.as_bytes()).into();
         let ext = CustomExtension::from_oid_content(
             &[1, 3, 6, 1, 4, 1, 11_129, 2, 1, 17],
-            key_description_der(security_level, &challenge_hash, package_name, sig_digest),
+            key_description_der(security_level, &challenge_hash, packages, sig_digest),
         );
         leaf_params.custom_extensions.push(ext);
 
@@ -204,7 +217,7 @@ impl AndroidPki {
     }
 }
 
-fn fcm_handle(credential: &str, kind: &str, id: &str, token: &str) -> String {
+pub(super) fn fcm_handle(credential: &str, kind: &str, id: &str, token: &str) -> String {
     seal_to(
         &relay_key(),
         &json!({
@@ -247,7 +260,9 @@ fn fcm_handle_opens_and_rejects_bad_tokens() {
 
 #[tokio::test]
 async fn dual_platform_routing_and_credential_isolation() {
-    let fixture = fixture();
+    let pki = AndroidPki::new();
+    let mut fixture = fixture();
+    fixture.relay = fixture.relay.with_android(pki.verifier(false));
     let fcm_cred = issuer().issue_for(PHONE, Platform::Fcm, Host::Production, NOW_S);
     let apns_cred = issuer().issue_for(PHONE, Platform::Apns, Host::Production, NOW_S);
     let id = "22".repeat(16);
@@ -263,6 +278,7 @@ async fn dual_platform_routing_and_credential_isolation() {
     );
     assert!(fixture.apple.sent().is_empty());
     assert_eq!(fixture.apple.fcm_sent().len(), 1);
+    assert_eq!(fixture.apple.fcm_apps(), [AppId::of(ANDROID_PKG)]);
     assert_eq!(
         fixture.apple.fcm_sent()[0].0.expose_secret(),
         SAMPLE_FCM_TOKEN
@@ -429,8 +445,13 @@ async fn android_attest_endpoint_issues_credential_that_delivers_fcm_push() {
         certificates: chain.iter().map(|c| STANDARD.encode(c)).collect(),
         challenge: challenge.clone(),
         key_id: STANDARD.encode(key_id),
+        package_name: None,
     };
     let issued = relay.attest_android(source(), &req, NOW_MS).unwrap();
+    assert_eq!(
+        issuer().check(&issued.credential).unwrap().app,
+        Some(AppId::of(ANDROID_PKG))
+    );
 
     // Replay of spent challenge is refused.
     assert_eq!(
@@ -452,6 +473,7 @@ async fn android_attest_endpoint_issues_credential_that_delivers_fcm_push() {
         Reply::Delivered
     );
     assert_eq!(apple.fcm_sent().len(), 1);
+    assert_eq!(apple.fcm_apps(), [AppId::of(ANDROID_PKG)]);
 
     // Also verify the HTTP route `/v1/attest/android` is wired (bad body -> 400).
     let app = router(relay, Source::Peer, None);
@@ -538,7 +560,7 @@ fn fcm_message_building_and_error_mapping() {
 }
 
 /// Throwaway RSA-2048 PKCS#8 private key generated strictly for unit tests.
-const TEST_RSA_PKCS8_PEM: &str = "\
+pub(super) const TEST_RSA_PKCS8_PEM: &str = "\
 -----BEGIN PRIVATE KEY-----
 MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC7+RVvggXXIN7r
 elANTxNaxd0hb4lgKAOyqnZalfxrmBajBO9KfGbar7Ya/h/IdR/PHeqNJQpmiJ/q
@@ -636,7 +658,7 @@ fn secrets_load_supports_dual_apns_and_fcm_and_fcm_only() {
     write_fcm(dir.path(), false);
     assert!(Secrets::load(dir.path()).is_ok());
     let fcm_cfg = FcmConfig::load(dir.path()).unwrap().unwrap();
-    let jwt = fcm_cfg.service_account.assertion(NOW_S).unwrap();
+    let jwt = fcm_cfg.apps[0].service_account.assertion(NOW_S).unwrap();
     assert_eq!(jwt.split('.').count(), 3);
 
     // 2. Dual APNs + FCM with matching sandbox mode loads cleanly.

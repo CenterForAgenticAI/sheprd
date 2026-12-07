@@ -21,9 +21,9 @@ Most of Sheprd works the same on macOS, Linux and Windows. This page lists the r
 
 | Capability | macOS | Linux | Windows |
 | --- | --- | --- | --- |
-| Browser tabs, page annotations, VS Code and px0 tabs | Yes | No: pages open in the system browser | Yes |
+| Browser tabs, page annotations, VS Code and px0 tabs | Yes | Yes on X11 and XWayland; on Wayland, web and local pages open in the system browser (local pages over loopback HTTP) while annotations, VS Code and px0 tabs are unavailable | Yes |
 | Page screenshots in browser notes | Yes | No | No |
-| Live HTML in chat messages | Yes | No | Yes |
+| Live HTML in chat messages | Yes | Yes on X11 and XWayland; on Wayland, messages keep a card with an Open in browser button | Yes |
 | Teleport, fan-out, Smart Dispatch, moving panes to other devices | Yes | Yes | Not yet |
 | Starting an agent in a new worktree | Yes | Yes | Not yet: the worktree opens a terminal |
 | Saved SSH hosts | Yes | Yes | Yes, with the differences below |
@@ -50,7 +50,7 @@ Herdr 1 sessions, herdr-core terminals, agent chats, worktrees, review, the orch
 
 - Application shortcuts use **Ctrl+Shift**, such as Ctrl+Shift+T for a new tab and Ctrl+Shift+C/V for copy and paste. Super stays free for the desktop and plain Ctrl keys for terminal programs. Ctrl+Shift+U is left unbound for Unicode entry.
 - Rendering uses Vulkan, so a Vulkan driver for your GPU is required. On a laptop with two GPUs, install the driver for the one your display uses.
-- There are no embedded web pages yet. Browser tab requests open the system browser, and local files and page annotations are unavailable.
+- On X11 and XWayland, browser tabs, page annotations, live HTML in chats, VS Code tabs, and px0 tabs render inside the window using WebKitGTK (without note screenshots). On Wayland, web and local pages open in the system browser (local files, Markdown, the explainer kit, and `herdr.send` are served over a per-page loopback HTTP server with in-window confirmation before anything reaches an agent), chat HTML stays a card with an Open in browser button, and page annotations, VS Code tabs, and px0 tabs are unavailable.
 - The dock or taskbar icon shows how many agents are done or blocked on desktops that support the `LauncherEntry` D-Bus API (such as KDE Plasma and GNOME with Dash to Dock / Ubuntu Dock); on desktops without it, nothing appears.
 - System notifications use the freedesktop notification service; without a notification daemon nothing appears. Each event shows separately.
 - Sound needs the system ALSA library and a default audio device. Custom notification sounds are MP3 only.

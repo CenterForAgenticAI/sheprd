@@ -81,7 +81,8 @@ pub(crate) use {
     state::{MenuState, Removal},
     version_mismatch::Notice as VersionNotice,
     workspace::{
-        Creations, KeptAnswer, KeptCreated, KeptDone, KeptNotMade, remove_kept_checkout_on,
+        Creations, KeptAnswer, KeptCreated, KeptDone, KeptNotMade, SpaceCreationClaim,
+        remove_kept_checkout_on,
     },
     worktree_shortcut::WorktreeShortcut,
     worktree_source::WorktreeSource,
