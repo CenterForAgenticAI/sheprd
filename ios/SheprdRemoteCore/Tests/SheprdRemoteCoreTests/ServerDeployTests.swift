@@ -72,6 +72,8 @@ struct ServerDeployTests {
         #expect(decoded.contains("ensure_cosign"))
         #expect(decoded.contains("\"$COSIGN\" verify-blob"))
         #expect(decoded.contains("chmod 700 /opt/sheprd-relay/bootstrap"))
+        #expect(decoded.contains("chmod -R go-rwx /var/lib/cloud/instance"))
+        #expect(decoded.contains("rm -f /var/lib/cloud/instance/user-data*"))
         #expect(decoded.contains("0o600"))
         #expect(!decoded.contains("0o644"))
 
@@ -90,7 +92,17 @@ struct ServerDeployTests {
         #expect(!agentsDecoded.contains("opencode.ai/install"))
         #expect(!agentsDecoded.contains("astral.sh/uv/install.sh"))
         #expect(agentsDecoded.contains("fetch_verified"))
+        #expect(agentsDecoded.contains("@agentclientprotocol/claude-agent-acp@"))
         #expect(agentsDecoded.contains("npm install --ignore-scripts -g --prefix \"$HOME/.local\""))
+
+        try DigitalOceanClient.verifyResolvedIPs(host: "203-0-113-10.sslip.io", expectedIP: "203.0.113.10", resolved: ["203.0.113.10"])
+        #expect(throws: DigitalOceanClient.Failure.self) {
+            try DigitalOceanClient.verifyResolvedIPs(
+                host: "203-0-113-10.sslip.io",
+                expectedIP: "203.0.113.10",
+                resolved: ["203.0.113.10", "198.51.100.99"]
+            )
+        }
 
         let caddyLine = try #require(
             rendered

@@ -237,16 +237,18 @@ fetch_verified() {\n\
     let mut npm_packages: Vec<&'static str> = Vec::new();
     for agent in agents {
         match agent {
-            CodingAgent::Claude => npm_packages.push("@agentclientprotocol/claude-agent-acp"),
-            CodingAgent::Codex => {
-                npm_packages.push("@openai/codex");
-                npm_packages.push("@agentclientprotocol/codex-acp");
+            CodingAgent::Claude => {
+                npm_packages.push("@agentclientprotocol/claude-agent-acp@0.115.0");
             }
-            CodingAgent::Copilot => npm_packages.push("@github/copilot"),
-            CodingAgent::Gemini => npm_packages.push("@google/gemini-cli"),
+            CodingAgent::Codex => {
+                npm_packages.push("@openai/codex@0.174.0");
+                npm_packages.push("@agentclientprotocol/codex-acp@2.13.0");
+            }
+            CodingAgent::Copilot => npm_packages.push("@github/copilot@1.0.121"),
+            CodingAgent::Gemini => npm_packages.push("@google/gemini-cli@0.72.0"),
             CodingAgent::Pi => {
-                npm_packages.push("@mariozechner/pi-coding-agent");
-                npm_packages.push("pi-acp");
+                npm_packages.push("@mariozechner/pi-coding-agent@0.73.1");
+                npm_packages.push("pi-acp@0.0.35");
             }
             CodingAgent::OpenCode | CodingAgent::Kimi => {}
         }
@@ -388,6 +390,8 @@ COSIGN_SHA256_ARM64='{COSIGN_SHA256_ARM64}'
 mkdir -p /opt/sheprd-relay/bootstrap/steps
 chmod 755 /opt/sheprd-relay
 chmod 700 /opt/sheprd-relay/bootstrap /opt/sheprd-relay/bootstrap/steps
+# Lock down cloud-init user-data copies on disk so non-root users cannot read BOOTSTRAP_SECRET.
+chmod -R go-rwx /var/lib/cloud/instance /var/lib/cloud/instances /opt/sheprd-server/setup.sh 2>/dev/null || true
 
 write_status() {{
   (
@@ -824,6 +828,9 @@ os.replace(tmp, dst)
 PY
 
 write_status ready done "Server ready to connect"
+
+# Shred cloud-init user-data residue on disk immediately so non-root processes cannot recover BOOTSTRAP_SECRET.
+rm -f /var/lib/cloud/instance/user-data* /var/lib/cloud/instances/*/user-data* /opt/sheprd-server/setup.sh 2>/dev/null || true
 
 # Auto-shred bootstrap metadata after 30 minutes.
 systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true

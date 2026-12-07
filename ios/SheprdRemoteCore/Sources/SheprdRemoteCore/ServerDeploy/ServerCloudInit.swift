@@ -303,15 +303,15 @@ public enum ServerCloudInit {
         var npmPackages: [String] = []
         for agent in agents {
             switch agent {
-            case .claude: npmPackages.append("@agentclientprotocol/claude-agent-acp")
+            case .claude: npmPackages.append("@agentclientprotocol/claude-agent-acp@0.115.0")
             case .codex:
-                npmPackages.append("@openai/codex")
-                npmPackages.append("@agentclientprotocol/codex-acp")
-            case .copilot: npmPackages.append("@github/copilot")
-            case .gemini: npmPackages.append("@google/gemini-cli")
+                npmPackages.append("@openai/codex@0.174.0")
+                npmPackages.append("@agentclientprotocol/codex-acp@2.13.0")
+            case .copilot: npmPackages.append("@github/copilot@1.0.121")
+            case .gemini: npmPackages.append("@google/gemini-cli@0.72.0")
             case .pi:
-                npmPackages.append("@mariozechner/pi-coding-agent")
-                npmPackages.append("pi-acp")
+                npmPackages.append("@mariozechner/pi-coding-agent@0.73.1")
+                npmPackages.append("pi-acp@0.0.35")
             case .opencode, .kimi: break
             }
         }
@@ -401,6 +401,7 @@ public enum ServerCloudInit {
         mkdir -p /opt/sheprd-relay/bootstrap/steps
         chmod 755 /opt/sheprd-relay
         chmod 700 /opt/sheprd-relay/bootstrap /opt/sheprd-relay/bootstrap/steps
+        chmod -R go-rwx /var/lib/cloud/instance /var/lib/cloud/instances /opt/sheprd-server/setup.sh 2>/dev/null || true
 
         write_status() {
           (
@@ -790,6 +791,7 @@ public enum ServerCloudInit {
 
         write_status ready done "Server ready to connect"
 
+        rm -f /var/lib/cloud/instance/user-data* /var/lib/cloud/instances/*/user-data* /opt/sheprd-server/setup.sh 2>/dev/null || true
         systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
         if [ -s /opt/sheprd-server/install-agents.sh ]; then
           nohup sudo -u sheprd -H /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &

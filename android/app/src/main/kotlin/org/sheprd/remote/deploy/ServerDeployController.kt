@@ -502,6 +502,7 @@ class ServerDeployController(
                 val info = client.pollBootstrap(
                     relayUrl = relayUrl,
                     bootstrapSecret = bootstrapSecret,
+                    expectedIp = if (customDomain == null) ip else null,
                     onRelayUp = {
                         if (deployGeneration == gen) {
                             _ui.update { cur ->

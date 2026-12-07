@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// HTTPS client for DigitalOcean API v2 and the newly-deployed droplet's
 /// authenticated `/bootstrap/info` endpoint.
@@ -112,6 +117,7 @@ public struct DigitalOceanClient: Sendable {
     public func pollBootstrap(
         relayURL: String,
         bootstrapSecret: String,
+        expectedIP: String? = nil,
         onRelayUp: @Sendable () -> Void,
         onStatus: @Sendable (ServerBootstrapStatus) -> Void = { _ in }
     ) async throws -> ServerBootstrapInfo {
@@ -126,6 +132,16 @@ public struct DigitalOceanClient: Sendable {
         var lastStatus: ServerBootstrapStatus?
         for _ in 0..<140 {
             try Task.checkCancellation()
+            if let expectedIP, let host = infoURL.host {
+                let resolved = await Task.detached(priority: .utility) {
+                    Self.resolveHostIPs(host)
+                }.value
+                if resolved.isEmpty {
+                    try await Task.sleep(for: .seconds(3))
+                    continue
+                }
+                try Self.verifyResolvedIPs(host: host, expectedIP: expectedIP, resolved: resolved)
+            }
             var infoReq = URLRequest(url: infoURL)
             infoReq.timeoutInterval = 8
             infoReq.setValue(authHeader, forHTTPHeaderField: "Authorization")
@@ -183,6 +199,53 @@ public struct DigitalOceanClient: Sendable {
             throw Failure.invalidToken
         }
         return trimmed
+    }
+
+    public static func verifyResolvedIPs(host: String, expectedIP: String, resolved: [String]) throws {
+        if let bad = resolved.first(where: { $0 != expectedIP }) {
+            throw Failure.bootstrapFailed(
+                "DNS for \(host) resolved to \(bad), expected droplet IP \(expectedIP)."
+            )
+        }
+    }
+
+    private static func resolveHostIPs(_ host: String) -> [String] {
+        var hints = addrinfo(
+            ai_flags: 0,
+            ai_family: AF_UNSPEC,
+            ai_socktype: SOCK_STREAM,
+            ai_protocol: 0,
+            ai_addrlen: 0,
+            ai_canonname: nil,
+            ai_addr: nil,
+            ai_next: nil
+        )
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &result) == 0, let first = result else {
+            return []
+        }
+        defer { freeaddrinfo(first) }
+        var ips: [String] = []
+        var cursor: UnsafeMutablePointer<addrinfo>? = first
+        while let current = cursor {
+            if let addr = current.pointee.ai_addr {
+                var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(
+                    addr,
+                    current.pointee.ai_addrlen,
+                    &buf,
+                    socklen_t(buf.count),
+                    nil,
+                    0,
+                    NI_NUMERICHOST
+                ) == 0 {
+                    let ip = String(cString: buf)
+                    if !ip.isEmpty { ips.append(ip) }
+                }
+            }
+            cursor = current.pointee.ai_next
+        }
+        return ips
     }
 
     private func endpoint(_ path: String) -> URL {

@@ -303,6 +303,7 @@ final class ServerDeployModel {
                 let info = try await client.pollBootstrap(
                     relayURL: relayURL,
                     bootstrapSecret: bootstrapSecret,
+                    expectedIP: resolvedDomain == nil ? ip : nil,
                     onRelayUp: { [weak self] in
                         Task { @MainActor in
                             guard let self, self.deployGeneration == gen else { return }

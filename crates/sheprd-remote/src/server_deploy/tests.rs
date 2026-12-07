@@ -186,6 +186,8 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(setup.contains("sudo -u sheprd -H /opt/sheprd-server/install-agents.sh"));
     assert!(setup.contains("chmod 700 /opt/sheprd-relay/bootstrap"));
     assert!(setup.contains("chmod 700 bootstrap"));
+    assert!(setup.contains("chmod -R go-rwx /var/lib/cloud/instance"));
+    assert!(setup.contains("rm -f /var/lib/cloud/instance/user-data*"));
     assert!(setup.contains("0o600"));
     assert!(!setup.contains("0o644"));
 
@@ -207,6 +209,9 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(agents_script.contains("downloads.claude.ai/claude-code-releases/"));
     assert!(agents_script.contains("anomalyco/opencode/releases/download/"));
     assert!(agents_script.contains("astral-sh/uv/releases/download/"));
+    assert!(agents_script.contains("@agentclientprotocol/claude-agent-acp@"));
+    assert!(agents_script.contains("@openai/codex@"));
+    assert!(agents_script.contains("@agentclientprotocol/codex-acp@"));
     assert!(agents_script.contains("npm install --ignore-scripts -g --prefix \"$HOME/.local\""));
 
     let caddy_b64 = rendered
@@ -334,6 +339,7 @@ fn poll_bootstrap_streams_live_status_and_reads_authenticated_info() {
         .poll_bootstrap(
             &format!("http://{addr}"),
             "secret123",
+            Some("127.0.0.1"),
             &cancel,
             || {
                 relay_seen.store(true, Ordering::Release);
@@ -389,6 +395,7 @@ fn poll_bootstrap_fails_fast_when_status_reports_failure() {
         .poll_bootstrap(
             &format!("http://{addr}"),
             "secret123",
+            None,
             &cancel,
             || {},
             |_| {},
@@ -398,6 +405,21 @@ fn poll_bootstrap_fails_fast_when_status_reports_failure() {
         matches!(err, Error::BootstrapFailed(msg) if msg.contains("cosign verification failed"))
     );
     server.join().unwrap();
+}
+
+#[test]
+fn verify_resolved_ips_rejects_spoofed_sslip_dns() {
+    use std::net::IpAddr;
+    let droplet_ip: IpAddr = "203.0.113.10".parse().unwrap();
+    let attacker_ip: IpAddr = "198.51.100.99".parse().unwrap();
+    assert!(api::verify_resolved_ips("203-0-113-10.sslip.io", droplet_ip, &[droplet_ip]).is_ok());
+    let err = api::verify_resolved_ips(
+        "203-0-113-10.sslip.io",
+        droplet_ip,
+        &[droplet_ip, attacker_ip],
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::BootstrapFailed(msg) if msg.contains("198.51.100.99")));
 }
 
 #[test]

@@ -262,16 +262,16 @@ object ServerCloudInit {
         val npmPackages = mutableListOf<String>()
         for (agent in agents) {
             when (agent) {
-                CodingAgentChoice.CLAUDE -> npmPackages.add("@agentclientprotocol/claude-agent-acp")
+                CodingAgentChoice.CLAUDE -> npmPackages.add("@agentclientprotocol/claude-agent-acp@0.115.0")
                 CodingAgentChoice.CODEX -> {
-                    npmPackages.add("@openai/codex")
-                    npmPackages.add("@agentclientprotocol/codex-acp")
+                    npmPackages.add("@openai/codex@0.174.0")
+                    npmPackages.add("@agentclientprotocol/codex-acp@2.13.0")
                 }
-                CodingAgentChoice.COPILOT -> npmPackages.add("@github/copilot")
-                CodingAgentChoice.GEMINI -> npmPackages.add("@google/gemini-cli")
+                CodingAgentChoice.COPILOT -> npmPackages.add("@github/copilot@1.0.121")
+                CodingAgentChoice.GEMINI -> npmPackages.add("@google/gemini-cli@0.72.0")
                 CodingAgentChoice.PI -> {
-                    npmPackages.add("@mariozechner/pi-coding-agent")
-                    npmPackages.add("pi-acp")
+                    npmPackages.add("@mariozechner/pi-coding-agent@0.73.1")
+                    npmPackages.add("pi-acp@0.0.35")
                 }
                 CodingAgentChoice.OPENCODE, CodingAgentChoice.KIMI -> Unit
             }
@@ -356,6 +356,7 @@ object ServerCloudInit {
         mkdir -p /opt/sheprd-relay/bootstrap/steps
         chmod 755 /opt/sheprd-relay
         chmod 700 /opt/sheprd-relay/bootstrap /opt/sheprd-relay/bootstrap/steps
+        chmod -R go-rwx /var/lib/cloud/instance /var/lib/cloud/instances /opt/sheprd-server/setup.sh 2>/dev/null || true
 
         write_status() {
           (
@@ -744,6 +745,7 @@ object ServerCloudInit {
 
         write_status ready done "Server ready to connect"
 
+        rm -f /var/lib/cloud/instance/user-data* /var/lib/cloud/instances/*/user-data* /opt/sheprd-server/setup.sh 2>/dev/null || true
         systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
         if [ -s /opt/sheprd-server/install-agents.sh ]; then
           nohup sudo -u sheprd -H /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &

@@ -78,6 +78,8 @@ class ServerDeployTest {
         assertTrue(decoded.contains("ensure_cosign"))
         assertTrue(decoded.contains("\"\$COSIGN\" verify-blob"))
         assertTrue(decoded.contains("chmod 700 /opt/sheprd-relay/bootstrap"))
+        assertTrue(decoded.contains("chmod -R go-rwx /var/lib/cloud/instance"))
+        assertTrue(decoded.contains("rm -f /var/lib/cloud/instance/user-data*"))
         assertTrue(decoded.contains("0o600"))
         assertTrue(!decoded.contains("0o644"))
 
@@ -93,6 +95,7 @@ class ServerDeployTest {
         assertTrue(!agentsScript.contains("opencode.ai/install"))
         assertTrue(!agentsScript.contains("astral.sh/uv/install.sh"))
         assertTrue(agentsScript.contains("fetch_verified"))
+        assertTrue(agentsScript.contains("@agentclientprotocol/claude-agent-acp@"))
         assertTrue(agentsScript.contains("npm install --ignore-scripts -g --prefix \"\$HOME/.local\""))
 
         val caddyB64 = rendered

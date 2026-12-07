@@ -190,9 +190,15 @@ pub fn deploy_server(
     let step_relay = relay_url.clone();
     let relay_up = AtomicBool::new(false);
     let last_status: std::sync::Mutex<Option<BootstrapStatus>> = std::sync::Mutex::new(None);
+    let expected_ip = if custom_domain.is_none() {
+        Some(ip.as_str())
+    } else {
+        None
+    };
     let bootstrap = match client.poll_bootstrap(
         &relay_url,
         &bootstrap_secret,
+        expected_ip,
         cancelled,
         || {
             relay_up.store(true, Ordering::Release);

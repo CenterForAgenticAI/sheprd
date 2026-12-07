@@ -10,6 +10,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    net::{IpAddr, ToSocketAddrs},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -286,12 +287,15 @@ impl Client {
 
     /// Polls `GET {relay_url}/bootstrap/info` and `/bootstrap/status` with
     /// `Authorization: Bearer {secret}` until the server finishes installing
-    /// Sheprd + relay and publishes its public bootstrap payload. Works with
-    /// any cloud provider or bare-metal server running our cloud-init.
+    /// Sheprd + relay and publishes its public bootstrap payload. When
+    /// `expected_ip` is `Some`, verifies DNS for `relay_url`'s host resolves
+    /// exclusively to that droplet IP before sending the bootstrap secret or
+    /// trusting `/bootstrap/info` (defending against `sslip.io` DNS hijacking).
     pub fn poll_bootstrap(
         &self,
         relay_url: &str,
         bootstrap_secret: &str,
+        expected_ip: Option<&str>,
         cancelled: &AtomicBool,
         on_relay_up: impl Fn(),
         on_status: impl Fn(BootstrapStatus),
@@ -308,6 +312,17 @@ impl Client {
         loop {
             if cancelled.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
+            }
+            if let Some(ip) = expected_ip
+                && !verify_host_resolves_to_ip(base, ip)?
+            {
+                if Instant::now() >= deadline {
+                    return Err(Error::BootstrapTimeout {
+                        minutes: BOOTSTRAP_POLL_TIMEOUT.as_secs() / 60,
+                    });
+                }
+                sleep_interruptible(BOOTSTRAP_POLL_INTERVAL, cancelled)?;
+                continue;
             }
             if let Ok(mut resp) = self
                 .agent
@@ -445,6 +460,47 @@ fn sleep_interruptible(duration: Duration, cancelled: &AtomicBool) -> Result<()>
         thread::sleep(remaining.min(step));
     }
     Ok(())
+}
+
+/// Ensures every DNS answer for `host` matches the expected droplet IP.
+pub(crate) fn verify_resolved_ips(host: &str, expected: IpAddr, resolved: &[IpAddr]) -> Result<()> {
+    if let Some(bad) = resolved.iter().find(|addr| **addr != expected) {
+        return Err(Error::BootstrapFailed(format!(
+            "DNS for {host} resolved to {bad}, expected droplet IP {expected}"
+        )));
+    }
+    Ok(())
+}
+
+/// Resolves `relay_url`'s host and verifies all returned IPs match `expected_ip`.
+/// Returns `Ok(false)` on transient DNS unavailability (retryable), `Ok(true)` when
+/// verified, or `Err(Error::BootstrapFailed)` if DNS points to any unexpected IP.
+fn verify_host_resolves_to_ip(relay_url: &str, expected_ip: &str) -> Result<bool> {
+    let expected: IpAddr = expected_ip
+        .parse()
+        .map_err(|_| Error::BootstrapFailed(format!("invalid droplet IP: {expected_ip}")))?;
+    let host = relay_url
+        .split("://")
+        .nth(1)
+        .unwrap_or(relay_url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    if host.is_empty() {
+        return Err(Error::BootstrapFailed("missing relay hostname".to_owned()));
+    }
+    let Ok(addrs) = (host, 443).to_socket_addrs() else {
+        return Ok(false);
+    };
+    let ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
+    if ips.is_empty() {
+        return Ok(false);
+    }
+    verify_resolved_ips(host, expected, &ips)?;
+    Ok(true)
 }
 
 #[derive(Deserialize)]

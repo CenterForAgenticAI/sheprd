@@ -26,6 +26,9 @@ import org.sheprd.deploy.ServerBootstrapInfo
 import org.sheprd.deploy.ServerBootstrapStatus
 import org.sheprd.model.SheprdJson
 import java.io.File
+import java.net.InetAddress
+import java.net.URI
+import java.net.UnknownHostException
 import java.security.KeyStore
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -182,14 +185,37 @@ class DigitalOceanClient(
     suspend fun pollBootstrap(
         relayUrl: String,
         bootstrapSecret: String,
+        expectedIp: String? = null,
         onRelayUp: () -> Unit,
         onStatus: (ServerBootstrapStatus) -> Unit = {},
     ): ServerBootstrapInfo {
         val base = relayUrl.trimEnd('/')
+        val host = runCatching { URI(base).host }.getOrNull().orEmpty()
         val authHeader = "Bearer $bootstrapSecret"
         var relaySeen = false
         var lastStatus: ServerBootstrapStatus? = null
         repeat(140) {
+            if (expectedIp != null && host.isNotEmpty()) {
+                val dnsOk = withContext(Dispatchers.IO) {
+                    val addrs = try {
+                        InetAddress.getAllByName(host)
+                    } catch (_: UnknownHostException) {
+                        return@withContext false
+                    }
+                    if (addrs.isEmpty()) return@withContext false
+                    val bad = addrs.firstOrNull { it.hostAddress != expectedIp }
+                    if (bad != null) {
+                        throw DigitalOceanApiException(
+                            "DNS for $host resolved to ${bad.hostAddress}, expected droplet IP $expectedIp.",
+                        )
+                    }
+                    true
+                }
+                if (!dnsOk) {
+                    delay(3_000)
+                    return@repeat
+                }
+            }
             val parsed = withContext(Dispatchers.IO) {
                 val infoReq = Request.Builder()
                     .url("$base/bootstrap/info")
