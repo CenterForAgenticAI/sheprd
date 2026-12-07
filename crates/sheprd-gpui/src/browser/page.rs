@@ -44,6 +44,10 @@ pub(crate) struct Page {
     /// resize calls on idle frames.
     #[cfg(not(target_os = "macos"))]
     last_bounds: Cell<Option<Bounds<Pixels>>>,
+    /// Cancels in-flight WebKitGTK snapshot requests when this tab closes so
+    /// callbacks never read from a closing surface or outlive the page.
+    #[cfg(target_os = "linux")]
+    snapshots: gtk::gio::Cancellable,
     /// Hands mouse events between the page and the window's view above it.
     #[cfg(target_os = "macos")]
     router: objc2::rc::Retained<crate::browser::stacking::Router>,
@@ -81,6 +85,8 @@ impl Page {
             zoom: Cell::new(Zoom::default()),
             #[cfg(not(target_os = "macos"))]
             last_bounds: Cell::new(None),
+            #[cfg(target_os = "linux")]
+            snapshots: gtk::gio::Cancellable::new(),
             #[cfg(target_os = "macos")]
             router,
         })
@@ -223,9 +229,15 @@ impl Page {
 
     /// The zoom the page is drawn at, which turns the CSS pixels its scripts
     /// measure into the view's points.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn drawn_zoom(&self) -> Zoom {
         self.zoom.get()
+    }
+
+    /// Cancellable for in-flight WebKitGTK snapshot requests on this page.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn snapshot_cancellable(&self) -> &gtk::gio::Cancellable {
+        &self.snapshots
     }
 
     /// Moves keyboard input into the page.
@@ -288,6 +300,8 @@ impl Drop for Page {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]
         {
+            use gtk::gio::prelude::CancellableExt as _;
+            self.snapshots.cancel();
             let was_shown = self.shown.replace(false);
             self.last_bounds.set(None);
             if let Surface::Web(view) = std::mem::replace(&mut self.view, Surface::Closed) {
