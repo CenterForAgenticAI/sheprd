@@ -228,7 +228,7 @@ pub(crate) fn follow_settings(
         return;
     }
     sync_service(cx);
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if after.system && !before.system {
         crate::app_badge::ask_permission();
     }
