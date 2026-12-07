@@ -23,6 +23,7 @@ mod relay_info_verb;
 mod relay_options;
 mod shutdown;
 mod test_push;
+mod watchdog;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     std::iter::once("herdr-remote-control")

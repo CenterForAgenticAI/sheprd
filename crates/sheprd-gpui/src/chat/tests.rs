@@ -57,6 +57,7 @@ mod layouts;
 mod link;
 mod list;
 mod loading;
+mod luau;
 mod menus;
 mod notices;
 mod observed_status;

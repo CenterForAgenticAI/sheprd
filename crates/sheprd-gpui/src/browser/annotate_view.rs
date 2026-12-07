@@ -172,25 +172,17 @@ impl SheprdWindow {
     /// Starts the picker in the page again, drawing the queued notes. A page
     /// loses it whenever it navigates.
     pub(crate) fn arm_page(&mut self, id: TabId) {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            let tab = self.tab_notes(id);
-            let script = annotate::arm_script(&tab.notes);
-            let regions = tab.regions;
-            self.browser.pages.script(id, &script);
-            if regions {
-                self.browser.pages.script(id, &annotate::mode_script(true));
-            }
+        let tab = self.tab_notes(id);
+        let script = annotate::arm_script(&tab.notes);
+        let regions = tab.regions;
+        self.browser.pages.script(id, &script);
+        if regions {
+            self.browser.pages.script(id, &annotate::mode_script(true));
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = id;
     }
 
     fn disarm_page(&mut self, id: TabId) {
-        #[cfg(any(target_os = "macos", windows))]
         self.browser.pages.script(id, annotate::disarm_script());
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = id;
     }
 
     /// Starts or stops annotating the page the zoom keys reach, once it has
@@ -227,11 +219,9 @@ impl SheprdWindow {
         let tab = self.tab_notes(id);
         tab.regions = !tab.regions;
         let regions = tab.regions;
-        #[cfg(any(target_os = "macos", windows))]
         self.browser
             .pages
             .script(id, &annotate::mode_script(regions));
-        let _ = regions;
         cx.notify();
     }
 
@@ -336,13 +326,7 @@ impl SheprdWindow {
         let capture = shot.and_then(|rect| {
             self.browser.annotations.captures += 1;
             let capture = self.browser.annotations.captures;
-            #[cfg(any(target_os = "macos", windows))]
             let asked = self.browser.pages.capture(id, rect, capture);
-            #[cfg(not(any(target_os = "macos", windows)))]
-            let asked = {
-                let _ = rect;
-                false
-            };
             asked.then_some(capture)
         });
         if capture.is_none() {
@@ -356,7 +340,6 @@ impl SheprdWindow {
             capture,
         });
         // The page holds the keyboard natively; the note is typed here.
-        #[cfg(any(target_os = "macos", windows))]
         self.browser.pages.blur(id);
         let input = self.browser.annotations.input(id, cx);
         input.update(cx, |input, cx| input.clear(cx));
@@ -366,10 +349,7 @@ impl SheprdWindow {
     }
 
     fn reveal_page(&mut self, id: TabId) {
-        #[cfg(any(target_os = "macos", windows))]
         self.browser.pages.script(id, annotate::reveal_script());
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = id;
     }
 
     /// A screenshot arrived from WebKit: bring the overlay back, turn the
@@ -439,7 +419,6 @@ impl SheprdWindow {
         };
         notes.pending = None;
         notes.editing = Some(index);
-        #[cfg(any(target_os = "macos", windows))]
         self.browser.pages.blur(id);
         let input = self.browser.annotations.input(id, cx);
         input.update(cx, |input, cx| input.set_text_selected(&comment, cx));

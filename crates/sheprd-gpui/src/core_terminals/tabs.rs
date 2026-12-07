@@ -416,8 +416,7 @@ impl SheprdWindow {
         for (tab, title) in titles {
             let stale = cx
                 .try_global::<Store>()
-                .and_then(|store| store.get(tab))
-                .is_some_and(|shown| shown.title != title);
+                .is_some_and(|store| store.retitles(tab, &title));
             if stale {
                 Store::update(cx, |store| store.visited(tab, None, Some(&title)));
             }
@@ -639,9 +638,20 @@ impl SheprdWindow {
         {
             unended.extend(unreached);
         }
-        if !cx
+        let Some((queued, drops)) = cx
             .try_global::<Store>()
-            .is_some_and(|store| store.has_ending())
+            .filter(|store| store.has_ending())
+            .map(|store| (store.pending_ending(), store.ending_drops()))
+        else {
+            return;
+        };
+        // While every queued terminal still waits for its core, the queue is
+        // left as it is: taking it and putting it back wrote the store, and
+        // redrew every window, on every tick a host stayed unreached.
+        if !drops
+            && !queued
+                .iter()
+                .any(|(host, terminal)| self.ending_ready(host, terminal))
         {
             return;
         }
@@ -670,6 +680,28 @@ impl SheprdWindow {
         if !waiting.is_empty() {
             Store::update(cx, |store| store.end_terminals(waiting));
         }
+    }
+
+    /// Whether a queued terminal can leave the queue now: ended by the core
+    /// that holds it, or dropped. One still waiting has its core joined.
+    fn ending_ready(&mut self, host: &Host, terminal: &TerminalId) -> bool {
+        if !crate::config::TerminalBackend::owner(terminal).available(cfg!(feature = "tmux")) {
+            return true;
+        }
+        if self
+            .core_terminals
+            .owner(host, terminal, self.config.herdr_2_scrollback)
+            .is_some()
+        {
+            return true;
+        }
+        let Some(hub) = self.core_hub(host) else {
+            return true;
+        };
+        if !terminal.is_tmux() {
+            hub.connect(Start::Join);
+        }
+        false
     }
 
     /// Writes changed layouts into their tabs, which saves them.

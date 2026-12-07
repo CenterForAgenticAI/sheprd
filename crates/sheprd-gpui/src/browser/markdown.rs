@@ -12,7 +12,7 @@ use std::{
 const STYLE: &str = include_str!("markdown.css");
 // i18n: data
 const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; \
-    img-src herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost https:";
+    img-src 'self' herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost https:";
 /// Schemes a link or image may use; relative URLs are always kept.
 const URL_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 /// Put before every id, as GitHub does, so a note cannot shadow a page global

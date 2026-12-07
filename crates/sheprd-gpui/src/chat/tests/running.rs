@@ -5,8 +5,9 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
+use crate::SheprdWindow;
 use crate::config::ChatLayoutMode;
-use gpui::{Modifiers, TestAppContext, px};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
 use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Change};
 use sheprd_client::ConnectTarget;
 
@@ -105,4 +106,55 @@ fn the_row_opens_a_table_and_clears_once_everything_ended(cx: &mut TestAppContex
         cx.debug_bounds("chat-running").is_none()
     });
     assert!(cx.debug_bounds("chat-running-table").is_none());
+}
+
+/// The status the chat's agent row shows in the sidebar.
+fn row_status(
+    view: &Entity<SheprdWindow>,
+    cx: &mut VisualTestContext,
+) -> sheprd_client::protocol::AgentStatus {
+    view.read_with(cx, |view, _| {
+        let snapshot = view.live.snapshot.as_deref().unwrap();
+        let agent = snapshot
+            .agents
+            .iter()
+            .find(|agent| agent.pane_id == "w1:p1")
+            .unwrap();
+        view.listed_status(0, &crate::sidebar::Listed::Herdr1 { agent, snapshot })
+    })
+}
+
+#[gpui::test]
+fn the_agent_row_spins_while_a_shell_runs_after_the_turn(cx: &mut TestAppContext) {
+    use sheprd_client::protocol::AgentStatus;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    // The daemon hears the turn end: the pane is idle there throughout.
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.agents[0].agent_status = AgentStatus::Idle;
+    });
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, idle_with_a_shell(), cx);
+    poll(&view, &program, cx);
+    assert_eq!(row_status(&view, cx), AgentStatus::Working);
+
+    send(
+        &mut stream,
+        &ServerMessage::Change {
+            change: Change::Activity {
+                activity: shell(ActivityState::Finished),
+            },
+            cursor: cursor(1, 1),
+        },
+    );
+    wait_until(|| {
+        poll(&view, &program, cx);
+        row_status(&view, cx) == AgentStatus::Idle
+    });
+    // Only the row's look moved: the daemon's status, which notifications
+    // and waits follow, stayed idle.
+    assert_eq!(
+        view.read_with(cx, |view, _| view.live.agent_status("w1:p1")),
+        Some(AgentStatus::Idle)
+    );
 }

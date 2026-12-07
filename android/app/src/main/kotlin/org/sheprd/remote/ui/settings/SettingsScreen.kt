@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Keyboard
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -74,6 +77,7 @@ import org.sheprd.model.AppAppearance
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.LiveActivityStyle
 import org.sheprd.model.RowLines
+import org.sheprd.model.ShortcutSort
 import org.sheprd.model.TextShortcut
 import org.sheprd.relay.SavedRelay
 import org.sheprd.remote.BuildConfig
@@ -508,6 +512,29 @@ fun SettingsScreen(
                     item {
                         SettingsGroupCard {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Order", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    ShortcutSort.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = settings.shortcuts.sort == mode,
+                                            onClick = {
+                                                update { s -> s.copy(shortcuts = s.shortcuts.withSort(mode, System.currentTimeMillis())) }
+                                            },
+                                            label = { Text(mode.title) },
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "Pinned shortcuts always stay at the top.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    item {
+                        SettingsGroupCard {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(value = trigger, onValueChange = { trigger = it }, label = { Text("Trigger (e.g. ;test)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                                 OutlinedTextField(value = expansion, onValueChange = { expansion = it }, label = { Text("Expansion") }, modifier = Modifier.fillMaxWidth())
                                 FilledTonalButton(
@@ -522,15 +549,49 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    items(settings.shortcuts.shortcuts, key = { it.id }) { sc ->
+                    val orderedShortcuts = settings.shortcuts.ordered()
+                    items(orderedShortcuts, key = { it.id }) { sc ->
+                        val idx = orderedShortcuts.indexOf(sc)
+                        val canUp = idx > 0 && orderedShortcuts[idx - 1].pinned == sc.pinned
+                        val canDown = idx in 0 until orderedShortcuts.lastIndex && orderedShortcuts[idx + 1].pinned == sc.pinned
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                             ListItem(
-                                headlineContent = { Text(sc.trigger, fontFamily = FontFamily.Monospace) },
+                                headlineContent = {
+                                    Text(
+                                        if (sc.pinned) "${sc.trigger} · Pinned" else sc.trigger,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                },
                                 supportingContent = { Text(sc.expansion) },
                                 trailingContent = {
-                                    IconButton(onClick = {
-                                        update { s -> s.copy(shortcuts = s.shortcuts.copy(shortcuts = s.shortcuts.shortcuts.filterNot { it.id == sc.id })) }
-                                    }) { Icon(Icons.Default.Delete, contentDescription = "Delete") }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = {
+                                            update { s -> s.copy(shortcuts = s.shortcuts.togglingPin(sc.id, System.currentTimeMillis())) }
+                                        }) {
+                                            Icon(
+                                                Icons.Default.Star,
+                                                contentDescription = if (sc.pinned) "Unpin" else "Pin",
+                                                tint = if (sc.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        if (settings.shortcuts.sort == ShortcutSort.MANUAL) {
+                                            IconButton(
+                                                enabled = canUp,
+                                                onClick = {
+                                                    update { s -> s.copy(shortcuts = s.shortcuts.moving(sc.id, true, System.currentTimeMillis())) }
+                                                },
+                                            ) { Icon(Icons.Default.ExpandLess, contentDescription = "Move up") }
+                                            IconButton(
+                                                enabled = canDown,
+                                                onClick = {
+                                                    update { s -> s.copy(shortcuts = s.shortcuts.moving(sc.id, false, System.currentTimeMillis())) }
+                                                },
+                                            ) { Icon(Icons.Default.ExpandMore, contentDescription = "Move down") }
+                                        }
+                                        IconButton(onClick = {
+                                            update { s -> s.copy(shortcuts = s.shortcuts.copy(shortcuts = s.shortcuts.shortcuts.filterNot { it.id == sc.id }, updatedMs = System.currentTimeMillis())) }
+                                        }) { Icon(Icons.Default.Delete, contentDescription = "Delete") }
+                                    }
                                 },
                             )
                         }

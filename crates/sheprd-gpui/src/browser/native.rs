@@ -20,6 +20,7 @@ use std::{
     collections::HashSet,
     sync::{Arc, Mutex, PoisonError},
 };
+#[cfg(target_os = "macos")]
 use wry::raw_window_handle::HasWindowHandle;
 
 /// Enough for a burst of title and load reports between two window ticks;
@@ -109,6 +110,11 @@ pub(crate) struct Pages {
     shown: Vec<TabId>,
     /// Where each page drew in the frame being drawn.
     drawn: Drawn,
+    /// Tabs whose WebKitGTK webview has finished its first load so `lb-wry`'s
+    /// `pending_scripts` queue has drained and `evaluate_script_with_callback`
+    /// will actually invoke its callback instead of dropping it.
+    #[cfg(target_os = "linux")]
+    eval_ready: std::collections::HashSet<TabId>,
     outbox: Outbox,
     events: Receiver<Event<Source>>,
     /// The tab each adopted popup became.
@@ -138,6 +144,8 @@ impl Default for Pages {
             builds: 0,
             shown: Vec::new(),
             drawn: Drawn::default(),
+            #[cfg(target_os = "linux")]
+            eval_ready: std::collections::HashSet::new(),
             outbox: Outbox {
                 sender,
                 #[cfg(target_os = "macos")]
@@ -183,7 +191,7 @@ fn with_handlers<'a>(
     let (title, loaded, popup) = (outbox.sender.clone(), outbox.sender.clone(), outbox.clone());
     builder
         .with_devtools(cfg!(debug_assertions))
-        .with_navigation_handler(|url| navigable(&url))
+        .with_navigation_handler(move |url| navigable_from(source, &url))
         .with_new_window_req_handler(move |url, features| new_window(source, url, features, &popup))
         // Nothing a page offers is saved to disk.
         .with_download_started_handler(|_, _| false)
@@ -197,6 +205,13 @@ fn with_handlers<'a>(
         })
 }
 
+/// Whether a page at `opener` may open a new window or tab. Chat pages are
+/// not tabs in the store and may load without a click, so they cannot spawn
+/// popups or reach external hosts via `window.open`.
+fn allows_new_window(opener: Source) -> bool {
+    !matches!(opener, Source::Tab(id) if id.is_panel())
+}
+
 /// Answers a page's request for a new window. On macOS the popup is built
 /// now, linked to its opener; elsewhere, or when that fails, the address
 /// opens in a new, unrelated tab.
@@ -206,6 +221,10 @@ fn new_window(
     features: wry::NewWindowFeatures,
     outbox: &Outbox,
 ) -> wry::NewWindowResponse {
+    if !allows_new_window(opener) {
+        let _ = (url, features);
+        return wry::NewWindowResponse::Deny;
+    }
     #[cfg(target_os = "macos")]
     if let (Some(mtm), Ok(address)) = (objc2::MainThreadMarker::new(), WebUrl::try_from(&*url))
         && !features.opener.webview.isHiddenOrHasHiddenAncestor()
@@ -257,6 +276,20 @@ fn navigable(url: &str) -> bool {
         || WebUrl::try_from(url).is_ok()
 }
 
+/// Whether the page `source` may go to `url`. A chat's page is the agent's
+/// and may load without a click, so it stays on its own local page: going
+/// to the web would reach a host no one chose.
+fn navigable_from(source: Source, url: &str) -> bool {
+    match source {
+        Source::Tab(id) if id.is_panel() => {
+            url == "about:blank"
+                || url.starts_with("about:srcdoc")
+                || super::PostedFrom::of(url) == super::PostedFrom::Preview
+        }
+        _ => navigable(url),
+    }
+}
+
 impl Pages {
     /// The tabs this window has a page for, or is building one for.
     pub(crate) fn ids(&self) -> impl Iterator<Item = TabId> + '_ {
@@ -265,6 +298,18 @@ impl Pages {
 
     pub(crate) fn contains(&self, id: TabId) -> bool {
         self.pages.contains_key(&id)
+    }
+
+    /// Whether tab `id`'s WebKitGTK webview has committed/finished its first
+    /// load and will invoke `evaluate_script_with_callback` callbacks.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn eval_ready(&self, id: TabId) -> bool {
+        self.eval_ready.contains(&id)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mark_eval_ready(&mut self, id: TabId) {
+        self.eval_ready.insert(id);
     }
 
     /// Tab `id`'s page, for the control requests.
@@ -311,6 +356,28 @@ impl Pages {
         window: &mut Window,
         cx: &mut Context<SheprdWindow>,
     ) -> crate::Result<()> {
+        self.ensure_with_csp(tab, None, window, cx)
+    }
+
+    /// Like [`Self::ensure`], but serves the page's preview responses with
+    /// [`super::preview::OFFLINE_CSP`] in the `Content-Security-Policy` HTTP
+    /// header so auto-loaded chat pages cannot reach the network.
+    pub(crate) fn ensure_offline(
+        &mut self,
+        tab: &Tab,
+        window: &mut Window,
+        cx: &mut Context<SheprdWindow>,
+    ) -> crate::Result<()> {
+        self.ensure_with_csp(tab, Some(super::preview::OFFLINE_CSP), window, cx)
+    }
+
+    fn ensure_with_csp(
+        &mut self,
+        tab: &Tab,
+        csp: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<SheprdWindow>,
+    ) -> crate::Result<()> {
         // A machine's display takes a page's place, without a web view. The
         // machine runs on this computer, so a tab of another host's
         // workspace never gets it.
@@ -323,6 +390,10 @@ impl Pages {
             super::page_keys::install();
             self.pages
                 .insert(tab.id, Rc::new(Page::machine(view, window)?));
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        if !super::linux::embedded() {
             return Ok(());
         }
         // A review tab is drawn by the app; only pages get a web view.
@@ -368,11 +439,21 @@ impl Pages {
             .with_focused(false)
             .with_visible(false)
             .with_initialization_script(bridge)
+            .with_initialization_script(if id.is_panel() {
+                super::chat_pages::SIZE_SCRIPT
+            } else {
+                ""
+            })
+            .with_initialization_script(if csp.is_some() {
+                super::preview::OFFLINE_SCRIPT
+            } else {
+                ""
+            })
             .with_url(location.page_url())
             .with_asynchronous_custom_protocol(
                 PREVIEW_SCHEME.into(),
                 move |_, request, responder| {
-                    preview.handle(root.as_deref(), &request, responder);
+                    preview.handle(root.as_deref(), csp, &request, responder);
                 },
             )
             .with_ipc_handler(move |request| {
@@ -383,18 +464,24 @@ impl Pages {
                     report(&posted, Event::Posted(Source::Tab(id), body, from));
                 }
             });
-        // Window has an inherent `window_handle` of its own.
-        let handle = HasWindowHandle::window_handle(window)?;
         #[cfg(target_os = "macos")]
         {
             let _ = cx;
+            // Window has an inherent `window_handle` of its own.
+            let handle = HasWindowHandle::window_handle(window)?;
             let view = builder.build_as_child(&handle)?;
             super::page_keys::install();
             self.add(id, view, window)
         }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = cx;
+            let parent = super::linux::X11Parent::from_window(window)?;
+            let view = builder.build_as_child(&parent)?;
+            self.add(id, view, window)
+        }
         #[cfg(windows)]
         {
-            let _ = handle;
             self.builds += 1;
             let build = Build {
                 number: self.builds,
@@ -542,6 +629,8 @@ impl Pages {
             self.delegates.remove(&id);
             self.parked.remove(&id);
         }
+        #[cfg(target_os = "linux")]
+        self.eval_ready.remove(&id);
         self.building.remove(&id);
         self.shown.retain(|shown| *shown != id);
         self.drawn.borrow_mut().remove(&id);
@@ -717,6 +806,26 @@ mod tests {
             "herdr-preview://elsewhere/x",
         ] {
             assert!(!navigable(denied), "{denied}");
+        }
+    }
+
+    #[test]
+    fn a_chat_page_stays_on_its_local_page() {
+        let chat = Source::Tab(TabId::panel(1));
+        let tab = Source::Tab(TabId::test(1));
+        assert!(!allows_new_window(chat));
+        assert!(allows_new_window(tab));
+        for allowed in ["about:blank", "herdr-preview://localhost/index.html"] {
+            assert!(navigable_from(chat, allowed), "{allowed}");
+        }
+        for denied in [
+            "https://a.test/?leak=1",
+            "http://localhost:3000/x",
+            "https://herdr-preview.localhost.evil.com/leak",
+            "https://herdr-preview.localhost:8443/leak",
+        ] {
+            assert!(!navigable_from(chat, denied), "{denied}");
+            assert!(navigable_from(tab, denied), "{denied}");
         }
     }
 

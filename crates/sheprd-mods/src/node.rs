@@ -35,16 +35,38 @@ impl Element {
         match self {
             Self::Badge => &["text", "tone"],
             Self::Button => &[
-                "label", "name", "file", "tone", "command", "msg", "disabled",
+                "label",
+                "name",
+                "file",
+                "tone",
+                "command",
+                "msg",
+                "inspect",
+                "stop",
+                "open_url",
+                "disabled",
+                "id",
+                "aria_label",
             ],
-            Self::Column | Self::Row => &["gap", "align"],
+            Self::Column | Self::Row => &[
+                "gap",
+                "align",
+                "id",
+                "command",
+                "msg",
+                "inspect",
+                "stop",
+                "open_url",
+                "expanded",
+                "aria_label",
+            ],
             Self::Divider | Self::List | Self::Spacer => &[],
             Self::Icon => &["name", "file", "tone"],
-            Self::Link => &["label", "url"],
+            Self::Link => &["label", "url", "id"],
             Self::Meter => &["value", "label", "tone"],
             Self::Progress => &["value", "tone"],
-            Self::Text => &["text", "tone", "size", "weight", "truncate"],
-            Self::Toggle => &["label", "on", "msg"],
+            Self::Text => &["text", "tone", "size", "weight", "truncate", "strike"],
+            Self::Toggle => &["label", "on", "msg", "id"],
             Self::Tooltip => &["text"],
         }
     }
@@ -122,6 +144,11 @@ pub enum Node {
 pub struct Container {
     pub gap: Gap,
     pub align: Align,
+    pub id: Option<String>,
+    pub action: Option<Action>,
+    /// Accessible expanded state for foldable headers.
+    pub expanded: Option<bool>,
+    pub aria_label: Option<String>,
     pub children: Vec<Node>,
 }
 
@@ -133,6 +160,8 @@ pub struct Text {
     pub weight: Weight,
     /// Cut to one line with an ellipsis rather than wrap.
     pub truncate: bool,
+    /// Draw a strike-through line across completed items.
+    pub strike: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,6 +191,12 @@ pub enum Action {
     Command(Command),
     /// A message for the mod's `update`.
     Message(Data),
+    /// Open the tool card for `call_id` in the active chat.
+    ChatInspect(String),
+    /// Stop the running background work `call_id` in the active chat.
+    ChatStop(String),
+    /// Open an `https://` URL in the user's browser.
+    OpenUrl(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -171,6 +206,8 @@ pub struct Button {
     pub tone: Tone,
     pub action: Action,
     pub disabled: bool,
+    pub id: Option<String>,
+    pub aria_label: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -198,6 +235,7 @@ pub struct Link {
     pub label: String,
     /// An `https://` URL; the app opens it in a browser tab.
     pub url: String,
+    pub id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -206,6 +244,7 @@ pub struct Toggle {
     pub on: bool,
     /// Sent to `update` when the toggle is clicked.
     pub msg: Data,
+    pub id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

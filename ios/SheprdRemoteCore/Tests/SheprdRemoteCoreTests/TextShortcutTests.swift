@@ -64,6 +64,79 @@ import Testing
         #expect(TextShortcut(title: " Go ", text: "x").label == "Go")
         #expect(!TextShortcut(title: "Empty", text: " \n").isUsable)
     }
+
+    @Test func shortcutsOrderMostUsedFirstAndRecordUseBreaksTiesByRecency() throws {
+        let list = TextShortcuts(bounding: [
+            TextShortcut(id: "a", title: "A", text: "one", uses: 1),
+            TextShortcut(id: "b", title: "B", text: "two", uses: 4),
+            TextShortcut(id: "c", title: "C", text: "three", uses: 1),
+            TextShortcut(id: "d", title: "D", text: "four", uses: 0),
+        ], updatedMs: 10)
+        #expect(list.shortcuts.map(\.id) == ["b", "a", "c", "d"])
+
+        let afterD = try #require(TextShortcuts.recordingUse(of: "d", in: list.shortcuts))
+        #expect(afterD.map(\.id) == ["b", "d", "a", "c"])
+        #expect(afterD[1].uses == 1)
+
+        let afterC = try #require(TextShortcuts.recordingUse(of: "c", in: afterD))
+        #expect(afterC.map(\.id) == ["b", "c", "d", "a"])
+        #expect(afterC[1].uses == 2)
+
+        #expect(TextShortcuts.recordingUse(of: "missing", in: afterC) == nil)
+
+        // Zero uses, false pinned, and default sort are omitted on the wire;
+        // non-default values round-trip.
+        let encoded = try TextShortcuts(bounding: [
+            TextShortcut(id: "a", title: "", text: "go", uses: 0),
+            TextShortcut(id: "b", title: "", text: "stay", uses: 3),
+        ], updatedMs: 7).save()
+        let text = String(decoding: encoded, as: UTF8.self)
+        #expect(text.contains(#""uses":3"#))
+        #expect(!text.contains(#""uses":0"#))
+        #expect(!text.contains(#""pinned""#))
+        #expect(!text.contains(#""sort""#))
+        let decoded = try JSONDecoder().decode(TextShortcuts.self, from: encoded)
+        #expect(decoded.sort == .mostUsed)
+        #expect(decoded.shortcuts.map(\.uses) == [3, 0])
+    }
+
+    @Test func pinnedShortcutsStayAtTheTopUnderBothSorts() throws {
+        let mostUsed = TextShortcuts(bounding: [
+            TextShortcut(id: "u1", title: "High", text: "high", uses: 10),
+            TextShortcut(id: "p1", title: "Pin Low", text: "pl", uses: 1, pinned: true),
+            TextShortcut(id: "u2", title: "Zero", text: "zero", uses: 0),
+            TextShortcut(id: "p2", title: "Pin Mid", text: "pm", uses: 3, pinned: true),
+        ], sort: .mostUsed, updatedMs: 10)
+        #expect(mostUsed.shortcuts.map(\.id) == ["p2", "p1", "u1", "u2"])
+
+        let manual = TextShortcuts(bounding: [
+            TextShortcut(id: "u1", title: "First", text: "one", uses: 1),
+            TextShortcut(id: "p1", title: "Pin A", text: "pa", uses: 0, pinned: true),
+            TextShortcut(id: "u2", title: "Second", text: "two", uses: 9),
+            TextShortcut(id: "p2", title: "Pin B", text: "pb", uses: 5, pinned: true),
+        ], sort: .manual, updatedMs: 20)
+        #expect(manual.shortcuts.map(\.id) == ["p1", "p2", "u1", "u2"])
+
+        // Recording use under manual sort raises count without reordering.
+        let afterManualUse = try #require(TextShortcuts.recordingUse(of: "u2", in: manual.shortcuts, sort: .manual))
+        #expect(afterManualUse.map(\.id) == ["p1", "p2", "u1", "u2"])
+        #expect(afterManualUse[3].uses == 10)
+
+        // Toggling pin moves across the pinned/unpinned boundary.
+        let afterPin = try #require(TextShortcuts.togglingPin(of: "u2", in: manual.shortcuts, sort: .manual))
+        #expect(afterPin.map(\.id) == ["p1", "p2", "u2", "u1"])
+        #expect(afterPin[2].pinned)
+        let afterUnpin = try #require(TextShortcuts.togglingPin(of: "p1", in: afterPin, sort: .manual))
+        #expect(afterUnpin.map(\.id) == ["p2", "u2", "p1", "u1"])
+        #expect(!afterUnpin[2].pinned)
+
+        // Manual sort and pinned flags round-trip on the wire.
+        let encoded = try manual.save()
+        let wire = String(decoding: encoded, as: UTF8.self)
+        #expect(wire.contains(#""sort":"manual""#))
+        #expect(wire.contains(#""pinned":true"#))
+        #expect(try JSONDecoder().decode(TextShortcuts.self, from: encoded) == manual)
+    }
 }
 
 /// The daemon's bounds (`control/shortcuts.rs` and its tests), mirrored so

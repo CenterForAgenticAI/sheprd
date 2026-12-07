@@ -73,8 +73,11 @@ public struct SealedAlert: Codable, Hashable, Sendable {
     /// The pull request a finished turn created or pushed to, as the
     /// computer wrote it; `pullRequest` is it once checked.
     public var pr: String?
+    /// The message the agent suggested sending next (`::next`), for a
+    /// finished turn under excerpt privacy; `nextStep` is it once checked.
+    public var next: String?
 
-    enum CodingKeys: String, CodingKey { case kind, clear, computer, pane, title, subtitle, body, badge, permission, wizz, test, event, pr }
+    enum CodingKeys: String, CodingKey { case kind, clear, computer, pane, title, subtitle, body, badge, permission, wizz, test, event, pr, next }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -91,6 +94,7 @@ public struct SealedAlert: Codable, Hashable, Sendable {
         test = try c.decodeIfPresent(String.self, forKey: .test)
         event = try c.decodeIfPresent(String.self, forKey: .event)
         pr = try c.decodeIfPresent(String.self, forKey: .pr)
+        next = try c.decodeIfPresent(String.self, forKey: .next)
     }
 
     /// The pull request a finished turn offers to open, when `pr` is a
@@ -98,6 +102,22 @@ public struct SealedAlert: Codable, Hashable, Sendable {
     public var pullRequest: AlertPullRequest? {
         guard kind == .turnEnded else { return nil }
         return pr.flatMap(AlertPullRequest.init)
+    }
+
+    /// The message a finished turn offers to send next: its `next`, when
+    /// it holds one to `NextDirective.maxLength` characters.
+    public var nextStep: String? {
+        guard kind == .turnEnded, !clear, let next else { return nil }
+        let text = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.unicodeScalars.count <= NextDirective.maxLength else { return nil }
+        return text
+    }
+
+    /// The text the notification shows: the body, then the suggested next
+    /// message on a line of its own, as its action only says "Send next step".
+    public var shownBody: String {
+        guard let next = nextStep else { return body }
+        return body.isEmpty ? "Next: \(next)" : "\(body)\nNext: \(next)"
     }
 
     /// The full permission request to show at once when the person taps a
@@ -175,13 +195,23 @@ public struct AlertPresentation: Hashable, Sendable {
     static let replyAction = "reply"
     /// Opens the pull request a finished turn created or pushed to.
     public static let openPullRequestAction = "open-pr"
+    /// Sends the message the agent suggested next, which the notification
+    /// keeps as `AlertKeys.next`.
+    public static let sendNextAction = "send-next"
     public static let finishedCategory = "finished"
+    /// A finished turn's category when it offers its suggested next message.
+    public static let nextStepCategory = "finished.next"
     /// What a finished turn's category starts with when it offers a pull
     /// request: the action's title names its number, so each number gets
     /// its own category.
     public static let pullRequestCategoryPrefix = "finished.pr."
+    /// The same, for a finished turn that offers its suggested next message too.
+    public static let nextStepPullRequestCategoryPrefix = "finished.next.pr."
 
     static let reply = Action(id: replyAction, title: "Reply", style: .textInput(placeholder: "Next prompt"), icon: "arrowshape.turn.up.left")
+    /// Sends a prompt, which can make an agent do anything, so a locked
+    /// phone asks for Face ID or the passcode first, as Reply does.
+    static let sendNext = Action(id: sendNextAction, title: "Send next step", style: .authenticated, icon: "arrow.up.circle")
 
     /// A finished turn's Reply, which the app registers at launch.
     public static let finished = AlertPresentation(category: finishedCategory, actions: [reply])
@@ -211,15 +241,16 @@ public struct AlertPresentation: Hashable, Sendable {
             let digest = SHA256.hash(data: Data(options.map { "\($0.id)\u{1f}\($0.name)\u{1f}\($0.kind.rawValue)" }.joined(separator: "\u{1e}").utf8))
             category = "question." + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
         case .turnEnded:
+            let next = alert.nextStep != nil
+            actions = (next ? [Self.sendNext] : []) + [Self.reply]
             guard let pull = alert.pullRequest else {
-                self = Self.finished
+                category = next ? Self.nextStepCategory : Self.finishedCategory
                 return
             }
-            category = Self.pullRequestCategoryPrefix + String(pull.number)
-            actions = [
-                Self.reply,
-                Action(id: Self.openPullRequestAction, title: "Open PR #\(pull.number)", style: .foreground, icon: "arrow.triangle.pull"),
-            ]
+            category = (next ? Self.nextStepPullRequestCategoryPrefix : Self.pullRequestCategoryPrefix) + String(pull.number)
+            actions.append(
+                Action(id: Self.openPullRequestAction, title: "Open PR #\(pull.number)", style: .foreground, icon: "arrow.triangle.pull")
+            )
         case .terminalAsking, .terminalDone, .error, .test, .other:
             category = nil
             actions = []
@@ -227,8 +258,12 @@ public struct AlertPresentation: Hashable, Sendable {
     }
 
     /// The command a tapped action sends, given the notification's
-    /// permission and, for Reply, the text typed.
-    public static func command(action: String, permission: PermissionId?, text: String?) -> ChatCommand? {
+    /// permission, for Reply the text typed, and for Send next step the
+    /// message the notification suggested.
+    public static func command(action: String, permission: PermissionId?, text: String?, next: String? = nil) -> ChatCommand? {
+        if action == sendNextAction, let next = next?.trimmingCharacters(in: .whitespacesAndNewlines), !next.isEmpty {
+            return .prompt(text: next)
+        }
         if action.hasPrefix(answerPrefix), let permission {
             let option = String(action.dropFirst(answerPrefix.count))
             return option.isEmpty ? nil : .answer(permission: permission, option: option)

@@ -451,3 +451,29 @@ fn full_workspace_cap_rescues_or_preserves_herdr_2_tabs_without_ending_terminals
     assert!(store.get(tab_last).is_some());
     assert!(!store.has_ending());
 }
+
+/// The checks agree with the writes they guard: what the store would refuse
+/// or already holds is no change, so a window does not write it every tick.
+#[test]
+fn folder_and_label_checks_follow_the_writes_rules() {
+    let mut store = Store::default();
+    let scope = Scope::endpoint("local");
+    let id = store
+        .keep_workspace(&scope, "api", "/src/api", false)
+        .unwrap();
+    assert!(!store.refollows_folder(&scope, &id, "/src/api"));
+    assert!(!store.refollows_folder(&scope, &id, ""));
+    assert!(!store.refollows_folder(&scope, &id, "/bad\0path"));
+    assert!(!store.refollows_folder(&scope, &herdr_app_id("space"), "/src/web"));
+    assert!(store.refollows_folder(&scope, &id, "/src/web"));
+    assert!(store.follow_kept_folder(&scope, &id, "/src/web"));
+    assert!(!store.refollows_folder(&scope, &id, "/src/web"));
+
+    assert!(store.relabels(&scope, &id, "web"));
+    assert!(store.follow_kept_label(&scope, &id, "web"));
+    assert!(
+        !store.relabels(&scope, &id, "  web \n"),
+        "the same once cleaned"
+    );
+    assert!(!store.relabels(&scope, &herdr_app_id("space"), "other"));
+}

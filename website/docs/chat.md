@@ -104,16 +104,22 @@ sheprd chat convert [--pane ID]
 
 The agent's CLI stops, `sheprd-acp --resume` continues the same session in its shell, and the chat opens with the conversation so far and its context window use.
 
-| Agent | Herdr 1 | Herdr 2 |
-| --- | --- | --- |
-| Claude | Yes, with its command line's flags, such as `--model` | Local conversion reads the running process's Claude session record |
-| Codex | Yes | Not yet |
-| Copilot | Yes | Not yet |
-| OpenCode | Yes | Not yet |
-| Gemini | No: Herdr reports no session for it | Not yet |
-| Pi | No: nothing shows its earlier messages yet | Not yet |
+| Agent | Herdr 1 | Herdr 2 | tmux |
+| --- | --- | --- | --- |
+| Claude | Yes, with its command line's flags, such as `--model` | Yes, with its flags | Yes, with its flags |
+| Codex | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
+| Copilot | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
+| OpenCode | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
+| Gemini | No: Herdr reports no session for it | No | No |
+| Pi | No: nothing shows its earlier messages yet | No | No |
 
-For Herdr 1, Herdr must know the agent's session, which takes its integration: run `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then restart the agent. This does not install session reporting for Herdr 2. Herdr 2's Claude path reads `~/.claude/sessions/<pid>.json` and refuses a missing or mismatched record.
+Each backend moves an agent only with proof of the session that this agent process is running. Sheprd never guesses from the newest session:
+
+- **Herdr 1** needs Herdr's integration: run `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then restart the agent.
+- **Herdr 2** reads the session that Sheprd's own integration records for the running process. Run `sheprd-acp session-install codex` (or `copilot`, `opencode`) on the machine that runs the agent, then restart the agent. Claude needs no integration: Sheprd reads `~/.claude/sessions/<pid>.json` and checks it against the process's start time.
+- **tmux** reports neither a session nor whether an agent is busy. Sheprd checks that the agent is the job in front of the pane's own shell. It reads the same Claude record, which also says whether Claude is idle. Agents that keep no such record are refused before anything is touched.
+
+A refusal leaves the agent running. Missing or mismatched evidence is a refusal.
 
 Only an idle agent moves. The agent is stopped with Ctrl+C alone, so nothing in its input is submitted, but text in its input is lost and whatever it ran in the background stops with it. If it has not stopped after 30 seconds, the move gives up and the agent keeps running.
 
@@ -121,7 +127,8 @@ The move continues the same session: nothing is sent to the agent as a new promp
 
 Limits:
 
-- Herdr 1 conversion supports this machine or an SSH host, not Windows. Herdr 2 conversion is local; remote native chat attachment is not supported.
+- Conversion works on this machine and on SSH hosts in all three backends. Herdr 2 and tmux also convert on saved cloud and WSL hosts. On another host, its own `sheprd-acp` reads the agent's process and records there. Windows is not supported.
+- In a tmux pane, `sheprd chat convert` returns once the move has started. A refusal, such as for an agent mid-turn, appears in the window afterwards instead of as exit 6.
 - Claude's flags carry over, including `--dangerously-skip-permissions`. Other agents start with their default model and permissions, which the composer can change.
 - Claude and Codex show the last 8 MiB of their logs. Older messages stay in the agent's context.
 

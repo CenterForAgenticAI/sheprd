@@ -40,10 +40,24 @@ not a claim that all runtime/platform checks have passed.
   against an edited host profile. A failed cleanup after transport loss is
   logged; the app cannot claim the unreachable host ended that process.
 
+## Briefs
+
+`sheprd chat new --prompt` on a remote route copies the brief before the chat
+starts (`chat/brief/remote.rs`): the control server asks the host's
+`sheprd-acp --help` for `--brief-file`, uploads the file with the
+attachment upload path (WSL reads the local file through its mount), and
+starts again. The start accepts only a copy on the exact saved target it
+would run on. The copy's path rides in the spawn's environment
+(`SHEPRD_BRIEF_FILE`), never in the script. A copy no chat reads is
+removed. The same path serves Herdr 1 SSH tabs.
+
 ## Conversion and recovery dependencies
 
 Remote conversion runs `sheprd-acp session-convert TERMINAL AGENT` on the
-owning host, with `SHEPRD_EXPECT_CORE` set to the connected core's ID. It keeps
+owning host, with `SHEPRD_EXPECT_CORE` set to the connected core's ID. A
+remote tmux pane (`tmux-…`) runs the same command without a core fence; the
+helper converts it through the host's own tmux server, Claude only (see
+[agent session evidence](agent-session-evidence.md#tmux-panes)). It keeps
 the host's login-selected `HC_SOCKET`/`HC_SESSION`, as the core bridge does,
 and clears inherited terminal attribution. The helper validates that core
 before discovery or mutation. Its session discovery belongs to #1285; see

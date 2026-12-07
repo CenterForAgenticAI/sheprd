@@ -243,6 +243,10 @@ fn directive_fallback(line: &str) -> Option<Option<&str>> {
         if PANE_EFFECTS.contains(&rest) {
             return Some(None);
         }
+        // `::next text`, the reply a phone offers as a button, is never shown.
+        if sheprd_chat_protocol::next_step::next_line(line).is_some() {
+            return Some(None);
+        }
         if let Some(cue) = rest.strip_prefix("cue").and_then(|s| s.strip_prefix(' '))
             && !cue.trim().is_empty()
         {
@@ -252,19 +256,59 @@ fn directive_fallback(line: &str) -> Option<Option<&str>> {
     None
 }
 
+/// A code fence: its marker, backtick or tilde, and how long a run of it
+/// opened the fence.
+#[derive(Clone, Copy)]
+struct Fence {
+    marker: char,
+    length: usize,
+}
+
+impl Fence {
+    /// The fence `line` opens: three or more backticks or tildes, indented
+    /// by three spaces at most.
+    fn open(line: &str) -> Option<Self> {
+        let trimmed = line.trim_start_matches(' ');
+        if line.len() - trimmed.len() > 3 {
+            return None;
+        }
+        let marker = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let length = trimmed.chars().take_while(|c| *c == marker).count();
+        (length >= 3).then_some(Self { marker, length })
+    }
+
+    /// Whether `line` closes the fence: a run of its marker at least as
+    /// long, and nothing after it.
+    fn closes(self, line: &str) -> bool {
+        let trimmed = line.trim_start_matches(' ');
+        let run = trimmed.chars().take_while(|c| *c == self.marker).count();
+        run >= self.length && trimmed[run * self.marker.len_utf8()..].trim().is_empty()
+    }
+}
+
 /// Agent text with fenced code set apart and the rest drawn as prose.
 fn agent_text(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
-    let mut code = false;
+    let mut fence: Option<Fence> = None;
     for raw in text.trim_end().split('\n') {
+        // A bar down the left sets code apart; the fences themselves go.
+        match fence {
+            Some(open) if open.closes(raw) => {
+                fence = None;
+                continue;
+            }
+            None => {
+                if let Some(open) = Fence::open(raw) {
+                    fence = Some(open);
+                    continue;
+                }
+            }
+            Some(_) => {}
+        }
+        let code = fence.is_some();
         if !code && let Some(fallback) = directive_fallback(raw) {
             if let Some(title) = fallback {
                 prose::prose(lines, title, width);
             }
-            continue;
-        }
-        // A bar down the left sets code apart; the fences themselves go.
-        if raw.trim_start().starts_with("```") {
-            code = !code;
             continue;
         }
         if !code {

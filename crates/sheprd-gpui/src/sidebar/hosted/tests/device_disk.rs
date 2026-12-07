@@ -52,7 +52,10 @@ fn each_device_carries_its_own_disk_while_the_sidebar_shows_it(cx: &mut TestAppC
             assert_eq!(devices.len(), 2, "{devices:?}");
             devices
                 .iter()
-                .map(|device| device["load"].clone())
+                .map(|device| {
+                    let id = device["id"].as_str().unwrap_or_default();
+                    state.device_load[id].clone()
+                })
                 .collect()
         };
 

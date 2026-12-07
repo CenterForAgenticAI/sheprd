@@ -37,6 +37,11 @@ final class Fleet {
     }
 
     private(set) var machines: [Machine] = []
+    /// How each computer's addresses fared in its link's latest race, apart
+    /// from `machines` so a retry redraws only the computer's page.
+    private(set) var attempts: [String: AddressAttempts] = [:]
+    /// Each computer's latest link events, for an agent's `sheprd phone links`.
+    @ObservationIgnored private(set) var linkLogs: [String: LinkLog] = [:]
     /// The demo's computers are shown (`DemoFleet`), as none is paired.
     private(set) var demo = false
     private var drafts = DraftMarks<PaneKey>()
@@ -354,7 +359,7 @@ final class Fleet {
     @ObservationIgnored var onTagsAnswer: ((Home.Tags, Computer) -> Void)?
     /// Devices with an offer of tags on its way, so a home arriving
     /// meanwhile does not send it again.
-    @ObservationIgnored private var tagOffers = TagOffers<Computer>()
+    @ObservationIgnored var tagOffers = TagOffers<Computer>()
     /// When the text shortcuts a computer's home reports were edited; `nil`
     /// from a computer too old to keep them.
     @ObservationIgnored var onShortcutsReported: ((UInt64?, String) -> Void)?
@@ -370,7 +375,7 @@ final class Fleet {
     /// A computer's link is not online, or the computer was forgotten.
     @ObservationIgnored var onOffline: ((String) -> Void)?
     /// Offers of text shortcuts on their way, one at a time per computer.
-    @ObservationIgnored private var shortcutOffers = TagOffers<TextShortcuts>()
+    @ObservationIgnored var shortcutOffers = TagOffers<TextShortcuts>()
 
     // MARK: Views
 
@@ -678,54 +683,6 @@ final class Fleet {
         }
     }
 
-    /// Offers `computer` this phone's copy of its tags. A computer that is
-    /// away or too old to keep tags refuses; the copy stays, and its next
-    /// home brings this back.
-    func offerTags(for computer: Computer) {
-        guard tagOffers.begin(computer.device, computer, edit: computer.tagsUpdatedMs) else { return }
-        let offer = Home.Tags(tags: computer.tags, updatedMs: computer.tagsUpdatedMs)
-        Task {
-            defer {
-                if let next = tagOffers.finish(computer.device) { offerTags(for: next) }
-            }
-            guard let answer = try? await call(computer.device, { client, token in
-                try await client.offerTags(offer, bearer: token)
-            }) else { return }
-            onTagsAnswer?(answer, computer)
-        }
-    }
-
-    /// Reads a computer's text shortcuts. A failure leaves the copy here;
-    /// the computer's next report after it is back asks again.
-    func fetchShortcuts(from device: String) {
-        Task {
-            do {
-                let copy = try await call(device) { client, token in try await client.shortcuts(bearer: token) }
-                onShortcuts?(copy, nil, device)
-            } catch {
-                log.error("could not read shortcuts: \(String(describing: error), privacy: .public)")
-                onShortcutsFetchFailed?(device)
-            }
-        }
-    }
-
-    /// Offers a computer this phone's text shortcuts. An edit made while
-    /// another offer goes waits for it, and only the latest does.
-    func offerShortcuts(_ offer: TextShortcuts, to device: String) {
-        guard shortcutOffers.begin(device, offer, edit: offer.updatedMs) else { return }
-        Task {
-            defer {
-                if let next = shortcutOffers.finish(device) { offerShortcuts(next, to: device) }
-            }
-            do {
-                let answer = try await call(device) { client, token in try await client.offerShortcuts(offer, bearer: token) }
-                onShortcuts?(answer, offer, device)
-            } catch {
-                log.error("could not offer shortcuts: \(String(describing: error), privacy: .public)")
-            }
-        }
-    }
-
     // MARK: Links
 
     private func startLink(_ computer: Computer) {
@@ -844,19 +801,36 @@ final class Fleet {
         }
     }
 
+    /// Reconnects `device`'s link now, even one that looks online, or
+    /// retries every link not online.
+    /// Waits for `reply` first, which a restart of its own link would drop.
+    func retry(only device: String?, after reply: Task<Void, Never>? = nil) {
+        for machine in machines where device.map({ $0 == machine.id }) ?? !Self.isOnline(machine.status) {
+            guard let link = links[machine.id] else { continue }
+            Task {
+                await reply?.value
+                device == nil ? await link.networkChanged() : await link.restart()
+            }
+        }
+    }
+
+    static func isOnline(_ status: LinkStatus) -> Bool { if case .online = status { true } else { false } }
+
     /// Tells `device` whether its agents may drive the app.
     func setAgentControl(_ allowed: Bool, device: String) {
         Task { await links[device]?.setAgentControl(allowed) }
     }
 
     /// Answers `device`'s `drive` numbered `id`.
-    func driven(_ id: UInt64, _ outcome: AgentOutcome, device: String) {
+    @discardableResult
+    func driven(_ id: UInt64, _ outcome: AgentOutcome, device: String) -> Task<Void, Never> {
         Task { await links[device]?.reply(id: id, outcome: outcome) }
     }
 
     private func stopLink(_ device: String) {
         stopRelay(device)
         clients[device] = nil
+        attempts[device] = nil
         readers.removeValue(forKey: device)?.cancel()
         if let link = links.removeValue(forKey: device) { Task { await link.stop() } }
         for store in chats.values where store.key.device == device { store.markStale() }
@@ -867,6 +841,7 @@ final class Fleet {
         switch update {
         case let .status(status):
             log.notice("\(self.machines[index].computer.name, privacy: .public) is \(String(describing: status), privacy: .public)")
+            if status != .connecting, status != machines[index].status { linkLogs[device, default: LinkLog()].add(String(describing: status)) }
             machines[index].status = status
             if status != .connecting, machines[index].lastKnownStatus != status {
                 machines[index].lastKnownStatus = status
@@ -882,6 +857,9 @@ final class Fleet {
                 onOffline?(device)
             }
             if case .revoked = status { stopLink(device) }
+            // A race is over once the link is up or down: the addresses
+            // still trying lost to the winner, which may then have failed.
+            if status != .connecting, attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
             if case .online = status {
                 onOnline?(machines[index].computer)
                 reportFailures(of: device)
@@ -894,12 +872,15 @@ final class Fleet {
             }
             // A computer out of reach may be reached through another.
             carrier?.check(machines.map { ($0.computer, $0.status) })
+        case let .attempt(origin, attempt):
+            if attempts[device]?[origin] != attempt { attempts[device, default: AddressAttempts()].record(attempt, for: origin) }
         case let .unreachable(failures):
             // Kept for the computer's log, which shows only silence for
             // this: nothing here reached it.
             let line = "offline from \(Date.now.ISO8601Format()): " + failures.prefix(Self.failuresReported).joined(separator: "; ")
             log.error("\(self.machines[index].computer.name, privacy: .public) \(line, privacy: .public)")
             unreported[device, default: UnreportedFailures()].add(line)
+            for failure in failures.prefix(Self.failuresReported) { linkLogs[device, default: LinkLog()].add(failure) }
         case let .event(.home(home)):
             if let tags = home.tags { onTags?(tags, machines[index].computer) }
             if case let .online(origin) = machines[index].status,

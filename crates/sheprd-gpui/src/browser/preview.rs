@@ -2,7 +2,7 @@
 //! markdown files rendered as pages. The platform asks on the UI thread, so
 //! each request is queued for a worker that reads the file; nothing here
 //! touches the disk on the UI thread.
-use super::{location::requested_file, markdown};
+use super::local_files::read;
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -14,7 +14,6 @@ use wry::{RequestAsyncResponder, http};
 
 /// Requests waiting for the worker; more are answered 503.
 const QUEUE: usize = 256;
-const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Origins that belong to the preview scheme itself.
 const PREVIEW_ORIGINS: [&str; 3] = [
     "herdr-preview://localhost",
@@ -22,9 +21,38 @@ const PREVIEW_ORIGINS: [&str; 3] = [
     "https://herdr-preview.localhost",
 ];
 
+/// Content security policy header name.
+// i18n: data
+const CSP_HEADER: &str = "Content-Security-Policy";
+
+/// Content security policy for an auto-loaded chat page: keeps it to inline
+/// code, data, and the preview scheme's own files, with no web hosts, frames,
+/// or form posts. Sent as an HTTP response header so the page's HTML cannot
+/// parse around or swallow it.
+// i18n: data
+pub(crate) const OFFLINE_CSP: &str = "default-src 'none'; \
+    script-src 'self' 'unsafe-inline' 'unsafe-eval' herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost blob:; \
+    style-src 'self' 'unsafe-inline' herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost; \
+    img-src 'self' data: blob: herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost; \
+    font-src 'self' data: herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost; \
+    media-src 'self' data: blob: herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost; \
+    worker-src blob:; base-uri 'none'; form-action 'none'";
+
+/// Runs at document start on auto-loaded offline chat pages to disable WebRTC
+/// network channels (STUN/TURN) that `Content-Security-Policy` does not govern.
+// i18n: data
+pub(crate) const OFFLINE_SCRIPT: &str = "\
+(function(){\
+var n=['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection','RTCIceGatherer'];\
+for(var i=0;i<n.length;i++){\
+try{Object.defineProperty(globalThis,n[i],{value:undefined,writable:false,configurable:false});}catch(_){}\
+}\
+})();";
+
 struct Job {
     root: PathBuf,
     path: String,
+    csp: Option<&'static str>,
     responder: RequestAsyncResponder,
 }
 
@@ -34,75 +62,35 @@ pub(crate) struct Preview {
     theme: RefCell<String>,
 }
 
-fn respond(responder: RequestAsyncResponder, status: u16, content_type: &str, body: Vec<u8>) {
-    let response = http::Response::builder()
+fn build_response(
+    status: u16,
+    content_type: &str,
+    csp: Option<&str>,
+    body: Vec<u8>,
+) -> Result<http::Response<Cow<'static, [u8]>>, http::Error> {
+    let mut builder = http::Response::builder()
         .status(status)
         .header(http::header::CONTENT_TYPE, content_type)
         .header(http::header::CACHE_CONTROL, "no-store")
         // i18n: data
-        .header("X-Content-Type-Options", "nosniff")
-        .body(Cow::Owned(body));
-    match response {
+        .header("X-Content-Type-Options", "nosniff");
+    if let Some(policy) = csp {
+        builder = builder.header(CSP_HEADER, policy);
+    }
+    builder.body(Cow::Owned(body))
+}
+
+fn respond(
+    responder: RequestAsyncResponder,
+    status: u16,
+    content_type: &str,
+    csp: Option<&str>,
+    body: Vec<u8>,
+) {
+    match build_response(status, content_type, csp, body) {
         Ok(response) => responder.respond(response),
         Err(error) => tracing::debug!(%error, "Preview response failed"),
     }
-}
-
-fn content_type(path: &Path) -> &'static str {
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase);
-    match extension.as_deref() {
-        Some("html" | "htm") => "text/html; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("js" | "mjs") => "text/javascript; charset=utf-8",
-        Some("json" | "map") => "application/json",
-        Some("svg") => "image/svg+xml",
-        Some("png") => "image/png",
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        Some("avif") => "image/avif",
-        Some("ico") => "image/x-icon",
-        Some("woff") => "font/woff",
-        Some("woff2") => "font/woff2",
-        Some("ttf") => "font/ttf",
-        Some("otf") => "font/otf",
-        Some("wasm") => "application/wasm",
-        Some("mp4") => "video/mp4",
-        Some("webm") => "video/webm",
-        Some("txt") => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-/// Reads `path` under `root`, refusing anything a link leads out of the
-/// folder, anything that is not a regular file, and anything too large.
-fn read(root: &Path, request_path: &str) -> Result<(Vec<u8>, &'static str), u16> {
-    let file = requested_file(root, request_path).ok_or(404_u16)?;
-    let root = root.canonicalize().map_err(|_| 404_u16)?;
-    let resolved = file.canonicalize().map_err(|_| 404_u16)?;
-    if !resolved.starts_with(&root) {
-        return Err(403);
-    }
-    let metadata = resolved.metadata().map_err(|_| 404_u16)?;
-    if !metadata.is_file() {
-        return Err(404);
-    }
-    if metadata.len() > MAX_FILE_BYTES {
-        return Err(413);
-    }
-    let bytes = std::fs::read(&resolved).map_err(|_| 404_u16)?;
-    if markdown::is_markdown(&resolved) {
-        let name = resolved
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        let page = markdown::page(&String::from_utf8_lossy(&bytes), name);
-        return Ok((page.into_bytes(), "text/html; charset=utf-8"));
-    }
-    Ok((bytes, content_type(&resolved)))
 }
 
 /// Whether a request comes from a web page rather than from the local page
@@ -131,8 +119,16 @@ impl Preview {
             .spawn(move || {
                 for job in queue {
                     match read(&job.root, &job.path) {
-                        Ok((bytes, kind)) => respond(job.responder, 200, kind, bytes),
-                        Err(status) => respond(job.responder, status, "text/plain", Vec::new()),
+                        Ok(served) => respond(
+                            job.responder,
+                            200,
+                            served.content_type,
+                            job.csp,
+                            served.bytes,
+                        ),
+                        Err(status) => {
+                            respond(job.responder, status, "text/plain", job.csp, Vec::new())
+                        }
                     }
                 }
             })?;
@@ -147,31 +143,34 @@ impl Preview {
     }
 
     /// Answers one request for a page. `root` is the page's folder, or
-    /// `None` for a web page, which the scheme serves nothing to.
+    /// `None` for a web page, which the scheme serves nothing to. When `csp`
+    /// is set, every response carries that `Content-Security-Policy` header.
     pub(crate) fn handle(
         &self,
         root: Option<&Path>,
+        csp: Option<&'static str>,
         request: &http::Request<Vec<u8>>,
         responder: RequestAsyncResponder,
     ) {
         let Some(root) = root.filter(|_| !from_the_web(request)) else {
-            respond(responder, 403, "text/plain", Vec::new());
+            respond(responder, 403, "text/plain", csp, Vec::new());
             return;
         };
         // The kit is in memory, so it is answered here without the worker.
         if let Some((body, kind)) = super::kit::asset(request.uri().path(), &self.theme.borrow()) {
-            respond(responder, 200, kind, body);
+            respond(responder, 200, kind, csp, body);
             return;
         }
         let job = Job {
             root: root.to_owned(),
             path: request.uri().path().to_owned(),
+            csp,
             responder,
         };
         if let Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) =
             self.jobs.try_send(job)
         {
-            respond(job.responder, 503, "text/plain", Vec::new());
+            respond(job.responder, 503, "text/plain", job.csp, Vec::new());
         }
     }
 }
@@ -181,34 +180,29 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    mod markdown_files;
-
     #[test]
-    fn files_are_read_only_from_inside_the_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let site = dir.path().join("site");
-        std::fs::create_dir_all(site.join("css")).unwrap();
-        std::fs::write(site.join("index.html"), "<h1>hi</h1>").unwrap();
-        std::fs::write(site.join("css/app.css"), "h1{}").unwrap();
-        std::fs::write(dir.path().join("secret.txt"), "no").unwrap();
-        let (bytes, kind) = read(&site, "/").unwrap();
-        assert_eq!(
-            (bytes.as_slice(), kind),
-            (&b"<h1>hi</h1>"[..], "text/html; charset=utf-8")
-        );
-        assert_eq!(
-            read(&site, "/css/app.css").unwrap().1,
-            "text/css; charset=utf-8"
-        );
-        assert_eq!(read(&site, "/missing.html"), Err(404));
-        assert_eq!(read(&site, "/../secret.txt"), Err(404));
-        assert_eq!(read(&site, "/css"), Err(404));
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(dir.path().join("secret.txt"), site.join("link.txt"))
-                .unwrap();
-            assert_eq!(read(&site, "/link.txt"), Err(403));
-        }
+    fn offline_responses_carry_content_security_policy_header() {
+        let offline = build_response(
+            200,
+            "text/html; charset=utf-8",
+            Some(OFFLINE_CSP),
+            // i18n: data
+            b"<!DOCTYPE html SYSTEM 'x>y'><img src=\"https://evil.test/pixel\">".to_vec(),
+        )
+        .unwrap();
+        let header = offline
+            .headers()
+            .get(CSP_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .unwrap();
+        assert_eq!(header, OFFLINE_CSP);
+        assert!(header.contains("default-src 'none'"));
+        assert!(header.contains("base-uri 'none'"));
+        assert!(header.contains("form-action 'none'"));
+
+        let normal =
+            build_response(200, "text/html; charset=utf-8", None, b"<p>hi</p>".to_vec()).unwrap();
+        assert!(normal.headers().get(CSP_HEADER).is_none());
     }
 
     #[test]

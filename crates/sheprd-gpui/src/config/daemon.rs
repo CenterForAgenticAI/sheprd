@@ -1,10 +1,7 @@
 //! The daemon's own `config.toml`: where herdr keeps it, and the few keys the
 //! app honors from it.
 
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use super::{ClipboardToast, DaemonKeys, SidebarLayout};
 
@@ -12,36 +9,8 @@ use super::{ClipboardToast, DaemonKeys, SidebarLayout};
 /// than any hand-written config is skipped rather than parsed on every load.
 pub(super) const MAX_DAEMON_CONFIG_BYTES: u64 = 1 << 20;
 
-/// The daemon's own config file, resolved exactly as herdr resolves it. Every
-/// GUI reader of those settings shares this one answer.
-pub(crate) fn daemon_config_path(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> PathBuf {
-    if let Some(path) = get("HERDR_CONFIG_PATH") {
-        return path.into();
-    }
-    let root = get("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            #[cfg(windows)]
-            {
-                if let Some(root) = get("APPDATA") {
-                    return PathBuf::from(root);
-                }
-                get("HOME")
-                    .or_else(|| get("USERPROFILE"))
-                    .map(PathBuf::from)
-                    // i18n: data
-                    .map(|home| home.join("AppData/Roaming"))
-                    .unwrap_or_else(env::temp_dir)
-            }
-            #[cfg(not(windows))]
-            get("HOME")
-                .map(PathBuf::from)
-                .map(|home| home.join(".config"))
-                .unwrap_or_else(env::temp_dir)
-        });
-    // Share production TUI settings even in a debug GUI build or SSH session.
-    root.join("herdr/config.toml")
-}
+/// The daemon's own config file, resolved exactly as herdr resolves it.
+pub(crate) use sheprd_client::local_path::herdr_config_path as daemon_config_path;
 
 /// What the GUI honors from the daemon's own config.
 #[derive(Clone, Debug, Default)]
@@ -49,6 +18,9 @@ pub(super) struct Daemon {
     pub(super) clipboard_toast: ClipboardToast,
     pub(super) keys: DaemonKeys,
     pub(super) sidebar_layout: SidebarLayout,
+    /// Where Herdr's shared `[ui.toast]` sent notices, which decides for a
+    /// Sheprd config from before `[notifications] delivery`.
+    pub(super) legacy_delivery: Option<super::NotificationDelivery>,
 }
 
 /// A config file the GUI does not own can hold anything, including settings
@@ -68,6 +40,7 @@ pub(super) fn daemon_settings(path: &Path) -> Daemon {
         clipboard_toast: daemon_clipboard_toast(&table),
         keys: DaemonKeys::from_table(table.get("keys").and_then(toml::Value::as_table)),
         sidebar_layout: SidebarLayout::from_daemon_config(&table).unwrap_or_default(),
+        legacy_delivery: sheprd_notify::settings::legacy_delivery(&table),
     }
 }
 

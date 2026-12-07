@@ -96,6 +96,9 @@ pub enum ControlCommand {
     Lock(LockCommand),
     Notes(NotesCommand),
     Memory(MemoryCommand),
+    /// `sheprd notifications [status]`: the daemon that posts while Sheprd
+    /// is closed.
+    Notifications,
     /// `sheprd mcp`: an MCP server on stdio, or a client's configuration.
     #[cfg(feature = "mcp")]
     Mcp(McpCommand),
@@ -131,6 +134,10 @@ pub enum ControlCommand {
     /// The agent a new chat would start with by plan usage.
     UsagePick,
     System,
+    /// Every host's CPU and memory over a range, and when to replace it.
+    Capacity {
+        range: Option<crate::control::protocol::hosts::CapacityRange>,
+    },
     Security(SecurityCommand),
     Automation(AutomationCommand),
     Remote(RemoteCommand),
@@ -281,8 +288,16 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "Listening ports, and forwarding them to this machine",
     ),
     ("processes", "The processes running under a pane"),
+    (
+        "notifications",
+        "Whether system notifications post while Sheprd is closed",
+    ),
     ("usage", "AI plan usage on the selected host"),
     ("system", "The selected host's load"),
+    (
+        "capacity",
+        "Each host's CPU and memory over days, and when to replace it",
+    ),
     (
         "security",
         "Vulnerability reports and Dependabot alerts of your repositories",
@@ -473,6 +488,11 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "host" => ControlCommand::Host(hosts::host(args)?),
         "cloud" => ControlCommand::Cloud(hosts::cloud(args)?),
         "ports" => ControlCommand::Ports(hosts::ports(args)?),
+        "notifications" => match args.verb() {
+            None => ControlCommand::Notifications,
+            Some(verb) if verb == "status" => ControlCommand::Notifications,
+            Some(verb) => return Err(unknown("notifications", verb)),
+        },
         "processes" => ControlCommand::Processes {
             pane: args.text_option("--pane")?,
             terminal: args.text_option("--terminal")?,
@@ -483,6 +503,15 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
             Some(_) => return Err(CliError::InvalidValue("pick")),
         },
         "system" => ControlCommand::System,
+        "capacity" => ControlCommand::Capacity {
+            range: args
+                .text_option("--range")?
+                .map(|text| {
+                    crate::control::protocol::hosts::CapacityRange::parse(&text)
+                        .ok_or(CliError::InvalidValue("24h|7d|30d|90d"))
+                })
+                .transpose()?,
+        },
         "security" => ControlCommand::Security(hosts::security(args)?),
         "automation" => ControlCommand::Automation(hosts::automation(args)?),
         "remote" => ControlCommand::Remote(remote::remote(args)?),
