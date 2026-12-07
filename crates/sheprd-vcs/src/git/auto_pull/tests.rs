@@ -26,6 +26,7 @@ fn configure(dir: &Path, hooks: &Path) {
         ("user.name", "Test"),
         ("user.email", "test@example.invalid"),
         ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
         ("core.hooksPath", hooks.to_str().unwrap()),
     ] {
         git_in(dir, &["config", key, value]);
@@ -66,6 +67,8 @@ impl Fixture {
         let status = Command::new("git")
             .args([
                 "clone",
+                "-c",
+                "core.autocrlf=false",
                 "--quiet",
                 remote.to_str().unwrap(),
                 peer.to_str().unwrap(),
@@ -91,6 +94,8 @@ impl Fixture {
         let status = Command::new("git")
             .args([
                 "clone",
+                "-c",
+                "core.autocrlf=false",
                 "--quiet",
                 remote.to_str().unwrap(),
                 main_tree.to_str().unwrap(),
