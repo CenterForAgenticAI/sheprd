@@ -137,6 +137,19 @@ impl CoreTerminals {
         }
     }
 
+    /// Cheap fingerprint of every reported herdr-core terminal title across
+    /// local and saved remote hosts, for invalidating hosted agent summaries.
+    pub(crate) fn titles_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = self.infos.titles_stamp();
+        for (scope, remote) in &self.remote {
+            let mut hasher = DefaultHasher::new();
+            (scope, remote.infos.titles_stamp()).hash(&mut hasher);
+            stamp = stamp.wrapping_add(hasher.finish());
+        }
+        stamp
+    }
+
     /// The core `tab`'s terminals run in; this computer's for a tab the
     /// window does not show.
     pub(crate) fn host_of(&self, tab: TabId) -> Host {

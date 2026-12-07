@@ -4,6 +4,7 @@
 //! commands, so a host's row behaves as the window's own.
 
 mod actions;
+mod agent_summary;
 mod devices;
 #[cfg(feature = "moonframe")]
 mod group_actions;
@@ -74,6 +75,10 @@ pub struct Palette {
 /// noticing, such as the machine's load, is not in it.
 #[derive(Clone)]
 pub struct Stamp {
+    /// Fingerprint of live chat summaries and herdr-core terminal titles, so
+    /// hosted agent rows refresh when an agent's title or current activity
+    /// changes without rebuilding on streaming chunks or terminal output.
+    agent_activity: u64,
     /// The unread agents, which each answer from a daemon replaces whole.
     agent_read: Arc<crate::agent_read::Sets>,
     agent_sort: AgentSort,
@@ -117,6 +122,7 @@ impl PartialEq for Stamp {
             _ => false,
         };
         same_snapshot
+            && self.agent_activity == other.agent_activity
             && Arc::ptr_eq(&self.agent_read, &other.agent_read)
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
@@ -167,24 +173,24 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
     }
 }
 
-/// An agent as the window's agents list labels it: the place it runs (its
-/// workspace, and its tab when that earns a place), its pane's name, the
-/// word its integration chose for its status, whether it has a reply no
-/// one read (`crate::agent_read`), and whether its chat holds a draft not
-/// sent (`crate::chat::drafts`).
+/// An agent as the window's agents list and Details panel label it: the place
+/// it runs (its workspace, and its tab when that earns a place), its resolved
+/// title and concise current activity, its pane's name, the word its
+/// integration chose for its status, whether it has a reply no one read
+/// (`crate::agent_read`), and whether its chat holds a draft not sent
+/// (`crate::chat::drafts`).
 fn agent_state(
     agent: &Listed<'_>,
+    status: AgentStatus,
+    summary: agent_summary::AgentSummary,
     show_state: bool,
     (unread, drafted): (bool, bool),
     (endpoint, host): (&str, Option<&str>),
 ) -> Value {
     let place = agent.place();
-    let status = status_text(agent.status());
-    let title = match agent {
-        Listed::Herdr1 { agent, .. } => agent.title.as_deref(),
-        Listed::Core(_) => None,
-    };
+    let status_label = status_text(status);
     json!({
+        "activity": summary.activity,
         "core": agent.is_core(),
         "drafted": drafted,
         "endpoint": endpoint,
@@ -194,10 +200,10 @@ fn agent_state(
         "name": agent.name(),
         "pane": agent.id(),
         "pane_name": agent.pane(),
-        "state": show_state.then(|| agent.state_label(&status)),
-        "status": status_name(agent.status()),
+        "state": show_state.then(|| agent.state_label(&status_label)),
+        "status": status_name(status),
         "tab": place.and_then(|(_, tab)| tab),
-        "title": title,
+        "title": summary.title,
         "unread": unread,
         "workspace": agent.workspace(),
         "workspace_label": place.map(|(workspace, _)| workspace),
@@ -289,6 +295,7 @@ impl SheprdWindow {
     /// Whether a host's state may have changed; see [`Stamp`].
     pub(crate) fn hosted_stamp(&self) -> Stamp {
         Stamp {
+            agent_activity: self.hosted_agent_activity_stamp(),
             agent_read: self.agent_read.clone(),
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
@@ -322,6 +329,24 @@ impl SheprdWindow {
             .with_guides(self.config.worktrees.sidebar)
     }
 
+    /// Cheap fingerprint of live chat summaries and herdr-core terminal titles.
+    /// Allocates nothing so it is safe to run on every window notification.
+    fn hosted_agent_activity_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = self.core_terminals.titles_stamp();
+        for pane in self.chats.panes() {
+            let mut hasher = DefaultHasher::new();
+            (
+                pane.target.pane_id.as_str(),
+                pane.session.synced(),
+                pane.session.summary_revision(),
+            )
+                .hash(&mut hasher);
+            stamp = stamp.wrapping_add(hasher.finish());
+        }
+        stamp
+    }
+
     /// Every listed device's agents in the order the agents list paints them,
     /// each with its device, and the device's name when several are listed.
     fn hosted_agents(&self) -> Vec<Value> {
@@ -340,8 +365,16 @@ impl SheprdWindow {
                     .favorite_key()
                     .is_some_and(|key| self.agent_read.contains(&endpoint.id, &key));
                 let drafted = self.drafted(index, &agent);
+                let status = self.listed_status(index, &agent);
+                let transcript = self
+                    .listed_chat_pane(index, &agent)
+                    .filter(|pane| pane.session.synced())
+                    .map(|pane| pane.session.transcript());
+                let summary = agent_summary::summarize(&agent, transcript, status);
                 Some(agent_state(
                     &agent,
+                    status,
+                    summary,
                     shows,
                     (unread, drafted),
                     (&endpoint.id, host),
