@@ -2,12 +2,24 @@ use super::*;
 use crate::browser::TabId;
 use crate::machine::Name;
 
-fn restored_local_machine<'a>(
+fn restored_machine<'a>(
     cx: &'a mut gpui::TestAppContext,
+    remote: bool,
     name: &str,
 ) -> (Entity<SheprdWindow>, &'a mut VisualTestContext, TabId) {
     let (view, cx) = window(cx);
+    if remote {
+        cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Ssh {
+                    target: "dev@build".into(),
+                    session: "default".into(),
+                };
+            });
+        });
+    }
     let tab_scope = view.read_with(cx, |view, _| scope(&view.endpoints[0]));
+    assert_eq!(tab_scope.is_local(), !remote);
     let location = Location::Machine {
         name: Name::try_from(name.to_owned()).unwrap(),
     };
@@ -40,7 +52,8 @@ fn restored_local_machine<'a>(
 fn a_restored_local_machine_tab_renders_cleanly_without_spurious_pages(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (view, cx, id) = restored_local_machine(cx, "restored-linux-test");
+    let (view, cx, id) = restored_machine(cx, false, "restored-linux-test");
+    assert!(cx.debug_bounds("machine-notice").is_some());
     assert!(cx.debug_bounds("machine-start").is_some());
 
     cx.update(|window, cx| view.update(cx, |view, cx| view.poll_browser(window, cx)));
@@ -59,18 +72,15 @@ fn a_restored_local_machine_tab_renders_cleanly_without_spurious_pages(
 }
 
 #[gpui::test]
-fn a_restored_machine_tab_of_another_host_offers_no_start_button(cx: &mut gpui::TestAppContext) {
-    let remote_scope = crate::browser::Scope::endpoint("ssh-host");
-    let (view, cx) = window(cx);
-    let id = cx.update(|_, cx| {
-        let location = Some(Location::Machine {
-            name: Name::try_from("remote-host-machine".to_owned()).unwrap(),
-        });
-        Store::update(cx, |store| store.open(remote_scope, "w0", location, None)).unwrap()
+fn a_restored_machine_tab_of_another_host_shows_notice_without_start_button(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, id) = restored_machine(cx, true, "remote-host-machine");
+    let shown = cx.update(|_, cx| {
+        let view = view.read(cx);
+        view.group_shown(view.group_slots()[0].id, cx)
     });
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.show_browser_tab(id, window, cx));
-    });
-    draw(cx);
+    assert_eq!(shown, crate::browser::groups::Shown::Page(id));
+    assert!(cx.debug_bounds("machine-notice").is_some());
     assert!(cx.debug_bounds("machine-start").is_none());
 }

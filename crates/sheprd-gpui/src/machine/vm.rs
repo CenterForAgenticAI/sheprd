@@ -350,8 +350,10 @@ pub(crate) fn start(name: &Name, cx: &mut App) {
             if !startable(&name) {
                 return set_phase(&name, Phase::Stopped, cx);
             }
-            if let Some(opening) = bundle.as_ref().ok().and_then(|bundle| bundle.guide) {
-                super::guide::begin(&name, opening, cx);
+            if let Some(bundle) = bundle.as_ref().ok()
+                && let Some(opening) = bundle.guide
+            {
+                super::guide::begin_for(&name, bundle.guest.os, opening, cx);
             }
             let watch_linux = bundle
                 .as_ref()

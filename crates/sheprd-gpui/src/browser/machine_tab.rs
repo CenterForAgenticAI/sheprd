@@ -115,6 +115,7 @@ impl SheprdWindow {
 
     fn machine_notice(&self, message: String) -> Div {
         div()
+            .debug_selector(|| "machine-notice".into())
             .size_full()
             .flex()
             .flex_col()

@@ -30,8 +30,45 @@ fn an_image_kept_ends_the_guide() {
 
 #[test]
 fn the_listed_steps_come_in_order_and_ready_is_past_them() {
-    assert!(Step::LISTED.windows(2).all(|pair| pair[0] < pair[1]));
-    assert!(Step::LISTED.iter().all(|step| *step < Step::Ready));
+    for guest_os in [
+        GuestOs::Macos,
+        GuestOs::Linux,
+        GuestOs::Windows,
+        GuestOs::Custom,
+    ] {
+        let listed = Step::listed(guest_os);
+        assert!(listed.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(listed.iter().all(|step| *step < Step::Ready));
+    }
+    assert_eq!(Step::listed(GuestOs::Macos).len(), 5);
+    for guest_os in [GuestOs::Linux, GuestOs::Windows, GuestOs::Custom] {
+        let listed = Step::listed(guest_os);
+        assert_eq!(listed, &[Step::SignIn, Step::Install, Step::Save]);
+    }
+}
+
+#[test]
+fn non_macos_guests_skip_macos_permission_steps() {
+    for guest_os in [GuestOs::Linux, GuestOs::Windows, GuestOs::Custom] {
+        assert_eq!(Step::of_for(guest_os, false, None, false), Step::SignIn);
+        assert_eq!(Step::of_for(guest_os, true, None, false), Step::Install);
+        assert_eq!(
+            Step::of_for(guest_os, true, Some((false, false)), false),
+            Step::Install
+        );
+        assert_eq!(
+            Step::of_for(guest_os, true, Some((true, false)), false),
+            Step::Install
+        );
+        assert_eq!(
+            Step::of_for(guest_os, true, Some((true, true)), false),
+            Step::Save
+        );
+        assert_eq!(
+            Step::of_for(guest_os, true, Some((true, true)), true),
+            Step::Ready
+        );
+    }
 }
 
 #[test]
