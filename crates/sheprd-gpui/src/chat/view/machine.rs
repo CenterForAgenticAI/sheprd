@@ -6,6 +6,9 @@
 //!
 //! Zero frames are captured while the panel is closed, paused, or off screen.
 
+mod ripple;
+use ripple::{RIPPLE_DURATION, paint_click_ripple};
+
 use super::Hues;
 use crate::{
     SheprdWindow,
@@ -34,8 +37,6 @@ const TALL_HEIGHT: f32 = 420.;
 const SHOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// Lease TTL refreshed on each draw for the persistent guest push stream.
 const STREAM_LEASE_TTL: Duration = Duration::from_secs(3);
-/// How long an expanding click ripple animates on top of the live frame.
-const RIPPLE_DURATION: Duration = Duration::from_millis(1_100);
 /// How long the floating live action pill lingers after an agent action.
 const ACTION_PILL_DURATION: Duration = Duration::from_secs(3);
 /// How recently an agent action must have happened to auto-surface the viewer.
@@ -495,7 +496,9 @@ impl SheprdWindow {
         let body_height = px(if tall { TALL_HEIGHT } else { COMPACT_HEIGHT });
         let body = match frame {
             Some(frame) => img(frame)
-                .size_full()
+                .w_full()
+                .h(body_height)
+                .max_h(body_height)
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
             None => div()
@@ -591,6 +594,10 @@ impl SheprdWindow {
                         .w_full()
                         .h(body_height)
                         .relative()
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .bg(rgb(theme.background))
                         .child(body)
                         .child(
@@ -620,6 +627,7 @@ impl SheprdWindow {
                                 },
                             )
                             .absolute()
+                            .inset_0()
                             .size_full(),
                         )
                         .when_some(active_pill, |container, label| {
@@ -922,75 +930,26 @@ impl SheprdWindow {
     }
 }
 
-/// Paints an expanding Muse-style click ripple at the VM pixel coordinate `(x, y)`
-/// projected accurately onto the `ObjectFit::Contain` preview bounds.
+#[cfg(feature = "integration-test")]
 #[allow(clippy::too_many_arguments)]
-fn paint_click_ripple(
-    bounds: Bounds<Pixels>,
-    screen_size: (u32, u32),
-    x: u32,
-    y: u32,
-    count: u8,
-    elapsed: Duration,
-    accent: Hsla,
-    window: &mut Window,
+pub(crate) fn seed_preview(
+    pane_id: &str,
+    name: String,
+    remote: Option<(String, String)>,
+    tall: bool,
+    png_bytes: Vec<u8>,
+    frame_size: (u32, u32),
+    frame_bytes: usize,
+    cx: &mut App,
 ) {
-    let progress = (elapsed.as_secs_f32() / RIPPLE_DURATION.as_secs_f32()).clamp(0., 1.);
-    let eased = 1. - (1. - progress).powi(3);
-    let sw = screen_size.0 as f32;
-    let sh = screen_size.1 as f32;
-    if sw <= 0. || sh <= 0. {
-        return;
-    }
-    let scale = (f32::from(bounds.size.width) / sw).min(f32::from(bounds.size.height) / sh);
-    let draw_w = sw * scale;
-    let draw_h = sh * scale;
-    let ox = f32::from(bounds.origin.x) + (f32::from(bounds.size.width) - draw_w) * 0.5;
-    let oy = f32::from(bounds.origin.y) + (f32::from(bounds.size.height) - draw_h) * 0.5;
-    let cx = ox + (x as f32).clamp(0., sw) * scale;
-    let cy = oy + (y as f32).clamp(0., sh) * scale;
-
-    let alpha = (1. - progress).clamp(0., 1.);
-    let outer_r = 6. + 22. * eased;
-    let ring_bounds = Bounds {
-        origin: point(px(cx - outer_r), px(cy - outer_r)),
-        size: size(px(outer_r * 2.), px(outer_r * 2.)),
-    };
-    window.paint_quad(
-        outline(
-            ring_bounds,
-            accent.opacity(alpha * 0.9),
-            BorderStyle::default(),
-        )
-        .corner_radii(px(outer_r))
-        .border_widths(px(2.)),
-    );
-
-    if count >= 2 {
-        let second_r = 4. + 14. * eased;
-        let second_bounds = Bounds {
-            origin: point(px(cx - second_r), px(cy - second_r)),
-            size: size(px(second_r * 2.), px(second_r * 2.)),
-        };
-        window.paint_quad(
-            outline(
-                second_bounds,
-                accent.opacity(alpha * 0.65),
-                BorderStyle::default(),
-            )
-            .corner_radii(px(second_r))
-            .border_widths(px(1.5)),
-        );
-    }
-
-    let dot_r = 4. * (1. - progress * 0.4);
-    let dot_bounds = Bounds {
-        origin: point(px(cx - dot_r), px(cy - dot_r)),
-        size: size(px(dot_r * 2.), px(dot_r * 2.)),
-    };
-    window.paint_quad(fill(dot_bounds, accent.opacity(alpha * 0.85)).corner_radii(px(dot_r)));
-
-    if progress < 1. {
-        window.request_animation_frame();
-    }
+    let watches = cx.default_global::<ChatMachineWatches>();
+    let mut watch = Watch::new(name, remote);
+    watch.open = true;
+    watch.tall = tall;
+    watch.running = true;
+    watch.frame = Some(Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes)));
+    watch.frame_size = frame_size;
+    watch.frame_bytes = frame_bytes;
+    watch.drawn = Instant::now();
+    watches.0.insert(pane_id.to_owned(), watch);
 }

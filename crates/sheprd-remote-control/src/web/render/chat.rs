@@ -41,7 +41,7 @@ pub(crate) fn chat_with_machine(
     machine: Option<&MachineSession>,
 ) -> Markup {
     html! {
-        div id="chat" class="flex flex-col min-h-full" data-pane=(row.pane) {
+        div id="chat" class="flex flex-col min-h-full min-w-0" data-pane=(row.pane) {
             (head(workspace, row, view, now_ms, machine))
             (vm_panel(machine))
             (PreEscaped(Turn::new(row, view).whole()))
@@ -86,18 +86,18 @@ fn vm_panel(machine: Option<&MachineSession>) -> Markup {
     let name = machine.map(|m| m.name.as_str()).unwrap_or("");
     let action = machine.and_then(|m| m.last_action.as_deref()).unwrap_or("");
     html! {
-        div id="chat-vm-panel" class="hidden mx-3 mt-2 rounded-xl border border-line bg-raised overflow-hidden" data-vm-name=(name) {
-            div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs" {
-                span class="inline-block w-2 h-2 rounded-full bg-ok shrink-0" data-vm-dot {}
-                b class="truncate" data-vm-title { (name) }
-                span class="text-muted truncate flex-1" data-vm-status { "Live" }
+        div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) {
+            div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs min-w-0" {
+                span class="inline-block w-2 h-2 rounded-full bg-green shrink-0" data-vm-dot {}
+                b class="truncate shrink-0 max-w-[96px]" data-vm-title { (name) }
+                span class="text-muted truncate flex-1 min-w-0" data-vm-status { "Live" }
                 button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-speed { "Live" }
                 button type="button" class="hidden px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-refresh { "Snap" }
                 button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-pause { "Pause" }
                 button type="button" class="px-1.5 py-0.5 text-muted text-xs shrink-0" data-vm-close aria-label="Close live session" { "×" }
             }
-            div class="relative bg-black flex items-center justify-center min-h-[180px] max-h-[55vh]" {
-                img class="hidden max-w-full max-h-[55vh] object-contain" alt="Live VM session" data-vm-img;
+            div class="relative bg-black flex items-center justify-center min-h-[180px] max-h-[55vh] w-full overflow-hidden" {
+                img class="hidden w-full h-auto max-w-full max-h-[55vh] object-contain" alt="Live VM session" data-vm-img;
                 span class="text-xs text-muted px-3 py-8 text-center" data-vm-placeholder { "Connecting…" }
                 div class={ "absolute bottom-2 left-2 max-w-[85%] truncate px-2.5 py-1 rounded-full bg-black/75 text-white text-[11px] pointer-events-none " @if action.is_empty() { "hidden" } } data-vm-action-pill { (action) }
             }
@@ -152,7 +152,7 @@ fn head(
                         data-vm-action-seq=(m.action_seq)
                         data-vm-action=(m.last_action.as_deref().unwrap_or(""))
                         aria-label={ "Show live session for " (m.name) } {
-                        span class="inline-block w-2 h-2 rounded-full bg-ok" {}
+                        span class="inline-block w-2 h-2 rounded-full bg-green" {}
                         span class="max-w-[96px] truncate" { (m.name) }
                     }
                 }
