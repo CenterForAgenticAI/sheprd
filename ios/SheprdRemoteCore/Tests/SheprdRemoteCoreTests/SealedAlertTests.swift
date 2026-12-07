@@ -46,6 +46,10 @@ import Testing
             let alert = try Self.alert(#"{"kind":"\#(kind)","computer":"AB","pane":"p","title":"t","body":"b"}"#)
             #expect(alert.kind.rawValue == kind)
             #expect(alert.presentation.category == nil && alert.presentation.actions.isEmpty)
+            #expect(alert.opensTerminal)
+            let observable = try Self.alert(#"{"kind":"\#(kind)","computer":"AB","pane":"p","title":"t","body":"b","transcript":true}"#)
+            #expect(observable.transcript)
+            #expect(!observable.opensTerminal)
         }
     }
 
