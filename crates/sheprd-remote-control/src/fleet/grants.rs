@@ -376,7 +376,23 @@ pub(super) fn write_records(
             continue;
         };
         match Record::load(state_dir, &id) {
-            Ok(kept) if !kept.fleet => continue,
+            // Pairing here owns the record, its identity, and its host
+            // keys. Its relays are where the machine listened then: the
+            // same machine (route and pinned identity) says in its signed
+            // record where it listens now, and a relay only carries a
+            // tunnel that still checks the pinned identity, so following
+            // it keeps the machine reachable when the relays it paired on
+            // are gone or ban this network.
+            Ok(kept) if !kept.fleet => {
+                if kept.route == record.route
+                    && kept.identity == record.identity
+                    && let Err(error) = kept.save_relays(state_dir, &record.relays)
+                {
+                    tracing::warn!(error = %error, "could not update a paired host's relays");
+                    failed.get_or_insert(error);
+                }
+                continue;
+            }
             // The route's owner, resolved from the log, replaces a fleet
             // record kept for another host (or for none, as written before
             // records named their host) on the same full route.

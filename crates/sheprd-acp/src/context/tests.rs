@@ -8,6 +8,7 @@ mod launch;
 mod memory;
 mod phone_app;
 mod spoken;
+mod suggest;
 
 /// The built-in text for a person at `origin`.
 fn describe(origin: Origin) -> String {

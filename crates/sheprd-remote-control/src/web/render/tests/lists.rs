@@ -58,6 +58,55 @@ fn waiting_questions_lead_home_and_the_board() {
 }
 
 #[test]
+fn a_chat_idle_after_its_turn_with_a_shell_running_shows_working() {
+    let mut chat = row("p1");
+    chat.status = AgentStatus::Idle;
+    let layout = Layout {
+        connected: true,
+        boot: "b".into(),
+        working: 0,
+        workspaces: vec![workspace(vec![chat])],
+    };
+    let render = |running: usize, board_view: bool| {
+        let summaries = HashMap::from([(
+            "p1".to_owned(),
+            Summary {
+                status: Status::Idle,
+                running,
+                ..Summary::default()
+            },
+        )]);
+        let lists = Lists {
+            pull_requests: None,
+            computer: "c",
+            layout: &layout,
+            summaries: &summaries,
+            now_ms: 10_000,
+            indicators: Indicators::Dots,
+        };
+        if board_view {
+            board(&lists)
+        } else {
+            home(&lists)
+        }
+        .into_string()
+    };
+    assert!(
+        render(1, false).contains("st-working"),
+        "a running shell spins"
+    );
+    assert!(
+        render(0, false).contains("st-idle"),
+        "and stops when it ends"
+    );
+    assert!(
+        render(1, true).contains("Working"),
+        "the board lists it as working"
+    );
+    assert!(!render(0, true).contains("Working"));
+}
+
+#[test]
 fn a_title_from_daemon_data_is_escaped() {
     let mut chat = row("p1");
     chat.title = "<img src=x onerror=alert(1)>".into();

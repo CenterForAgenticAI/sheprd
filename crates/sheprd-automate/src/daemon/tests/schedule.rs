@@ -12,6 +12,7 @@ fn daemon(fixture: &Fixture) -> (Daemon<'_>, mpsc::Receiver<(String, i64, Result
         log: Logbook::new(fixture.paths.log()),
         settings,
         drive: fixture.drive.clone(),
+        sampled: Arc::new(Mutex::new(vec![fixture.drive.clone()])),
         loaded: HashMap::new(),
         live: HashMap::new(),
         slots: Arc::default(),

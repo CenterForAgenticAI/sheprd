@@ -294,6 +294,19 @@ pub enum AgentStatus {
     Done,
     Unknown,
 }
+impl AgentStatus {
+    /// What a row shows for this reported status while `running` things the
+    /// agent's chat started still run past its turn, such as a background
+    /// shell: working instead of idle or done. A daemon hears only the turn,
+    /// so its own status, and what keys on it, stays as reported. Blocked
+    /// and unknown are kept.
+    pub fn while_running(self, running: usize) -> Self {
+        match self {
+            Self::Idle | Self::Done if running > 0 => Self::Working,
+            status => status,
+        }
+    }
+}
 fn deserialize_client_shell_agent_status<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<AgentStatus, D::Error> {

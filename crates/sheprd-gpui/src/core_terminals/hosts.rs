@@ -337,11 +337,29 @@ impl CoreTerminals {
         host: Host,
         outcome: Result<TerminalInfo, sheprd_core_client::Error>,
     ) {
+        self.start_with_fallback_for_test(purpose, host, None, outcome);
+    }
+
+    /// [`Self::start_for_test`] with a fallback shell for a non-shell program
+    /// whose spawn fails on an empty kept workspace.
+    #[cfg(test)]
+    pub(crate) fn start_with_fallback_for_test(
+        &mut self,
+        purpose: Purpose,
+        host: Host,
+        fallback_shell: Option<(crate::config::TerminalBackend, Option<std::path::PathBuf>)>,
+        outcome: Result<TerminalInfo, sheprd_core_client::Error>,
+    ) {
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         let _ = send.send(super::start::Outcome::unwatched(
             outcome.map_err(Into::into),
         ));
-        self.starting = Some((purpose, host, receive));
+        self.starting = Some(super::start::Starting {
+            purpose,
+            host,
+            fallback_shell,
+            outcome: receive,
+        });
     }
 
     /// Whether a started terminal waits to be placed.
@@ -378,9 +396,13 @@ impl CoreTerminals {
             // This computer's core is read while it answers, tabs or not:
             // a phone may start a terminal there for one of its workspaces
             // (`adopt`), and its stand-in shell runs agents too.
+            // So is a demo host's, whose agents the demo shows from the start.
             let listed = dispatching
                 || host == Host::Local
-                || self.tabs.values().any(|shown| shown.host == host);
+                || self.tabs.values().any(|shown| shown.host == host)
+                || matches!(&host, Host::Remote(scope) if self.remote.get(scope).is_some_and(|remote| {
+                    matches!(remote.target, ConnectTarget::Demo { .. })
+                }));
             let core = listed
                 .then(|| self.backend_of(&host).cloned())
                 .flatten()
@@ -414,7 +436,7 @@ impl CoreTerminals {
         if self
             .starting
             .as_ref()
-            .is_some_and(|(_, starting, _)| starting == host)
+            .is_some_and(|starting| &starting.host == host)
         {
             self.starting = None;
         }
@@ -475,6 +497,21 @@ impl SheprdWindow {
                 if let Some(hub) = self.core_hub(&host) {
                     hub.connect(super::Start::Join);
                 }
+            }
+        }
+        // The demo's hosts show their workspaces from the start: their cores
+        // are made up and answer at once.
+        let demo_hosts: Vec<_> = self
+            .endpoints
+            .iter()
+            .filter(|endpoint| {
+                endpoint.enabled && matches!(endpoint.connection.target, ConnectTarget::Demo { .. })
+            })
+            .map(|endpoint| Host::of(&crate::browser::scope(endpoint)))
+            .collect();
+        for host in demo_hosts {
+            if let Some(hub) = self.core_hub(&host) {
+                hub.connect(super::Start::Join);
             }
         }
         let scrollback = self.config.herdr_2_scrollback;

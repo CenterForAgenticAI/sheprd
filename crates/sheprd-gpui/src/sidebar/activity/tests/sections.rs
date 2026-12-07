@@ -175,7 +175,7 @@ fn a_link_leaves_the_section_only_for_a_page_tab(cx: &mut gpui::TestAppContext) 
     assert_eq!(event("not a page"), ActivityPanel::Issues);
     // A page tab shows in Workspaces; the system browser, where builds have
     // no page tabs, leaves the list in place.
-    let expected = if crate::browser::EMBEDDED {
+    let expected = if crate::browser::embedded() {
         ActivityPanel::Workspaces
     } else {
         ActivityPanel::Issues

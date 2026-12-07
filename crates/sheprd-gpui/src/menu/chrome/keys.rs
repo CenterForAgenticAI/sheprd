@@ -4,46 +4,62 @@
 
 use crate::{
     SheprdWindow, actions,
+    config::Theme,
     menu::{Page, WorkspaceAction},
 };
 use gpui::{prelude::*, *};
+
+/// [`SheprdWindow::explicit_confirmation`] for any view: `button` takes
+/// `confirm`, which F6 focuses, and gives focus back to `owner` on click.
+pub(crate) fn explicit_confirmation(
+    button: Stateful<Div>,
+    theme: &Theme,
+    confirm: &FocusHandle,
+    owner: FocusHandle,
+) -> Stateful<Div> {
+    let ring = rgb(theme.primary());
+    button
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_color(rgb(theme.muted))
+                .child(crate::i18n::fl!("menu-chrome-confirm-shortcut")),
+        )
+        .aria_keyshortcuts("F6")
+        .track_focus(confirm)
+        .capture_key_down(|event, window, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                && (event.is_held || event.keystroke.modifiers != Modifiers::default())
+            {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        })
+        .focus_visible(move |style| {
+            style.shadow(vec![BoxShadow {
+                color: ring.into(),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: px(2.),
+                inset: true,
+            }])
+        })
+        // Return focus before the action replaces or removes this button.
+        .on_click(move |_, window, cx| window.focus(&owner, cx))
+}
 
 impl SheprdWindow {
     /// A prompt that can appear while someone is typing must receive a deliberate
     /// F6 before its affirmative button can be activated from the keyboard.
     pub(crate) fn explicit_confirmation(&self, button: Stateful<Div>) -> Stateful<Div> {
-        let menu = self.menu.focus.clone();
-        let ring = rgb(self.theme.primary());
-        button
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div()
-                    .text_color(rgb(self.theme.muted))
-                    .child(crate::i18n::fl!("menu-chrome-confirm-shortcut")),
-            )
-            .aria_keyshortcuts("F6")
-            .track_focus(&self.menu.confirm_focus)
-            .capture_key_down(|event, window, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    && (event.is_held || event.keystroke.modifiers != Modifiers::default())
-                {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            })
-            .focus_visible(move |style| {
-                style.shadow(vec![BoxShadow {
-                    color: ring.into(),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: px(2.),
-                    inset: true,
-                }])
-            })
-            // Return focus before the action replaces or removes this button.
-            .on_click(move |_, window, cx| window.focus(&menu, cx))
+        explicit_confirmation(
+            button,
+            &self.theme,
+            &self.menu.confirm_focus,
+            self.menu.focus.clone(),
+        )
     }
 
     /// An Edit menu item while a menu page holds focus. Only the targets the
@@ -183,10 +199,6 @@ impl SheprdWindow {
         }
         if self.menu.page == Some(Page::FanOut) {
             self.fan_out_key(event, window, cx);
-            return;
-        }
-        if self.menu.page == Some(Page::RemoteControl) {
-            self.remote_pairing_key(event, window, cx);
             return;
         }
         if self.menu.page == Some(Page::ShareSession) {

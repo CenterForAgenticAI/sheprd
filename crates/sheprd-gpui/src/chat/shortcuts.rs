@@ -28,8 +28,8 @@ pub(crate) enum Completion<'a> {
 /// can end first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Chosen {
-    /// A shortcut's text.
-    Shortcut(String),
+    /// A shortcut's id and text.
+    Shortcut { id: String, text: String },
     /// The `/resume` picker.
     Resume,
     /// A command's name.
@@ -39,7 +39,10 @@ pub(crate) enum Chosen {
 impl Completion<'_> {
     pub(crate) fn chosen(&self) -> Chosen {
         match self {
-            Self::Shortcut(shortcut) => Chosen::Shortcut(shortcut.text.clone()),
+            Self::Shortcut(shortcut) => Chosen::Shortcut {
+                id: shortcut.id.clone(),
+                text: shortcut.text.clone(),
+            },
             Self::Resume => Chosen::Resume,
             Self::Command(command) => Chosen::Command(command.name.clone()),
         }
@@ -79,7 +82,7 @@ pub(crate) fn completions<'a>(
         .collect()
 }
 
-/// The shortcuts the popover lists for `query`, in the person's order.
+/// The shortcuts the popover lists for `query`, most used first.
 pub(crate) fn found<'a>(
     shortcuts: &'a [TextShortcut],
     query: &'a str,
@@ -110,10 +113,12 @@ pub(crate) fn applied(draft: &str, alone: bool, text: &str) -> (String, bool) {
 }
 
 impl SheprdWindow {
-    /// Uses `text`, a shortcut's, in the chat over `pane_id`.
+    /// Uses the shortcut (`id`, `text`) in the chat over `pane_id` and records
+    /// its use so most-used shortcuts stay at the top.
     pub(super) fn use_chat_shortcut(
         &mut self,
         pane_id: &str,
+        id: &str,
         text: &str,
         picked: Picked,
         window: &mut Window,
@@ -139,6 +144,7 @@ impl SheprdWindow {
         if send {
             self.submit_chat_prompt(pane_id, &input, cx);
         }
+        Store::record_use(cx, id);
         let focus = input.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.redraw_terminal(cx);
@@ -164,12 +170,12 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let list = Store::current(cx);
-        let text = found(&list.shortcuts, query)
+        let picked = found(&list.shortcuts, query)
             .next()
-            .map(|shortcut| shortcut.text.clone());
+            .map(|shortcut| (shortcut.id.clone(), shortcut.text.clone()));
         self.toggle_chat_shortcuts(pane_id, window, cx);
-        if let Some(text) = text {
-            self.use_chat_shortcut(pane_id, &text, Picked::Button, window, cx);
+        if let Some((id, text)) = picked {
+            self.use_chat_shortcut(pane_id, &id, &text, Picked::Button, window, cx);
         }
     }
 

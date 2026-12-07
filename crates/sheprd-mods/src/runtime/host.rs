@@ -1,5 +1,5 @@
 //! The globals a mod gets before its state is sealed: `herdr` (`mod`, `log`,
-//! `now`, `run`, `timer`) and a `require` that loads only `@herdr/ui` and the
+//! `now`, `run`, `timer`, `send`) and a `require` that loads only `@herdr/ui` and the
 //! mod's own `.luau` files, each once.
 
 use super::{Shared, unix_seconds};
@@ -60,6 +60,47 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
             effect.raw_set("effect", "timer")?;
             effect.raw_set("after", after)?;
             effect.raw_set("msg", msg)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
+    herdr.raw_set(
+        "send",
+        lua.create_function(|lua, (summary, data): (Value, Value)| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "send")?;
+            effect.raw_set("summary", summary)?;
+            effect.raw_set("data", data)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
+    herdr.raw_set(
+        "chat_inspect",
+        lua.create_function(|lua, call_id: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "chat_inspect")?;
+            effect.raw_set("call_id", call_id)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
+    herdr.raw_set(
+        "chat_stop",
+        lua.create_function(|lua, call_id: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "chat_stop")?;
+            effect.raw_set("call_id", call_id)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
+    herdr.raw_set(
+        "open_url",
+        lua.create_function(|lua, url: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "open_url")?;
+            effect.raw_set("url", url)?;
             effect.set_readonly(true);
             Ok(effect)
         })?,

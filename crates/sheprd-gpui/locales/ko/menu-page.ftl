@@ -51,7 +51,6 @@ menu-page-merge-pull-request = 풀 리퀘스트 병합
 menu-page-merge-queue = 병합 대기열
 menu-page-restack = 다시 쌓기
 menu-page-pull-request = 풀 리퀘스트
-menu-page-remote-control = 원격 제어
 menu-page-remote-control-phones = 원격 제어 휴대폰
 menu-page-pair-another-machine = 다른 머신 페어링
 menu-page-update-remote-sheprd = Sheprd 업데이트

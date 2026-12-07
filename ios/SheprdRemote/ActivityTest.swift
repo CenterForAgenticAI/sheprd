@@ -64,7 +64,7 @@ final class ActivityTest {
             status = .failed("The push relay has not let this phone in: \(relay.lastError ?? "turn the push relay off and on again.")")
             return
         }
-        guard let handle = relay.handle(for: token, kind: .pushToStart, credential: credential) else {
+        guard let handle = relay.handle(for: token, kind: .pushToStart, credential: credential, holder: .thisPhone) else {
             status = .failed("Could not make a push relay handle for this phone's push-to-start token.")
             return
         }
@@ -86,6 +86,7 @@ final class ActivityTest {
         }
         if let failure = outcome.failure {
             if outcome.needsNewCredential { relay.rejected() }
+            if outcome == .gone { relay.gone(handle) }
             status = .failed(failure)
             return
         }

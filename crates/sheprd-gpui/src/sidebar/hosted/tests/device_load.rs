@@ -35,16 +35,25 @@ fn a_device_carries_its_load_lines_and_its_gpu(cx: &mut TestAppContext) {
         view.config.show_sidebar_gpu_load = true;
         view.system_load.record(Host::Local, sample());
         let load = |view: &SheprdWindow, cx: &App| {
-            view.hosted_state(cx).main["devices"][0]["load"].clone()
+            let state = view.hosted_state(cx);
+            let id = state.main["devices"][0]["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            state.device_load[id.as_str()].clone()
         };
         // Compact unless set otherwise: shares alone, and nothing to draw graphs from.
         assert_eq!(view.config.sidebar_load, Detail::Compact);
         for detail in [Detail::Compact, Detail::Detailed] {
             view.config.sidebar_load = detail;
             let lines = detail == Detail::Detailed;
-            let device = view.hosted_state(cx).main["devices"][0].clone();
+            let state = view.hosted_state(cx);
+            let device = state.main["devices"][0].clone();
             assert_eq!(device["load_lines"], lines, "{detail:?}");
-            let load = &device["load"];
+            // The load moves apart from the rows, so a sample redraws only
+            // what shows it.
+            assert!(device.get("load").is_none(), "{detail:?}");
+            let load = &state.device_load[device["id"].as_str().unwrap_or_default()];
             assert_eq!(load["cpu"].as_f64(), Some(12.), "{detail:?}");
             assert_eq!(load["memory"].as_f64(), Some(25.), "{detail:?}");
             assert_eq!(load["gpu"]["busy"].as_f64(), Some(45.), "{detail:?}");
@@ -70,5 +79,23 @@ fn a_device_carries_its_load_lines_and_its_gpu(cx: &mut TestAppContext) {
 
         view.config.show_sidebar_gpu_load = false;
         assert!(load(view, cx).is_null());
+    });
+}
+
+/// A new sample changes the device's load and nothing of the main state, so
+/// a layout redraws its gauges and not every row.
+#[gpui::test]
+fn a_load_sample_leaves_the_main_state_alone(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    view.update(cx, |view, cx| {
+        view.config.show_system_load = true;
+        view.system_load.record(Host::Local, sample());
+        let before = view.hosted_state(cx);
+        let mut next = sample();
+        next.cpu = Some(80.);
+        view.system_load.record(Host::Local, next);
+        let after = view.hosted_state(cx);
+        assert_eq!(before.main, after.main);
+        assert_ne!(before.device_load, after.device_load);
     });
 }

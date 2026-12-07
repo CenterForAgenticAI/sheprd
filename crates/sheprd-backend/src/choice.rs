@@ -53,10 +53,15 @@ impl WorktreeBackend {
     pub fn parse(name: &str) -> Option<Self> {
         [Self::HERDR, Self::CORE, Self::TMUX, Self::T3]
             .into_iter()
-            .find(|choice| match choice {
-                Self::Terminal(terminal) => terminal.name() == name,
-                Self::T3 => name == "t3code",
-            })
+            .find(|choice| choice.name() == name)
+    }
+
+    /// The name [`Self::parse`] reads back.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Terminal(terminal) => terminal.name(),
+            Self::T3 => "t3code",
+        }
     }
 
     pub fn label(self) -> &'static str {

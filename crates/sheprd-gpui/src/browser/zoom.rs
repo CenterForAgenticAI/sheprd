@@ -35,7 +35,6 @@ impl Zoom {
     }
 
     /// The scale a web view takes, where 1 draws the page at its own size.
-    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) fn factor(self) -> f64 {
         f64::from(self.0) / f64::from(ACTUAL)
     }
@@ -98,13 +97,10 @@ impl SheprdWindow {
     /// local page, or a blank tab waiting for one. Tabs the app draws
     /// itself, such as a review, follow the terminal font instead.
     pub(super) fn zoomed_tab(&self, cx: &App) -> Option<Tab> {
-        if !super::EMBEDDED {
+        if !super::embedded() {
             return None;
         }
-        #[cfg(any(target_os = "macos", windows))]
         let typing = self.browser.pages.keyboard_page();
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let typing = None;
         let id = match typing {
             Some(id) => id,
             None => match self.group_shown(self.active_group()?, cx) {
@@ -144,10 +140,7 @@ impl SheprdWindow {
     /// not while nothing draws it, as behind a locked screen, and a page
     /// screenshot taken then would miss the zoom.
     pub(crate) fn apply_page_zoom(&self, id: TabId, zoom: Zoom) {
-        #[cfg(any(target_os = "macos", windows))]
         self.browser.pages.follow_zoom(&[id], |_| Some(zoom));
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = (id, zoom);
     }
 
     /// The toolbar's mark of a zoomed page, which resets it when clicked.

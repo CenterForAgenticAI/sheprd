@@ -150,6 +150,7 @@ fn a_herdr_2_agent_mid_turn_warns_a_restore_too() {
         workspace: "space-1".into(),
     };
     let sessions = |status| Sessions {
+        births: Default::default(),
         core: Some(std::sync::Arc::new(Session {
             agents: vec![agent(status)],
             ..Session::default()

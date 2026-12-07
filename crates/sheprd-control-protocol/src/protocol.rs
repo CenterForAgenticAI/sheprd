@@ -169,6 +169,7 @@ impl Request {
     pub fn wait_seconds(&self) -> u64 {
         let wait = match self {
             Self::Feedback(request) => request.wait_seconds,
+            Self::Chat(call) => call.op.wait_seconds(),
             Self::Events(call) => call.op.wait_seconds(),
             Self::Lock(call) => call.op.wait_seconds(),
             Self::Tab(call) => call.op.wait_seconds(),

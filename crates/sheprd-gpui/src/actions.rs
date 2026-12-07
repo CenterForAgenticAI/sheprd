@@ -22,10 +22,13 @@ actions!(
         ShowLogs,
         CheckForUpdates,
         UpdateAllSheprd,
+        SetUpAllHosts,
         ShowUpdatePreview,
         ShowUpdateDownloadPreview,
         ShowUpdateHomebrewPreview,
-        ToggleSlowAnimations
+        ToggleSlowAnimations,
+        ResetDemo,
+        ExitDemo
     ]
 );
 
@@ -76,6 +79,13 @@ pub(crate) struct SetLayout {
 #[action(no_json)]
 pub(crate) struct SetChatLayout {
     pub(crate) mode: crate::config::ChatLayoutMode,
+}
+
+/// Opens a demo of `preset`, from the app menu's Try the Demo.
+#[derive(Clone, PartialEq, serde::Deserialize, Action)]
+#[action(no_json)]
+pub(crate) struct TryDemo {
+    pub(crate) preset: sheprd_demo::Preset,
 }
 
 /// Picks how tab strips draw their tabs, from View > Tab Layout.
@@ -142,7 +152,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         .collect();
     cx.bind_keys(bindings);
     cx.bind_keys(crate::log_window::key_bindings());
+    cx.bind_keys(crate::host_setup::key_bindings());
     cx.bind_keys(crate::settings_window::key_bindings());
+    cx.bind_keys(crate::remote::pairing_key_bindings());
     let [cut, copy, paste, select_all] = EDIT_KEYS;
     cx.bind_keys([
         KeyBinding::new(cut, Cut, Some(EDIT_MENU_LABELS)),

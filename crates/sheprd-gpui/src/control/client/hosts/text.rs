@@ -134,6 +134,16 @@ pub(super) fn update_asked(host: &str, latest: &str) -> String {
     }
 }
 
+pub(super) fn setup_opened(hosts: &[String]) -> String {
+    if hosts.is_empty() {
+        return "Opened the host setup window; there is no other host to set up".to_owned();
+    }
+    format!(
+        "Opened the host setup window for {}; nothing installs until the user confirms",
+        hosts.join(", ")
+    )
+}
+
 pub(super) fn no_update(host: &str, note: Option<&str>) -> String {
     match note {
         Some(note) => format!("Nothing to update on {host}: {note}"),

@@ -87,6 +87,23 @@ pub enum ChatOp {
 /// encoded request as well, for text that escapes longer.
 pub const MAX_BRIEF: usize = 96 * 1024;
 
+/// How long `chat new` with a brief may take to answer: its file is written,
+/// and for a chat on another host, copied there first, which can wait on an
+/// SSH login or a cloud machine.
+pub const BRIEF_WAIT_SECONDS: u64 = 90;
+
+impl ChatOp {
+    /// How long the request may take on purpose, beyond a plain answer.
+    pub fn wait_seconds(&self) -> u64 {
+        match self {
+            Self::New {
+                prompt: Some(_), ..
+            } => BRIEF_WAIT_SECONDS,
+            _ => 0,
+        }
+    }
+}
+
 /// Whether `prompt` is a brief `chat new` may carry: not blank, and at most
 /// [`MAX_BRIEF`] bytes.
 pub fn valid_brief(prompt: &str) -> bool {
@@ -179,9 +196,12 @@ pub enum Reply {
         agent: String,
         pane_id: String,
     },
-    /// The text shortcuts, in the person's order.
+    /// The text shortcuts, pinned first and the rest ordered by `sort`.
     Shortcuts {
         shortcuts: Vec<ShortcutInfo>,
+        /// How shortcuts are ordered within pinned and unpinned groups.
+        #[serde(default)]
+        sort: sheprd_remote_control::control::shortcuts::ShortcutSort,
         /// When the list was last edited, in milliseconds since the Unix
         /// epoch; 0 for a list never edited.
         updated_ms: u64,
@@ -232,6 +252,13 @@ pub struct ShortcutInfo {
     #[serde(default)]
     pub title: String,
     pub text: String,
+    /// How many times the shortcut has been used; higher counts list first
+    /// under `most_used` sort.
+    #[serde(default)]
+    pub uses: u64,
+    /// Pinned shortcuts always stay at the top, whatever the sort order.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 /// `shortcuts` as a reply lists them: in order, until the next would take

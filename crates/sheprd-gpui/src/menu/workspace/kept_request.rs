@@ -56,6 +56,28 @@ pub(in crate::menu) struct Asked {
     branch: String,
 }
 
+impl Asked {
+    pub(in crate::menu) fn for_branch(answer: Answer, branch: String) -> Self {
+        Self { answer, branch }
+    }
+
+    /// Tells the command line the checkout at `path` is workspace
+    /// `workspace` on host `host`.
+    pub(in crate::menu) fn made(self, host: &str, workspace: &str, path: &str) {
+        self.answer.tell(Ok(Created {
+            host: host.to_owned(),
+            workspace: workspace.to_owned(),
+            path: path.to_owned(),
+            branch: self.branch,
+        }));
+    }
+
+    /// Tells the command line nothing was made, in `reason`'s words.
+    pub(in crate::menu) fn refused(self, reason: String) {
+        self.answer.tell(Err(NotMade::Refused(reason)));
+    }
+}
+
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 impl Asked {
     pub(in crate::menu) fn new(answer: Answer, branch: &str) -> Self {
@@ -68,7 +90,11 @@ impl Asked {
 
 /// What a command-line creation asks Git for: `branch` from `base`, a local
 /// branch or `HEAD`, or without one from where the dialog would start.
-fn cli_ask(target: &WorkspaceTarget, branch: String, base: Option<&str>) -> crate::Result<Ask> {
+pub(super) fn cli_ask(
+    target: &WorkspaceTarget,
+    branch: String,
+    base: Option<&str>,
+) -> crate::Result<Ask> {
     crate::worktree::validate_branch(&branch)?;
     let base = match base {
         Some("HEAD") => "HEAD".to_owned(),
@@ -99,13 +125,21 @@ impl SheprdWindow {
         answer: Answer,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        // A Herdr 1 workspace's checkout is branched the same way: Git makes
+        // it, and the app keeps the new workspace for the chosen backend.
         let workspace = self
             .sessions(self.selected_endpoint)
-            .core
-            .as_ref()
-            .and_then(|core| core.workspace(id))
+            .workspace(id)
             .cloned()
             .ok_or(crate::Error::StaleWorkspace)?;
+        // A Herdr 1 workspace's folder is the daemon's word: on this
+        // computer, Git runs there only for the daemon it trusts.
+        if workspace.keeper == sheprd_session::Keeper::Herdr1
+            && !self.selected_is_remote()
+            && !self.live.local_daemon_peer
+        {
+            return Err(sheprd_github::pull_request::Error::UntrustedEndpoint.into());
+        }
         let target = WorkspaceTarget::kept(&workspace);
         let Source::Directory(checkout) = &target.source else {
             return Err(crate::Error::StaleWorkspace);

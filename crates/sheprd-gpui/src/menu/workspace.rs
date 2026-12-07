@@ -5,6 +5,7 @@
 // i18n: migrated
 mod creations;
 mod dispatch;
+mod herdr_request;
 mod kept;
 mod kept_request;
 mod kept_worktrees;
