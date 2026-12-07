@@ -22,6 +22,8 @@ use std::{
 
 const AUTOSTART_DIR: &str = "autostart";
 const DESKTOP_ENTRY: &str = "org.sheprd.Sheprd.desktop";
+const COMMAND_NAME: &str = "sheprd";
+const NIX_STORE_PREFIX: &str = "/nix/store";
 /// Upper bound on a desktop entry read; valid files are a few hundred bytes.
 const MAX_ENTRY_BYTES: u64 = 64 * 1024;
 
@@ -80,13 +82,30 @@ fn autostart_config_root_with(
 }
 
 fn resolve_executable() -> Result<PathBuf, Error> {
-    resolve_executable_with(std::env::var_os("APPIMAGE"), std::env::current_exe)
+    resolve_executable_with(
+        std::env::var_os("APPIMAGE"),
+        std::env::args_os().next(),
+        std::env::var_os("PATH"),
+        std::env::var_os("HOME"),
+        std::env::current_exe,
+    )
 }
 
-/// Prefers `$APPIMAGE` when running from an AppImage (where `/proc/self/exe`
-/// points inside an ephemeral FUSE mount), otherwise `current_exe()`.
+/// Resolves the command to write to `Exec=`.
+///
+/// - Prefers `$APPIMAGE` when running from an AppImage (where `/proc/self/exe`
+///   points inside an ephemeral FUSE mount).
+/// - For Nix installs (`/nix/store/...`), avoids pinning a version-specific
+///   store path that goes stale or gets garbage-collected after upgrades: uses
+///   bare `sheprd` when resolvable on `PATH`, otherwise a stable non-store
+///   profile path (`argv[0]` or `$HOME/.nix-profile/bin/sheprd`), falling back
+///   to `sheprd`.
+/// - Otherwise returns `current_exe()`.
 fn resolve_executable_with(
     appimage: Option<OsString>,
+    argv0: Option<OsString>,
+    path_env: Option<OsString>,
+    home_env: Option<OsString>,
     current_exe: impl FnOnce() -> io::Result<PathBuf>,
 ) -> Result<PathBuf, Error> {
     if let Some(path) = appimage
@@ -96,7 +115,47 @@ fn resolve_executable_with(
     {
         return Ok(path);
     }
-    current_exe().map_err(Error::CurrentExe)
+    let exe = current_exe().map_err(Error::CurrentExe)?;
+    if exe.starts_with(NIX_STORE_PREFIX) {
+        return Ok(resolve_nix_command(argv0, path_env, home_env));
+    }
+    Ok(exe)
+}
+
+fn resolve_nix_command(
+    argv0: Option<OsString>,
+    path_env: Option<OsString>,
+    home_env: Option<OsString>,
+) -> PathBuf {
+    if let Some(path_env) = path_env {
+        for dir in std::env::split_paths(&path_env) {
+            if dir.as_os_str().is_empty() || dir.starts_with(NIX_STORE_PREFIX) {
+                continue;
+            }
+            if dir.join(COMMAND_NAME).is_file() {
+                return PathBuf::from(COMMAND_NAME);
+            }
+        }
+    }
+    if let Some(path) = argv0
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute() && !path.starts_with(NIX_STORE_PREFIX) && path.is_file())
+    {
+        return path;
+    }
+    if let Some(profile_bin) = home_env
+        .filter(|value| !value.is_empty())
+        .map(|home| {
+            PathBuf::from(home)
+                .join(".nix-profile/bin")
+                .join(COMMAND_NAME)
+        })
+        .filter(|path| path.is_file())
+    {
+        return profile_bin;
+    }
+    PathBuf::from(COMMAND_NAME)
 }
 
 /// Quotes a single `Exec=` argument per the freedesktop Desktop Entry

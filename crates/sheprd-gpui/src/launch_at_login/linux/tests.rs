@@ -298,9 +298,13 @@ fn resolve_executable_prefers_valid_appimage_else_current_exe() {
     let appimage = dir.path().join("Sheprd.AppImage");
     fs::write(&appimage, b"fake").unwrap();
 
-    let resolved = resolve_executable_with(Some(appimage.as_os_str().to_os_string()), || {
-        Ok(PathBuf::from("/tmp/.mount_abc/usr/bin/sheprd"))
-    })
+    let resolved = resolve_executable_with(
+        Some(appimage.as_os_str().to_os_string()),
+        None,
+        None,
+        None,
+        || Ok(PathBuf::from("/tmp/.mount_abc/usr/bin/sheprd")),
+    )
     .unwrap();
     assert_eq!(resolved, appimage);
 
@@ -311,14 +315,77 @@ fn resolve_executable_prefers_valid_appimage_else_current_exe() {
         Some(OsString::from("relative/Sheprd.AppImage")),
         Some(dir.path().join("missing.AppImage").into_os_string()),
     ] {
-        let resolved =
-            resolve_executable_with(value, || Ok(PathBuf::from("/usr/bin/sheprd"))).unwrap();
+        let resolved = resolve_executable_with(value, None, None, None, || {
+            Ok(PathBuf::from("/usr/bin/sheprd"))
+        })
+        .unwrap();
         assert_eq!(resolved, PathBuf::from("/usr/bin/sheprd"));
     }
 
-    let err = resolve_executable_with(None, || Err(io::Error::other("boom"))).unwrap_err();
+    let err = resolve_executable_with(None, None, None, None, || Err(io::Error::other("boom")))
+        .unwrap_err();
     assert!(matches!(err, Error::CurrentExe(_)));
     assert!(err.source().is_some());
+}
+
+#[test]
+fn resolve_executable_never_pins_nix_store_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let nix_exe = || Ok(PathBuf::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd"));
+
+    // When `sheprd` is on PATH outside `/nix/store`, write bare `sheprd`.
+    let path_bin = dir.path().join("path-bin");
+    fs::create_dir_all(&path_bin).unwrap();
+    fs::write(path_bin.join(COMMAND_NAME), b"").unwrap();
+    let resolved = resolve_executable_with(
+        None,
+        Some(OsString::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd")),
+        Some(path_bin.as_os_str().to_os_string()),
+        None,
+        nix_exe,
+    )
+    .unwrap();
+    assert_eq!(resolved, PathBuf::from(COMMAND_NAME));
+
+    // When not on PATH, prefer a stable non-store argv[0] symlink path.
+    let custom_bin = dir.path().join("profile/bin/sheprd");
+    fs::create_dir_all(custom_bin.parent().unwrap()).unwrap();
+    fs::write(&custom_bin, b"").unwrap();
+    let resolved = resolve_executable_with(
+        None,
+        Some(custom_bin.as_os_str().to_os_string()),
+        Some(OsString::from("/nix/store/abc123-sheprd-0.1.0/bin")),
+        None,
+        nix_exe,
+    )
+    .unwrap();
+    assert_eq!(resolved, custom_bin);
+
+    // When neither PATH nor argv[0] yields a stable path, check ~/.nix-profile/bin/sheprd.
+    let home = dir.path().join("home");
+    let nix_profile_bin = home.join(".nix-profile/bin").join(COMMAND_NAME);
+    fs::create_dir_all(nix_profile_bin.parent().unwrap()).unwrap();
+    fs::write(&nix_profile_bin, b"").unwrap();
+    let resolved = resolve_executable_with(
+        None,
+        Some(OsString::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd")),
+        None,
+        Some(home.as_os_str().to_os_string()),
+        nix_exe,
+    )
+    .unwrap();
+    assert_eq!(resolved, nix_profile_bin);
+
+    // Otherwise fall back to bare `sheprd` rather than pinning `/nix/store`.
+    let resolved = resolve_executable_with(
+        None,
+        Some(OsString::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd")),
+        None,
+        None,
+        nix_exe,
+    )
+    .unwrap();
+    assert_eq!(resolved, PathBuf::from(COMMAND_NAME));
 }
 
 #[test]
