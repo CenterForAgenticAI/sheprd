@@ -75,6 +75,11 @@ impl Store {
             .map(|workspace| (workspace.scope.as_str(), workspace.id.as_str()))
     }
 
+    /// Every kept workspace across all scopes.
+    pub(crate) fn all_kept_workspaces(&self) -> &[SavedWorkspace] {
+        &self.workspaces
+    }
+
     pub(crate) fn kept_workspace(&self, scope: &Scope, id: &str) -> Option<&SavedWorkspace> {
         self.workspaces
             .iter()

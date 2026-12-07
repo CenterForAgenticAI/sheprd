@@ -163,3 +163,37 @@ fn a_terminal_answer_follows_its_own_request() {
     assert_eq!(terminal_answer(&answered, 42).as_deref(), Some("New name"));
     assert_eq!(terminal_answer(&answered, 43), None);
 }
+
+#[test]
+fn generated_workspace_names_match_placeholders_only() {
+    for name in [
+        "green-meadow-a5eb",
+        "worktree-green-forest-0c5b",
+        "worktree/calm-river-0042",
+        "sheprd/calm-river-0042",
+    ] {
+        assert!(crate::naming::generated_workspace(name), "{name}");
+    }
+    for name in [
+        "herdr-gpui",
+        "Green-Meadow-a5eb",
+        "feat/ios-push",
+        "fix-tabs",
+        "green-meadow-123g",
+        "",
+    ] {
+        assert!(!crate::naming::generated_workspace(name), "{name}");
+    }
+}
+
+#[test]
+fn prompt_label_strips_controls_and_cuts_to_max_chars() {
+    assert_eq!(
+        crate::naming::prompt_label("fix \u{1b}]0;evil\u{7}\n  spaces").as_deref(),
+        Some("fix ]0;evil spaces")
+    );
+    assert_eq!(crate::naming::prompt_label("  \n\t "), None);
+    let long = crate::naming::prompt_label(&"word ".repeat(20)).unwrap();
+    assert!(long.chars().count() <= MAX_CHARS);
+    assert!(long.ends_with('\u{2026}'));
+}

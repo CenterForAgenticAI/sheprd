@@ -5,7 +5,7 @@
 //! keeps only the latest activity and prompt, so a slow daemon never holds up
 //! the chat.
 
-mod naming;
+pub(crate) mod naming;
 #[cfg(feature = "tmux")]
 mod tmux;
 
@@ -139,6 +139,10 @@ fn run(
     // The tab label this chat gave last, so a label the user typed since
     // is left alone, and closing puts the agent's name back.
     let mut given: Option<String> = None;
+    // Whether the workspace's label has already been checked/renamed on the
+    // first prompt; generated worktree spaces are renamed once and left alone
+    // afterwards.
+    let mut workspace_checked = false;
     // The latest prompt's title until Herdr has it and the tab is named,
     // tried again after `RETRY` up to `TITLE_ATTEMPTS` times.
     let mut title: Option<(String, u32)> = None;
@@ -178,11 +182,14 @@ fn run(
         if let Some(renamed) = renamed.filter(|renamed| *renamed != display) {
             // The tab still named after the agent before takes the new
             // name below, and the pane's metadata goes out again with it.
-            // Two quick switches still rename from the name it shows.
-            let shown = relabel
-                .take()
-                .map_or_else(|| display.clone(), |(shown, _)| shown);
-            relabel = Some((shown, 0));
+            // Two quick switches still rename from the name it shows. Once a
+            // prompt has named the tab, switching agents leaves that title.
+            if given.is_none() {
+                let shown = relabel
+                    .take()
+                    .map_or_else(|| display.clone(), |(shown, _)| shown);
+                relabel = Some((shown, 0));
+            }
             display = renamed;
             announced = false;
         }
@@ -199,10 +206,10 @@ fn run(
             && !closing
             && let Some((shown, attempts)) = relabel.take()
         {
-            match rename_tab(target, &shown, given.as_deref(), &display, false) {
-                Ok(true) => given = None,
+            match rename_tab(target, &shown, None, &display, false) {
+                Ok((true, _)) => given = None,
                 // A label the user gave stays.
-                Ok(false) => {}
+                Ok((false, _)) => {}
                 Err(_) if attempts + 1 < TITLE_ATTEMPTS => relabel = Some((shown, attempts + 1)),
                 Err(_) => {}
             }
@@ -237,16 +244,28 @@ fn run(
                     "display_agent": display, "title": latest, "seq": seq.next()}),
             )
             .is_ok();
-            let label = naming::label(&display, &latest);
-            let named = match rename_tab(target, &display, given.as_deref(), &label, true) {
-                Ok(true) => {
-                    given = Some(label);
-                    true
+            let label = naming::label(&latest);
+            let (named, workspace_id) =
+                match rename_tab(target, &display, given.as_deref(), &label, true) {
+                    Ok((true, workspace_id)) => {
+                        given = Some(label.clone());
+                        (true, workspace_id)
+                    }
+                    Ok((false, workspace_id)) => (true, workspace_id),
+                    Err(_) => (false, None),
+                };
+            let space_done = if workspace_checked {
+                true
+            } else {
+                match rename_workspace(target, workspace_id.as_deref(), &label) {
+                    Ok(_) => {
+                        workspace_checked = true;
+                        true
+                    }
+                    Err(_) => false,
                 }
-                Ok(false) => true,
-                Err(_) => false,
             };
-            if !(titled && named) && attempts + 1 < TITLE_ATTEMPTS {
+            if !(titled && named && space_done) && attempts + 1 < TITLE_ATTEMPTS {
                 title = Some((latest, attempts + 1));
             }
         }
@@ -331,7 +350,7 @@ impl Sequence {
 
 /// Renames the pane's tab to `label` when its label now is one this chat
 /// may replace, and, with `alone`, only while the chat is its one pane;
-/// whether the tab has `label` afterwards.
+/// returns whether the tab has `label` afterwards and the tab's workspace id.
 ///
 /// Herdr's API has no conditional rename, so a name the user saves between
 /// `tab.get` and `tab.rename` is replaced; reading the label right before
@@ -342,23 +361,27 @@ fn rename_tab(
     given: Option<&str>,
     label: &str,
     alone: bool,
-) -> Result<bool> {
+) -> Result<(bool, Option<String>)> {
     let pane = call(&target.socket, "pane.get", json!({"pane_id": target.pane}))?;
     let tab_id = pane
         .pointer("/pane/tab_id")
         .and_then(Value::as_str)
         .ok_or(Error::HerdrAnswer("tab"))?;
     let tab = call(&target.socket, "tab.get", json!({"tab_id": tab_id}))?;
+    let workspace_id = tab
+        .pointer("/tab/workspace_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let current = tab
         .pointer("/tab/label")
         .and_then(Value::as_str)
         .ok_or(Error::HerdrAnswer("tab label"))?;
     if current == label {
-        return Ok(true);
+        return Ok((true, workspace_id));
     }
     let panes = tab.pointer("/tab/pane_count").and_then(Value::as_u64);
     if alone && panes != Some(1) {
-        return Ok(false);
+        return Ok((false, workspace_id));
     }
     let numbered = if naming::number_like(current) {
         numbered_label(target, &tab, tab_id)?
@@ -366,12 +389,60 @@ fn rename_tab(
         None
     };
     if !naming::replaceable(current, display, given, numbered.as_deref()) {
-        return Ok(false);
+        return Ok((false, workspace_id));
     }
     call(
         &target.socket,
         "tab.rename",
         json!({"tab_id": tab_id, "label": label}),
+    )?;
+    Ok((true, workspace_id))
+}
+
+/// Renames the pane's workspace to `label` once if it still holds a generated
+/// worktree placeholder name (such as `worktree-green-meadow-54ab`). Main
+/// checkouts and user-named spaces are left untouched.
+fn rename_workspace(target: &Target, workspace_id: Option<&str>, label: &str) -> Result<bool> {
+    let workspace_id = match workspace_id {
+        Some(id) => id.to_owned(),
+        None => {
+            let pane = call(&target.socket, "pane.get", json!({"pane_id": target.pane}))?;
+            let tab_id = pane
+                .pointer("/pane/tab_id")
+                .and_then(Value::as_str)
+                .ok_or(Error::HerdrAnswer("tab"))?;
+            let tab = call(&target.socket, "tab.get", json!({"tab_id": tab_id}))?;
+            let Some(id) = tab.pointer("/tab/workspace_id").and_then(Value::as_str) else {
+                return Ok(false);
+            };
+            id.to_owned()
+        }
+    };
+    let workspace = call(
+        &target.socket,
+        "workspace.get",
+        json!({"workspace_id": workspace_id}),
+    )?;
+    let Some(current) = workspace
+        .pointer("/workspace/label")
+        .and_then(Value::as_str)
+    else {
+        return Ok(false);
+    };
+    if workspace
+        .pointer("/workspace/worktree/is_linked_worktree")
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return Ok(false);
+    }
+    if current == label || !sheprd_chat_protocol::naming::generated_workspace(current) {
+        return Ok(false);
+    }
+    call(
+        &target.socket,
+        "workspace.rename",
+        json!({"workspace_id": workspace_id, "label": label}),
     )?;
     Ok(true)
 }
