@@ -233,6 +233,10 @@ impl Host {
     }
 
     pub fn region(&self, region: Region, cx: &mut App) -> AnyView {
+        if region == Region::MenuBar {
+            self.window
+                .update(cx, |view, cx| view.note_hosted_menu_bar(cx));
+        }
         let window = self.window.clone();
         if region.cached() {
             let sidebar = window.read(cx).sidebar_view.clone();

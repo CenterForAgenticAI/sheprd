@@ -41,6 +41,7 @@ impl WorkspaceBackend {
     }
 }
 
+#[cfg(test)]
 fn owners<'a>(mut terminals: impl Iterator<Item = &'a TerminalId>) -> Option<WorkspaceBackend> {
     let first = TerminalBackend::owner(terminals.next()?);
     Some(if terminals.any(|id| TerminalBackend::owner(id) != first) {
@@ -61,8 +62,41 @@ impl SheprdWindow {
         if keeper == Keeper::Herdr1 {
             return Some(WorkspaceBackend::Single(TerminalBackend::Herdr));
         }
+        let (core, tmux) = self.kept_workspace_terminal_counts(index, id, cx);
+        match (core > 0, tmux > 0) {
+            (false, false) => None,
+            (true, false) => Some(WorkspaceBackend::Single(TerminalBackend::Core)),
+            (false, true) => Some(WorkspaceBackend::Single(TerminalBackend::Tmux)),
+            (true, true) => Some(WorkspaceBackend::Mixed),
+        }
+    }
+
+    /// The single terminal backend of a workspace, or `None` when it has none
+    /// or mixes backends.
+    pub(crate) fn workspace_single_backend(
+        &self,
+        index: usize,
+        keeper: Keeper,
+        id: &str,
+        cx: &App,
+    ) -> Option<TerminalBackend> {
+        match self.workspace_backend(index, keeper, id, cx)? {
+            WorkspaceBackend::Single(backend) => Some(backend),
+            WorkspaceBackend::Mixed => None,
+        }
+    }
+
+    /// How many driven herdr-core and tmux terminals a kept workspace holds.
+    pub(crate) fn kept_workspace_terminal_counts(
+        &self,
+        index: usize,
+        id: &str,
+        cx: &App,
+    ) -> (usize, usize) {
         let scope = scope(&self.endpoints[index]);
-        let store = cx.try_global::<Store>()?;
+        let Some(store) = cx.try_global::<Store>() else {
+            return (0, 0);
+        };
         let saved = store
             .in_workspace(&scope, id)
             .filter_map(|tab| match &tab.location {
@@ -79,7 +113,15 @@ impl SheprdWindow {
         let fallback = (Some(index) == self.core_host() && id == sheprd_session::DEFAULT_WORKSPACE)
             .then(|| self.core_terminals.fallback_terminal())
             .flatten();
-        owners(saved.chain(fallback))
+        let mut core = 0;
+        let mut tmux = 0;
+        for terminal in saved.chain(fallback) {
+            match TerminalBackend::owner(terminal) {
+                TerminalBackend::Tmux => tmux += 1,
+                TerminalBackend::Core | TerminalBackend::Herdr => core += 1,
+            }
+        }
+        (core, tmux)
     }
 
     fn pane_label(&self, backend: TerminalBackend, chat: Option<&str>) -> String {

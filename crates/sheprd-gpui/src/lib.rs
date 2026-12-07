@@ -79,6 +79,8 @@ pub mod embed;
 mod endpoint;
 mod error;
 mod fan_out;
+#[cfg(any(target_os = "linux", test))]
+mod file_manager;
 mod find;
 mod fleet;
 mod font_picker;
@@ -172,6 +174,7 @@ mod shared_checkout;
 mod sidebar;
 mod smooth_scroll;
 mod sound;
+mod space_backend;
 mod space_origin;
 mod space_progress;
 mod stagger;

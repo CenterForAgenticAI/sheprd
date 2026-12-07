@@ -58,6 +58,9 @@ pub enum Command {
     /// Collapses every host in the sidebar, or expands them all when they
     /// all are.
     ToggleAllHosts,
+    /// Pauses every saved remote host (leaving Local connected), or resumes
+    /// them all when every one of them is already paused.
+    TogglePauseRemoteHosts,
     /// Moves keyboard focus to the next of the terminal, the title bar, the
     /// sidebar, and the status bar, where Tab moves between controls.
     FocusNextRegion,
@@ -640,6 +643,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::ToggleAllHosts,
         name: "toggle_all_hosts",
         message: "commands-toggle-all-hosts",
+    },
+    CommandInfo {
+        command: Command::TogglePauseRemoteHosts,
+        name: "toggle_pause_remote_hosts",
+        message: "commands-toggle-pause-remote-hosts",
     },
     CommandInfo {
         command: Command::FocusNextRegion,

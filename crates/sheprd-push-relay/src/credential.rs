@@ -5,9 +5,9 @@
 //! endian) || app (8) || HMAC-SHA256(secret, the rest))`
 //!
 //! `app` is the [`AppId`] of the app the device attested for, which picks
-//! the topic and key its pushes go with. Credentials from before relays served
-//! several apps have no `app`, and belong to the relay's first app; Android
-//! credentials have none either, since a relay serves one Android app.
+//! the APNs topic and key or the FCM service account its pushes go with.
+//! Credentials from before relays served several apps have no `app`, and
+//! belong to the relay's first app for that platform.
 //!
 //! The same secret keys the challenges a phone attests over and the device
 //! ids attested keys get, each through its own derived key, so the relay
@@ -48,7 +48,7 @@ pub type DeviceId = [u8; DEVICE_LEN];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Credential {
     /// The app it was issued for, or `None` for one issued before relays
-    /// served several apps (the first app) or for Android.
+    /// served several apps on this platform (the first app).
     pub app: Option<AppId>,
     pub device: DeviceId,
     /// Which push environment (production or sandbox) the app's tokens belong to.
@@ -188,7 +188,20 @@ impl Issuer {
     /// The credential's text for an APNs `device` of `app` from `now_s`.
     #[must_use]
     pub fn issue_app(&self, device: DeviceId, app: AppId, environment: Host, now_s: u64) -> String {
-        self.issue_facts(device, Platform::Apns, environment, Some(app), now_s)
+        self.issue_for_app(device, Platform::Apns, app, environment, now_s)
+    }
+
+    /// The credential's text for a `device` of `app` on `platform` from `now_s`.
+    #[must_use]
+    pub fn issue_for_app(
+        &self,
+        device: DeviceId,
+        platform: Platform,
+        app: AppId,
+        environment: Host,
+        now_s: u64,
+    ) -> String {
+        self.issue_facts(device, platform, environment, Some(app), now_s)
     }
 
     fn issue_facts(

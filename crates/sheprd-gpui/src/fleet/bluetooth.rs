@@ -188,10 +188,12 @@ async fn take_over(
     fleet: &str,
 ) -> Result<(), Error> {
     let mut ours = Vec::new();
+    let mut locators = Vec::new();
+    let mut pulled = sync::PageFrontier::default();
     for _ in 0..flows::MAX_PARTS {
         let ask = Apply {
             fleet: Some(fleet.to_owned()),
-            heads: ours,
+            heads: pulled.heads(&ours, &locators),
             ..Apply::default()
         };
         let remote = target.clone();
@@ -202,7 +204,8 @@ async fn take_over(
             return Ok(());
         }
         let more = part.more;
-        ours = flows::applied(
+        pulled.record_encoded(&part.ops);
+        let kept = flows::applied(
             client,
             Apply {
                 fleet: Some(fleet.to_owned()),
@@ -211,11 +214,12 @@ async fn take_over(
                 ..Apply::default()
             },
         )
-        .await?
-        .heads;
+        .await?;
         if !more {
             return Ok(());
         }
+        ours = kept.heads;
+        locators = kept.locators;
     }
     Err(Error::TooLarge)
 }

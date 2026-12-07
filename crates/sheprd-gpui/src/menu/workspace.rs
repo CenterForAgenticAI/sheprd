@@ -22,6 +22,7 @@ mod shared_notice;
 mod source;
 mod target;
 
+pub(crate) use creations::SpaceCreationClaim;
 pub(crate) use kept_request::{
     Answer as KeptAnswer, Created as KeptCreated, NotMade as KeptNotMade,
 };

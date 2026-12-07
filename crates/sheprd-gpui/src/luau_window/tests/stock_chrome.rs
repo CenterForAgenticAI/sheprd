@@ -81,3 +81,30 @@ fn the_make_it_yours_window_stands_on_the_theme_surface() {
         .map(|color| color.paint);
     assert_eq!(background, Some(Paint::Token(Token::Card)));
 }
+
+#[test]
+fn the_shell_places_the_menu_bar_across_the_top_above_the_sidebar() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let workspace = Workspace::open(Roots::new([root]), true);
+    assert!(
+        workspace.shell().error().is_none(),
+        "{:?}",
+        workspace.shell().error()
+    );
+    let Node::Stack(root_column) = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing shell view"))
+    else {
+        panic!("shell root should be a column");
+    };
+    let mut first_child_regions = Vec::new();
+    regions(
+        root_column
+            .children
+            .first()
+            .unwrap_or_else(|| panic!("shell root column is empty")),
+        &mut first_child_regions,
+    );
+    assert_eq!(first_child_regions, ["menu_bar"]);
+}

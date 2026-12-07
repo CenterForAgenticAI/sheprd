@@ -194,6 +194,10 @@ impl SheprdWindow {
                 ErrorCode::Unsupported,
                 "Closed spaces belong to the desktop; run `sheprd space closed` there",
             ),
+            WorkOp::SpaceCreate { .. } => Response::error(
+                ErrorCode::Unsupported,
+                "Creating a space works from this computer; run `sheprd space create` there",
+            ),
             WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         }
     }
