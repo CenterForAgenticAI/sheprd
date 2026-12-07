@@ -53,3 +53,33 @@ fn dismissing_the_theme_picker_reloads_when_contrast_changed_while_open(cx: &mut
         assert!(view.local_error.is_none());
     });
 }
+
+#[gpui::test]
+fn config_load_reloads_theme_when_loaded_contrast_is_stale(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let Some(nord) = Theme::builtin("Nord") else {
+        panic!("missing built-in Nord theme");
+    };
+    let nord_high = nord.clone().with_contrast(Contrast::High);
+    let stale_theme = nord.clone();
+    view.update(cx, |view, cx| {
+        view.load_gui_config_with(
+            move || {
+                Ok((
+                    crate::config::Config {
+                        theme: "Nord".into(),
+                        contrast: Contrast::High,
+                        ..Default::default()
+                    },
+                    stale_theme,
+                ))
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.theme, nord_high);
+        assert!(view.local_error.is_none());
+    });
+}
