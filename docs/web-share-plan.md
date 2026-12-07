@@ -190,8 +190,15 @@ Built for the Sheprd web app (Phase 2a), behind `[remote] web_share = true`
   on the network, keyed by the browser's address and marked as relayed.
   The share's origin joins this computer's origins while it serves, so
   the web app's own API calls are admitted.
+- **CT watch:** for Let's Encrypt production, the daemon keeps the normalized
+  serial numbers of certificates it requested (`web-share/known-serials.json`,
+  0600) and periodically queries Certificate Transparency (`crt.sh`) for
+  unexpired certificates under `HOST.ZONE`. Any unexpected serial logs a
+  warning and surfaces in `WebShareState::Ready { warning }`, `sheprd remote
+  status`, and Settings > Remote control.
 - **Status:** `sheprd remote status` prints `Web share: URL`, or why it
-  waits (`waiting`, `no_zone`, `issuing`, `failed` with the whole error).
+  waits (`waiting`, `no_zone`, `issuing`, `failed` with the whole error), plus
+  any CT warning.
 - **Tests:** `web_share/tests.rs` runs a browser through a loopback relay
   to the router with a locally issued wildcard; `web_share/tests/pebble.rs`
   (opt-in, `SHEPRD_TEST_PEBBLE`, `SHEPRD_TEST_PEBBLE_CERTS`) gets a real

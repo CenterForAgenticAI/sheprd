@@ -27,6 +27,15 @@ pub(in crate::settings_window) fn web_share_line(on: bool, health: &Health) -> S
             "settings-web-share-issuing",
             url = crate::notifications::safe_text(url, 300)
         ),
+        Some(WebShareState::Ready {
+            url,
+            warning: Some(warning),
+            ..
+        }) => fl!(
+            "settings-web-share-ready-warning",
+            url = crate::notifications::safe_text(url, 300),
+            warning = crate::notifications::safe_text(warning, 400)
+        ),
         Some(WebShareState::Ready { url, .. }) => fl!(
             "settings-web-share-ready",
             url = crate::notifications::safe_text(url, 300)

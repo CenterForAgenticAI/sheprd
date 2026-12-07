@@ -14,6 +14,8 @@ settings-web-share-no-zone = { $relay } offers no web shares.
 # $url is the share's address.
 settings-web-share-issuing = Getting a certificate for { $url }
 settings-web-share-ready = { $url }
+# $url is the share's address; $warning is a Certificate Transparency warning.
+settings-web-share-ready-warning = { $url } — warning: { $warning }
 # $error says what went wrong.
 settings-web-share-failed = Could not get a certificate: { $error }
 settings-web-share-copy = Copy address

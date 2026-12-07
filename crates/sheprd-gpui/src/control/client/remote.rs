@@ -250,6 +250,11 @@ fn web_line(web: &sheprd_remote_control::control::WebShareState) -> String {
             format!("Web share: {relay} offers no web shares")
         }
         WebShareState::Issuing { url } => format!("Web share: {url} — getting its certificate"),
+        WebShareState::Ready {
+            url,
+            warning: Some(warning),
+            ..
+        } => format!("Web share: {url} — warning: {warning}"),
         WebShareState::Ready { url, .. } => format!("Web share: {url}"),
         WebShareState::Failed {
             url: Some(url),

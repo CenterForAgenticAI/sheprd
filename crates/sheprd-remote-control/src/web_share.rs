@@ -16,6 +16,7 @@
 //! would be another origin, and so another installed app.
 
 mod acme;
+mod ct;
 mod error;
 pub(crate) mod serve;
 mod store;
@@ -72,11 +73,12 @@ pub(crate) type AcmeCall = (
 );
 
 /// A certificate ready to serve: its TLS configuration, the names it
-/// covers, and when it is valid.
+/// covers, its normalized hex serial number, and when it is valid.
 #[derive(Clone)]
 pub(crate) struct TlsCertificate {
     pub(crate) config: Arc<ServerConfig>,
     pub(crate) names: Vec<String>,
+    pub(crate) serial: String,
     pub(crate) not_before: SystemTime,
     pub(crate) not_after: SystemTime,
 }
@@ -124,6 +126,7 @@ impl TlsCertificate {
                 .map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds))
                 .unwrap_or(UNIX_EPOCH)
         };
+        let serial = ct::normalize_serial_bytes(parsed.raw_serial());
         let not_before = time(parsed.validity().not_before.timestamp());
         let not_after = time(parsed.validity().not_after.timestamp());
         let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|_| Error::Certificate)?;
@@ -138,6 +141,7 @@ impl TlsCertificate {
         Ok(Self {
             config: Arc::new(config),
             names,
+            serial,
             not_before,
             not_after,
         })
@@ -182,6 +186,8 @@ struct Active {
     generation: u64,
     current: Option<Current>,
     status: WebShareState,
+    /// Active Certificate Transparency warning for this generation, if any.
+    ct_warning: Option<String>,
 }
 
 /// This computer's web share.
@@ -190,6 +196,9 @@ pub(crate) struct WebShare {
     active: RwLock<Active>,
     /// Where certificates come from.
     directory: Directory,
+    /// Certificate Transparency query endpoint, enabled for Let's Encrypt
+    /// production so unexpected certificates for this host get surfaced.
+    ct_url: Option<String>,
     label: String,
     store: Store,
 }
@@ -199,16 +208,25 @@ impl WebShare {
     /// `state_dir`, getting certificates from `directory`. Blocking.
     pub(crate) fn load(state_dir: &Path, directory: Directory) -> Result<Self> {
         let store = Store::new(state_dir);
+        let ct_url = (directory.url == LETS_ENCRYPT).then(|| ct::DEFAULT_URL.to_owned());
         Ok(Self {
             active: RwLock::new(Active {
                 generation: 0,
                 current: None,
                 status: WebShareState::Waiting,
+                ct_warning: None,
             }),
             directory,
+            ct_url,
             label: store.label()?,
             store,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_ct_url(mut self, url: Option<String>) -> Self {
+        self.ct_url = url;
+        self
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Active> {
@@ -256,6 +274,7 @@ impl WebShare {
         let mut active = self.write();
         active.generation = active.generation.wrapping_add(1);
         active.current = None;
+        active.ct_warning = None;
         active.status = status;
         active.generation
     }
@@ -303,8 +322,24 @@ impl WebShare {
         if active.generation != generation {
             return;
         }
+        let warning = active.ct_warning.clone();
         active.current = Some(Current { certificate, name });
-        active.status = WebShareState::Ready { url, expires };
+        active.status = WebShareState::Ready {
+            url,
+            expires,
+            warning,
+        };
+    }
+
+    fn set_ct_warning(&self, generation: u64, warning: Option<String>) {
+        let mut active = self.write();
+        if active.generation != generation {
+            return;
+        }
+        active.ct_warning = warning.clone();
+        if let WebShareState::Ready { warning: slot, .. } = &mut active.status {
+            *slot = warning;
+        }
     }
 
     /// The listener that began `generation` stopped: browsers can no longer
@@ -316,6 +351,7 @@ impl WebShare {
             return;
         }
         active.current = None;
+        active.ct_warning = None;
         active.status = WebShareState::Waiting;
     }
 
@@ -349,12 +385,26 @@ impl WebShare {
             };
             let now = SystemTime::now();
             if let Some(certificate) = kept.filter(|kept| kept.covers(&wildcard, now)) {
+                let serial = certificate.serial.clone();
+                let store = self.store.clone();
+                let _ = tokio::task::spawn_blocking(move || store.record_serial(&serial)).await;
                 let renew_at = certificate.renew_at();
                 if now < renew_at {
                     self.install(generation, certificate, name.clone());
                     retry = FIRST_RETRY;
-                    let wait = renew_at.duration_since(now).unwrap_or_default();
-                    tokio::time::sleep(wait.max(LEAST_CHECK)).await;
+                    self.check_ct(generation, &zone, &host).await;
+                    let mut remaining = renew_at
+                        .duration_since(now)
+                        .unwrap_or_default()
+                        .max(LEAST_CHECK);
+                    while !remaining.is_zero() {
+                        let nap = remaining.min(ct::CHECK_INTERVAL);
+                        tokio::time::sleep(nap).await;
+                        remaining = remaining.saturating_sub(nap);
+                        if !remaining.is_zero() {
+                            self.check_ct(generation, &zone, &host).await;
+                        }
+                    }
                     continue;
                 }
                 // Due for renewal: keep serving it while a new one comes.
@@ -362,6 +412,10 @@ impl WebShare {
             } else {
                 self.clear_with_status(generation, WebShareState::Issuing { url: url.clone() });
             }
+            // Check CT before issuing so a certificate minted behind our back
+            // is noticed even if issuance has not completed, without racing
+            // our own in-flight precertificate.
+            self.check_ct(generation, &zone, &host).await;
             match self.issue(&wildcard, &acme).await {
                 Ok(()) => continue,
                 Err(error) => {
@@ -372,6 +426,52 @@ impl WebShare {
                     retry = (retry * 2).min(LONGEST_RETRY);
                 }
             }
+        }
+    }
+
+    /// Queries Certificate Transparency for certificates under `host.zone`
+    /// that this computer did not request, logging and surfacing a warning.
+    async fn check_ct(&self, generation: u64, zone: &Zone, host: &HostLabel) {
+        let Some(base_url) = self.ct_url.clone() else {
+            return;
+        };
+        let host_domain = format!("{host}.{zone}");
+        let active_serial = self
+            .read()
+            .current
+            .as_ref()
+            .map(|current| current.certificate.serial.clone());
+        let store = self.store.clone();
+        let host_for_query = host_domain.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let mut known = store.known_serials();
+            if let Some(serial) = active_serial {
+                known.insert(serial);
+            }
+            ct::fetch_unexpected(&base_url, &host_for_query, &known, SystemTime::now())
+        })
+        .await;
+        match result {
+            Ok(Ok(unexpected)) => {
+                let warning = ct::format_warning(&host_domain, &unexpected);
+                if let Some(ref message) = warning {
+                    tracing::warn!(
+                        host = %host_domain,
+                        count = unexpected.len(),
+                        warning = %message,
+                        "unexpected certificate in Certificate Transparency for web share host"
+                    );
+                }
+                self.set_ct_warning(generation, warning);
+            }
+            Ok(Err(error)) => {
+                tracing::debug!(
+                    host = %host_domain,
+                    %error,
+                    "Certificate Transparency check failed; keeping prior status"
+                );
+            }
+            Err(_) => {}
         }
     }
 
@@ -407,10 +507,12 @@ impl WebShare {
         .await?;
         // Checked before it is kept: a chain that does not parse must not
         // replace a working one.
-        TlsCertificate::from_pem(&issued.chain, &issued.key)?;
+        let parsed = TlsCertificate::from_pem(&issued.chain, &issued.key)?;
+        let serial = parsed.serial;
         let store = self.store.clone();
         let directory = self.directory.url.clone();
         tokio::task::spawn_blocking(move || {
+            store.record_serial(&serial)?;
             store.keep_certificate(&directory, &issued.chain, &issued.key)
         })
         .await

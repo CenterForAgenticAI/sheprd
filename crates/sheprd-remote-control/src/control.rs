@@ -644,7 +644,14 @@ pub enum WebShareState {
     Issuing { url: String },
     /// Browsers reach the web app at `url` until the certificate expires,
     /// in seconds since the Unix epoch; it is renewed well before.
-    Ready { url: String, expires: u64 },
+    /// `warning` is set if Certificate Transparency lists an unexpired
+    /// certificate for this host that this computer did not request.
+    Ready {
+        url: String,
+        expires: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
     /// The last attempt failed; another follows.
     Failed {
         #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -336,10 +336,17 @@ fn the_web_share_row_says_where_it_stands() {
     assert!(
         with(Some(WebShareState::Ready {
             url: url.into(),
-            expires: 1
+            expires: 1,
+            warning: None,
         }))
         .contains(url)
     );
+    let warned = with(Some(WebShareState::Ready {
+        url: url.into(),
+        expires: 1,
+        warning: Some("1 unexpected certificate in Certificate Transparency".into()),
+    }));
+    assert!(warned.contains(url) && warned.contains("unexpected certificate"));
     let issuing = with(Some(WebShareState::Issuing { url: url.into() }));
     assert!(issuing.starts_with("Getting a certificate for") && issuing.contains(url));
     let no_zone = with(Some(WebShareState::NoZone {

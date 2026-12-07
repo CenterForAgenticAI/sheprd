@@ -556,3 +556,185 @@ fn certificates_are_kept_per_acme_directory() {
         vec!["*.prodhost.fra1.sheprd-relay.dev"]
     );
 }
+
+#[test]
+fn ct_watch_ignores_known_and_expired_certs_and_flags_unexpected_ones() {
+    use super::ct;
+    use std::collections::HashSet;
+
+    let host_domain = "abcdefghijklmnop.fra1.sheprd-relay.dev";
+    let own_serial = ct::normalize_serial_bytes(&[0x00, 0x0a, 0xbc, 0x01]);
+    assert_eq!(own_serial, "abc01");
+    let known = HashSet::from([own_serial]);
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_796_400_000); // 2026-12-04
+
+    let body = serde_json::json!([
+        // Our own leaf and precertificate (different hex formatting, same serial).
+        {
+            "serial_number": "00:0A:BC:01",
+            "name_value": "*.abcdefghijklmnop.fra1.sheprd-relay.dev",
+            "not_after": "2027-03-01T00:00:00"
+        },
+        {
+            "serial_number": "0abc01",
+            "name_value": "*.abcdefghijklmnop.fra1.sheprd-relay.dev",
+            "not_after": "2027-03-01T00:00:00Z"
+        },
+        // Already expired unexpected certificate: ignored.
+        {
+            "serial_number": "deadbeef",
+            "name_value": "*.abcdefghijklmnop.fra1.sheprd-relay.dev",
+            "not_after": "2025-01-01T00:00:00"
+        },
+        // Unrelated host under the same zone: ignored.
+        {
+            "serial_number": "cafebabe",
+            "name_value": "*.otherhostlabel22.fra1.sheprd-relay.dev",
+            "not_after": "2027-03-01T00:00:00"
+        },
+        // Rogue precert + leaf sharing one serial: counted once.
+        {
+            "serial_number": "00:DE:AD:99",
+            "name_value": "*.abcdefghijklmnop.fra1.sheprd-relay.dev",
+            "not_after": "2027-03-01T00:00:00"
+        },
+        {
+            "serial_number": "dead99",
+            "common_name": "share.abcdefghijklmnop.fra1.sheprd-relay.dev",
+            "not_after": "2027-03-01T00:00:00"
+        },
+        // Unparseable expiry and missing serial fail safe (flagged).
+        {
+            "name_value": "abcdefghijklmnop.fra1.sheprd-relay.dev",
+            "not_after": "not-a-timestamp"
+        }
+    ]);
+    let bytes = serde_json::to_vec(&body).unwrap();
+    let unexpected = ct::find_unexpected(&bytes, host_domain, &known, now).unwrap();
+    let serials: Vec<&str> = unexpected.iter().map(|item| item.serial.as_str()).collect();
+    assert_eq!(serials, vec!["dead99", "unknown"]);
+    let warning = ct::format_warning(host_domain, &unexpected).unwrap();
+    assert!(warning.contains("2 unexpected certificates") && warning.contains("dead99"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ct_watch_surfaces_warning_when_an_unexpected_certificate_appears_for_this_host() {
+    use axum::{Router, http::StatusCode, routing::get};
+    use std::sync::Mutex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let relays = Relays::load(dir.path(), Vec::new()).unwrap();
+    let host = HostLabel::of(&relays.route());
+    let zone = Zone::parse(ZONE).unwrap();
+    let host_domain = format!("{host}.{zone}");
+    let wildcard = zone.wildcard(&host);
+
+    let now = SystemTime::now();
+    let (_, chain, key) = issued(
+        std::slice::from_ref(&wildcard),
+        now - Duration::from_secs(60),
+        90,
+    );
+    let cert = TlsCertificate::from_pem(&chain, &key).unwrap();
+    let own_serial = cert.serial.clone();
+
+    // Local mock CT server whose JSON body we update between checks.
+    let response_state: Arc<Mutex<(StatusCode, String)>> = Arc::new(Mutex::new((
+        StatusCode::OK,
+        serde_json::json!([
+            {
+                "serial_number": own_serial,
+                "name_value": wildcard,
+                "not_after": "2099-01-01T00:00:00"
+            }
+        ])
+        .to_string(),
+    )));
+    let ct_state = Arc::clone(&response_state);
+    let app = Router::new().route(
+        "/",
+        get(move || {
+            let (status, body) = ct_state.lock().unwrap().clone();
+            async move { (status, body) }
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ct_addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let web = WebShare::load(dir.path(), unreachable_ca())
+        .unwrap()
+        .with_ct_url(Some(format!("http://{ct_addr}")));
+    let generation = web.begin(WebShareState::Waiting);
+    let name = web.name(&zone, &host);
+    web.install(generation, cert, name);
+
+    // Phase 1: CT lists only our own certificate -> Ready with no warning.
+    web.check_ct(generation, &zone, &host).await;
+    assert!(matches!(
+        web.status(),
+        WebShareState::Ready { warning: None, .. }
+    ));
+
+    // Phase 2: An unexpected certificate for our host appears in CT -> warned.
+    *response_state.lock().unwrap() = (
+        StatusCode::OK,
+        serde_json::json!([
+            {
+                "serial_number": own_serial,
+                "name_value": wildcard,
+                "not_after": "2099-01-01T00:00:00"
+            },
+            {
+                "serial_number": "00:be:ef:42",
+                "name_value": format!("*.{host_domain}"),
+                "not_after": "2099-01-01T00:00:00"
+            }
+        ])
+        .to_string(),
+    );
+    web.check_ct(generation, &zone, &host).await;
+    match web.status() {
+        WebShareState::Ready {
+            warning: Some(warning),
+            ..
+        } => {
+            assert!(
+                warning.contains("beef42") && warning.contains(&host_domain),
+                "unexpected warning text: {warning}"
+            );
+        }
+        other => panic!("expected Ready with CT warning, got {other:?}"),
+    }
+
+    // Phase 3: Transient CT outage does not falsely clear an active warning.
+    *response_state.lock().unwrap() = (StatusCode::SERVICE_UNAVAILABLE, "busy".to_owned());
+    web.check_ct(generation, &zone, &host).await;
+    assert!(matches!(
+        web.status(),
+        WebShareState::Ready {
+            warning: Some(_),
+            ..
+        }
+    ));
+
+    // Phase 4: Once no unexpected unexpired certificates remain, warning clears.
+    *response_state.lock().unwrap() = (
+        StatusCode::OK,
+        serde_json::json!([
+            {
+                "serial_number": own_serial,
+                "name_value": wildcard,
+                "not_after": "2099-01-01T00:00:00"
+            }
+        ])
+        .to_string(),
+    );
+    web.check_ct(generation, &zone, &host).await;
+    assert!(matches!(
+        web.status(),
+        WebShareState::Ready { warning: None, .. }
+    ));
+}

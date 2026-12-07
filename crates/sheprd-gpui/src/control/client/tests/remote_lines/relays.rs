@@ -91,9 +91,18 @@ fn status_names_the_web_share_and_why_it_waits() {
     assert_eq!(
         text(WebShareState::Ready {
             url: url.clone(),
-            expires: 1
+            expires: 1,
+            warning: None,
         }),
         format!("Web share: {url}")
+    );
+    assert_eq!(
+        text(WebShareState::Ready {
+            url: url.clone(),
+            expires: 1,
+            warning: Some("1 unexpected certificate in Certificate Transparency".into()),
+        }),
+        format!("Web share: {url} — warning: 1 unexpected certificate in Certificate Transparency")
     );
     assert_eq!(
         text(WebShareState::Issuing { url: url.clone() }),

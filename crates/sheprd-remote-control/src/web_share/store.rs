@@ -8,16 +8,22 @@
 //! - `certificate-HASH.pem`: the wildcard for `*.HOST.ZONE` and its key, one
 //!   per CA directory so moving from staging to production gets a new one,
 //!   never leaving this computer, in one file so they are replaced together.
+//! - `known-serials.json`: normalized hex serial numbers of certificates this
+//!   computer requested, so the Certificate Transparency watcher (`ct`) knows
+//!   its own renewals and flags any certificate issued without it.
 
-use super::{Error, Result, TlsCertificate};
+use super::{Error, Result, TlsCertificate, ct};
 use crate::auth::devices::write_private;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
 
 const DIRECTORY: &str = "web-share";
+/// Most recent certificate serials kept for Certificate Transparency matching.
+const MAX_KNOWN_SERIALS: usize = 64;
 /// The share label's length: 50 bits of base32, enough that it cannot be
 /// guessed and short enough to read out.
 pub(crate) const LABEL_LEN: usize = 10;
@@ -103,6 +109,44 @@ impl Store {
         let pair = format!("{}\n{}", key.trim_end(), chain);
         write_private(&self.certificate_path(directory), pair.as_bytes())?;
         Ok(())
+    }
+
+    /// Normalized hex serial numbers of certificates this computer requested.
+    /// Blocking.
+    pub(crate) fn known_serials(&self) -> HashSet<String> {
+        self.read_serial_list().into_iter().collect()
+    }
+
+    /// Records `serial` as requested by this computer, keeping at most
+    /// [`MAX_KNOWN_SERIALS`] most recent entries. Blocking.
+    pub(crate) fn record_serial(&self, serial: &str) -> Result<()> {
+        let Some(normalized) = ct::normalize_serial_str(serial) else {
+            return Ok(());
+        };
+        let mut serials = self.read_serial_list();
+        if serials.iter().any(|existing| existing == &normalized) {
+            return Ok(());
+        }
+        serials.push(normalized);
+        if serials.len() > MAX_KNOWN_SERIALS {
+            let excess = serials.len() - MAX_KNOWN_SERIALS;
+            serials.drain(..excess);
+        }
+        let json = serde_json::to_vec(&serials).map_err(Error::Json)?;
+        write_private(&self.path("known-serials.json"), &json)?;
+        Ok(())
+    }
+
+    fn read_serial_list(&self) -> Vec<String> {
+        fs::read(self.path("known-serials.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+            .map(|list| {
+                list.into_iter()
+                    .filter_map(|serial| ct::normalize_serial_str(&serial))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 }
 
