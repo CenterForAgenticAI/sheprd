@@ -79,10 +79,7 @@ pub(super) fn apply_system_accent(accent: Option<u32>, cx: &mut gpui::App) {
     }
     for handle in crate::window::main_window::MainWindow::all(cx) {
         let _ = handle.update(cx, |view, _, cx| {
-            if view.config.accent == super::Accent::System && view.theme.system_accent != accent {
-                view.theme = view.theme.clone().with_accent(accent);
-                cx.notify();
-            }
+            view.refresh_system_accent(accent, cx);
         });
     }
     cx.refresh_windows();

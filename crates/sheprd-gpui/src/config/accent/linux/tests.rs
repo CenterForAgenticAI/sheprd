@@ -154,6 +154,53 @@ fn apply_system_accent_updates_appearance_only_when_system_accent_is_enabled(
     });
 }
 
+#[gpui::test]
+fn closing_theme_picker_preserves_live_system_accent_updates(cx: &mut gpui::TestAppContext) {
+    let base_theme = Theme {
+        accent: Some(0x7aa2f7),
+        ..Theme::default()
+    };
+    let initial_theme = base_theme.clone().with_accent(Some(0x112233));
+    let system_config = Config {
+        accent: Accent::System,
+        ..Config::default()
+    };
+    let window = cx.add_window(crate::sidebar::layout_tests::fixture_window);
+
+    cx.update(|cx| {
+        cx.set_global(crate::app::InitialAppearance {
+            config: system_config.clone(),
+            theme: initial_theme.clone(),
+            error: None,
+        });
+        crate::log_window::set_appearance(&system_config, &initial_theme, cx);
+        window
+            .update(cx, |view, window, cx| {
+                view.config.accent = Accent::System;
+                view.theme = initial_theme.clone();
+                view.open_theme_picker(window, cx);
+            })
+            .unwrap_or_else(|error| panic!("open theme picker failed: {error}"));
+
+        // Live desktop accent update arrives while the picker is open.
+        apply_system_accent(Some(0x3584e4), cx);
+
+        // Cancelling the picker must restore the theme with the new accent, not
+        // the stale baseline saved when the picker opened.
+        window
+            .update(cx, |view, _, cx| {
+                assert!(view.cancel_theme_preview(cx));
+                assert_eq!(view.theme.system_accent, Some(0x3584e4));
+                assert_eq!(view.theme.primary(), 0x3584e4);
+            })
+            .unwrap_or_else(|error| panic!("cancel theme preview failed: {error}"));
+
+        let log = cx.global::<crate::log_window::Appearance>();
+        assert_eq!(log.theme.system_accent, Some(0x3584e4));
+        assert_eq!(log.theme.primary(), 0x3584e4);
+    });
+}
+
 #[cfg(target_os = "linux")]
 mod linux_portal {
     use super::super::{
