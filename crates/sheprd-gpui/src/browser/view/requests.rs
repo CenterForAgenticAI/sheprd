@@ -342,6 +342,21 @@ impl SheprdWindow {
                 f64::from(size.height).clamp(1., 2000.),
             ));
         }
+        #[cfg(target_os = "linux")]
+        if let Some(page) = self.browser.pages.page(tab.id)
+            && let Some(view) = page.web()
+        {
+            // A newly built hidden WebKitGTK view starts at 1x1. Give it a
+            // real viewport size so background screenshots capture the page.
+            let size = window.viewport_size();
+            let _ = view.set_bounds(wry::Rect {
+                size: wry::dpi::Size::Logical(wry::dpi::LogicalSize::new(
+                    f64::from(size.width).clamp(1., 2000.),
+                    f64::from(size.height).clamp(1., 2000.),
+                )),
+                position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0., 0.)),
+            });
+        }
         self.apply_page_zoom(tab.id, tab.zoom);
         Ok(())
     }
@@ -403,26 +418,20 @@ impl SheprdWindow {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl SheprdWindow {
     /// Captures the page at its native size once WebKit has loaded it.
     pub(crate) fn page_screenshot(
         &self,
         id: TabId,
-        done: impl FnOnce(Option<Vec<u8>>) + 'static,
+        done: impl FnOnce(Option<crate::browser::PageCapture>) + 'static,
     ) -> bool {
-        let Some(page) = self.browser.pages.page(id) else {
-            return false;
-        };
-        let size = page.native().bounds().size;
-        if size.width <= 0. || size.height <= 0. {
+        #[cfg(target_os = "linux")]
+        if !crate::browser::embedded() || !self.browser.pages.eval_ready(id) {
             return false;
         }
-        let rect = crate::browser::annotate::Rect {
-            x: 0.,
-            y: 0.,
-            width: size.width,
-            height: size.height,
+        let Some(page) = self.browser.pages.page(id) else {
+            return false;
         };
         let Some(view) = page.web() else {
             return false;
@@ -430,7 +439,25 @@ impl SheprdWindow {
         if !crate::browser::snapshot::ready(view) {
             return false;
         }
-        crate::browser::snapshot::capture(view, rect, self.browser.pages.is_shown(id), done);
-        true
+        #[cfg(target_os = "macos")]
+        {
+            let size = page.native().bounds().size;
+            if size.width <= 0. || size.height <= 0. {
+                return false;
+            }
+            let rect = crate::browser::annotate::Rect {
+                x: 0.,
+                y: 0.,
+                width: size.width,
+                height: size.height,
+            };
+            crate::browser::snapshot::capture(view, rect, self.browser.pages.is_shown(id), done);
+            true
+        }
+        #[cfg(target_os = "linux")]
+        {
+            crate::browser::snapshot::capture(view, None, page.snapshot_cancellable(), done);
+            true
+        }
     }
 }

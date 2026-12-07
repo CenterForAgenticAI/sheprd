@@ -15,20 +15,25 @@ import UIKit
 /// `{ device = id, workspace = id }` to open a workspace carrying a pull
 /// request, and `{ web = id }` to open its page.
 @MainActor
-final class PullRequestsProvider: Provider {
+final class PullRequestsProvider: Provider, MoonListProvider {
     let name = "pulls"
 
     /// Where the host view opens what Luau asks for.
     var openWorkspace: (WorkspaceKey) -> Void = { _ in }
     var openPage: (URL) -> Void = { _ in }
     var openGitHubSettings: () -> Void = {}
+    var isScrolling: () -> Bool = { false }
 
     private let model: AppModel
     private var link: ProviderLink?
     private var query = ""
     private var refreshing = false
-    /// What was last published, for requests naming a pull request.
+    private var paused = false
+    private var stale = false
+    private var queued = false
+    /// What was last published, for requests naming a pull request and dedup.
     private var last = PullRequestsSnapshot()
+    private var hasPublished = false
 
     private var direct: GitHubDirect { GitHubDirect.shared }
 
@@ -41,6 +46,26 @@ final class PullRequestsProvider: Provider {
 
     func start(_ link: ProviderLink) {
         self.link = link
+        follow()
+    }
+
+    func pause() {
+        paused = true
+        queued = false
+        stale = false
+    }
+
+    func resume() {
+        let wasPaused = paused
+        paused = false
+        if wasPaused || !hasPublished {
+            follow()
+        }
+    }
+
+    func settleIfNeeded() {
+        guard stale, !paused, !isScrolling() else { return }
+        stale = false
         follow()
     }
 
@@ -73,10 +98,44 @@ final class PullRequestsProvider: Provider {
         publish()
     }
 
-    /// Publishes now, and again whenever what it read changes.
+    /// Publishes now, and again whenever what it read changes (paused while
+    /// off-screen, deferred while scrolling, deduplicated on equal snapshots).
     private func follow() {
+        guard !paused else { return }
+        queued = false
+        stale = false
         withObservationTracking { publish() } onChange: { [weak self] in
-            Task { @MainActor in self?.follow() }
+            Task { @MainActor in self?.modelChanged() }
+        }
+    }
+
+    private func modelChanged() {
+        guard !paused else { return }
+        if isScrolling() {
+            if !stale {
+                stale = true
+                settleSoon()
+            }
+            return
+        }
+        guard !queued else { return }
+        queued = true
+        Task { @MainActor [weak self] in
+            guard let self, self.queued, !self.paused else { return }
+            self.follow()
+        }
+    }
+
+    private func settleSoon() {
+        Task { @MainActor [weak self] in
+            while let self, self.stale, !self.paused {
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !self.paused else { return }
+                if !self.isScrolling() {
+                    self.settleIfNeeded()
+                    return
+                }
+            }
         }
     }
 
@@ -109,10 +168,13 @@ final class PullRequestsProvider: Provider {
 
     private func publish() {
         guard let link else { return }
-        last = PullRequestsSnapshot(
+        let next = PullRequestsSnapshot(
             lists: direct.lists, loading: direct.loadingLists, refreshing: refreshing, query: query, sort: sort,
             filter: filter, device: UIDevice.current.model, computers: computers
         )
+        if hasPublished, next.value == last.value { return }
+        last = next
+        hasPublished = true
         link.publish(last.value)
     }
 }

@@ -44,6 +44,25 @@ pub enum WorkOp {
     /// Forget closed spaces, so their rows leave the sidebar. Deletes no
     /// folder; answers with those forgotten.
     ClosedForget(ClosedForget),
+    /// Create a new space (workspace) on the caller's or selected host,
+    /// picking the backend the user used last or most when none is named.
+    SpaceCreate {
+        /// Folder the space starts in; absent, the caller's or frontmost
+        /// workspace folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        /// Optional display name for the space; absent, derived from its
+        /// folder.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        /// Explicit backend (`herdr`, `herdr-core`, or `tmux`); absent, pick
+        /// the backend the user used last or most.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<sheprd_backend::TerminalBackend>,
+        /// Switch the window to the new space; default false (background).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        focus: bool,
+    },
     /// Every worktree note, most recently edited first.
     Notes,
     /// The note on the caller's checkout.
@@ -178,6 +197,23 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "is_zero")]
         omitted: usize,
     },
+    /// A newly created space (`sheprd space create`).
+    Space {
+        space: Box<SpaceInfo>,
+    },
+}
+
+/// A space created by `sheprd space create`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceInfo {
+    pub host: String,
+    pub workspace: String,
+    pub backend: sheprd_backend::TerminalBackend,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +233,9 @@ pub struct WorktreeInfo {
 /// How long a creation without the dialog may take before the app answers
 /// that it timed out: Git may pull an existing checkout of the branch.
 pub const CREATE_WAIT_SECONDS: u64 = 120;
+/// How long `space create` may take to check a local folder or wait for a
+/// Herdr 1 daemon reply.
+pub const SPACE_CREATE_WAIT_SECONDS: u64 = 30;
 
 impl WorkOp {
     /// How long the caller waits for the app's answer beyond the usual.
@@ -204,6 +243,7 @@ impl WorkOp {
         match self {
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
             Self::ClosedList { .. } | Self::ClosedForget(_) => closed::CHECK_WAIT_SECONDS,
+            Self::SpaceCreate { .. } => SPACE_CREATE_WAIT_SECONDS,
             _ => 0,
         }
     }

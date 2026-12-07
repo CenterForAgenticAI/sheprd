@@ -8,6 +8,7 @@ use std::sync::{
 
 mod activity_bar_windows;
 mod appearance_messages;
+mod auto_pull;
 mod chat_agents;
 #[cfg(feature = "cloud")]
 mod cloud_switches;

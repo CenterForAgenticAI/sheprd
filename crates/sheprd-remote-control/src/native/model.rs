@@ -282,6 +282,10 @@ pub(crate) struct Pane {
     /// does not say, and from older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) job: Option<hub::Job>,
+    /// Whether this pane runs an agent whose conversation opens as a
+    /// read-only chat (`view: chat` on this pane); absent from older servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) transcript: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -528,6 +532,14 @@ fn terminal(
                 cwd: pane.cwd.clone(),
                 focused: pane.focused,
                 job: pane.job.clone(),
+                transcript: terminal
+                    .agents
+                    .iter()
+                    .chain(terminal.agent.iter())
+                    .any(|agent| {
+                        agent.pane == pane.pane
+                            && hub::observable(&agent.pane, agent.name.as_deref())
+                    }),
             })
             .collect(),
         agent: terminal.agent.as_ref().map(|agent| TerminalAgent {

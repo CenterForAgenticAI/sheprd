@@ -221,7 +221,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ("devices", "Open the Devices overview"),
     (
         "machine",
-        "Virtual Macs: show, list, set up, suspend, or delete one",
+        "Virtual machines: show, list, set up, suspend, or delete one",
     ),
     (
         "orchestrator",
@@ -261,7 +261,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "space",
-        "Closed spaces the sidebar keeps: list them, or forget them",
+        "Create a space on your last- or most-used backend, or manage closed spaces",
     ),
     (
         "progress",

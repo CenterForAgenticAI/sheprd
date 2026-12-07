@@ -180,6 +180,12 @@ pub(crate) fn lock() -> anyhow::Result<Option<File>> {
 }
 
 fn lock_in(dir: &Path, endpoint: &EndpointId) -> anyhow::Result<File> {
+    lock_named(dir, &format!("{endpoint}.lock"))
+}
+
+/// Holds lock file `name` in `dir`, made private to this user, for as long
+/// as the returned file lives; another holder refuses it.
+pub(super) fn lock_named(dir: &Path, name: &str) -> anyhow::Result<File> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -189,7 +195,7 @@ fn lock_in(dir: &Path, endpoint: &EndpointId) -> anyhow::Result<File> {
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(dir.join(format!("{endpoint}.lock")))?;
+    let file = options.open(dir.join(name))?;
     file.try_lock().context("this chat already has an owner")?;
     Ok(file)
 }
@@ -253,6 +259,11 @@ pub(super) fn started_path(dir: &Path, endpoint: &EndpointId) -> PathBuf {
 /// Records the agent `pid` a core chat just started, readable only by this
 /// user. Without it a later restore refuses, so a failure is only reported.
 pub(crate) fn agent_started(dir: &Path, endpoint: &EndpointId, pid: u32) -> anyhow::Result<()> {
+    record_agent(&started_path(dir, endpoint), pid)
+}
+
+/// Records at `path` the agent `pid` a chat just started.
+pub(super) fn record_agent(path: &Path, pid: u32) -> anyhow::Result<()> {
     let started = Started {
         pid,
         started: sheprd_core_client::sessions::process_birth(pid)?
@@ -262,7 +273,7 @@ pub(crate) fn agent_started(dir: &Path, endpoint: &EndpointId, pid: u32) -> anyh
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    serde_json::to_writer(options.open(started_path(dir, endpoint))?, &started)?;
+    serde_json::to_writer(options.open(path)?, &started)?;
     Ok(())
 }
 
@@ -274,9 +285,15 @@ pub(crate) fn agent_ended(dir: &Path, endpoint: &EndpointId) {
 /// Whether the agent the chat last started is provably gone. An unknown
 /// agent is not: doubt refuses rather than risk two agents on one session.
 fn previous_agent_gone(dir: &Path, endpoint: &EndpointId) -> anyhow::Result<bool> {
+    recorded_agent_gone(&started_path(dir, endpoint))
+}
+
+/// Whether the agent recorded at `path` is provably gone; a missing or
+/// unreadable record is an error, never proof.
+pub(super) fn recorded_agent_gone(path: &Path) -> anyhow::Result<bool> {
     use std::io::Read as _;
     let mut bytes = Vec::new();
-    File::open(started_path(dir, endpoint))
+    File::open(path)
         .context("the chat's previous agent is unknown")?
         .take(4096)
         .read_to_end(&mut bytes)?;
