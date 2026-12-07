@@ -274,6 +274,131 @@ fn kept_space_waits_for_terminal_start_returns_pane_and_cleans_up_on_failure(
 }
 
 #[gpui::test]
+fn failed_kept_space_preserves_space_with_user_tabs_or_other_pending_starts(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let dir = tempfile::tempdir().unwrap();
+    let dir_str = dir.path().to_string_lossy().into_owned();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            view.core_terminals.pause_spawns_for_test();
+
+            // Case 1: user starts and opens another terminal tab in the space before the first fails.
+            let step = start_create(
+                view,
+                Plan {
+                    endpoint_id: view.endpoints[0].id.clone(),
+                    backend: TerminalBackend::Core,
+                    explicit: false,
+                    cwd: Some(dir_str.clone()),
+                    label: Some("busy-tab".into()),
+                    focus: false,
+                },
+                window,
+                cx,
+            );
+            let CreateStep::WaitingKept(wait_with_tab) = step else {
+                panic!("expected WaitingKept");
+            };
+            let user_tab = crate::browser::Store::update(cx, |store| {
+                store.open(
+                    wait_with_tab.scope.clone(),
+                    &wait_with_tab.workspace,
+                    Some(crate::browser::Location::core_terminal(
+                        crate::core_terminals::panes::Panes::single(
+                            TerminalId::new("t99").unwrap(),
+                        ),
+                        false,
+                    )),
+                    None,
+                )
+            });
+            assert!(user_tab.is_some());
+            view.finish_wanted_for_test(
+                Err(sheprd_core_client::Error::Refused {
+                    method: sheprd_core_client::Method::TerminalRun,
+                    kind: Some("spawn_failed".into()),
+                    message: "first shell failed".into(),
+                }),
+                window,
+                cx,
+            );
+            let Response::Error { code, .. } = poll_kept(view, &wait_with_tab, window, cx).unwrap()
+            else {
+                panic!("expected failure response");
+            };
+            assert_eq!(code, ErrorCode::Failed);
+            assert!(
+                view.is_kept_workspace(&wait_with_tab.workspace),
+                "space with user's tab must not be closed"
+            );
+            let still_open = cx
+                .try_global::<crate::browser::Store>()
+                .is_some_and(|store| {
+                    store
+                        .in_workspace(&wait_with_tab.scope, &wait_with_tab.workspace)
+                        .next()
+                        .is_some()
+                });
+            assert!(still_open, "user's tab must remain open");
+
+            // Case 2: another terminal start is queued in the space before the first fails.
+            let step = start_create(
+                view,
+                Plan {
+                    endpoint_id: view.endpoints[0].id.clone(),
+                    backend: TerminalBackend::Core,
+                    explicit: false,
+                    cwd: Some(dir_str.clone()),
+                    label: Some("busy-pending".into()),
+                    focus: false,
+                },
+                window,
+                cx,
+            );
+            let CreateStep::WaitingKept(wait_with_pending) = step else {
+                panic!("expected WaitingKept");
+            };
+            assert!(view.start_on_provider(
+                Purpose::Tab {
+                    focus: false,
+                    group: None,
+                    scope: wait_with_pending.scope.clone(),
+                    workspace: wait_with_pending.workspace.clone(),
+                },
+                Spawn::default(),
+                None,
+                Some(TerminalBackend::Core),
+                cx,
+            ));
+            // Finish only the first (failed) start while the second remains queued.
+            view.finish_wanted_for_test(
+                Err(sheprd_core_client::Error::Refused {
+                    method: sheprd_core_client::Method::TerminalRun,
+                    kind: Some("spawn_failed".into()),
+                    message: "first shell failed".into(),
+                }),
+                window,
+                cx,
+            );
+            let Response::Error { code, .. } =
+                poll_kept(view, &wait_with_pending, window, cx).unwrap()
+            else {
+                panic!("expected failure response");
+            };
+            assert_eq!(code, ErrorCode::Failed);
+            assert!(
+                view.is_kept_workspace(&wait_with_pending.workspace),
+                "space with another pending start must not be closed"
+            );
+        });
+    });
+}
+
+#[gpui::test]
 fn creates_herdr_1_space_guards_concurrent_creation_slot_and_sanitizes_errors(
     cx: &mut gpui::TestAppContext,
 ) {

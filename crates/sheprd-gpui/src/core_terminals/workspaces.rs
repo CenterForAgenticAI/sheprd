@@ -549,15 +549,25 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Closes the kept workspace `id` of `scope` when it has no tab left,
-    /// as when the first terminal it was made for could not start.
-    pub(super) fn forget_empty_kept_workspace(
+    /// Closes the kept workspace `id` of `scope` when it has no tab left and no
+    /// other terminal start pending in it, as when the first terminal it was
+    /// made for could not start.
+    pub(crate) fn forget_empty_kept_workspace(
         &mut self,
         scope: &Scope,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let starting_here = self.core_terminals.starting.as_ref().is_some_and(|start| {
+            matches!(
+                &start.purpose,
+                Purpose::Tab { scope: s, workspace: w, .. } if s == scope && w == id
+            )
+        });
+        if starting_here || self.pending_workspace_backend(scope, id).is_some() {
+            return;
+        }
         let empty = cx.try_global::<Store>().is_some_and(|store| {
             store.kept_workspace(scope, id).is_some()
                 && store.in_workspace(scope, id).next().is_none()
@@ -571,6 +581,7 @@ impl SheprdWindow {
         }
         Store::update(cx, |store| store.forget_kept(scope, id));
         self.refresh_core_session(cx);
+        cx.notify();
     }
 
     /// Moves a kept workspace beside another of the selected host's.

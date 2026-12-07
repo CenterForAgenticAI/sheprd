@@ -401,7 +401,7 @@ fn start_create(
         plan.backend,
         cx,
     ) else {
-        view.close_kept_workspace_in(&scope, &workspace, window, cx);
+        view.forget_empty_kept_workspace(&scope, &workspace, window, cx);
         return CreateStep::Done(Response::error(
             ErrorCode::Failed,
             "Could not start a terminal in the new space",
@@ -462,7 +462,7 @@ fn poll_kept(
             })
         }
         Err(error) => {
-            view.close_kept_workspace_in(&wait.scope, &wait.workspace, window, cx);
+            view.forget_empty_kept_workspace(&wait.scope, &wait.workspace, window, cx);
             Some(Response::error(
                 ErrorCode::Failed,
                 sanitize_daemon_message(&error, MAX_ERROR),
