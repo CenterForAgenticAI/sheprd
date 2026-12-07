@@ -74,30 +74,66 @@ extension Home.AgentStatus {
         case .unknown: .secondary
         }
     }
+    /// The shape used alongside or in place of color when Differentiate
+    /// Without Color is enabled: none while idle or unknown.
+    var railSymbol: String? {
+        switch self {
+        case .blocked: "exclamationmark.circle.fill"
+        case .working: "ellipsis.circle.fill"
+        case .done: "checkmark.circle.fill"
+        case .idle, .unknown: nil
+        }
+    }
 }
 
 /// A slim leading status rail on an agent row: red when it needs you,
 /// yellow while working, teal when done, and hidden while idle or unknown.
+/// When Differentiate Without Color is enabled, draws a distinct SF Symbol
+/// instead of a bare colored capsule so status does not rely on color alone.
 struct StatusRail: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     var status: Home.AgentStatus
     var asking = false
 
     private var shown: Home.AgentStatus { asking ? .blocked : status }
 
-    private var visible: Bool {
-        switch shown {
-        case .blocked, .working, .done: true
-        case .idle, .unknown: false
+    var body: some View {
+        if let symbol = shown.railSymbol {
+            if differentiateWithoutColor {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(shown.color)
+                    .frame(width: 12, height: 12)
+                    .accessibilityLabel(shown.label)
+            } else {
+                Capsule()
+                    .fill(shown.color)
+                    .frame(width: 3.5)
+                    .accessibilityLabel(shown.label)
+            }
         }
     }
+}
 
-    var body: some View {
-        if visible {
-            Capsule()
-                .fill(shown.color)
-                .frame(width: 3.5)
-                .accessibilityLabel(shown.label)
+/// Places a row's leading `StatusRail` in the leading margin, stepping out
+/// slightly further for the 12pt glyph when Differentiate Without Color is on.
+private struct LeadingStatusRailModifier: ViewModifier {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    var status: Home.AgentStatus
+    var asking = false
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: differentiateWithoutColor ? .topLeading : .leading) {
+            StatusRail(status: status, asking: asking)
+                .padding(.vertical, differentiateWithoutColor ? 4 : 2)
+                .offset(x: differentiateWithoutColor ? -15 : -11)
         }
+    }
+}
+
+private extension View {
+    func leadingStatusRail(status: Home.AgentStatus, asking: Bool = false) -> some View {
+        modifier(LeadingStatusRailModifier(status: status, asking: asking))
     }
 }
 
@@ -220,11 +256,7 @@ struct ChatRowLabel: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         // In the row's leading margin, so active and idle rows share one text edge.
-        .overlay(alignment: .leading) {
-            StatusRail(status: item.chat.status, asking: item.question != nil)
-                .padding(.vertical, 2)
-                .offset(x: -11)
-        }
+        .leadingStatusRail(status: item.chat.status, asking: item.question != nil)
     }
 
     private var title: String { RowText.title(of: item) }
@@ -298,16 +330,20 @@ enum RowText {
         (item.terminal.agent?.preview?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// A terminal agent's preview line, falling back to a custom tab label
-    /// when grouped under its workspace, or its running state.
+    /// A terminal agent's preview line: when grouped under its workspace
+    /// (`showsWorkspace == false`), keeps a meaningful custom tab label ahead
+    /// of the screen preview so renamed tabs stay distinguishable.
     static func terminalPreview(of item: TerminalItem, showsWorkspace: Bool) -> String {
-        if let text = preview(of: item) { return text }
+        let preview = preview(of: item)
+        var parts: [String] = []
         if !showsWorkspace {
             let label = item.terminal.label.trimmingCharacters(in: .whitespacesAndNewlines)
             if !label.isEmpty, !label.allSatisfy(\.isNumber), label != item.title {
-                return label
+                parts.append(label)
             }
         }
+        if let preview { parts.append(preview) }
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
         return item.working ? String(localized: "Working…") : String(localized: "Terminal")
     }
 }
@@ -374,11 +410,7 @@ struct AgentTerminalRowLabel: View {
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) {
-            StatusRail(status: item.agent?.status ?? .unknown)
-                .padding(.vertical, 2)
-                .offset(x: -11)
-        }
+        .leadingStatusRail(status: item.agent?.status ?? .unknown)
     }
 
     private var preview: String { RowText.terminalPreview(of: item, showsWorkspace: showsWorkspace) }
@@ -476,9 +508,12 @@ struct AnswerCard: View {
         .padding(.leading, 18)
         .background(.background.secondary, in: .rect(cornerRadius: 22))
         .overlay(alignment: .leading) {
-            StatusRail(status: .blocked)
+            Capsule()
+                .fill(Home.AgentStatus.blocked.color)
+                .frame(width: 3.5)
                 .padding(.vertical, 14)
                 .padding(.leading, 6)
+                .accessibilityHidden(true)
         }
         .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Home.AgentStatus.blocked.color.opacity(0.35)))
     }

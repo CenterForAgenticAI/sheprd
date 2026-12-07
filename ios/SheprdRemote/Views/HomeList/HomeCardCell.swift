@@ -212,7 +212,7 @@ struct HomeCardLayout {
 
         let titleHeight = ceil(style.cardTitle.lineHeight)
         let statusHeight = ceil(style.captionSemibold.lineHeight)
-        let statusWidth = TextMeasure.width(Home.AgentStatus.blocked.label, font: style.captionSemibold)
+        let statusWidth = min(TextMeasure.width(Home.AgentStatus.blocked.label, font: style.captionSemibold), inner)
         let subtitleHeight = ceil(style.caption.lineHeight)
         let titleWidth = max(inner - statusWidth - 8, 0)
         title = CGRect(x: lead, y: y, width: titleWidth, height: titleHeight)

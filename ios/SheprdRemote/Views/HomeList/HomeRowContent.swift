@@ -383,12 +383,22 @@ struct HomeRowLayout {
         height = ceil(max(HomeRowStyle.minimumHeight, column + HomeRowStyle.verticalPadding * 2))
         let top = floor((height - column) / 2)
 
-        rail = CGRect(
-            x: leading - HomeRowStyle.railInset,
-            y: top + 2,
-            width: HomeRowStyle.railWidth,
-            height: max(column - 4, 16)
-        )
+        if style.differentiateWithoutColor {
+            let side = HomeRowStyle.railSymbolSide
+            rail = CGRect(
+                x: leading - HomeRowStyle.railSymbolInset,
+                y: round(top + (style.title.lineHeight - side) / 2),
+                width: side,
+                height: side
+            )
+        } else {
+            rail = CGRect(
+                x: leading - HomeRowStyle.railInset,
+                y: top + 2,
+                width: HomeRowStyle.railWidth,
+                height: max(column - 4, 16)
+            )
+        }
         title = CGRect(x: textX, y: top, width: titleWidth, height: titleHeight)
         var x = right
         let timeBaseline = top + style.title.ascender

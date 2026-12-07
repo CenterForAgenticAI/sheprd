@@ -10,6 +10,7 @@ final class HomeRowStyle {
     let art: HomeRowArt
     let titleLines: Int
     let detailLines: Int
+    let differentiateWithoutColor: Bool
     let title: UIFont
     let titleBold: UIFont
     let detail: UIFont
@@ -41,6 +42,11 @@ final class HomeRowStyle {
     nonisolated static let railWidth: CGFloat = 3.5
     /// Offset from the row's leading text edge to the rail's leading edge.
     nonisolated static let railInset: CGFloat = 11
+    /// Side of the status symbol shown in place of the capsule when
+    /// Differentiate Without Color is enabled.
+    nonisolated static let railSymbolSide: CGFloat = 12
+    /// Offset from the row's leading text edge to the status symbol's leading edge.
+    nonisolated static let railSymbolInset: CGFloat = 15
     /// Diameter of the unread dot paired before the trailing timestamp.
     nonisolated static let dotSide: CGFloat = 7
     /// Space between the unread dot and its paired timestamp.
@@ -54,10 +60,16 @@ final class HomeRowStyle {
     /// Between tag pills, across and down.
     nonisolated static let tagGap: CGFloat = 4
 
-    init(traits: UITraitCollection, titleLines: Int, detailLines: Int) {
+    init(
+        traits: UITraitCollection,
+        titleLines: Int,
+        detailLines: Int,
+        differentiateWithoutColor: Bool = UIAccessibility.shouldDifferentiateWithoutColor
+    ) {
         art = HomeRowArt(traits: traits)
         self.titleLines = RowLines.clamped(titleLines)
         self.detailLines = RowLines.clamped(detailLines)
+        self.differentiateWithoutColor = differentiateWithoutColor
         category = traits.preferredContentSizeCategory
         appearance = traits.userInterfaceStyle
         scale = traits.displayScale
@@ -83,6 +95,7 @@ final class HomeRowStyle {
     func serves(_ traits: UITraitCollection, titleLines: Int, detailLines: Int) -> Bool {
         category == traits.preferredContentSizeCategory && appearance == traits.userInterfaceStyle
             && scale == traits.displayScale
+            && differentiateWithoutColor == UIAccessibility.shouldDifferentiateWithoutColor
             && self.titleLines == RowLines.clamped(titleLines) && self.detailLines == RowLines.clamped(detailLines)
     }
 

@@ -173,4 +173,64 @@ final class HomeListTests: XCTestCase {
         XCTAssertFalse(controller.stale)
         XCTAssertEqual(listed(), source.rows.count)
     }
+
+    func testTerminalPreviewKeepsCustomTabNameWhenWorkspaceHidden() throws {
+        guard let base = rows().compactMap({ row -> TerminalItem? in
+            if case let .agent(item) = row { return item }
+            return nil
+        }).first else {
+            return XCTFail("the demo lists a terminal agent")
+        }
+
+        // Custom tab name stays visible alongside screen preview when grouped under workspace.
+        var named = base.terminal
+        named.label = "tests"
+        named.agent?.title = "Run suite"
+        named.agent?.preview = "14 passed"
+        let namedItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: named)
+        XCTAssertEqual(RowText.terminalPreview(of: namedItem, showsWorkspace: false), "tests · 14 passed")
+        XCTAssertEqual(RowText.terminalPreview(of: namedItem, showsWorkspace: true), "14 passed")
+
+        // Numbered or duplicate tab labels are omitted rather than repeated.
+        var numbered = named
+        numbered.label = "2"
+        let numberedItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: numbered)
+        XCTAssertEqual(RowText.terminalPreview(of: numberedItem, showsWorkspace: false), "14 passed")
+
+        var duplicate = named
+        duplicate.label = "Run suite"
+        let duplicateItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: duplicate)
+        XCTAssertEqual(RowText.terminalPreview(of: duplicateItem, showsWorkspace: false), "14 passed")
+
+        // Without a screen preview, the custom tab label stands on its own.
+        var noPreview = named
+        noPreview.agent?.preview = nil
+        let noPreviewItem = TerminalItem(computer: base.computer, workspace: base.workspace, terminal: noPreview)
+        XCTAssertEqual(RowText.terminalPreview(of: noPreviewItem, showsWorkspace: false), "tests")
+    }
+
+    func testDifferentiateWithoutColorUsesDistinctStatusSymbolsAndFits() throws {
+        let symbols = [
+            Home.AgentStatus.blocked.railSymbol,
+            Home.AgentStatus.working.railSymbol,
+            Home.AgentStatus.done.railSymbol,
+        ].compactMap { $0 }
+        XCTAssertEqual(Set(symbols).count, 3, "blocked, working, and done must use distinct shapes")
+        XCTAssertNil(Home.AgentStatus.idle.railSymbol)
+        XCTAssertNil(Home.AgentStatus.unknown.railSymbol)
+
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        let style = HomeRowStyle(traits: traits, titleLines: 1, detailLines: 1, differentiateWithoutColor: true)
+        let contents = state(HomeListBuilder(), rows()).contents.values.filter { $0.card == nil }
+        XCTAssertFalse(contents.isEmpty)
+        for content in contents {
+            let layout = content.layout(style, width: 360, leading: 20, trailing: 20)
+            XCTAssertEqual(layout.rail.width, HomeRowStyle.railSymbolSide)
+            XCTAssertEqual(layout.rail.height, HomeRowStyle.railSymbolSide)
+            XCTAssertGreaterThanOrEqual(layout.rail.minX, 0, content.id)
+            XCTAssertLessThan(layout.rail.maxX, layout.title.minX, content.id)
+            XCTAssertGreaterThanOrEqual(layout.rail.minY, 0, content.id)
+            XCTAssertLessThanOrEqual(layout.rail.maxY, layout.height, content.id)
+        }
+    }
 }

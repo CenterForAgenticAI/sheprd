@@ -119,6 +119,14 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         ]) { (controller: HomeListController, _) in
             controller.restyle()
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(differentiateWithoutColorChanged),
+            name: UIAccessibility.differentiateWithoutColorDidChangeNotification, object: nil
+        )
+    }
+
+    @objc private func differentiateWithoutColorChanged() {
+        restyle()
     }
 
     override func viewDidLayoutSubviews() {

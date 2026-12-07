@@ -84,7 +84,22 @@ final class HomeRowCell: UITableViewCell {
         }
         rail.isHidden = face.rail == nil
         if let status = face.rail {
-            rail.backgroundColor = UIColor(status.color).resolvedColor(with: traits).cgColor
+            if style.differentiateWithoutColor, let symbol = status.railSymbol {
+                rail.backgroundColor = nil
+                rail.cornerRadius = 0
+                rail.contentsGravity = .resizeAspect
+                rail.contents = style.art.painted(
+                    symbol, font: style.caption, color: UIColor(status.color), weight: .semibold
+                )?.cgImage
+            } else {
+                rail.contents = nil
+                rail.cornerRadius = HomeRowStyle.railWidth / 2
+                rail.contentsGravity = .resize
+                rail.backgroundColor = UIColor(status.color).resolvedColor(with: traits).cgColor
+            }
+        } else {
+            rail.contents = nil
+            rail.backgroundColor = nil
         }
         dot.backgroundColor = tintColor.resolvedColor(with: traits).cgColor
         dot.isHidden = !face.unread
