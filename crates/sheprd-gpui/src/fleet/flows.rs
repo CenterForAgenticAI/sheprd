@@ -187,12 +187,14 @@ async fn hand_over_with(
     rejoin: bool,
 ) -> Result<(Vec<String>, Vec<String>), Error> {
     let mut theirs = Vec::new();
+    let mut locators = Vec::new();
+    let mut sent = sync::PageFrontier::default();
     for _ in 0..MAX_PARTS {
         let part = applied(
             client,
             Apply {
                 fleet: Some(fleet.to_owned()),
-                heads: theirs,
+                heads: sent.heads(&theirs, &locators),
                 peer: peer.map(str::to_owned),
                 ..Apply::default()
             },
@@ -203,6 +205,7 @@ async fn hand_over_with(
             return Ok((ours.clone(), ours));
         }
         let more = part.more;
+        sent.record_encoded(&part.ops);
         let send = Apply {
             fleet: Some(fleet.to_owned()),
             heads: part.heads,
@@ -211,10 +214,11 @@ async fn hand_over_with(
             ..Apply::default()
         };
         let target = target.clone();
-        theirs = executor
+        let reply = executor
             .spawn(async move { remote::apply(&target, &send, &AtomicBool::new(false)) })
-            .await?
-            .heads;
+            .await?;
+        theirs = reply.heads;
+        locators = reply.locators;
         if !more {
             return Ok((theirs, ours));
         }
@@ -234,10 +238,12 @@ async fn hand_removal(
     host: &str,
     mut heads: Vec<String>,
 ) -> Result<Standing, Error> {
+    let mut locators = Vec::new();
+    let mut sent = sync::PageFrontier::default();
     for _ in 0..MAX_PARTS {
         let ask = Ask::RemovalFor {
             host: host.to_owned(),
-            heads,
+            heads: sent.heads(&heads, &locators),
         };
         let Answer::Applied(part) = daemon(client, ask).await? else {
             return Err(Error::Daemon(String::new()));
@@ -245,6 +251,7 @@ async fn hand_removal(
         if part.ops.is_empty() {
             return Ok(Standing::Removed);
         }
+        sent.record_encoded(&part.ops);
         let send = Apply {
             fleet: Some(fleet.to_owned()),
             heads: part.heads,
@@ -252,10 +259,11 @@ async fn hand_removal(
             ..Apply::default()
         };
         let target = target.clone();
-        heads = executor
+        let reply = executor
             .spawn(async move { remote::apply(&target, &send, &AtomicBool::new(false)) })
-            .await?
-            .heads;
+            .await?;
+        heads = reply.heads;
+        locators = reply.locators;
     }
     Err(Error::TooLarge)
 }
@@ -327,10 +335,11 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 .collect();
             let is_member = view.members.iter().any(|member| member.id == view.me);
             let target = &machine.target;
+            let initial_heads = sync::PageFrontier::default().heads(&view.heads, &view.locators);
             let (mut theirs, proven) = match ask_proven(
                 &executor,
                 target,
-                view.heads.clone(),
+                initial_heads.clone(),
                 &fleet,
                 &live_hosts,
                 &removed,
@@ -411,7 +420,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                             if let Ok(Asked::Fleet(after, again)) = ask_proven(
                                 &executor,
                                 target,
-                                view.heads.clone(),
+                                initial_heads,
                                 &fleet,
                                 &live_hosts,
                                 &removed,
@@ -589,15 +598,19 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 return Ok((standing, Vec::new(), Vec::new()));
             }
             let mut ours;
+            let mut pull = sync::PageFrontier::default();
+            let mut push = sync::PageFrontier::default();
             let mut parts = 1;
             loop {
+                pull.record_encoded(&theirs.ops);
+                let peer_heads = push.heads(&theirs.heads, &theirs.locators);
                 // Named, so the daemon exports nothing should the host be
                 // removed meanwhile.
                 ours = applied(
                     &client,
                     Apply {
                         fleet: Some(fleet.clone()),
-                        heads: theirs.heads.clone(),
+                        heads: peer_heads,
                         ops: std::mem::take(&mut theirs.ops),
                         peer: Some(proven.clone()),
                         ..Apply::default()
@@ -611,7 +624,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 let (next, again) = match ask_proven(
                     &executor,
                     target,
-                    ours.heads.clone(),
+                    pull.heads(&ours.heads, &ours.locators),
                     &fleet,
                     &live_hosts,
                     &removed,
@@ -637,6 +650,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     break;
                 }
                 let more = ours.more;
+                push.record_encoded(&ours.ops);
                 let send = Apply {
                     fleet: Some(fleet.clone()),
                     heads: ours.heads.clone(),
@@ -644,10 +658,10 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     ..Apply::default()
                 };
                 let target = target.clone();
-                heads = executor
+                let reply = executor
                     .spawn(async move { remote::apply(&target, &send, &AtomicBool::new(false)) })
-                    .await?
-                    .heads;
+                    .await?;
+                heads = reply.heads;
                 if !more {
                     break;
                 }
@@ -655,7 +669,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     &client,
                     Apply {
                         fleet: Some(fleet.clone()),
-                        heads: heads.clone(),
+                        heads: push.heads(&heads, &reply.locators),
                         peer: Some(proven.clone()),
                         ..Apply::default()
                     },
