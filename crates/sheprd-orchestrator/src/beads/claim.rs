@@ -32,6 +32,13 @@ pub fn take(host: &Host, source: &SourceKey, id: &str, cancelled: &AtomicBool) -
     if !valid_id(id) {
         return Err(CrateError::BeadId(id.to_owned()));
     }
+    if let Some(provider) = super::demo_provider() {
+        let taken_by = provider.claim(source, id)?;
+        return Ok(Claim {
+            id: id.to_owned(),
+            taken_by,
+        });
+    }
     let root = &source.repository;
     let before = run(
         host,
@@ -67,6 +74,9 @@ pub fn release(
     let Some(holder) = &claim.taken_by else {
         return Ok(());
     };
+    if let Some(provider) = super::demo_provider() {
+        return provider.release(source, &claim.id, holder);
+    }
     run(
         host,
         &source.repository,

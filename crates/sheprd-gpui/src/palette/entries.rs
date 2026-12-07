@@ -99,6 +99,8 @@ impl SheprdWindow {
                     }
                     Command::ToggleMenuBar => crate::menus::IN_WINDOW,
                     Command::OpenMachine | Command::NewMachine => cfg!(target_os = "macos"),
+                    Command::TryDemo => !crate::demo::active(),
+                    Command::DemoJournal => crate::demo::active(),
                     _ => true,
                 })
                 .map(|info| {

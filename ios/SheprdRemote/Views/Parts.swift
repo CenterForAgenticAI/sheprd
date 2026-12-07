@@ -151,6 +151,7 @@ private struct InlineUnreadDot: View {
 /// Quiet metadata footer below an agent row's preview: worktree and host
 /// (omitted when grouped by workspace), optional tags, and pull request badge.
 private struct AgentRowFooter: View {
+    @Environment(\.appFont) private var appFont
     var computerName: String
     var workspace: Home.Workspace
     var tags: [String]
@@ -158,11 +159,11 @@ private struct AgentRowFooter: View {
     var showsWorkspace: Bool
     var showsPullRequest: Bool
 
-    private var place: AttributedString {
-        RowPlace.line([
-            showsWorkspace ? RowPlace.name(of: workspace) : nil,
-            showsComputer ? AttributedString(computerName) : nil,
-        ])
+    private var place: Text? {
+        RowPlace.place(
+            workspace: showsWorkspace ? workspace : nil,
+            computer: showsComputer ? computerName : nil
+        )
     }
 
     private var showsBadge: Bool {
@@ -170,12 +171,11 @@ private struct AgentRowFooter: View {
     }
 
     var body: some View {
-        if !place.characters.isEmpty || showsBadge {
+        if place != nil || showsBadge {
             HStack(alignment: .center, spacing: 6) {
-                if !place.characters.isEmpty {
-                    Text(place)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let place {
+                    place
+                        .font(appFont.font(for: .caption))
                         .lineLimit(1)
                         .accessibilityValue(showsWorkspace && !showsPullRequest && workspace.merged ? "Pull request merged" : "")
                 }
@@ -204,6 +204,7 @@ private struct AgentLabels: View {
 }
 
 struct ChatRowLabel: View {
+    @Environment(\.appFont) private var appFont
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: ChatItem
@@ -221,7 +222,7 @@ struct ChatRowLabel: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(title).lineLimit(RowLines.clamped(titleLines))
-                    .fontWeight(item.unread ? .semibold : nil)
+                    .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if item.drafted {
                     Image(systemName: "pencil.circle.fill")
@@ -241,7 +242,7 @@ struct ChatRowLabel: View {
                 }
             }
             detail
-                .font(.subheadline)
+                .font(appFont.font(for: .subheadline))
                 .foregroundStyle(item.unread ? .primary : .secondary)
                 .lineLimit(RowLines.clamped(lines))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -364,12 +365,41 @@ enum RowPlace {
             line.append(part)
         }
     }
+
+    static func computer(_ name: String) -> Text {
+        Text(name)
+            .italic()
+            .foregroundStyle(Color.secondary.opacity(0.85))
+    }
+
+    static func workspace(_ workspace: Home.Workspace) -> Text {
+        let base = Text(workspace.label).fontWeight(.medium)
+        if workspace.merged {
+            return base.foregroundStyle(Home.PullRequest.Tone.merged.color)
+        }
+        return base.foregroundStyle(Color.primary.opacity(0.78))
+    }
+
+    static func place(workspace: Home.Workspace?, computer: String?) -> Text? {
+        switch (workspace, computer) {
+        case let (ws?, host?):
+            let sep = Text(" · ").foregroundStyle(.tertiary)
+            return Text("\(Self.workspace(ws))\(sep)\(Self.computer(host))")
+        case let (ws?, nil):
+            return Self.workspace(ws)
+        case let (nil, host?):
+            return Self.computer(host)
+        case (nil, nil):
+            return nil
+        }
+    }
 }
 
 /// A terminal tab with an agent in it, such as `claude` run in a shell,
 /// drawn like a chat row; it opens the terminal. A terminal glyph starts its
 /// preview line, so it reads apart from a chat.
 struct AgentTerminalRowLabel: View {
+    @Environment(\.appFont) private var appFont
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: TerminalItem
@@ -385,7 +415,7 @@ struct AgentTerminalRowLabel: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(item.title).lineLimit(RowLines.clamped(titleLines))
-                    .fontWeight(item.unread ? .semibold : nil)
+                    .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if item.unread { InlineUnreadDot() }
@@ -395,7 +425,7 @@ struct AgentTerminalRowLabel: View {
                 }
             }
             Text("\(Image(systemName: "apple.terminal")) \(preview)")
-                .font(.subheadline)
+                .font(appFont.font(for: .subheadline))
                 .foregroundStyle(item.unread ? .primary : .secondary)
                 .lineLimit(RowLines.clamped(lines))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -447,6 +477,7 @@ struct LastAnswer: View {
 /// question open the chat, to read what the question refers to.
 struct AnswerCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.appFont) private var appFont
     var item: ChatItem
     var question: Permission
     /// Opens the chat, for a card outside a navigation stack, such as in
@@ -462,7 +493,7 @@ struct AnswerCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(item.chat.title)
-                                .font(.subheadline.weight(.semibold))
+                                .font(appFont.font(for: .subheadline, weight: .semibold))
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Text("Needs you")
@@ -470,10 +501,11 @@ struct AnswerCard: View {
                                 .foregroundStyle(Home.AgentStatus.blocked.color)
                                 .fixedSize()
                         }
-                        Text(RowPlace.line([RowPlace.name(of: item.workspace), AttributedString(item.computer.name)]))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                        if let place = RowPlace.place(workspace: item.workspace, computer: item.computer.name) {
+                            place
+                                .font(appFont.font(for: .caption))
+                                .lineLimit(1)
+                        }
                     }
                     AgentLabels(tags: item.workspace.rowLabels(agent: item.chat.labels))
                     Text(question.title)

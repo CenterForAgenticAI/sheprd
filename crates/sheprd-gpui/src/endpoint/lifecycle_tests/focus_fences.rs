@@ -201,7 +201,9 @@ fn every_focus_changing_command_fences_immediate_input_until_ack_and_surface(
                             + usize::from(!view.live.supports_edit_scrollback)
                             + usize::from(!crate::menus::IN_WINDOW)
                             // Open and New Virtual Mac show only on macOS.
-                            + 2 * usize::from(!cfg!(target_os = "macos"));
+                            + 2 * usize::from(!cfg!(target_os = "macos"))
+                            // Try the Demo shows outside demo; Demo Journal shows inside demo.
+                            + 1;
                         for _ in 0..crate::controls::COMMANDS.len() - 2 - hidden {
                             view.palette_key(&key("down"), window, cx);
                         }

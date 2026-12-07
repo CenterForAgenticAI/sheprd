@@ -9,7 +9,7 @@ use super::{
 use sheprd_chat_protocol::{PlanStatus, ToolContent, ToolKind};
 
 /// One chat's conversation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Story {
     /// Claude adding rate limits to a login endpoint.
     RateLimits,
@@ -17,39 +17,48 @@ pub(crate) enum Story {
     Billing,
     /// A generated project's chat: [`super::tasks::TASKS`]'s row, wrapping.
     Task(u8),
+    /// A custom declarative scenario chat using its configured agent and task.
+    Custom {
+        agent: String,
+        app: String,
+        title: String,
+    },
 }
 
 impl Story {
-    pub(crate) fn agent(self) -> &'static str {
+    pub(crate) fn agent(&self) -> &str {
         match self {
             Self::RateLimits => "Claude",
             Self::Billing => "Codex",
-            Self::Task(index) => task(index).agent,
+            Self::Task(index) => task(*index).agent,
+            Self::Custom { agent, .. } => agent,
         }
     }
 
     /// The name the agent reports itself by.
-    pub(crate) fn app(self) -> &'static str {
+    pub(crate) fn app(&self) -> &str {
         match self {
             Self::RateLimits => "claude",
             Self::Billing => "codex",
-            Self::Task(index) => task(index).app,
+            Self::Task(index) => task(*index).app,
+            Self::Custom { app, .. } => app,
         }
     }
 
-    pub(crate) fn title(self) -> &'static str {
+    pub(crate) fn title(&self) -> &str {
         match self {
             Self::RateLimits => "Add rate limiting to the login endpoint",
             Self::Billing => "Migrate the billing tables",
-            Self::Task(index) => task(index).title,
+            Self::Task(index) => task(*index).title,
+            Self::Custom { title, .. } => title,
         }
     }
 
     /// The turns before the demo began, each a prompt and what followed.
-    pub(crate) fn history(self) -> Vec<(&'static str, Vec<Step>)> {
+    pub(crate) fn history(&self) -> Vec<(String, Vec<Step>)> {
         match self {
             Self::RateLimits => vec![(
-                "Where do we check passwords on login?",
+                "Where do we check passwords on login?".to_owned(),
                 vec![
                     Step::Tool {
                         kind: ToolKind::Search,
@@ -64,7 +73,7 @@ impl Story {
                 ],
             )],
             Self::Billing => vec![(
-                "How are amounts stored in the billing tables?",
+                "How are amounts stored in the billing tables?".to_owned(),
                 vec![
                     Step::Tool {
                         kind: ToolKind::Read,
@@ -78,32 +87,63 @@ impl Story {
                     ),
                 ],
             )],
-            Self::Task(index) => task(index).history(),
+            Self::Task(index) => task(*index)
+                .history()
+                .into_iter()
+                .map(|(prompt, steps)| (prompt.to_owned(), steps))
+                .collect(),
+            Self::Custom { title, .. } => vec![(
+                format!("Review context before starting: {title}"),
+                vec![
+                    Step::Tool {
+                        kind: ToolKind::Search,
+                        title: "Inspect repository files",
+                        content: text("Located entry point and unit tests in src/."),
+                    },
+                    Step::Say(
+                        "I reviewed the repository structure and existing tests; ready to implement the requested changes.",
+                    ),
+                ],
+            )],
         }
     }
 
     /// The prompt and turn a working chat is in when the demo opens.
-    pub(crate) fn opening(self) -> (&'static str, Vec<Step>) {
+    pub(crate) fn opening(&self) -> (String, Vec<Step>) {
         match self {
             Self::RateLimits => (
-                "Add rate limiting to the login endpoint: 5 tries a minute per IP and per account.",
+                "Add rate limiting to the login endpoint: 5 tries a minute per IP and per account."
+                    .to_owned(),
                 rate_limits(),
             ),
             Self::Billing => (
-                "Move billing amounts to integer cents and round half to even everywhere.",
+                "Move billing amounts to integer cents and round half to even everywhere."
+                    .to_owned(),
                 billing(),
             ),
-            Self::Task(index) => (task(index).title, task(index).opening()),
+            Self::Task(index) => (task(*index).title.to_owned(), task(*index).opening()),
+            Self::Custom { title, .. } => (
+                title.clone(),
+                vec![
+                    Step::Think("Planning the minimal set of edits and regression tests."),
+                    Step::Tool {
+                        kind: ToolKind::Edit,
+                        title: "Apply implementation changes",
+                        content: vec![diff("src/lib.rs", Some("// TODO\n"), "// Implemented\n")],
+                    },
+                    Step::Say("Applied the changes and queued verification tests."),
+                ],
+            ),
         }
     }
 
     /// The turn a prompt gets: the agent looks, changes something, and
     /// says what it did. The words do not depend on the prompt.
-    pub(crate) fn reply(self, _prompt: &str) -> Vec<Step> {
+    pub(crate) fn reply(&self, _prompt: &str) -> Vec<Step> {
         let path = match self {
             Self::RateLimits => "src/auth/limits.rs",
             Self::Billing => "src/billing/round.rs",
-            Self::Task(_) => "src/lib.rs",
+            Self::Task(_) | Self::Custom { .. } => "src/lib.rs",
         };
         vec![
             Step::Think("Let me look at what that touches before changing anything."),

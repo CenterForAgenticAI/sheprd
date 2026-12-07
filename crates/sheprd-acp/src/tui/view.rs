@@ -507,5 +507,30 @@ pub(crate) fn program_status(transcript: &Transcript) -> &'static str {
     }
 }
 
+/// The terminal title this view reports (OSC 2): the latest prompt sent to the
+/// agent, or the agent's display name before any prompt.
+pub(crate) fn terminal_title(transcript: &Transcript) -> Option<String> {
+    let prompt = transcript
+        .entries
+        .iter()
+        .rev()
+        .find_map(|entry| match &entry.kind {
+            sheprd_chat_protocol::EntryKind::User { text, files, .. } => {
+                let body = assist::typed(text, *files);
+                let source = if body.trim().is_empty() {
+                    text.as_str()
+                } else {
+                    body
+                };
+                crate::herdr::naming::title(source).map(|title| crate::herdr::naming::label(&title))
+            }
+            _ => None,
+        });
+    prompt.or_else(|| {
+        crate::herdr::naming::title(&transcript.agent)
+            .map(|title| crate::herdr::naming::label(&title))
+    })
+}
+
 #[cfg(test)]
 mod tests;

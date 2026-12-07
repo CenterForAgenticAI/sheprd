@@ -27,15 +27,27 @@ data class Computer(
     @SerialName("agents_off") val agentsOff: Boolean = false,
 ) {
     /**
-     * Ordered candidate HTTPS origins to dial: last-good origin first, then saved origins,
-     * then optional local relay proxy fallback.
+     * Ordered candidate HTTPS origins to dial: last-good origin first, then saved direct origins
+     * (excluding unreachable loopback entries), then optional local relay proxy fallback.
      */
     fun sessionOrigins(last: String? = null, fallback: List<String> = emptyList()): List<String> {
         val result = LinkedHashSet<String>()
         if (last != null && (last in origins || last in fallback)) result.add(last)
-        result.addAll(origins)
+        origins.filterTo(result) { isDirectOrigin(it) }
         result.addAll(fallback)
         return result.toList()
+    }
+
+    companion object {
+        fun isDirectOrigin(origin: String): Boolean {
+            if (!origin.startsWith("https://")) return false
+            val host = try {
+                java.net.URI(origin).host?.lowercase()?.trim('[', ']') ?: return false
+            } catch (_: Exception) {
+                return false
+            }
+            return host != "127.0.0.1" && host != "::1" && host != "localhost" && !host.endsWith(".localhost")
+        }
     }
 
     @Serializable
@@ -173,6 +185,31 @@ enum class AppAppearance(val title: String) {
     DARK("Dark"),
 }
 
+/** App typeface preference shared across Android and iOS, including geek coding fonts. */
+enum class AppFont(
+    val title: String,
+    val subtitle: String,
+    val isMonospace: Boolean = false,
+) {
+    SYSTEM("System", "Default sans-serif"),
+    ROUNDED("Rounded", "Soft geometric"),
+    SERIF("Serif", "Editorial serif"),
+    MONO("System Mono", "Native monospace", isMonospace = true),
+    FIRA_CODE("Fira Code", "Ligature dev mono", isMonospace = true),
+    MONASPACE_NEON("Monaspace Neon", "GitHub neo-grotesque", isMonospace = true),
+    MONASPACE_KRYPTON("Monaspace Krypton", "Mechanical hacker mono", isMonospace = true),
+    VICTOR_MONO("Victor Mono", "Crisp narrow mono", isMonospace = true),
+    FANTASQUE("Fantasque Mono", "Playful geek mono", isMonospace = true),
+}
+
+/** App text scale preference applied on top of comfortably readable base typography. */
+enum class AppTextSize(val title: String, val scale: Float) {
+    COMPACT("Compact", 0.90f),
+    STANDARD("Standard", 1.00f),
+    LARGE("Large", 1.12f),
+    EXTRA_LARGE("Extra Large", 1.25f),
+}
+
 /** How web links inside chats and PRs open. */
 enum class LinkOpening(val title: String) {
     IN_APP("In-App Custom Tab"),
@@ -218,6 +255,7 @@ object AgentMark {
         val clean = agent?.trim()?.lowercase()?.replace(" ", "") ?: return "generic"
         if (clean in known) return clean
         return when {
+            "antigravity" in clean || clean == "agy" -> "agy"
             "claude" in clean -> "claude"
             "codex" in clean -> "codex"
             "gemini" in clean -> "gemini"
@@ -238,6 +276,7 @@ object AgentMark {
         val raw = agent?.trim().orEmpty()
         if (raw.isEmpty()) return "Agent"
         return when (raw.lowercase()) {
+            "agy", "antigravity" -> "Antigravity"
             "claude" -> "Claude"
             "codex" -> "Codex"
             "copilot" -> "Copilot"
