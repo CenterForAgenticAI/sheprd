@@ -60,7 +60,8 @@ impl ConnectTarget {
             // which the host scripts that list and delete sessions do not use.
             #[cfg(feature = "cloud")]
             Self::Cloud { .. } => None,
-            Self::Local | Self::Session { .. } | Self::Socket(_) => None,
+            // A demo host has no Herdr to list sessions with.
+            Self::Local | Self::Session { .. } | Self::Socket(_) | Self::Demo { .. } => None,
         }
     }
 }

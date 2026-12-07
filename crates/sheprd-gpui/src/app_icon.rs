@@ -39,10 +39,18 @@ pub fn install() {
     let Some(main_thread) = MainThreadMarker::new() else {
         return;
     };
-    NSProcessInfo::processInfo().setProcessName(&NSString::from_str("Sheprd")); // i18n: data
-    if NSBundle::mainBundle()
-        .objectForInfoDictionaryKey(&NSString::from_str("CFBundleIconFile"))
-        .is_some()
+    let name = if crate::demo::active() {
+        "Sheprd Demo" // i18n: data
+    } else {
+        "Sheprd" // i18n: data
+    };
+    NSProcessInfo::processInfo().setProcessName(&NSString::from_str(name));
+    // A bundle's own icon stands, except in the demo, which must never
+    // look like the person's own app.
+    if !crate::demo::active()
+        && NSBundle::mainBundle()
+            .objectForInfoDictionaryKey(&NSString::from_str("CFBundleIconFile"))
+            .is_some()
     {
         return;
     }

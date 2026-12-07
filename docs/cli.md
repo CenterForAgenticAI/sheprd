@@ -136,6 +136,35 @@ most 20 seconds after starting the app, then exits 7. Explorer's **Open in
 Sheprd** entry, which both Windows installers add, runs this command through
 `sheprd-launcher.exe`, so no console window appears.
 
+### Demo
+
+A demo is a second Sheprd with made-up projects, terminals, and agents, in a
+profile of its own ([plan](demo-mode-plan.md)): under `<state>/demo/`, or in
+a private `/tmp/sheprd-demo-<uid>` when its socket paths would not fit there
+(`SHEPRD_DEMO_HOME` overrides both, for tests). `app.log` in the profile holds
+what the demo app printed. It
+joins a made-up herdr-core, runs no program, reads none of your sign-ins,
+settings, or ports, and leaves your own sessions alone. The app menu's **Try
+the Demo** submenu and `sheprd --demo [--preset NAME]` open one too; in the demo, the menu and the
+violet strip at the window's foot offer **Start Over** and **Exit Demo**.
+These commands run here, whether or not your own Sheprd runs.
+
+| Command | What it does |
+| --- | --- |
+| `demo [status]` | Every demo profile, newest first: whether a demo runs in it, its process, and how many journal entries it holds |
+| `demo start [--preset starter\|team\|warrior]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents. Profiles no demo runs in are removed after two minutes |
+| `demo stop` | Ask every running demo to quit. Exits 4 when none runs |
+| `demo reset [--preset NAME]` | Stop running demos and open a fresh one, of the newest demo's preset unless another is named |
+| `demo start --phone [--lan]` | Also serve the demo to the iOS and Android apps: the demo app runs its own `sheprd-remote-control` for the profile only, named for the demo's computer, with no push relay, listening on this computer only, or with `--lan` on every network interface, never advertised over Bonjour; `--lan` prints a warning that the daemon is reachable on the network until the demo closes. Its log is the profile's `remote.log` |
+| `demo pair [--simulator\|--emulator\|--device]` | Print a pairing link for the newest demo started with `--phone`, for an iOS simulator (`127.0.0.1`, the default), an Android emulator (`10.0.2.2`), or a phone on the network, and approve the phone that claims it within three minutes. For a demo started with `--lan`, any phone is approved only after you confirm in the terminal that it shows the same code On a simulator: `xcrun simctl launch DEVICE so.pen.herdr.remote -pairLink LINK`; on Android, paste the link in Pair |
+| `demo journal [--lines N]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved (default 50 entries). Exits 4 when there is no demo |
+
+To drive a running demo, run any other command in its profile's environment:
+`env -i HOME=P/home XDG_STATE_HOME=P/state XDG_CONFIG_HOME=P/config sheprd
+tab list`, where `P` is the profile `demo status` prints. `just test-demo`
+does that for every panel and tab, and fails if the demo started a process or
+opened a network socket.
+
 ### The app's own tabs
 
 | Command | What it does |

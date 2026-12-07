@@ -197,6 +197,9 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
         ));
     }
     if matches!(action, Action::RemoveWorktree { .. }) {
+        if state.demo {
+            return Err(ApiError::Invalid("demo mode does not remove worktrees"));
+        }
         if worktree.is_some_and(|tree| !tree.is_linked_worktree) {
             return Err(ApiError::Invalid("only a linked worktree can be deleted"));
         }

@@ -84,6 +84,8 @@ pub enum Error {
     Daemon(#[from] crate::daemon::Error),
     #[error("Checkout lookup failed. Dismiss and reopen the menu.")]
     DeletionLookup,
+    #[error(transparent)]
+    Demo(#[from] crate::demo::Error),
     #[error("HEAD is detached. Check a branch out first.")]
     DetachedHead,
     #[error(transparent)]
