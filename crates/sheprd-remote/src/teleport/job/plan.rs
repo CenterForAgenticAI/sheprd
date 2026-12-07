@@ -274,21 +274,32 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
         })
     };
     let mut notes = 0;
+    let host = destination.place.label.as_str();
     let mut planned: Vec<TabPlan> = tabs
         .iter()
         .map(|tab| {
             let node = tab_tree(&snapshot, tab);
             let label = source.tab_labels.get(&tab.tab_id).cloned();
-            let moves = (TerminalBackend::Herdr, into(TerminalBackend::Herdr)?);
-            plan_tree(moves, kept, label, node, &works, &installed, &mut notes)
+            let target = TabTarget {
+                from: TerminalBackend::Herdr,
+                into: into(TerminalBackend::Herdr)?,
+                kept,
+                host,
+            };
+            plan_tree(target, label, node, &works, &installed, &mut notes)
         })
         .collect::<Result<_>>()?;
     for panes in &source.core_tabs {
         let from = tab_backend(panes);
-        let moves = (from, into(from)?);
+        let target = TabTarget {
+            from,
+            into: into(from)?,
+            kept,
+            host,
+        };
         let tree = core::tree(panes);
         planned.push(plan_tree(
-            moves, kept, None, tree, &works, &installed, &mut notes,
+            target, None, tree, &works, &installed, &mut notes,
         )?);
     }
     for tab in &mut planned {
@@ -401,14 +412,22 @@ fn tab_tree(snapshot: &HostSnapshot, tab: &crate::teleport::snapshot::Tab) -> No
         .unwrap_or_else(|| Node::Pane(String::new()))
 }
 
+/// Source and destination placement for one tab during planning.
+#[derive(Clone, Copy)]
+struct TabTarget<'a> {
+    from: TerminalBackend,
+    into: TerminalBackend,
+    kept: bool,
+    host: &'a str,
+}
+
 /// What each pane of one source tab, laid out as `node`, becomes, as it
 /// moves from one backend `into` one on the destination. A tab with more
 /// panes than an app tab holds stays in Herdr 1, unless it lands in a
 /// workspace the app `kept`, which holds only app tabs: there the move is
 /// refused before anything changes.
 fn plan_tree(
-    (generation, into): (TerminalBackend, TerminalBackend),
-    kept: bool,
+    target: TabTarget<'_>,
     label: Option<String>,
     node: Node,
     works: &[(String, Work, Option<String>)],
@@ -416,7 +435,7 @@ fn plan_tree(
     notes: &mut usize,
 ) -> Result<TabPlan> {
     let slots = node.plan().slots;
-    if kept && slots.len() > MAX_PANES {
+    if target.kept && slots.len() > MAX_PANES {
         return Err(Error::TabTooLarge {
             panes: slots.len(),
             most: MAX_PANES,
@@ -425,37 +444,46 @@ fn plan_tree(
     let into = if slots.len() > MAX_PANES {
         TerminalBackend::Herdr
     } else {
-        into
+        target.into
     };
-    let panes = slots
-        .into_iter()
-        .filter_map(|id| {
-            let (_, work, cwd) = works.iter().find(|(pane, ..)| *pane == id)?;
-            let mut note = || {
-                let path = handoff_path(*notes);
-                *notes += 1;
-                path
-            };
-            let action = match plan_action(work, installed, &mut note) {
-                // A resume that could never be confirmed there would only
-                // fail the move once the agent started: hand off instead.
-                Action::Resume(agent) if !confirms_resume(into, agent) => Action::Handoff {
-                    note: note(),
-                    to: agent,
-                },
-                action => action,
-            };
-            Some(PanePlan {
-                binding: None,
-                pane_id: id,
-                cwd: cwd.clone(),
-                work: work.clone(),
-                action,
-            })
-        })
-        .collect();
+    let mut panes = Vec::new();
+    for id in slots {
+        let Some((_, work, cwd)) = works.iter().find(|(pane, ..)| *pane == id) else {
+            continue;
+        };
+        let mut note = || {
+            let path = handoff_path(*notes);
+            *notes += 1;
+            path
+        };
+        let action = match plan_action(work, installed, &mut note) {
+            // A resume that could never be confirmed there would only fail
+            // the move once the agent started: hand off to an agent that
+            // takes a prompt instead, or refuse when none is installed.
+            Action::Resume(agent) if !confirms_resume(into, agent) => {
+                let to = agent.takes_prompt().then_some(agent).or_else(|| {
+                    AgentKind::FALLBACKS
+                        .into_iter()
+                        .find(|kind| installed.iter().any(|p| p == kind.binary()))
+                });
+                let to = to.ok_or_else(|| Error::TmuxHandoffUnavailable {
+                    agent: agent.name(),
+                    host: target.host.to_owned(),
+                })?;
+                Action::Handoff { note: note(), to }
+            }
+            action => action,
+        };
+        panes.push(PanePlan {
+            binding: None,
+            pane_id: id,
+            cwd: cwd.clone(),
+            work: work.clone(),
+            action,
+        });
+    }
     Ok(TabPlan {
-        generation,
+        generation: target.from,
         into,
         label,
         tree: node,

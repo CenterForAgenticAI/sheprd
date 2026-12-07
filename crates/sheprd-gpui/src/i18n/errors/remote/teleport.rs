@@ -121,6 +121,11 @@ impl Localize for Error {
                 panes = *panes,
                 most = *most
             ),
+            Self::TmuxHandoffUnavailable { agent, host } => fl!(
+                "error-remote-teleport-tmux-handoff-unavailable",
+                agent = *agent,
+                host = host.as_str()
+            ),
             Self::TmuxMissing { host } => {
                 fl!("error-remote-teleport-tmux-missing", host = host.as_str())
             }

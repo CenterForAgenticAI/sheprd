@@ -71,6 +71,31 @@ fn arguments_from_ps_are_marked_joined_and_from_proc_whole() {
     let front = whole["c"].foreground.as_ref().unwrap();
     assert!(!front.joined);
     assert_eq!(front.argv, ["vim", "a b"]);
+    // Empty arguments between `/proc` separators stay in place; only the
+    // single trailing NUL separator is removed.
+    let empty_mid = parse_terminals(&section(
+        "c",
+        &[
+            "10|/w",
+            "11",
+            "nul",
+            "python\u{1f}worker.py\u{1f}--name\u{1f}\u{1f}--mode\u{1f}safe\u{1f}",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(
+        empty_mid["c"].foreground.as_ref().unwrap().argv,
+        ["python", "worker.py", "--name", "", "--mode", "safe"]
+    );
+    let empty_end = parse_terminals(&section(
+        "c",
+        &["10|/w", "11", "nul", "python\u{1f}--name\u{1f}\u{1f}"],
+    ))
+    .unwrap();
+    assert_eq!(
+        empty_end["c"].foreground.as_ref().unwrap().argv,
+        ["python", "--name", ""]
+    );
 }
 
 #[test]

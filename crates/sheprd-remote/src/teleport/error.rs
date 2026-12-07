@@ -162,6 +162,12 @@ pub enum Error {
     /// A tab lands in Herdr 2, whose tabs hold at most `most` panes.
     #[error("A tab of {panes} panes cannot open in Herdr 2, which holds {most} in a tab")]
     TabTooLarge { panes: usize, most: usize },
+    /// A session moving into tmux cannot confirm its resume there, and no
+    /// installed agent on the destination can take a handoff note instead.
+    #[error(
+        "{agent} cannot confirm a resumed session in tmux on {host}, and no agent there can take a handoff note"
+    )]
+    TmuxHandoffUnavailable { agent: &'static str, host: String },
     /// The destination opens the work in tmux, which is not installed there
     /// or not part of this build.
     #[error("tmux is not available on {host}, where the work would open")]

@@ -55,14 +55,22 @@ fn only_backends_a_tab_may_land_in_are_probed() {
     assert_eq!(wanted(&[Herdr], Tmux, true), [Tmux, Core]);
 }
 
+fn target(from: TerminalBackend, into: TerminalBackend, kept: bool) -> TabTarget<'static> {
+    TabTarget {
+        from,
+        into,
+        kept,
+        host: "Box",
+    }
+}
+
 #[test]
 fn a_tab_too_big_for_the_app_stays_in_herdr_1() {
     let ids: Vec<String> = (0..=MAX_PANES).map(|n| format!("p{n}")).collect();
     for app in [Core, Tmux] {
         let plan = |ids: &[String]| {
             plan_tree(
-                (Herdr, app),
-                false,
+                target(Herdr, app, false),
                 None,
                 Node::row(ids).unwrap(),
                 &[],
@@ -82,8 +90,7 @@ fn a_tab_too_big_for_herdr_2_is_refused_where_the_app_keeps_the_workspace() {
     let ids: Vec<String> = (0..=MAX_PANES).map(|n| format!("p{n}")).collect();
     let plan = |ids: &[String]| {
         plan_tree(
-            (Herdr, Core),
-            true,
+            target(Herdr, Core, true),
             None,
             Node::row(ids).unwrap(),
             &[],
@@ -112,8 +119,7 @@ fn only_claude_resumes_into_tmux_where_others_hand_off() {
     let all = installed(&["claude", "codex", "copilot"]);
     let actions = |into| {
         plan_tree(
-            (Herdr, into),
-            false,
+            target(Herdr, into, false),
             None,
             Node::row(&ids).unwrap(),
             &works,
@@ -149,6 +155,56 @@ fn only_claude_resumes_into_tmux_where_others_hand_off() {
                 .iter()
                 .all(|action| matches!(action, Action::Resume(_)))
         );
+    }
+}
+
+#[test]
+fn letta_into_tmux_hands_off_to_a_prompt_agent_or_is_refused() {
+    let works = vec![("l".to_owned(), session(AgentKind::Letta), None)];
+    let node = Node::Pane("l".into());
+    // Letta cannot take a handoff prompt: with a fallback installed it hands
+    // off to that fallback instead of running bare `letta`.
+    let with_fallback = plan_tree(
+        target(Herdr, Tmux, false),
+        None,
+        node.clone(),
+        &works,
+        &installed(&["letta", "claude"]),
+        &mut 0,
+    )
+    .unwrap();
+    assert_eq!(
+        with_fallback.panes[0].action,
+        Action::Handoff {
+            note: handoff_path(0),
+            to: AgentKind::Claude,
+        }
+    );
+    // Without any prompt-taking fallback installed, the move is refused.
+    let refused = plan_tree(
+        target(Herdr, Tmux, false),
+        None,
+        node.clone(),
+        &works,
+        &installed(&["letta"]),
+        &mut 0,
+    );
+    assert!(matches!(
+        refused,
+        Err(Error::TmuxHandoffUnavailable { agent: "letta", host }) if host == "Box"
+    ));
+    // Herdr 1 and Herdr 2 confirm Letta resumes directly.
+    for into in [Herdr, Core] {
+        let resumed = plan_tree(
+            target(Herdr, into, false),
+            None,
+            node.clone(),
+            &works,
+            &installed(&["letta"]),
+            &mut 0,
+        )
+        .unwrap();
+        assert_eq!(resumed.panes[0].action, Action::Resume(AgentKind::Letta));
     }
 }
 

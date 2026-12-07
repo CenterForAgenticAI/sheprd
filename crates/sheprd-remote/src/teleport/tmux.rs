@@ -121,14 +121,19 @@ fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
             .filter(|leader| *leader > 0)
             .ok_or_else(unreadable)?;
         let (argv, joined): (Vec<String>, bool) = match (lines.next(), lines.next()) {
-            (Some("nul"), Some(args)) => (
-                args.trim_end_matches('\n')
-                    .split('\u{1f}')
-                    .filter(|arg| !arg.is_empty())
-                    .map(str::to_owned)
-                    .collect(),
-                false,
-            ),
+            (Some("nul"), Some(args)) => {
+                // `/proc/<pid>/cmdline` ends each argument with NUL (`\u{1f}`
+                // here): drop only the trailing separator so empty arguments
+                // between separators stay in place.
+                let body = args.trim_end_matches('\n');
+                let body = body.strip_suffix('\u{1f}').unwrap_or(body);
+                let argv = if body.is_empty() {
+                    Vec::new()
+                } else {
+                    body.split('\u{1f}').map(str::to_owned).collect()
+                };
+                (argv, false)
+            }
             (Some("ps"), Some(args)) => {
                 (args.split_whitespace().map(str::to_owned).collect(), true)
             }

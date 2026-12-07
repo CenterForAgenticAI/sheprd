@@ -78,6 +78,10 @@ fn every_variant_has_a_message() {
             panes: 17,
             most: 16,
         },
+        Error::TmuxHandoffUnavailable {
+            agent: "letta",
+            host: host(),
+        },
         Error::TmuxMissing { host: host() },
         Error::SessionWorkspaceLeftBehind {
             workspace_id: "w-12".into(),

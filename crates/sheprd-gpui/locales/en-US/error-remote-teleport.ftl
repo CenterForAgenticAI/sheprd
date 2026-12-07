@@ -63,6 +63,8 @@ error-remote-teleport-workspace-gone = The workspace is no longer open on its ho
 # $program is a program running in a tmux tab, $host the host it runs on.
 error-remote-teleport-arguments-joined = { $program }'s arguments in a tmux tab cannot be read exactly on { $host }; end it or start it again after the move
 error-remote-teleport-core-missing = Herdr 2 is not running on { $host }, where the work would open
+# $agent is an agent that cannot confirm a resume in tmux or take a handoff prompt, $host the destination host.
+error-remote-teleport-tmux-handoff-unavailable = { $agent } cannot confirm a resumed session in tmux on { $host }, and no agent there can take a handoff note
 error-remote-teleport-tmux-missing = tmux is not available on { $host }, where the work would open
 # $panes is how many panes the tab has, $most the most a Herdr 2 tab holds.
 error-remote-teleport-tab-too-large = A tab of { $panes } panes cannot open in Herdr 2, which holds { $most } in a tab
