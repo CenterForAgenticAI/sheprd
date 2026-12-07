@@ -217,6 +217,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) daemon_text: crate::release_notes::DaemonText,
     /// Notes waiting for their agents to be ready for them.
     pub(crate) deliveries: crate::agent_notes::Deliveries,
+    pub(crate) demo_journal: crate::demo::journal_tab::JournalTabState,
     /// Whether the details pane a hosting layout draws beside the main view
     /// is open; its toggle ends the title bar while hosted.
     pub(crate) details_position: preferences::DetailsPosition,
@@ -238,7 +239,6 @@ pub(crate) struct SheprdWindow {
     pub(crate) device_themes: device_themes::DeviceThemes,
     /// The Devices overview's activity history and open tabs.
     pub(crate) devices_overview: crate::devices_overview::Overview,
-    pub(crate) demo_journal: crate::demo::journal_tab::JournalTabState,
     /// A worktree or workspace being created on another host.
     pub(crate) dispatch_job: Option<crate::dispatch::Job>,
     /// Dispatched worktrees' setup scripts, waiting for their hosts in order.
