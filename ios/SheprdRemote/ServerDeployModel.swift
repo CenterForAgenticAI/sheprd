@@ -259,12 +259,10 @@ final class ServerDeployModel {
                     throw DigitalOceanClient.Failure.api(status: 422, message: "Selected size is unavailable in \(currentRegion).")
                 }
 
-                let listenToken = ServerCloudInit.randomSecret()
                 let bootstrapSecret = ServerCloudInit.randomSecret()
                 let userData = try ServerCloudInit.render(.init(
                     serverName: resolvedName,
                     customDomain: resolvedDomain,
-                    listenToken: listenToken,
                     bootstrapSecret: bootstrapSecret,
                     phone: .init(
                         deviceID: deviceID,

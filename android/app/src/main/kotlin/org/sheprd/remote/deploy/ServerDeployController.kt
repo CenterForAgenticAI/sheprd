@@ -202,7 +202,7 @@ class ServerDeployController(
         }
     }
 
-    /** Completes the PKCE code exchange when `herdr-remote://oauth/digitalocean` returns. */
+    /** Completes the PKCE code exchange when `sheprd://oauth/digitalocean` returns. */
     fun handleOAuthCallback(callbackUrl: String) {
         val pending = pendingOAuth ?: return
         pendingOAuth = null
@@ -456,13 +456,11 @@ class ServerDeployController(
                 val sizeSlug = DropletSizing.resolveForRegion(snap.selectedSizeSlug, snap.region, snap.catalog.sizes)
                     ?: throw DigitalOceanApiException("Selected droplet size is unavailable in ${snap.region}.")
 
-                val listenToken = ServerCloudInit.randomSecret()
                 val bootstrapSecret = ServerCloudInit.randomSecret()
                 val userData = ServerCloudInit.render(
                     ServerCloudInit.Params(
                         serverName = serverName,
                         customDomain = customDomain,
-                        listenToken = listenToken,
                         bootstrapSecret = bootstrapSecret,
                         phone = ServerCloudInit.PhoneEnrollment(
                             deviceId = deviceId,

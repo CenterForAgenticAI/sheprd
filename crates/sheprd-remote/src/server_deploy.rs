@@ -134,12 +134,10 @@ pub fn deploy_server(
                 region: request.region.clone(),
             })?;
 
-    let listen_token = random_secret()?;
     let bootstrap_secret = random_secret()?;
     let user_data = render_cloud_init(&CloudInitParams {
         server_name: server_name.clone(),
         custom_domain: custom_domain.clone(),
-        listen_token: listen_token.clone(),
         bootstrap_secret: bootstrap_secret.clone(),
         enrollment: request.enrollment.clone(),
         agents: request.agents.clone(),
@@ -241,6 +239,7 @@ pub fn deploy_server(
     }
 
     on_step(DeployStep::Finishing);
+    let listen_token = bootstrap.listen_token.clone();
     Ok(DeployedServer {
         droplet: active,
         ip,

@@ -81,6 +81,8 @@ pub struct BootstrapInfo {
     pub device: Option<String>,
     #[serde(default)]
     pub desktop: Option<serde_json::Value>,
+    #[serde(default)]
+    pub listen_token: String,
 }
 
 /// Execution state of a single server-side bootstrap step reported by

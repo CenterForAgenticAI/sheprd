@@ -46,7 +46,6 @@ pub enum ClientEnrollment {
 pub struct CloudInitParams {
     pub server_name: String,
     pub custom_domain: Option<String>,
-    pub listen_token: String,
     pub bootstrap_secret: String,
     pub enrollment: Option<ClientEnrollment>,
     pub agents: Vec<CodingAgent>,
@@ -221,7 +220,19 @@ fn render_caddyfile() -> &'static str {
 
 fn render_agents_script(agents: &[CodingAgent]) -> String {
     let mut script = String::from(
-        "#!/bin/bash\nset -uo pipefail\nexport HOME=/home/sheprd\nexport PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"\n",
+        "#!/bin/bash\nset -uo pipefail\n\
+export HOME=/home/sheprd\n\
+export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"\n\
+mkdir -p \"$HOME/.local/bin\"\n\
+case \"$(uname -m)\" in\n\
+  x86_64|amd64) ARCH=\"x64\"; UV_TRIPLE=\"x86_64-unknown-linux-gnu\" ;;\n\
+  aarch64|arm64) ARCH=\"arm64\"; UV_TRIPLE=\"aarch64-unknown-linux-gnu\" ;;\n\
+  *) ARCH=\"\"; UV_TRIPLE=\"\" ;;\n\
+esac\n\
+fetch_verified() {\n\
+  local url=\"$1\" sha=\"$2\" dst=\"$3\"\n\
+  [ -n \"$sha\" ] && curl -fsSL \"$url\" -o \"$dst\" && printf '%s  %s\\n' \"$sha\" \"$dst\" | sha256sum -c - >/dev/null 2>&1\n\
+}\n",
     );
     let mut npm_packages: Vec<&'static str> = Vec::new();
     for agent in agents {
@@ -242,22 +253,13 @@ fn render_agents_script(agents: &[CodingAgent]) -> String {
     }
     if !npm_packages.is_empty() {
         script.push_str(
-            "if ! command -v npm >/dev/null 2>&1; then\n\
-  NODE_VER=\"v22.23.5\"\n\
-  case \"$(uname -m)\" in\n\
-    x86_64|amd64) NODE_ARCH=\"x64\"; NODE_SHA=\"c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1\" ;;\n\
-    aarch64|arm64) NODE_ARCH=\"arm64\"; NODE_SHA=\"8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3\" ;;\n\
-    *) NODE_ARCH=\"\"; NODE_SHA=\"\" ;;\n\
-  esac\n\
-  if [ -n \"$NODE_ARCH\" ]; then\n\
-    NODE_TGZ=\"$(mktemp)\"\n\
-    if curl -fsSL \"https://nodejs.org/dist/${NODE_VER}/node-${NODE_VER}-linux-${NODE_ARCH}.tar.gz\" -o \"$NODE_TGZ\" \\\n\
-      && printf '%s  %s\\n' \"$NODE_SHA\" \"$NODE_TGZ\" | sha256sum -c - >/dev/null 2>&1; then\n\
-      mkdir -p \"$HOME/.local\"\n\
-      tar -xzf \"$NODE_TGZ\" -C \"$HOME/.local\" --strip-components=1\n\
-    fi\n\
-    rm -f \"$NODE_TGZ\"\n\
+            "if ! command -v npm >/dev/null 2>&1 && [ -n \"$ARCH\" ]; then\n\
+  NODE_SHA=\"$([ \"$ARCH\" = x64 ] && echo c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1 || echo 8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3)\"\n\
+  NODE_TGZ=\"$(mktemp)\"\n\
+  if fetch_verified \"https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-${ARCH}.tar.gz\" \"$NODE_SHA\" \"$NODE_TGZ\"; then\n\
+    tar -xzf \"$NODE_TGZ\" -C \"$HOME/.local\" --strip-components=1\n\
   fi\n\
+  rm -f \"$NODE_TGZ\"\n\
 fi\n",
         );
     }
@@ -271,13 +273,31 @@ fi\n",
     for agent in agents {
         match agent {
             CodingAgent::Claude => script.push_str(
-                "( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &\nPIDS+=($!)\n",
+                "( if ! command -v claude >/dev/null 2>&1 && [ -n \"$ARCH\" ]; then\n\
+  CLAUDE_SHA=\"$([ \"$ARCH\" = x64 ] && echo a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026 || echo 50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0)\"\n\
+  TMP=\"$(mktemp)\"\n\
+  fetch_verified \"https://downloads.claude.ai/claude-code-releases/2.1.332/linux-${ARCH}/claude\" \"$CLAUDE_SHA\" \"$TMP\" && install -m 0755 \"$TMP\" \"$HOME/.local/bin/claude\" || true\n\
+  rm -f \"$TMP\"\n\
+fi ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::OpenCode => script.push_str(
-                "( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &\nPIDS+=($!)\n",
+                "( if ! command -v opencode >/dev/null 2>&1 && [ -n \"$ARCH\" ]; then\n\
+  OC_SHA=\"$([ \"$ARCH\" = x64 ] && echo 51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff || echo d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e)\"\n\
+  TMP=\"$(mktemp)\"\n\
+  fetch_verified \"https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-${ARCH}.tar.gz\" \"$OC_SHA\" \"$TMP\" && tar -xzf \"$TMP\" -C \"$HOME/.local/bin\" opencode || true\n\
+  rm -f \"$TMP\"\n\
+fi ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::Kimi => script.push_str(
-                "( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &\nPIDS+=($!)\n",
+                "( if ! command -v kimi >/dev/null 2>&1 && [ -n \"$UV_TRIPLE\" ]; then\n\
+  if ! command -v uv >/dev/null 2>&1; then\n\
+    UV_SHA=\"$([ \"$ARCH\" = x64 ] && echo f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 || echo 0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e)\"\n\
+    TMP=\"$(mktemp)\"\n\
+    fetch_verified \"https://github.com/astral-sh/uv/releases/download/0.13.13/uv-${UV_TRIPLE}.tar.gz\" \"$UV_SHA\" \"$TMP\" && tar -xzf \"$TMP\" -C \"$HOME/.local/bin\" --strip-components=1 || true\n\
+    rm -f \"$TMP\"\n\
+  fi\n\
+  command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 kimi-cli || true\n\
+fi ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::Codex | CodingAgent::Copilot | CodingAgent::Gemini | CodingAgent::Pi => {}
         }
@@ -354,7 +374,8 @@ export DEBIAN_FRONTEND=noninteractive
 
 SERVER_NAME='{server_name}'
 CUSTOM_DOMAIN='{domain}'
-LISTEN_TOKEN='{listen_token}'
+# Generated on-host so the long-lived relay listen token never sits in cloud-init user-data.
+LISTEN_TOKEN=$(openssl rand -hex 24)
 BOOTSTRAP_SECRET='{bootstrap_secret}'
 CORE_AMD64_URL='{core_amd64_url}'
 CORE_AMD64_SHA='{core_amd64_sha}'
@@ -451,6 +472,24 @@ else
   DOMAIN="$(echo "$IP" | tr -d '[:space:]' | tr . -).sslip.io"
 fi
 RELAY_URL="https://${{DOMAIN}}"
+# Block cloud metadata service (IMDS) for all non-root users so unprivileged processes
+# and coding agents can never read cloud-init user-data after setup finishes.
+iptables -C OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null \
+  || iptables -I OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT || true
+cat > /etc/systemd/system/sheprd-block-imds.service <<'UNIT'
+[Unit]
+Description=Block cloud metadata service for non-root users
+Before=herdr-core.service sheprd-remote-control.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -C OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT'
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload && systemctl enable sheprd-block-imds.service || true
 write_status firewall running "Configuring firewall & network..."
 ARCH=$(dpkg --print-architecture)
 case "$ARCH" in
@@ -755,9 +794,9 @@ write_status services done "Publishing encrypted bootstrap info..."
 STEP_ID="ready"
 write_status ready running "Publishing encrypted bootstrap info..."
 
-python3 - "$SERVER_NAME" "$RELAY_URL" "$FINGERPRINT" "$DESKTOP_JSON" "$RELAY_INFO_JSON" <<'PY'
+python3 - "$SERVER_NAME" "$RELAY_URL" "$FINGERPRINT" "$DESKTOP_JSON" "$RELAY_INFO_JSON" "$LISTEN_TOKEN" <<'PY'
 import json, os, sys
-computer, relay_url, fingerprint, desktop_raw, relay_raw = sys.argv[1:6]
+computer, relay_url, fingerprint, desktop_raw, relay_raw, listen_token = sys.argv[1:7]
 enroll = json.load(open("/opt/sheprd-server/enrollment.json"))
 desktop = json.loads(desktop_raw) if desktop_raw != "null" else None
 rinfo = json.loads(relay_raw) if relay_raw.strip() else (desktop or {{}})
@@ -770,6 +809,7 @@ payload = {{
     "relays": rinfo.get("relays") or [relay_url],
     "device": enroll.get("device_id") if enroll.get("kind") == "phone" else None,
     "desktop": desktop,
+    "listen_token": listen_token,
 }}
 tmp = "/opt/sheprd-relay/bootstrap/info.json.tmp"
 dst = "/opt/sheprd-relay/bootstrap/info.json"
@@ -790,7 +830,6 @@ if [ -s /opt/sheprd-server/install-agents.sh ]; then
   nohup sudo -u sheprd -H /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
 fi
 "#,
-        listen_token = params.listen_token,
         bootstrap_secret = params.bootstrap_secret,
         core_amd64_url = core_amd64.url,
         core_amd64_sha = core_amd64.sha256,

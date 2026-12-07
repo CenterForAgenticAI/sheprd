@@ -39,7 +39,6 @@ struct ServerDeployTests {
     @Test func rendersParallelCloudInitWithPreEnrolledPhone() throws {
         let rendered = try ServerCloudInit.render(.init(
             serverName: "sheprd-nyc3-1234",
-            listenToken: "tok_abc",
             bootstrapSecret: "sec_xyz",
             phone: .init(
                 deviceID: "dev-phone-1",
@@ -48,7 +47,7 @@ struct ServerDeployTests {
                 dial: "DialPub",
                 tunnel: "TunnelPub"
             ),
-            agents: [.claude, .opencode]
+            agents: [.claude, .opencode, .kimi]
         ))
         #expect(rendered.hasPrefix("#cloud-config\n"))
         #expect(rendered.contains("/opt/sheprd-relay/compose.yml"))
@@ -67,10 +66,28 @@ struct ServerDeployTests {
         #expect(decoded.contains("install_sheprd &"))
         #expect(decoded.contains("install_relay &"))
         #expect(decoded.contains("sheprd-bootstrap-shred"))
-        #expect(decoded.contains("tok_abc"))
+        #expect(decoded.contains("LISTEN_TOKEN=$(openssl rand -hex 24)"))
+        #expect(decoded.contains("sheprd-block-imds.service"))
         #expect(decoded.contains("sec_xyz"))
         #expect(decoded.contains("ensure_cosign"))
         #expect(decoded.contains("\"$COSIGN\" verify-blob"))
+
+        let agentsLine = try #require(
+            rendered
+                .components(separatedBy: "path: /opt/sheprd-server/install-agents.sh\n")
+                .dropFirst()
+                .first?
+                .components(separatedBy: "\n")
+                .first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("content: ") })
+        )
+        let agentsB64 = agentsLine.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "content: ", with: "")
+        let agentsDecoded = try #require(Data(base64Encoded: agentsB64).flatMap { String(data: $0, encoding: .utf8) })
+        #expect(!agentsDecoded.contains("| bash"))
+        #expect(!agentsDecoded.contains("claude.ai/install.sh"))
+        #expect(!agentsDecoded.contains("opencode.ai/install"))
+        #expect(!agentsDecoded.contains("astral.sh/uv/install.sh"))
+        #expect(agentsDecoded.contains("fetch_verified"))
+        #expect(agentsDecoded.contains("npm install --ignore-scripts -g --prefix \"$HOME/.local\""))
 
         let caddyLine = try #require(
             rendered
@@ -102,7 +119,7 @@ struct ServerDeployTests {
         let challenge = DigitalOceanOAuth.pkceChallenge(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
         #expect(challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
 
-        let callback = URL(string: "herdr-remote://oauth/digitalocean?code=abc123&state=st42")!
+        let callback = URL(string: "sheprd://oauth/digitalocean?code=abc123&state=st42")!
         let code = try DigitalOceanOAuth.parseCallback(url: callback, expectedState: "st42")
         #expect(code == "abc123")
 

@@ -47,7 +47,6 @@ class ServerDeployTest {
         val rendered = ServerCloudInit.render(
             ServerCloudInit.Params(
                 serverName = "sheprd-nyc3-1234",
-                listenToken = "tok_abc",
                 bootstrapSecret = "sec_xyz",
                 phone = ServerCloudInit.PhoneEnrollment(
                     deviceId = "dev-android-1",
@@ -56,7 +55,7 @@ class ServerDeployTest {
                     dial = "DialPub",
                     tunnel = "TunnelPub",
                 ),
-                agents = listOf(CodingAgentChoice.CLAUDE, CodingAgentChoice.CODEX),
+                agents = listOf(CodingAgentChoice.CLAUDE, CodingAgentChoice.CODEX, CodingAgentChoice.OPENCODE, CodingAgentChoice.KIMI),
             ),
         )
         assertTrue(rendered.startsWith("#cloud-config\n"))
@@ -73,10 +72,25 @@ class ServerDeployTest {
         assertTrue(decoded.contains("install_sheprd &"))
         assertTrue(decoded.contains("install_relay &"))
         assertTrue(decoded.contains("sheprd-bootstrap-shred"))
-        assertTrue(decoded.contains("tok_abc"))
+        assertTrue(decoded.contains("LISTEN_TOKEN=\$(openssl rand -hex 24)"))
+        assertTrue(decoded.contains("sheprd-block-imds.service"))
         assertTrue(decoded.contains("sec_xyz"))
         assertTrue(decoded.contains("ensure_cosign"))
         assertTrue(decoded.contains("\"\$COSIGN\" verify-blob"))
+
+        val agentsB64 = rendered
+            .substringAfter("path: /opt/sheprd-server/install-agents.sh\n")
+            .lines()
+            .first { it.trim().startsWith("content: ") }
+            .trim()
+            .removePrefix("content: ")
+        val agentsScript = String(Base64.getDecoder().decode(agentsB64), Charsets.UTF_8)
+        assertTrue(!agentsScript.contains("| bash"))
+        assertTrue(!agentsScript.contains("claude.ai/install.sh"))
+        assertTrue(!agentsScript.contains("opencode.ai/install"))
+        assertTrue(!agentsScript.contains("astral.sh/uv/install.sh"))
+        assertTrue(agentsScript.contains("fetch_verified"))
+        assertTrue(agentsScript.contains("npm install --ignore-scripts -g --prefix \"\$HOME/.local\""))
 
         val caddyB64 = rendered
             .substringAfter("path: /opt/sheprd-relay/Caddyfile\n")
@@ -106,7 +120,7 @@ class ServerDeployTest {
         assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", challenge)
 
         val code = DigitalOceanOAuth.parseCallback(
-            "herdr-remote://oauth/digitalocean?code=abc123&state=st42",
+            "sheprd://oauth/digitalocean?code=abc123&state=st42",
             expectedState = "st42",
         ).getOrThrow()
         assertEquals("abc123", code)

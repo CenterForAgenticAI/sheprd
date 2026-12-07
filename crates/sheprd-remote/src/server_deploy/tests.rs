@@ -134,7 +134,6 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     let rendered = render_cloud_init(&CloudInitParams {
         server_name: "sheprd-nyc3-ab12".into(),
         custom_domain: None,
-        listen_token: "listen_tok_123".into(),
         bootstrap_secret: "boot_sec_456".into(),
         enrollment: Some(ClientEnrollment::Phone {
             device_id: "dev-1".into(),
@@ -143,7 +142,12 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
             dial: "DialPub".into(),
             tunnel: "TunnelPub".into(),
         }),
-        agents: vec![CodingAgent::Claude, CodingAgent::Codex],
+        agents: vec![
+            CodingAgent::Claude,
+            CodingAgent::Codex,
+            CodingAgent::OpenCode,
+            CodingAgent::Kimi,
+        ],
     })
     .unwrap();
 
@@ -167,7 +171,9 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(setup.contains("herdr-core.service"));
     assert!(setup.contains("sheprd-remote-control.service"));
     assert!(setup.contains("sheprd-bootstrap-shred"));
-    assert!(setup.contains("listen_tok_123"));
+    assert!(setup.contains("LISTEN_TOKEN=$(openssl rand -hex 24)"));
+    assert!(setup.contains("sheprd-block-imds.service"));
+    assert!(setup.contains("\"listen_token\": listen_token"));
     assert!(setup.contains("boot_sec_456"));
     assert!(setup.contains("write_status"));
     assert!(setup.contains("up -d caddy"));
@@ -188,7 +194,15 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
         .unwrap();
     let agents_script = String::from_utf8(STANDARD.decode(agents_b64).unwrap()).unwrap();
     assert!(!agents_script.contains("nodesource"));
+    assert!(!agents_script.contains("| bash"));
+    assert!(!agents_script.contains("claude.ai/install.sh"));
+    assert!(!agents_script.contains("opencode.ai/install"));
+    assert!(!agents_script.contains("astral.sh/uv/install.sh"));
+    assert!(agents_script.contains("fetch_verified"));
     assert!(agents_script.contains("sha256sum -c -"));
+    assert!(agents_script.contains("downloads.claude.ai/claude-code-releases/"));
+    assert!(agents_script.contains("anomalyco/opencode/releases/download/"));
+    assert!(agents_script.contains("astral-sh/uv/releases/download/"));
     assert!(agents_script.contains("npm install --ignore-scripts -g --prefix \"$HOME/.local\""));
 
     let caddy_b64 = rendered
@@ -294,7 +308,7 @@ fn poll_bootstrap_streams_live_status_and_reads_authenticated_info() {
                 } else {
                     (
                         "200 OK",
-                        r#"{"computer":"sheprd-nyc3-ab12","relay":"https://203-0-113-10.sslip.io","fingerprint":"AA:BB","route":"route1","identity":"ident1","relays":["https://203-0-113-10.sslip.io"]}"#,
+                        r#"{"computer":"sheprd-nyc3-ab12","relay":"https://203-0-113-10.sslip.io","fingerprint":"AA:BB","route":"route1","identity":"ident1","relays":["https://203-0-113-10.sslip.io"],"listen_token":"ltok_from_droplet"}"#,
                     )
                 }
             } else {
@@ -328,6 +342,7 @@ fn poll_bootstrap_streams_live_status_and_reads_authenticated_info() {
     assert!(relay_seen.load(Ordering::Acquire));
     assert_eq!(info.computer, "sheprd-nyc3-ab12");
     assert_eq!(info.route, "route1");
+    assert_eq!(info.listen_token, "ltok_from_droplet");
     let seen = statuses.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].phase, "installing");

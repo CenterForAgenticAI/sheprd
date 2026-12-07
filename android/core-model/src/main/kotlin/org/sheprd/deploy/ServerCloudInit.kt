@@ -45,7 +45,6 @@ object ServerCloudInit {
     data class Params(
         val serverName: String,
         val customDomain: String? = null,
-        val listenToken: String,
         val bootstrapSecret: String,
         val phone: PhoneEnrollment,
         val agents: List<CodingAgentChoice> = listOf(CodingAgentChoice.CLAUDE),
@@ -109,7 +108,7 @@ object ServerCloudInit {
         val enrollB64 = enc.encodeToString(enrollJson.toByteArray(Charsets.UTF_8))
         val agentsB64 = enc.encodeToString(agentsScript(params.agents).toByteArray(Charsets.UTF_8))
         val setupB64 = enc.encodeToString(
-            setupScript(serverName, domain, params.listenToken, params.bootstrapSecret)
+            setupScript(serverName, domain, params.bootstrapSecret)
                 .toByteArray(Charsets.UTF_8),
         )
 
@@ -250,6 +249,16 @@ object ServerCloudInit {
         appendLine("set -uo pipefail")
         appendLine("export HOME=/home/sheprd")
         appendLine("export PATH=\"\$HOME/.local/bin:\$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"")
+        appendLine("mkdir -p \"\$HOME/.local/bin\"")
+        appendLine("case \"\$(uname -m)\" in")
+        appendLine("  x86_64|amd64) ARCH=\"x64\"; UV_TRIPLE=\"x86_64-unknown-linux-gnu\" ;;")
+        appendLine("  aarch64|arm64) ARCH=\"arm64\"; UV_TRIPLE=\"aarch64-unknown-linux-gnu\" ;;")
+        appendLine("  *) ARCH=\"\"; UV_TRIPLE=\"\" ;;")
+        appendLine("esac")
+        appendLine("fetch_verified() {")
+        appendLine("  local url=\"\$1\" sha=\"\$2\" dst=\"\$3\"")
+        appendLine("  [ -n \"\$sha\" ] && curl -fsSL \"\$url\" -o \"\$dst\" && printf '%s  %s\\n' \"\$sha\" \"\$dst\" | sha256sum -c - >/dev/null 2>&1")
+        appendLine("}")
         val npmPackages = mutableListOf<String>()
         for (agent in agents) {
             when (agent) {
@@ -268,22 +277,13 @@ object ServerCloudInit {
             }
         }
         if (npmPackages.isNotEmpty()) {
-            appendLine("if ! command -v npm >/dev/null 2>&1; then")
-            appendLine("  NODE_VER=\"v22.23.5\"")
-            appendLine("  case \"\$(uname -m)\" in")
-            appendLine("    x86_64|amd64) NODE_ARCH=\"x64\"; NODE_SHA=\"c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1\" ;;")
-            appendLine("    aarch64|arm64) NODE_ARCH=\"arm64\"; NODE_SHA=\"8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3\" ;;")
-            appendLine("    *) NODE_ARCH=\"\"; NODE_SHA=\"\" ;;")
-            appendLine("  esac")
-            appendLine("  if [ -n \"\$NODE_ARCH\" ]; then")
-            appendLine("    NODE_TGZ=\"\$(mktemp)\"")
-            appendLine("    if curl -fsSL \"https://nodejs.org/dist/\${NODE_VER}/node-\${NODE_VER}-linux-\${NODE_ARCH}.tar.gz\" -o \"\$NODE_TGZ\" \\")
-            appendLine("      && printf '%s  %s\\n' \"\$NODE_SHA\" \"\$NODE_TGZ\" | sha256sum -c - >/dev/null 2>&1; then")
-            appendLine("      mkdir -p \"\$HOME/.local\"")
-            appendLine("      tar -xzf \"\$NODE_TGZ\" -C \"\$HOME/.local\" --strip-components=1")
-            appendLine("    fi")
-            appendLine("    rm -f \"\$NODE_TGZ\"")
+            appendLine("if ! command -v npm >/dev/null 2>&1 && [ -n \"\$ARCH\" ]; then")
+            appendLine("  NODE_SHA=\"\$([ \"\$ARCH\" = x64 ] && echo c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1 || echo 8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3)\"")
+            appendLine("  NODE_TGZ=\"\$(mktemp)\"")
+            appendLine("  if fetch_verified \"https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-\${ARCH}.tar.gz\" \"\$NODE_SHA\" \"\$NODE_TGZ\"; then")
+            appendLine("    tar -xzf \"\$NODE_TGZ\" -C \"\$HOME/.local\" --strip-components=1")
             appendLine("  fi")
+            appendLine("  rm -f \"\$NODE_TGZ\"")
             appendLine("fi")
         }
         appendLine("PIDS=()")
@@ -294,15 +294,33 @@ object ServerCloudInit {
         for (agent in agents) {
             when (agent) {
                 CodingAgentChoice.CLAUDE -> {
-                    appendLine("( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &")
+                    appendLine("( if ! command -v claude >/dev/null 2>&1 && [ -n \"\$ARCH\" ]; then")
+                    appendLine("  CLAUDE_SHA=\"\$([ \"\$ARCH\" = x64 ] && echo a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026 || echo 50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0)\"")
+                    appendLine("  TMP=\"\$(mktemp)\"")
+                    appendLine("  fetch_verified \"https://downloads.claude.ai/claude-code-releases/2.1.332/linux-\${ARCH}/claude\" \"\$CLAUDE_SHA\" \"\$TMP\" && install -m 0755 \"\$TMP\" \"\$HOME/.local/bin/claude\" || true")
+                    appendLine("  rm -f \"\$TMP\"")
+                    appendLine("fi ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.OPENCODE -> {
-                    appendLine("( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &")
+                    appendLine("( if ! command -v opencode >/dev/null 2>&1 && [ -n \"\$ARCH\" ]; then")
+                    appendLine("  OC_SHA=\"\$([ \"\$ARCH\" = x64 ] && echo 51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff || echo d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e)\"")
+                    appendLine("  TMP=\"\$(mktemp)\"")
+                    appendLine("  fetch_verified \"https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-\${ARCH}.tar.gz\" \"\$OC_SHA\" \"\$TMP\" && tar -xzf \"\$TMP\" -C \"\$HOME/.local/bin\" opencode || true")
+                    appendLine("  rm -f \"\$TMP\"")
+                    appendLine("fi ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.KIMI -> {
-                    appendLine("( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"\$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &")
+                    appendLine("( if ! command -v kimi >/dev/null 2>&1 && [ -n \"\$UV_TRIPLE\" ]; then")
+                    appendLine("  if ! command -v uv >/dev/null 2>&1; then")
+                    appendLine("    UV_SHA=\"\$([ \"\$ARCH\" = x64 ] && echo f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 || echo 0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e)\"")
+                    appendLine("    TMP=\"\$(mktemp)\"")
+                    appendLine("    fetch_verified \"https://github.com/astral-sh/uv/releases/download/0.13.13/uv-\${UV_TRIPLE}.tar.gz\" \"\$UV_SHA\" \"\$TMP\" && tar -xzf \"\$TMP\" -C \"\$HOME/.local/bin\" --strip-components=1 || true")
+                    appendLine("    rm -f \"\$TMP\"")
+                    appendLine("  fi")
+                    appendLine("  command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 kimi-cli || true")
+                    appendLine("fi ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.CODEX, CodingAgentChoice.COPILOT, CodingAgentChoice.GEMINI, CodingAgentChoice.PI -> Unit
@@ -314,7 +332,6 @@ object ServerCloudInit {
     private fun setupScript(
         serverName: String,
         domain: String,
-        listenToken: String,
         bootstrapSecret: String,
     ): String {
         val d = '$'
@@ -326,7 +343,7 @@ object ServerCloudInit {
 
         SERVER_NAME='$serverName'
         CUSTOM_DOMAIN='$domain'
-        LISTEN_TOKEN='$listenToken'
+        LISTEN_TOKEN=${d}(openssl rand -hex 24)
         BOOTSTRAP_SECRET='$bootstrapSecret'
         CORE_AMD64_URL='$HERDR_CORE_AMD64_URL'
         CORE_AMD64_SHA='$HERDR_CORE_AMD64_SHA256'
@@ -423,6 +440,22 @@ object ServerCloudInit {
           DOMAIN="${d}(echo "${d}IP" | tr -d '[:space:]' | tr . -).sslip.io"
         fi
         RELAY_URL="https://${d}{DOMAIN}"
+        iptables -C OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null \
+          || iptables -I OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT || true
+        cat > /etc/systemd/system/sheprd-block-imds.service <<'UNIT'
+        [Unit]
+        Description=Block cloud metadata service for non-root users
+        Before=herdr-core.service sheprd-remote-control.service
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        ExecStart=/bin/sh -c 'iptables -C OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT 2>/dev/null || iptables -I OUTPUT -d 169.254.169.254 -m owner ! --uid-owner 0 -j REJECT'
+
+        [Install]
+        WantedBy=multi-user.target
+        UNIT
+        systemctl daemon-reload && systemctl enable sheprd-block-imds.service || true
         write_status firewall running "Configuring firewall & network..."
         ARCH=${d}(dpkg --print-architecture)
         case "${d}ARCH" in
@@ -682,9 +715,9 @@ object ServerCloudInit {
         STEP_ID="ready"
         write_status ready running "Publishing encrypted bootstrap info..."
 
-        python3 - "${d}SERVER_NAME" "${d}RELAY_URL" "${d}FINGERPRINT" "${d}RELAY_INFO_JSON" <<'PY'
+        python3 - "${d}SERVER_NAME" "${d}RELAY_URL" "${d}FINGERPRINT" "${d}RELAY_INFO_JSON" "${d}LISTEN_TOKEN" <<'PY'
         import json, os, sys
-        computer, relay_url, fingerprint, relay_raw = sys.argv[1:5]
+        computer, relay_url, fingerprint, relay_raw, listen_token = sys.argv[1:6]
         enroll = json.load(open("/opt/sheprd-server/enrollment.json"))
         rinfo = json.loads(relay_raw) if relay_raw.strip() else {}
         payload = {
@@ -695,6 +728,7 @@ object ServerCloudInit {
             "identity": rinfo.get("identity", ""),
             "relays": rinfo.get("relays") or [relay_url],
             "device": enroll.get("device_id"),
+            "listen_token": listen_token,
         }
         tmp = "/opt/sheprd-relay/bootstrap/info.json.tmp"
         dst = "/opt/sheprd-relay/bootstrap/info.json"
