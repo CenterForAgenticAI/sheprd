@@ -184,14 +184,15 @@ mod sysfs {
     const MAX_ATTR_BYTES: u64 = 256;
 
     /// Treats the machine as on battery when a system `Battery` supply is
-    /// present and no `Mains` supply reports `online == "1"`, or when any
-    /// system battery reports `status == "Discharging"`.
+    /// present and no external power supply (`Mains`, `USB*`, `Wireless`,
+    /// `BrickID`) reports `online == "1"`, or when any system battery reports
+    /// `status == "Discharging"`.
     pub(super) fn on_battery(power_supply_dir: &Path) -> bool {
         let Ok(entries) = fs::read_dir(power_supply_dir) else {
             return false;
         };
         let mut has_battery = false;
-        let mut any_mains_online = false;
+        let mut any_external_online = false;
         let mut any_battery_discharging = false;
 
         for entry in entries.take(MAX_SUPPLIES) {
@@ -207,30 +208,41 @@ mod sysfs {
                 // i18n: data
                 continue;
             }
-            match kind.as_str() {
-                "Mains" => {
-                    // i18n: data
-                    if read_trimmed(&path.join("online")).as_deref() == Some("1") {
-                        any_mains_online = true;
-                    }
+            if is_external_supply(&kind) {
+                if read_trimmed(&path.join("online")).as_deref() == Some("1") {
+                    any_external_online = true;
                 }
-                "Battery" => {
-                    // i18n: data
-                    // Empty removable battery bays report `present == "0"`.
-                    if read_trimmed(&path.join("present")).as_deref() == Some("0") {
-                        continue;
-                    }
-                    has_battery = true;
-                    if read_trimmed(&path.join("status")).as_deref() == Some("Discharging") {
-                        // i18n: data
-                        any_battery_discharging = true;
-                    }
+            } else if kind == "Battery" {
+                // i18n: data
+                // Empty removable battery bays report `present == "0"`.
+                if read_trimmed(&path.join("present")).as_deref() == Some("0") {
+                    continue;
                 }
-                _ => {}
+                has_battery = true;
+                if read_trimmed(&path.join("status")).as_deref() == Some("Discharging") {
+                    // i18n: data
+                    any_battery_discharging = true;
+                }
             }
         }
 
-        (has_battery && !any_mains_online) || any_battery_discharging
+        (has_battery && !any_external_online) || any_battery_discharging
+    }
+
+    fn is_external_supply(kind: &str) -> bool {
+        matches!(
+            kind,
+            "Mains" // i18n: data
+                | "USB" // i18n: data
+                | "USB_DCP" // i18n: data
+                | "USB_CDP" // i18n: data
+                | "USB_ACA" // i18n: data
+                | "USB_C" // i18n: data
+                | "USB_PD" // i18n: data
+                | "USB_PD_DRP" // i18n: data
+                | "BrickID" // i18n: data
+                | "Wireless" // i18n: data
+        )
     }
 
     pub(super) fn platform_profile_low_power(path: &Path) -> bool {

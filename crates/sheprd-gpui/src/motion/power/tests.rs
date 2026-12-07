@@ -159,6 +159,47 @@ fn sysfs_discharging_battery_counts_even_with_mains_online() {
 }
 
 #[test]
+fn sysfs_usb_and_usb_c_charging_count_as_external_power() {
+    for usb_type in ["USB\n", "USB_C\n", "USB_PD\n"] {
+        let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+        write_supply(
+            dir.path(),
+            "ucsi-source-psy-USBC000:001",
+            &[("type", usb_type), ("online", "1\n")],
+        );
+        write_supply(
+            dir.path(),
+            "BAT0",
+            &[("type", "Battery\n"), ("status", "Charging\n")],
+        );
+        assert!(
+            !sysfs::on_battery(dir.path()),
+            "online {usb_type} + Charging"
+        );
+
+        write_supply(
+            dir.path(),
+            "BAT0",
+            &[("type", "Battery\n"), ("status", "Full\n")],
+        );
+        assert!(!sysfs::on_battery(dir.path()), "online {usb_type} + Full");
+
+        // Unplugged USB-C charger with unknown battery status => on battery.
+        write_supply(
+            dir.path(),
+            "ucsi-source-psy-USBC000:001",
+            &[("type", usb_type), ("online", "0\n")],
+        );
+        write_supply(
+            dir.path(),
+            "BAT0",
+            &[("type", "Battery\n"), ("status", "Unknown\n")],
+        );
+        assert!(sysfs::on_battery(dir.path()), "offline {usb_type}");
+    }
+}
+
+#[test]
 fn sysfs_multiple_mains_absent_and_peripheral_batteries() {
     let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
     // One offline mains + one online mains + charging battery => plugged in.

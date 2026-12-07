@@ -1,6 +1,4 @@
-use super::portal::{
-    GNOME_KEY, GNOME_NAMESPACE, KDE_KEY, KDE_NAMESPACE, PortalMotion, SettingUpdate, kde_factor_str,
-};
+use super::portal::{PortalMotion, SettingUpdate, kde_factor_str};
 
 #[test]
 fn portal_motion_combines_gnome_and_kde_transitions() {
@@ -46,7 +44,9 @@ fn kde_factor_strings_parse_zero_as_reduced() {
 
 #[cfg(target_os = "linux")]
 mod linux_portal {
-    use super::super::linux::{parse_setting_value, parse_signal};
+    use super::super::linux::{
+        GNOME_KEY, GNOME_NAMESPACE, KDE_KEY, KDE_NAMESPACE, parse_setting_value, parse_signal,
+    };
     use super::*;
     use oo7::zbus::{self, Message, zvariant::Value};
 

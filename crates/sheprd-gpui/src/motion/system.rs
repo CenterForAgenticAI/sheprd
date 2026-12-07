@@ -74,16 +74,11 @@ mod macos {
     }
 }
 
-/// Portal namespaces, keys, and state combining GNOME and KDE Reduce Motion
-/// preferences. Kept independent of D-Bus so state transitions and text
-/// parsing test on every platform.
+/// Portal state combining GNOME and KDE Reduce Motion preferences. Kept
+/// independent of D-Bus so state transitions and text parsing test on every
+/// platform.
 #[cfg(any(target_os = "linux", test))]
 mod portal {
-    pub(super) const GNOME_NAMESPACE: &str = "org.gnome.desktop.interface";
-    pub(super) const GNOME_KEY: &str = "enable-animations";
-    pub(super) const KDE_NAMESPACE: &str = "org.kde.kdeglobals.KDE"; // i18n: data
-    pub(super) const KDE_KEY: &str = "AnimationDurationFactor"; // i18n: data
-
     /// A parsed Reduce Motion update from one desktop setting key.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(super) enum SettingUpdate {
@@ -128,10 +123,7 @@ mod portal {
 /// session bus: GNOME's `enable-animations` and KDE's `AnimationDurationFactor`.
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::portal::{
-        GNOME_KEY, GNOME_NAMESPACE, KDE_KEY, KDE_NAMESPACE, PortalMotion, SettingUpdate,
-        kde_factor_str,
-    };
+    use super::portal::{PortalMotion, SettingUpdate, kde_factor_str};
     use futures_lite::{StreamExt, future::or};
     use gpui::{App, BackgroundExecutor};
     use oo7::zbus::{
@@ -140,6 +132,11 @@ mod linux {
         zvariant::{OwnedValue, Value},
     };
     use std::{future::Future, time::Duration};
+
+    pub(super) const GNOME_NAMESPACE: &str = "org.gnome.desktop.interface";
+    pub(super) const GNOME_KEY: &str = "enable-animations";
+    pub(super) const KDE_NAMESPACE: &str = "org.kde.kdeglobals.KDE"; // i18n: data
+    pub(super) const KDE_KEY: &str = "AnimationDurationFactor"; // i18n: data
 
     const PORTAL_NAME: &str = "org.freedesktop.portal.Desktop"; // i18n: data
     const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
