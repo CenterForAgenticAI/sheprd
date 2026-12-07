@@ -9,10 +9,13 @@ import UIKit
 struct AgentBanner: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the card is in its window, or `.null` with none shown: the
+    /// window takes the touches there alone.
+    var onFrame: (CGRect) -> Void = { _ in }
 
     var body: some View {
         // Nothing shows behind the lock, whose cover is above this window.
-        let banner = LockState.shared.hidesNames ? nil : (model.agents.guide ?? model.agents.banner)
+        let banner = LockState.shared.hidesNames ? nil : model.agents.visibleBanner
         let guiding = model.agents.guide != nil
         Group {
             if let banner {
@@ -20,6 +23,8 @@ struct AgentBanner: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         if model.agents.guide != nil { model.agents.guideHeight = height }
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame($0) }
+                    .onDisappear { onFrame(.null) }
                     // A guide's bar, which the app is pushed below, reads
                     // as part of the screen rather than a gap above it.
                     .background(alignment: .bottom) {
@@ -33,9 +38,9 @@ struct AgentBanner: View {
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.35), value: banner)
         .task(id: banner?.id) {
-            guard let banner, model.agents.guide == nil else { return }
+            guard let banner, banner.id != model.agents.guide?.id else { return }
             try? await Task.sleep(for: banner.shown)
-            if !Task.isCancelled, model.agents.banner?.id == banner.id { model.agents.banner = nil }
+            if !Task.isCancelled { model.agents.dismiss(banner) }
         }
     }
 
@@ -53,13 +58,6 @@ struct AgentBanner: View {
                     HStack(spacing: 4) {
                         Text(banner.computer).fontWeight(.semibold).foregroundStyle(.primary)
                         Text("· Agent").foregroundStyle(.secondary)
-                        if opens {
-                            Spacer(minLength: 4)
-                            Text("Open chat").foregroundStyle(.tint)
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.tint)
-                        }
                     }
                     .font(.caption)
                     .lineLimit(1)
@@ -70,10 +68,27 @@ struct AgentBanner: View {
                     .lineLimit(banner.note ? 2 : 1)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if opens {
+                    // A button of its own, as big as a finger: a caption
+                    // beside the computer's name was too small to find.
+                    Button { model.agents.tapped(banner, model: model) } label: {
+                        HStack(spacing: 4) {
+                            Text("Open chat")
+                            Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                        .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .padding(.top, 6)
+                }
             }
             Button {
-                model.agents.banner = nil
-                model.agents.clearGuide()
+                model.agents.dismiss(banner)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
@@ -98,8 +113,7 @@ struct AgentBanner: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(opens ? "Opens the agent's chat" : "Dismisses it")
         .accessibilityAction(named: "Dismiss") {
-            model.agents.banner = nil
-            model.agents.clearGuide()
+            model.agents.dismiss(banner)
         }
     }
 }
@@ -124,7 +138,7 @@ enum AgentBannerWindows {
             let host = UIHostingController(
                 // Along the top, as an overlay would put it; the empty
                 // rest takes no touches, so they fall through.
-                rootView: AgentBanner()
+                rootView: AgentBanner(onFrame: { [weak window] in window?.touchable = $0 })
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .environment(model)
             )
@@ -136,11 +150,16 @@ enum AgentBannerWindows {
     }
 }
 
-/// A window that takes only the touches its content takes: anywhere else
-/// falls through to the app below.
-private final class PassThroughWindow: UIWindow {
+/// A window that takes only the touches on its banner: anywhere else falls
+/// through to the app below. SwiftUI content hit-tests as its hosting view
+/// itself, so the banner's frame, not the view hit, says which are its.
+final class PassThroughWindow: UIWindow {
+    /// The banner's frame in this window; `.null`, which holds no point,
+    /// while none shows.
+    var touchable: CGRect = .null
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        return hit === rootViewController?.view ? nil : hit
+        guard touchable.contains(point) else { return nil }
+        return super.hitTest(point, with: event)
     }
 }
