@@ -272,6 +272,8 @@ class GitHubCoordinator(
 
         return refreshMutex.withLock {
             val latest = settings.value
+            val latestHost = latest.githubHost.trim().lowercase().ifEmpty { "github.com" }
+            if (latestHost != host) return@withLock ""
             val latestExp = latest.githubTokenExpiresAtMs
             if (latest.githubToken.isNotBlank() && (latestExp == 0L || System.currentTimeMillis() + RENEWAL_MARGIN_MS < latestExp)) {
                 return@withLock latest.githubToken
@@ -289,18 +291,24 @@ class GitHubCoordinator(
             when (result) {
                 is DeviceFlowPollResult.Authorized -> {
                     val nextExp = result.expiresInSec?.let { System.currentTimeMillis() + it * 1000L } ?: 0L
+                    var persistedForHost = false
                     repository.updateSettings {
+                        val curHost = it.githubHost.trim().lowercase().ifEmpty { "github.com" }
+                        if (curHost != host) return@updateSettings it
+                        persistedForHost = true
                         it.copy(
                             githubToken = result.accessToken,
                             githubRefreshToken = result.refreshToken ?: it.githubRefreshToken,
                             githubTokenExpiresAtMs = nextExp,
                         )
                     }
-                    result.accessToken
+                    if (persistedForHost) result.accessToken else ""
                 }
                 is DeviceFlowPollResult.RefreshRejected -> {
                     Log.w(TAG, "GitHub refresh token rejected; clearing expired own sign-in")
                     repository.updateSettings {
+                        val curHost = it.githubHost.trim().lowercase().ifEmpty { "github.com" }
+                        if (curHost != host) return@updateSettings it
                         it.copy(
                             githubToken = "",
                             githubRefreshToken = "",

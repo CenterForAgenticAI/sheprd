@@ -25,10 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Storage
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.launch
 import org.sheprd.model.RowLines
+import org.sheprd.model.ShortcutSort
 import org.sheprd.model.TextShortcut
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.UserSettings
@@ -190,6 +194,38 @@ internal fun ChatsSettingsPage(
             }
         }
 
+        item(key = "shortcut_order") {
+            SettingsSectionHeader(title = "Shortcut Order")
+            SettingsCardItem(position = SettingsItemPosition.SINGLE) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ShortcutSort.entries.forEachIndexed { idx, mode ->
+                            SegmentedButton(
+                                selected = settings.shortcuts.sort == mode,
+                                onClick = {
+                                    onUpdate { s ->
+                                        s.copy(shortcuts = s.shortcuts.withSort(mode, System.currentTimeMillis()))
+                                    }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(idx, ShortcutSort.entries.size),
+                                label = { Text(mode.title) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Pinned shortcuts always stay at the top.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         item(key = "add_shortcut") {
             SettingsSectionHeader(title = "New Text Shortcut")
             SettingsCardItem(position = SettingsItemPosition.SINGLE) {
@@ -255,29 +291,84 @@ internal fun ChatsSettingsPage(
                 )
             }
         } else {
-            val list = settings.shortcuts.shortcuts
-            itemsIndexed(list, key = { _, sc -> sc.id }) { index, sc ->
-                SettingsCardItem(position = settingsPositionFor(index, list.size)) {
+            val orderedShortcuts = settings.shortcuts.ordered()
+            val manualOrder = settings.shortcuts.sort == ShortcutSort.MANUAL
+            itemsIndexed(orderedShortcuts, key = { _, sc -> sc.id }) { index, sc ->
+                val canMoveUp = manualOrder && index > 0 && orderedShortcuts[index - 1].pinned == sc.pinned
+                val canMoveDown = manualOrder && index + 1 < orderedShortcuts.size && orderedShortcuts[index + 1].pinned == sc.pinned
+                SettingsCardItem(position = settingsPositionFor(index, orderedShortcuts.size)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            SettingsStatusPill(
-                                text = sc.trigger,
-                                color = SettingsAccents.Chats,
-                                monospace = true,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                SettingsStatusPill(
+                                    text = sc.trigger,
+                                    color = SettingsAccents.Chats,
+                                    monospace = true,
+                                )
+                                if (sc.pinned) {
+                                    SettingsStatusPill(
+                                        text = "Pinned",
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
                             Text(
                                 text = sc.expansion,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (manualOrder) {
+                            IconButton(
+                                enabled = canMoveUp,
+                                onClick = {
+                                    onUpdate { s ->
+                                        s.copy(shortcuts = s.shortcuts.moving(sc.id, up = true, nowMs = System.currentTimeMillis()))
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowUpward,
+                                    contentDescription = "Move shortcut up",
+                                )
+                            }
+                            IconButton(
+                                enabled = canMoveDown,
+                                onClick = {
+                                    onUpdate { s ->
+                                        s.copy(shortcuts = s.shortcuts.moving(sc.id, up = false, nowMs = System.currentTimeMillis()))
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDownward,
+                                    contentDescription = "Move shortcut down",
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                onUpdate { s ->
+                                    s.copy(shortcuts = s.shortcuts.togglingPin(sc.id, System.currentTimeMillis()))
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = if (sc.pinned) "Unpin shortcut" else "Pin shortcut",
+                                tint = if (sc.pinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         IconButton(

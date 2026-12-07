@@ -551,10 +551,6 @@ class GitHubClient(
         )
     }
 
-    private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
-    private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray
-    private fun JsonElement?.asPrim(): JsonPrimitive? = this as? JsonPrimitive
-
     internal data class IssueSearchGroup(
         val suffix: String,
         val recentNames: List<String>,
@@ -655,17 +651,17 @@ class GitHubClient(
         }
 
         internal fun parseContributedResponse(root: JsonObject, sanitizedRepos: List<String>): List<String> {
-            val data = root["data"]?.jsonObject ?: error(graphqlErrorMessage(root) ?: "Missing GraphQL data")
+            val data = root["data"].asObj() ?: error(graphqlErrorMessage(root) ?: "Missing GraphQL data")
             val contributed = HashSet<String>()
-            val nodes = data["viewer"]?.jsonObject
-                ?.get("repositoriesContributedTo")?.jsonObject
-                ?.get("nodes")?.jsonArray
+            val nodes = data["viewer"].asObj()
+                ?.get("repositoriesContributedTo").asObj()
+                ?.get("nodes").asArr()
             nodes?.take(CONTRIBUTED_LIMIT)?.forEach { el ->
-                val name = (el as? JsonObject)?.get("nameWithOwner")?.jsonPrimitive?.contentOrNull
+                val name = el.asObj()?.get("nameWithOwner").asPrim()?.contentOrNull
                 if (!name.isNullOrBlank()) contributed.add(name.lowercase())
             }
             sanitizedRepos.forEachIndexed { idx, full ->
-                val perm = data["r$idx"]?.jsonObject?.get("viewerPermission")?.jsonPrimitive?.contentOrNull
+                val perm = data["r$idx"].asObj()?.get("viewerPermission").asPrim()?.contentOrNull
                 if (perm != null && perm in TEAM_PERMISSIONS) {
                     contributed.add(full)
                 }
@@ -679,18 +675,18 @@ class GitHubClient(
             spec: IssueSearchSpec,
             states: Set<IssueFilter.State>,
         ): IssueLists {
-            val data = root["data"]?.jsonObject ?: error(graphqlErrorMessage(root) ?: "Missing GraphQL data")
+            val data = root["data"].asObj() ?: error(graphqlErrorMessage(root) ?: "Missing GraphQL data")
             val viewer = GitHubTextSanitizer.validName(
-                data["viewer"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+                data["viewer"].asObj()?.get("login").asPrim()?.contentOrNull
             )?.lowercase()
 
             val merged = LinkedHashMap<String, GitHubIssueSummary>()
             var recentTotal = 0
 
             fun ingest(searchObj: JsonObject, markAssigned: Boolean, markCreated: Boolean) {
-                val nodes = searchObj["nodes"]?.jsonArray ?: return
+                val nodes = searchObj["nodes"].asArr() ?: return
                 for (el in nodes.take(ISSUE_LIMIT)) {
-                    val obj = el as? JsonObject ?: continue
+                    val obj = el.asObj() ?: continue
                     val parsed = parseIssueNode(obj, host, viewer) ?: continue
                     val issue = parsed.copy(
                         isAssignedToMe = parsed.isAssignedToMe || markAssigned,
@@ -709,14 +705,14 @@ class GitHubClient(
             }
 
             for (group in spec.groups) {
-                val assigned = data["assigned${group.suffix}"]?.jsonObject
-                val created = data["created${group.suffix}"]?.jsonObject
-                val recents = if (spec.searchesRecent) group.recentNames.map { data[it]?.jsonObject } else emptyList()
+                val assigned = data["assigned${group.suffix}"].asObj()
+                val created = data["created${group.suffix}"].asObj()
+                val recents = if (spec.searchesRecent) group.recentNames.map { data[it].asObj() } else emptyList()
                 if (assigned == null || created == null || recents.any { it == null }) {
                     error(graphqlErrorMessage(root) ?: "Incomplete issue search response")
                 }
                 for (recent in recents.filterNotNull()) {
-                    val count = (recent["issueCount"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, 1_000_000)
+                    val count = (recent["issueCount"].asPrim()?.intOrNull ?: 0).coerceIn(0, 1_000_000)
                     recentTotal += count
                     ingest(recent, markAssigned = false, markCreated = false)
                 }
@@ -738,48 +734,48 @@ class GitHubClient(
             owner: String,
             repo: String,
         ): IssueDetail {
-            val repoObj = root["data"]?.jsonObject?.get("repository")?.jsonObject
+            val repoObj = root["data"].asObj()?.get("repository").asObj()
                 ?: error(graphqlErrorMessage(root) ?: "Repository not found")
-            val issueObj = repoObj["issue"]?.jsonObject
+            val issueObj = repoObj["issue"].asObj()
                 ?: error(graphqlErrorMessage(root) ?: "Issue not found")
-            val number = issueObj["number"]?.jsonPrimitive?.longOrNull ?: error("Malformed issue number")
+            val number = issueObj["number"].asPrim()?.longOrNull ?: error("Malformed issue number")
             if (number <= 0L) error("Malformed issue number")
 
-            val timelineObj = issueObj["timelineItems"]?.jsonObject
-            val rawNodes = timelineObj?.get("nodes")?.jsonArray.orEmpty()
+            val timelineObj = issueObj["timelineItems"].asObj()
+            val rawNodes = timelineObj?.get("nodes").asArr().orEmpty()
             val items = rawNodes.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
+                val obj = el.asObj() ?: return@mapNotNull null
                 parseTimelineItem(obj)
             }
-            val hasPrev = timelineObj?.get("pageInfo")?.jsonObject?.get("hasPreviousPage")?.jsonPrimitive?.booleanOrNull == true
-            val totalCount = timelineObj?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0
+            val hasPrev = timelineObj?.get("pageInfo").asObj()?.get("hasPreviousPage").asPrim()?.booleanOrNull == true
+            val totalCount = timelineObj?.get("totalCount").asPrim()?.intOrNull ?: 0
             val earlier = if (hasPrev) (totalCount - rawNodes.size).coerceAtLeast(0) else 0
 
-            val rawUrl = issueObj["url"]?.jsonPrimitive?.contentOrNull
+            val rawUrl = issueObj["url"].asPrim()?.contentOrNull
             val safeUrl = GitHubTextSanitizer.validHttpsUrl(rawUrl) ?: "https://$host/$owner/$repo/issues/$number"
 
             return IssueDetail(
-                id = GitHubTextSanitizer.validNodeId(issueObj["id"]?.jsonPrimitive?.contentOrNull),
+                id = GitHubTextSanitizer.validNodeId(issueObj["id"].asPrim()?.contentOrNull),
                 host = host,
                 owner = owner,
                 repo = repo,
                 number = number,
-                title = GitHubTextSanitizer.cleanLine(issueObj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                title = GitHubTextSanitizer.cleanLine(issueObj["title"].asPrim()?.contentOrNull.orEmpty()),
                 url = safeUrl,
-                state = GitHubIssueState.fromWire(issueObj["state"]?.jsonPrimitive?.contentOrNull),
-                stateReason = GitHubIssueStateReason.fromWire(issueObj["stateReason"]?.jsonPrimitive?.contentOrNull),
+                state = GitHubIssueState.fromWire(issueObj["state"].asPrim()?.contentOrNull),
+                stateReason = GitHubIssueStateReason.fromWire(issueObj["stateReason"].asPrim()?.contentOrNull),
                 author = GitHubTextSanitizer.validName(
-                    issueObj["author"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+                    issueObj["author"].asObj()?.get("login").asPrim()?.contentOrNull
                 ),
                 body = GitHubTextSanitizer.cleanBody(
-                    issueObj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    issueObj["body"].asPrim()?.contentOrNull.orEmpty(),
                     limit = GitHubTextSanitizer.MAX_BODY_LEN,
                 ),
-                viewerCanReact = issueObj["viewerCanReact"]?.jsonPrimitive?.booleanOrNull == true,
-                reactions = parseReactionGroups(issueObj["reactionGroups"]?.jsonArray),
-                createdAt = issueObj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                labels = parseIssueLabels(issueObj["labels"]?.jsonObject?.get("nodes")?.jsonArray, DETAIL_LABEL_LIMIT),
-                assignees = parseLogins(issueObj["assignees"]?.jsonObject?.get("nodes")?.jsonArray, DETAIL_ASSIGNEE_LIMIT),
+                viewerCanReact = issueObj["viewerCanReact"].asPrim()?.booleanOrNull == true,
+                reactions = parseReactionGroups(issueObj["reactionGroups"].asArr()),
+                createdAt = issueObj["createdAt"].asPrim()?.contentOrNull.orEmpty(),
+                labels = parseIssueLabels(issueObj["labels"].asObj()?.get("nodes").asArr(), DETAIL_LABEL_LIMIT),
+                assignees = parseLogins(issueObj["assignees"].asObj()?.get("nodes").asArr(), DETAIL_ASSIGNEE_LIMIT),
                 timeline = items,
                 earlierItems = earlier,
             )
@@ -787,27 +783,27 @@ class GitHubClient(
 
         internal fun parseReactionResponse(root: JsonObject, add: Boolean): List<ReactionGroup> {
             val op = if (add) "addReaction" else "removeReaction"
-            val groups = root["data"]?.jsonObject
-                ?.get(op)?.jsonObject
-                ?.get("subject")?.jsonObject
-                ?.get("reactionGroups")?.jsonArray
+            val groups = root["data"].asObj()
+                ?.get(op).asObj()
+                ?.get("subject").asObj()
+                ?.get("reactionGroups").asArr()
                 ?: error(graphqlErrorMessage(root) ?: "Reaction update failed")
             return parseReactionGroups(groups)
         }
 
         private fun parseIssueNode(obj: JsonObject, host: String, viewer: String?): GitHubIssueSummary? {
-            val number = obj["number"]?.jsonPrimitive?.longOrNull ?: return null
+            val number = obj["number"].asPrim()?.longOrNull ?: return null
             if (number <= 0L) return null
-            val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull ?: return null
-            val repoObj = obj["repository"]?.jsonObject ?: return null
+            val rawTitle = obj["title"].asPrim()?.contentOrNull ?: return null
+            val repoObj = obj["repository"].asObj() ?: return null
             val owner = GitHubTextSanitizer.validName(
-                repoObj["owner"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+                repoObj["owner"].asObj()?.get("login").asPrim()?.contentOrNull
             ) ?: return null
-            val repo = GitHubTextSanitizer.validName(repoObj["name"]?.jsonPrimitive?.contentOrNull) ?: return null
+            val repo = GitHubTextSanitizer.validName(repoObj["name"].asPrim()?.contentOrNull) ?: return null
             val author = GitHubTextSanitizer.validName(
-                obj["author"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+                obj["author"].asObj()?.get("login").asPrim()?.contentOrNull
             )
-            val assignees = parseLogins(obj["assignees"]?.jsonObject?.get("nodes")?.jsonArray, ISSUE_ASSIGNEE_LIMIT)
+            val assignees = parseLogins(obj["assignees"].asObj()?.get("nodes").asArr(), ISSUE_ASSIGNEE_LIMIT)
             val createdByMe = viewer != null && author?.equals(viewer, ignoreCase = true) == true
             val assignedToMe = viewer != null && assignees.any { it.equals(viewer, ignoreCase = true) }
 
@@ -818,14 +814,14 @@ class GitHubClient(
                 number = number,
                 title = GitHubTextSanitizer.cleanLine(rawTitle, GitHubTextSanitizer.MAX_TITLE_LEN),
                 url = "https://$host/$owner/$repo/issues/$number",
-                state = GitHubIssueState.fromWire(obj["state"]?.jsonPrimitive?.contentOrNull),
-                stateReason = GitHubIssueStateReason.fromWire(obj["stateReason"]?.jsonPrimitive?.contentOrNull),
+                state = GitHubIssueState.fromWire(obj["state"].asPrim()?.contentOrNull),
+                stateReason = GitHubIssueStateReason.fromWire(obj["stateReason"].asPrim()?.contentOrNull),
                 author = author,
                 assignees = assignees,
-                labels = parseIssueLabels(obj["labels"]?.jsonObject?.get("nodes")?.jsonArray, ISSUE_LABEL_LIMIT),
-                commentCount = (obj["comments"]?.jsonObject?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0)
+                labels = parseIssueLabels(obj["labels"].asObj()?.get("nodes").asArr(), ISSUE_LABEL_LIMIT),
+                commentCount = (obj["comments"].asObj()?.get("totalCount").asPrim()?.intOrNull ?: 0)
                     .coerceIn(0, 1_000_000),
-                updatedAt = obj["updatedAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                updatedAt = obj["updatedAt"].asPrim()?.contentOrNull.orEmpty(),
                 isAssignedToMe = assignedToMe,
                 isCreatedByMe = createdByMe,
             )
@@ -836,11 +832,11 @@ class GitHubClient(
             val seen = HashSet<String>()
             val out = ArrayList<GitHubIssueLabel>()
             for (el in nodes.take(limit)) {
-                val obj = el as? JsonObject ?: continue
-                val rawName = obj["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                val obj = el.asObj() ?: continue
+                val rawName = obj["name"].asPrim()?.contentOrNull ?: continue
                 val name = GitHubTextSanitizer.cleanLine(rawName, GitHubTextSanitizer.MAX_LABEL_LEN)
                 if (name.isEmpty() || !seen.add(name.lowercase())) continue
-                val color = GitHubTextSanitizer.validHexColor(obj["color"]?.jsonPrimitive?.contentOrNull)
+                val color = GitHubTextSanitizer.validHexColor(obj["color"].asPrim()?.contentOrNull)
                 out.add(GitHubIssueLabel(name = name, color = color))
             }
             return out
@@ -851,8 +847,8 @@ class GitHubClient(
             val seen = HashSet<String>()
             val out = ArrayList<String>()
             for (el in nodes.take(limit)) {
-                val obj = el as? JsonObject ?: continue
-                val login = GitHubTextSanitizer.validName(obj["login"]?.jsonPrimitive?.contentOrNull) ?: continue
+                val obj = el.asObj() ?: continue
+                val login = GitHubTextSanitizer.validName(obj["login"].asPrim()?.contentOrNull) ?: continue
                 if (seen.add(login.lowercase())) out.add(login)
             }
             return out
@@ -861,66 +857,66 @@ class GitHubClient(
         private fun parseReactionGroups(nodes: JsonArray?): List<ReactionGroup> {
             if (nodes == null) return emptyList()
             return nodes.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val content = ReactionContent.fromWire(obj["content"]?.jsonPrimitive?.contentOrNull)
+                val obj = el.asObj() ?: return@mapNotNull null
+                val content = ReactionContent.fromWire(obj["content"].asPrim()?.contentOrNull)
                     ?: return@mapNotNull null
-                val count = obj["reactors"]?.jsonObject?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0
+                val count = obj["reactors"].asObj()?.get("totalCount").asPrim()?.intOrNull ?: 0
                 if (count <= 0) return@mapNotNull null
-                val reacted = obj["viewerHasReacted"]?.jsonPrimitive?.booleanOrNull == true
+                val reacted = obj["viewerHasReacted"].asPrim()?.booleanOrNull == true
                 ReactionGroup(content = content, count = count, viewerHasReacted = reacted)
             }
         }
 
         private fun parseTimelineItem(obj: JsonObject): IssueTimelineItem? {
-            val type = obj["__typename"]?.jsonPrimitive?.contentOrNull ?: return null
+            val type = obj["__typename"].asPrim()?.contentOrNull ?: return null
             val actor = GitHubTextSanitizer.validName(
-                (obj["author"]?.jsonObject ?: obj["actor"]?.jsonObject)?.get("login")?.jsonPrimitive?.contentOrNull
+                (obj["author"].asObj() ?: obj["actor"].asObj())?.get("login").asPrim()?.contentOrNull
             )
-            val date = obj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "$type:$date:${actor.orEmpty()}"
+            val date = obj["createdAt"].asPrim()?.contentOrNull.orEmpty()
+            val id = obj["id"].asPrim()?.contentOrNull?.takeIf { it.isNotBlank() } ?: "$type:$date:${actor.orEmpty()}"
             val kind: IssueTimelineItem.Kind = when (type) {
                 "IssueComment" -> IssueTimelineItem.Kind.Comment(
                     body = GitHubTextSanitizer.cleanBody(
-                        obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        obj["body"].asPrim()?.contentOrNull.orEmpty(),
                         limit = GitHubTextSanitizer.MAX_COMMENT_LEN,
                     ),
                 )
 
                 "LabeledEvent" -> {
-                    val labelObj = obj["label"]?.jsonObject ?: return null
+                    val labelObj = obj["label"].asObj() ?: return null
                     val name = GitHubTextSanitizer.cleanLine(
-                        labelObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        labelObj["name"].asPrim()?.contentOrNull.orEmpty(),
                         GitHubTextSanitizer.MAX_LABEL_LEN,
                     )
                     if (name.isEmpty()) return null
-                    val color = GitHubTextSanitizer.validHexColor(labelObj["color"]?.jsonPrimitive?.contentOrNull)
+                    val color = GitHubTextSanitizer.validHexColor(labelObj["color"].asPrim()?.contentOrNull)
                     IssueTimelineItem.Kind.Labeled(GitHubIssueLabel(name, color))
                 }
 
                 "AssignedEvent" -> {
                     val login = GitHubTextSanitizer.validName(
-                        obj["assignee"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+                        obj["assignee"].asObj()?.get("login").asPrim()?.contentOrNull
                     ) ?: return null
                     IssueTimelineItem.Kind.Assigned(login)
                 }
 
                 "CrossReferencedEvent" -> {
-                    val source = obj["source"]?.jsonObject ?: return null
-                    val number = source["number"]?.jsonPrimitive?.longOrNull ?: return null
+                    val source = obj["source"].asObj() ?: return null
+                    val number = source["number"].asPrim()?.longOrNull ?: return null
                     if (number <= 0L) return null
                     val title = GitHubTextSanitizer.cleanLine(
-                        source["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        source["title"].asPrim()?.contentOrNull.orEmpty(),
                         GitHubTextSanitizer.MAX_CROSS_REF_TITLE_LEN,
                     )
                     IssueTimelineItem.Kind.CrossReferenced(
                         number = number,
                         title = title,
-                        isPullRequest = source["__typename"]?.jsonPrimitive?.contentOrNull == "PullRequest",
+                        isPullRequest = source["__typename"].asPrim()?.contentOrNull == "PullRequest",
                     )
                 }
 
                 "ClosedEvent" -> IssueTimelineItem.Kind.Closed(
-                    reason = GitHubIssueStateReason.fromWire(obj["stateReason"]?.jsonPrimitive?.contentOrNull),
+                    reason = GitHubIssueStateReason.fromWire(obj["stateReason"].asPrim()?.contentOrNull),
                 )
 
                 "ReopenedEvent" -> IssueTimelineItem.Kind.Reopened
@@ -930,7 +926,11 @@ class GitHubClient(
         }
 
         private fun graphqlErrorMessage(root: JsonObject): String? =
-            root["errors"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+            root["errors"].asArr()?.firstOrNull().asObj()?.get("message").asPrim()?.contentOrNull
+
+        private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
+        private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray
+        private fun JsonElement?.asPrim(): JsonPrimitive? = this as? JsonPrimitive
 
         /** Sample PRs for Demo Mode so users can inspect PRs before signing in. */
         val demoLists: PullRequestLists = PullRequestLists(

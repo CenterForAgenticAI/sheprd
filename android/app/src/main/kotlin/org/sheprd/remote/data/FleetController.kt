@@ -160,16 +160,22 @@ class FleetController(
         },
     )
 
+    private class ChatFlushState {
+        val queue = mutableListOf<CursorChange>()
+        var scheduled = false
+        var job: Job? = null
+    }
+
     private val chats = ConcurrentHashMap<PaneKey, MutableStateFlow<ChatViewState>>()
-    private val pendingChatChanges = ConcurrentHashMap<PaneKey, MutableList<CursorChange>>()
-    private val chatFlushJobs = ConcurrentHashMap<PaneKey, Job>()
+    private val chatFlushes = ConcurrentHashMap<PaneKey, ChatFlushState>()
     private val terms = ConcurrentHashMap<PaneKey, MutableStateFlow<TermViewState>>()
     private val activeLinks = ConcurrentHashMap<String, LinkRunner>()
     private val cachedSessions = ConcurrentHashMap<String, Pair<RemoteClient, String>>()
     private val subscribedViews = ConcurrentHashMap<String, MutableSet<LiveView>>()
+    private val surfaceSyncLock = Any()
+    private var surfaceSyncDirty = false
+    private var surfaceSyncRunning = false
     @Volatile private var cacheSaveJob: Job? = null
-    @Volatile private var surfaceSyncJob: Job? = null
-    @Volatile private var lastSurfaceSignature: String? = null
     @Volatile private var prRefreshJob: Job? = null
     @Volatile private var issueRefreshJob: Job? = null
 
@@ -441,8 +447,7 @@ class FleetController(
     }
 
     fun closeChat(key: PaneKey) {
-        chatFlushJobs.remove(key)?.cancel()
-        pendingChatChanges.remove(key)
+        resetChatFlush(key)
         if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Chat(key.pane))
     }
 
@@ -976,8 +981,7 @@ class FleetController(
 
             is LiveEvent.ChatSnapshotEvent -> {
                 val key = PaneKey(device, event.pane)
-                chatFlushJobs.remove(key)?.cancel()
-                pendingChatChanges.remove(key)
+                resetChatFlush(key)
                 chats.getOrPut(key) { MutableStateFlow(ChatViewState(key)) }.value =
                     ChatViewState(key, event.transcript, event.cursor, event.connected, null)
             }
@@ -989,13 +993,14 @@ class FleetController(
 
             is LiveEvent.ChatChanges -> {
                 val key = PaneKey(device, event.pane)
-                val queue = pendingChatChanges.getOrPut(key) { mutableListOf() }
-                synchronized(queue) { queue.addAll(event.changes) }
-                if (chatFlushJobs[key]?.isActive != true) {
-                    chatFlushJobs[key] = scope.launch {
-                        // Coalesce bursty streaming token deltas into ~25 Hz state emissions.
-                        delay(40L)
-                        flushChatChanges(key)
+                val flush = chatFlushes.getOrPut(key) { ChatFlushState() }
+                synchronized(flush) {
+                    flush.queue.addAll(event.changes)
+                    if (!flush.scheduled) {
+                        flush.scheduled = true
+                        flush.job = scope.launch {
+                            drainChatChangesLoop(key, flush)
+                        }
                     }
                 }
             }
@@ -1040,22 +1045,65 @@ class FleetController(
         }
     }
 
-    private fun flushChatChanges(key: PaneKey) {
-        val queue = pendingChatChanges[key] ?: return
-        val batch = synchronized(queue) {
-            if (queue.isEmpty()) return
-            val copy = queue.toList()
-            queue.clear()
-            copy
+    private fun resetChatFlush(key: PaneKey) {
+        val flush = chatFlushes[key] ?: return
+        synchronized(flush) {
+            flush.queue.clear()
+            flush.job?.cancel()
+            flush.job = null
+            flush.scheduled = false
         }
-        chats[key]?.update { st ->
-            var transcript = st.transcript ?: return@update st
-            var cursor = st.cursor
-            for (cc in batch) {
-                transcript = runCatching { transcript.applyChange(cc.change) }.getOrDefault(transcript)
-                cursor = cc.cursor
+    }
+
+    private suspend fun drainChatChangesLoop(key: PaneKey, flush: ChatFlushState) {
+        val myJob = kotlin.coroutines.coroutineContext[Job]
+        try {
+            while (true) {
+                // Coalesce bursty streaming token deltas into ~25 Hz state emissions.
+                delay(40L)
+                val batch = synchronized(flush) {
+                    if (flush.queue.isEmpty()) {
+                        if (flush.job === myJob) {
+                            flush.scheduled = false
+                            flush.job = null
+                        }
+                        return
+                    }
+                    val copy = flush.queue.toList()
+                    flush.queue.clear()
+                    copy
+                }
+                chats[key]?.update { st ->
+                    var transcript = st.transcript ?: return@update st
+                    var cursor = st.cursor
+                    for (cc in batch) {
+                        transcript = runCatching { transcript.applyChange(cc.change) }.getOrDefault(transcript)
+                        cursor = cc.cursor
+                    }
+                    st.copy(transcript = transcript, cursor = cursor)
+                }
+                // Re-check atomically so deltas arriving during apply always trigger another pass.
+                val hasMore = synchronized(flush) {
+                    if (flush.queue.isEmpty()) {
+                        if (flush.job === myJob) {
+                            flush.scheduled = false
+                            flush.job = null
+                        }
+                        false
+                    } else {
+                        true
+                    }
+                }
+                if (!hasMore) return
             }
-            st.copy(transcript = transcript, cursor = cursor)
+        } catch (e: CancellationException) {
+            synchronized(flush) {
+                if (flush.job === myJob) {
+                    flush.scheduled = false
+                    flush.job = null
+                }
+            }
+            throw e
         }
     }
 
@@ -1069,26 +1117,34 @@ class FleetController(
     }
 
     private fun syncSystemSurfaces() {
-        val st = _state.value
-        val cfg = settings.value
-        val sig = buildString {
-            append(st.waitingCount).append('|')
-            append(cfg.liveStyle.name).append('|').append(cfg.activityGrouping.name).append('|')
-            for (m in st.machines) {
-                append(m.computer.device).append(':').append(m.status.ordinal)
-                    .append(':').append(m.home?.waiting ?: -1)
-                    .append(':').append(m.home?.working ?: -1).append(';')
+        val shouldLaunch = synchronized(surfaceSyncLock) {
+            surfaceSyncDirty = true
+            if (surfaceSyncRunning) {
+                false
+            } else {
+                surfaceSyncRunning = true
+                true
             }
         }
-        if (sig == lastSurfaceSignature) return
-        lastSurfaceSignature = sig
-        if (surfaceSyncJob?.isActive == true) return
-        surfaceSyncJob = scope.launch {
-            delay(1_000L)
-            val latestSt = _state.value
-            val latestCfg = settings.value
-            runCatching { NeedsYouWidget.refresh(context) }
-            runCatching { SheprdNotifications.syncLiveProgress(context, latestSt, latestCfg) }
+        if (!shouldLaunch) return
+        scope.launch {
+            while (true) {
+                delay(1_000L)
+                synchronized(surfaceSyncLock) { surfaceSyncDirty = false }
+                val latestSt = _state.value
+                val latestCfg = settings.value
+                runCatching { NeedsYouWidget.refresh(context) }
+                runCatching { SheprdNotifications.syncLiveProgress(context, latestSt, latestCfg) }
+                val runAgain = synchronized(surfaceSyncLock) {
+                    if (surfaceSyncDirty) {
+                        true
+                    } else {
+                        surfaceSyncRunning = false
+                        false
+                    }
+                }
+                if (!runAgain) break
+            }
         }
     }
 

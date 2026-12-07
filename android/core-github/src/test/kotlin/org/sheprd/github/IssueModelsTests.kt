@@ -284,4 +284,92 @@ class IssueModelsTests {
         val kept = GitHubClient.parseContributedResponse(root, repos)
         assertEquals(listOf("sheprd-labs/sheprd", "team/app"), kept)
     }
+
+    @Test
+    fun parsesNullAuthorsAndActorsWithoutThrowing() {
+        val spec = GitHubClient.buildIssueSearchSpec(
+            states = IssueFilter.openStates,
+            repositories = listOf("sheprd-labs/sheprd"),
+            searchesRecent = true,
+        )
+        val searchJson = """
+            {
+              "data": {
+                "viewer": { "login": "penso" },
+                "assigned": {
+                  "issueCount": 1,
+                  "nodes": [
+                    {
+                      "number": 77,
+                      "title": "Ghost author issue",
+                      "state": "OPEN",
+                      "stateReason": null,
+                      "updatedAt": "2026-12-01T10:00:00Z",
+                      "author": null,
+                      "repository": { "name": "sheprd", "owner": { "login": "sheprd-labs" } },
+                      "labels": null,
+                      "assignees": { "nodes": [null, { "login": "penso" }] },
+                      "comments": null
+                    }
+                  ]
+                },
+                "created": { "issueCount": 0, "nodes": [] },
+                "recent": { "issueCount": 1, "nodes": [] }
+              }
+            }
+        """.trimIndent()
+        val list = GitHubClient.parseIssueSearchResponse(
+            SheprdJson.parseToJsonElement(searchJson).jsonObject,
+            "github.com",
+            spec,
+            IssueFilter.openStates,
+        )
+        assertEquals(1, list.items.size)
+        assertNull(list.items.first().author)
+        assertEquals(listOf("penso"), list.items.first().assignees)
+
+        val detailJson = """
+            {
+              "data": {
+                "repository": {
+                  "nameWithOwner": "sheprd-labs/sheprd",
+                  "issue": {
+                    "id": "I_kwDO77",
+                    "number": 77,
+                    "title": "Ghost author issue",
+                    "url": "https://github.com/sheprd-labs/sheprd/issues/77",
+                    "state": "OPEN",
+                    "stateReason": null,
+                    "body": "Body",
+                    "createdAt": "2026-12-01T10:00:00Z",
+                    "viewerCanReact": false,
+                    "reactionGroups": null,
+                    "author": null,
+                    "labels": null,
+                    "assignees": null,
+                    "timelineItems": {
+                      "totalCount": 3,
+                      "pageInfo": null,
+                      "nodes": [
+                        { "__typename": "IssueComment", "id": "c1", "author": null, "createdAt": "2026-12-02T10:00:00Z", "body": "Ghost comment" },
+                        { "__typename": "AssignedEvent", "id": "a1", "actor": null, "assignee": null, "createdAt": "2026-12-02T11:00:00Z" },
+                        { "__typename": "ClosedEvent", "id": "cl1", "actor": null, "createdAt": "2026-12-02T12:00:00Z", "stateReason": "COMPLETED" }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val detail = GitHubClient.parseIssueDetailResponse(
+            SheprdJson.parseToJsonElement(detailJson).jsonObject,
+            "github.com",
+            "sheprd-labs",
+            "sheprd",
+        )
+        assertNull(detail.author)
+        assertEquals(2, detail.timeline.size)
+        assertNull(detail.timeline[0].actor)
+        assertNull(detail.timeline[1].actor)
+    }
 }
