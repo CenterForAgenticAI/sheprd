@@ -77,6 +77,9 @@ class ServerDeployTest {
         assertTrue(decoded.contains("sec_xyz"))
         assertTrue(decoded.contains("ensure_cosign"))
         assertTrue(decoded.contains("\"\$COSIGN\" verify-blob"))
+        assertTrue(decoded.contains("chmod 700 /opt/sheprd-relay/bootstrap"))
+        assertTrue(decoded.contains("0o600"))
+        assertTrue(!decoded.contains("0o644"))
 
         val agentsB64 = rendered
             .substringAfter("path: /opt/sheprd-server/install-agents.sh\n")

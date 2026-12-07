@@ -85,7 +85,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: so.pen.herdr.remote
-            CFBundleURLSchemes: [herdr-remote]
+            CFBundleURLSchemes: [sheprd, herdr-remote]
         # ATS checks a non-local IP address, such as Tailscale's 100.x, against
         # the system roots even after PinnedTrust accepts it, and fails it
         # (-1200, TLS -9802). NSAllowsLocalNetworking does not cover those

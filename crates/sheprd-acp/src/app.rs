@@ -157,13 +157,20 @@ fn search_path() -> std::ffi::OsString {
     )
 }
 
+fn has_saved_env(agent: crate::agents::Agent, key: &str) -> bool {
+    crate::agent_auth::saved_env(agent)
+        .iter()
+        .any(|(k, _)| k == key)
+}
+
 /// Authenticates Antigravity through the ACP method the person selected, or
-/// a credential explicitly present in the chat's environment.
+/// a credential explicitly present in the chat's environment or saved env file.
 fn antigravity_auth_method() -> String {
     let requested = std::env::var("SHEPRD_ANTIGRAVITY_AUTH_METHOD").ok();
     antigravity_auth_method_for(
         requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some(),
+        std::env::var_os("GEMINI_API_KEY").is_some()
+            || has_saved_env(crate::agents::Agent::Antigravity, "GEMINI_API_KEY"),
         std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
             && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some(),
     )
@@ -200,7 +207,8 @@ fn gemini_auth_method() -> String {
         });
     gemini_auth_method_for(
         requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some(),
+        std::env::var_os("GEMINI_API_KEY").is_some()
+            || has_saved_env(crate::agents::Agent::Gemini, "GEMINI_API_KEY"),
         use_vertex
             || (std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
                 && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some())

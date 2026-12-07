@@ -223,3 +223,18 @@ fn a_non_browser_auth_method_does_not_explain_a_browser_wait() {
         assert!(harness.notices().is_empty());
     }
 }
+
+#[test]
+fn saving_a_gemini_api_key_switches_auth_method_off_oauth() {
+    let mut harness = harness_with(gemini_config());
+    harness
+        .session
+        .apply_saved_api_key_method(Agent::Gemini, "GEMINI_API_KEY");
+    harness.session.start();
+    let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init_id, gemini_init_result());
+    let first_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.fail(first_new, wire::Error::auth_required());
+    let auth = harness.last_request("authenticate");
+    assert_eq!(auth["params"]["methodId"], "gemini-api-key");
+}

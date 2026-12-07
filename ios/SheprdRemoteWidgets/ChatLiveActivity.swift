@@ -5,7 +5,7 @@ import WidgetKit
 
 /// One running chat on the lock screen and in the Dynamic Island, in the
 /// style chosen in Settings (`LiveActivityStyleSetting`). Tapping anywhere
-/// opens `herdr-remote://chat?...`, which the app turns into the chat's
+/// opens `sheprd://chat?...`, which the app turns into the chat's
 /// page. Content a computer sealed for the push relay is opened here with
 /// this phone's notify key; when it does not open, the activity is the
 /// fixed `SealedCover`, with nothing from the push.

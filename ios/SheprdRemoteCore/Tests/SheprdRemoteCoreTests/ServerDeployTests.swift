@@ -71,6 +71,9 @@ struct ServerDeployTests {
         #expect(decoded.contains("sec_xyz"))
         #expect(decoded.contains("ensure_cosign"))
         #expect(decoded.contains("\"$COSIGN\" verify-blob"))
+        #expect(decoded.contains("chmod 700 /opt/sheprd-relay/bootstrap"))
+        #expect(decoded.contains("0o600"))
+        #expect(!decoded.contains("0o644"))
 
         let agentsLine = try #require(
             rendered

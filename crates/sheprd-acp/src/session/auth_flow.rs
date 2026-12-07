@@ -116,6 +116,7 @@ impl<R: FnMut(Update)> Session<R> {
         if runner.method_id == "api_key" {
             match agent_auth::save_api_key(agent, &value) {
                 Ok(var_name) => {
+                    self.apply_saved_api_key_method(agent, &var_name);
                     self.auth_runner = None;
                     self.set_auth_prompt(None);
                     let notice = self.projector.notice(
@@ -148,6 +149,24 @@ impl<R: FnMut(Update)> Session<R> {
             }));
         }
         Ok(())
+    }
+
+    pub(crate) fn apply_saved_api_key_method(
+        &mut self,
+        agent: crate::agents::Agent,
+        var_name: &str,
+    ) {
+        if var_name == "GEMINI_API_KEY" {
+            match agent {
+                crate::agents::Agent::Gemini => {
+                    self.config.gemini_auth_method = Some("gemini-api-key".to_owned());
+                }
+                crate::agents::Agent::Antigravity => {
+                    self.config.antigravity_auth_method = Some("gemini-api-key".to_owned());
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn cancel_auth(&mut self) -> Result<(), Rejection> {

@@ -251,8 +251,16 @@ impl PendingSignIn {
             if cancelled() {
                 return Err(Error::Cancelled);
             }
-            self.oauth
-                .exchange_code(&self.client_id, &code, &self.redirect_uri, &self.verifier)
+            let tokens = self.oauth.exchange_code(
+                &self.client_id,
+                &code,
+                &self.redirect_uri,
+                &self.verifier,
+            )?;
+            if cancelled() {
+                return Err(Error::Cancelled);
+            }
+            Ok(tokens)
         });
         let (status, title, body) = match &result {
             Ok(_) => (

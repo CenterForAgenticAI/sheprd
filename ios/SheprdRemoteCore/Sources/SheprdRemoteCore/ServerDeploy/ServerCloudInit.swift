@@ -399,7 +399,8 @@ public enum ServerCloudInit {
         COSIGN_SHA256_ARM64='\(cosignSha256Arm64)'
 
         mkdir -p /opt/sheprd-relay/bootstrap/steps
-        chmod 755 /opt/sheprd-relay /opt/sheprd-relay/bootstrap /opt/sheprd-relay/bootstrap/steps
+        chmod 755 /opt/sheprd-relay
+        chmod 700 /opt/sheprd-relay/bootstrap /opt/sheprd-relay/bootstrap/steps
 
         write_status() {
           (
@@ -463,9 +464,10 @@ public enum ServerCloudInit {
         }
         tmp = "/opt/sheprd-relay/bootstrap/status.json.tmp"
         dst = "/opt/sheprd-relay/bootstrap/status.json"
-        with open(tmp, "w") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(payload, f)
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, dst)
         PY
           ) 9>/opt/sheprd-relay/bootstrap/.status.lock
@@ -684,7 +686,8 @@ public enum ServerCloudInit {
           printf 'RELAY_DASHBOARD_TOKEN=%s\nRELAY_LISTEN_TOKEN=%s\n' "$DASH_TOKEN" "$LISTEN_TOKEN" > .env
           printf 'https://%s/dashboard\naccess token: %s\nlisten token: %s\n' "$DOMAIN" "$DASH_TOKEN" "$LISTEN_TOKEN" > /root/sheprd-relay-login.txt
           (umask 022; mkdir -p bans bootstrap; [ -f bans/list ] || printf '# One address or range per line\n' > bans/list)
-          chmod 755 bans bootstrap
+          chmod 755 bans
+          chmod 700 bootstrap
           chmod 644 bans/list
           mkdir -p quic
           chown 65532:65532 quic
@@ -778,9 +781,10 @@ public enum ServerCloudInit {
         }
         tmp = "/opt/sheprd-relay/bootstrap/info.json.tmp"
         dst = "/opt/sheprd-relay/bootstrap/info.json"
-        with open(tmp, "w") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(payload, f)
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, dst)
         PY
 

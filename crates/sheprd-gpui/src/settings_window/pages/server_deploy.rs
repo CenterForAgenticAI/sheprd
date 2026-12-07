@@ -42,6 +42,7 @@ pub(in crate::settings_window) struct ServerDeployState {
     pub(super) signed_in_oauth: bool,
     pub(super) active_bearer: Option<String>,
     pub(super) signing_in_cancel: Option<Arc<AtomicBool>>,
+    pub(super) sign_in_generation: u64,
     pub(super) show_token_fallback: bool,
     pub(super) token_loaded: bool,
     pub(super) loading_catalog: bool,
@@ -87,6 +88,7 @@ impl Default for ServerDeployState {
             signed_in_oauth: false,
             active_bearer: None,
             signing_in_cancel: None,
+            sign_in_generation: 0,
             show_token_fallback: false,
             token_loaded: false,
             loading_catalog: false,
@@ -226,6 +228,9 @@ impl SettingsWindow {
         if self.remote.server_deploy.signing_in_cancel.is_some() {
             return;
         }
+        self.remote.server_deploy.sign_in_generation =
+            self.remote.server_deploy.sign_in_generation.wrapping_add(1);
+        let attempt = self.remote.server_deploy.sign_in_generation;
         let cancel = Arc::new(AtomicBool::new(false));
         self.remote.server_deploy.signing_in_cancel = Some(Arc::clone(&cancel));
         self.remote.server_deploy.error = None;
@@ -236,21 +241,35 @@ impl SettingsWindow {
             .spawn(async move { OAuthClient::default().begin_loopback() });
         cx.spawn(async move |this, cx| match begin.await {
             Ok(pending) => {
+                if cancel.load(Ordering::Acquire) {
+                    return;
+                }
                 let auth_url = pending.url.clone();
                 cx.update(|cx| cx.open_url(&auth_url));
                 let cancel_flag = Arc::clone(&cancel);
                 let finished = cx.background_executor().spawn(async move {
                     let tokens = pending.finish(|| cancel_flag.load(Ordering::Acquire))?;
+                    if cancel_flag.load(Ordering::Acquire) {
+                        return Err(server_deploy::Error::Cancelled);
+                    }
+                    let catalog = Client::default().fetch_catalog(&tokens.access_token);
+                    if cancel_flag.load(Ordering::Acquire) {
+                        return Err(server_deploy::Error::Cancelled);
+                    }
                     let stored = StoredAuth::OAuth(tokens.clone());
                     let _ = server_deploy::save_auth(Some(&stored));
-                    let catalog = Client::default().fetch_catalog(&tokens.access_token)?;
-                    Ok::<(String, AccountCatalog), server_deploy::Error>((
+                    Ok::<(String, server_deploy::Result<AccountCatalog>), server_deploy::Error>((
                         tokens.access_token,
                         catalog,
                     ))
                 });
                 let result = finished.await;
                 let _ = this.update(cx, |this, cx| {
+                    if this.remote.server_deploy.sign_in_generation != attempt
+                        || cancel.load(Ordering::Acquire)
+                    {
+                        return;
+                    }
                     this.remote.server_deploy.signing_in_cancel = None;
                     match result {
                         Ok((bearer, catalog)) => {
@@ -258,7 +277,7 @@ impl SettingsWindow {
                             this.remote.server_deploy.signed_in_oauth = true;
                             this.remote.server_deploy.active_bearer = Some(bearer);
                             this.remote.server_deploy.show_token_fallback = false;
-                            this.apply_server_deploy_catalog(Ok(catalog), cx);
+                            this.apply_server_deploy_catalog(catalog, cx);
                         }
                         Err(server_deploy::Error::Cancelled) => {}
                         Err(err) => {
@@ -270,6 +289,11 @@ impl SettingsWindow {
             }
             Err(err) => {
                 let _ = this.update(cx, |this, cx| {
+                    if this.remote.server_deploy.sign_in_generation != attempt
+                        || cancel.load(Ordering::Acquire)
+                    {
+                        return;
+                    }
                     this.remote.server_deploy.signing_in_cancel = None;
                     this.remote.server_deploy.error = Some(err.to_string());
                     cx.notify();
@@ -280,6 +304,8 @@ impl SettingsWindow {
     }
 
     pub(super) fn cancel_do_sign_in(&mut self, cx: &mut Context<Self>) {
+        self.remote.server_deploy.sign_in_generation =
+            self.remote.server_deploy.sign_in_generation.wrapping_add(1);
         if let Some(cancel) = self.remote.server_deploy.signing_in_cancel.take() {
             cancel.store(true, Ordering::Release);
         }
@@ -339,6 +365,12 @@ impl SettingsWindow {
             cx.notify();
             return;
         }
+        self.remote.server_deploy.sign_in_generation =
+            self.remote.server_deploy.sign_in_generation.wrapping_add(1);
+        if let Some(cancel) = self.remote.server_deploy.signing_in_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        let attempt = self.remote.server_deploy.sign_in_generation;
         self.remote.server_deploy.error = None;
         self.remote.server_deploy.loading_catalog = true;
         cx.notify();
@@ -352,6 +384,9 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if this.remote.server_deploy.sign_in_generation != attempt {
+                    return;
+                }
                 this.remote.server_deploy.loading_catalog = false;
                 if result.is_ok() {
                     this.remote.server_deploy.token_saved = true;
@@ -366,6 +401,11 @@ impl SettingsWindow {
     }
 
     pub(super) fn forget_do_token(&mut self, cx: &mut Context<Self>) {
+        self.remote.server_deploy.sign_in_generation =
+            self.remote.server_deploy.sign_in_generation.wrapping_add(1);
+        if let Some(cancel) = self.remote.server_deploy.signing_in_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
         let old_bearer = self.remote.server_deploy.active_bearer.take();
         let was_oauth = self.remote.server_deploy.signed_in_oauth;
         self.remote.server_deploy.token_saved = false;

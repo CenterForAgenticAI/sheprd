@@ -184,6 +184,10 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(setup.contains("${ACP_TGZ}.sig"));
     assert!(!setup.contains("NOPASSWD"));
     assert!(setup.contains("sudo -u sheprd -H /opt/sheprd-server/install-agents.sh"));
+    assert!(setup.contains("chmod 700 /opt/sheprd-relay/bootstrap"));
+    assert!(setup.contains("chmod 700 bootstrap"));
+    assert!(setup.contains("0o600"));
+    assert!(!setup.contains("0o644"));
 
     let agents_b64 = rendered
         .split("path: /opt/sheprd-server/install-agents.sh\n")

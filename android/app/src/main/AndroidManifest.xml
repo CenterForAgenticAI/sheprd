@@ -51,13 +51,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Deep links compatible with iOS & desktop `herdr-remote://` and `sheprd://` -->
+            <!-- Primary `sheprd://` deep links, plus legacy `herdr-remote://` compatibility -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="herdr-remote" />
                 <data android:scheme="sheprd" />
+                <data android:scheme="herdr-remote" />
             </intent-filter>
 
             <meta-data

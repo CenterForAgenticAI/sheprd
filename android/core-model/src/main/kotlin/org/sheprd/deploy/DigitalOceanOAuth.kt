@@ -75,7 +75,7 @@ data class DigitalOceanPendingOAuth(
 
 object DigitalOceanOAuth {
     const val BASE_URL: String = "https://cloud.digitalocean.com"
-    const val MOBILE_REDIRECT_URI: String = "herdr-remote://oauth/digitalocean"
+    const val MOBILE_REDIRECT_URI: String = "sheprd://oauth/digitalocean"
     const val SCOPE: String = "read write"
 
     private val random = SecureRandom()

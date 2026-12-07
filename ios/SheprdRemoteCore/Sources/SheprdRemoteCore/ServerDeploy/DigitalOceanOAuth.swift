@@ -100,8 +100,8 @@ public enum DigitalOceanOAuthError: LocalizedError, Equatable, Sendable {
 
 public struct DigitalOceanOAuth: Sendable {
     public static let defaultBaseURL = "https://cloud.digitalocean.com"
-    public static let mobileCallbackScheme = "herdr-remote"
-    public static let mobileRedirectURI = "herdr-remote://oauth/digitalocean"
+    public static let mobileCallbackScheme = "sheprd"
+    public static let mobileRedirectURI = "sheprd://oauth/digitalocean"
     public static let scope = "read write"
 
     private let baseURL: String

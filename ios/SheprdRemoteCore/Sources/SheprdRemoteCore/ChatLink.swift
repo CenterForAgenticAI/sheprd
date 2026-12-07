@@ -1,13 +1,15 @@
 import Foundation
 
 /// The link a Live Activity or notification opens:
-/// `herdr-remote://chat?id=FINGERPRINT&computer=NAME&pane=PANE`, with
+/// `sheprd://chat?id=FINGERPRINT&computer=NAME&pane=PANE`, with
 /// `&kind=term` for an agent in a plain terminal, whose terminal it opens.
+/// Legacy `herdr-remote://chat?...` links are also accepted on open.
 /// The app finds the paired computer whose CA fingerprint is `id` (never by
 /// `computer`, a display name any computer can choose), and opens the chat in
 /// the web app, where it lives.
 public struct ChatLink: Equatable, Sendable {
-    public static let scheme = "herdr-remote"
+    public static let scheme = "sheprd"
+    public static let legacyScheme = "herdr-remote"
 
     /// The computer's name, for messages only.
     public let computer: String
@@ -26,7 +28,7 @@ public struct ChatLink: Equatable, Sendable {
 
     /// Reads a link the app was opened with; `nil` for any other URL.
     public init?(url: URL) {
-        guard url.scheme == Self.scheme, url.host == "chat",
+        guard (url.scheme == Self.scheme || url.scheme == Self.legacyScheme), url.host == "chat",
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
               let computerId = items.first(where: { $0.name == "id" })?.value,
               let pane = items.first(where: { $0.name == "pane" })?.value,
