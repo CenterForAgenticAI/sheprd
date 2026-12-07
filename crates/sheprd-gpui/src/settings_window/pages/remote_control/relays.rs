@@ -423,7 +423,7 @@ impl SettingsWindow {
                 .flex()
                 .flex_col()
                 .child(ui::rows_card(theme, summary_rows))
-                .child(self.relay_start(field, add))
+                .child(self.relay_start(field, add, cx))
         } else {
             ui::card(theme)
                 .child(

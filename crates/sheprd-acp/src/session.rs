@@ -5,6 +5,7 @@
 //! have one order and a client's catch-up can never interleave with a change.
 
 mod agent;
+mod auth_flow;
 mod briefs;
 mod carry;
 mod checkpoint;
@@ -247,6 +248,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     auth_attempted: bool,
     /// ACP authentication methods advertised in `initialize`.
     auth_methods: Vec<wire::AuthMethod>,
+    /// Active interactive sign-in subprocess or API-key flow.
+    auth_runner: Option<crate::agent_auth::AuthRunner>,
     briefs: briefs::Briefs,
     /// When to say the agent waits on a browser sign-in, if it still does.
     explain_sign_in_at: Option<std::time::Instant>,
@@ -405,6 +408,7 @@ impl<R: FnMut(Update)> Session<R> {
             asked: HashMap::new(),
             auth_attempted: false,
             auth_methods: Vec::new(),
+            auth_runner: None,
             briefs: briefs::Briefs::default(),
             explain_sign_in_at: None,
             can_load_session: false,
@@ -526,12 +530,17 @@ impl<R: FnMut(Update)> Session<R> {
         let watchdog = self
             .watchdog
             .next_deadline(self.antigravity_quiet_after_reply());
-        watchdog.into_iter().chain(self.explain_sign_in_at).min()
+        watchdog
+            .into_iter()
+            .chain(self.explain_sign_in_at)
+            .chain(self.auth_poll_deadline())
+            .min()
     }
 
     /// Runs periodic session checks (such as the Antigravity silent-turn
     /// watchdog) as of `now`.
     pub(crate) fn tick(&mut self, now: std::time::Instant) {
+        self.poll_auth_runner();
         self.explain_sign_in(now);
         let eligible = self.antigravity_quiet_after_reply();
         match self.watchdog.poll(now, eligible) {

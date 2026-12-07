@@ -3,6 +3,7 @@ package org.sheprd.remote
 import android.app.Application
 import org.sheprd.remote.data.AppRepository
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.deploy.ServerDeployController
 import org.sheprd.remote.system.SheprdNotifications
 
 /**
@@ -15,12 +16,15 @@ class SheprdApp : Application() {
         private set
     lateinit var fleet: FleetController
         private set
+    lateinit var serverDeploy: ServerDeployController
+        private set
 
     override fun onCreate() {
         super.onCreate()
         SheprdNotifications.createChannels(this)
         repository = AppRepository(this)
         fleet = FleetController(this, repository)
+        serverDeploy = ServerDeployController(this, fleet)
     }
 
     companion object {

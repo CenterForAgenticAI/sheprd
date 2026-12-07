@@ -28,6 +28,7 @@ data class Cursor(
 data class Transcript(
     val activities: List<AgentActivity> = emptyList(),
     val agent: String,
+    val auth: AuthPrompt? = null,
     @SerialName("auto_accept") val autoAccept: Boolean = false,
     val briefs: List<Brief> = emptyList(),
     val clients: Int = 0,

@@ -70,6 +70,7 @@ impl Localize for Error {
             Self::Provider(error) => error.localize(),
             #[cfg(feature = "cloud")]
             Self::SandboxImage(error) => error.localize(),
+            Self::ServerDeploy(error) => error.to_string(),
             Self::Teleport(error) => error.localize(),
             Self::Work(error) => error.localize(),
             // keep-sorted end

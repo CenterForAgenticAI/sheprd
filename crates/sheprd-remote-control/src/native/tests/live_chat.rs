@@ -88,6 +88,7 @@ fn chat(since: Option<Cursor>) -> ClientMessage {
     ClientMessage::Subscribe {
         background: false,
         drafts: false,
+        auth: false,
         changes: false,
         view: View::Chat { pane: "p1".into() },
         since,
@@ -105,6 +106,7 @@ async fn a_chat_followed_in_the_background_is_not_opened_until_a_screen_shows_it
     let background = ClientMessage::Subscribe {
         background: true,
         drafts: false,
+        auth: false,
         changes: false,
         view,
         since: None,
@@ -193,6 +195,7 @@ async fn only_a_phone_that_reads_drafts_is_sent_them() {
     let reads = ClientMessage::Subscribe {
         background: false,
         drafts: true,
+        auth: false,
         changes: false,
         view: View::Chat { pane: "p1".into() },
         since: Some(cursor),
