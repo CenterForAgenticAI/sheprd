@@ -74,6 +74,10 @@ write_files:
       [Service]
       ExecStart=
       ExecStart=-/sbin/agetty --noclear --autologin sheprd %I $TERM
+  - path: /etc/udev/rules.d/99-sheprd-agent.rules
+    permissions: '0644'
+    content: |
+      SUBSYSTEM=="virtio-ports", ATTR{{name}}=="org.sheprd.agent.0", OWNER="sheprd", GROUP="sheprd", MODE="0600"
   - path: /etc/cloud/cloud.cfg.d/99-sheprd-clone.cfg
     permissions: '0644'
     content: |
@@ -175,6 +179,8 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 runcmd:
+  - [udevadm, control, --reload-rules]
+  - [udevadm, trigger, --subsystem-match=virtio-ports]
   - [chown, -R, 'sheprd:sheprd', /home/sheprd]
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, --no-block, sheprd-provision.service]

@@ -36,7 +36,12 @@ final class Fleet {
         var needsUpdate: Bool { !stale && home?.needsUpdate == true }
     }
 
-    private(set) var machines: [Machine] = []
+    private(set) var machines: [Machine] = [] {
+        didSet { signals.update(from: machines) }
+    }
+    /// Low-frequency, value-deduplicated signals derived from `machines`
+    /// so root/toolbar SwiftUI views never invalidate on routine status ticks.
+    @ObservationIgnored let signals = FleetSignals()
     /// How each computer's addresses fared in its link's latest race, apart
     /// from `machines` so a retry redraws only the computer's page.
     private(set) var attempts: [String: AddressAttempts] = [:]

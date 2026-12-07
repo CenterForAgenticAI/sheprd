@@ -48,7 +48,7 @@ final class ChatTitleRibbonTests: XCTestCase {
         XCTAssertTrue(pinnedPrompt.waitForExistence(timeout: 5))
 
         // Dragging downward scrolls up through the conversation and hides both top pills.
-        let scroll = app.scrollViews.firstMatch
+        let scroll = app.tables.firstMatch.exists ? app.tables.firstMatch : app.scrollViews.firstMatch
         XCTAssertTrue(scroll.waitForExistence(timeout: 5))
         scroll.swipeDown()
 

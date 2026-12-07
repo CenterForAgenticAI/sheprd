@@ -78,21 +78,26 @@ fn machine_has_its_own_help() {
 
 #[test]
 fn machine_new_takes_an_image_or_asks_for_macos() {
+    use sheprd_control_protocol::protocol::tabs::GuestOs;
     assert_eq!(
         command(&["machine", "new", "work", "--from", "base"]),
         control::ControlCommand::Machine(control::MachineCommand::New {
             name: Some("work".to_owned()),
             image: Some("base".to_owned()),
+            os: None,
+            iso: None,
         })
     );
     // From an image, the new machine needs a name.
     assert!(LaunchOptions::parse(["machine", "new", "--from", "base"]).is_err());
-    // Without one, Settings offers Apple's macOS, under a name or its own.
+    // Without one, Settings offers creation, under a name or its own.
     assert_eq!(
         command(&["machine", "new", "work"]),
         control::ControlCommand::Machine(control::MachineCommand::New {
             name: Some("work".to_owned()),
             image: None,
+            os: None,
+            iso: None,
         })
     );
     assert_eq!(
@@ -100,6 +105,43 @@ fn machine_new_takes_an_image_or_asks_for_macos() {
         control::ControlCommand::Machine(control::MachineCommand::New {
             name: None,
             image: None,
+            os: None,
+            iso: None,
+        })
+    );
+    assert_eq!(
+        command(&["machine", "create", "ubuntu-dev", "--os", "linux"]),
+        control::ControlCommand::Machine(control::MachineCommand::New {
+            name: Some("ubuntu-dev".to_owned()),
+            image: None,
+            os: Some(GuestOs::Linux),
+            iso: None,
+        })
+    );
+    assert_eq!(
+        command(&[
+            "machine",
+            "create",
+            "win11",
+            "--os",
+            "windows",
+            "--iso",
+            "/tmp/Win11.iso"
+        ]),
+        control::ControlCommand::Machine(control::MachineCommand::New {
+            name: Some("win11".to_owned()),
+            image: None,
+            os: Some(GuestOs::Windows),
+            iso: Some("/tmp/Win11.iso".to_owned()),
+        })
+    );
+    assert_eq!(
+        command(&["machine", "create", "byo", "--os", "custom"]),
+        control::ControlCommand::Machine(control::MachineCommand::New {
+            name: Some("byo".to_owned()),
+            image: None,
+            os: Some(GuestOs::Custom),
+            iso: None,
         })
     );
 }

@@ -681,7 +681,7 @@ class FleetController(
         _state.update { it.copy(notice = "Cache cleared") }
     }
 
-    private suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
+    internal suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
         cachedSessions[device]?.let { return it }
         val machine = _state.value.machines.firstOrNull { it.computer.device == device }
             ?: error("Unknown computer")

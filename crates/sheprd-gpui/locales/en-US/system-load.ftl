@@ -15,6 +15,7 @@ system-load-unavailable = CPU and memory unavailable
 system-load-waiting = CPU and memory…
 
 # The tooltip's first line names the device.
+system-load-demo = A demo computer
 system-load-this-machine = This machine
 # $distro is the WSL distribution's name.
 system-load-wsl = WSL · { $distro }

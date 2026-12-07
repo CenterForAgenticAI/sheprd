@@ -6,10 +6,20 @@ fn other_programs_vms_fill_slots_and_stop_lending() {
         vms: 2,
         tart: false,
     };
-    let capacity = survey.capacity(1);
+    let bounded = survey.capacity_with_limit(1, 2);
     assert_eq!(
-        (capacity.in_use, capacity.available, capacity.others),
+        (bounded.in_use, bounded.available, bounded.others),
         (2, 0, 1)
+    );
+    let expanded = survey.capacity_with_limit(1, 8);
+    assert_eq!(
+        (
+            expanded.in_use,
+            expanded.limit,
+            expanded.available,
+            expanded.others
+        ),
+        (2, 8, 6, 1)
     );
     assert_eq!(survey.lending(true, 1), Lending::OtherVms { count: 1 });
 }
@@ -43,4 +53,45 @@ fn a_tart_folder_with_a_vm_counts_and_hidden_files_do_not() {
     assert!(!keeps_vms(folder.path()));
     assert!(std::fs::create_dir(folder.path().join("runner")).is_ok());
     assert!(keeps_vms(folder.path()));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn multithreaded_process_is_counted_once_without_tasks() {
+    use std::sync::{Arc, Barrier};
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, ThreadKind, UpdateKind};
+
+    let barrier = Arc::new(Barrier::new(2));
+    let worker_barrier = barrier.clone();
+    let worker = std::thread::spawn(move || {
+        worker_barrier.wait();
+        worker_barrier.wait();
+    });
+    barrier.wait();
+
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(UpdateKind::Always),
+    );
+    barrier.wait();
+    let _ = worker.join();
+
+    let self_pid = Pid::from_u32(std::process::id());
+    let matching_self = system
+        .processes()
+        .values()
+        .filter(|process| process.thread_kind().is_none() && process.pid() == self_pid)
+        .count();
+    assert_eq!(matching_self, 1);
+    assert!(
+        system
+            .processes()
+            .values()
+            .all(|process| process.thread_kind() != Some(ThreadKind::Userland)),
+        "without_tasks() must not include Linux userland threads as separate processes"
+    );
 }

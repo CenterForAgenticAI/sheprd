@@ -401,7 +401,7 @@ pub(super) async fn action(
         Action::ClosePane | Action::CloseTab | Action::NewTab => None,
     };
     if let Some(op) = op
-        && let Some(keeper) = state.hub.core_keeper(&tab, &pane)?
+        && let Some(keeper) = state.hub.keeper(&tab, &pane)?
     {
         let created = crate::native::changes::arrange(&state, keeper, op).await?;
         // A split shows its new shell next, as Herdr 1's does.
@@ -417,7 +417,7 @@ pub(super) async fn action(
     // listing as they do), and its keeper drops it after, or its last pane
     // would stay in Sheprd's saved tab, ended.
     let saved_tab = (request.action == Action::CloseTab)
-        .then(|| state.hub.core_keeper(&tab, &pane).ok().flatten())
+        .then(|| state.hub.keeper(&tab, &pane).ok().flatten())
         .flatten();
     let core_tab = if request.action == Action::NewTab {
         state.hub.new_core_tab(&workspace).await?
@@ -541,7 +541,7 @@ pub(super) async fn rename(
     }
     // herdr-core keeps no names: Sheprd or this daemon keeps them. A blank
     // name gives a tab its program's title back, as Sheprd's menu does.
-    if let Some(keeper) = state.hub.core_keeper(&tab, &pane)? {
+    if let Some(keeper) = state.hub.keeper(&tab, &pane)? {
         let name = Some(label.to_owned()).filter(|name| !name.is_empty());
         let op = if chat {
             crate::control::layout::Op::RenamePane(name)

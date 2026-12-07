@@ -48,10 +48,21 @@ pub async fn reach_listen(
     expected: Option<Pin>,
     has_token: bool,
 ) -> Result<Connection> {
+    Ok(reach_listen_info(endpoint, expected, has_token).await?.0)
+}
+
+/// [`reach_listen`], with what the relay said of itself in `/v1/info`,
+/// such as whether it serves install links ([`Info::install_links`]).
+pub async fn reach_listen_info(
+    endpoint: &Endpoint,
+    expected: Option<Pin>,
+    has_token: bool,
+) -> Result<(Connection, Info)> {
     let (addresses, reported, info) = quic(endpoint, false).await?;
     let pin = trusted(reported, expected)?;
     check_listen_token(&info, has_token)?;
-    first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await
+    let connection = first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await?;
+    Ok((connection, info))
 }
 
 /// Refuses before dialing QUIC when `/v1/info` reports that the relay requires

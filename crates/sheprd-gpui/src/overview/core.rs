@@ -24,8 +24,8 @@ const TITLE_LIMIT: usize = 200;
 
 /// The key the user's marks remember a herdr-core agent by: its folder, or
 /// its terminal without one, and its name. None for a terminal no agent
-/// runs in. The Dock badge finds an agent's row by it.
-#[cfg(any(target_os = "macos", windows, test))]
+/// runs in. The app badge finds an agent's row by it.
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(crate) fn core_agent_key(info: &sheprd_backend::TerminalInfo) -> Option<Key> {
     let agent = sheprd_core_client::agent_name(info)?;
     Some(key_named(info, agent))

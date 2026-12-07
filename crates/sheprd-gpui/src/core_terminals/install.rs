@@ -27,6 +27,8 @@ pub(crate) enum Failed {
     Command(std::io::Error),
     /// The device is this computer, which has the bundled core.
     Local,
+    /// The device is one of the demo's, whose core is made up.
+    Demo,
 }
 
 impl Localize for Failed {
@@ -37,6 +39,7 @@ impl Localize for Failed {
             #[cfg(feature = "cloud")]
             Self::Command(error) => error.to_string(),
             Self::Local => fl!("core-terminals-install-local"),
+            Self::Demo => fl!("core-terminals-install-demo"),
         }
     }
 }
@@ -72,6 +75,7 @@ pub(crate) fn install_until(target: &ConnectTarget, stop: &AtomicBool) -> Result
         ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => {
             Err(Failed::Local)
         }
+        ConnectTarget::Demo { .. } => Err(Failed::Demo),
     }
 }
 

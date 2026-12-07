@@ -30,11 +30,11 @@ verifiable on its own. Read `AGENTS.md` first; its rules apply throughout.
     `browser/annotate_view*`, `browser/view/present.rs` (including overlay
     cover hiding under menus, toasts, notice cards, file transfers, and status
     bar tooltips), `browser/chat_pages.rs`, reload, zoom, history, text
-    extraction, VS Code, and `px0`.
+    extraction, page and annotation screenshots (`browser/snapshot/linux.rs`
+    via `webkit2gtk::WebViewExt::snapshot`), VS Code, and `px0`.
   - On Wayland (`RawWindowHandle::Wayland`), `browser::embedded()` stays
     `false`, routing cleanly to Phase 1 in the same binary.
-- macOS only: popups adopted as tabs (`browser/popup.rs`), WebKit snapshots
-  for note screenshots (`browser/snapshot.rs`), page keys
+- macOS only: popups adopted as tabs (`browser/popup.rs`), page keys
   (`browser/page_keys.rs`), and pages beneath the window's drawing
   (`browser/stacking.rs`). Windows and Linux X11 do without these.
 - What already worked on Linux and stays working: tab strips, editor groups
