@@ -78,8 +78,10 @@ data class Home(
     data class GitHubRepository(
         val host: String = "github.com",
         val owner: String,
-        val name: String,
+        @SerialName("repo") val name: String,
         val branch: String? = null,
+        val head: String? = null,
+        @SerialName("head_owner") val headOwner: String? = null,
     ) {
         val fullName: String get() = "$owner/$name"
     }

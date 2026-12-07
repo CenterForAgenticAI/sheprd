@@ -1,10 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Monochrome Sheprd paw for Quick Settings tile and notifications -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM8.5,14.5L6,12l2.5,-2.5 1.06,1.06L8.12,12l1.44,1.44L8.5,14.5zM11,15h6v-1.5h-6V15z" />
+    <group
+        android:scaleX="0.29"
+        android:scaleY="0.29"
+        android:translateX="-2.5"
+        android:translateY="-2.5">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M50,50 C60,50 70,60 72,68 C74,76 68,80 61,79 C56,78 54,76 50,76 C46,76 44,78 39,79 C32,80 26,76 28,68 C30,60 40,50 50,50 Z" />
+        <group
+            android:pivotX="27"
+            android:pivotY="45"
+            android:rotation="-25">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M20,45 A7,9 0 1,0 34,45 A7,9 0 1,0 20,45 Z" />
+        </group>
+        <group
+            android:pivotX="41"
+            android:pivotY="31"
+            android:rotation="-8">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M34,31 A7,10 0 1,0 48,31 A7,10 0 1,0 34,31 Z" />
+        </group>
+        <group
+            android:pivotX="59"
+            android:pivotY="31"
+            android:rotation="8">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M52,31 A7,10 0 1,0 66,31 A7,10 0 1,0 52,31 Z" />
+        </group>
+        <group
+            android:pivotX="73"
+            android:pivotY="45"
+            android:rotation="25">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M66,45 A7,9 0 1,0 80,45 A7,9 0 1,0 66,45 Z" />
+        </group>
+    </group>
 </vector>

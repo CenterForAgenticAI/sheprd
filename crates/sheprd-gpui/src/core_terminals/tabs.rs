@@ -424,7 +424,7 @@ impl SheprdWindow {
     }
 
     /// What `tab`'s strip shows: the name the user gave the tab, else that
-    /// of its pane in use, else the title its program set, if any.
+    /// of its pane in use, else the title its program or backend reported, if any.
     pub(super) fn core_tab_title(&self, tab: TabId, shown: &TabPanes, cx: &App) -> Option<String> {
         (shown.name.clone())
             .or_else(|| shown.names.get(&shown.active).cloned())
@@ -434,6 +434,13 @@ impl SheprdWindow {
                     .views
                     .get(&(tab, shown.active.clone()))?;
                 view.read(cx).title().map(str::to_owned)
+            })
+            .or_else(|| {
+                self.core_terminals
+                    .info(tab, &shown.active)
+                    .and_then(|info| info.title.as_deref())
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_owned)
             })
     }
 

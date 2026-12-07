@@ -27,7 +27,7 @@ use crate::{
     window::Flash,
 };
 use gpui::{prelude::*, *};
-use sheprd_backend::Generation;
+use sheprd_backend::TerminalBackend;
 use sheprd_session::Keeper;
 use std::{
     sync::{
@@ -568,7 +568,7 @@ impl SheprdWindow {
                 let opening = review
                     .tabs
                     .iter()
-                    .filter(|tab| tab.into == Generation::Herdr2)
+                    .filter(|tab| tab.into != TerminalBackend::Herdr)
                     .count()
                     + kept_source;
                 if opening > room.saturating_add(teleport.closing.len()) {
@@ -722,8 +722,10 @@ impl SheprdWindow {
                             )
                         }
                     };
-                    if tab.into == Generation::Herdr2 {
-                        title = fl!("teleport-tab-herdr-2", tab = title);
+                    match tab.into {
+                        TerminalBackend::Herdr => {}
+                        TerminalBackend::Core => title = fl!("teleport-tab-herdr-2", tab = title),
+                        TerminalBackend::Tmux => title = fl!("teleport-tab-tmux", tab = title),
                     }
                     body = body.child(
                         div()
