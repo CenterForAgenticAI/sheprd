@@ -110,3 +110,80 @@ fn frontier_detects_stalled_or_repeated_pages() {
     // An empty page makes no progress.
     assert!(!frontier.advance(&[]));
 }
+
+#[test]
+fn frontier_caps_heads_and_apply_rejects_excess_heads() {
+    let a = computer(1);
+    let log = found(&a);
+    let base_head = log.heads()[0];
+    let (intro_a, ca_a) = ca_host(1, HostKind::Member);
+    let host_a = intro_a.id().unwrap();
+
+    // Build more than MAX_HEADS independent operations (all sharing the same parent)
+    // so none supersedes another in the DAG frontier.
+    let mut independent = Vec::new();
+    for rev in 2..=(sync::MAX_HEADS as u64 + 20) {
+        let rec = record(host_a, 1, rev);
+        let signature = raw_signature(&ca_a, &rec.message().unwrap());
+        let op = sign_on(
+            &log,
+            &a,
+            &[base_head],
+            rev,
+            Body::HostSeen(HostSeen {
+                record: rec,
+                signature: Some(signature),
+            }),
+        );
+        independent.push(sync::encode_ops([&op]).pop().unwrap());
+    }
+
+    let mut frontier = sync::Frontier::from_hex(&["ff".repeat(32)]);
+    assert!(frontier.advance(&independent));
+    assert_eq!(frontier.heads().len(), sync::MAX_HEADS);
+
+    let too_many = sync::Apply {
+        heads: vec!["00".repeat(32); sync::MAX_HEADS + 1],
+        ..sync::Apply::default()
+    };
+    assert_eq!(too_many.heads(), Err(Error::Bounds));
+}
+
+#[test]
+fn push_frontier_heads_prevent_peer_from_echoing_pushed_page_back() {
+    let a = computer(1);
+    let b = computer(2);
+    let (intro_a, ca_a) = ca_host(1, HostKind::Member);
+    let host_a = intro_a.id().unwrap();
+
+    let mut log_a = found(&a);
+    admit(&mut log_a, &a, &b);
+    let mut log_b = copy(&log_a);
+
+    // log_a signs several new ops that log_b does not have yet.
+    for rev in 2..=6 {
+        pad_host_seen(&mut log_a, &a, host_a, &ca_a, rev);
+    }
+
+    let peer_prior_heads: Vec<String> = log_b.heads().iter().map(ToString::to_string).collect();
+    let page = sync::answer(&log_a, log_b.heads(), 0);
+    assert!(!page.ops.is_empty());
+
+    let mut push_frontier = sync::Frontier::from_hex(&peer_prior_heads);
+    assert!(push_frontier.advance(&page.ops));
+
+    // Peer applies the pushed page, then answers with push_frontier.heads().
+    for (id, res) in log_b.insert_all(sync::decode_ops(&page.ops).unwrap(), NOW) {
+        assert!(res.is_ok(), "{id:?}: {res:?}");
+    }
+    let cover: Vec<OpId> = push_frontier
+        .heads()
+        .iter()
+        .map(|head| OpId::from_hex(head).unwrap())
+        .collect();
+    let reply = sync::answer(&log_b, &cover, 0);
+    assert!(
+        reply.ops.is_empty(),
+        "peer must not echo pushed ops back when send.heads covers the pushed page"
+    );
+}

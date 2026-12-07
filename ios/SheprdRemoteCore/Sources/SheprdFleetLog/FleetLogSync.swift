@@ -30,16 +30,19 @@ public enum FleetLogSync {
 
     /// Heads one sync request may name (`web/fleet.rs::MAX_HEADS`).
     private static let maxHeads = 64
+    /// Distinct operation ids tracked per sync exchange.
+    private static let maxSeen = 4096
 
-    /// Tracks the minimal DAG frontier of operations seen during a paginated
-    /// sync so the computer's `missing_for` advances past each page even when
-    /// the phone and computer diverged beyond 256 KiB.
+    /// Tracks the minimal DAG frontier of verified operations seen during a
+    /// paginated sync so the computer's `missing_for` advances past each page
+    /// even when the phone and computer diverged beyond 256 KiB.
     private struct Frontier {
         var heads: Set<String> = []
         var seen: Set<String> = []
 
         mutating func merge(_ newHeads: [String]) {
             for head in newHeads {
+                guard heads.count < FleetLogSync.maxHeads else { break }
                 let id = head.lowercased()
                 if !seen.contains(id) {
                     heads.insert(id)
@@ -54,12 +57,15 @@ public enum FleetLogSync {
                       let op = try? Fleet.Op.decode(data),
                       let id = try? op.id().hexString.lowercased()
                 else { continue }
-                guard seen.insert(id).inserted else { continue }
+                guard !seen.contains(id) else { continue }
+                guard seen.count < FleetLogSync.maxSeen else { break }
+                seen.insert(id)
                 progressed = true
                 for parent in op.parents {
                     heads.remove(parent.hexString.lowercased())
                 }
                 heads.insert(id)
+                trim()
             }
             return progressed
         }
@@ -71,6 +77,18 @@ public enum FleetLogSync {
             }
             let remaining = heads.filter { !seen.contains($0) }.sorted()
             return observed + remaining.prefix(limit - observed.count)
+        }
+
+        private mutating func trim() {
+            while heads.count > FleetLogSync.maxHeads {
+                if let initial = heads.first(where: { !seen.contains($0) }) {
+                    heads.remove(initial)
+                } else if let oldest = heads.sorted().first {
+                    heads.remove(oldest)
+                } else {
+                    break
+                }
+            }
         }
     }
 
@@ -125,10 +143,13 @@ public enum FleetLogSync {
             let answer = try await client.sync([], heads: frontier.bounded(), fleet: fleet)
             try check(answer, fleet: fleet)
             heads = answer.heads
-            let progressed = frontier.advance(answer.ops)
             let next = try replica.map { try $0.applying(answer.ops, at: now()) }
                 ?? FleetReplica.apply(fleet: fleet, me: me, log: nil, ops: answer.ops, at: now())
             replica = next
+            // Only advance the frontier once every operation in the page
+            // verified cleanly; refused pages must not count as progress.
+            guard next.refused == 0 else { break }
+            let progressed = frontier.advance(answer.ops)
             frontier.merge(next.known)
             // Stop once the computer has no more pages or repeats operations
             // already seen in this exchange.

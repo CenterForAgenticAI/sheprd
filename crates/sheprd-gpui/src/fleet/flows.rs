@@ -55,6 +55,10 @@ pub(super) async fn applied(
 /// The most parts a log is carried in: the largest log a daemon keeps,
 /// one answer at a time, and one more.
 pub(super) const MAX_PARTS: usize = saved::MAX_SAVED.div_ceil(sync::MAX_ANSWER_BYTES) + 1;
+/// The most paginated rounds one background `flows::sync` exchange takes in
+/// each direction (32 * 256 KiB = 8 MiB per exchange), bounding work against
+/// a hostile or stalled peer while letting larger catch-ups resume next tick.
+const MAX_SYNC_ROUNDS: usize = 32;
 
 /// What a probed machine answered when asked for its fleet with a nonce.
 #[derive(Debug, PartialEq, Eq)]
@@ -288,9 +292,11 @@ async fn hand_removal(
         }
         let more = part.more;
         let progressed = frontier.advance(&part.ops);
+        // Cover both the host's prior heads and the page we are pushing so its
+        // `sync::answer` does not echo the pushed page straight back.
         let send = Apply {
             fleet: Some(fleet.to_owned()),
-            heads: heads.clone(),
+            heads: frontier.heads(),
             ops: part.ops,
             ..Apply::default()
         };
@@ -647,12 +653,14 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             let mut ours;
             let mut parts = 1;
             loop {
-                let progressed = pull_frontier.advance(&theirs.ops);
-                let last_pull = !theirs.more || !progressed || parts >= MAX_PARTS;
+                let page = sync::Frontier::summarize(&theirs.ops);
+                let more = theirs.more;
+                let final_round = !more || parts >= MAX_SYNC_ROUNDS;
                 // Only ask our daemon to export what the peer lacks on the
-                // final pull round; intermediate rounds pass our own frontier
-                // so the daemon does not serialize 256 KiB of ops we discard.
-                let export_for = if last_pull {
+                // final pull round; intermediate rounds pass our bounded
+                // verified frontier so the daemon does not serialize 256 KiB
+                // of ops we discard.
+                let export_for = if final_round {
                     theirs.heads.clone()
                 } else {
                     pull_frontier.heads()
@@ -670,9 +678,25 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     },
                 )
                 .await?;
-                pull_frontier.merge_hex(&ours.heads);
-                if last_pull {
+                // Only advance the frontier once our daemon verified the page
+                // with zero refusals: a hostile peer feeding forged ops must
+                // neither add heads nor count as pagination progress.
+                if ours.refused > 0 {
+                    if more {
+                        return Err(Error::Unexpected);
+                    }
                     break;
+                }
+                let progressed = pull_frontier.advance_summary(&page);
+                pull_frontier.merge_hex(&ours.heads);
+                if !more {
+                    break;
+                }
+                if !progressed {
+                    return Err(Error::Unexpected);
+                }
+                if parts >= MAX_SYNC_ROUNDS {
+                    return Err(Error::TooLarge);
                 }
                 parts += 1;
                 let next = match follow_up_asked(
@@ -695,17 +719,18 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             }
             let mut heads = theirs.heads;
             let mut push_frontier = sync::Frontier::from_hex(&heads);
-            for _ in 0..MAX_PARTS {
+            for _ in 0..MAX_SYNC_ROUNDS {
                 if ours.ops.is_empty() {
                     break;
                 }
                 let more = ours.more;
                 let progressed = push_frontier.advance(&ours.ops);
-                // Pass the peer's own heads so it does not serialize ops back
-                // that we ignore here.
+                // Cover both the peer's prior heads and the page we are
+                // pushing so the peer's `sync::answer` does not echo the
+                // pushed page straight back.
                 let send = Apply {
                     fleet: Some(fleet.clone()),
-                    heads: heads.clone(),
+                    heads: push_frontier.heads(),
                     ops: ours.ops,
                     ..Apply::default()
                 };
