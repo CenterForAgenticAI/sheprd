@@ -473,12 +473,12 @@ fn qa_menu() -> Menu {
                 },
             )
             .checked(pseudo == Some(Pseudo::Bidi)),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             MenuItem::action(
                 fl!("menus-qa-badge-enable"),
                 crate::actions::SetBadgePreview { enabled: true },
             ),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             MenuItem::action(
                 fl!("menus-qa-badge-disable"),
                 crate::actions::SetBadgePreview { enabled: false },

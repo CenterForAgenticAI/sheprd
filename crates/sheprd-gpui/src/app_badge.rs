@@ -1,9 +1,13 @@
 //! A deduplicated attention count across all windows, with a QA preview: the
-//! Dock badge on macOS and the taskbar overlay on Windows. Agents in a
+//! Dock badge on macOS, the LauncherEntry badge on Linux, and the taskbar
+//! overlay on Windows. Agents in a
 //! workspace or tab the user muted are not counted, nor those whose
 //! Overview row the user settled or snoozed, while that hold lasts. Herdr 2
 //! agents count too: every window shares this computer's herdr-core, so
 //! each terminal counts once however many windows show it.
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 use crate::{
     endpoint::Endpoint,
@@ -190,7 +194,7 @@ struct Badge {
 impl Global for Badge {}
 
 impl Badge {
-    fn publish(&mut self) {
+    fn next_publish(&mut self) -> Option<usize> {
         // Snapshot revisions are client-local. Agent state sequences are shared;
         // for the same sequence, an acknowledgement wins over a stale Done dot.
         let mut agents = HashMap::new();
@@ -231,29 +235,45 @@ impl Badge {
                 self.permission_requested = true;
                 request_permission();
             }
-            set_native(count);
             self.published = Some(count);
             self.published_in = locale;
+            return Some(count);
+        }
+        None
+    }
+
+    #[cfg(test)]
+    fn publish(&mut self) {
+        if let Some(count) = self.next_publish() {
+            set_native(count);
         }
     }
 }
 
+fn publish_badge(cx: &mut App) {
+    if let Some(count) = cx.default_global::<Badge>().next_publish() {
+        publish_native(count, cx);
+    }
+}
+
 pub(super) fn install(cx: &mut App) {
-    cx.default_global::<Badge>().publish();
+    #[cfg(target_os = "linux")]
+    if !cfg!(test) {
+        linux::connect(cx);
+    }
+    publish_badge(cx);
     cx.on_action(|action: &crate::actions::SetBadgePreview, cx| {
-        let badge = cx.default_global::<Badge>();
-        badge.preview = action.enabled;
-        badge.publish();
+        cx.default_global::<Badge>().preview = action.enabled;
+        publish_badge(cx);
     });
     cx.on_window_closed(|cx, _| {
         let open = cx.windows();
         #[cfg(windows)]
         crate::taskbar::button::retain(&open);
-        let badge = cx.default_global::<Badge>();
-        badge
+        cx.default_global::<Badge>()
             .windows
             .retain(|id, _| open.iter().any(|window| window.window_id() == *id));
-        badge.publish();
+        publish_badge(cx);
     })
     .detach();
 }
@@ -276,7 +296,7 @@ pub(super) fn sync(window: WindowId, endpoints: &[Endpoint], cx: &mut App) {
         });
     cx.default_global::<Badge>();
     // Leased out of the app, so the mutes and marks can be read beside it.
-    cx.update_global::<Badge, _>(|badge, cx| {
+    let count = cx.update_global::<Badge, _>(|badge, cx| {
         let changed = badge.windows.entry(window).or_default().update(
             shown,
             Mutes::of(cx),
@@ -284,9 +304,14 @@ pub(super) fn sync(window: WindowId, endpoints: &[Endpoint], cx: &mut App) {
             SystemTime::now(),
         );
         if changed || badge.published_in != crate::i18n::shown_locale() {
-            badge.publish();
+            badge.next_publish()
+        } else {
+            None
         }
     });
+    if let Some(count) = count {
+        publish_native(count, cx);
+    }
 }
 
 /// Takes the window's herdr-core `agents` that need the user, found after
@@ -302,14 +327,14 @@ pub(super) fn sync_core(
     cx: &mut App,
 ) {
     cx.default_global::<Badge>();
-    cx.update_global::<Badge, _>(|badge, cx| {
+    let count = cx.update_global::<Badge, _>(|badge, cx| {
         let marks = Marks::of(cx);
         let now = SystemTime::now();
         let contribution = badge.windows.entry(window).or_default();
         let from = (agents, lists, marks.map_or(0, Marks::revision));
         if contribution.core_from == from && contribution.core_wakes.is_none_or(|wakes| now < wakes)
         {
-            return;
+            return None;
         }
         let mut wakes = None;
         let core = from
@@ -329,9 +354,24 @@ pub(super) fn sync_core(
         contribution.core_wakes = wakes;
         if contribution.core != core {
             contribution.core = core;
-            badge.publish();
+            badge.next_publish()
+        } else {
+            None
         }
     });
+    if let Some(count) = count {
+        publish_native(count, cx);
+    }
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+fn publish_native(count: usize, cx: &mut App) {
+    linux::publish(count, cx);
+}
+
+#[cfg(not(all(not(test), target_os = "linux")))]
+fn publish_native(count: usize, _: &mut App) {
+    set_native(count);
 }
 
 #[cfg(all(not(test), target_os = "macos"))]
@@ -391,14 +431,14 @@ fn request_permission() {
         );
 }
 
-/// Windows asks no permission for a taskbar overlay.
-#[cfg(all(not(test), windows))]
+/// Linux and Windows ask no permission for a dock or taskbar badge.
+#[cfg(all(not(test), any(target_os = "linux", windows)))]
 fn request_permission() {}
 
 /// Asks for notification permission now, as the first badge would: the
 /// user chose system notifications, which `sheprd-notify` posts while the
 /// app is closed and cannot ask for itself.
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) fn ask_permission() {
     request_permission();
 }
