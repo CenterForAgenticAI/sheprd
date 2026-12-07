@@ -102,6 +102,7 @@ mod tool_pane;
 mod tool_pane_groups;
 mod tool_pane_narrow;
 mod tool_previews;
+mod top_gap;
 mod turns;
 mod typography;
 mod uploads;
