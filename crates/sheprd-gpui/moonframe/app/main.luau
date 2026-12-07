@@ -956,8 +956,8 @@ return mod {
 		return ui.column {
 			grow = true,
 			gap = "none",
-			ui.row { width = 0, height = 0, shrink = false, region "host" },
 			ui.row { height = state.menu_bar, shrink = false, gap = "none", region "menu_bar" },
+			ui.row { width = 0, height = 0, shrink = false, region "host" },
 			if state.full_header then ui.row { height = state.header, shrink = false, region "full_header" } else false,
 			workspace_row,
 			switcher_btn,
