@@ -10,9 +10,11 @@ use crate::{
 use chrono::{Duration, Utc};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, PoisonError},
 };
+
+type CommentStore = Arc<Mutex<HashMap<(String, u64), Vec<Value>>>>;
 
 /// One demo GitHub responder shared across the demo app.
 #[derive(Clone)]
@@ -20,6 +22,7 @@ pub struct DemoGitHub {
     journal: Journal,
     host: String,
     merged: Arc<Mutex<HashSet<(String, u64)>>>,
+    added_comments: CommentStore,
     /// When true (the `pr-failing-checks` scenario), every repo's active
     /// checkout PR has failing CI checks.
     failing_primary: bool,
@@ -37,6 +40,7 @@ impl DemoGitHub {
             journal,
             host: host.into(),
             merged: Arc::new(Mutex::new(HashSet::new())),
+            added_comments: Arc::new(Mutex::new(HashMap::new())),
             failing_primary,
         }
     }
@@ -268,22 +272,66 @@ impl DemoGitHub {
             .find(|line| !line.trim().is_empty())
             .unwrap_or("GraphQL mutation")
             .trim();
-        let target = variables
-            .and_then(|v| v.get("pullRequestId").or_else(|| v.get("subjectId")))
+        let target_id = variables
+            .and_then(|v| {
+                v.get("id")
+                    .or_else(|| v.get("pullRequestId"))
+                    .or_else(|| v.get("subject"))
+                    .or_else(|| v.get("subjectId"))
+            })
             .and_then(Value::as_str)
             .unwrap_or("demo");
+        let parsed_target = parse_demo_pr_id(target_id);
+        let pr_url = parsed_target
+            .as_ref()
+            .map(|(repo, number)| format!("https://github.com/{OWNER}/{repo}/pull/{number}"))
+            .unwrap_or_else(|| format!("https://github.com/{OWNER}/acme-api/pull/142"));
+
+        if query.contains("mergePullRequest")
+            && let Some((repo, number)) = &parsed_target
+        {
+            self.merged
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert((repo.clone(), *number));
+        }
+
+        let mut comment_url = format!("{pr_url}#issuecomment-1001");
+        if query.contains("addComment")
+            && let Some((repo, number)) = &parsed_target
+        {
+            let body = variables
+                .and_then(|v| v.get("body"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let mut store = self
+                .added_comments
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let list = store.entry((repo.clone(), *number)).or_default();
+            let seq = 1001 + list.len() as u64;
+            comment_url = format!("{pr_url}#issuecomment-{seq}");
+            list.push(json!({
+                "author": { "__typename": "User", "login": "demo-engineer", "avatarUrl": Value::Null },
+                "body": body,
+                "createdAt": Utc::now().to_rfc3339()
+            }));
+        }
+
         self.journal.record(
             effect,
             &self.host,
             None,
-            format!("Would have run GitHub mutation ({target}): {label}"),
+            format!("Would have run GitHub mutation ({target_id}): {label}"),
         );
         Reply::Json(
             200,
             json!({
                 "data": {
-                    "mergePullRequest": { "pullRequest": { "state": "MERGED" } },
-                    "addComment": { "commentEdge": { "node": { "id": "IC_demo_1" } } },
+                    "mergePullRequest": { "pullRequest": { "state": "MERGED", "url": pr_url } },
+                    "addComment": { "commentEdge": { "node": { "id": "IC_demo_1", "url": comment_url } } },
+                    "dequeuePullRequest": { "mergeQueueEntry": { "pullRequest": { "url": pr_url } } },
                     "markPullRequestReadyForReview": { "pullRequest": { "isDraft": false } },
                     "convertPullRequestToDraft": { "pullRequest": { "isDraft": true } },
                     "closePullRequest": { "pullRequest": { "state": "CLOSED" } },
@@ -296,6 +344,10 @@ impl DemoGitHub {
     fn prs_for(&self, owner: &str, repo: &str) -> Vec<Value> {
         let now = Utc::now();
         let merged = self.merged.lock().unwrap_or_else(PoisonError::into_inner);
+        let added_comments = self
+            .added_comments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let primary_branch = feature_branch(repo);
         let primary_failing = self.failing_primary || repo == "infra";
         let state_of = |number: u64, default: &'static str| -> &'static str {
@@ -305,7 +357,13 @@ impl DemoGitHub {
                 default
             }
         };
-        vec![
+        let extra_of = |number: u64| -> Vec<Value> {
+            added_comments
+                .get(&(repo.to_owned(), number))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut prs = vec![
             pr_node(
                 owner,
                 repo,
@@ -390,8 +448,28 @@ impl DemoGitHub {
                 now - Duration::days(2),
                 now - Duration::hours(18),
             ),
-        ]
+        ];
+        for pr in &mut prs {
+            if let Some(number) = pr["number"].as_u64() {
+                let extra = extra_of(number);
+                if !extra.is_empty()
+                    && let Some(nodes) = pr["comments"]["nodes"].as_array_mut()
+                {
+                    nodes.extend(extra);
+                    let total = nodes.len();
+                    pr["comments"]["totalCount"] = json!(total);
+                }
+            }
+        }
+        prs
     }
+}
+
+fn parse_demo_pr_id(id: &str) -> Option<(String, u64)> {
+    let rest = id.strip_prefix("PR_demo_")?;
+    let (repo, num) = rest.rsplit_once('_')?;
+    let number = num.parse::<u64>().ok()?;
+    Some((repo.to_owned(), number))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -489,8 +567,55 @@ fn pr_node(
     pr.insert("createdAt".into(), json!(created_at.to_rfc3339()));
     pr.insert("updatedAt".into(), json!(updated_at.to_rfc3339()));
     pr.insert("author".into(), json!({ "login": "demo-engineer" }));
+    let seeded_comments = vec![
+        json!({
+            "author": { "__typename": "User", "login": "maya-chen", "avatarUrl": Value::Null },
+            "body": format!("Reviewed `{head_ref}` — the wire compatibility and test coverage look solid."),
+            "createdAt": (updated_at - Duration::minutes(42)).to_rfc3339()
+        }),
+        json!({
+            "author": { "__typename": "User", "login": "alex-rivera", "avatarUrl": Value::Null },
+            "body": if ci_conclusion == "FAILURE" {
+                "Left a note on the failing integration test; looks like a deterministic tick edge case."
+            } else {
+                "Checked the retry metrics locally and confirmed steady throughput."
+            },
+            "createdAt": (updated_at - Duration::minutes(18)).to_rfc3339()
+        }),
+    ];
+    let seeded_reviews = json!({
+        "nodes": [{
+            "author": { "__typename": "User", "login": "maya-chen", "avatarUrl": Value::Null },
+            "state": if review_decision == "CHANGES_REQUESTED" { "CHANGES_REQUESTED" } else { "APPROVED" },
+            "body": if review_decision == "CHANGES_REQUESTED" {
+                "Please address the failing burst-window check before merging."
+            } else {
+                "Looks good to merge once CI finishes."
+            },
+            "submittedAt": (updated_at - Duration::minutes(30)).to_rfc3339()
+        }]
+    });
+    let seeded_threads = json!({
+        "nodes": [{
+            "isResolved": ci_conclusion != "FAILURE",
+            "path": "src/lib.rs",
+            "comments": {
+                "totalCount": 1,
+                "nodes": [{
+                    "author": { "__typename": "User", "login": "alex-rivera", "avatarUrl": Value::Null },
+                    "body": "Keep the window boundary check strictly `<=` so ticks never drift.",
+                    "createdAt": (updated_at - Duration::minutes(25)).to_rfc3339()
+                }]
+            }
+        }]
+    });
     pr.insert("labels".into(), labels);
-    pr.insert("comments".into(), json!({ "totalCount": 2 }));
+    pr.insert(
+        "comments".into(),
+        json!({ "totalCount": seeded_comments.len(), "nodes": seeded_comments }),
+    );
+    pr.insert("reviews".into(), seeded_reviews);
+    pr.insert("reviewThreads".into(), seeded_threads);
     pr.insert("mergeStateStatus".into(), json!(merge_state));
     pr.insert("reviewDecision".into(), json!(review_decision));
     pr.insert("reviewRequests".into(), review_requests);

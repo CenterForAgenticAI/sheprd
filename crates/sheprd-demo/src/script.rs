@@ -28,9 +28,9 @@ pub(crate) enum Phase {
 #[derive(Clone, Debug)]
 pub(crate) struct Agent {
     /// The name it reports itself by, as OSC 7501's `app` (`claude`).
-    pub(crate) app: &'static str,
+    pub(crate) app: String,
     /// What its own screen calls it.
-    pub(crate) title: &'static str,
+    pub(crate) title: String,
     pub(crate) model: &'static str,
     pub(crate) task: String,
     pub(crate) steps: Vec<String>,
@@ -46,16 +46,16 @@ pub(crate) struct Agent {
 
 impl Agent {
     pub(crate) fn new(
-        app: &'static str,
-        title: &'static str,
+        app: impl Into<String>,
+        title: impl Into<String>,
         model: &'static str,
         task: &str,
         steps: &[&str],
         ending: Ending,
     ) -> Self {
         Self {
-            app,
-            title,
+            app: app.into(),
+            title: title.into(),
             model,
             task: task.to_owned(),
             steps: steps.iter().map(|step| (*step).to_owned()).collect(),

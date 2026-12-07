@@ -27,6 +27,8 @@ pub fn feature_branch(project: &str) -> String {
 /// [`feature_branch(project)`], and a `.beads/metadata.json` marker so Beads
 /// discovery finds it. Uses `gix` in-process (zero `git` subprocesses).
 pub fn init_demo_repo(dir: &Path, project: &str) -> Result<(), std::io::Error> {
+    crate::spec::validate_safe_name(project)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err.to_string()))?;
     std::fs::create_dir_all(dir)?;
     let dot_git = dir.join(".git");
     if !dot_git.exists() {
@@ -92,10 +94,8 @@ pub fn init_demo_repo(dir: &Path, project: &str) -> Result<(), std::io::Error> {
     let beads = dir.join(".beads");
     if !beads.exists() {
         std::fs::create_dir_all(&beads)?;
-        std::fs::write(
-            beads.join("metadata.json"),
-            format!("{{\"project\":\"{project}\",\"demo\":true}}\n"),
-        )?;
+        let metadata = serde_json::json!({ "project": project, "demo": true }).to_string();
+        std::fs::write(beads.join("metadata.json"), format!("{metadata}\n"))?;
     }
     Ok(())
 }

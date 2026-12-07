@@ -141,8 +141,8 @@ impl Chat {
             forced_state: None,
             reported: serde_json::Value::Null,
         };
-        for (prompt, steps) in story.history() {
-            chat.user(prompt);
+        for (prompt, steps) in chat.story.history() {
+            chat.user(&prompt);
             for step in steps {
                 chat.instant(step);
             }
@@ -154,11 +154,16 @@ impl Chat {
         });
         chat.reported = chat.status();
         if working {
-            let (prompt, steps) = story.opening();
-            chat.user(prompt);
+            let (prompt, steps) = chat.story.opening();
+            chat.user(&prompt);
             chat.begin(steps);
         }
         chat
+    }
+
+    /// The reported app identifier (e.g. `"claude"`, `"codex"`).
+    pub(crate) fn app(&self) -> &str {
+        self.story.app()
     }
 
     /// Sets how many words stream per 500 ms tick.

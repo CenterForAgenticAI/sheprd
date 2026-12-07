@@ -645,6 +645,11 @@ impl World {
             if term.finished.is_some() {
                 continue;
             }
+            let app_match = match &term.program {
+                Program::Agent(agent) => agent.app.eq_ignore_ascii_case(target),
+                Program::Chat(chat) => crate::chat::lock(chat).app().eq_ignore_ascii_case(target),
+                Program::Shell(_) => false,
+            };
             let is_match = target == "all"
                 || term.address.eq_ignore_ascii_case(target)
                 || term
@@ -654,7 +659,8 @@ impl World {
                 || term
                     .argv
                     .first()
-                    .is_some_and(|cmd| cmd.eq_ignore_ascii_case(target));
+                    .is_some_and(|cmd| cmd.eq_ignore_ascii_case(target))
+                || app_match;
             if !is_match {
                 continue;
             }
@@ -681,6 +687,7 @@ impl World {
     /// or `missed` notice.
     pub(crate) fn credit(&mut self, conn: u64, channel: u32, bytes: u32) {
         let mut repaint_terminal = None;
+        let mut flush_missed = false;
         for sink in &mut self.sinks {
             if sink.conn == conn && sink.channel == channel {
                 sink.credit = (sink.credit + i64::from(bytes)).min(MAX_CREDIT);
@@ -688,8 +695,31 @@ impl World {
                     sink.pending_repaint = false;
                     repaint_terminal = sink.terminal.clone();
                 }
+                if sink.terminal.is_none() && !sink.missed_terminals.is_empty() && sink.credit > 0 {
+                    flush_missed = true;
+                }
                 break;
             }
+        }
+        if flush_missed {
+            let notice_bytes = self.missed_notice_bytes();
+            self.sinks.retain_mut(|sink| {
+                if sink.conn != conn || sink.channel != channel {
+                    return true;
+                }
+                if sink.credit < notice_bytes.len() as i64 {
+                    return true;
+                }
+                match try_send(&sink.out, sink.channel, Kind::Data, &notice_bytes) {
+                    SendStatus::Sent => {
+                        sink.credit -= notice_bytes.len() as i64;
+                        sink.missed_terminals.clear();
+                        true
+                    }
+                    SendStatus::Full => true,
+                    SendStatus::Disconnected => false,
+                }
+            });
         }
         if let Some(address) = repaint_terminal
             && let Some(paint) = self
@@ -700,6 +730,18 @@ impl World {
         {
             self.deliver(conn, channel, &paint);
         }
+    }
+
+    fn missed_notice_bytes(&self) -> Vec<u8> {
+        let terminals: Vec<Value> = self.terms.iter().map(Term::record).collect();
+        let notice = json!({
+            "jsonrpc": "2.0",
+            "method": "missed",
+            "params": { "seq": self.seq, "terminals": terminals }
+        });
+        let mut bytes = notice.to_string().into_bytes();
+        bytes.push(b'\n');
+        bytes
     }
 
     /// Snapshot of server runtime metrics for `sheprd demo stats`.
@@ -782,23 +824,28 @@ impl World {
     fn broadcast(&mut self, line: &Value, terminal: Option<&str>) {
         let mut bytes = line.to_string().into_bytes();
         bytes.push(b'\n');
-        let seq = self.seq;
+        let any_missed = self
+            .sinks
+            .iter()
+            .any(|sink| sink.terminal.is_none() && !sink.missed_terminals.is_empty());
+        let notice_bytes = any_missed.then(|| self.missed_notice_bytes());
         let mut sent = 0u64;
         let mut missed = 0u64;
         self.sinks.retain_mut(|sink| {
             if sink.terminal.is_some() {
                 return true;
             }
-            if !sink.missed_terminals.is_empty() {
-                let terminals: Vec<&String> = sink.missed_terminals.iter().collect();
-                let notice = json!({
-                    "jsonrpc": "2.0",
-                    "method": "missed",
-                    "params": { "seq": seq, "terminals": terminals }
-                });
-                let mut notice_bytes = notice.to_string().into_bytes();
-                notice_bytes.push(b'\n');
-                match try_send(&sink.out, sink.channel, Kind::Data, &notice_bytes) {
+            if !sink.missed_terminals.is_empty()
+                && let Some(notice_bytes) = &notice_bytes
+            {
+                if sink.credit < notice_bytes.len() as i64 {
+                    if let Some(addr) = terminal {
+                        sink.missed_terminals.insert(addr.to_owned());
+                    }
+                    missed += 1;
+                    return true;
+                }
+                match try_send(&sink.out, sink.channel, Kind::Data, notice_bytes) {
                     SendStatus::Sent => {
                         sink.credit -= notice_bytes.len() as i64;
                         sink.missed_terminals.clear();

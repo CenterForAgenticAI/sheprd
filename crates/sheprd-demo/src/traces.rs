@@ -22,6 +22,9 @@ pub fn seed(home: &Path, projects_dir: &Path, projects: &[String]) -> std::io::R
     std::fs::create_dir_all(&codex_dir)?;
 
     for (index, project) in projects.iter().take(4).enumerate() {
+        crate::spec::validate_safe_name(project).map_err(|err| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, err.to_string())
+        })?;
         let cwd = projects_dir.join(project).to_string_lossy().into_owned();
         let branch = feature_branch(project);
         let offset = Duration::hours((index as i64) * 3 + 1);

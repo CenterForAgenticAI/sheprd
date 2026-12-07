@@ -18,6 +18,7 @@ pub struct DemoBeads {
     host: String,
     deleted: Arc<Mutex<HashSet<(String, String)>>>,
     claims: Arc<Mutex<HashMap<(String, String), String>>>,
+    seeded: Arc<Mutex<HashSet<String>>>,
 }
 
 impl DemoBeads {
@@ -27,11 +28,11 @@ impl DemoBeads {
             host: host.into(),
             deleted: Arc::new(Mutex::new(HashSet::new())),
             claims: Arc::new(Mutex::new(HashMap::new())),
+            seeded: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
-    /// Returns `(list_json, blocked_json)` for the repository at `repository`.
-    pub fn sync(&self, repository: &str) -> (Vec<u8>, Vec<u8>) {
+    fn prefix_for(repository: &str) -> (&str, &str) {
         let project = Path::new(repository)
             .file_name()
             .and_then(|n| n.to_str())
@@ -41,20 +42,37 @@ impl DemoBeads {
             .next()
             .filter(|s| !s.is_empty())
             .unwrap_or("demo");
+        (project, prefix)
+    }
+
+    /// Ensures the first seeded task's initial assignee (`claude`) lives in
+    /// `claims` so `claim()` refuses to overwrite an already-owned bead.
+    fn ensure_seeded(&self, repository: &str, claims: &mut HashMap<(String, String), String>) {
+        let mut seeded = self.seeded.lock().unwrap_or_else(PoisonError::into_inner);
+        if seeded.insert(repository.to_owned()) {
+            let (_, prefix) = Self::prefix_for(repository);
+            let id1 = format!("{prefix}-101");
+            claims
+                .entry((repository.to_owned(), id1))
+                .or_insert_with(|| "claude".to_owned());
+        }
+    }
+
+    /// Returns `(list_json, blocked_json)` for the repository at `repository`.
+    pub fn sync(&self, repository: &str) -> (Vec<u8>, Vec<u8>) {
+        let (project, prefix) = Self::prefix_for(repository);
         let now = Utc::now();
         let deleted = self.deleted.lock().unwrap_or_else(PoisonError::into_inner);
-        let claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        self.ensure_seeded(repository, &mut claims);
 
         let id1 = format!("{prefix}-101");
         let id2 = format!("{prefix}-102");
         let id3 = format!("{prefix}-103");
         let id4 = format!("{prefix}-104");
 
-        let assignee_of = |id: &str, default: Option<&str>| -> Option<String> {
-            claims
-                .get(&(repository.to_owned(), id.to_owned()))
-                .cloned()
-                .or_else(|| default.map(str::to_owned))
+        let assignee_of = |id: &str| -> Option<String> {
+            claims.get(&(repository.to_owned(), id.to_owned())).cloned()
         };
 
         let raw = vec![
@@ -68,7 +86,7 @@ impl DemoBeads {
                     "status": "in_progress",
                     "priority": 1,
                     "created_by": "maya-chen",
-                    "assignee": assignee_of(&id1, Some("claude")),
+                    "assignee": assignee_of(&id1),
                     "labels": ["reliability", "demo"],
                     "created_at": (now - Duration::hours(18)).to_rfc3339(),
                     "updated_at": (now - Duration::minutes(22)).to_rfc3339()
@@ -83,7 +101,7 @@ impl DemoBeads {
                     "status": "open",
                     "priority": 2,
                     "created_by": "alex-rivera",
-                    "assignee": assignee_of(&id2, None),
+                    "assignee": assignee_of(&id2),
                     "labels": ["ui", "a11y"],
                     "created_at": (now - Duration::days(2)).to_rfc3339(),
                     "updated_at": (now - Duration::hours(5)).to_rfc3339()
@@ -98,7 +116,7 @@ impl DemoBeads {
                     "status": "blocked",
                     "priority": 1,
                     "created_by": "demo-engineer",
-                    "assignee": assignee_of(&id3, None),
+                    "assignee": assignee_of(&id3),
                     "labels": ["observability"],
                     "dependencies": [{ "depends_on_id": id1, "type": "blocks" }],
                     "created_at": (now - Duration::days(1)).to_rfc3339(),
@@ -114,7 +132,7 @@ impl DemoBeads {
                     "status": "open",
                     "priority": 3,
                     "created_by": "demo-engineer",
-                    "assignee": assignee_of(&id4, None),
+                    "assignee": assignee_of(&id4),
                     "labels": ["cleanup"],
                     "created_at": (now - Duration::days(4)).to_rfc3339(),
                     "updated_at": (now - Duration::days(1)).to_rfc3339()
@@ -156,6 +174,7 @@ impl DemoBeads {
 
     pub fn claim(&self, repository: &str, id: &str) -> Option<String> {
         let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        self.ensure_seeded(repository, &mut claims);
         let key = (repository.to_owned(), id.to_owned());
         let holder = "demo-engineer".to_owned();
         let taken = if let std::collections::hash_map::Entry::Vacant(entry) = claims.entry(key) {
@@ -175,6 +194,7 @@ impl DemoBeads {
 
     pub fn release(&self, repository: &str, id: &str, holder: &str) {
         let mut claims = self.claims.lock().unwrap_or_else(PoisonError::into_inner);
+        self.ensure_seeded(repository, &mut claims);
         let key = (repository.to_owned(), id.to_owned());
         if claims.get(&key).is_some_and(|h| h == holder) {
             claims.remove(&key);

@@ -284,6 +284,7 @@ fn options(
                 args.remove(0);
                 let raw = take_next(args);
                 opts.seed = raw.parse().map_err(|_| raw)?;
+                opts.seed_explicit = true;
             }
             "--hosts" => {
                 args.remove(0);
@@ -371,10 +372,11 @@ fn start(profile: Profile) -> Result<(), Error> {
     sheprd_client::seal_commands(allowed);
     crate::app_icon::set_host(ICON_PNG, ICON_ICNS);
     let journal = sheprd_demo::Journal::to_file(&profile.journal())?;
-    let options = profile.options();
-    let (scenes, failing_pr_checks) = sheprd_demo::Preset::resolve(&options)?;
+    let resolved = sheprd_demo::Preset::resolve(&profile.options())?;
+    let options = resolved.options;
+    let failing_pr_checks = resolved.failing_pr_checks;
     let mut servers = Vec::new();
-    for scene in scenes {
+    for scene in resolved.scenes {
         // Chats listen where the app looks for this computer's; another
         // host's agents stay in their terminals.
         let chats = servers

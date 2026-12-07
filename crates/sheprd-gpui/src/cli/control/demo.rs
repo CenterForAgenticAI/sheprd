@@ -9,6 +9,50 @@ use std::path::PathBuf;
 pub const MAX_JOURNAL: usize = 10_000;
 const DEFAULT_JOURNAL: usize = 50;
 
+/// Individual overrides supplied to `sheprd demo reset`, applied onto the
+/// previous demo profile's saved [`sheprd_demo::LaunchOptions`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DemoResetOverrides {
+    pub preset: Option<sheprd_demo::Preset>,
+    pub scenario: Option<String>,
+    pub seed: Option<u64>,
+    pub hosts: Option<usize>,
+    pub agents: Option<usize>,
+    pub tps: Option<u32>,
+    pub clock: Option<sheprd_demo::ClockMode>,
+    pub bare: Option<bool>,
+}
+
+impl DemoResetOverrides {
+    pub fn apply(&self, base: &mut sheprd_demo::LaunchOptions) {
+        if let Some(preset) = self.preset {
+            base.preset = preset;
+        }
+        if let Some(scenario) = &self.scenario {
+            base.scenario = Some(scenario.clone());
+        }
+        if let Some(seed) = self.seed {
+            base.seed = seed;
+            base.seed_explicit = true;
+        }
+        if let Some(hosts) = self.hosts {
+            base.hosts = Some(hosts);
+        }
+        if let Some(agents) = self.agents {
+            base.agents = Some(agents);
+        }
+        if let Some(tps) = self.tps {
+            base.tps = Some(tps);
+        }
+        if let Some(clock) = self.clock {
+            base.clock = clock;
+        }
+        if let Some(bare) = self.bare {
+            base.bare = bare;
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DemoCommand {
     /// Start a demo with `options` in a new (or explicit `--profile`) folder,
@@ -23,10 +67,9 @@ pub enum DemoCommand {
     /// Ask every running demo to quit.
     Stop,
     /// Stop every running demo and start a fresh one, inheriting options from
-    /// the newest demo unless overridden.
+    /// the newest demo and applying only explicitly given `overrides`.
     Reset {
-        preset: Option<sheprd_demo::Preset>,
-        options: Option<sheprd_demo::LaunchOptions>,
+        overrides: DemoResetOverrides,
         phone: Option<Reach>,
         profile: Option<PathBuf>,
     },
@@ -126,7 +169,8 @@ pub(super) fn demo(args: &mut Args) -> Result<DemoCommand, CliError> {
     let build_options = || sheprd_demo::LaunchOptions {
         preset: preset.unwrap_or_default(),
         scenario: scenario.clone(),
-        seed: seed.unwrap_or(42),
+        seed: seed.unwrap_or(sheprd_demo::spec::DEFAULT_SEED),
+        seed_explicit: seed.is_some(),
         hosts: hosts.map(|n| n as usize),
         agents: agents.map(|n| n as usize),
         tps: tps.map(|n| n as u32),
@@ -142,21 +186,20 @@ pub(super) fn demo(args: &mut Args) -> Result<DemoCommand, CliError> {
         },
         Some("status") => DemoCommand::Status,
         Some("stop") => DemoCommand::Stop,
-        Some("reset") => {
-            let any_extra = scenario.is_some()
-                || seed.is_some()
-                || hosts.is_some()
-                || agents.is_some()
-                || tps.is_some()
-                || clock.is_some()
-                || bare;
-            DemoCommand::Reset {
+        Some("reset") => DemoCommand::Reset {
+            overrides: DemoResetOverrides {
                 preset,
-                options: any_extra.then(build_options),
-                phone,
-                profile: profile.clone(),
-            }
-        }
+                scenario: scenario.clone(),
+                seed,
+                hosts: hosts.map(|n| n as usize),
+                agents: agents.map(|n| n as usize),
+                tps: tps.map(|n| n as u32),
+                clock,
+                bare: bare.then_some(true),
+            },
+            phone,
+            profile: profile.clone(),
+        },
         Some("journal") => DemoCommand::Journal {
             lines: lines.unwrap_or(DEFAULT_JOURNAL),
             follow,

@@ -157,30 +157,46 @@ pub(super) fn stress(b: &mut Builder<'_>, host_index: u8, seed: u64) -> Result {
 /// Populates a custom declarative [`HostSpec`] (from a TOML scenario or
 /// `--hosts`/`--agents` override).
 pub(super) fn custom(b: &mut Builder<'_>, spec: &crate::spec::HostSpec) -> Result {
-    for (p_idx, project) in spec.projects.iter().enumerate() {
+    for project in &spec.projects {
         let (workspace, cwd) = b.workspace(&project.name)?;
         for (a_idx, agent_spec) in project.agents.iter().enumerate() {
+            let (cmd, app, title, model) = CLI_AGENTS
+                .iter()
+                .copied()
+                .find(|(c, a, t, _)| {
+                    a.eq_ignore_ascii_case(&agent_spec.kind)
+                        || c.eq_ignore_ascii_case(&agent_spec.kind)
+                        || t.eq_ignore_ascii_case(&agent_spec.kind)
+                })
+                .unwrap_or(CLI_AGENTS[0]);
             let term = if agent_spec.chat && b.chats.is_some() {
-                let story = Story::Task(u8::try_from((p_idx + a_idx) % 256).unwrap_or(0));
-                let cmd = if agent_spec.kind.is_empty() {
-                    "claude"
+                let known = agent_spec.kind.is_empty()
+                    || app.eq_ignore_ascii_case(&agent_spec.kind)
+                    || cmd.eq_ignore_ascii_case(&agent_spec.kind)
+                    || title.eq_ignore_ascii_case(&agent_spec.kind);
+                let (custom_app, custom_agent, chat_cmd) = if known {
+                    (app.to_owned(), title.to_owned(), cmd)
                 } else {
-                    agent_spec.kind.as_str()
+                    (
+                        agent_spec.kind.to_ascii_lowercase(),
+                        agent_spec.kind.clone(),
+                        agent_spec.kind.as_str(),
+                    )
+                };
+                let story = Story::Custom {
+                    agent: custom_agent,
+                    app: custom_app,
+                    title: agent_spec.task.clone(),
                 };
                 let id = b.chat(
                     &cwd,
-                    cmd,
+                    chat_cmd,
                     story,
                     agent_spec.state == crate::spec::AgentState::Working,
                 )?;
                 b.world.set_agent_state(id.as_str(), agent_spec.state);
                 id
             } else {
-                let (cmd, app, title, model) = CLI_AGENTS
-                    .iter()
-                    .copied()
-                    .find(|(_, a, _, _)| a.eq_ignore_ascii_case(&agent_spec.kind))
-                    .unwrap_or(CLI_AGENTS[0]);
                 let mut ag = Agent::new(
                     app,
                     title,

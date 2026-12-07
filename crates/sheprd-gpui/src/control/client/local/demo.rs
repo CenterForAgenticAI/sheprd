@@ -85,18 +85,16 @@ pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Ou
             )
         }
         DemoCommand::Reset {
-            preset,
-            options,
+            overrides,
             phone,
             profile,
         } => {
             let newest = demo::profiles(&home).into_iter().next();
-            let mut opts = options
-                .or_else(|| newest.as_ref().map(demo::Profile::options))
+            let mut opts = newest
+                .as_ref()
+                .map(demo::Profile::options)
                 .unwrap_or_default();
-            if let Some(p) = preset {
-                opts.preset = p;
-            }
+            overrides.apply(&mut opts);
             let phone = phone.or_else(|| newest.as_ref().and_then(demo::Profile::phone));
             // Nothing running is fine: reset then just starts one.
             match stop(&home) {

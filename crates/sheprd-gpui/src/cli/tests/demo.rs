@@ -1,5 +1,5 @@
 use super::*;
-use control::{ControlCommand, DemoCommand};
+use control::{ControlCommand, DemoCommand, DemoResetOverrides};
 use std::path::PathBuf;
 
 fn demo(args: &[&str]) -> Result<ControlCommand, CliError> {
@@ -61,6 +61,7 @@ fn demo_shows_status_by_default_and_takes_each_verb() {
                 preset: sheprd_demo::Preset::Stress,
                 scenario: Some("pr-failing-checks".to_owned()),
                 seed: 99,
+                seed_explicit: true,
                 hosts: Some(4),
                 agents: Some(20),
                 tps: Some(120),
@@ -75,8 +76,7 @@ fn demo_shows_status_by_default_and_takes_each_verb() {
     assert_eq!(
         demo(&["reset"]).unwrap(),
         command(DemoCommand::Reset {
-            preset: None,
-            options: None,
+            overrides: DemoResetOverrides::default(),
             phone: None,
             profile: None,
         })
@@ -84,12 +84,37 @@ fn demo_shows_status_by_default_and_takes_each_verb() {
     assert_eq!(
         demo(&["reset", "--preset", "warrior"]).unwrap(),
         command(DemoCommand::Reset {
-            preset: Some(sheprd_demo::Preset::Warrior),
-            options: None,
+            overrides: DemoResetOverrides {
+                preset: Some(sheprd_demo::Preset::Warrior),
+                ..Default::default()
+            },
             phone: None,
             profile: None,
         })
     );
+    let ControlCommand::Demo(DemoCommand::Reset { overrides, .. }) =
+        demo(&["reset", "--bare"]).unwrap()
+    else {
+        panic!("expected reset");
+    };
+    let mut saved = sheprd_demo::LaunchOptions {
+        preset: sheprd_demo::Preset::Stress,
+        scenario: Some("tour".to_owned()),
+        seed: 77,
+        seed_explicit: true,
+        hosts: Some(4),
+        agents: Some(16),
+        tps: Some(60),
+        clock: sheprd_demo::ClockMode::Manual,
+        bare: false,
+    };
+    overrides.apply(&mut saved);
+    assert!(saved.bare);
+    assert_eq!(saved.preset, sheprd_demo::Preset::Stress);
+    assert_eq!(saved.clock, sheprd_demo::ClockMode::Manual);
+    assert_eq!(saved.seed, 77);
+    assert_eq!(saved.tps, Some(60));
+    assert_eq!(saved.scenario.as_deref(), Some("tour"));
     assert_eq!(
         demo(&["journal"]).unwrap(),
         command(DemoCommand::Journal {

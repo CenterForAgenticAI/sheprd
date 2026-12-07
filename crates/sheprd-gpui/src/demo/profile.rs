@@ -229,32 +229,126 @@ pub(super) fn home_in(preferred: PathBuf) -> Result<PathBuf, Error> {
     Ok(preferred)
 }
 
-/// Every profile under `home`, newest first.
-pub(crate) fn profiles(home: &Path) -> Vec<Profile> {
-    let Ok(entries) = std::fs::read_dir(home) else {
+const REGISTRY_FILE: &str = "profiles.list";
+
+/// Resolves an explicit `--profile` argument to an absolute path:
+/// - absolute paths are kept as-is
+/// - a plain single-component name (e.g. `my-demo`) is placed under `home`
+/// - a relative path with separators (e.g. `./demo` or `sub/demo`) is resolved
+///   against the current working directory.
+pub(crate) fn resolve_explicit_profile(home: &Path, dir: PathBuf) -> Result<PathBuf, Error> {
+    let resolved = if dir.is_absolute() {
+        dir
+    } else if dir.components().count() == 1
+        && matches!(
+            dir.components().next(),
+            Some(std::path::Component::Normal(_))
+        )
+    {
+        if home.is_absolute() {
+            home.join(dir)
+        } else {
+            std::env::current_dir()?.join(home).join(dir)
+        }
+    } else {
+        std::env::current_dir()?.join(dir)
+    };
+    Ok(normalize_path(&resolved))
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn registered_profiles(home: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(home.join(REGISTRY_FILE)) else {
         return Vec::new();
     };
-    let mut found: Vec<(SystemTime, Profile)> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| {
-            let made = entry
-                .metadata()
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .collect()
+}
+
+fn register_profile(home: &Path, root: &Path) -> Result<(), Error> {
+    if root.parent() == Some(home) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(home)?;
+    let mut paths = registered_profiles(home);
+    if !paths.iter().any(|p| p == root) {
+        paths.push(root.to_owned());
+        write_registry(home, &paths)?;
+    }
+    Ok(())
+}
+
+fn write_registry(home: &Path, paths: &[PathBuf]) -> Result<(), Error> {
+    let mut body = String::new();
+    for path in paths {
+        body.push_str(&path.to_string_lossy());
+        body.push('\n');
+    }
+    std::fs::write(home.join(REGISTRY_FILE), body)?;
+    Ok(())
+}
+
+/// Every profile under `home` plus any registered explicit `--profile`
+/// directories, newest first.
+pub(crate) fn profiles(home: &Path) -> Vec<Profile> {
+    let mut seen = std::collections::HashSet::new();
+    let mut found: Vec<(SystemTime, Profile)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(home) {
+        for entry in entries.filter_map(Result::ok) {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let path = entry.path();
+            let profile = Profile::new(path.clone());
+            if profile.projects().is_dir() && seen.insert(path) {
+                let made = entry
+                    .metadata()
+                    .and_then(|meta| meta.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                found.push((made, profile));
+            }
+        }
+    }
+    for path in registered_profiles(home) {
+        let profile = Profile::new(path.clone());
+        if profile.projects().is_dir() && seen.insert(path.clone()) {
+            let made = std::fs::metadata(&path)
                 .and_then(|meta| meta.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH);
-            (made, Profile::new(entry.path()))
-        })
-        .filter(|(_, profile)| profile.projects().is_dir())
-        .collect();
+            found.push((made, profile));
+        }
+    }
     found.sort_by_key(|(made, _)| std::cmp::Reverse(*made));
     found.into_iter().map(|(_, profile)| profile).collect()
 }
 
 /// Removes the profiles under `home` no app answers for and that are older
-/// than [`STALE`]. Only folders that look like profiles are touched.
+/// than [`STALE`]. Only folders directly under `home` are deleted; stale
+/// missing entries are pruned from the explicit profile registry.
 fn clean(home: &Path) {
     let now = SystemTime::now();
     for profile in profiles(home) {
+        if profile.root().parent() != Some(home) {
+            continue;
+        }
         let old = std::fs::metadata(profile.root())
             .and_then(|meta| meta.modified())
             .is_ok_and(|made| now.duration_since(made).is_ok_and(|age| age > STALE));
@@ -263,6 +357,17 @@ fn clean(home: &Path) {
             && let Err(error) = std::fs::remove_dir_all(profile.root())
         {
             tracing::warn!(%error, profile = %profile.root().display(), "Could not remove an old demo profile");
+        }
+    }
+    let existing = registered_profiles(home);
+    if !existing.is_empty() {
+        let kept: Vec<PathBuf> = existing
+            .iter()
+            .filter(|path| Profile::new((*path).clone()).projects().is_dir())
+            .cloned()
+            .collect();
+        if kept.len() != existing.len() {
+            let _ = write_registry(home, &kept);
         }
     }
 }
@@ -294,7 +399,10 @@ pub(crate) fn launch_with(
     explicit_profile: Option<PathBuf>,
 ) -> Result<Profile, Error> {
     let profile = match explicit_profile {
-        Some(dir) => Profile::new(dir),
+        Some(dir) => {
+            let resolved = resolve_explicit_profile(home, dir)?;
+            Profile::new(resolved)
+        }
         None => {
             clean(home);
             let stamp = SystemTime::now()
@@ -304,6 +412,7 @@ pub(crate) fn launch_with(
         }
     };
     profile.create()?;
+    register_profile(home, profile.root())?;
     std::fs::write(profile.root.join("preset"), options.preset.name())?;
     let json = serde_json::to_string_pretty(options).map_err(std::io::Error::other)?;
     std::fs::write(profile.root.join("options.json"), json)?;

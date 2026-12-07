@@ -94,3 +94,35 @@ fn demo_automations_serve_status_and_mutations() {
     assert!(done.ok);
     assert!(done.run.is_some());
 }
+
+#[test]
+fn explicit_profiles_resolve_relative_paths_and_appear_in_profiles_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("demo-home");
+    std::fs::create_dir_all(&home).unwrap();
+
+    // Plain single-component name lands inside `home` as an absolute path.
+    let named = profile::resolve_explicit_profile(&home, PathBuf::from("my-demo")).unwrap();
+    assert!(named.is_absolute());
+    assert_eq!(named, home.join("my-demo"));
+
+    // Relative path with separators resolves against cwd to an absolute path.
+    let relative =
+        profile::resolve_explicit_profile(&home, PathBuf::from("./relative-demo")).unwrap();
+    assert!(relative.is_absolute());
+
+    // An external absolute profile registered in `home` is discovered by `profiles()`.
+    let external_root = dir.path().join("external-profile");
+    let external = Profile::new(external_root.clone());
+    external.create().unwrap();
+    std::fs::write(
+        home.join("profiles.list"),
+        format!("{}\n", external_root.display()),
+    )
+    .unwrap();
+    let listed = profiles(&home);
+    assert!(
+        listed.iter().any(|p| p.root() == external_root),
+        "external profile must be discovered by demo::profiles()"
+    );
+}

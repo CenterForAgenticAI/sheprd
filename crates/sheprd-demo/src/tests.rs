@@ -458,23 +458,34 @@ chat = false
         preset: Preset::Starter,
         scenario: Some("pr-failing-checks".to_owned()),
         seed: 7,
+        seed_explicit: true,
         hosts: None,
         agents: None,
         tps: Some(20),
         clock: ClockMode::Manual,
         bare: true,
     };
-    let (scenes, failing) = Preset::resolve(&opts).unwrap();
-    assert!(failing);
-    assert_eq!(scenes.len(), 1);
+    let resolved = Preset::resolve(&opts).unwrap();
+    assert!(resolved.failing_pr_checks);
+    assert_eq!(resolved.scenes.len(), 1);
+    assert_eq!(resolved.options.tps, Some(20));
+    assert_eq!(resolved.options.seed, 7);
+
+    // Built-in `tour` applies its `tps = 24` when CLI did not set `--tps`.
+    let tour_opts = LaunchOptions {
+        scenario: Some("tour".to_owned()),
+        ..Default::default()
+    };
+    let tour_resolved = Preset::resolve(&tour_opts).unwrap();
+    assert_eq!(tour_resolved.options.tps, Some(24));
 
     let host = Host {
-        name: scenes[0].host().to_owned(),
-        scene: scenes[0].clone(),
-        projects: dir.path().join(scenes[0].host()),
+        name: resolved.scenes[0].host().to_owned(),
+        scene: resolved.scenes[0].clone(),
+        projects: dir.path().join(resolved.scenes[0].host()),
         chats: None,
     };
-    let server = Server::new_with_options(&host, Journal::default(), &opts).unwrap();
+    let server = Server::new_with_options(&host, Journal::default(), &resolved.options).unwrap();
     assert_eq!(server.stats().ticks, 0);
     assert_eq!(server.tick(3), 3);
     assert_eq!(server.stats().ticks, 3);
@@ -487,8 +498,155 @@ chat = false
         seed: 42,
         ..Default::default()
     };
-    let (s1, _) = Preset::resolve(&scaled).unwrap();
-    let (s2, _) = Preset::resolve(&scaled).unwrap();
+    let s1 = Preset::resolve(&scaled).unwrap().scenes;
+    let s2 = Preset::resolve(&scaled).unwrap().scenes;
     assert_eq!(s1, s2, "same seed must produce identical scenarios");
     assert_eq!(s1.len(), 3);
+}
+
+#[test]
+fn scenario_rejects_path_traversal_and_unsafe_names() {
+    for bad in [
+        "../../escape",
+        "/tmp/pwned",
+        "a/b",
+        "a\\b",
+        ".hidden",
+        "..",
+        "",
+    ] {
+        let toml_text = format!(
+            r#"
+name = "evil"
+[[hosts]]
+name = "demo-studio"
+[[hosts.projects]]
+name = "{}"
+"#,
+            bad.replace('\\', "\\\\")
+        );
+        assert!(
+            ScenarioFile::from_toml(&toml_text).is_err(),
+            "project name {bad:?} must be rejected"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert!(repos::init_demo_repo(&dir.path().join("x"), "../escape").is_err());
+}
+
+#[test]
+fn github_graphql_merge_and_conversation_and_beads_claims_work() {
+    let journal = Journal::default();
+    let gh = github::DemoGitHub::new("demo-studio", journal.clone(), false);
+
+    // GraphQL mergePullRequest updates state and returns the PR URL for identity checks.
+    let merge_req = serde_json::json!({
+        "query": "mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { pullRequest { state url } } }",
+        "variables": { "id": "PR_demo_acme-api_142" }
+    });
+    let github::Reply::Json(200, merge_reply) = gh.handle("POST", "/graphql", Some(&merge_req))
+    else {
+        panic!("expected merge reply");
+    };
+    assert_eq!(
+        merge_reply["data"]["mergePullRequest"]["pullRequest"]["state"],
+        "MERGED"
+    );
+    assert_eq!(
+        merge_reply["data"]["mergePullRequest"]["pullRequest"]["url"],
+        "https://github.com/acme/acme-api/pull/142"
+    );
+
+    // Add a comment and confirm CONVERSATION_QUERY returns seeded + new comments, reviews, and threads.
+    let comment_req = serde_json::json!({
+        "query": "mutation($subject: ID!, $body: String!) { addComment(input: {subjectId: $subject, body: $body}) { commentEdge { node { url } } } }",
+        "variables": { "subject": "PR_demo_acme-api_142", "body": "Ship it!" }
+    });
+    let github::Reply::Json(200, comment_reply) = gh.handle("POST", "/graphql", Some(&comment_req))
+    else {
+        panic!("expected comment reply");
+    };
+    assert!(
+        comment_reply["data"]["addComment"]["commentEdge"]["node"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://github.com/acme/acme-api/pull/142#issuecomment-")
+    );
+
+    let conv_req = serde_json::json!({
+        "query": "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id state comments(last: 20) { nodes { body } } reviews(last: 20) { nodes { state } } reviewThreads(last: 20) { nodes { path } } } } }",
+        "variables": { "owner": "acme", "repo": "acme-api", "number": 142 }
+    });
+    let github::Reply::Json(200, conv_reply) = gh.handle("POST", "/graphql", Some(&conv_req))
+    else {
+        panic!("expected conversation reply");
+    };
+    let pr = &conv_reply["data"]["repository"]["pullRequest"];
+    assert_eq!(pr["state"], "MERGED");
+    let comments = pr["comments"]["nodes"].as_array().unwrap();
+    assert_eq!(comments.len(), 3);
+    assert_eq!(comments[2]["body"], "Ship it!");
+    assert!(!pr["reviews"]["nodes"].as_array().unwrap().is_empty());
+    assert!(!pr["reviewThreads"]["nodes"].as_array().unwrap().is_empty());
+
+    // Beads claim refuses replacing seeded owner `claude` until released.
+    let beads = beads::DemoBeads::new("demo-studio", journal);
+    assert!(beads.claim("/demo/acme-api", "acme-101").is_none());
+    beads.release("/demo/acme-api", "acme-101", "claude");
+    assert_eq!(
+        beads.claim("/demo/acme-api", "acme-101").as_deref(),
+        Some("demo-engineer")
+    );
+}
+
+#[test]
+fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = dir.path().join("chats");
+    std::fs::create_dir_all(&chats).unwrap();
+    let spec = HostSpec {
+        name: "demo-studio".to_owned(),
+        projects: vec![ProjectSpec {
+            name: "acme-api".to_owned(),
+            agents: vec![AgentSpec {
+                kind: "codex".to_owned(),
+                task: "Audit retry budget saturation".to_owned(),
+                state: AgentState::Working,
+                chat: true,
+            }],
+        }],
+    };
+    let host = Host {
+        name: "demo-studio".to_owned(),
+        scene: Scene::Custom(Box::new(spec)),
+        projects: dir.path().join("projects"),
+        chats: Some(chats),
+    };
+    let opts = LaunchOptions {
+        clock: ClockMode::Manual,
+        ..Default::default()
+    };
+    let socket = dir.path().join("core.sock");
+    let server = Server::new_with_options(&host, Journal::default(), &opts).unwrap();
+    server.listen(&socket).unwrap();
+    let endpoint = Endpoint {
+        socket,
+        session: "demo".into(),
+    };
+    let core = Core::connect(&endpoint).unwrap();
+    let backend = CoreBackend::new(core, 100);
+    let list = backend.terminals().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        sheprd_core_client::agent_kind(&list[0]).map(|k| k.name()),
+        Some("codex")
+    );
+    assert_eq!(
+        list[0].title.as_deref(),
+        Some("Audit retry budget saturation")
+    );
+    // App name matching reaches chats too.
+    assert_eq!(server.set_agent_state("codex", AgentState::Blocked), 1);
+    let updated = backend.terminals().unwrap();
+    assert_eq!(updated[0].agent, AgentStatus::Blocked);
 }

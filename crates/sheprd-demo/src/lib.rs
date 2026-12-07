@@ -21,7 +21,7 @@ mod world;
 mod tests;
 
 pub use journal::{Effect, Entry, Journal};
-pub use scenario::{Preset, Scene};
+pub use scenario::{Preset, Resolved, Scene};
 pub use spec::{
     AgentSpec, AgentState, ClockMode, HostSpec, LaunchOptions, ProjectSpec, ScenarioFile,
     ServerStats,
@@ -94,7 +94,9 @@ impl Server {
         journal: Journal,
         options: &LaunchOptions,
     ) -> Result<Self, Error> {
+        spec::validate_safe_name(&host.name)?;
         for project in host.scene.projects() {
+            spec::validate_safe_name(&project)?;
             repos::init_demo_repo(&host.projects.join(&project), &project)?;
         }
         let mut world = world::World::new(&host.name, journal.clone());

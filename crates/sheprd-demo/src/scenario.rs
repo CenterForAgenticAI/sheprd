@@ -32,6 +32,17 @@ pub enum Preset {
     Stress,
 }
 
+/// The result of resolving [`crate::spec::LaunchOptions`]: the scenes to run,
+/// the effective launch options (with scenario `seed` and `tps` defaults
+/// applied when not explicitly overridden), and whether primary PR checks
+/// should fail.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    pub scenes: Vec<Scene>,
+    pub options: crate::spec::LaunchOptions,
+    pub failing_pr_checks: bool,
+}
+
 impl Preset {
     pub const ALL: [Self; 4] = [Self::Starter, Self::Team, Self::Warrior, Self::Stress];
 
@@ -62,22 +73,42 @@ impl Preset {
         }
     }
 
-    /// Resolves scenes and `failing_pr_checks` for full [`crate::spec::LaunchOptions`],
-    /// honoring `--scenario`, `--hosts`, `--agents`, and `--seed`.
-    pub fn resolve(
-        options: &crate::spec::LaunchOptions,
-    ) -> Result<(Vec<Scene>, bool), crate::Error> {
+    /// Resolves scenes, effective launch options (applying scenario `seed` and
+    /// `tps` defaults when not explicitly overridden), and `failing_pr_checks`
+    /// for full [`crate::spec::LaunchOptions`].
+    pub fn resolve(options: &crate::spec::LaunchOptions) -> Result<Resolved, crate::Error> {
+        let mut effective = options.clone();
         if let Some(name) = &options.scenario {
             if let Some(preset) = Self::parse(name) {
-                return Ok((preset.scenes(), false));
+                effective.preset = preset;
+                return Ok(Resolved {
+                    scenes: preset.scenes(),
+                    options: effective,
+                    failing_pr_checks: false,
+                });
             }
             if let Some(file) = crate::spec::ScenarioFile::load(name)? {
+                file.validate()?;
+                if effective.tps.is_none()
+                    && let Some(tps) = file.tps
+                {
+                    effective.tps = Some(tps);
+                }
+                if !effective.seed_explicit
+                    && let Some(seed) = file.seed
+                {
+                    effective.seed = seed;
+                }
                 let scenes = file
                     .hosts
                     .into_iter()
                     .map(|spec| Scene::Custom(Box::new(spec)))
                     .collect();
-                return Ok((scenes, file.failing_pr_checks));
+                return Ok(Resolved {
+                    scenes,
+                    options: effective,
+                    failing_pr_checks: file.failing_pr_checks,
+                });
             }
         }
         if options.hosts.is_some() || options.agents.is_some() {
@@ -90,9 +121,17 @@ impl Preset {
                 .into_iter()
                 .map(|spec| Scene::Custom(Box::new(spec)))
                 .collect();
-            return Ok((scenes, false));
+            return Ok(Resolved {
+                scenes,
+                options: effective,
+                failing_pr_checks: false,
+            });
         }
-        Ok((options.preset.scenes(), false))
+        Ok(Resolved {
+            scenes: options.preset.scenes(),
+            options: effective,
+            failing_pr_checks: false,
+        })
     }
 }
 

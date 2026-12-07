@@ -71,6 +71,28 @@ impl AgentState {
     }
 }
 
+/// Default deterministic seed used when `--seed` is not explicitly provided.
+pub const DEFAULT_SEED: u64 = 42;
+
+/// Validates that a host or project name from a scenario file is a single safe
+/// path component that cannot escape the demo profile folder.
+pub fn validate_safe_name(name: &str) -> Result<(), crate::Error> {
+    if name.is_empty()
+        || name.len() > 64
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(crate::Error::ScenarioFile(format!(
+            "invalid scenario host or project name {name:?}: must be 1..=64 ASCII [A-Za-z0-9._-] characters and not start with '.'"
+        )));
+    }
+    Ok(())
+}
+
 /// Persisted launch configuration for a demo profile (`options.json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -82,6 +104,10 @@ pub struct LaunchOptions {
     pub scenario: Option<String>,
     /// Deterministic seed for generated scenarios and simulation pacing.
     pub seed: u64,
+    /// Whether `--seed` was explicitly specified by the caller (so a scenario's
+    /// default `seed` does not override it).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub seed_explicit: bool,
     /// Optional host count override (`--hosts N`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hosts: Option<usize>,
@@ -96,12 +122,17 @@ pub struct LaunchOptions {
     pub bare: bool,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 impl Default for LaunchOptions {
     fn default() -> Self {
         Self {
             preset: Preset::default(),
             scenario: None,
-            seed: 42,
+            seed: DEFAULT_SEED,
+            seed_explicit: false,
             hosts: None,
             agents: None,
             tps: None,
@@ -184,6 +215,21 @@ fn default_state() -> AgentState {
 }
 
 impl ScenarioFile {
+    /// Validates every host and project name so no path component can escape
+    /// the demo profile directory.
+    pub fn validate(&self) -> Result<(), crate::Error> {
+        if self.hosts.is_empty() {
+            return Err(crate::Error::Scenario);
+        }
+        for host in &self.hosts {
+            validate_safe_name(&host.name)?;
+            for project in &host.projects {
+                validate_safe_name(&project.name)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Loads a built-in named scenario (`tour`, `pr-failing-checks`) or parses
     /// a `.toml` scenario file from disk.
     pub fn load(name_or_path: &str) -> Result<Option<Self>, crate::Error> {
@@ -194,11 +240,7 @@ impl ScenarioFile {
             other => {
                 let path = Path::new(other);
                 let text = std::fs::read_to_string(path)?;
-                let parsed: Self = toml::from_str(&text)
-                    .map_err(|err| crate::Error::ScenarioFile(err.to_string()))?;
-                if parsed.hosts.is_empty() {
-                    return Err(crate::Error::Scenario);
-                }
+                let parsed = Self::from_toml(&text)?;
                 Ok(Some(parsed))
             }
         }
@@ -208,9 +250,7 @@ impl ScenarioFile {
     pub fn from_toml(text: &str) -> Result<Self, crate::Error> {
         let parsed: Self =
             toml::from_str(text).map_err(|err| crate::Error::ScenarioFile(err.to_string()))?;
-        if parsed.hosts.is_empty() {
-            return Err(crate::Error::Scenario);
-        }
+        parsed.validate()?;
         Ok(parsed)
     }
 }
