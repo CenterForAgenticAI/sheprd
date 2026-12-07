@@ -133,7 +133,11 @@ pub(super) fn remote_script(
     cancelled: &AtomicBool,
 ) -> Result<(), Error> {
     let host = match target {
-        ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => {
+        // A demo host runs no handler.
+        ConnectTarget::Local
+        | ConnectTarget::Session { .. }
+        | ConnectTarget::Socket(_)
+        | ConnectTarget::Demo { .. } => {
             return Err(Error::HostChanged);
         }
         ConnectTarget::Ssh { target, .. } => ScriptHost::Ssh(target, SshLane::Bulk),

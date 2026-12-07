@@ -776,9 +776,17 @@ impl Store {
     /// another tab of the same core still types into, as one a pane moved
     /// to.
     pub(crate) fn take_ending(&mut self) -> Vec<Ending> {
+        let ending = self.pending_ending();
+        self.ending.clear();
+        ending
+    }
+
+    /// What [`Self::take_ending`] would take, read without writing: every
+    /// write to the store redraws each window.
+    pub(crate) fn pending_ending(&self) -> Vec<Ending> {
         let mut ending: Vec<Ending> = Vec::new();
-        for queued in std::mem::take(&mut self.ending) {
-            let (host, terminal) = &queued;
+        for queued in &self.ending {
+            let (host, terminal) = queued;
             let held = self.tabs.iter().any(|tab| {
                 matches!(
                     &tab.location,
@@ -786,11 +794,17 @@ impl Store {
                         if panes.contains(terminal) && Host::of(&tab.scope) == *host
                 )
             });
-            if !held && !ending.contains(&queued) {
-                ending.push(queued);
+            if !held && !ending.contains(queued) {
+                ending.push(queued.clone());
             }
         }
         ending
+    }
+
+    /// Whether [`Self::take_ending`] would drop part of the queue: a
+    /// terminal another tab still types into, or one queued twice.
+    pub(crate) fn ending_drops(&self) -> bool {
+        self.pending_ending().len() != self.ending.len()
     }
 
     /// Queues `terminals` of a tab already closed to end, as a layout split
@@ -862,6 +876,13 @@ impl Store {
             self.save();
         }
         changed
+    }
+
+    /// Whether [`Self::visited`] with `title` would change tab `id`'s title,
+    /// read without writing: every write to the store redraws each window.
+    pub(crate) fn retitles(&self, id: TabId, title: &str) -> bool {
+        let title = clean_title(title);
+        !title.is_empty() && self.get(id).is_some_and(|tab| tab.title != title)
     }
 
     /// Zooms a tab's page. Returns whether its zoom changed.

@@ -114,6 +114,23 @@ impl Tmux {
     }
 }
 
+impl Tmux {
+    /// Types `line` into `id`'s pane key by key, then presses Enter, as a
+    /// person at a shell prompt would: never as a bracketed paste, which a
+    /// shell would hold for editing rather than run.
+    pub fn type_line(&self, id: &TerminalId, line: &str) -> Result<()> {
+        if line.is_empty() || line.len() > MAX_PASTE || line.chars().any(char::is_control) {
+            return Err(Error::Invalid);
+        }
+        let pane = format!("{}:", Self::target(id)?);
+        let mut cmd = self.command();
+        cmd.args(["send-keys", "-t", &pane, "-l", "--"]);
+        cmd.arg(escape_separator(line));
+        cmd.args([";", "send-keys", "-t", &pane, "Enter"]);
+        self.run(cmd).map(drop)
+    }
+}
+
 fn run_with_input(host_command: HostCommand, input: &[u8]) -> Result<()> {
     let (command, _lease) = host_command.into_parts();
     sheprd_client::run_script_command(

@@ -27,7 +27,6 @@ fn desktop_daemon(_: &Path, request: &Request) -> Result<Response, control::Erro
 fn a_computer_asking_for_ssh_is_named_as_one_and_allowed(cx: &mut TestAppContext) {
     LOG.lock().unwrap().clear();
     let (view, cx) = window(cx, true, desktop_daemon);
-    open(&view, cx);
     wait(cx);
     assert!(matches!(phase(&view, cx), Phase::Claimed { ssh: true, .. }));
     draw(cx);

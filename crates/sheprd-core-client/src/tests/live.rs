@@ -71,7 +71,7 @@ impl Sandbox {
             .map(|(_, value)| value.clone())
     }
 
-    fn connect(&self) -> Core {
+    pub(super) fn connect(&self) -> Core {
         let endpoint = Endpoint::resolve(|name| self.var(name)).unwrap();
         assert_eq!(endpoint.socket, Path::new(&self.var("HC_SOCKET").unwrap()));
         let deadline = Instant::now() + Duration::from_secs(10);

@@ -74,7 +74,7 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::CloudDevices => {
                 entry.id.starts_with("cloud-") || entry.id.starts_with("general-feature-cloud_")
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Section::Machines => entry.id.starts_with("machine-"),
             Section::RemoteControl => entry.id.starts_with("remote-"),
             Section::Fleet => entry.id.starts_with("fleet-"),

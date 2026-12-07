@@ -5,13 +5,14 @@
 //! agents = ["pi"] # offer only these installed agents locally; left out, all of them
 //! auto_accept = false # opt in to allow permission requests in attached chats
 //! auto_convert = false
+//! auto_rename_spaces = false
 //! glide = true
 //! launcher = "plus"
 //! layout = "cards"
 //! max_width = 800 # logical pixels; 0 uses the full available width
 //! code_line_numbers = false
 //! code_stripes = false
-//! render_html = "default" # "always", "never", or "default"
+//! render_html = "always" # "always", "never", or "default" (a card)
 //! wrap_code = false
 //! wizz_shake = 30 # percent; 0 holds the chat still when an agent asks for attention
 //! long_paste_as_file = true
@@ -42,8 +43,8 @@
 //! buttons still change that block alone. `wrap_code` wraps long lines,
 //! `code_line_numbers` numbers them, and `code_stripes` alternates their
 //! background. `render_html` picks how an agent's HTML fence starts:
-//! `default` as a card that loads the page on a click, `always` with the
-//! page loaded, `never` as code.
+//! `always` with the page loaded, `default` as a card that loads the page
+//! on a click, `never` as code.
 //!
 //! `wizz_shake` sets how far a chat shakes when an agent's reply asks for
 //! attention with `::wizz`, as a percentage of the widest shake. Zero keeps
@@ -99,6 +100,9 @@ pub struct ChatConfig {
     pub auto_accept: bool,
     /// Newly started terminal agents move into chats once settled.
     pub auto_convert: bool,
+    /// Automatically rename unnamed spaces in the background after an agent round trip
+    /// (waiting up to 3 round trips when context is not yet sufficient).
+    pub auto_rename_spaces: bool,
     /// Code blocks number their lines unless a block's own button says otherwise.
     pub code_line_numbers: bool,
     /// Code blocks alternate their lines' background.
@@ -170,6 +174,7 @@ impl Default for ChatConfig {
             host_agents: BTreeMap::new(),
             auto_accept: false,
             auto_convert: false,
+            auto_rename_spaces: false,
             code_line_numbers: false,
             code_stripes: false,
             env: BTreeMap::new(),

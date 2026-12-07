@@ -203,3 +203,35 @@ fn shares_a_local_file_without_a_phone_target() {
         PhoneCommand::Share("my demo.mov".into())
     );
 }
+
+#[test]
+fn phone_links_and_retry_take_an_optional_computer() {
+    assert_eq!(
+        command(&["phone", "links"]),
+        PhoneCommand::Links {
+            device: None,
+            computer: None
+        }
+    );
+    assert_eq!(
+        command(&["phone", "links", "m4max", "--device", "iPhone"]),
+        PhoneCommand::Links {
+            device: Some("iPhone".into()),
+            computer: Some("m4max".into())
+        }
+    );
+    assert_eq!(
+        command(&["phone", "retry", "m4max"]),
+        PhoneCommand::Retry {
+            device: None,
+            computer: Some("m4max".into())
+        }
+    );
+    assert_eq!(
+        opens(&["phone", "open", "computer", "m4max"]),
+        PhoneTarget::Screen(Screen::Computer {
+            computer: "m4max".into()
+        })
+    );
+    assert!(parse(&["phone", "open", "computer"]).is_err());
+}

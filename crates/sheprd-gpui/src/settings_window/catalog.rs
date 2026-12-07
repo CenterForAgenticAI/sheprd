@@ -505,6 +505,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::General,
+        "general-auto-pull",
+        "settings-general-auto-pull",
+        "settings-general-auto-pull-description",
+    ),
+    entry(
+        Section::General,
         "general-browser-skill",
         "settings-general-browser-skill",
         "settings-general-browser-skill-description",
@@ -641,6 +647,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-auto-rename-spaces",
+        "settings-chat-auto-rename-spaces",
+        "settings-chat-auto-rename-spaces-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-glide",
         "settings-chat-glide",
         "settings-chat-glide-description",
@@ -747,8 +759,13 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-delivery",
         "settings-notif-delivery",
         "settings-notif-delivery-description",
-    )
-    .herdr(),
+    ),
+    entry(
+        Section::Notifications,
+        "notif-when-closed",
+        "settings-notif-when-closed",
+        "settings-notif-when-closed-description",
+    ),
     entry(
         Section::Notifications,
         "notif-finished",
@@ -760,12 +777,6 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-quiet-hours",
         "settings-notif-quiet-hours",
         "settings-notif-quiet-hours-description",
-    ),
-    entry(
-        Section::Notifications,
-        "notif-show",
-        "settings-notif-show",
-        "",
     ),
     entry(
         Section::Notifications,
@@ -809,6 +820,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "text-shortcuts-add",
         "settings-text-shortcuts-add",
         "settings-text-shortcuts-add-description",
+    ),
+    entry(
+        Section::TextShortcuts,
+        "text-shortcuts-sort",
+        "settings-text-shortcuts-sort",
+        "settings-text-shortcuts-sort-description",
     ),
     entry(
         Section::Integrations,

@@ -53,7 +53,6 @@ menu-page-merge-pull-request = Merge pull request
 menu-page-merge-queue = Merge queue
 menu-page-restack = Restack
 menu-page-pull-request = Pull request
-menu-page-remote-control = Remote control
 menu-page-remote-control-phones = Remote control phones
 menu-page-pair-another-machine = Pair another machine
 menu-page-update-remote-sheprd = Update Sheprd
@@ -74,4 +73,4 @@ menu-page-workspace = Workspace
 menu-page-trust-worktree-script = Trust worktree script
 # $provider is an AI service, such as Claude or Codex.
 menu-page-usage = { $provider } usage
-menu-page-borrow-machine = Borrow a virtual Mac
+menu-page-borrow-machine = Borrow a virtual machine

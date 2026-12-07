@@ -1,5 +1,6 @@
 use super::*;
-use crate::push::directives::{without_directives, wizzes};
+use crate::push::directives::{next_step, without_directives, wizzes};
+use sheprd_chat_protocol::next_step::MAX_NEXT_CHARS;
 use sheprd_chat_protocol::{Change, Entry, EntryId, EntryKind, Transcript, TurnEnd, TurnSummary};
 
 #[test]
@@ -140,5 +141,96 @@ fn a_wizz_is_never_held_back_by_the_throttle() {
         throttle
             .offer(ended("now\n::wizz", Privacy::Excerpt), 2_000)
             .is_some()
+    );
+}
+
+#[test]
+fn a_next_line_suggests_the_persons_next_message() {
+    assert_eq!(
+        next_step("Done.\n::next Commit and open a PR").as_deref(),
+        Some("Commit and open a PR")
+    );
+    assert_eq!(next_step("   ::next\t Run it  ").as_deref(), Some("Run it"));
+    // The last one wins; one with no text suggests nothing.
+    assert_eq!(
+        next_step("::next First\nText\n::next Second\n::next").as_deref(),
+        Some("Second")
+    );
+    assert_eq!(next_step("::next"), None);
+    assert_eq!(next_step("::next   "), None);
+    assert_eq!(next_step("::nextCommit"), None);
+    assert_eq!(next_step("say ::next Commit in prose"), None);
+    // In code, or indented as code, it is not one.
+    assert_eq!(next_step("```\n::next Commit\n```"), None);
+    assert_eq!(next_step("    ::next Commit"), None);
+    assert_eq!(next_step("\t::next Commit"), None);
+    // Inside an interaction block it still counts.
+    assert_eq!(
+        next_step(":::bubble\nHi\n::next Ship it\n:::").as_deref(),
+        Some("Ship it")
+    );
+}
+
+#[test]
+fn a_next_step_longer_than_the_limit_is_dropped_not_cut() {
+    let fits = "é".repeat(MAX_NEXT_CHARS);
+    assert_eq!(next_step(&format!("::next {fits}")), Some(fits.clone()));
+    let long = "é".repeat(MAX_NEXT_CHARS + 1);
+    assert_eq!(next_step(&format!("::next {long}")), None);
+    assert_eq!(without_directives(&format!("Done\n::next {long}")), "Done");
+}
+
+#[test]
+fn a_next_line_never_reaches_a_notifications_text() {
+    assert_eq!(
+        without_directives("All done.\n::next Commit and open a PR\n::next"),
+        "All done."
+    );
+    assert_eq!(
+        without_directives("```\n::next Commit\n```"),
+        "```\n::next Commit\n```"
+    );
+    let ended = ended("All done.\n::next Commit and open a PR", Privacy::Excerpt);
+    assert!(!ended.body.contains("Commit"), "{}", ended.body);
+    assert!(!ended.message(0).body.contains("Commit"));
+}
+
+#[test]
+fn a_finished_turn_carries_its_own_next_step_under_excerpt_privacy() {
+    let ended_with = |privacy| ended("All done.\n::next Commit and open a PR", privacy);
+    assert_eq!(
+        ended_with(Privacy::Excerpt).next.as_deref(),
+        Some("Commit and open a PR")
+    );
+    assert_eq!(ended_with(Privacy::Generic).next, None);
+    assert_eq!(ended("All done.", Privacy::Excerpt).next, None);
+    // An earlier turn's suggestion was already offered.
+    let later = ended_after(
+        vec![
+            EntryKind::Agent {
+                text: "Done\n::next Commit".to_owned(),
+            },
+            EntryKind::User {
+                guest: None,
+                text: "commit".to_owned(),
+                files: 0,
+                note: None,
+            },
+        ],
+        Privacy::Excerpt,
+    );
+    assert_eq!(later.next, None);
+}
+
+#[test]
+fn a_client_showing_text_as_written_loses_only_next_lines() {
+    use crate::push::directives::without_next_steps;
+    assert_eq!(
+        without_next_steps("Done.\n::next Commit\n::wizz\n::next"),
+        "Done.\n::wizz"
+    );
+    assert_eq!(
+        without_next_steps("```\n::next Commit\n```"),
+        "```\n::next Commit\n```"
     );
 }

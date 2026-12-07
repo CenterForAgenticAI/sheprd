@@ -428,8 +428,8 @@ pub struct StepRecord {
     /// The end of its output, at most a few kilobytes.
     pub log_tail: String,
     pub worktree: Option<String>,
-    /// The pane an agent runs in: a Herdr pane ID, or a herdr-core terminal
-    /// address, as `terminals` says.
+    /// The pane an agent runs in: a Herdr pane ID, a herdr-core terminal
+    /// address, or a tmux terminal ID, as `terminals` says.
     pub pane: Option<String>,
     /// Which Herdr runs `pane`. Older daemons only drove Herdr 1.
     #[serde(default)]
@@ -446,6 +446,8 @@ pub enum Terminals {
     Herdr,
     /// herdr-core (Herdr 2), through its socket.
     HerdrCore,
+    /// Sheprd's tmux server, whose agents run as Sheprd chats.
+    Tmux,
 }
 
 impl Terminals {
@@ -454,11 +456,12 @@ impl Terminals {
         match self {
             Self::Herdr => "herdr",
             Self::HerdrCore => "herdr-core",
+            Self::Tmux => "tmux",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Herdr, Self::HerdrCore]
+        [Self::Herdr, Self::HerdrCore, Self::Tmux]
             .into_iter()
             .find(|terminals| terminals.name() == name)
     }

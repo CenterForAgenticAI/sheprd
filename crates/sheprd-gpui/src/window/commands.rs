@@ -494,7 +494,7 @@ impl SheprdWindow {
                 return;
             }
             Command::RemotePair => {
-                self.open_remote_pairing(window, cx);
+                self.open_remote_pairing(cx);
                 return;
             }
             Command::InstallBrowserSkill => {
@@ -735,7 +735,7 @@ impl SheprdWindow {
             }
             Command::Reconnect => self.reconnect(cx),
             Command::Quit => {
-                cx.quit();
+                crate::machine::request_quit(cx);
                 return;
             }
             Command::RenameTab => {

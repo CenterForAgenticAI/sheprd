@@ -27,6 +27,7 @@ server = [
     "dep:hyper",
     "dep:hyper-util",
     "dep:if-addrs",
+    "dep:listeners",
     "dep:maud",
     "dep:mdns-sd",
     "dep:sheprd-backend",
@@ -85,7 +86,7 @@ sha2.workspace                 = true
 # The pairing dialog's QR code, drawn by Sheprd.
 qrcode.workspace              = true
 # The macOS user ID the LaunchAgent loads under, and the server's host name.
-rustix                        = { features = ["system"], workspace = true }
+rustix                        = { features = ["process", "system"], workspace = true }
 serde.workspace               = true
 serde_json.workspace          = true
 # `enroll` replaces a host's Sheprd settings whole, as Sheprd does.
@@ -133,6 +134,8 @@ sheprd-tunnel  = { features = ["tokio"], optional = true, workspace = true }
 socket2        = { optional = true, workspace = true }
 # This computer's CPU and memory, shown above its workspaces on a phone.
 sysinfo        = { optional = true, workspace = true }
+# Who holds the HTTPS port when it is taken (`server::port`).
+listeners      = { optional = true, workspace = true }
 time           = { optional = true, workspace = true }
 # `relay-connect` carries SSH between its stdio and the tunnel.
 tokio          = { features = ["fs", "io-std", "io-util"], optional = true, workspace = true }

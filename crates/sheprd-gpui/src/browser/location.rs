@@ -28,10 +28,18 @@ pub(crate) enum PostedFrom {
 
 impl PostedFrom {
     pub(crate) fn of(frame_url: &str) -> Self {
-        if PREVIEW_ORIGINS
-            .iter()
-            .any(|origin| frame_url.starts_with(origin))
-        {
+        let Ok(parsed) = url::Url::parse(frame_url) else {
+            return Self::Elsewhere;
+        };
+        if !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
+            return Self::Elsewhere;
+        }
+        let is_preview = match parsed.scheme() {
+            PREVIEW_SCHEME => parsed.host_str() == Some("localhost"),
+            "http" | "https" => parsed.host_str() == Some("herdr-preview.localhost"),
+            _ => false,
+        };
+        if is_preview {
             Self::Preview
         } else {
             Self::Elsewhere
@@ -286,9 +294,11 @@ impl Location {
                     panes.terminals().iter().map(ToString::to_string).collect();
                 format!("herdr-core terminal {}", terminals.join(", ")) // i18n: data
             }
-            Self::Machine { name } => format!("Virtual Mac {name}"), // i18n: data
-            // i18n: data
-            Self::RemoteMachine { endpoint, name } => format!("Virtual Mac {name} on {endpoint}"),
+            Self::Machine { name } => format!("Virtual machine {name}"), // i18n: data
+            Self::RemoteMachine { endpoint, name } => {
+                // i18n: data
+                format!("Virtual machine {name} on {endpoint}")
+            }
         }
     }
 

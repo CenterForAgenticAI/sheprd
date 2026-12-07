@@ -335,16 +335,15 @@ fn shared_rows_say_why_they_are_disabled(cx: &mut TestAppContext) {
                 "tabs-pane-history-reason",
             ],
         ),
-        (
-            Section::Notifications,
-            &["notif-delivery-reason", "notif-sound-reason"],
-        ),
+        // Delivery is Sheprd's own setting, so only the sound waits.
+        (Section::Notifications, &["notif-sound-reason"]),
     ] {
         show(&view, section, cx);
         for id in ids {
             assert!(cx.debug_bounds(id).is_some(), "{id}");
         }
     }
+    assert!(cx.debug_bounds("notif-delivery-reason").is_none());
     view.update(cx, |view, _| {
         view.shared = Some(herdr_settings::Settings::parse_text("").unwrap());
     });

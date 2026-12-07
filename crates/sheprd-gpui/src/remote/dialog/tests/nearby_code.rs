@@ -17,7 +17,6 @@ fn nearby_daemon(_: &Path, request: &Request) -> Result<Response, control::Error
 #[gpui::test]
 fn the_code_shows_as_soon_as_a_nearby_device_has_it(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, nearby_daemon);
-    open(&view, cx);
     cx.run_until_parked();
     wait(cx);
     assert!(matches!(

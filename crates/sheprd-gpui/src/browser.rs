@@ -36,10 +36,12 @@ mod location;
 pub(crate) mod loopback;
 #[cfg(any(not(any(target_os = "macos", windows)), test))]
 mod loopback_confirm;
+#[cfg(target_os = "linux")]
+mod machine_display;
 #[cfg(target_os = "macos")]
 mod machine_guide;
 mod machine_tab;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use machine_tab::open_in as open_machine_in;
 mod markdown;
 mod native;
@@ -72,7 +74,7 @@ mod view_tests;
 mod zoom;
 
 pub(crate) use annotate_view::Annotations;
-pub(crate) use chat_pages::chat_page_visible;
+pub(crate) use chat_pages::{ChatPagePost, chat_page_visible};
 pub(crate) use closed::ClosedHerdrTab;
 pub(crate) use editor::Editor;
 pub(crate) use feedback::{Batch, Feedback, FeedbackKey, FeedbackLease};

@@ -73,18 +73,22 @@ impl TlsListener {
         Arc::clone(&self.alive)
     }
 
+    /// Accepts on the listener `tcp` gives, at `local`: at once when the
+    /// port was free, else once it frees (`super::port::wait`).
     pub(super) fn new(
-        tcp: TcpListener,
+        tcp: impl Future<Output = TcpListener> + Send + 'static,
+        local: SocketAddr,
         config: Arc<rustls::ServerConfig>,
         resolver: Arc<crate::tls::Resolver>,
     ) -> Self {
-        let local = tcp.local_addr();
+        let local = Ok(local);
         let (sender, ready) = mpsc::channel(READY);
         let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let alive = Arc::new(AtomicBool::new(true));
         let task_alive = Arc::clone(&alive);
         tokio::spawn(async move {
             let _alive = AliveGuard(task_alive);
+            let tcp = tcp.await;
             loop {
                 let Ok(permit) = slots.clone().acquire_owned().await else {
                     return;

@@ -714,6 +714,10 @@ impl RailWorker {
                             at: SystemTime::now(),
                             text: format!("herdr.timer ignored: more than {MAX_TIMERS} pending"),
                         }),
+                        Effect::Send { .. } => log.push(LogLine {
+                            at: SystemTime::now(),
+                            text: "herdr.send ignored: only a component in a chat message has a chat to send to".to_owned(),
+                        }),
                     }
                 }
                 let mut outbox = lock(&self.link.outbox);

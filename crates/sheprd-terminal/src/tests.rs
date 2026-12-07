@@ -5,6 +5,7 @@ mod damage;
 mod events;
 mod fragmentation;
 mod graphics;
+mod graphics_replies;
 mod history;
 mod line_rows;
 mod links;

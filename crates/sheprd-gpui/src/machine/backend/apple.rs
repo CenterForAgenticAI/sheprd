@@ -273,9 +273,11 @@ pub(crate) fn new_identity(boot: &BootMetadata) -> Vec<u8> {
     unsafe {
         match boot {
             BootMetadata::AppleMacos => VZMacMachineIdentifier::new().dataRepresentation().to_vec(),
-            BootMetadata::AppleLinuxEfi { .. } => VZGenericMachineIdentifier::new()
-                .dataRepresentation()
-                .to_vec(),
+            BootMetadata::AppleLinuxEfi { .. } | BootMetadata::LinuxKvm { .. } => {
+                VZGenericMachineIdentifier::new()
+                    .dataRepresentation()
+                    .to_vec()
+            }
         }
     }
 }
@@ -317,6 +319,7 @@ pub(crate) fn build_configuration(
             seed_iso.as_deref(),
             serial_log.as_deref(),
         ),
+        BootFiles::Kvm { .. } => Err(Error::Unsupported),
     }
 }
 

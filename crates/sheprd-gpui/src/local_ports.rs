@@ -9,6 +9,8 @@
 //! Windows has no SIGSTOP, and says so.
 // i18n: migrated
 
+#[cfg(unix)]
+mod demo;
 mod error;
 mod filter;
 mod inspector;

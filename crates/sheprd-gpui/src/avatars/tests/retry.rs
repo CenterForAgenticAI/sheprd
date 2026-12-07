@@ -21,7 +21,8 @@ fn an_unreachable_host_is_asked_again_only_after_the_retry_interval() {
             ))
             .is_ok()
     );
-    assert!(avatars.poll(start));
+    // A miss shows no picture, so it redraws nothing.
+    assert!(!avatars.poll(start));
     assert!(avatars.image(DEVBOX).is_none());
 
     // A sidebar update before the interval ends must not read the host again.
@@ -54,7 +55,8 @@ fn a_host_read_without_a_github_owner_is_never_asked_again() {
     let start = Instant::now();
     avatars.request(DEVBOX, start);
     assert!(outgoing.send((DEVBOX.to_owned(), Ok(None))).is_ok());
-    assert!(avatars.poll(start));
+    // A miss shows no picture, so it redraws nothing.
+    assert!(!avatars.poll(start));
     assert_eq!(incoming.try_iter().count(), 1);
     avatars.request(DEVBOX, start + RETRY_AFTER * 10);
     assert!(incoming.try_recv().is_err());
@@ -89,7 +91,8 @@ fn an_unreachable_retry_is_not_refused_by_the_request_bound() {
             ))
             .is_ok()
     );
-    assert!(avatars.poll(start));
+    // A miss shows no picture, so it redraws nothing.
+    assert!(!avatars.poll(start));
     // The bound limits distinct checkouts; retrying one already counted is
     // not a new entry.
     avatars.request(first, start + RETRY_AFTER);
@@ -121,7 +124,7 @@ fn a_failed_read_is_due_for_its_host_only_after_the_retry_interval() {
             ))
             .is_ok()
     );
-    assert!(avatars.poll(now));
+    assert!(!avatars.poll(now));
     // An idle host sends no snapshot, so the poll loop asks when this holds.
     assert!(!avatars.retry_due("devbox", now));
     assert!(!avatars.retry_due("other", now + RETRY_AFTER));
@@ -143,7 +146,7 @@ fn a_closed_workspace_does_not_keep_its_host_due() {
             ))
             .is_ok()
     );
-    assert!(avatars.poll(now));
+    assert!(!avatars.poll(now));
     // Still listed: it stays due.
     avatars.forget_unlisted("devbox", |dir| dir == "/home/user/src/app/.git");
     assert!(avatars.retry_due("devbox", now + RETRY_AFTER));
@@ -159,7 +162,7 @@ fn forgetting_keeps_reads_that_worked() {
     avatars.request(DEVBOX, now);
     assert_eq!(incoming.try_iter().count(), 1);
     assert!(outgoing.send((DEVBOX.to_owned(), Ok(None))).is_ok());
-    assert!(avatars.poll(now));
+    assert!(!avatars.poll(now));
     avatars.forget_unlisted("devbox", |_| false);
     // Resolved, so it is not asked again.
     avatars.request(DEVBOX, now);
