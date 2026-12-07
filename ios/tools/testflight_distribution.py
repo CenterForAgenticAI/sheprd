@@ -113,6 +113,36 @@ def external_state(build_id: str, bearer: str):
     return detail.get("attributes", {}).get("externalBuildState")
 
 
+def add_to_groups(
+    build_id: str,
+    build_number: str,
+    groups: list,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> None:
+    """Assigns the build to `groups`, retrying App Store Connect's transient
+    404/409/5xx responses right after a build finishes processing."""
+    body = {"data": [{"type": "betaGroups", "id": group["id"]} for group in groups]}
+    deadline = clock() + BUILD_TIMEOUT
+    while True:
+        try:
+            asc.send(
+                "POST",
+                f"builds/{build_id}/relationships/betaGroups",
+                body,
+                asc.bearer_from_env(),
+            )
+            return
+        except urllib.error.URLError as error:
+            if not retryable(error):
+                raise
+        if clock() >= deadline:
+            sys.exit(
+                f"testflight-distribution: gave up adding build {build_number} to beta groups"
+            )
+        sleep(POLL_SECONDS)
+
+
 def submit_for_review(build_id: str, build_number: str, sleep=time.sleep, clock=time.monotonic) -> None:
     """Submits the build for Beta App Review once App Store Connect is ready
     for it. Builds of a version Apple has already approved are usually
@@ -121,39 +151,39 @@ def submit_for_review(build_id: str, build_number: str, sleep=time.sleep, clock=
     while True:
         try:
             state = external_state(build_id, asc.bearer_from_env())
+            if state in SUBMITTED_STATES:
+                print(f"Build {build_number} is already submitted ({state}).")
+                return
+            if state == "READY_FOR_BETA_SUBMISSION":
+                print(f"Submitting build {build_number} for Beta App Review…", flush=True)
+                asc.send(
+                    "POST",
+                    "betaAppReviewSubmissions",
+                    {
+                        "data": {
+                            "type": "betaAppReviewSubmissions",
+                            "relationships": {
+                                "build": {"data": {"type": "builds", "id": build_id}}
+                            },
+                        }
+                    },
+                    asc.bearer_from_env(),
+                )
+                return
+            if state != "PROCESSING":
+                sys.exit(
+                    f"testflight-distribution: build {build_number} cannot be "
+                    f"submitted for review: its external state is {state!r}"
+                )
         except urllib.error.URLError as error:
             if not retryable(error):
                 raise
-            state = "PROCESSING"
-        if state in SUBMITTED_STATES:
-            print(f"Build {build_number} is already submitted ({state}).")
-            return
-        if state == "READY_FOR_BETA_SUBMISSION":
-            break
-        if state != "PROCESSING":
-            sys.exit(
-                f"testflight-distribution: build {build_number} cannot be "
-                f"submitted for review: its external state is {state!r}"
-            )
         if clock() >= deadline:
             sys.exit(
                 f"testflight-distribution: gave up waiting for build {build_number} "
                 "to be ready for review"
             )
         sleep(POLL_SECONDS)
-
-    print(f"Submitting build {build_number} for Beta App Review…", flush=True)
-    asc.send(
-        "POST",
-        "betaAppReviewSubmissions",
-        {
-            "data": {
-                "type": "betaAppReviewSubmissions",
-                "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
-            }
-        },
-        asc.bearer_from_env(),
-    )
 
 
 def distribute(bundle_id: str, build_number: str, sleep=time.sleep, clock=time.monotonic) -> None:
@@ -170,12 +200,7 @@ def distribute(bundle_id: str, build_number: str, sleep=time.sleep, clock=time.m
 
     names = ", ".join(group["attributes"].get("name", "(unnamed)") for group in groups)
     print(f"Adding build {build_number} to {len(groups)} external TestFlight groups: {names}")
-    asc.send(
-        "POST",
-        f"builds/{build['id']}/relationships/betaGroups",
-        {"data": [{"type": "betaGroups", "id": group["id"]} for group in groups]},
-        asc.bearer_from_env(),
-    )
+    add_to_groups(build["id"], build_number, groups, sleep=sleep, clock=clock)
     submit_for_review(build["id"], build_number, sleep=sleep, clock=clock)
 
 
@@ -192,6 +217,8 @@ def main() -> None:
             f"testflight-distribution: App Store Connect answered "
             f"{error.code}: {error.read()[:500]!r}"
         )
+    except urllib.error.URLError as error:
+        sys.exit(f"testflight-distribution: App Store Connect request failed: {error.reason}")
     except (RuntimeError, ValueError) as error:
         sys.exit(f"testflight-distribution: {error}")
 

@@ -14,10 +14,17 @@ def http_error(code):
 
 
 class FakeApi:
-    def __init__(self, builds, groups, states=("READY_FOR_BETA_SUBMISSION",)):
+    def __init__(
+        self,
+        builds,
+        groups,
+        states=("READY_FOR_BETA_SUBMISSION",),
+        send_errors=None,
+    ):
         self.builds = list(builds)
         self.groups = groups
         self.states = list(states)
+        self.send_errors = {path: list(errors) for path, errors in (send_errors or {}).items()}
         self.sent = []
 
     def get(self, path, query, bearer):
@@ -40,6 +47,9 @@ class FakeApi:
         return self.groups["data"]
 
     def send(self, method, path, body, bearer):
+        errors = self.send_errors.get(path)
+        if errors:
+            raise errors.pop(0)
         self.sent.append((method, path, body))
         return {}
 
@@ -246,6 +256,48 @@ class DistributionTests(unittest.TestCase):
         )
 
         self.assertEqual(self.run_distribution(api), distribution.POLL_SECONDS)
+
+    def test_group_assignment_retries_transient_not_found(self):
+        api = FakeApi(
+            [[{"id": "build", "attributes": {"version": "42", "processingState": "VALID"}}]],
+            {"data": [{"id": "external", "attributes": {"isInternalGroup": False}}]},
+            send_errors={
+                "builds/build/relationships/betaGroups": [http_error(404), http_error(409)],
+            },
+        )
+
+        self.assertEqual(self.run_distribution(api), 2 * distribution.POLL_SECONDS)
+        self.assertEqual(
+            [path for _, path, _ in api.sent],
+            ["builds/build/relationships/betaGroups", "betaAppReviewSubmissions"],
+        )
+
+    def test_group_assignment_does_not_retry_refused_key(self):
+        api = FakeApi(
+            [[{"id": "build", "attributes": {"version": "42", "processingState": "VALID"}}]],
+            {"data": [{"id": "external", "attributes": {"isInternalGroup": False}}]},
+            send_errors={"builds/build/relationships/betaGroups": [http_error(403)]},
+        )
+
+        with self.assertRaises(urllib.error.HTTPError) as raised:
+            self.run_distribution(api)
+
+        self.assertEqual(raised.exception.code, 403)
+        self.assertEqual(api.sent, [])
+
+    def test_review_submission_retries_transient_error_and_rechecks_state(self):
+        api = FakeApi(
+            [[{"id": "build", "attributes": {"version": "42", "processingState": "VALID"}}]],
+            {"data": [{"id": "external", "attributes": {"isInternalGroup": False}}]},
+            states=["READY_FOR_BETA_SUBMISSION", "IN_BETA_REVIEW"],
+            send_errors={"betaAppReviewSubmissions": [http_error(503)]},
+        )
+
+        self.assertEqual(self.run_distribution(api), distribution.POLL_SECONDS)
+        self.assertEqual(
+            [path for _, path, _ in api.sent],
+            ["builds/build/relationships/betaGroups"],
+        )
 
 
 if __name__ == "__main__":
