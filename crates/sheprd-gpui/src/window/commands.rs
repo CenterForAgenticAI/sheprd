@@ -966,5 +966,6 @@ impl SheprdWindow {
 }
 
 mod window_actions;
+#[cfg(test)]
 pub(super) use window_actions::next_window;
 pub(crate) use window_actions::run_window_command;
