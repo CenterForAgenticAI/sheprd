@@ -47,53 +47,77 @@ struct StreamRateLimiter {
     window_start: Instant,
     window_bytes: usize,
     window_frames: usize,
+    /// Highest `max_fps` negotiated during the current 1-second window so
+    /// lowering speed (e.g. Live 20 fps -> Eco 2 fps) mid-second never falsely
+    /// trips the flood guard for frames already accepted at the higher rate.
+    window_max_fps: u8,
     last_published: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RateVerdict {
-    /// Publish this frame to viewers.
+    /// Publish this frame to viewers now.
     Accept,
     /// Frame arrived faster than negotiated `max_fps` within burst allowance;
-    /// skip decoding/publishing without closing the stream.
-    Drop,
+    /// hold as the single latest deferred frame and publish once ready.
+    Defer,
     /// Sustained byte or frame flood; close the stream.
     Flood,
 }
 
 impl StreamRateLimiter {
-    fn new(now: Instant) -> Self {
+    fn new(now: Instant, initial_max_fps: u8) -> Self {
         Self {
             window_start: now,
             window_bytes: 0,
             window_frames: 0,
+            window_max_fps: initial_max_fps.clamp(1, 30),
             last_published: None,
         }
     }
 
+    fn jitter_gap(max_fps: u8) -> Duration {
+        let min_gap = Duration::from_millis(1_000 / u64::from(max_fps.clamp(1, 30)));
+        min_gap.mul_f32(0.85)
+    }
+
     fn check(&mut self, now: Instant, payload_bytes: usize, max_fps: u8) -> RateVerdict {
+        let clamped_fps = max_fps.clamp(1, 30);
         if now.saturating_duration_since(self.window_start) >= Duration::from_secs(1) {
             self.window_start = now;
             self.window_bytes = 0;
             self.window_frames = 0;
+            self.window_max_fps = clamped_fps;
+        } else {
+            self.window_max_fps = self.window_max_fps.max(clamped_fps);
         }
         self.window_bytes = self.window_bytes.saturating_add(payload_bytes);
         self.window_frames = self.window_frames.saturating_add(1);
-        let max_burst_frames = usize::from(max_fps.clamp(1, 30)).saturating_mul(2).max(10);
+        let max_burst_frames = usize::from(self.window_max_fps).saturating_mul(2).max(10);
         if self.window_bytes > MAX_STREAM_BYTES_PER_SEC || self.window_frames > max_burst_frames {
             return RateVerdict::Flood;
         }
-        let min_gap = Duration::from_millis(1_000 / u64::from(max_fps.clamp(1, 30)));
-        // Allow small compositor jitter (85% of nominal interval).
-        let jitter_gap = min_gap.mul_f32(0.85);
+        let gap = Self::jitter_gap(clamped_fps);
         if self
             .last_published
-            .is_some_and(|prev| now.saturating_duration_since(prev) < jitter_gap)
+            .is_some_and(|prev| now.saturating_duration_since(prev) < gap)
         {
-            return RateVerdict::Drop;
+            return RateVerdict::Defer;
         }
         self.last_published = Some(now);
         RateVerdict::Accept
+    }
+
+    /// Remaining wait before a deferred frame may be published, or `Duration::ZERO` if ready.
+    fn time_until_ready(&self, now: Instant, max_fps: u8) -> Duration {
+        let Some(prev) = self.last_published else {
+            return Duration::ZERO;
+        };
+        Self::jitter_gap(max_fps).saturating_sub(now.saturating_duration_since(prev))
+    }
+
+    fn mark_published(&mut self, now: Instant) {
+        self.last_published = Some(now);
     }
 }
 
@@ -650,19 +674,49 @@ fn run_reader(
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
         .map_or(0, |f| f.seq);
-    let mut limiter = StreamRateLimiter::new(Instant::now());
+    let mut limiter = StreamRateLimiter::new(Instant::now(), current_desired.max_fps);
+    // Single-slot buffer holding the newest frame deferred by `max_fps` pacing
+    // so buffered bursts never lose the final resting screen.
+    let mut deferred: Option<(FrameHeader, Vec<u8>, u8)> = None;
 
     loop {
         if shared.stop.load(Ordering::Acquire) || shared.is_expired() {
             break;
         }
 
-        // Wait on the first byte with a 2s timeout so we check lease expiry cleanly
-        // without ever splitting a partial frame header.
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        // Flush any deferred final frame once the negotiated frame interval elapses.
+        let spec = *shared
+            .desired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let read_wait = if deferred.is_some() {
+            let remaining = limiter.time_until_ready(Instant::now(), spec.max_fps);
+            if remaining.is_zero() {
+                if let Some((hdr, bytes, quality)) = deferred.take() {
+                    if !publish_stream_frame(&shared, &wake, &mut seq, hdr, bytes, quality) {
+                        return;
+                    }
+                    limiter.mark_published(Instant::now());
+                }
+                Duration::from_secs(2)
+            } else {
+                remaining.clamp(Duration::from_millis(5), Duration::from_secs(2))
+            }
+        } else {
+            Duration::from_secs(2)
+        };
+
+        // Wait on the first byte with a bounded timeout so we check lease expiry
+        // and flush deferred frames without ever splitting a partial header.
+        let _ = stream.set_read_timeout(Some(read_wait));
         let mut header_buf = [0u8; HEADER_LEN];
         match stream.read(&mut header_buf[..1]) {
-            Ok(0) => break,
+            Ok(0) => {
+                if let Some((hdr, bytes, quality)) = deferred.take() {
+                    let _ = publish_stream_frame(&shared, &wake, &mut seq, hdr, bytes, quality);
+                }
+                break;
+            }
             Ok(_) => {}
             Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 continue;
@@ -712,8 +766,15 @@ fn run_reader(
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         match limiter.check(Instant::now(), jpeg.len(), spec.max_fps) {
-            RateVerdict::Accept => {}
-            RateVerdict::Drop => continue,
+            RateVerdict::Accept => {
+                deferred = None;
+                if !publish_stream_frame(&shared, &wake, &mut seq, header, jpeg, spec.quality) {
+                    return;
+                }
+            }
+            RateVerdict::Defer => {
+                deferred = Some((header, jpeg, spec.quality));
+            }
             RateVerdict::Flood => {
                 shared.shutdown();
                 set_status(
@@ -724,37 +785,48 @@ fn run_reader(
                 return;
             }
         }
-        let Some((encoded_width, _)) =
-            validate_jpeg_dimensions(&jpeg, (header.screen_w, header.screen_h))
-        else {
-            shared.shutdown();
-            set_status(
-                &shared,
-                StreamStatus::Failed("stream frame dimensions exceed safe bounds".into()),
-                &wake,
-            );
-            return;
-        };
-
-        seq = seq.wrapping_add(1);
-        let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
-        let frame = Arc::new(StreamFrame {
-            hash: format!("{:016x}", header.hash),
-            width: header.screen_w,
-            height: header.screen_h,
-            encoded_width,
-            encoded_quality: spec.quality,
-            jpeg: Arc::<[u8]>::from(jpeg),
-            image,
-            seq,
-            received_at: Instant::now(),
-        });
-        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
-        let _ = wake.try_send(());
     }
 
     shared.shutdown();
     set_status(&shared, StreamStatus::Stopped, &wake);
+}
+
+#[cfg(target_os = "macos")]
+fn publish_stream_frame(
+    shared: &Arc<SharedState>,
+    wake: &std::sync::mpsc::SyncSender<()>,
+    seq: &mut u64,
+    header: FrameHeader,
+    jpeg: Vec<u8>,
+    encoded_quality: u8,
+) -> bool {
+    let Some((encoded_width, _)) =
+        validate_jpeg_dimensions(&jpeg, (header.screen_w, header.screen_h))
+    else {
+        shared.shutdown();
+        set_status(
+            shared,
+            StreamStatus::Failed("stream frame dimensions exceed safe bounds".into()),
+            wake,
+        );
+        return false;
+    };
+    *seq = seq.wrapping_add(1);
+    let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
+    let frame = Arc::new(StreamFrame {
+        hash: format!("{:016x}", header.hash),
+        width: header.screen_w,
+        height: header.screen_h,
+        encoded_width,
+        encoded_quality,
+        jpeg: Arc::<[u8]>::from(jpeg),
+        image,
+        seq: *seq,
+        received_at: Instant::now(),
+    });
+    *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(frame);
+    let _ = wake.try_send(());
+    true
 }
 
 #[cfg(target_os = "macos")]
@@ -768,156 +840,4 @@ fn set_status(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn merges_viewer_specs_using_maximum_demand() {
-        let desktop = StreamSpec::new(960, 65, 20);
-        let phone = StreamSpec::new(480, 45, 2);
-        let merged = StreamSpec::merge([phone, desktop]);
-        assert_eq!(merged, Some(StreamSpec::new(960, 65, 20)));
-    }
-
-    #[test]
-    fn encodes_shcf_config_and_clamps_bounds() {
-        let packet = encode_config(StreamSpec {
-            width: 5000,
-            quality: 5,
-            max_fps: 99,
-        });
-        assert_eq!(&packet[0..4], b"SHCF");
-        assert_eq!(
-            u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]),
-            1920
-        );
-        assert_eq!(packet[8], 20);
-        assert_eq!(packet[9], 30);
-        assert_eq!(&packet[10..12], &[0, 0]);
-    }
-
-    #[test]
-    fn decodes_valid_shfm_frame_and_heartbeat_headers() {
-        let mut raw = [0u8; HEADER_LEN];
-        raw[0..4].copy_from_slice(&FRAME_MAGIC);
-        raw[4..8].copy_from_slice(&1440u32.to_be_bytes());
-        raw[8..12].copy_from_slice(&900u32.to_be_bytes());
-        raw[12..20].copy_from_slice(&0x0123_4567_89ab_cdefu64.to_be_bytes());
-        raw[20..24].copy_from_slice(&0u32.to_be_bytes());
-        raw[24..28].copy_from_slice(&4096u32.to_be_bytes());
-
-        let parsed = decode_header(&raw).expect("valid frame header");
-        assert_eq!(
-            parsed,
-            FrameHeader {
-                screen_w: 1440,
-                screen_h: 900,
-                hash: 0x0123_4567_89ab_cdef,
-                flags: 0,
-                jpeg_len: 4096,
-            }
-        );
-
-        // Heartbeat with 0 JPEG bytes is valid.
-        raw[20..24].copy_from_slice(&FLAG_HEARTBEAT.to_be_bytes());
-        raw[24..28].copy_from_slice(&0u32.to_be_bytes());
-        let hb = decode_header(&raw).expect("valid heartbeat header");
-        assert_eq!(hb.flags, FLAG_HEARTBEAT);
-        assert_eq!(hb.jpeg_len, 0);
-
-        // Bad magic is rejected.
-        raw[0..4].copy_from_slice(b"NOPE");
-        assert!(decode_header(&raw).is_err());
-
-        // Oversized payload is rejected.
-        raw[0..4].copy_from_slice(&FRAME_MAGIC);
-        raw[20..24].copy_from_slice(&0u32.to_be_bytes());
-        raw[24..28].copy_from_slice(&(MAX_STREAM_JPEG_BYTES as u32 + 1).to_be_bytes());
-        assert!(decode_header(&raw).is_err());
-
-        // Oversized screen dimensions are rejected.
-        raw[4..8].copy_from_slice(&(MAX_SCREEN_DIMENSION + 1).to_be_bytes());
-        raw[24..28].copy_from_slice(&128u32.to_be_bytes());
-        assert!(decode_header(&raw).is_err());
-    }
-
-    #[test]
-    fn rejects_stream_jpegs_exceeding_screen_or_decoder_bounds() {
-        use image::{RgbImage, codecs::jpeg::JpegEncoder};
-
-        let mut base = Vec::new();
-        JpegEncoder::new_with_quality(&mut base, 50)
-            .encode_image(&RgbImage::new(320, 200))
-            .expect("encode base jpeg");
-        assert_eq!(
-            validate_jpeg_dimensions(&base, (1440, 900)),
-            Some((320, 200))
-        );
-
-        // Patch the real SOF0 marker dimensions to test oversized JPEGs without allocating pixels.
-        let sof_pos = base
-            .windows(2)
-            .position(|w| w == [0xff, 0xc0])
-            .expect("SOF0 marker");
-        let patched = |w: u16, h: u16| -> Vec<u8> {
-            let mut buf = base.clone();
-            buf[sof_pos + 5..sof_pos + 7].copy_from_slice(&h.to_be_bytes());
-            buf[sof_pos + 7..sof_pos + 9].copy_from_slice(&w.to_be_bytes());
-            buf
-        };
-
-        assert_eq!(
-            validate_jpeg_dimensions(&patched(960, 600), (1440, 900)),
-            Some((960, 600))
-        );
-        // Exceeds announced screen dimensions.
-        assert_eq!(
-            validate_jpeg_dimensions(&patched(1600, 900), (1440, 900)),
-            None
-        );
-        // Decompression bomb exceeding host cap even if screen claims large size.
-        assert_eq!(
-            validate_jpeg_dimensions(&patched(8000, 8000), (16000, 16000)),
-            None
-        );
-        // Exceeds total pixel budget (4096 * 4096 > 4096 * 2560).
-        assert_eq!(
-            validate_jpeg_dimensions(&patched(4096, 4096), (5120, 5120)),
-            None
-        );
-    }
-
-    #[test]
-    fn rate_limiter_drops_excess_fps_and_closes_on_flood() {
-        let start = Instant::now();
-        let mut limiter = StreamRateLimiter::new(start);
-
-        // First frame accepted; immediate follow-up inside 1/20s window dropped.
-        assert_eq!(limiter.check(start, 100_000, 20), RateVerdict::Accept);
-        assert_eq!(
-            limiter.check(start + Duration::from_millis(5), 100_000, 20),
-            RateVerdict::Drop
-        );
-        // Frame after nominal interval accepted.
-        assert_eq!(
-            limiter.check(start + Duration::from_millis(55), 100_000, 20),
-            RateVerdict::Accept
-        );
-
-        // Flooding 4 MiB frames rapidly trips the byte-rate flood guard.
-        let mut flood_limiter = StreamRateLimiter::new(start);
-        let mut flooded = false;
-        for step in 0..12u64 {
-            if flood_limiter.check(
-                start + Duration::from_millis(step * 50),
-                MAX_STREAM_JPEG_BYTES,
-                20,
-            ) == RateVerdict::Flood
-            {
-                flooded = true;
-                break;
-            }
-        }
-        assert!(flooded);
-    }
-}
+mod tests;
