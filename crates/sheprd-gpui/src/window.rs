@@ -657,7 +657,7 @@ impl SheprdWindow {
         if self.updater.poll() {
             match self.updater.commit_restart() {
                 Ok(true) => {
-                    cx.quit();
+                    crate::machine::request_quit(cx);
                     return;
                 }
                 Ok(false) => {}

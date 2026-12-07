@@ -359,6 +359,90 @@ class AgentProtocolTests(unittest.TestCase):
         self.assertFalse(reply["ok"])
         self.assertEqual(reply["error"], "failed")
 
+    def test_virtio_serial_stream_serves_sequential_requests(self) -> None:
+        server = agent.AgentServer(StubWaylandBackend())
+        payload = json.dumps({"op": "hello"}).encode("utf-8")
+        stream_in = bytearray(struct.pack(">I", len(payload)) + payload)
+        stream_in.extend(struct.pack(">I", len(payload)) + payload)
+        replies: list[dict[str, object]] = []
+
+        def read_fn(n: int) -> bytes | None:
+            if len(stream_in) < n:
+                return None
+            chunk = bytes(stream_in[:n])
+            del stream_in[:n]
+            return chunk
+
+        self.assertTrue(agent.serve_stream(read_fn, replies.append, server))
+        self.assertTrue(agent.serve_stream(read_fn, replies.append, server))
+        self.assertFalse(agent.serve_stream(read_fn, replies.append, server))
+        self.assertEqual(len(replies), 2)
+        self.assertTrue(all(reply["ok"] for reply in replies))
+
+    def test_auth_token_rejects_missing_or_wrong_secret_and_accepts_match(self) -> None:
+        token = "a" * 32
+        server = agent.AgentServer(StubWaylandBackend(), auth_token=token)
+        missing = exchange(server, {"op": "hello"})
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["error"], "invalid")
+
+        wrong = exchange(server, {"op": "hello", "auth": "b" * 32})
+        self.assertFalse(wrong["ok"])
+        self.assertEqual(wrong["error"], "invalid")
+
+        ok = exchange(server, {"op": "hello", "auth": token})
+        self.assertTrue(ok["ok"])
+
+    def test_read_exact_fd_reads_frames_and_honors_stop_on_idle_hup(self) -> None:
+        r_fd, w_fd = os.pipe()
+        try:
+            os.write(w_fd, b"abcd")
+            self.assertEqual(agent._read_exact_fd(r_fd, 4, lambda: False), b"abcd")
+
+            # Closing the write end produces POLLHUP/0-byte read; _read_exact_fd
+            # must stay open (not raise) until should_stop() fires.
+            os.close(w_fd)
+            w_fd = -1
+            stop_flag = False
+
+            def trigger_stop() -> None:
+                nonlocal stop_flag
+                time.sleep(0.08)
+                stop_flag = True
+
+            stopper = threading.Thread(target=trigger_stop, daemon=True)
+            stopper.start()
+            self.assertIsNone(agent._read_exact_fd(r_fd, 4, lambda: stop_flag))
+            stopper.join(timeout=2.0)
+            self.assertTrue(stop_flag)
+        finally:
+            os.close(r_fd)
+            if w_fd != -1:
+                os.close(w_fd)
+
+    def test_tcp_mode_requires_strong_auth_token(self) -> None:
+        with self.assertRaises(ValueError):
+            agent.validate_tcp_auth_token(None)
+        with self.assertRaises(ValueError):
+            agent.validate_tcp_auth_token("short")
+        with self.assertRaises(ValueError):
+            agent.validate_tcp_auth_token("a" * 31 + " ")
+        token = "t" * 32
+        self.assertEqual(agent.validate_tcp_auth_token(token), token)
+
+    def test_dispatch_connection_rejects_when_slots_exhausted(self) -> None:
+        server = agent.AgentServer(StubWaylandBackend(), auth_token="t" * 32)
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        client, peer = socket.socketpair()
+        try:
+            self.assertFalse(agent.dispatch_connection(peer, server, slots, read_timeout_s=1.0))
+            # Rejected peer socket is closed immediately, so client observes EOF.
+            self.assertEqual(client.recv(16), b"")
+        finally:
+            client.close()
+            slots.release()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -11,6 +11,7 @@
 //! may well be set up. Once an agent answers with both permissions, its
 //! machine is marked ready, and so is every image saved from it. The guide
 //! lives here, in memory, so every window showing the machine agrees.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use super::{Name, Status, agent, image, status, store};
 use crate::i18n::Localize as _;

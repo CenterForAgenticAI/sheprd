@@ -43,11 +43,11 @@ fn groups(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Vec<GroupI
     })
 }
 
-/// The group's rows but its virtual Macs, which show on macOS alone and
-/// have tests of their own (`machines`).
+/// The group's rows but its virtual machines, which show on macOS and Linux
+/// and have tests of their own (`machines`).
 fn actions(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, group: GroupId) -> Vec<Action> {
     let actions = cx.update(|_, cx| view.read(cx).group_actions(group, cx));
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let actions = actions
         .into_iter()
         .filter(|action| !matches!(action, Action::Machine(_) | Action::NewMachine))
@@ -267,8 +267,8 @@ mod chat;
 mod close_others;
 mod closed_elsewhere;
 mod en_xa;
-/// Virtual Macs, each by name, and a new one; machines run on macOS only.
-#[cfg(target_os = "macos")]
+/// Virtual machines, each by name, and a new one; machines run on macOS and Linux.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod machines;
 mod new_tabs;
 mod orchestrator;

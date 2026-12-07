@@ -353,7 +353,7 @@ impl SettingsWindow {
             Section::Theme | Section::Integrations | Section::Plugins | Section::Code => div(),
             #[cfg(feature = "cloud")]
             Section::CloudDevices => div(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Section::Machines => div(),
             Section::RemoteControl | Section::Fleet => div(),
         };
