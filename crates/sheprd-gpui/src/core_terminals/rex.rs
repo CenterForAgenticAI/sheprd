@@ -6,6 +6,10 @@
 //! seconds, never on the UI thread. Mirrored Rex workspaces and tabs are held
 //! in memory by [`Store::mirror_rex`], never saved to disk, and closing one in
 //! Sheprd hides it while leaving the Rex server's processes running.
+//!
+//! The latest block inventory lives in the app-wide [`RexMirror`] global with
+//! a monotonic generation counter so every open window copies updates into its
+//! own `Infos` rather than only whichever window polled the worker first.
 
 use crate::{
     SheprdWindow,
@@ -29,9 +33,35 @@ pub(crate) struct RexMirror {
     read: Option<Instant>,
     pending: Option<Receiver<Outcome>>,
     mirrored: Option<HerdrSpaces>,
+    /// Latest Rex block inventory shared across every open window, paired with
+    /// the monotonic `generation` counter. `None` when Rex is unavailable or off.
+    latest_blocks: Option<(Instant, Vec<TerminalInfo>)>,
+    generation: u64,
 }
 
 impl Global for RexMirror {}
+
+impl RexMirror {
+    pub(crate) fn set_blocks(&mut self, asked: Instant, blocks: Vec<TerminalInfo>) {
+        self.latest_blocks = Some((asked, blocks));
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    pub(crate) fn clear_blocks(&mut self) {
+        if self.latest_blocks.take().is_some() {
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    pub(crate) fn sync_into(&self, infos: &mut super::infos::Infos) -> bool {
+        infos.sync_rex_snapshot(
+            self.generation,
+            self.latest_blocks
+                .as_ref()
+                .map(|(asked, list)| (*asked, list.as_slice())),
+        )
+    }
+}
 
 /// Converts Rex's projected sessions into external store spaces/tabs and
 /// flattens all block [`TerminalInfo`] records for inventory updates.
@@ -75,8 +105,9 @@ pub(crate) fn project_rex_sessions(
 }
 
 impl SheprdWindow {
-    /// Polls the local Rex server on a worker thread and mirrors its session
-    /// tree into the store while `[features] rex = true`.
+    /// Polls the local Rex server on a worker thread, mirrors its session tree
+    /// into the shared store, and syncs the latest shared Rex block inventory
+    /// into this window's `Infos`.
     pub(super) fn sync_rex(&mut self, cx: &mut Context<Self>) {
         let Some(index) = self.core_host() else {
             return;
@@ -86,9 +117,15 @@ impl SheprdWindow {
             cx.set_global(RexMirror::default());
         }
         if !self.config.features.rex {
-            let had_mirrored = cx.global_mut::<RexMirror>().mirrored.take().is_some();
-            cx.global_mut::<RexMirror>().pending = None;
-            let mut changed = self.core_terminals.infos.clear_rex_available();
+            let had_mirrored = {
+                let state = cx.global_mut::<RexMirror>();
+                state.pending = None;
+                state.clear_blocks();
+                state.mirrored.take().is_some()
+            };
+            let mut changed = cx
+                .global::<RexMirror>()
+                .sync_into(&mut self.core_terminals.infos);
             if had_mirrored && cx.has_global::<Store>() {
                 changed |= Store::update(cx, |store| {
                     store.mirror_rex(&scope, &HerdrSpaces::default())
@@ -122,12 +159,12 @@ impl SheprdWindow {
             match outcome {
                 Ok(sessions) => {
                     let (spaces, blocks) = project_rex_sessions(&sessions);
-                    changed |= self.core_terminals.infos.apply_rex_list(blocks, now);
+                    cx.global_mut::<RexMirror>().set_blocks(now, blocks);
                     changed |= apply_mirror(&scope, spaces, cx);
                 }
                 Err(error) => {
                     tracing::debug!(%error, "Could not list Rex sessions");
-                    changed |= self.core_terminals.infos.clear_rex_available();
+                    cx.global_mut::<RexMirror>().clear_blocks();
                 }
             }
         }
@@ -145,10 +182,16 @@ impl SheprdWindow {
             if let Some(backend) = RexBackend::discover(scrollback) {
                 cx.global_mut::<RexMirror>().pending = spawn_read(backend);
             } else {
-                changed |= self.core_terminals.infos.clear_rex_available();
+                cx.global_mut::<RexMirror>().clear_blocks();
                 changed |= apply_mirror(&scope, HerdrSpaces::default(), cx);
             }
         }
+
+        // Sync every window's `Infos` from the shared global snapshot, even if
+        // another window was the one that drained `pending`.
+        changed |= cx
+            .global::<RexMirror>()
+            .sync_into(&mut self.core_terminals.infos);
 
         if changed {
             self.sync_core_views(cx);

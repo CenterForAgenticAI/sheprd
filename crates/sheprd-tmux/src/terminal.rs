@@ -351,7 +351,19 @@ impl TmuxTerminal {
             return;
         };
         if status.state == ProgramState::Clear {
-            if self.last_published_status.take().is_some() {
+            let owned_locally = self.last_published_status.take().is_some();
+            // After detaching and reattaching, `last_published_status` starts
+            // empty even though an earlier view may have saved an OSC report.
+            // Check ownership so a clear removes stale OSC status without
+            // deleting a richer `sheprd-acp` report.
+            let should_clear = owned_locally
+                || attached
+                    .tmux
+                    .read_report(&attached.id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|saved| saved.is_osc_report());
+            if should_clear {
                 let _ = attached.tmux.report(&attached.id, None);
             }
             return;
@@ -362,6 +374,17 @@ impl TmuxTerminal {
             status.title.clone(),
         );
         if self.last_published_status.as_ref() == Some(&summary) {
+            return;
+        }
+        // On a fresh attach, never clobber an active `sheprd-acp` report.
+        if self.last_published_status.is_none()
+            && attached
+                .tmux
+                .read_report(&attached.id)
+                .ok()
+                .flatten()
+                .is_some_and(|saved| !saved.is_osc_report())
+        {
             return;
         }
         let report = AgentReport {

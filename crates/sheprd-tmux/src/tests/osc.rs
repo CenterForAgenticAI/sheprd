@@ -68,3 +68,29 @@ fn tmux_terminal_preserves_root_status_when_followed_by_child_record() {
     assert!(root.is_some(), "root status must survive child status");
     assert!(child.is_some(), "child status must also be surfaced");
 }
+
+#[test]
+fn osc_report_ownership_distinguishes_osc_from_acp_and_round_trips_env_line() {
+    let osc = AgentReport {
+        pid: 0,
+        status: AgentStatus::Working,
+        display: "codex".into(),
+        title: Some("Thinking".into()),
+        endpoint: None,
+    };
+    assert!(osc.is_osc_report());
+
+    let acp = AgentReport {
+        pid: 4242,
+        status: AgentStatus::Blocked,
+        display: "Claude".into(),
+        title: None,
+        endpoint: Some("tok".into()),
+    };
+    assert!(!acp.is_osc_report());
+
+    let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&osc).unwrap());
+    let env_line = format!("SHEPRD_TMUX_REPORT={encoded}\n");
+    assert_eq!(agent::parse_env_report(&env_line), Some(osc));
+    assert_eq!(agent::parse_env_report("-SHEPRD_TMUX_REPORT\n"), None);
+}

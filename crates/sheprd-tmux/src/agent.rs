@@ -4,13 +4,22 @@ use super::{Error, Result, Tmux, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use sheprd_backend::{AgentStatus, TerminalId};
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentReport {
     pub pid: u32,
     pub status: AgentStatus,
     pub display: String,
     pub title: Option<String>,
     pub endpoint: Option<String>,
+}
+
+impl AgentReport {
+    /// Whether this report was written from in-band OSC 7501 status updates
+    /// rather than by `sheprd-acp` (which always records its own PID > 0
+    /// and/or attach endpoint).
+    pub const fn is_osc_report(&self) -> bool {
+        self.pid == 0 && self.endpoint.is_none()
+    }
 }
 
 impl Tmux {
@@ -46,6 +55,23 @@ impl Tmux {
         self.run(cmd).map(drop)
     }
 
+    /// Reads the currently stored `SHEPRD_TMUX_REPORT` for `id`, if present.
+    pub fn read_report(&self, id: &TerminalId) -> Result<Option<AgentReport>> {
+        let mut cmd = self.command();
+        cmd.args([
+            "show-environment",
+            "-t",
+            &Self::target(id)?,
+            "SHEPRD_TMUX_REPORT",
+        ]);
+        let out = match self.run(cmd) {
+            Ok(bytes) => bytes,
+            Err(error) if super::missing(&error) || missing_env(&error) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok(parse_env_report(&String::from_utf8_lossy(&out)))
+    }
+
     /// The PID of the process tmux started in this pane, the root from which
     /// the system process monitor finds all descendants.
     pub fn root_pid(&self, id: &TerminalId) -> Result<u32> {
@@ -64,4 +90,20 @@ impl Tmux {
             .filter(|pid| *pid > 0)
             .ok_or(Error::Invalid)
     }
+}
+
+fn missing_env(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Command(sheprd_client::Error::ScriptExit { stderr, .. })
+            if stderr.contains("unknown variable:")
+    )
+}
+
+pub(crate) fn parse_env_report(output: &str) -> Option<AgentReport> {
+    let encoded = output
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("SHEPRD_TMUX_REPORT="))?;
+    let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+    serde_json::from_slice(&bytes).ok()
 }

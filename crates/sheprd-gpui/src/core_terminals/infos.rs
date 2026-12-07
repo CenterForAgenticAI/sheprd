@@ -54,6 +54,8 @@ pub(super) struct Infos {
     core_read: Option<Instant>,
     #[cfg(feature = "rex")]
     rex_available: bool,
+    #[cfg(feature = "rex")]
+    rex_generation: Option<u64>,
     tmux_state: TmuxState,
     tmux_failed_at: Option<Instant>,
     /// The list on its way, and when it was asked for.
@@ -143,6 +145,24 @@ impl Infos {
         self.known.retain(|id, _| !id.is_rex());
         changed |= self.known.len() != before;
         changed
+    }
+
+    /// Synchronizes this window's Rex inventory from the app-wide
+    /// `RexMirror` snapshot whenever `generation` has advanced.
+    #[cfg(feature = "rex")]
+    pub(super) fn sync_rex_snapshot(
+        &mut self,
+        generation: u64,
+        latest: Option<(Instant, &[TerminalInfo])>,
+    ) -> bool {
+        if self.rex_generation == Some(generation) {
+            return false;
+        }
+        self.rex_generation = Some(generation);
+        match latest {
+            Some((asked, list)) => self.apply_rex_list(list.to_vec(), asked),
+            None => self.clear_rex_available(),
+        }
     }
 
     /// Replaces the Rex terminal inventory read from `rex-server` at `asked`.

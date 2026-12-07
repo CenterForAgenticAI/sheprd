@@ -82,3 +82,51 @@ fn projects_rex_sessions_into_store_without_disturbing_herdr_app() {
     assert!(store.kept_workspace(&scope, &rex_ws_id).is_none());
     assert!(store.kept_workspace(&scope, &herdr_id).is_some());
 }
+
+#[test]
+fn shared_rex_mirror_syncs_inventory_to_every_window() {
+    let mut mirror = RexMirror::default();
+    let mut window_a = crate::core_terminals::infos::Infos::default();
+    let mut window_b = crate::core_terminals::infos::Infos::default();
+
+    let mut b1 = block("s1", "b1");
+    b1.agent = AgentStatus::Working;
+    let now = Instant::now();
+    mirror.set_blocks(now, vec![b1.clone()]);
+
+    // Both windows sync from the same global snapshot without losing updates.
+    assert!(mirror.sync_into(&mut window_a));
+    assert!(mirror.sync_into(&mut window_b));
+    assert!(!mirror.sync_into(&mut window_a));
+    assert_eq!(
+        window_a.get(&b1.id).map(|i| i.agent),
+        Some(AgentStatus::Working)
+    );
+    assert_eq!(
+        window_b.get(&b1.id).map(|i| i.agent),
+        Some(AgentStatus::Working)
+    );
+
+    // A status update propagates to both windows.
+    b1.agent = AgentStatus::Done;
+    mirror.set_blocks(now, vec![b1.clone()]);
+    assert!(mirror.sync_into(&mut window_a));
+    assert!(mirror.sync_into(&mut window_b));
+    assert_eq!(
+        window_a.get(&b1.id).map(|i| i.agent),
+        Some(AgentStatus::Done)
+    );
+    assert_eq!(
+        window_b.get(&b1.id).map(|i| i.agent),
+        Some(AgentStatus::Done)
+    );
+
+    // Clearing removes Rex availability and entries from both windows.
+    mirror.clear_blocks();
+    assert!(mirror.sync_into(&mut window_a));
+    assert!(mirror.sync_into(&mut window_b));
+    assert!(!window_a.rex_available());
+    assert!(!window_b.rex_available());
+    assert!(window_a.get(&b1.id).is_none());
+    assert!(window_b.get(&b1.id).is_none());
+}
