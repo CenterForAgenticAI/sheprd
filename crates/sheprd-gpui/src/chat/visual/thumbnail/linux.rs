@@ -1,5 +1,5 @@
-//! Off-thread PDF and video thumbnail generation on Linux via standard host
-//! tools (`pdftoppm`/`gs` for PDFs, `ffmpegthumbnailer`/`ffmpeg` for videos).
+//! Off-thread PDF and video thumbnail generation on Linux via bounded host
+//! tools (`pdftoppm`/`gs` for PDFs, capped `ffmpeg` for videos).
 
 use super::{Error, Kind, MAX_BYTES, MAX_SIDE, TIMEOUT, kind, read, read_bounded_bytes, wait};
 use crate::chat::visual;
@@ -20,8 +20,7 @@ const FFMPEG_MAX_ALLOC: &str = "134217728";
 /// Decoded pixel cap for `ffmpeg` (`8192 × 8192`, matching `visual::MAX_IMAGE_SIDE²`).
 const FFMPEG_MAX_PIXELS: &str = "67108864";
 /// Child virtual address-space cap (`1 GiB`) applied via `prlimit` alongside
-/// `MALLOC_ARENA_MAX=2` so a crafted decoder bomb fails with `ENOMEM` rather
-/// than exhausting host memory.
+/// `MALLOC_ARENA_MAX=2` as OS-level defense-in-depth.
 const CHILD_MAX_ADDRESS_SPACE: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,17 +29,6 @@ pub(super) struct CommandSpec {
     pub(super) args: Vec<OsString>,
     pub(super) output: PathBuf,
     pub(super) resize_output: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Plan {
-    Pdf,
-    /// Video container track dimensions were verified within `MAX_IMAGE_SIDE`:
-    /// try `ffmpegthumbnailer` first, then capped `ffmpeg`.
-    VideoBounded,
-    /// Valid video container whose track dimensions could not be verified:
-    /// skip uncapped `ffmpegthumbnailer` and use capped `ffmpeg` only.
-    VideoCappedOnly,
 }
 
 #[derive(Debug)]
@@ -54,31 +42,30 @@ pub(super) fn generate(path: &Path) -> Result<Vec<u8>, Error> {
     if !path.is_absolute() {
         return Err(Error::Unavailable);
     }
-    let plan = match kind(path).ok_or(Error::Unavailable)? {
+    let kind = kind(path).ok_or(Error::Unavailable)?;
+    match kind {
         Kind::Pdf => {
             if !container::has_valid_pdf_header(path) {
                 return Err(Error::Unavailable);
             }
-            Plan::Pdf
         }
         Kind::Video => match container::inspect_video(path) {
-            VideoInspection::Bounded => Plan::VideoBounded,
-            VideoInspection::UnknownDimensions => Plan::VideoCappedOnly,
+            VideoInspection::Bounded | VideoInspection::UnknownDimensions => {}
             VideoInspection::InvalidHeader => return Err(Error::Unavailable),
             VideoInspection::Oversized => return Err(Error::Limit),
         },
-    };
+    }
     let directory = tempfile::Builder::new()
         .prefix("sheprd-thumbnail-")
         .tempdir()?;
     let deadline = Instant::now() + TIMEOUT;
-    generate_with(plan, path, directory.path(), |spec| {
+    generate_with(kind, path, directory.path(), |spec| {
         run_command(spec, deadline)
     })
 }
 
 pub(super) fn generate_with(
-    plan: Plan,
+    kind: Kind,
     path: &Path,
     output_dir: &Path,
     mut run: impl FnMut(&CommandSpec) -> Attempt,
@@ -88,8 +75,8 @@ pub(super) fn generate_with(
     if !path.is_absolute() {
         return Err(Error::Unavailable);
     }
-    match plan {
-        Plan::Pdf => {
+    match kind {
+        Kind::Pdf => {
             let pdftoppm = pdftoppm_command(path, output_dir);
             match run(&pdftoppm) {
                 Attempt::Produced(bytes) => Ok(bytes),
@@ -104,29 +91,23 @@ pub(super) fn generate_with(
                 Attempt::Failed(error) => Err(error),
             }
         }
-        Plan::VideoBounded | Plan::VideoCappedOnly => {
-            let first_error = if plan == Plan::VideoBounded {
-                let thumbnailer = ffmpegthumbnailer_command(path, output_dir);
-                match run(&thumbnailer) {
-                    Attempt::Produced(bytes) => return Ok(bytes),
-                    Attempt::MissingTool => None,
-                    Attempt::Failed(Error::Limit) => return Err(Error::Limit),
-                    Attempt::Failed(error) => Some(error),
-                }
-            } else {
-                None
-            };
+        Kind::Video => {
+            // Route all video thumbnails through capped `ffmpeg` rather than
+            // uncapped `ffmpegthumbnailer`, so bitstream-level dimension bombs
+            // (e.g. a fake container header paired with a huge H.264/VP9 SPS)
+            // are always blocked by `-max_alloc` and `-max_pixels` before
+            // frame buffers are allocated.
             let first_frame = ffmpeg_command(path, output_dir, "00:00:01", "ffmpeg-1s.png");
             match run(&first_frame) {
                 Attempt::Produced(bytes) => Ok(bytes),
-                Attempt::MissingTool => Err(first_error.unwrap_or(Error::Unavailable)),
+                Attempt::MissingTool => Err(Error::Unavailable),
                 Attempt::Failed(Error::Limit) => Err(Error::Limit),
                 Attempt::Failed(_) => {
                     let fallback_frame =
                         ffmpeg_command(path, output_dir, "00:00:00", "ffmpeg-0s.png");
                     match run(&fallback_frame) {
                         Attempt::Produced(bytes) => Ok(bytes),
-                        Attempt::MissingTool => Err(first_error.unwrap_or(Error::Unavailable)),
+                        Attempt::MissingTool => Err(Error::Unavailable),
                         Attempt::Failed(error) => Err(error),
                     }
                 }
@@ -182,25 +163,6 @@ pub(super) fn gs_command(path: &Path, output_dir: &Path) -> CommandSpec {
         ],
         output,
         resize_output: true,
-    }
-}
-
-pub(super) fn ffmpegthumbnailer_command(path: &Path, output_dir: &Path) -> CommandSpec {
-    let output = output_dir.join("ffmpegthumbnailer.png");
-    CommandSpec {
-        program: "ffmpegthumbnailer",
-        args: vec![
-            OsString::from("-i"),
-            path.as_os_str().to_owned(),
-            OsString::from("-o"),
-            output.as_os_str().to_owned(),
-            OsString::from("-s"),
-            OsString::from("256"),
-            OsString::from("-c"),
-            OsString::from("png"),
-        ],
-        output,
-        resize_output: false,
     }
 }
 

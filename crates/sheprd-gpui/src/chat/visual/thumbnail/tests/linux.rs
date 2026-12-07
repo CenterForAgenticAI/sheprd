@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat::visual::thumbnail::linux::{
-    Attempt, CommandSpec, Plan, container, ffmpeg_command, ffmpegthumbnailer_command,
-    generate_with, gs_command, pdftoppm_command, read_resized, run_command,
+    Attempt, CommandSpec, container, ffmpeg_command, generate_with, gs_command, pdftoppm_command,
+    read_resized, run_command,
 };
 use std::{
     ffi::OsString,
@@ -85,27 +85,9 @@ fn gs_command_arguments_use_safer_single_page_png_output() {
 }
 
 #[test]
-fn ffmpegthumbnailer_and_ffmpeg_command_arguments_match_expected_flags() {
+fn ffmpeg_command_arguments_enforce_protocol_and_memory_caps() {
     let input = Path::new("/tmp/attachments/-clip.mp4");
     let out_dir = Path::new("/tmp/sheprd-thumb");
-
-    let thumb = ffmpegthumbnailer_command(input, out_dir);
-    assert_eq!(thumb.program, "ffmpegthumbnailer");
-    assert!(!thumb.resize_output);
-    assert_eq!(thumb.output, out_dir.join("ffmpegthumbnailer.png"));
-    assert_eq!(
-        thumb.args,
-        os_args(&[
-            "-i",
-            "/tmp/attachments/-clip.mp4",
-            "-o",
-            "/tmp/sheprd-thumb/ffmpegthumbnailer.png",
-            "-s",
-            "256",
-            "-c",
-            "png",
-        ])
-    );
 
     let ff_1s = ffmpeg_command(input, out_dir, "00:00:01", "ffmpeg-1s.png");
     assert_eq!(ff_1s.program, "ffmpeg");
@@ -145,14 +127,17 @@ fn ffmpegthumbnailer_and_ffmpeg_command_arguments_match_expected_flags() {
 #[test]
 fn relative_paths_are_rejected_before_running_any_tool() {
     let out_dir = Path::new("/tmp/sheprd-thumb");
-    for (plan, path) in [
-        (Plan::Pdf, Path::new("-evil.pdf")),
-        (Plan::Pdf, Path::new("relative.pdf")),
-        (Plan::VideoBounded, Path::new("-evil.mp4")),
-        (Plan::VideoCappedOnly, Path::new("http://example.com/a.mp4")),
+    for (kind, path) in [
+        (thumbnail::Kind::Pdf, Path::new("-evil.pdf")),
+        (thumbnail::Kind::Pdf, Path::new("relative.pdf")),
+        (thumbnail::Kind::Video, Path::new("-evil.mp4")),
+        (
+            thumbnail::Kind::Video,
+            Path::new("http://example.com/a.mp4"),
+        ),
     ] {
         let mut called = false;
-        let result = generate_with(plan, path, out_dir, |_| {
+        let result = generate_with(kind, path, out_dir, |_| {
             called = true;
             Attempt::MissingTool
         });
@@ -168,7 +153,7 @@ fn pdf_uses_pdftoppm_first_and_falls_back_to_gs_only_when_missing() {
     let expected = png_bytes(16, 16);
 
     let mut seen = Vec::new();
-    let bytes = generate_with(Plan::Pdf, path, out_dir, |spec| {
+    let bytes = generate_with(thumbnail::Kind::Pdf, path, out_dir, |spec| {
         seen.push(spec.program);
         Attempt::Produced(expected.clone())
     })
@@ -177,7 +162,7 @@ fn pdf_uses_pdftoppm_first_and_falls_back_to_gs_only_when_missing() {
     assert_eq!(bytes, expected);
 
     seen.clear();
-    let bytes = generate_with(Plan::Pdf, path, out_dir, |spec| {
+    let bytes = generate_with(thumbnail::Kind::Pdf, path, out_dir, |spec| {
         seen.push(spec.program);
         if spec.program == "pdftoppm" {
             Attempt::MissingTool
@@ -190,7 +175,7 @@ fn pdf_uses_pdftoppm_first_and_falls_back_to_gs_only_when_missing() {
     assert_eq!(bytes, expected);
 
     seen.clear();
-    let error = generate_with(Plan::Pdf, path, out_dir, |spec| {
+    let error = generate_with(thumbnail::Kind::Pdf, path, out_dir, |spec| {
         seen.push(spec.program);
         Attempt::Failed(thumbnail::Error::Unavailable)
     })
@@ -204,7 +189,7 @@ fn pdf_returns_unavailable_when_both_tools_are_missing() {
     let path = Path::new("/tmp/report.pdf");
     let out_dir = Path::new("/tmp/sheprd-thumb");
     let mut seen = Vec::new();
-    let error = generate_with(Plan::Pdf, path, out_dir, |spec| {
+    let error = generate_with(thumbnail::Kind::Pdf, path, out_dir, |spec| {
         seen.push(spec.program);
         Attempt::MissingTool
     })
@@ -214,96 +199,62 @@ fn pdf_returns_unavailable_when_both_tools_are_missing() {
 }
 
 #[test]
-fn video_prefers_ffmpegthumbnailer_then_ffmpeg_at_one_second_then_zero() {
+fn video_uses_capped_ffmpeg_at_one_second_then_retries_at_zero() {
     let path = Path::new("/tmp/clip.mp4");
     let out_dir = Path::new("/tmp/sheprd-thumb");
     let expected = png_bytes(16, 9);
 
-    // Primary tool succeeds: ffmpeg is never invoked.
-    let mut seen = Vec::new();
-    let bytes = generate_with(Plan::VideoBounded, path, out_dir, |spec| {
-        seen.push(spec.program);
+    let mut calls = Vec::new();
+    let bytes = generate_with(thumbnail::Kind::Video, path, out_dir, |spec| {
+        calls.push((spec.program, spec.args[12].to_string_lossy().into_owned()));
         Attempt::Produced(expected.clone())
     })
     .unwrap();
-    assert_eq!(seen, ["ffmpegthumbnailer"]);
+    assert_eq!(calls, vec![("ffmpeg", "00:00:01".into())]);
     assert_eq!(bytes, expected);
 
-    // Primary missing, ffmpeg fails at 00:00:01 (sub-second clip), succeeds at 00:00:00.
-    let mut calls = Vec::new();
-    let bytes = generate_with(Plan::VideoBounded, path, out_dir, |spec| {
-        let seek = if spec.program == "ffmpeg" {
-            spec.args[12].to_string_lossy().into_owned()
-        } else {
-            String::new()
-        };
+    // Sub-second clip: 00:00:01 fails, retries at 00:00:00 and succeeds.
+    calls.clear();
+    let bytes = generate_with(thumbnail::Kind::Video, path, out_dir, |spec| {
+        let seek = spec.args[12].to_string_lossy().into_owned();
         calls.push((spec.program, seek.clone()));
-        match (spec.program, seek.as_str()) {
-            ("ffmpegthumbnailer", _) => Attempt::MissingTool,
-            ("ffmpeg", "00:00:01") => Attempt::Failed(thumbnail::Error::Unavailable),
-            ("ffmpeg", "00:00:00") => Attempt::Produced(expected.clone()),
+        match seek.as_str() {
+            "00:00:01" => Attempt::Failed(thumbnail::Error::Unavailable),
+            "00:00:00" => Attempt::Produced(expected.clone()),
             _ => unreachable!(),
         }
     })
     .unwrap();
     assert_eq!(
         calls,
-        vec![
-            ("ffmpegthumbnailer", String::new()),
-            ("ffmpeg", "00:00:01".into()),
-            ("ffmpeg", "00:00:00".into()),
-        ]
+        vec![("ffmpeg", "00:00:01".into()), ("ffmpeg", "00:00:00".into()),]
     );
-    assert_eq!(bytes, expected);
-
-    // Unknown track dimensions skip uncapped ffmpegthumbnailer and invoke only ffmpeg.
-    let mut capped_calls = Vec::new();
-    let bytes = generate_with(Plan::VideoCappedOnly, path, out_dir, |spec| {
-        capped_calls.push((spec.program, spec.args[12].to_string_lossy().into_owned()));
-        Attempt::Produced(expected.clone())
-    })
-    .unwrap();
-    assert_eq!(capped_calls, vec![("ffmpeg", "00:00:01".into())]);
     assert_eq!(bytes, expected);
 }
 
 #[test]
-fn video_returns_unavailable_when_no_tool_is_installed_and_stops_on_limit() {
+fn video_returns_unavailable_when_ffmpeg_is_missing_and_stops_on_limit() {
     let path = Path::new("/tmp/clip.mp4");
     let out_dir = Path::new("/tmp/sheprd-thumb");
 
-    // Neither tool installed: ffmpeg is not retried at 00:00:00.
+    // Missing ffmpeg does not retry at 00:00:00.
     let mut seen = Vec::new();
-    let error = generate_with(Plan::VideoBounded, path, out_dir, |spec| {
+    let error = generate_with(thumbnail::Kind::Video, path, out_dir, |spec| {
         seen.push(spec.program);
         Attempt::MissingTool
     })
     .unwrap_err();
-    assert_eq!(seen, ["ffmpegthumbnailer", "ffmpeg"]);
+    assert_eq!(seen, ["ffmpeg"]);
     assert!(matches!(error, thumbnail::Error::Unavailable));
 
-    // Timeout on ffmpegthumbnailer stops immediately without invoking ffmpeg.
+    // Timeout on ffmpeg 00:00:01 stops immediately without retrying at 00:00:00.
     seen.clear();
-    let error = generate_with(Plan::VideoBounded, path, out_dir, |spec| {
+    let error = generate_with(thumbnail::Kind::Video, path, out_dir, |spec| {
         seen.push(spec.program);
         Attempt::Failed(thumbnail::Error::Limit)
     })
     .unwrap_err();
-    assert_eq!(seen, ["ffmpegthumbnailer"]);
-    assert!(matches!(error, thumbnail::Error::Limit));
-
-    // Timeout on ffmpeg 00:00:01 stops immediately without retrying at 00:00:00.
-    seen.clear();
-    let error = generate_with(Plan::VideoBounded, path, out_dir, |spec| {
-        seen.push(spec.program);
-        if spec.program == "ffmpegthumbnailer" {
-            Attempt::MissingTool
-        } else {
-            Attempt::Failed(thumbnail::Error::Limit)
-        }
-    })
-    .unwrap_err();
-    assert_eq!(seen, ["ffmpegthumbnailer", "ffmpeg"]);
+    assert_eq!(seen, ["ffmpeg"]);
     assert!(matches!(error, thumbnail::Error::Limit));
 }
 
@@ -396,7 +347,7 @@ fn run_command_reports_missing_tools_expired_deadlines_and_missing_outputs() {
 }
 
 #[test]
-fn header_validation_rejects_disguised_playlists_and_accepts_containers() {
+fn header_validation_rejects_disguised_playlists_postscript_and_accepts_containers() {
     let playlists: &[&[u8]] = &[
         b"#EXTM3U\n#EXT-X-TARGETDURATION:10\nhttp://attacker.invalid/seg.ts\n",
         b"<?xml version=\"1.0\"?><MPD><BaseURL>http://attacker.invalid/</BaseURL></MPD>",
@@ -411,6 +362,18 @@ fn header_validation_rejects_disguised_playlists_and_accepts_containers() {
             );
         }
     }
+
+    // PostScript smuggling `%PDF-` in a comment must be rejected before `gs` runs.
+    let disguised_ps = b"%!PS-Adobe-3.0\n% %PDF-1.4\nshowpage\n";
+    assert!(!container::header_matches_extension("pdf", disguised_ps));
+    let root = tempfile::tempdir().unwrap();
+    let ps_pdf = root.path().join("disguised-ps.pdf");
+    std::fs::write(&ps_pdf, disguised_ps).unwrap();
+    assert!(!container::has_valid_pdf_header(&ps_pdf));
+    assert!(matches!(
+        thumbnail::draw(&file(&ps_pdf)),
+        Err(visual::Error::Thumbnail(thumbnail::Error::Unavailable))
+    ));
 
     assert!(container::header_matches_extension(
         "pdf",
@@ -441,7 +404,6 @@ fn header_validation_rejects_disguised_playlists_and_accepts_containers() {
         b"RIFF\x24\x00\x00\x00AVI LIST"
     ));
 
-    let root = tempfile::tempdir().unwrap();
     let disguised = root.path().join("playlist.mp4");
     std::fs::write(&disguised, playlists[0]).unwrap();
     assert_eq!(
@@ -525,22 +487,10 @@ fn linux_video_tools_render_fixture_within_bounds_when_installed() {
     let root = tempfile::tempdir().unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
 
-    let mut rendered_any = false;
-    match run_command(&ffmpegthumbnailer_command(&fixture, root.path()), deadline) {
-        Attempt::Produced(bytes) => {
-            rendered_any = true;
-            assert_bounded_png(&bytes, "ffmpegthumbnailer");
-        }
-        Attempt::MissingTool => {}
-        Attempt::Failed(error) => {
-            panic!("ffmpegthumbnailer failed on fixture video: {error}");
-        }
-    }
-
-    // Exercise the real `ffmpeg` fallback chain, including the 00:00:01 -> 00:00:00
+    // Exercise the real capped `ffmpeg` chain, including the 00:00:01 -> 00:00:00
     // retry on the 1-second fixture clip.
     let mut ffmpeg_missing = false;
-    let ffmpeg_result = generate_with(Plan::VideoCappedOnly, &fixture, root.path(), |spec| {
+    let ffmpeg_result = generate_with(thumbnail::Kind::Video, &fixture, root.path(), |spec| {
         let attempt = run_command(spec, deadline);
         if matches!(attempt, Attempt::MissingTool) {
             ffmpeg_missing = true;
@@ -549,11 +499,7 @@ fn linux_video_tools_render_fixture_within_bounds_when_installed() {
     });
     if !ffmpeg_missing {
         let bytes = ffmpeg_result.unwrap();
-        rendered_any = true;
         assert_bounded_png(&bytes, "ffmpeg");
-    }
-
-    if rendered_any {
         let drawn = thumbnail::draw(&file(&fixture)).unwrap();
         assert!(drawn.width > 0. && drawn.width <= 256.);
         assert!(drawn.height > 0. && drawn.height <= 256.);

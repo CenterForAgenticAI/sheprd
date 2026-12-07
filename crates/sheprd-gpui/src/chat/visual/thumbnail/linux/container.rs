@@ -43,14 +43,11 @@ fn dimensions_ok(width: u64, height: u64) -> bool {
 }
 
 pub(in crate::chat::visual::thumbnail) fn has_valid_pdf_header(path: &Path) -> bool {
-    let Ok(file) = File::open(path) else {
+    let Ok(mut file) = File::open(path) else {
         return false;
     };
-    let mut header = Vec::new();
-    if file.take(1024).read_to_end(&mut header).is_err() {
-        return false;
-    }
-    header.windows(5).any(|window| window == b"%PDF-")
+    let mut header = [0u8; 5];
+    file.read_exact(&mut header).is_ok() && &header == b"%PDF-"
 }
 
 pub(in crate::chat::visual::thumbnail) fn header_matches_extension(
@@ -58,7 +55,9 @@ pub(in crate::chat::visual::thumbnail) fn header_matches_extension(
     bytes: &[u8],
 ) -> bool {
     if ext.eq_ignore_ascii_case("pdf") {
-        return bytes.windows(5).any(|window| window == b"%PDF-");
+        // Require `%PDF-` at offset 0 so a PostScript file starting with `%!PS`
+        // cannot smuggle `%PDF-` in a comment past this gate into Ghostscript.
+        return bytes.starts_with(b"%PDF-");
     }
     if ext.eq_ignore_ascii_case("mkv") || ext.eq_ignore_ascii_case("webm") {
         return bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
