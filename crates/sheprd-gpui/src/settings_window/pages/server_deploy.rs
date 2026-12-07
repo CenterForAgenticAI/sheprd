@@ -252,12 +252,16 @@ impl SettingsWindow {
                     if cancel_flag.load(Ordering::Acquire) {
                         return Err(server_deploy::Error::Cancelled);
                     }
+                    let stored = StoredAuth::OAuth(tokens.clone());
+                    server_deploy::save_auth(Some(&stored)).map_err(|e| {
+                        server_deploy::Error::OAuth(format!(
+                            "Could not save DigitalOcean credentials: {e}"
+                        ))
+                    })?;
                     let catalog = Client::default().fetch_catalog(&tokens.access_token);
                     if cancel_flag.load(Ordering::Acquire) {
                         return Err(server_deploy::Error::Cancelled);
                     }
-                    let stored = StoredAuth::OAuth(tokens.clone());
-                    let _ = server_deploy::save_auth(Some(&stored));
                     Ok::<(String, server_deploy::Result<AccountCatalog>), server_deploy::Error>((
                         tokens.access_token,
                         catalog,
@@ -316,6 +320,7 @@ impl SettingsWindow {
         let Some(fallback) = self.current_do_bearer(cx) else {
             return;
         };
+        let account_gen = self.remote.server_deploy.sign_in_generation;
         let signed_in_oauth = self.remote.server_deploy.signed_in_oauth;
         self.remote.server_deploy.error = None;
         self.remote.server_deploy.loading_catalog = true;
@@ -328,6 +333,9 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                if this.remote.server_deploy.sign_in_generation != account_gen {
+                    return;
+                }
                 this.remote.server_deploy.loading_catalog = false;
                 match result {
                     Ok((fresh_token, catalog)) => {
@@ -378,7 +386,9 @@ impl SettingsWindow {
         let saved_raw = raw.clone();
         let task = cx.background_executor().spawn(async move {
             let catalog = Client::default().fetch_catalog(&raw)?;
-            let _ = server_deploy::save_token(Some(&raw));
+            server_deploy::save_token(Some(&raw)).map_err(|e| {
+                server_deploy::Error::OAuth(format!("Could not save DigitalOcean token: {e}"))
+            })?;
             Ok::<AccountCatalog, server_deploy::Error>(catalog)
         });
         cx.spawn(async move |this, cx| {
@@ -410,6 +420,7 @@ impl SettingsWindow {
         let was_oauth = self.remote.server_deploy.signed_in_oauth;
         self.remote.server_deploy.token_saved = false;
         self.remote.server_deploy.signed_in_oauth = false;
+        self.remote.server_deploy.loading_catalog = false;
         self.remote.server_deploy.error = None;
         self.remote.server_deploy.catalog = AccountCatalog {
             regions: default_regions(),
@@ -740,6 +751,7 @@ impl SettingsWindow {
         let Some(fallback) = self.current_do_bearer(cx) else {
             return;
         };
+        let account_gen = self.remote.server_deploy.sign_in_generation;
         let signed_in_oauth = self.remote.server_deploy.signed_in_oauth;
         self.remote.server_deploy.confirming_destroy = None;
         self.remote.server_deploy.destroying.insert(id);
@@ -754,6 +766,10 @@ impl SettingsWindow {
             let outcome = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.remote.server_deploy.destroying.remove(&id);
+                if this.remote.server_deploy.sign_in_generation != account_gen {
+                    cx.notify();
+                    return;
+                }
                 match outcome {
                     Ok(fresh_token) => {
                         this.remote.server_deploy.active_bearer = Some(fresh_token);

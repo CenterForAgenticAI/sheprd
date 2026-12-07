@@ -93,6 +93,7 @@ struct ServerDeployTests {
         #expect(!agentsDecoded.contains("astral.sh/uv/install.sh"))
         #expect(agentsDecoded.contains("fetch_verified"))
         #expect(agentsDecoded.contains("@agentclientprotocol/claude-agent-acp@"))
+        #expect(agentsDecoded.contains("kimi-cli==1.52.0"))
         #expect(agentsDecoded.contains("npm install --ignore-scripts -g --prefix \"$HOME/.local\""))
 
         try DigitalOceanClient.verifyResolvedIPs(host: "203-0-113-10.sslip.io", expectedIP: "203.0.113.10", resolved: ["203.0.113.10"])

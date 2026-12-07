@@ -319,7 +319,7 @@ object ServerCloudInit {
                     appendLine("    fetch_verified \"https://github.com/astral-sh/uv/releases/download/0.13.13/uv-\${UV_TRIPLE}.tar.gz\" \"\$UV_SHA\" \"\$TMP\" && tar -xzf \"\$TMP\" -C \"\$HOME/.local/bin\" --strip-components=1 || true")
                     appendLine("    rm -f \"\$TMP\"")
                     appendLine("  fi")
-                    appendLine("  command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 kimi-cli || true")
+                    appendLine("  command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 'kimi-cli==1.52.0' || true")
                     appendLine("fi ) &")
                     appendLine("PIDS+=(\$!)")
                 }

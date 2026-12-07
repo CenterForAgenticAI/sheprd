@@ -212,6 +212,7 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(agents_script.contains("@agentclientprotocol/claude-agent-acp@"));
     assert!(agents_script.contains("@openai/codex@"));
     assert!(agents_script.contains("@agentclientprotocol/codex-acp@"));
+    assert!(agents_script.contains("kimi-cli==1.52.0"));
     assert!(agents_script.contains("npm install --ignore-scripts -g --prefix \"$HOME/.local\""));
 
     let caddy_b64 = rendered

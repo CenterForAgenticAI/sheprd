@@ -298,7 +298,7 @@ fi ) &\nPIDS+=($!)\n",
     fetch_verified \"https://github.com/astral-sh/uv/releases/download/0.13.13/uv-${UV_TRIPLE}.tar.gz\" \"$UV_SHA\" \"$TMP\" && tar -xzf \"$TMP\" -C \"$HOME/.local/bin\" --strip-components=1 || true\n\
     rm -f \"$TMP\"\n\
   fi\n\
-  command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 kimi-cli || true\n\
+  command -v uv >/dev/null 2>&1 && uv tool install --python 3.12 'kimi-cli==1.52.0' || true\n\
 fi ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::Codex | CodingAgent::Copilot | CodingAgent::Gemini | CodingAgent::Pi => {}

@@ -96,6 +96,7 @@ class ServerDeployTest {
         assertTrue(!agentsScript.contains("astral.sh/uv/install.sh"))
         assertTrue(agentsScript.contains("fetch_verified"))
         assertTrue(agentsScript.contains("@agentclientprotocol/claude-agent-acp@"))
+        assertTrue(agentsScript.contains("kimi-cli==1.52.0"))
         assertTrue(agentsScript.contains("npm install --ignore-scripts -g --prefix \"\$HOME/.local\""))
 
         val caddyB64 = rendered
