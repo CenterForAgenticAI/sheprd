@@ -219,6 +219,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) daemon_text: crate::release_notes::DaemonText,
     /// Notes waiting for their agents to be ready for them.
     pub(crate) deliveries: crate::agent_notes::Deliveries,
+    pub(crate) demo_journal: crate::demo::journal_tab::JournalTabState,
     /// Whether the details pane a hosting layout draws beside the main view
     /// is open; its toggle ends the title bar while hosted.
     pub(crate) details_position: preferences::DetailsPosition,
@@ -281,6 +282,13 @@ pub(crate) struct SheprdWindow {
     /// A split-header host draws the standalone title bar above all its columns.
     /// None keeps the standalone bar in the main view for older layouts.
     pub(crate) hosted_full_header: Option<bool>,
+    /// A host that mounts `Region::MenuBar` draws the in-window menu bar above
+    /// all its columns rather than inside the main body region.
+    pub(crate) hosted_menu_bar: bool,
+    /// Set whenever `Region::MenuBar` renders in the current frame; cleared in
+    /// paint so removing `region "menu_bar"` on a layout reload restores the
+    /// body fallback.
+    pub(crate) hosted_menu_bar_seen: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the status bar's Devices popover is open.
     pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.
@@ -838,6 +846,7 @@ impl SheprdWindow {
             self.poll_machines(false);
         }
         self.poll_devices_overview(cx);
+        self.poll_demo_journal(cx);
         self.poll_core_terminals(window, cx);
         self.poll_overview(cx);
         self.poll_security(cx);

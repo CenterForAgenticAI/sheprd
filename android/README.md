@@ -74,10 +74,10 @@ Both flavors keep `applicationId = "org.sheprd.remote"` (`.debug` on debug build
 
 ## Push Relay Setup (Dual APNs + FCM)
 
-`crates/sheprd-push-relay` supports APNs (iOS), FCM HTTP v1 (Android), or both simultaneously from the same `--secrets DIR`:
+`crates/sheprd-push-relay` supports APNs (iOS), FCM HTTP v1 (Android), or both simultaneously from the same `--secrets DIR`, with one or several apps on each platform (`deploy/push-relay/README.md`):
 
-- `apns/config.json` + `apns/AuthKey.p8` (iOS)
-- `fcm/config.json` (`package_name`, `signature_digests`, `sandbox`, optional `allow_software_attestation`), `fcm/service-account.json` (Google Cloud / Firebase service account JSON), and `fcm/attestation-roots.pem` (Android hardware attestation root CAs)
+- `apns/config.json` + `apns/*.p8` (iOS, single app or `{"apps": [...]}`)
+- `fcm/config.json` (single app or `{"apps": [...]}`, each with `package_name`, `signature_digests`, `sandbox`, optional `service_account_file` and `allow_software_attestation`), `fcm/service-account.json` (and any other service account `.json` files named), and `fcm/attestation-roots.pem` (Android hardware attestation root CAs from `https://android.googleapis.com/attestation/root`)
 - `relay-key.pem`, optional `relay-key-previous.pem`, and `credential-secret`
 
 To enable live FCM delivery in a release APK, place your Firebase `google-services.json` in `android/app/` (debug and CI builds compile cleanly without it).

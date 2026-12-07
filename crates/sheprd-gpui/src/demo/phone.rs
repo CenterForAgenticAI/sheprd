@@ -72,6 +72,17 @@ impl Profile {
         std::fs::write(self.root().join("phone"), word)
     }
 
+    pub(super) fn clear_phone(&self) -> std::io::Result<()> {
+        for name in ["phone", "phone-port"] {
+            match std::fs::remove_file(self.root().join(name)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     /// Asks the phone daemon of a demo that failed to start to stop, as its
     /// app's quit would have; nothing when it has none or it is gone.
     pub(crate) fn stop_phone(&self) {

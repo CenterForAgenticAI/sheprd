@@ -50,7 +50,11 @@ data class PushUiState(
 ) {
     companion object {
         fun defaultEnvironment(): PushRelayEnvironment =
-            if (BuildConfig.DEBUG) PushRelayEnvironment.SANDBOX else PushRelayEnvironment.PRODUCTION
+            if (BuildConfig.DEBUG || BuildConfig.APPLICATION_ID.endsWith(".debug")) {
+                PushRelayEnvironment.SANDBOX
+            } else {
+                PushRelayEnvironment.PRODUCTION
+            }
     }
 }
 
@@ -314,20 +318,6 @@ class PushCoordinator(
             }
             return
         }
-        val credential = ensureCredential() ?: return
-        val ownKey = runCatching { notifyKeys.ownKeyPair() }.getOrElse { err ->
-            _ui.update {
-                it.copy(
-                    testStatus = PushTestStatus(
-                        id = "",
-                        source = "This phone",
-                        sentAtMs = System.currentTimeMillis(),
-                        error = err.message ?: "Notification key store error",
-                    ),
-                )
-            }
-            return
-        }
         val testId = UUID.randomUUID().toString().uppercase()
         val nowMs = System.currentTimeMillis()
         _ui.update {
@@ -339,16 +329,56 @@ class PushCoordinator(
                 ),
             )
         }
-        val handle = credential.handle(
-            token = token,
-            kind = PushRelayKind.ALERT,
-            platform = PushRelayPlatform.FCM,
-        )
-        val req = SelfTestPush.request(
-            id = testId,
-            handle = handle,
-            devicePublicSec1 = ownKey.publicSec1,
-        )
+        val credential = ensureCredential() ?: run {
+            _ui.update {
+                it.copy(
+                    testStatus = PushTestStatus(
+                        id = testId,
+                        source = "This phone",
+                        sentAtMs = nowMs,
+                        error = it.lastError ?: "Push relay attestation failed",
+                    ),
+                )
+            }
+            return
+        }
+        val ownKey = runCatching { notifyKeys.ownKeyPair() }.getOrElse { err ->
+            _ui.update {
+                it.copy(
+                    testStatus = PushTestStatus(
+                        id = testId,
+                        source = "This phone",
+                        sentAtMs = nowMs,
+                        error = err.message ?: "Notification key store error",
+                    ),
+                )
+            }
+            return
+        }
+        val req = runCatching {
+            val handle = credential.handle(
+                token = token,
+                kind = PushRelayKind.ALERT,
+                platform = PushRelayPlatform.FCM,
+            )
+            SelfTestPush.request(
+                id = testId,
+                handle = handle,
+                devicePublicSec1 = ownKey.publicSec1,
+            )
+        }.getOrElse { err ->
+            _ui.update {
+                it.copy(
+                    testStatus = PushTestStatus(
+                        id = testId,
+                        source = "This phone",
+                        sentAtMs = nowMs,
+                        error = err.message ?: "Could not build self-test push",
+                    ),
+                )
+            }
+            return
+        }
         val outcome = relayClient.push(credential.environment, req)
         if (outcome.needsNewCredential) {
             clearCredential()

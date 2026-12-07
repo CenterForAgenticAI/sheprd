@@ -34,6 +34,8 @@ teleport-tab = Tab { $number }
 teleport-tab-labeled = Tab { $number }: { $label }
 # A tab that runs in the destination's Herdr 2; $tab is its title above.
 teleport-tab-herdr-2 = { $tab } · Herdr 2
+# $tab is the tab's title; the tab will run in tmux on the destination.
+teleport-tab-tmux = { $tab } · tmux
 teleport-too-many-tabs = Too many tabs are open to add { $count ->
     [one] the Herdr 2 tab
    *[other] { $count } Herdr 2 tabs

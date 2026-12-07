@@ -13,6 +13,8 @@ pub(crate) enum Ending {
     Permission,
     /// It goes quiet, ready for the next prompt.
     Idle,
+    /// It exited with an error.
+    Failed,
 }
 
 /// Where an agent is in its turn.
@@ -26,9 +28,9 @@ pub(crate) enum Phase {
 #[derive(Clone, Debug)]
 pub(crate) struct Agent {
     /// The name it reports itself by, as OSC 7501's `app` (`claude`).
-    pub(crate) app: &'static str,
+    pub(crate) app: String,
     /// What its own screen calls it.
-    pub(crate) title: &'static str,
+    pub(crate) title: String,
     pub(crate) model: &'static str,
     pub(crate) task: String,
     pub(crate) steps: Vec<String>,
@@ -44,16 +46,16 @@ pub(crate) struct Agent {
 
 impl Agent {
     pub(crate) fn new(
-        app: &'static str,
-        title: &'static str,
+        app: impl Into<String>,
+        title: impl Into<String>,
         model: &'static str,
         task: &str,
         steps: &[&str],
         ending: Ending,
     ) -> Self {
         Self {
-            app,
-            title,
+            app: app.into(),
+            title: title.into(),
             model,
             task: task.to_owned(),
             steps: steps.iter().map(|step| (*step).to_owned()).collect(),
@@ -114,12 +116,46 @@ impl Agent {
         self.phase = Phase::Working;
     }
 
+    /// Forces the agent into `state` immediately (for `sheprd demo set`).
+    pub(crate) fn set_state(&mut self, state: crate::spec::AgentState) {
+        self.ticks = 0;
+        match state {
+            crate::spec::AgentState::Working => {
+                self.phase = Phase::Working;
+                if self.shown >= self.steps.len() {
+                    self.shown = 0;
+                }
+            }
+            crate::spec::AgentState::Blocked => {
+                self.ending = Ending::Permission;
+                self.shown = self.steps.len();
+                self.phase = Phase::Ended(Ending::Permission);
+            }
+            crate::spec::AgentState::Done => {
+                self.ending = Ending::Done;
+                self.shown = self.steps.len();
+                self.phase = Phase::Ended(Ending::Done);
+            }
+            crate::spec::AgentState::Idle => {
+                self.ending = Ending::Idle;
+                self.shown = self.steps.len();
+                self.phase = Phase::Ended(Ending::Idle);
+            }
+            crate::spec::AgentState::Failed => {
+                self.ending = Ending::Failed;
+                self.shown = self.steps.len();
+                self.phase = Phase::Ended(Ending::Failed);
+            }
+        }
+    }
+
     /// The status record herdr-core keeps from the agent's last report.
     pub(crate) fn status(&self) -> Value {
         let (state, kind, msg) = match self.phase {
             Phase::Working => ("working", None, self.current()),
             Phase::Ended(Ending::Done) => ("done", None, "Finished".to_owned()),
             Phase::Ended(Ending::Idle) => ("idle", None, String::new()),
+            Phase::Ended(Ending::Failed) => ("error", None, "Command failed (exit 1)".to_owned()),
             Phase::Ended(Ending::Permission) => (
                 "blocked",
                 Some("permission"),
@@ -174,6 +210,13 @@ impl Agent {
                 lines.push(Line::new(Style::Good, " Done. All checks pass.".to_owned()));
             }
             Phase::Ended(Ending::Idle) => {}
+            Phase::Ended(Ending::Failed) => {
+                lines.push(Line::blank());
+                lines.push(Line::new(
+                    Style::Warn,
+                    " Failed: test suite exited with status 1.".to_owned(),
+                ));
+            }
             Phase::Ended(Ending::Permission) => {
                 lines.push(Line::blank());
                 lines.push(Line::new(

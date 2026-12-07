@@ -57,3 +57,67 @@ fn a_home_too_long_for_sockets_moves_to_a_private_tmp_folder() {
     let mode = std::fs::metadata(&moved).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
 }
+
+#[cfg(unix)]
+#[test]
+fn launch_refuses_an_already_running_explicit_profile() {
+    let dir = tempfile::Builder::new()
+        .prefix("sd-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = dir.path().join("h");
+    std::fs::create_dir_all(&home).unwrap();
+    let profile = Profile::new(home.join("p"));
+    profile.create().unwrap();
+    std::fs::write(profile.root().join("preset"), "solo").unwrap();
+    let state_dir = profile.root().join("state").join("herdr").join("gpui");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let sock_path = sheprd_control_protocol::socket::address(&state_dir).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
+    assert!(profile.running());
+
+    let result = launch_with(
+        &home,
+        &sheprd_demo::LaunchOptions::default(),
+        None,
+        Some(PathBuf::from("p")),
+    );
+    assert!(
+        matches!(result, Err(Error::AlreadyRunning(ref root)) if root == profile.root()),
+        "expected AlreadyRunning error, got {result:?}"
+    );
+    // The running profile's saved preset must not be overwritten.
+    assert_eq!(
+        std::fs::read_to_string(profile.root().join("preset")).unwrap(),
+        "solo"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn wait_until_stopped_waits_for_delayed_shutdown() {
+    let dir = tempfile::Builder::new()
+        .prefix("sd-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let profile = Profile::new(dir.path().join("p"));
+    profile.create().unwrap();
+    let state_dir = profile.root().join("state").join("herdr").join("gpui");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let sock_path = sheprd_control_protocol::socket::address(&state_dir).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
+    assert!(profile.running());
+
+    // Times out while the listener stays bound.
+    assert!(!profile.wait_until_stopped(std::time::Duration::from_millis(60)));
+    assert!(profile.running());
+
+    // Returns true once the listener closes after a brief shutdown delay.
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(listener);
+    });
+    assert!(profile.wait_until_stopped(std::time::Duration::from_secs(2)));
+    assert!(!profile.running());
+    handle.join().unwrap();
+}

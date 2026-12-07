@@ -27,5 +27,12 @@ fn the_workspaces_herdr_2_tabs_move_with_it(cx: &mut gpui::TestAppContext) {
         });
         assert_eq!(core_tabs(cx, &scope, "w4"), [(moving, split)]);
         assert!(core_tabs(cx, &Scope::endpoint("other"), "w4").is_empty());
+        // A tmux tab moves too: its terminal ID names its backend.
+        let tmux = Panes::single(id("tmux-00000000-0000-4000-8000-000000000001"));
+        let moving_tmux = Store::update(cx, |store| {
+            store.open(scope.clone(), "w6", Some(core(&tmux, false)), None)
+        })
+        .unwrap();
+        assert_eq!(core_tabs(cx, &scope, "w6"), [(moving_tmux, tmux)]);
     });
 }

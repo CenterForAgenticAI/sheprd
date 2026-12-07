@@ -13,7 +13,7 @@ local WORKTREES_LEAST = 120
 
 -- Share the space between the title and footer, excluding the divider.
 local function lists_height(state: any): number
-	return math.max(state.height - (state.build or 0) - state.header - state.sidebar_title - state.devices - 6, 0)
+	return math.max(state.height - (state.menu_bar or 0) - (state.build or 0) - state.header - state.sidebar_title - state.devices - 6, 0)
 end
 
 -- The agents section's height: as dragged, else half the lists' room as
@@ -66,6 +66,7 @@ return mod {
 			header_top = 0,
 			height = 780,
 			left = 300,
+			menu_bar = 0,
 			sidebar_title = 32,
 			status_bar = 24,
 			titlebar = 0,
@@ -85,6 +86,7 @@ return mod {
 			state.full_header = msg.full_header
 			state.height = msg.height or state.height
 			state.left = msg.left
+			state.menu_bar = msg.menu_bar or 0
 			state.sidebar_region = msg.sidebar_region
 			state.zen = msg.zen
 			state.sidebar_title = msg.sidebar_title or 0
@@ -129,6 +131,9 @@ return mod {
 		return ui.column {
 			grow = true,
 			gap = "none",
+			ui.row {
+				height = state.menu_bar, shrink = false, gap = "none", region "menu_bar",
+			},
 			if state.full_header then ui.row {
 				height = state.header, shrink = false, region "full_header",
 			} else false,

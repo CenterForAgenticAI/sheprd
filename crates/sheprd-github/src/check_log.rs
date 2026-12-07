@@ -33,6 +33,19 @@ const ERROR_MARK: &str = "##[error]";
 /// The end of job `job`'s log in `owner/repo`, which the caller took from a
 /// verified pull request. Blocking.
 pub fn job_log(token: &ServerToken, owner: &str, repo: &str, job: u64) -> crate::Result<String> {
+    if let Some(transport) = crate::transport::transport() {
+        let path = format!("/repos/{owner}/{repo}/actions/jobs/{job}/logs");
+        let reply = transport.send(crate::transport::TransportRequest {
+            method: crate::transport::TransportMethod::Get,
+            server: &token.server,
+            path: &path,
+            body: None,
+        })?;
+        if !(200..=299).contains(&reply.status) {
+            return Err(refusal(reply.status));
+        }
+        return Ok(String::from_utf8_lossy(&reply.body).into_owned());
+    }
     let agent = agent(&token.server, TIMEOUT);
     let context = "check log"; // i18n: data
     let reply = agent

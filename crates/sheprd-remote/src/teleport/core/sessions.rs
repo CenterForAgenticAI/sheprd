@@ -11,6 +11,7 @@ use crate::teleport::{
 };
 use serde::Deserialize;
 use sheprd_client::herdr::sessions::Binding;
+use sheprd_core_client::wire::StatusState;
 use std::{collections::HashMap, sync::atomic::AtomicBool};
 
 mod reported;
@@ -34,11 +35,28 @@ struct Record {
     /// When the process started, as `ps -o lstart` prints it in UTC.
     #[serde(rename = "procStart", default)]
     proc_start: Option<String>,
+    /// What the agent is doing, `idle` between turns; older versions
+    /// record none.
+    #[serde(default)]
+    status: Option<String>,
+}
+
+impl Record {
+    /// The recorded state as herdr-core would report it: idle, or busy with
+    /// a turn. Without one, nothing says the agent is idle.
+    fn state(&self) -> Option<StatusState> {
+        Some(match self.status.as_deref()? {
+            "idle" => StatusState::Idle,
+            _ => StatusState::Working,
+        })
+    }
 }
 
 /// The terminals of `terminals` that run Claude Code, by their foreground
 /// process.
-fn claude_processes(terminals: &HashMap<String, Terminal>) -> Vec<(&str, u32)> {
+pub(in crate::teleport) fn claude_processes(
+    terminals: &HashMap<String, Terminal>,
+) -> Vec<(&str, u32)> {
     let mut found: Vec<(&str, u32)> = terminals
         .iter()
         .filter_map(|(id, terminal)| {
@@ -69,6 +87,24 @@ pub(in crate::teleport) fn sessions(
     if processes.is_empty() {
         return Ok(found);
     }
+    let records = claude_records(host, &processes, cancelled)?;
+    found
+        .sessions
+        .extend(records.into_iter().map(|(id, (session, _))| (id, session)));
+    Ok(found)
+}
+
+/// Claude Code's own record of each of `processes`, a terminal and its
+/// foreground process: the session it names and the state it reports, once
+/// the record is checked to be that very process's.
+pub(in crate::teleport) fn claude_records(
+    host: &Host,
+    processes: &[(&str, u32)],
+    cancelled: &AtomicBool,
+) -> Result<HashMap<String, (AgentSession, Option<StatusState>)>> {
+    if processes.is_empty() {
+        return Ok(HashMap::new());
+    }
     let body = processes
         .iter()
         .map(|(id, pid)| {
@@ -87,14 +123,24 @@ fi
         })
         .collect::<String>();
     let output = host.query(Step::Review, &body, &[], cancelled)?;
-    let output = String::from_utf8_lossy(&output);
-    found.sessions.extend(parse(&output, &processes));
-    Ok(found)
+    Ok(parse_records(&String::from_utf8_lossy(&output), processes))
+}
+
+/// The sessions [`parse_records`] finds.
+#[cfg(test)]
+fn parse(output: &str, processes: &[(&str, u32)]) -> HashMap<String, AgentSession> {
+    parse_records(output, processes)
+        .into_iter()
+        .map(|(id, (session, _))| (id, session))
+        .collect()
 }
 
 /// Each section of `output`: a terminal's ID, its process's start in UTC
 /// and in local time, then Claude Code's record of the process.
-fn parse(output: &str, processes: &[(&str, u32)]) -> HashMap<String, AgentSession> {
+fn parse_records(
+    output: &str,
+    processes: &[(&str, u32)],
+) -> HashMap<String, (AgentSession, Option<StatusState>)> {
     let mut found = HashMap::new();
     for section in output.split('\u{1e}').filter(|section| !section.is_empty()) {
         let mut lines = section.splitn(4, '\n');
@@ -114,6 +160,7 @@ fn parse(output: &str, processes: &[(&str, u32)]) -> HashMap<String, AgentSessio
             && started.is_some_and(|started| {
                 !started.is_empty() && (started == words(utc) || started == words(local))
             });
+        let state = record.state();
         if same_process
             && let Ok(session) = sheprd_client::herdr::sessions::reference(
                 AgentKind::Claude,
@@ -121,7 +168,7 @@ fn parse(output: &str, processes: &[(&str, u32)]) -> HashMap<String, AgentSessio
                 record.session_id,
             )
         {
-            found.insert(id.to_owned(), session);
+            found.insert(id.to_owned(), (session, state));
         }
     }
     found
@@ -143,7 +190,13 @@ pub(in crate::teleport) fn work(terminal: &Terminal, session: Option<&AgentSessi
         Some(agent) if agent.carries() && agent.accepts(session) => Work::Session {
             agent,
             session: session.clone(),
-            flags: agent.kept_flags(argv),
+            // Flags read from joined arguments may be cut apart: the
+            // session resumes without them rather than with altered ones.
+            flags: if terminal.foreground.as_ref().is_some_and(|f| f.joined) {
+                Vec::new()
+            } else {
+                agent.kept_flags(argv)
+            },
         },
         _ => work,
     }
