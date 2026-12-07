@@ -30,6 +30,12 @@ struct ChatScreen: View {
         _observer = State(initialValue: ChatScreenObserver(key: key, fallbackTitle: title))
     }
 
+    /// The terminal route for this exact pane (not just the tab's primary
+    /// agent pane).
+    private var terminalRoute: Route? {
+        observer.terminal.map { .term(key, title: $0.terminal.label) }
+    }
+
     /// The phone's stay near the chat's computer (presence); `nil` away.
     private var nearbyVisit: Int? {
         observer.computer.flatMap { model.nearbyVisit($0) }
@@ -67,7 +73,7 @@ struct ChatScreen: View {
                 } description: {
                     Text(problem)
                 } actions: {
-                    if let route = observer.terminal?.terminalRoute {
+                    if let route = terminalRoute {
                         RouteLink(route) { Text("Open the terminal") }.buttonStyle(.glassProminent)
                     }
                 }
@@ -100,7 +106,7 @@ struct ChatScreen: View {
                     OpenNearbyButton(key: key, computer: computer, nearby: nearby)
                 }
             }
-            if let route = observer.terminal?.terminalRoute {
+            if let route = terminalRoute {
                 ToolbarItem(placement: .topBarTrailing) {
                     RouteLink(route) { Image(systemName: "apple.terminal") }
                         .accessibilityLabel("Open the terminal")
@@ -368,7 +374,8 @@ private struct ChatDocument: View {
             // above the composer, not over the earlier answers at the top.
             VStack(spacing: 8) {
                 if let terminal {
-                    PromptCard(key: key, agent: composerTranscript.agent, waiting: terminal.needsYou, terminal: terminal.terminalRoute)
+                    let waiting = terminal.agent?.pane == key.pane ? terminal.needsYou : false
+                    PromptCard(key: key, agent: composerTranscript.agent, waiting: waiting, terminal: .term(key, title: terminal.terminal.label))
                 }
                 OpenNearbyCapsule(key: key, nearby: nearby, width: Self.readableWidth)
                 if observer.isWorking {

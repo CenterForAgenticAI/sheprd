@@ -1,0 +1,618 @@
+//! Interactive GPUI display surface for a local Linux KVM VM backed by RFB.
+//!
+//! Renders the latest BGRA `RenderImage` from [`crate::machine::backend::kvm::RfbSession`]
+//! with `ObjectFit::Contain` letterbox mapping for pointer coordinates, scroll
+//! wheel events, and `QEMU Extended Key Event` keyboard scancodes.
+
+use super::{Tab, TabId};
+use crate::{
+    SheprdWindow,
+    i18n::fl,
+    machine::{
+        Name,
+        backend::kvm::{RfbInput, RfbSession},
+    },
+};
+use gpui::{prelude::*, *};
+use std::collections::HashMap;
+
+struct TabDisplay {
+    focus: FocusHandle,
+    bounds: Option<Bounds<Pixels>>,
+    buttons: u8,
+    capture_keys: bool,
+    modifiers: Modifiers,
+    pressed_keys: Vec<(u32, Option<u32>)>,
+}
+
+#[derive(Default)]
+struct LocalMachineDisplays {
+    tabs: HashMap<TabId, TabDisplay>,
+}
+
+impl Global for LocalMachineDisplays {}
+
+impl SheprdWindow {
+    /// Renders a running Linux KVM VM's live framebuffer with interactive mouse
+    /// and keyboard forwarding.
+    pub(super) fn render_kvm_display(
+        &self,
+        tab: &Tab,
+        name: &Name,
+        session: RfbSession,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = tab.id;
+        let focus_new = cx.focus_handle();
+        let (focus, capture_keys) = {
+            let displays = cx.default_global::<LocalMachineDisplays>();
+            let entry = displays.tabs.entry(id).or_insert_with(|| TabDisplay {
+                focus: focus_new,
+                bounds: None,
+                buttons: 0,
+                capture_keys: false,
+                modifiers: Modifiers::none(),
+                pressed_keys: Vec::new(),
+            });
+            (entry.focus.clone(), entry.capture_keys)
+        };
+        session.mark_drawn();
+
+        let frame = session.frame();
+        let resolution = frame
+            .as_ref()
+            .map(|f| (f.width, f.height))
+            .unwrap_or((1280, 800));
+        let theme = &self.theme;
+
+        let picture = match &frame {
+            Some(frame) => img(frame.image.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(theme.muted))
+                .child(fl!("machine-display-connecting", name = name.as_str()))
+                .into_any_element(),
+        };
+
+        let s_down_left = session.clone();
+        let s_up_left = session.clone();
+        let s_down_right = session.clone();
+        let s_up_right = session.clone();
+        let s_down_mid = session.clone();
+        let s_up_mid = session.clone();
+        let s_move = session.clone();
+        let s_scroll = session.clone();
+        let s_mods = session.clone();
+        let s_keydown = session.clone();
+        let s_keyup = session.clone();
+        let s_blur = session.clone();
+
+        let focus_click = focus.clone();
+        let focus_right = focus.clone();
+        let focus_mid = focus.clone();
+        let badge_label = if capture_keys {
+            fl!(
+                "machine-display-keys-captured",
+                width = resolution.0,
+                height = resolution.1
+            )
+        } else {
+            fl!(
+                "machine-display-capture-keys",
+                width = resolution.0,
+                height = resolution.1
+            )
+        };
+
+        div()
+            .id(("kvm-display", u64::from(id)))
+            .debug_selector(|| "kvm-display".into())
+            .size_full()
+            .relative()
+            .bg(rgb(0x000000))
+            .track_focus(&focus)
+            .on_modifiers_changed(cx.listener(
+                move |_, event: &ModifiersChangedEvent, window, cx| {
+                    let displays = cx.default_global::<LocalMachineDisplays>();
+                    let Some(entry) = displays.tabs.get_mut(&id) else {
+                        return;
+                    };
+                    if !entry.focus.is_focused(window) {
+                        return;
+                    }
+                    sync_modifiers(&mut entry.modifiers, event.modifiers, &mut |input| {
+                        s_mods.send_input(input);
+                    });
+                },
+            ))
+            .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
+                let mapped = {
+                    let displays = cx.default_global::<LocalMachineDisplays>();
+                    let Some(entry) = displays.tabs.get_mut(&id) else {
+                        return;
+                    };
+                    if !entry.capture_keys && is_host_app_shortcut(&event.keystroke) {
+                        release_all_keys(entry, &mut |input| s_keydown.send_input(input));
+                        return;
+                    }
+                    sync_modifiers(
+                        &mut entry.modifiers,
+                        event.keystroke.modifiers,
+                        &mut |input| s_keydown.send_input(input),
+                    );
+                    let mapped = map_keystroke(&event.keystroke);
+                    if let Some((keysym, scancode)) = mapped
+                        && !entry.pressed_keys.contains(&(keysym, scancode))
+                    {
+                        entry.pressed_keys.push((keysym, scancode));
+                    }
+                    mapped
+                };
+                if let Some((keysym, scancode)) = mapped {
+                    cx.stop_propagation();
+                    s_keydown.send_input(RfbInput::Key {
+                        keysym,
+                        xt_scancode: scancode,
+                        down: true,
+                    });
+                }
+            }))
+            .on_key_up(cx.listener(move |_, event: &KeyUpEvent, _, cx| {
+                if let Some((keysym, scancode)) = map_keystroke(&event.keystroke) {
+                    cx.stop_propagation();
+                    if let Some(entry) = cx
+                        .default_global::<LocalMachineDisplays>()
+                        .tabs
+                        .get_mut(&id)
+                    {
+                        entry.pressed_keys.retain(|&(ks, sc)| {
+                            ks != keysym && (scancode.is_none() || sc != scancode)
+                        });
+                    }
+                    s_keyup.send_input(RfbInput::Key {
+                        keysym,
+                        xt_scancode: scancode,
+                        down: false,
+                    });
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                    window.focus(&focus_click, cx);
+                    send_button(id, event.position, resolution, 1, true, &s_down_left, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |_, event: &MouseUpEvent, _, cx| {
+                    send_button(id, event.position, resolution, 1, false, &s_up_left, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                    window.focus(&focus_mid, cx);
+                    send_button(id, event.position, resolution, 2, true, &s_down_mid, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Middle,
+                cx.listener(move |_, event: &MouseUpEvent, _, cx| {
+                    send_button(id, event.position, resolution, 2, false, &s_up_mid, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |_, event: &MouseDownEvent, window, cx| {
+                    window.focus(&focus_right, cx);
+                    send_button(id, event.position, resolution, 4, true, &s_down_right, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |_, event: &MouseUpEvent, _, cx| {
+                    send_button(id, event.position, resolution, 4, false, &s_up_right, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |_, event: &MouseMoveEvent, _, cx| {
+                let Some((x, y, mask)) = pointer_coords(id, event.position, resolution, cx) else {
+                    return;
+                };
+                s_move.send_input(RfbInput::Pointer {
+                    x,
+                    y,
+                    button_mask: mask,
+                });
+            }))
+            .on_scroll(cx.listener(move |_, event: &ScrollEvent, _, cx| {
+                let Some((x, y, mask)) = pointer_coords(id, event.position, resolution, cx) else {
+                    return;
+                };
+                let delta = event.delta.pixel_delta(px(16.));
+                let wheel_bit = if f32::from(delta.y) > 0.0 {
+                    8u8 // wheel up
+                } else if f32::from(delta.y) < 0.0 {
+                    16u8 // wheel down
+                } else {
+                    return;
+                };
+                s_scroll.send_input(RfbInput::Pointer {
+                    x,
+                    y,
+                    button_mask: mask | wheel_bit,
+                });
+                s_scroll.send_input(RfbInput::Pointer {
+                    x,
+                    y,
+                    button_mask: mask,
+                });
+            }))
+            .child(picture)
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        if let Some(entry) = cx
+                            .default_global::<LocalMachineDisplays>()
+                            .tabs
+                            .get_mut(&id)
+                        {
+                            entry.bounds = Some(bounds);
+                            if !entry.focus.is_focused(window)
+                                && (!entry.pressed_keys.is_empty() || entry.modifiers.modified())
+                            {
+                                release_all_keys(entry, &mut |input| s_blur.send_input(input));
+                            }
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .id(("kvm-capture-toggle", u64::from(id)))
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(6.))
+                    .bg(rgb(theme.background))
+                    .border_1()
+                    .border_color(rgb(if capture_keys {
+                        theme.primary()
+                    } else {
+                        theme.active
+                    }))
+                    .text_xs()
+                    .text_color(rgb(theme.foreground))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        if let Some(entry) = cx
+                            .default_global::<LocalMachineDisplays>()
+                            .tabs
+                            .get_mut(&id)
+                        {
+                            entry.capture_keys = !entry.capture_keys;
+                        }
+                        cx.notify();
+                    }))
+                    .child(badge_label),
+            )
+            .into_any_element()
+    }
+}
+
+fn send_button(
+    id: TabId,
+    pos: Point<Pixels>,
+    resolution: (u16, u16),
+    bit: u8,
+    pressed: bool,
+    session: &RfbSession,
+    cx: &mut Context<SheprdWindow>,
+) {
+    let mask = {
+        let displays = cx.default_global::<LocalMachineDisplays>();
+        let Some(entry) = displays.tabs.get_mut(&id) else {
+            return;
+        };
+        if pressed {
+            entry.buttons |= bit;
+        } else {
+            entry.buttons &= !bit;
+        }
+        entry.buttons
+    };
+    if let Some((x, y, _)) = pointer_coords(id, pos, resolution, cx) {
+        session.send_input(RfbInput::Pointer {
+            x,
+            y,
+            button_mask: mask,
+        });
+    }
+}
+
+fn pointer_coords(
+    id: TabId,
+    pos: Point<Pixels>,
+    resolution: (u16, u16),
+    cx: &mut Context<SheprdWindow>,
+) -> Option<(u16, u16, u8)> {
+    let displays = cx.default_global::<LocalMachineDisplays>();
+    let entry = displays.tabs.get(&id)?;
+    let bounds = entry.bounds?;
+    let (x, y) = map_contained_point(
+        f32::from(pos.x - bounds.origin.x),
+        f32::from(pos.y - bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height),
+        resolution.0,
+        resolution.1,
+    )?;
+    Some((x, y, entry.buttons))
+}
+
+/// Maps a point `(px, py)` inside a `(bw, bh)` box displaying an
+/// `ObjectFit::Contain` image of size `(fw, fh)` to guest framebuffer pixels.
+pub(crate) fn map_contained_point(
+    px: f32,
+    py: f32,
+    bw: f32,
+    bh: f32,
+    fw: u16,
+    fh: u16,
+) -> Option<(u16, u16)> {
+    if bw <= 0.0 || bh <= 0.0 || fw == 0 || fh == 0 {
+        return None;
+    }
+    let fw_f = f32::from(fw);
+    let fh_f = f32::from(fh);
+    let scale = (bw / fw_f).min(bh / fh_f);
+    let drawn_w = fw_f * scale;
+    let drawn_h = fh_f * scale;
+    let pad_x = (bw - drawn_w) * 0.5;
+    let pad_y = (bh - drawn_h) * 0.5;
+    let rel_x = ((px - pad_x) / drawn_w).clamp(0.0, 1.0);
+    let rel_y = ((py - pad_y) / drawn_h).clamp(0.0, 1.0);
+    let gx = (rel_x * (fw_f - 1.0)).round() as u16;
+    let gy = (rel_y * (fh_f - 1.0)).round() as u16;
+    Some((gx.min(fw - 1), gy.min(fh - 1)))
+}
+
+fn is_host_app_shortcut(key: &Keystroke) -> bool {
+    // Keep Sheprd's Ctrl+Shift+* tab/window shortcuts on the host unless
+    // the user toggles "Capture keys".
+    key.modifiers.control && key.modifiers.shift
+}
+
+/// Diffs modifier state and emits RFB key press/release events for Control,
+/// Shift, Alt, and Super/Platform so guest shortcuts and uppercase letters work.
+fn sync_modifiers(current: &mut Modifiers, target: Modifiers, emit: &mut impl FnMut(RfbInput)) {
+    type ModifierSpec = (fn(&Modifiers) -> bool, u32, u32);
+    const MODS: [ModifierSpec; 4] = [
+        (|m| m.control, 0xFFE3, 0x1D),    // Control_L
+        (|m| m.shift, 0xFFE1, 0x2A),      // Shift_L
+        (|m| m.alt, 0xFFE9, 0x38),        // Alt_L
+        (|m| m.platform, 0xFFEB, 0xE05B), // Super_L
+    ];
+    for (get, keysym, scancode) in MODS {
+        let was = get(current);
+        let now = get(&target);
+        if was != now {
+            emit(RfbInput::Key {
+                keysym,
+                xt_scancode: Some(scancode),
+                down: now,
+            });
+        }
+    }
+    *current = target;
+}
+
+/// Releases all held keys and modifiers on the guest when focus leaves the VM.
+fn release_all_keys(entry: &mut TabDisplay, emit: &mut impl FnMut(RfbInput)) {
+    for (keysym, scancode) in entry.pressed_keys.drain(..) {
+        emit(RfbInput::Key {
+            keysym,
+            xt_scancode: scancode,
+            down: false,
+        });
+    }
+    sync_modifiers(&mut entry.modifiers, Modifiers::none(), emit);
+}
+
+/// Maps a GPUI keystroke to an X11 keysym and optional XT Set-1 scancode for
+/// QEMU's Extended Key Event encoding.
+pub(crate) fn map_keystroke(key: &Keystroke) -> Option<(u32, Option<u32>)> {
+    let named = match key.key.as_str() {
+        "enter" => Some((0xFF0D, Some(0x1C))),
+        "tab" => Some((0xFF09, Some(0x0F))),
+        "backspace" => Some((0xFF08, Some(0x0E))),
+        "escape" => Some((0xFF1B, Some(0x01))),
+        "capslock" => Some((0xFFE5, Some(0x3A))),
+        "space" => Some((0x0020, Some(0x39))),
+        "delete" => Some((0xFFFF, Some(0xE053))),
+        "insert" => Some((0xFF63, Some(0xE052))),
+        "home" => Some((0xFF50, Some(0xE047))),
+        "end" => Some((0xFF57, Some(0xE04F))),
+        "pageup" => Some((0xFF55, Some(0xE049))),
+        "pagedown" => Some((0xFF56, Some(0xE051))),
+        "left" => Some((0xFF51, Some(0xE04B))),
+        "up" => Some((0xFF52, Some(0xE048))),
+        "right" => Some((0xFF53, Some(0xE04D))),
+        "down" => Some((0xFF54, Some(0xE050))),
+        "f1" => Some((0xFFBE, Some(0x3B))),
+        "f2" => Some((0xFFBF, Some(0x3C))),
+        "f3" => Some((0xFFC0, Some(0x3D))),
+        "f4" => Some((0xFFC1, Some(0x3E))),
+        "f5" => Some((0xFFC2, Some(0x3F))),
+        "f6" => Some((0xFFC3, Some(0x40))),
+        "f7" => Some((0xFFC4, Some(0x41))),
+        "f8" => Some((0xFFC5, Some(0x42))),
+        "f9" => Some((0xFFC6, Some(0x43))),
+        "f10" => Some((0xFFC7, Some(0x44))),
+        "f11" => Some((0xFFC8, Some(0x57))),
+        "f12" => Some((0xFFC9, Some(0x58))),
+        _ => None,
+    };
+    if named.is_some() {
+        return named;
+    }
+    let ch = key
+        .key_char
+        .as_deref()
+        .and_then(|s| s.chars().next())
+        .or_else(|| {
+            let mut chars = key.key.chars();
+            let first = chars.next()?;
+            chars.next().is_none().then_some(first)
+        })?;
+    let keysym = if (ch as u32) < 0x100 {
+        ch as u32
+    } else {
+        0x0100_0000 | (ch as u32)
+    };
+    Some((keysym, ascii_xt_scancode(ch.to_ascii_lowercase())))
+}
+
+fn ascii_xt_scancode(ch: char) -> Option<u32> {
+    Some(match ch {
+        '1' | '!' => 0x02,
+        '2' | '@' => 0x03,
+        '3' | '#' => 0x04,
+        '4' | '$' => 0x05,
+        '5' | '%' => 0x06,
+        '6' | '^' => 0x07,
+        '7' | '&' => 0x08,
+        '8' | '*' => 0x09,
+        '9' | '(' => 0x0A,
+        '0' | ')' => 0x0B,
+        '-' | '_' => 0x0C,
+        '=' | '+' => 0x0D,
+        'q' => 0x10,
+        'w' => 0x11,
+        'e' => 0x12,
+        'r' => 0x13,
+        't' => 0x14,
+        'y' => 0x15,
+        'u' => 0x16,
+        'i' => 0x17,
+        'o' => 0x18,
+        'p' => 0x19,
+        '[' | '{' => 0x1A,
+        ']' | '}' => 0x1B,
+        'a' => 0x1E,
+        's' => 0x1F,
+        'd' => 0x20,
+        'f' => 0x21,
+        'g' => 0x22,
+        'h' => 0x23,
+        'j' => 0x24,
+        'k' => 0x25,
+        'l' => 0x26,
+        ';' | ':' => 0x27,
+        '\'' | '"' => 0x28,
+        '`' | '~' => 0x29,
+        '\\' | '|' => 0x2B,
+        'z' => 0x2C,
+        'x' => 0x2D,
+        'c' => 0x2E,
+        'v' => 0x2F,
+        'b' => 0x30,
+        'n' => 0x31,
+        'm' => 0x32,
+        ',' | '<' => 0x33,
+        '.' | '>' => 0x34,
+        '/' | '?' => 0x35,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RfbInput, map_contained_point, map_keystroke, sync_modifiers};
+    use gpui::{Keystroke, Modifiers};
+
+    #[test]
+    fn letterboxed_pointer_mapping_hits_exact_center() {
+        let pt = map_contained_point(1000.0, 400.0, 2000.0, 800.0, 1280, 800);
+        assert_eq!(pt, Some((640, 400)));
+    }
+
+    #[test]
+    fn maps_special_and_unicode_keysyms() {
+        let enter = Keystroke::parse("enter").ok();
+        assert_eq!(
+            enter.as_ref().and_then(map_keystroke),
+            Some((0xFF0D, Some(0x1C)))
+        );
+        let a = Keystroke::parse("a").ok();
+        assert_eq!(
+            a.as_ref().and_then(map_keystroke),
+            Some((b'a' as u32, Some(0x1E)))
+        );
+        let bang = Keystroke::parse("!").ok();
+        assert_eq!(
+            bang.as_ref().and_then(map_keystroke),
+            Some((b'!' as u32, Some(0x02)))
+        );
+    }
+
+    #[test]
+    fn sync_modifiers_emits_press_and_release_transitions() {
+        let mut current = Modifiers::none();
+        let mut events = Vec::new();
+        let target = Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::none()
+        };
+        sync_modifiers(&mut current, target, &mut |ev| events.push(ev));
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[0],
+            RfbInput::Key {
+                keysym: 0xFFE3,
+                xt_scancode: Some(0x1D),
+                down: true
+            }
+        ));
+        assert!(matches!(
+            events[1],
+            RfbInput::Key {
+                keysym: 0xFFE1,
+                xt_scancode: Some(0x2A),
+                down: true
+            }
+        ));
+
+        events.clear();
+        sync_modifiers(&mut current, Modifiers::none(), &mut |ev| events.push(ev));
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[0],
+            RfbInput::Key {
+                keysym: 0xFFE3,
+                down: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[1],
+            RfbInput::Key {
+                keysym: 0xFFE1,
+                down: false,
+                ..
+            }
+        ));
+    }
+}

@@ -117,16 +117,29 @@ final class ChatScreenObserver {
             let item: ChatItem? = isSample ? nil : fleet.chatItems.first { $0.key == key }
             let term: TerminalItem? = (isSample || item != nil)
                 ? nil
-                : fleet.terminalItems.first { $0.computer.device == key.device && $0.agent?.pane == key.pane }
+                : fleet.terminalItems.first {
+                    $0.computer.device == key.device && $0.terminal.panes.contains { $0.pane == key.pane }
+                }
             let raw = store.transcript
             let live = raw.map { fleet.chat($0, for: key) }
             let pushed = store.pushedQuestion
             let pushedAnswered = pushed.map { fleet.pending.answered(key, permission: $0.id) } ?? false
+            let name: String = if let title = item?.chat.title {
+                title
+            } else if let term {
+                if term.agent?.pane == key.pane {
+                    term.title
+                } else {
+                    term.terminal.panes.first { $0.pane == key.pane }?.label ?? term.terminal.label
+                }
+            } else {
+                fallbackTitle
+            }
             return Snapshot(
                 workspacePill: (item?.workspace ?? term?.workspace).map { WorkspacePill(id: $0.id, label: $0.label) },
                 computer: item?.computer ?? term?.computer,
                 terminal: term,
-                name: item?.chat.title ?? term?.title ?? fallbackTitle,
+                name: name,
                 backendName: item?.chat.backendName,
                 problem: store.problem,
                 stale: store.stale,
@@ -152,7 +165,10 @@ final class ChatScreenObserver {
         if computer?.device != snap.computer?.device || computer?.name != snap.computer?.name {
             computer = snap.computer
         }
-        if terminal?.id != snap.terminal?.id || terminal?.needsYou != snap.terminal?.needsYou {
+        if terminal?.id != snap.terminal?.id
+            || terminal?.needsYou != snap.terminal?.needsYou
+            || terminal?.terminal.label != snap.terminal?.terminal.label
+            || terminal?.agent?.pane != snap.terminal?.agent?.pane {
             terminal = snap.terminal
         }
         if name != snap.name { name = snap.name }

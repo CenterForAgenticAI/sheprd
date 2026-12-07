@@ -26,7 +26,7 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -114,6 +114,9 @@ struct Daemon<'a> {
     log: Logbook,
     settings: Settings,
     drive: Drive,
+    /// Every drive driven since the daemon started, `drive` last, which the
+    /// sampler reads so agents of an earlier backend are still seen to end.
+    sampled: Arc<Mutex<Vec<Drive>>>,
     loaded: HashMap<String, Loaded>,
     live: HashMap<String, Live>,
     slots: Arc<Slots>,
@@ -140,10 +143,11 @@ pub fn serve(paths: &Paths) -> Result<()> {
     let drive = Drive::new(&settings);
     log.info(format!("driving {}", drive.terminals().name()));
     let stop_sampler = Arc::new(AtomicBool::new(false));
+    let sampled = Arc::new(Mutex::new(vec![drive.clone()]));
     let sampler = {
         let (paths, drive, log, stop) = (
             paths.clone(),
-            drive.clone(),
+            sampled.clone(),
             log.clone(),
             stop_sampler.clone(),
         );
@@ -156,6 +160,7 @@ pub fn serve(paths: &Paths) -> Result<()> {
         log,
         settings,
         drive,
+        sampled,
         loaded: HashMap::new(),
         live: HashMap::new(),
         slots: Arc::default(),
@@ -193,6 +198,16 @@ impl Daemon<'_> {
                     Err(error) => self
                         .log
                         .warn(format!("settings: {error}; keeping the previous ones")),
+                }
+                // A changed backend, here or in the desktop's settings,
+                // applies from the next run on.
+                if self.drive.follow(Drive::new(&self.settings)) {
+                    self.log
+                        .info(format!("driving {}", self.drive.terminals().name()));
+                    let mut sampled = self.sampled.lock().unwrap_or_else(PoisonError::into_inner);
+                    let terminals = self.drive.terminals();
+                    sampled.retain(|drive| drive.terminals() != terminals);
+                    sampled.push(self.drive.clone());
                 }
                 self.refresh(now)?;
                 next_scan = now + SCAN_EVERY;
