@@ -127,6 +127,32 @@ fn arguments_from_ps_are_marked_joined_and_from_proc_whole() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+fn real_od_dump_preserves_repeated_rows_and_control_bytes() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let repeated = "0".repeat(64);
+    let args = ["python", &repeated, "", "--dry\u{1f}run", "\u{1e}end"];
+    let mut raw = Vec::new();
+    for arg in args {
+        raw.extend_from_slice(arg.as_bytes());
+        raw.push(0);
+    }
+    let mut child = Command::new("od")
+        .args(["-An", "-v", "-tx1"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&raw).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let dump = String::from_utf8(out.stdout).unwrap();
+    let parsed = parse_terminals(&section("c", &["10|/w", "11", "hex", &dump])).unwrap();
+    assert_eq!(parsed["c"].foreground.as_ref().unwrap().argv, args);
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn this_computers_arguments_are_read_whole() {
     // This very process, its arguments read joined, gets them back whole.
     let me = std::process::id();

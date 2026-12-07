@@ -43,7 +43,7 @@ printf '%s\n' "$out"
 fg=$(ps -o tpgid= -p "${{out%%|*}}" 2>/dev/null | tr -d ' ' || :)
 printf '%s\n' "$fg"
 case "$fg" in ''|*[!0-9]*|0) ;; *)
-if [ -r "/proc/$fg/cmdline" ] && command -v od >/dev/null 2>&1; then printf 'hex\n'; od -An -tx1 < "/proc/$fg/cmdline" || :; printf '\n'
+if [ -r "/proc/$fg/cmdline" ] && command -v od >/dev/null 2>&1; then printf 'hex\n'; od -An -v -tx1 < "/proc/$fg/cmdline" || :; printf '\n'
 else printf 'ps\n'; ps -o args= -p "$fg" 2>/dev/null || :; fi;;
 esac
 else
