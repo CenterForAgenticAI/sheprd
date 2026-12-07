@@ -18,6 +18,7 @@ mod app;
 mod app_badge;
 mod app_icon;
 mod app_rename;
+mod auto_pull;
 mod automations;
 mod avatars;
 mod backdrop;

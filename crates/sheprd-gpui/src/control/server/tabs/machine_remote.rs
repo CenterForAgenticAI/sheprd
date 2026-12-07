@@ -52,7 +52,7 @@ pub(super) fn serve(
     if host.is_empty() || host.len() > MAX_MACHINE_HOST || !request.forwardable() {
         return incoming.respond(Response::error(
             ErrorCode::InvalidRequest,
-            "--host takes work on a virtual Mac there: open, start, claim, release, list, \
+            "--host takes work on a virtual machine there: open, start, claim, release, list, \
              suspend, agent, exec, screenshot, click, type, or key",
         ));
     }
@@ -275,7 +275,7 @@ impl Job {
                 Answer::Dismissed => {
                     return Some(Response::error(
                         ErrorCode::Busy,
-                        "The user did not allow borrowing a virtual Mac there",
+                        "The user did not allow borrowing a virtual machine there",
                     ));
                 }
             }

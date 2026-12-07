@@ -9,9 +9,11 @@ use std::fmt;
 #[serde(rename_all = "snake_case")]
 pub enum GuestOs {
     // keep-sorted start
+    Custom,
     Linux,
     #[default]
     Macos,
+    Windows,
     // keep-sorted end
 }
 
@@ -19,16 +21,20 @@ impl GuestOs {
     /// The OS name as JSON and CLI output spell it.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Custom => "custom",
             Self::Linux => "linux",
             Self::Macos => "macos",
+            Self::Windows => "windows",
         }
     }
 
     /// Parses a guest OS flag or wire name.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
+            "custom" => Some(Self::Custom),
             "linux" => Some(Self::Linux),
             "macos" | "mac" => Some(Self::Macos),
+            "windows" | "win" => Some(Self::Windows),
             _ => None,
         }
     }
@@ -52,6 +58,15 @@ pub enum GuestArch {
 }
 
 impl GuestArch {
+    /// Native CPU architecture of the current host.
+    pub const fn host() -> Self {
+        if cfg!(target_arch = "aarch64") {
+            Self::Arm64
+        } else {
+            Self::X86_64
+        }
+    }
+
     /// The architecture name as JSON and CLI output spell it.
     pub fn name(self) -> &'static str {
         match self {
@@ -104,6 +119,33 @@ impl MachineCapabilities {
     /// Code=12 on Linux EFI); quit gracefully shuts down via ACPI and reopen
     /// cold-boots. Display begins in fixed mode.
     pub const fn linux_apple() -> Self {
+        Self {
+            save_restore: false,
+            graceful_shutdown: true,
+            dynamic_display: false,
+        }
+    }
+
+    /// Capabilities of a Linux desktop guest on Linux QEMU/KVM.
+    pub const fn linux_kvm() -> Self {
+        Self {
+            save_restore: false,
+            graceful_shutdown: true,
+            dynamic_display: false,
+        }
+    }
+
+    /// Capabilities of a Windows desktop guest on Linux QEMU/KVM.
+    pub const fn windows_kvm() -> Self {
+        Self {
+            save_restore: false,
+            graceful_shutdown: true,
+            dynamic_display: false,
+        }
+    }
+
+    /// Capabilities of a user-configured Custom QEMU/KVM guest.
+    pub const fn custom_kvm() -> Self {
         Self {
             save_restore: false,
             graceful_shutdown: true,

@@ -159,10 +159,7 @@ struct RootView: View {
                 workspacesPath.append(route)
             } else {
                 tab = .home
-                if let replaced { homePath.removeAll { $0.showsTerminal(replaced) } }
-                if homePath.last?.opensSameTab(as: route) != true {
-                    homePath.append(route)
-                }
+                Route.navigate(route, in: &homePath, replacing: replaced)
             }
             model.pendingRoute = nil
         }

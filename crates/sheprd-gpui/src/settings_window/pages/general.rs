@@ -36,6 +36,7 @@ impl SettingsWindow {
         let position_names = position_names(&CLIPBOARD_POSITIONS);
         let base_position = position_name(&CLIPBOARD_POSITIONS, &base.1);
         let merged = self.config.remove_merged_worktrees;
+        let auto_pull = self.config.auto_pull;
         let auto_update = self.config.updates.auto_update;
         let beta = self.config.updates.channel == UpdateChannel::Beta;
         let installed = AgentSkill::choice(cx) == Some(Choice::Installed);
@@ -179,21 +180,36 @@ impl SettingsWindow {
                 )),
             );
 
-        let worktrees_card = ui::card(theme).child(
-            ui::row(
-                theme,
-                "general-merged-worktrees",
-                fl!("settings-general-merged-worktrees"),
+        let worktrees_card = ui::card(theme)
+            .child(
+                ui::row(
+                    theme,
+                    "general-merged-worktrees",
+                    fl!("settings-general-merged-worktrees"),
+                )
+                .description(fl!("settings-general-merged-worktrees-description"))
+                .switch(self.preference_toggle(
+                    "general-merged-worktrees-toggle",
+                    merged,
+                    Preference::RemoveMergedWorktrees(!merged),
+                    cx,
+                )),
             )
-            .description(fl!("settings-general-merged-worktrees-description"))
-            .last()
-            .switch(self.preference_toggle(
-                "general-merged-worktrees-toggle",
-                merged,
-                Preference::RemoveMergedWorktrees(!merged),
-                cx,
-            )),
-        );
+            .child(
+                ui::row(
+                    theme,
+                    "general-auto-pull",
+                    fl!("settings-general-auto-pull"),
+                )
+                .description(fl!("settings-general-auto-pull-description"))
+                .last()
+                .switch(self.preference_toggle(
+                    "general-auto-pull-toggle",
+                    auto_pull,
+                    Preference::AutoPull(!auto_pull),
+                    cx,
+                )),
+            );
 
         let skill_card = ui::card(theme).child(
             ui::row(

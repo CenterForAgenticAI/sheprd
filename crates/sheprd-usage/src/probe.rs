@@ -649,7 +649,7 @@ impl<'a> Probe<'a> {
         }
         let header = self.cookies.header(domains, names);
         self.browsers_answered(header.is_some());
-        header.map(|header| Secret::from(SecretString::from(header)))
+        header.map(Secret::from)
     }
 
     /// Like [`Probe::cookies`], but satisfied by whichever of `names` the
@@ -665,7 +665,7 @@ impl<'a> Probe<'a> {
             .iter()
             .find_map(|name| self.cookies.header(domains, &[name]));
         self.browsers_answered(header.is_some());
-        header.map(|header| Secret::from(SecretString::from(header)))
+        header.map(Secret::from)
     }
 
     /// Whether browser cookies may be read now, noting a read withheld until
@@ -694,16 +694,16 @@ impl<'a> Probe<'a> {
     /// the browser as [`Probe::cookies`] reads it.
     pub fn cookie_value(&mut self, domains: &[&str], name: &str) -> Option<Secret> {
         let header = match self.setting("cookie") {
-            Some(Secret(Held::Here(header))) => Zeroizing::new(header.expose_secret().to_owned()),
+            Some(Secret(Held::Here(header))) => header,
             Some(Secret(Held::There(_))) => return None,
             None if self.browsers() => {
                 let header = self.cookies.header(domains, &[name]);
                 self.browsers_answered(header.is_some());
-                Zeroizing::new(header?)
+                header?
             }
             None => return None,
         };
-        cookie_in(&header, name).map(|value| Secret::from(SecretString::from(value)))
+        cookie_in(header.expose_secret(), name).map(|value| Secret::from(SecretString::from(value)))
     }
 
     /// A host environment variable that is not secret, such as a local

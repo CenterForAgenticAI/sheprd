@@ -44,6 +44,7 @@ impl SheprdWindow {
         let Some((_, scope)) = self.phone_kept(workspace, cx) else {
             return false;
         };
+        self.note_manual_kept_rename(&scope, workspace, cx);
         crate::browser::Store::update(cx, |store| store.rename_kept(&scope, workspace, name));
         self.refresh_core_session(cx);
         cx.notify();

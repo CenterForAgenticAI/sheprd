@@ -32,10 +32,19 @@ struct ChatScreen: View {
     }
 
     /// The terminal tab whose agent this conversation is, when it is a
-    /// terminal agent's rather than a chat's.
+    /// terminal agent's rather than a chat's (including sibling panes in a
+    /// split tab).
     private var terminal: TerminalItem? {
         guard item == nil else { return nil }
-        return model.fleet.terminalItems.first { $0.computer.device == key.device && $0.agent?.pane == key.pane }
+        return model.fleet.terminalItems.first {
+            $0.computer.device == key.device && $0.terminal.panes.contains { $0.pane == key.pane }
+        }
+    }
+
+    /// The terminal route for this exact pane (not just the tab's primary
+    /// agent pane).
+    private var terminalRoute: Route? {
+        terminal.map { .term(key, title: $0.terminal.label) }
     }
 
     private var workspace: Home.Workspace? {
@@ -63,7 +72,12 @@ struct ChatScreen: View {
     /// The chat's name as the computer last sent it, so a rename shows at
     /// once; the route's title until the home arrives.
     private var name: String {
-        item?.chat.title ?? terminal?.title ?? title
+        if let title = item?.chat.title { return title }
+        if let terminal {
+            if terminal.agent?.pane == key.pane { return terminal.title }
+            return terminal.terminal.panes.first { $0.pane == key.pane }?.label ?? terminal.terminal.label
+        }
+        return title
     }
 
     private var promptCount: Int {
@@ -123,7 +137,7 @@ struct ChatScreen: View {
                 } description: {
                     Text(problem)
                 } actions: {
-                    if let route = terminal?.terminalRoute {
+                    if let route = terminalRoute {
                         RouteLink(route) { Text("Open the terminal") }.buttonStyle(.glassProminent)
                     }
                 }
@@ -161,7 +175,7 @@ struct ChatScreen: View {
                     OpenNearbyButton(key: key, computer: computer, nearby: nearby)
                 }
             }
-            if let route = terminal?.terminalRoute {
+            if let route = terminalRoute {
                 ToolbarItem(placement: .topBarTrailing) {
                     RouteLink(route) { Image(systemName: "apple.terminal") }
                         .accessibilityLabel("Open the terminal")
@@ -595,7 +609,8 @@ private struct ChatDocument: View {
                     .transition(.scale.combined(with: .opacity))
                 }
                 if let terminal {
-                    PromptCard(key: key, agent: transcript.agent, waiting: terminal.needsYou, terminal: terminal.terminalRoute)
+                    let waiting = terminal.agent?.pane == key.pane ? terminal.needsYou : false
+                    PromptCard(key: key, agent: transcript.agent, waiting: waiting, terminal: .term(key, title: terminal.terminal.label))
                 }
                 OpenNearbyCapsule(key: key, nearby: nearby, width: Self.readableWidth)
                 if transcript.status == .working {

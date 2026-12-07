@@ -17,6 +17,9 @@ use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 const UNLISTED: &str = super::layout::TMUX_UNLISTED;
+/// How often the service looks for chats to reopen. Each pass reads every
+/// saved chat record once; a record whose server still runs reopens nothing.
+const RECOVERY_INTERVAL: Duration = Duration::from_secs(30);
 
 fn preferred() -> bool {
     super::wake::settings_path()
@@ -44,9 +47,25 @@ pub(super) fn with_chats(
     let (merged, result) = watch::channel(Arc::new(Layout::default()));
     tokio::spawn(core::merge_sources(merged, base, source));
     // Recovery is independent of inventory polling, so an unavailable agent
-    // cannot delay a phone opening a different live chat.
+    // cannot delay a phone opening a different live chat. It runs again
+    // while the service does, so a chat whose tmux server stopped reopens
+    // with the desktop closed.
     let lifetime = sender.clone();
-    tokio::task::spawn_blocking(move || recover_chats(&lifetime));
+    tokio::spawn(async move {
+        loop {
+            let pass = lifetime.clone();
+            if tokio::task::spawn_blocking(move || recover_chats(&pass))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            tokio::select! {
+                () = lifetime.closed() => return,
+                () = tokio::time::sleep(RECOVERY_INTERVAL) => {}
+            }
+        }
+    });
     tokio::spawn(async move {
         let backend = sheprd_tmux::Tmux::new(0);
         // Read from Git, as for Herdr 2, so a phone lists each workspace
@@ -109,8 +128,9 @@ fn poll(
     layout
 }
 
-/// Scan once per service start. Each pane is claimed on its owning host
-/// before exec, and only if its private chat record belongs to an older boot.
+/// One scan of the saved chats. Each pane is claimed on its owning host
+/// before exec, and only if its private chat record belongs to an older boot
+/// or to a tmux server that has since stopped.
 fn recover_chats(lifetime: &watch::Sender<Arc<Layout>>) {
     let Some(dir) = sheprd_chat_protocol::restore::restore_dir_with(sheprd_client::login_env::var)
     else {

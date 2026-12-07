@@ -575,10 +575,16 @@ impl CoreTerminals {
     /// The tab whose panes hold `terminal` of this computer's core, among
     /// tabs that hold chats. Another host's `t1` is another terminal.
     pub(crate) fn tab_of(&self, terminal: &TerminalId) -> Option<TabId> {
+        self.tab_of_on(&Host::Local, terminal)
+    }
+
+    /// The tab whose panes hold `terminal` on `host`'s core, among tabs that
+    /// hold chats.
+    pub(crate) fn tab_of_on(&self, host: &Host, terminal: &TerminalId) -> Option<TabId> {
         self.tabs
             .iter()
             .find(|(_, shown)| {
-                shown.host == Host::Local && shown.holds_chats() && shown.panes.contains(terminal)
+                shown.host == *host && shown.holds_chats() && shown.panes.contains(terminal)
             })
             .map(|(id, _)| *id)
     }

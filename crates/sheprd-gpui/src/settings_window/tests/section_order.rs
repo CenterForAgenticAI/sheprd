@@ -31,7 +31,7 @@ fn panes_run_cluster_by_cluster_and_own_every_section() {
         assert_eq!(Section::CloudDevices.pane(), Pane::Cloud);
         assert!(Section::CloudDevices.is_pane_root());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         assert_eq!(Section::Machines.pane(), Pane::Machines);
         assert!(Section::Machines.is_pane_root());

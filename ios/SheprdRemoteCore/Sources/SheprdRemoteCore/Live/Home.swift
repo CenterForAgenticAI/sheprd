@@ -378,6 +378,9 @@ public struct Home: Codable, Hashable, Sendable {
             /// Herdr does not say, as Herdr 1 does not, and from older
             /// computers.
             public var job: Job? = nil
+            /// Whether this pane runs an agent whose conversation opens as a
+            /// read-only chat; absent from older computers.
+            public var transcript: Bool? = nil
             public var id: String { pane }
         }
 
@@ -451,6 +454,14 @@ public struct Home: Codable, Hashable, Sendable {
         /// first.
         public var agentPane: Pane? {
             agent?.pane.flatMap { pane in panes.first { $0.pane == pane } } ?? firstPane
+        }
+
+        /// Whether `pane` in this tab runs an agent whose conversation opens
+        /// as a read-only chat (either the tab's primary agent or a sibling
+        /// split pane reported with `transcript: true`).
+        public func opensAsChat(pane: String) -> Bool {
+            if let agent, agent.pane == pane, agent.opensAsChat { return true }
+            return panes.first { $0.pane == pane }?.transcript == true
         }
     }
 

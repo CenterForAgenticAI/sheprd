@@ -2,6 +2,8 @@
 use super::*;
 use core::prelude::v1::test;
 
+mod prompt;
+
 #[test]
 fn requests_are_numbered_apart() {
     let first = next_request();
