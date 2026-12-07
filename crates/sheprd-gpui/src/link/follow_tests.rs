@@ -169,3 +169,58 @@ fn each_window_clears_its_own_link_complaint(cx: &mut gpui::TestAppContext) {
     let other = shown(second, cx).unwrap();
     assert!(other.contains("/second"), "{other}");
 }
+
+#[gpui::test]
+fn a_deferred_open_link_waits_for_local_connection_then_asks_to_open(
+    cx: &mut gpui::TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("repo");
+    std::fs::create_dir_all(checkout.join(".git")).unwrap();
+    let expected = canonical(&checkout).unwrap();
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, _| {
+            view.live.status = crate::state::ConnectionStatus::Disconnected;
+        });
+        defer(
+            Link::Open {
+                path: expected.clone(),
+            },
+            cx,
+        );
+        view.update(cx, |view, cx| poll(view, window, cx));
+        // Still waiting while local Herdr is disconnected.
+        assert!(cx.global::<Pending>().0.is_some());
+        view.update(cx, |view, _| {
+            view.live.status = crate::state::ConnectionStatus::Connected;
+        });
+        view.update(cx, |view, cx| poll(view, window, cx));
+        assert!(cx.global::<Pending>().0.is_none());
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let state = view.read(cx);
+        assert_eq!(state.menu.page, Some(crate::menu::Page::OpenCheckout));
+        assert_eq!(state.menu.open_checkout_path(), Some(expected.as_path()));
+    });
+}
+
+#[gpui::test]
+fn a_deferred_unsigned_notification_link_clears_quietly(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        defer(
+            Link::Notification {
+                tag: "herdr:local:boot:w1:p1".into(),
+            },
+            cx,
+        );
+        view.update(cx, |view, cx| poll(view, window, cx));
+        assert!(cx.global::<Pending>().0.is_none());
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(view.read(cx).local_error, None);
+    });
+}
