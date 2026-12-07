@@ -54,7 +54,7 @@ mod preview;
 mod px0;
 mod remote_machine_tab;
 mod shown_pages;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod snapshot;
 #[cfg(target_os = "macos")]
 mod stacking;
@@ -88,8 +88,8 @@ pub(crate) use native::Pages;
 #[cfg(target_os = "macos")]
 pub(crate) use page_keys::bind as bind_page_keys;
 /// A page screenshot as PNG, for `browser screenshot`.
-#[cfg(target_os = "macos")]
-pub(crate) use snapshot::png as page_png;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use snapshot::{Capture as PageCapture, png as page_png};
 pub(crate) use store::spaces as shared;
 pub(crate) use store::{
     ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, Tab, TabId,
