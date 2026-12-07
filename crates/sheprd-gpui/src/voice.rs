@@ -6,6 +6,7 @@ pub(crate) mod listen;
 mod live_tests;
 pub(crate) mod reply;
 mod stream;
+mod system;
 pub(crate) mod transcribe;
 mod wav;
 pub(crate) use stream::{Kind, Session};

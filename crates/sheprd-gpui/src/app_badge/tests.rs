@@ -9,6 +9,8 @@ use sheprd_client::ConnectTarget;
 
 mod core;
 mod holds;
+#[cfg(target_os = "linux")]
+mod linux;
 mod locale;
 mod mutes;
 mod permission;

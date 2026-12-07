@@ -9,6 +9,7 @@
 use super::super::{Error, command};
 use sheprd_github::pull_request::{Input, clean, run, run_bytes};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     io::Read,
     path::Path,
@@ -64,6 +65,46 @@ pub(super) fn valid_remote_name(name: &str) -> bool {
     !name.is_empty() && name != "." && !name.starts_with('-') && !name.chars().any(char::is_control)
 }
 
+/// Strip a Windows verbatim path prefix (`\\?\` for drive paths, `\\?\UNC\` for
+/// UNC shares) so canonicalized paths can be passed to Git for Windows, which
+/// rejects `\\?\` paths.
+///
+/// Verbatim forms without an equivalent plain Win32 path (such as
+/// `\\?\GLOBALROOT\...`, `\\?\Volume{...}\...`, or malformed prefixes) are
+/// returned unchanged.
+#[cfg(any(windows, test))]
+pub(super) fn strip_windows_verbatim_prefix(path: &str) -> Cow<'_, str> {
+    let Some(rest) = path.strip_prefix(r"\\?\") else {
+        return Cow::Borrowed(path);
+    };
+    if let Some(unc) = rest.strip_prefix(r"UNC\") {
+        if let Some((server, after_server)) = unc.split_once('\\')
+            && !server.is_empty()
+            && !after_server.is_empty()
+            && !after_server.starts_with('\\')
+        {
+            return Cow::Owned(format!(r"\\{unc}"));
+        }
+        return Cow::Borrowed(path);
+    }
+    let bytes = rest.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        return Cow::Borrowed(rest);
+    }
+    Cow::Borrowed(path)
+}
+
+fn git_path(path: &str) -> Cow<'_, str> {
+    #[cfg(windows)]
+    {
+        strip_windows_verbatim_prefix(path)
+    }
+    #[cfg(not(windows))]
+    {
+        Cow::Borrowed(path)
+    }
+}
+
 pub(super) fn resolve_common_dir(
     seed: &Input,
     deadline: Instant,
@@ -78,7 +119,8 @@ pub(super) fn resolve_common_dir(
             )
             .into());
         }
-        cmd.args(["-C", checkout]);
+        let checkout = git_path(checkout);
+        cmd.args(["-C", checkout.as_ref()]);
     } else if let Some(key) = seed.repo_key.as_deref().filter(|key| !key.is_empty()) {
         if !Path::new(key).is_absolute() {
             return Err(sheprd_github::Error::from(
@@ -86,7 +128,8 @@ pub(super) fn resolve_common_dir(
             )
             .into());
         }
-        cmd.args(["--git-dir", key]);
+        let key = git_path(key);
+        cmd.args(["--git-dir", key.as_ref()]);
     } else {
         return Err(Error::NoCheckout.into());
     }
@@ -102,7 +145,18 @@ pub(super) fn resolve_common_dir(
     let raw = output.trim_end_matches(['\r', '\n']);
     let canonical = std::fs::canonicalize(raw)
         .ok()
-        .and_then(|path| path.to_str().map(str::to_owned))
+        .and_then(|path| {
+            let text = path.to_str()?;
+            let stripped = git_path(text);
+            // Git for Windows rejects verbatim `\\?\` paths; if canonicalization
+            // yielded a verbatim form with no plain Win32 equivalent (such as
+            // `\\?\GLOBALROOT\...` or `\\?\Volume{...}\...`), fall back to Git's
+            // own resolved output.
+            if cfg!(windows) && stripped.starts_with(r"\\?\") {
+                return None;
+            }
+            Some(stripped.into_owned())
+        })
         .unwrap_or_else(|| raw.to_owned());
     Ok(canonical)
 }

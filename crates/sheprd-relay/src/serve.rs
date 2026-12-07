@@ -46,6 +46,7 @@ pub fn app(options: &Options, quic: Option<QuicInfo>) -> Result<(Router, Arc<Hub
     let shared = Shared {
         share_viewer: options.share_viewer && options.public_host.is_some() && quic.is_some(),
         hub: Arc::clone(&hub),
+        install_links: options.install_links && options.public_host.is_some(),
         public_host: options.public_host.as_deref().map(Arc::from),
         quic,
         source: source(options),

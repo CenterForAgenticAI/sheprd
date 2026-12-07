@@ -1,91 +1,47 @@
-//! Captures part of a page as it looks on screen, for a note's screenshot.
-//!
-//! This is the one place the app calls WebKit directly, and it needs
-//! `unsafe`: `WKWebView.takeSnapshotWithConfiguration:completionHandler:`
-//! and `WKSnapshotConfiguration` have no safe binding in `objc2-web-kit`, and
-//! wry offers no screenshot of its own. The alternatives were a screen capture
-//! through macOS, which needs Screen Recording permission and captures
-//! whatever covers the window, or re-rendering the page in script, which
-//! misses images, canvases, and cross-origin content. Everything after the
-//! capture, turning the image into PNG, is safe code.
-#![allow(unsafe_code)]
+//! Captures part or all of a page as it looks on screen, for `browser screenshot`
+//! and note screenshots.
 
-use super::annotate::Rect;
-use block2::RcBlock;
-use objc2::MainThreadMarker;
-use objc2_app_kit::NSImage;
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use objc2_foundation::NSError;
-use objc2_web_kit::WKSnapshotConfiguration;
-use std::cell::Cell;
-use wry::WebViewExtMacOS as _;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 /// Longest side of a saved screenshot, in pixels.
-const MAX_SIDE: u32 = 2000;
+pub(crate) const MAX_SIDE: u32 = 2000;
 
-/// A navigation must have committed before its first screenshot.
-pub(crate) fn ready(view: &wry::WebView) -> bool {
-    // SAFETY: read-only property of the live web view on the main thread.
-    !unsafe { view.webview().isLoading() }
-        && view
-            .url()
-            .is_ok_and(|url| !url.is_empty() && url != "about:blank")
+/// Raw screenshot data captured from WebKit on the main thread, ready to be
+/// turned into a bounded PNG on a background thread.
+#[derive(Debug)]
+pub(crate) struct Capture(PlatformCapture);
+
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+struct PlatformCapture(Vec<u8>);
+
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct PlatformCapture(linux::Argb32Buffer);
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::{capture, ready};
+
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{capture, ready};
+
+/// Turns a main-thread capture into PNG bytes, scaled down to at most
+/// [`MAX_SIDE`] pixels a side. Decoding and encoding belong on a background
+/// thread.
+pub(crate) fn png(capture: &Capture) -> Option<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    let image = macos::decode(&capture.0.0)?;
+    #[cfg(target_os = "linux")]
+    let image = linux::decode(&capture.0.0)?;
+    encode_png(image)
 }
 
-/// Asks WebKit for `rect`, in the web view's points (the viewport's CSS pixels
-/// scaled by the page's zoom), and calls `done` with the image's TIFF bytes,
-/// or `None` when WebKit has none. WebKit
-/// answers on the main thread after the page's next screen update, so the
-/// annotation overlay hidden before this call is not in the picture.
-pub(crate) fn capture(
-    view: &wry::WebView,
-    rect: Rect,
-    after_screen_updates: bool,
-    done: impl FnOnce(Option<Vec<u8>>) + 'static,
-) {
-    let Some(mtm) = MainThreadMarker::new() else {
-        done(None);
-        return;
-    };
-    let webview = view.webview();
-    // SAFETY: `new` requires the main thread, which `mtm` proves.
-    let configuration = unsafe { WKSnapshotConfiguration::new(mtm) };
-    let area = CGRect::new(
-        CGPoint::new(rect.x, rect.y),
-        CGSize::new(rect.width, rect.height),
-    );
-    // SAFETY: plain property setters on a configuration this function owns,
-    // on the main thread. The rectangle is in the web view's own flipped
-    // coordinates, which are the viewport's CSS pixels at the default zoom.
-    unsafe {
-        configuration.setRect(area);
-        configuration.setAfterScreenUpdates(after_screen_updates);
-    }
-    // WebKit calls the handler once; the cell turns `done` into the `Fn` a
-    // block must be.
-    let done = Cell::new(Some(done));
-    let handler = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
-        // SAFETY: WebKit passes either null or a valid `NSImage` it keeps
-        // alive for the duration of this call; the reference does not escape.
-        let image = unsafe { image.as_ref() };
-        let tiff = image
-            .and_then(NSImage::TIFFRepresentation)
-            .map(|data| data.to_vec());
-        if let Some(done) = done.take() {
-            done(tiff);
-        }
-    });
-    // SAFETY: called on the main thread with a configuration that stays
-    // alive for the call, and a heap block WebKit retains until it has run.
-    unsafe {
-        webview.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &handler);
-    }
-}
-
-/// A capture as PNG, scaled down to at most `MAX_SIDE` pixels a side.
-/// Decoding is work for a background thread.
-pub(crate) fn png(tiff: &[u8]) -> Option<Vec<u8>> {
-    let image = image::load_from_memory_with_format(tiff, image::ImageFormat::Tiff).ok()?;
+/// Scales `image` down to at most [`MAX_SIDE`] pixels on its longest side
+/// (preserving aspect ratio) and encodes it as PNG.
+fn encode_png(image: image::DynamicImage) -> Option<Vec<u8>> {
     let image = if image.width().max(image.height()) > MAX_SIDE {
         image.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
     } else {
@@ -97,26 +53,41 @@ pub(crate) fn png(tiff: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    fn tiff(width: u32, height: u32) -> Vec<u8> {
-        let image = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
-        let mut bytes = std::io::Cursor::new(Vec::new());
-        image
-            .write_to(&mut bytes, image::ImageFormat::Tiff)
-            .unwrap();
-        bytes.into_inner()
+impl Capture {
+    /// Builds a valid solid-color capture for unit tests.
+    pub(crate) fn test_valid(width: u32, height: u32) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self(PlatformCapture(macos::test_tiff(width, height)))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Self(PlatformCapture(linux::test_argb32(
+                width,
+                height,
+                [10, 20, 30, 255],
+            )))
+        }
     }
 
-    #[test]
-    fn captures_become_bounded_pngs() {
-        let small = png(&tiff(40, 20)).unwrap();
-        let decoded = image::load_from_memory(&small).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (40, 20));
-        let large = image::load_from_memory(&png(&tiff(4000, 1000)).unwrap()).unwrap();
-        assert_eq!((large.width(), large.height()), (MAX_SIDE, MAX_SIDE / 4));
-        assert!(png(b"not a tiff").is_none());
+    /// Builds a malformed capture that [`png`] rejects.
+    pub(crate) fn test_invalid() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self(PlatformCapture(b"not a tiff".to_vec()))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            Self(PlatformCapture(linux::Argb32Buffer {
+                data: Vec::new(),
+                width: 4,
+                height: 4,
+                stride: 16,
+                crop: None,
+            }))
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

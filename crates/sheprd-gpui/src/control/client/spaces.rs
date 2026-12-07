@@ -1,19 +1,33 @@
-//! `space closed [list]` and `space closed forget`.
+//! `space create` and `space closed [list|forget]`.
 use super::{Context, Output, unexpected};
 use crate::{
     cli::control::SpaceCommand,
     control::protocol::{
         Request, Response,
-        work::{ClosedSpaceInfo, Reply, WorkOp},
+        work::{ClosedSpaceInfo, Reply, SpaceInfo, WorkOp},
     },
 };
 
 pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
+        SpaceCommand::Create {
+            cwd,
+            label,
+            backend,
+            focus,
+        } => WorkOp::SpaceCreate {
+            cwd,
+            label,
+            backend,
+            focus,
+        },
         SpaceCommand::ClosedList(filter) => WorkOp::ClosedList { filter },
         SpaceCommand::ClosedForget(forget) => WorkOp::ClosedForget(forget),
     };
     match context.call(Request::Work, op)? {
+        Response::Work {
+            reply: Reply::Space { space },
+        } => Output::data(created_line(&space), &*space),
         Response::Work {
             reply:
                 Reply::ClosedSpaces {
@@ -37,6 +51,32 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             })
         }
         response => Err(unexpected(response)),
+    }
+}
+
+pub(super) fn created_line(space: &SpaceInfo) -> String {
+    let clean = |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
+    let base = format!(
+        "{}\t{}\t{}\t{}\t{}",
+        clean(&space.host),
+        clean(&space.workspace),
+        space.backend.name(),
+        clean(&space.label),
+        space
+            .path
+            .as_deref()
+            .map(clean)
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| "-".to_owned()),
+    );
+    match space
+        .pane
+        .as_deref()
+        .map(clean)
+        .filter(|pane| !pane.is_empty())
+    {
+        Some(pane) => format!("{base}\t{pane}"),
+        None => base,
     }
 }
 

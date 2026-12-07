@@ -45,3 +45,43 @@ fn forgets_say_what_they_did_or_would_do() {
         "{cut}"
     );
 }
+
+#[test]
+fn created_space_prints_tab_separated_columns() {
+    let kept = SpaceInfo {
+        host: "local".into(),
+        workspace: "core-1".into(),
+        backend: sheprd_backend::TerminalBackend::Core,
+        label: "api".into(),
+        path: Some("/work/api".into()),
+        pane: None,
+    };
+    assert_eq!(
+        created_line(&kept),
+        "local\tcore-1\therdr-core\tapi\t/work/api"
+    );
+
+    let herdr = SpaceInfo {
+        host: "local".into(),
+        workspace: "w9".into(),
+        backend: sheprd_backend::TerminalBackend::Herdr,
+        label: "api".into(),
+        path: None,
+        pane: Some("w9:p1".into()),
+    };
+    assert_eq!(created_line(&herdr), "local\tw9\therdr\tapi\t-\tw9:p1");
+
+    let hostile = SpaceInfo {
+        host: "local\u{1b}[31m".into(),
+        workspace: "w9\r\n".into(),
+        backend: sheprd_backend::TerminalBackend::Herdr,
+        label: "\u{1b}]52;c;Zm9v\u{7}api".into(),
+        path: Some("/work/\tapi".into()),
+        pane: Some("w9:p1\u{1b}[2J".into()),
+    };
+    let line = created_line(&hostile);
+    assert!(
+        !line.chars().any(|c| c != '\t' && c.is_control()),
+        "control characters must be stripped: {line:?}"
+    );
+}

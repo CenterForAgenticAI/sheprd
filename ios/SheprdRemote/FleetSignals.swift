@@ -1,0 +1,87 @@
+import Foundation
+import Observation
+import SheprdGitHub
+import SheprdRemoteCore
+
+/// Low-frequency, value-deduplicated signals derived from `Fleet.machines`.
+///
+/// SwiftUI views mounted at the root or in toolbars (`RootView` badge,
+/// `ConnectionToast`, `AgentFilterMenu`, `GitHubIssueRefresh`) read from
+/// `FleetSignals` instead of `Fleet.machines`. Because each property is only
+/// written when its value actually changes, routine 0.3 s agent status and
+/// load reports never trigger SwiftUI ViewGraph invalidations or UIKit trait
+/// cascades while scrolling.
+@MainActor
+@Observable
+final class FleetSignals {
+    struct MachineConnection: Equatable {
+        let id: String
+        let computer: Computer
+        let presentedStatus: LinkStatus
+        let isOnline: Bool
+        /// Set only when offline, so online heartbeat timestamps never invalidate.
+        let offlineSince: Date?
+
+        static func == (lhs: MachineConnection, rhs: MachineConnection) -> Bool {
+            lhs.id == rhs.id
+                && lhs.computer.name == rhs.computer.name
+                && lhs.presentedStatus == rhs.presentedStatus
+                && lhs.isOnline == rhs.isOnline
+                && lhs.offlineSince == rhs.offlineSince
+        }
+    }
+
+    struct FilterWorkspace: Equatable {
+        let device: String
+        let id: String
+        let label: String
+        let branch: String?
+        let repositoryName: String
+        let runsAgent: Bool
+    }
+
+    private(set) var waiting = 0
+    private(set) var connections: [MachineConnection] = []
+    private(set) var gitHubRepositories: [String] = []
+    private(set) var filterWorkspaces: [FilterWorkspace] = []
+
+    func update(from machines: [Fleet.Machine]) {
+        let nextWaiting = machines.reduce(0) { $0 + ($1.home?.waiting ?? 0) }
+        if waiting != nextWaiting { waiting = nextWaiting }
+
+        let nextConnections: [MachineConnection] = machines.map { machine in
+            let isOnline: Bool = if case .online = machine.status { true } else { false }
+            let presented = machine.presentedStatus
+            let offlineSince: Date? = if case .offline = presented { machine.updated } else { nil }
+            return MachineConnection(
+                id: machine.id,
+                computer: machine.computer,
+                presentedStatus: presented,
+                isOnline: isOnline,
+                offlineSince: offlineSince
+            )
+        }
+        if connections != nextConnections { connections = nextConnections }
+
+        var repoSet = Set<String>()
+        var nextWorkspaces: [FilterWorkspace] = []
+        for machine in machines {
+            for ws in machine.home?.workspaces ?? [] {
+                if let gh = ws.github, GitHubHost(gh.host)?.name == "github.com" {
+                    repoSet.insert("\(gh.owner)/\(gh.repo)".lowercased())
+                }
+                nextWorkspaces.append(FilterWorkspace(
+                    device: machine.id,
+                    id: ws.id,
+                    label: ws.label,
+                    branch: ws.branch,
+                    repositoryName: ws.repositoryName,
+                    runsAgent: !ws.chats.isEmpty || ws.terminals.contains { $0.agent != nil }
+                ))
+            }
+        }
+        let nextRepos = repoSet.sorted()
+        if gitHubRepositories != nextRepos { gitHubRepositories = nextRepos }
+        if filterWorkspaces != nextWorkspaces { filterWorkspaces = nextWorkspaces }
+    }
+}
