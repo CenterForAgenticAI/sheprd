@@ -67,6 +67,18 @@ pub fn probe_for_tests(shell: &std::path::Path) -> Option<Vec<(OsString, OsStrin
     )
 }
 
+/// Never reads the login shell's environment in this process: [`apply`],
+/// [`path`], and [`var`] then give this process's own. Sheprd's demo calls
+/// it before anything else, so a profile set up to reach nothing real is
+/// not pointed back at the user's daemons by their shell. Returns false
+/// when the shell was already read.
+pub fn isolate() -> bool {
+    #[cfg(unix)]
+    return unix::isolate();
+    #[cfg(windows)]
+    true
+}
+
 /// Adopts the login shell's `XDG_CONFIG_HOME` for a launch without one, such
 /// as from Finder or a desktop launcher, so the daemon a shell started, and
 /// the settings beside it, are found where the shell keeps them. Probing the
@@ -124,6 +136,10 @@ mod unix {
         Exit(std::process::ExitStatus),
         #[error("invalid or oversized login-shell environment")]
         Output,
+    }
+
+    pub(super) fn isolate() -> bool {
+        ENVIRONMENT.set(None).is_ok()
     }
 
     pub(super) fn resolve() -> Option<&'static Environment> {

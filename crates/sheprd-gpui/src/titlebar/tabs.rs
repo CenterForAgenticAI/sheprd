@@ -142,13 +142,24 @@ impl SheprdWindow {
             .child(div().flex().flex_1().min_h_0().child(sidebar))
     }
 
-    /// The development build's worktree banner.
+    /// The strips at the window's foot: the demo's, then the development
+    /// build's worktree banner.
     pub(crate) fn render_worktree_banner(&self) -> Option<Div> {
-        crate::worktree_banner::render(
+        let worktree = crate::worktree_banner::render(
             env!("HERDR_BUILD_WORKTREE") == "1",
             env!("HERDR_BUILD_BRANCH"),
             env!("HERDR_BUILD_PR"),
-        )
+        );
+        let demo = crate::demo::ui::banner();
+        (worktree.is_some() || demo.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w_full()
+                .children(demo)
+                .children(worktree)
+        })
     }
 
     /// What leads the leftmost strip: whatever clearance the sidebar column

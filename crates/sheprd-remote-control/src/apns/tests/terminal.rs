@@ -11,6 +11,7 @@ const FINGERPRINT: &str = "AB:01";
 fn agent(task: Option<&'static str>) -> SeenAgent<'static> {
     SeenAgent {
         chat: CHAT,
+        observable: false,
         status: Working,
         task,
     }
@@ -92,6 +93,7 @@ fn a_finished_run_stepped_through_keeps_its_elapsed_time() {
     {
         let seen = SeenAgent {
             chat: CHAT,
+            observable: false,
             status,
             task: None,
         };
@@ -150,6 +152,28 @@ fn a_terminal_activity_says_so_and_a_chat_leaves_it_out() {
     };
     assert!(
         serde_json::to_value(chat)
+            .unwrap()
+            .get("terminal")
+            .is_none()
+    );
+    let observable = SeenAgent {
+        observable: true,
+        ..agent(Some("Fix the flaky test"))
+    };
+    let live = decide_terminal(
+        &moved(Idle, Some(Working)),
+        Some(&observable),
+        "studio",
+        FINGERPRINT,
+        NOW_MS,
+    )
+    .unwrap();
+    let Event::Start { attributes, .. } = &live.event else {
+        panic!("{:?}", live.event);
+    };
+    assert!(!attributes.terminal);
+    assert!(
+        serde_json::to_value(attributes)
             .unwrap()
             .get("terminal")
             .is_none()

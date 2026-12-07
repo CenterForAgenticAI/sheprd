@@ -201,6 +201,7 @@ fn hosts_are_keyed_by_how_they_are_reached() {
         "ssh:m4-pro-1.local"
     );
     assert_eq!(key(&Host::Wsl("Ubuntu".into())), "wsl:Ubuntu");
+    assert_eq!(key(&Host::Demo), "demo");
 }
 
 #[test]

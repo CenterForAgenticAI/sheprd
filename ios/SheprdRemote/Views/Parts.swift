@@ -227,15 +227,31 @@ struct ChatRowLabel: View {
         }
     }
 
+    private var title: String { RowText.title(of: item) }
+
+    private var awaitsFirstPrompt: Bool { RowText.awaitsFirstPrompt(item) }
+
+    /// The preview line under the title (`RowText.detail`).
+    private var detail: Text {
+        let (symbol, said) = RowText.detail(of: item)
+        let text = said ?? RowText.emptyLine(item)
+        guard let symbol else { return Text(text) }
+        return Text("\(Image(systemName: symbol)) \(text)")
+    }
+}
+
+/// What a chat's row says, worked out once for the SwiftUI rows and
+/// Home's UIKit list (`HomeRowContent`) alike.
+enum RowText {
     /// The chat's title, else its first prompt, else its agent's name, so a
     /// chat not yet titled still has a row that says what it is.
-    private var title: String {
+    static func title(of item: ChatItem) -> String {
         let title = item.chat.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !title.isEmpty { return title }
         let prompt = item.chat.summary?.firstPrompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !prompt.isEmpty { return String(InlineMarkdown.plainSized(prompt).characters) }
         let agent = item.chat.agent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if awaitsFirstPrompt {
+        if awaitsFirstPrompt(item) {
             return agent.isEmpty ? String(localized: "New chat") : String(localized: "New \(agent.capitalized) chat")
         }
         return agent.isEmpty ? String(localized: "Chat") : agent.capitalized
@@ -244,7 +260,7 @@ struct ChatRowLabel: View {
     /// A linked chat nobody has written to yet: no title, no prompt, no
     /// turn, nothing said, and nothing asked. An older computer sends no
     /// first prompt, but a chat with a turn behind it fails this anyway.
-    private var awaitsFirstPrompt: Bool {
+    static func awaitsFirstPrompt(_ item: ChatItem) -> Bool {
         guard let summary = item.chat.summary, item.question == nil, !item.working else { return false }
         let blank = { (text: String?) in text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true }
         return blank(item.chat.title) && blank(summary.firstPrompt) && blank(summary.lastText)
@@ -253,24 +269,46 @@ struct ChatRowLabel: View {
 
     /// The preview line under the title: a waiting question first, then the
     /// summary the person asked for while it still holds, then the latest
-    /// reply.
-    private var detail: Text {
+    /// reply; with the symbol that starts it.
+    static func detail(of item: ChatItem) -> (symbol: String?, said: String?) {
         let summary = item.question == nil ? item.chat.summary?.currentRowSummary : nil
         switch summary {
         case let .ready(text, _)?:
-            return Text("\(Image(systemName: "sparkles")) \(text)")
+            return ("sparkles", text)
         case .pending?:
-            return Text("\(Image(systemName: "sparkles")) \(String(localized: "Summarizing…"))")
+            return ("sparkles", String(localized: "Summarizing…"))
         case let .failed(reason, _)?:
-            return Text("\(Image(systemName: "exclamationmark.triangle")) \(String(localized: "No summary: \(reason)"))")
+            return ("exclamationmark.triangle", String(localized: "No summary: \(reason)"))
         case .other?, nil:
-            if awaitsFirstPrompt { return Text(String(localized: "Waiting for your first prompt")) }
+            if awaitsFirstPrompt(item) { return (nil, String(localized: "Waiting for your first prompt")) }
             let said = (item.question?.title ?? item.chat.summary?.lastText.map(AgentMessage.rowLine))
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .flatMap { $0.isEmpty ? nil : $0 }
-            if let said { return Text(said) }
-            return Text(item.working ? String(localized: "Working…") : String(localized: "No messages yet"))
+            return (nil, said)
         }
+    }
+
+    /// Never a blank line: a chat with nothing said yet says so.
+    static func emptyLine(_ item: ChatItem) -> String {
+        item.working ? String(localized: "Working…") : String(localized: "No messages yet")
+    }
+
+    /// What a terminal agent's screen last showed.
+    static func preview(of item: TerminalItem) -> String? {
+        (item.terminal.agent?.preview?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// A terminal agent's preview line, falling back to a custom tab label
+    /// when grouped under its workspace, or its running state.
+    static func terminalPreview(of item: TerminalItem, showsWorkspace: Bool) -> String {
+        if let text = preview(of: item) { return text }
+        if !showsWorkspace {
+            let label = item.terminal.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !label.isEmpty, !label.allSatisfy(\.isNumber), label != item.title {
+                return label
+            }
+        }
+        return item.working ? String(localized: "Working…") : String(localized: "Terminal")
     }
 }
 
@@ -343,18 +381,7 @@ struct AgentTerminalRowLabel: View {
         }
     }
 
-    private var preview: String {
-        if let text = item.terminal.agent?.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            return text
-        }
-        if !showsWorkspace {
-            let label = item.terminal.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !label.isEmpty, !label.allSatisfy(\.isNumber), label != item.title {
-                return label
-            }
-        }
-        return item.working ? String(localized: "Working…") : String(localized: "Terminal")
-    }
+    private var preview: String { RowText.terminalPreview(of: item, showsWorkspace: showsWorkspace) }
 }
 
 /// How long ago a chat last answered, as a list shows it: "now", "5m",
@@ -390,12 +417,15 @@ struct AnswerCard: View {
     @Environment(AppModel.self) private var model
     var item: ChatItem
     var question: Permission
+    /// Opens the chat, for a card outside a navigation stack, such as in
+    /// Home's UIKit list; `nil` links to it instead.
+    var open: (() -> Void)?
     @State private var sending = false
     @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            NavigationLink(value: Route.chat(item.key, title: item.chat.title)) {
+            opener {
                 VStack(alignment: .leading, spacing: 8) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -419,8 +449,6 @@ struct AnswerCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityHint("Opens the chat")
             // Permissions fit on one row; a question's answers get a row each.
             let compact = question.options.allSatisfy { $0.kind != .other } && question.options.count <= 4
@@ -455,17 +483,33 @@ struct AnswerCard: View {
         .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Home.AgentStatus.blocked.color.opacity(0.35)))
     }
 
+    @ViewBuilder
+    private func opener(@ViewBuilder _ label: () -> some View) -> some View {
+        if let open {
+            Button(action: open, label: label).buttonStyle(.plain)
+        } else {
+            NavigationLink(value: Route.chat(item.key, title: item.chat.title), label: label)
+                .buttonStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
+        }
+    }
+
     private func answer(_ option: PermissionOption) {
         sending = true
         Task {
-            guard await OwnerCheck.allows(option) else {
-                sending = false
-                return
-            }
-            Feedback.shared.touch(.send)
-            problem = await model.fleet.send(.answer(permission: question.id, option: option.id), to: item.key)
+            problem = await model.answer(option, to: question, in: item.key)
             sending = false
         }
+    }
+}
+
+extension AppModel {
+    /// Answers `question` in `key`'s chat with `option`, once the owner
+    /// confirms an answer that lasts; what went wrong, if anything.
+    func answer(_ option: PermissionOption, to question: Permission, in key: PaneKey) async -> String? {
+        guard await OwnerCheck.allows(option) else { return nil }
+        Feedback.shared.touch(.send)
+        return await fleet.send(.answer(permission: question.id, option: option.id), to: key)
     }
 }
 

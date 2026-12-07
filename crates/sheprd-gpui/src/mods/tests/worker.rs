@@ -22,6 +22,7 @@ fn agents(count: usize) -> Arc<State> {
                 workspace: "w".into(),
                 name: "claude".into(),
                 status: AgentStatus::Working,
+                backend: sheprd_mods::Backend::Herdr,
             })
             .collect(),
         ..State::default()

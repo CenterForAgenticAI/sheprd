@@ -238,6 +238,7 @@ impl SheprdWindow {
             // i18n: data
             ConnectTarget::Wsl { distro, .. } => format!("WSL {distro}"),
             ConnectTarget::Socket(path) => path.display().to_string(),
+            ConnectTarget::Demo { host } => host.clone(),
             ConnectTarget::Session { .. } | ConnectTarget::Local => fl!("devices-this-device"),
         }
     }

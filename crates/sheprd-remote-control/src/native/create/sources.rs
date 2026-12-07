@@ -113,6 +113,9 @@ pub(crate) async fn new_sources(
     _device: Device,
     Query(query): Query<SourcesQuery>,
 ) -> Result<Json<Sources>, ApiError> {
+    if state.demo {
+        return Ok(Json(Sources::default()));
+    }
     let layout = state.hub.layout();
     let listed = tokio::task::spawn_blocking(move || {
         if !folders(&layout).offers(&query.cwd) {

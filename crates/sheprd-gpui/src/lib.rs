@@ -14,10 +14,11 @@ mod agent_read;
 mod agent_skill;
 mod ago;
 mod app;
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod app_badge;
 mod app_icon;
 mod app_rename;
+mod auto_pull;
 mod automations;
 mod avatars;
 mod backdrop;
@@ -66,6 +67,7 @@ mod control;
 mod copy_mode;
 mod core_terminals;
 mod daemon;
+mod demo;
 mod device_tags;
 mod devices_overview;
 mod dialog_input;

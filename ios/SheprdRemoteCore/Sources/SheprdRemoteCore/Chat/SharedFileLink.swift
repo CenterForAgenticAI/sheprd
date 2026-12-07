@@ -21,4 +21,8 @@ public struct SharedFileLink: Identifiable, Equatable, Sendable {
         id = key
         filename = name
     }
+
+    /// An iOS app (`.ipa`): the phone installs it over the air rather than
+    /// download it (`GET /api/v2/files/{key}/install`).
+    public var isApp: Bool { filename.lowercased().hasSuffix(".ipa") }
 }

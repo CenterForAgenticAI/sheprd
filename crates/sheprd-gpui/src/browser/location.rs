@@ -294,9 +294,11 @@ impl Location {
                     panes.terminals().iter().map(ToString::to_string).collect();
                 format!("herdr-core terminal {}", terminals.join(", ")) // i18n: data
             }
-            Self::Machine { name } => format!("Virtual Mac {name}"), // i18n: data
-            // i18n: data
-            Self::RemoteMachine { endpoint, name } => format!("Virtual Mac {name} on {endpoint}"),
+            Self::Machine { name } => format!("Virtual machine {name}"), // i18n: data
+            Self::RemoteMachine { endpoint, name } => {
+                // i18n: data
+                format!("Virtual machine {name} on {endpoint}")
+            }
         }
     }
 
