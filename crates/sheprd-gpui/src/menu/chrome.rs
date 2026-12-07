@@ -33,6 +33,9 @@ impl SheprdWindow {
         }
         self.menu.reset();
         self.apply_shared_theme(cx);
+        if self.theme.contrast != self.config.contrast.or_system() {
+            self.apply_system_theme(cx);
+        }
         self.menu.endpoint_target = (
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
@@ -78,6 +81,9 @@ impl SheprdWindow {
         }
         self.menu.reset();
         self.apply_shared_theme(cx);
+        if self.theme.contrast != self.config.contrast.or_system() {
+            self.apply_system_theme(cx);
+        }
         let focus = return_focus.or(section);
         window.focus(focus.as_ref().unwrap_or(&self.focus), cx);
         cx.notify();
