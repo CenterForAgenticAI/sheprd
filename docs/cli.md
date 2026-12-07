@@ -144,20 +144,25 @@ a private `/tmp/sheprd-demo-<uid>` when its socket paths would not fit there
 (`SHEPRD_DEMO_HOME` overrides both, for tests). `app.log` in the profile holds
 what the demo app printed. It
 joins a made-up herdr-core, runs no program, reads none of your sign-ins,
-settings, or ports, and leaves your own sessions alone. The app menu's **Try
-the Demo** submenu and `sheprd --demo [--preset NAME]` open one too; in the demo, the menu and the
-violet strip at the window's foot offer **Start Over** and **Exit Demo**.
+settings, or ports, and leaves your own sessions alone. **Sheprd › Try the
+Demo**, **Help › Try the Demo**, the macOS Dock menu, the Command Palette's
+**Try the Demo**, and `sheprd --demo [--preset NAME]` open one too; in the
+demo, the menus and the violet strip at the window's foot offer **Journal**,
+**Start Over**, and **Exit Demo** (hidden with `--bare`).
 These commands run here, whether or not your own Sheprd runs.
 
 | Command | What it does |
 | --- | --- |
 | `demo [status]` | Every demo profile, newest first: whether a demo runs in it, its process, and how many journal entries it holds |
-| `demo start [--preset starter\|team\|warrior]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents. Profiles no demo runs in are removed after two minutes |
+| `demo start [--preset starter\|team\|warrior\|stress] [OPTIONS]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents; `stress` is twelve hosts and ~300 agents. Options: `--scenario FILE\|tour\|pr-failing-checks`, `--seed N`, `--hosts N`, `--agents N`, `--tps N`, `--clock auto\|manual`, `--bare`, `--profile NAME`. Profiles no demo runs in are removed after two minutes |
 | `demo stop` | Ask every running demo to quit. Exits 4 when none runs |
 | `demo reset [--preset NAME]` | Stop running demos and open a fresh one, of the newest demo's preset unless another is named |
 | `demo start --phone [--lan]` | Also serve the demo to the iOS and Android apps: the demo app runs its own `sheprd-remote-control` for the profile only, named for the demo's computer, with no push relay, listening on this computer only, or with `--lan` on every network interface, never advertised over Bonjour; `--lan` prints a warning that the daemon is reachable on the network until the demo closes. Its log is the profile's `remote.log` |
 | `demo pair [--simulator\|--emulator\|--device]` | Print a pairing link for the newest demo started with `--phone`, for an iOS simulator (`127.0.0.1`, the default), an Android emulator (`10.0.2.2`), or a phone on the network, and approve the phone that claims it within three minutes. For a demo started with `--lan`, any phone is approved only after you confirm in the terminal that it shows the same code On a simulator: `xcrun simctl launch DEVICE so.pen.herdr.remote -pairLink LINK`; on Android, paste the link in Pair |
-| `demo journal [--lines N]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved (default 50 entries). Exits 4 when there is no demo |
+| `demo journal [--lines N] [--follow] [--kind KIND]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved, PR/issue/beads/automation actions (default 50 entries). `--follow` streams new entries; `--kind` filters by effect name (e.g. `run`, `send`, `pr_action`). Exits 4 when there is no demo |
+| `demo tick [N]` | Advance the running demo's fake core servers by `N` ticks (default `1`), useful with `--clock manual` |
+| `demo set AGENT STATE` | Force a named demo agent or chat into `working`, `blocked`, `idle`, `done`, or `failed` |
+| `demo stats` | Print tick count, sent/missed terminal output events, and journal entry count for the running demo |
 
 To drive a running demo, run any other command in its profile's environment:
 `env -i HOME=P/home XDG_STATE_HOME=P/state XDG_CONFIG_HOME=P/config sheprd

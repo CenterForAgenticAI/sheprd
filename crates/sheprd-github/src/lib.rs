@@ -28,6 +28,7 @@ mod routing;
 mod server;
 mod store;
 mod token;
+pub mod transport;
 
 #[cfg(all(test, unix))]
 #[path = "../../test-support/executable.rs"]
@@ -45,6 +46,9 @@ pub use {
     routing::{ServerToken, Tokens},
     server::Server,
     store::{Account, Note, Store, note as store_note, select as select_store},
+    transport::{
+        Transport, TransportMethod, TransportRequest, TransportResponse, install_transport,
+    },
 };
 
 use device::{Device, Reply, SETUP_MESSAGE, profile, profile_from, profile_on, token_reply};
