@@ -85,7 +85,9 @@ impl StreamRateLimiter {
         min_gap.mul_f32(0.85)
     }
 
-    fn check(&mut self, now: Instant, payload_bytes: usize, max_fps: u8) -> RateVerdict {
+    /// Charges an incoming packet's bytes and frame count against the 1-second
+    /// flood budget without altering `last_published`. Returns `false` on flood.
+    fn record_budget(&mut self, now: Instant, payload_bytes: usize, max_fps: u8) -> bool {
         let clamped_fps = max_fps.clamp(1, 30);
         if now.saturating_duration_since(self.window_start) >= Duration::from_secs(1) {
             self.window_start = now;
@@ -98,7 +100,12 @@ impl StreamRateLimiter {
         self.window_bytes = self.window_bytes.saturating_add(payload_bytes);
         self.window_frames = self.window_frames.saturating_add(1);
         let max_burst_frames = usize::from(self.window_max_fps).saturating_mul(2).max(10);
-        if self.window_bytes > MAX_STREAM_BYTES_PER_SEC || self.window_frames > max_burst_frames {
+        self.window_bytes <= MAX_STREAM_BYTES_PER_SEC && self.window_frames <= max_burst_frames
+    }
+
+    fn check(&mut self, now: Instant, payload_bytes: usize, max_fps: u8) -> RateVerdict {
+        let clamped_fps = max_fps.clamp(1, 30);
+        if !self.record_budget(now, payload_bytes, clamped_fps) {
             return RateVerdict::Flood;
         }
         let gap = Self::jitter_gap(clamped_fps);
@@ -187,12 +194,15 @@ pub(crate) fn decode_header(buf: &[u8; HEADER_LEN]) -> Result<FrameHeader, &'sta
     if jpeg_len > MAX_STREAM_JPEG_BYTES {
         return Err("stream frame exceeds size limit");
     }
-    if flags & FLAG_HEARTBEAT == 0
-        && (screen_w == 0
-            || screen_h == 0
-            || screen_w > MAX_SCREEN_DIMENSION
-            || screen_h > MAX_SCREEN_DIMENSION
-            || jpeg_len < 4)
+    if flags & FLAG_HEARTBEAT != 0 {
+        if jpeg_len != 0 {
+            return Err("heartbeat frame must not carry a payload");
+        }
+    } else if screen_w == 0
+        || screen_h == 0
+        || screen_w > MAX_SCREEN_DIMENSION
+        || screen_h > MAX_SCREEN_DIMENSION
+        || jpeg_len < 4
     {
         return Err("invalid stream frame dimensions or length");
     }
@@ -749,6 +759,39 @@ fn run_reader(
             }
         };
 
+        let spec = *shared
+            .desired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        if header.flags & FLAG_HEARTBEAT != 0 {
+            if !limiter.record_budget(now, HEADER_LEN, spec.max_fps) {
+                shared.shutdown();
+                set_status(
+                    &shared,
+                    StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
+                    &wake,
+                );
+                return;
+            }
+            continue;
+        }
+
+        let verdict = limiter.check(
+            now,
+            HEADER_LEN.saturating_add(header.jpeg_len),
+            spec.max_fps,
+        );
+        if verdict == RateVerdict::Flood {
+            shared.shutdown();
+            set_status(
+                &shared,
+                StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
+                &wake,
+            );
+            return;
+        }
+
         let mut jpeg = vec![0u8; header.jpeg_len];
         if !jpeg.is_empty()
             && let Err(err) = stream.read_exact(&mut jpeg)
@@ -758,18 +801,10 @@ fn run_reader(
             }
             return;
         }
-
-        if header.flags & FLAG_HEARTBEAT != 0 {
-            continue;
-        }
         if jpeg.len() < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 {
             continue;
         }
-        let spec = *shared
-            .desired
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        match limiter.check(Instant::now(), jpeg.len(), spec.max_fps) {
+        match verdict {
             RateVerdict::Accept => {
                 deferred = None;
                 if !publish_stream_frame(&shared, &wake, &mut seq, header, jpeg, spec.quality) {
@@ -779,15 +814,7 @@ fn run_reader(
             RateVerdict::Defer => {
                 deferred = Some((header, jpeg, spec.quality));
             }
-            RateVerdict::Flood => {
-                shared.shutdown();
-                set_status(
-                    &shared,
-                    StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
-                    &wake,
-                );
-                return;
-            }
+            RateVerdict::Flood => return,
         }
     }
 

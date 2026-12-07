@@ -55,6 +55,10 @@ fn decodes_valid_shfm_frame_and_heartbeat_headers() {
     assert_eq!(hb.flags, FLAG_HEARTBEAT);
     assert_eq!(hb.jpeg_len, 0);
 
+    // Heartbeat carrying a non-zero payload is rejected.
+    raw[24..28].copy_from_slice(&16u32.to_be_bytes());
+    assert!(decode_header(&raw).is_err());
+
     // Bad magic is rejected.
     raw[0..4].copy_from_slice(b"NOPE");
     assert!(decode_header(&raw).is_err());
@@ -163,4 +167,15 @@ fn rate_limiter_defers_excess_fps_handles_eco_switch_and_closes_on_flood() {
         }
     }
     assert!(flooded);
+
+    // Flooding 0-payload heartbeats rapidly also trips the frame-rate flood guard.
+    let mut hb_limiter = StreamRateLimiter::new(start, 2);
+    let mut hb_flooded = false;
+    for step in 0..20u64 {
+        if !hb_limiter.record_budget(start + Duration::from_millis(step * 10), HEADER_LEN, 2) {
+            hb_flooded = true;
+            break;
+        }
+    }
+    assert!(hb_flooded);
 }
