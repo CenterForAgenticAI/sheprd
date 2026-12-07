@@ -19,23 +19,17 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.sheprd.deploy.ArchFilter
 import org.sheprd.deploy.CodingAgentChoice
 import org.sheprd.deploy.DigitalOceanCatalog
 import org.sheprd.deploy.DigitalOceanOAuth
 import org.sheprd.deploy.DigitalOceanPendingOAuth
 import org.sheprd.deploy.DigitalOceanStoredAuth
-import org.sheprd.deploy.DropletRegion
 import org.sheprd.deploy.DropletSize
 import org.sheprd.deploy.DropletSizing
 import org.sheprd.deploy.DropletSummary
-import org.sheprd.deploy.ProviderOAuthAvailability
-import org.sheprd.deploy.ProviderPendingOAuth
 import org.sheprd.deploy.ServerCloudInit
 import org.sheprd.deploy.ServerDeployStep
 import org.sheprd.deploy.ServerPreset
-import org.sheprd.deploy.ServerProvider
-import org.sheprd.deploy.ServerProviderOAuth
 import org.sheprd.model.Computer
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.RelayRecord
@@ -45,8 +39,6 @@ import org.sheprd.remote.net.DeviceKey
 import java.util.UUID
 
 data class ServerDeployUiState(
-    val provider: ServerProvider = ServerProvider.DIGITALOCEAN,
-    val archFilter: ArchFilter = ArchFilter.ALL,
     val token: String = "",
     val tokenSaved: Boolean = false,
     val signedInWithOAuth: Boolean = false,
@@ -54,9 +46,9 @@ data class ServerDeployUiState(
     val loadingCatalog: Boolean = false,
     val catalog: DigitalOceanCatalog = DigitalOceanCatalog(),
     val preset: ServerPreset = ServerPreset.FAST,
-    val selectedSizeSlug: String = ServerPreset.FAST.slugFor(ServerProvider.DIGITALOCEAN, ArchFilter.ALL),
-    val region: String = ServerProvider.DIGITALOCEAN.defaultRegion,
-    val serverName: String = ServerCloudInit.defaultServerName(ServerProvider.DIGITALOCEAN.defaultRegion),
+    val selectedSizeSlug: String = ServerPreset.FAST.slug,
+    val region: String = "nyc3",
+    val serverName: String = ServerCloudInit.defaultServerName("nyc3"),
     val customDomain: String = "",
     val selectedAgents: Set<CodingAgentChoice> = setOf(CodingAgentChoice.CLAUDE, CodingAgentChoice.CODEX),
     val addRelayToPhone: Boolean = true,
@@ -65,7 +57,7 @@ data class ServerDeployUiState(
     val completedServerName: String? = null,
     val completedRelayUrl: String? = null,
     val errorMessage: String? = null,
-    val destroyingIds: Set<String> = emptySet(),
+    val destroyingIds: Set<Long> = emptySet(),
 ) {
     val isDeploying: Boolean
         get() = activeStep != null
@@ -73,13 +65,10 @@ data class ServerDeployUiState(
     val hasAccount: Boolean
         get() = tokenSaved || token.isNotBlank()
 
-    val oauthAvailability: ProviderOAuthAvailability
-        get() = ServerProviderOAuth.availability(provider)
-
     val availableSizes: List<DropletSize>
         get() {
-            val live = DropletSizing.sizesForRegion(catalog.sizes, region, archFilter)
-            return live.ifEmpty { ServerPreset.entries.map { it.fallbackSize(provider, archFilter) } }
+            val live = DropletSizing.sizesForRegion(catalog.sizes, region)
+            return live.ifEmpty { ServerPreset.entries.map { it.fallbackSize() } }
         }
 
     val selectedSize: DropletSize?
@@ -87,23 +76,24 @@ data class ServerDeployUiState(
 }
 
 /**
- * Coordinates one-tap full Sheprd server + private relay deployment on Android
- * across DigitalOcean, Hetzner Cloud (ARM64 + x86), Linode (Akamai), and Vultr.
+ * Coordinates one-tap DigitalOcean full Sheprd server + private relay deployment
+ * on Android, using in-app Chrome Custom Tabs OAuth 2.0 PKCE + DCR (with PAT
+ * fallback), keeping all private keys inside Android Keystore / RelayManager,
+ * and registering the ready server directly into [FleetController].
  */
 class ServerDeployController(
     context: Context,
     private val fleet: FleetController,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val tokenStore = ProviderTokenStore(context.applicationContext)
-    private val digitalOceanClient = DigitalOceanClient()
-    private val vultrOAuth = VultrOAuthHttp()
+    private val tokenStore = DigitalOceanTokenStore(context.applicationContext)
+    private val client = DigitalOceanClient()
 
     private val _ui = MutableStateFlow(ServerDeployUiState())
     val ui: StateFlow<ServerDeployUiState> = _ui.asStateFlow()
 
     private var storedAuth: DigitalOceanStoredAuth? = null
-    private var pendingOAuth: ProviderPendingOAuth? = null
+    private var pendingOAuth: DigitalOceanPendingOAuth? = null
     private var signInJob: Job? = null
     private var signInGeneration = 0L
     private var customTabLaunched = false
@@ -112,19 +102,11 @@ class ServerDeployController(
     private var timerJob: Job? = null
     private var loadedInitial = false
 
-    private fun providerClient(provider: ServerProvider): ServerDeployProvider =
-        ServerDeployProviders.clientFor(provider, digitalOceanClient)
-
     fun loadSavedTokenIfNeeded() {
         if (loadedInitial) return
         loadedInitial = true
-        loadSavedTokenFor(_ui.value.provider)
-    }
-
-    private fun loadSavedTokenFor(provider: ServerProvider) {
-        val auth = DigitalOceanStoredAuth.decodeStored(tokenStore.load(provider))
+        val auth = DigitalOceanStoredAuth.decodeStored(tokenStore.load()) ?: return
         storedAuth = auth
-        if (auth == null) return
         _ui.update {
             it.copy(
                 token = if (auth.isOAuth) "" else auth.bearer,
@@ -135,49 +117,8 @@ class ServerDeployController(
         refreshCatalog()
     }
 
-    fun selectProvider(next: ServerProvider) {
-        if (_ui.value.provider == next || _ui.value.isDeploying) return
-        cancelSignIn()
-        storedAuth = null
-        val defaultRegion = next.defaultRegion
-        _ui.update {
-            it.copy(
-                provider = next,
-                archFilter = ArchFilter.ALL,
-                token = "",
-                tokenSaved = false,
-                signedInWithOAuth = false,
-                loadingCatalog = false,
-                catalog = DigitalOceanCatalog(regions = DropletRegion.defaultsFor(next)),
-                preset = ServerPreset.FAST,
-                selectedSizeSlug = ServerPreset.FAST.slugFor(next, ArchFilter.ALL),
-                region = defaultRegion,
-                serverName = ServerCloudInit.defaultServerName(defaultRegion),
-                errorMessage = null,
-                destroyingIds = emptySet(),
-            )
-        }
-        loadSavedTokenFor(next)
-    }
-
-    fun selectArchFilter(next: ArchFilter) {
-        if (_ui.value.archFilter == next || _ui.value.isDeploying) return
-        _ui.update { cur ->
-            val desired = cur.preset.slugFor(cur.provider, next)
-            val resolved = DropletSizing.resolveForRegion(
-                desired,
-                cur.region,
-                cur.catalog.sizes,
-                cur.provider,
-                next,
-            ) ?: desired
-            cur.copy(archFilter = next, selectedSizeSlug = resolved)
-        }
-    }
-
-    /** Starts in-app OAuth 2.0 sign-in via Chrome Custom Tabs (DigitalOcean, Linode, Vultr). */
-    fun signInWithOAuth(context: Context) {
-        val provider = _ui.value.provider
+    /** Starts in-app DigitalOcean OAuth 2.0 PKCE sign-in via Chrome Custom Tabs. */
+    fun signInWithDigitalOcean(context: Context) {
         if (_ui.value.signingIn || _ui.value.isDeploying) return
         signInJob?.cancel()
         val gen = ++signInGeneration
@@ -185,57 +126,22 @@ class ServerDeployController(
         _ui.update { it.copy(signingIn = true, errorMessage = null) }
         signInJob = scope.launch {
             runCatching {
-                when (provider) {
-                    ServerProvider.DIGITALOCEAN -> {
-                        val clientId = digitalOceanClient.registerPublicOAuthClient()
-                        val state = DigitalOceanOAuth.randomUrlSafe(16)
-                        val verifier = DigitalOceanOAuth.randomUrlSafe(32)
-                        val challenge = DigitalOceanOAuth.pkceChallenge(verifier)
-                        val authorizeUrl = DigitalOceanOAuth.buildAuthorizeUrl(
-                            clientId = clientId,
-                            state = state,
-                            challenge = challenge,
-                        )
-                        ProviderPendingOAuth.DigitalOcean(
-                            DigitalOceanPendingOAuth(
-                                clientId = clientId,
-                                redirectUri = DigitalOceanOAuth.MOBILE_REDIRECT_URI,
-                                state = state,
-                                codeVerifier = verifier,
-                                authorizeUrl = authorizeUrl,
-                            ),
-                        )
-                    }
-                    ServerProvider.LINODE -> {
-                        val clientId = ServerProviderOAuth.clientId(ServerProvider.LINODE)
-                            ?: throw DigitalOceanApiException("Linode OAuth client ID is not configured.")
-                        val state = DigitalOceanOAuth.randomUrlSafe(16)
-                        val url = ServerProviderOAuth.buildLinodeAuthorizeUrl(clientId = clientId, state = state)
-                        ProviderPendingOAuth.Linode(clientId = clientId, state = state, authorizeUrl = url)
-                    }
-                    ServerProvider.VULTR -> {
-                        val clientId = ServerProviderOAuth.clientId(ServerProvider.VULTR)
-                            ?: throw DigitalOceanApiException("Vultr OAuth client ID is not configured.")
-                        val state = DigitalOceanOAuth.randomUrlSafe(16)
-                        val verifier = DigitalOceanOAuth.randomUrlSafe(32)
-                        val challenge = DigitalOceanOAuth.pkceChallenge(verifier)
-                        val url = ServerProviderOAuth.buildVultrAuthorizeUrl(
-                            clientId = clientId,
-                            state = state,
-                            codeChallenge = challenge,
-                        )
-                        ProviderPendingOAuth.Vultr(
-                            clientId = clientId,
-                            redirectUri = ServerProviderOAuth.VULTR_MOBILE_REDIRECT_URI,
-                            state = state,
-                            codeVerifier = verifier,
-                            authorizeUrl = url,
-                        )
-                    }
-                    ServerProvider.HETZNER -> throw DigitalOceanApiException(
-                        "Hetzner Cloud does not support OAuth; use an API token.",
-                    )
-                }
+                val clientId = client.registerPublicOAuthClient()
+                val state = DigitalOceanOAuth.randomUrlSafe(16)
+                val verifier = DigitalOceanOAuth.randomUrlSafe(32)
+                val challenge = DigitalOceanOAuth.pkceChallenge(verifier)
+                val authorizeUrl = DigitalOceanOAuth.buildAuthorizeUrl(
+                    clientId = clientId,
+                    state = state,
+                    challenge = challenge,
+                )
+                DigitalOceanPendingOAuth(
+                    clientId = clientId,
+                    redirectUri = DigitalOceanOAuth.MOBILE_REDIRECT_URI,
+                    state = state,
+                    codeVerifier = verifier,
+                    authorizeUrl = authorizeUrl,
+                )
             }.onSuccess { pending ->
                 if (signInGeneration != gen) return@launch
                 pendingOAuth = pending
@@ -249,13 +155,14 @@ class ServerDeployController(
                     _ui.update {
                         it.copy(
                             signingIn = false,
-                            errorMessage = err.message ?: "Could not open ${provider.displayName} sign-in.",
+                            errorMessage = err.message ?: "Could not open DigitalOcean sign-in.",
                         )
                     }
                     return@launch
                 }
+                // Safety timeout if the browser tab is abandoned without returning to this activity.
                 delay(5 * 60_000L)
-                if (signInGeneration == gen && pendingOAuth == pending && _ui.value.signingIn) {
+                if (signInGeneration == gen && pendingOAuth?.state == pending.state && _ui.value.signingIn) {
                     cancelSignIn()
                 }
             }.onFailure { err ->
@@ -266,16 +173,14 @@ class ServerDeployController(
                 _ui.update {
                     it.copy(
                         signingIn = false,
-                        errorMessage = err.message ?: "${provider.displayName} sign-in failed.",
+                        errorMessage = err.message ?: "DigitalOcean sign-in failed.",
                     )
                 }
             }
         }
     }
 
-    /** Backwards-compatible alias. */
-    fun signInWithDigitalOcean(context: Context) = signInWithOAuth(context)
-
+    /** Cancels an in-flight or abandoned DigitalOcean OAuth sign-in so the user can retry. */
     fun cancelSignIn() {
         signInGeneration += 1
         signInJob?.cancel()
@@ -285,50 +190,44 @@ class ServerDeployController(
         _ui.update { it.copy(signingIn = false, loadingCatalog = false) }
     }
 
+    /**
+     * Called from [org.sheprd.remote.MainActivity.onResume]. Because Android delivers
+     * `onNewIntent` (which consumes [pendingOAuth] synchronously) before `onResume`,
+     * reaching `onResume` with [customTabLaunched] and [pendingOAuth] still set means
+     * the user dismissed the Custom Tab without finishing sign-in.
+     */
     fun onActivityResumed() {
         if (customTabLaunched && pendingOAuth != null && _ui.value.signingIn) {
             cancelSignIn()
         }
     }
 
-    /** Completes OAuth when `herdr-remote://oauth/{digitalocean,linode,vultr}` returns. */
+    /** Completes the PKCE code exchange when `herdr-remote://oauth/digitalocean` returns. */
     fun handleOAuthCallback(callbackUrl: String) {
         val pending = pendingOAuth ?: return
         pendingOAuth = null
         customTabLaunched = false
         signInJob?.cancel()
         val gen = ++signInGeneration
-        val provider = pending.provider
+        val codeResult = DigitalOceanOAuth.parseCallback(callbackUrl, pending.state)
+        val code = codeResult.getOrElse { err ->
+            signInJob = null
+            _ui.update { it.copy(signingIn = false, errorMessage = err.message ?: "Sign-in failed.") }
+            return
+        }
         _ui.update { it.copy(signingIn = true, loadingCatalog = true, errorMessage = null) }
         signInJob = scope.launch {
             val auth = runCatching {
-                val tokens = when (pending) {
-                    is ProviderPendingOAuth.DigitalOcean -> {
-                        val code = DigitalOceanOAuth.parseCallback(callbackUrl, pending.pending.state).getOrThrow()
-                        digitalOceanClient.exchangeOAuthCode(
-                            clientId = pending.pending.clientId,
-                            code = code,
-                            redirectUri = pending.pending.redirectUri,
-                            codeVerifier = pending.pending.codeVerifier,
-                        )
-                    }
-                    is ProviderPendingOAuth.Linode -> {
-                        ServerProviderOAuth.parseLinodeCallback(callbackUrl, pending.clientId, pending.state)
-                    }
-                    is ProviderPendingOAuth.Vultr -> {
-                        val code = DigitalOceanOAuth.parseCallback(callbackUrl, pending.state).getOrThrow()
-                        vultrOAuth.exchangeCode(
-                            clientId = pending.clientId,
-                            code = code,
-                            redirectUri = pending.redirectUri,
-                            codeVerifier = pending.codeVerifier,
-                        )
-                    }
-                }
+                val tokens = client.exchangeOAuthCode(
+                    clientId = pending.clientId,
+                    code = code,
+                    redirectUri = pending.redirectUri,
+                    codeVerifier = pending.codeVerifier,
+                )
                 ensureActive()
-                if (signInGeneration != gen || _ui.value.provider != provider) return@runCatching null
+                if (signInGeneration != gen) return@runCatching null
                 val saved = DigitalOceanStoredAuth.OAuth(tokens)
-                tokenStore.save(provider, saved.encodeStored())
+                tokenStore.save(saved.encodeStored())
                 saved
             }.getOrElse { err ->
                 if (err is CancellationException) throw err
@@ -338,14 +237,14 @@ class ServerDeployController(
                         it.copy(
                             signingIn = false,
                             loadingCatalog = false,
-                            errorMessage = err.message ?: "${provider.displayName} sign-in failed.",
+                            errorMessage = err.message ?: "DigitalOcean sign-in failed.",
                         )
                     }
                 }
                 return@launch
             } ?: return@launch
 
-            if (signInGeneration != gen || _ui.value.provider != provider) return@launch
+            if (signInGeneration != gen) return@launch
             storedAuth = auth
             _ui.update {
                 it.copy(
@@ -358,14 +257,14 @@ class ServerDeployController(
             }
 
             runCatching {
-                providerClient(provider).fetchCatalog(auth.tokens.accessToken)
+                client.fetchCatalog(auth.tokens.accessToken)
             }.onSuccess { catalog ->
-                if (signInGeneration != gen || _ui.value.provider != provider) return@launch
+                if (signInGeneration != gen) return@launch
                 signInJob = null
                 applyCatalog(token = "", catalog = catalog, saved = true)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                if (signInGeneration != gen || _ui.value.provider != provider) return@launch
+                if (signInGeneration != gen) return@launch
                 signInJob = null
                 _ui.update {
                     it.copy(
@@ -377,28 +276,21 @@ class ServerDeployController(
         }
     }
 
-    private suspend fun resolveBearerToken(provider: ServerProvider): String {
+    private suspend fun resolveBearerToken(): String {
         val current = storedAuth
         if (current != null) {
             return when (current) {
-                is DigitalOceanStoredAuth.PersonalToken -> digitalOceanClient.cleanToken(current.token)
+                is DigitalOceanStoredAuth.PersonalToken -> client.cleanToken(current.token)
                 is DigitalOceanStoredAuth.OAuth -> {
                     val refreshToken = current.tokens.refreshToken
                     if (current.tokens.isExpiring() && refreshToken != null) {
-                        val refreshed = when (provider) {
-                            ServerProvider.DIGITALOCEAN -> digitalOceanClient.refreshOAuthToken(
-                                current.tokens.clientId,
-                                refreshToken,
-                            )
-                            ServerProvider.VULTR -> vultrOAuth.refresh(
-                                current.tokens.clientId,
-                                refreshToken,
-                            )
-                            ServerProvider.LINODE, ServerProvider.HETZNER -> current.tokens
-                        }
+                        val refreshed = client.refreshOAuthToken(
+                            current.tokens.clientId,
+                            refreshToken,
+                        )
                         val updated = DigitalOceanStoredAuth.OAuth(refreshed)
-                        tokenStore.save(provider, updated.encodeStored())
-                        if (_ui.value.provider == provider) storedAuth = updated
+                        tokenStore.save(updated.encodeStored())
+                        storedAuth = updated
                         refreshed.accessToken
                     } else {
                         current.tokens.accessToken
@@ -406,10 +298,10 @@ class ServerDeployController(
                 }
             }
         }
-        val cleaned = digitalOceanClient.cleanToken(_ui.value.token)
+        val cleaned = client.cleanToken(_ui.value.token)
         val auth = DigitalOceanStoredAuth.PersonalToken(cleaned)
-        tokenStore.save(provider, auth.encodeStored())
-        if (_ui.value.provider == provider) storedAuth = auth
+        tokenStore.save(auth.encodeStored())
+        storedAuth = auth
         return cleaned
     }
 
@@ -438,14 +330,7 @@ class ServerDeployController(
 
     fun selectPreset(preset: ServerPreset) {
         _ui.update { cur ->
-            val desired = preset.slugFor(cur.provider, cur.archFilter)
-            val resolved = DropletSizing.resolveForRegion(
-                desired,
-                cur.region,
-                cur.catalog.sizes,
-                cur.provider,
-                cur.archFilter,
-            ) ?: desired
+            val resolved = DropletSizing.resolveForRegion(preset.slug, cur.region, cur.catalog.sizes) ?: preset.slug
             cur.copy(preset = preset, selectedSizeSlug = resolved)
         }
     }
@@ -456,13 +341,8 @@ class ServerDeployController(
 
     fun selectRegion(region: String) {
         _ui.update { cur ->
-            val resolved = DropletSizing.resolveForRegion(
-                cur.selectedSizeSlug,
-                region,
-                cur.catalog.sizes,
-                cur.provider,
-                cur.archFilter,
-            ) ?: cur.selectedSizeSlug
+            val resolved = DropletSizing.resolveForRegion(cur.selectedSizeSlug, region, cur.catalog.sizes)
+                ?: cur.selectedSizeSlug
             cur.copy(
                 region = region,
                 selectedSizeSlug = resolved,
@@ -472,10 +352,9 @@ class ServerDeployController(
     }
 
     fun saveTokenAndRefresh() {
-        val provider = _ui.value.provider
         val raw = _ui.value.token.trim()
         if (raw.isEmpty()) {
-            _ui.update { it.copy(errorMessage = "Enter a valid ${provider.displayName} API token.") }
+            _ui.update { it.copy(errorMessage = "Enter a valid DigitalOcean API token.") }
             return
         }
         cancelSignIn()
@@ -483,67 +362,59 @@ class ServerDeployController(
         _ui.update { it.copy(loadingCatalog = true, errorMessage = null) }
         scope.launch {
             runCatching {
-                val cleaned = digitalOceanClient.cleanToken(raw)
-                val catalog = providerClient(provider).fetchCatalog(cleaned)
+                val cleaned = client.cleanToken(raw)
+                val catalog = client.fetchCatalog(cleaned)
                 ensureActive()
-                if (signInGeneration != gen || _ui.value.provider != provider) return@runCatching null
+                if (signInGeneration != gen) return@runCatching null
                 val auth = DigitalOceanStoredAuth.PersonalToken(cleaned)
-                tokenStore.save(provider, auth.encodeStored())
+                tokenStore.save(auth.encodeStored())
                 Triple(auth, cleaned, catalog)
             }.onSuccess { result ->
                 val (auth, cleaned, catalog) = result ?: return@launch
-                if (signInGeneration != gen || _ui.value.provider != provider) return@launch
+                if (signInGeneration != gen) return@launch
                 storedAuth = auth
                 _ui.update { it.copy(signedInWithOAuth = false) }
                 applyCatalog(cleaned, catalog, saved = true)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
-                if (signInGeneration != gen || _ui.value.provider != provider) return@launch
+                if (signInGeneration != gen) return@launch
                 _ui.update { it.copy(loadingCatalog = false, errorMessage = err.message ?: "Failed to load account.") }
             }
         }
     }
 
     fun refreshCatalog() {
-        val provider = _ui.value.provider
         if (!_ui.value.hasAccount) return
         _ui.update { it.copy(loadingCatalog = true, errorMessage = null) }
         scope.launch {
             runCatching {
-                val bearer = resolveBearerToken(provider)
-                providerClient(provider).fetchCatalog(bearer)
+                val bearer = resolveBearerToken()
+                client.fetchCatalog(bearer)
             }
-                .onSuccess { catalog ->
-                    if (_ui.value.provider == provider) {
-                        applyCatalog(_ui.value.token, catalog, saved = _ui.value.tokenSaved)
-                    }
-                }
+                .onSuccess { catalog -> applyCatalog(_ui.value.token, catalog, saved = _ui.value.tokenSaved) }
                 .onFailure { err ->
-                    if (_ui.value.provider == provider) {
-                        _ui.update { it.copy(loadingCatalog = false, errorMessage = err.message ?: "Failed to load account.") }
-                    }
+                    _ui.update { it.copy(loadingCatalog = false, errorMessage = err.message ?: "Failed to load account.") }
                 }
         }
     }
 
     fun forgetToken() {
-        val provider = _ui.value.provider
         val old = storedAuth
         cancelSignIn()
         storedAuth = null
-        tokenStore.clear(provider)
+        tokenStore.clear()
         _ui.update {
             it.copy(
                 token = "",
                 tokenSaved = false,
                 signedInWithOAuth = false,
                 signingIn = false,
-                catalog = DigitalOceanCatalog(regions = DropletRegion.defaultsFor(provider)),
+                catalog = DigitalOceanCatalog(),
                 errorMessage = null,
             )
         }
-        if (old is DigitalOceanStoredAuth.OAuth && provider == ServerProvider.DIGITALOCEAN) {
-            scope.launch { digitalOceanClient.revokeOAuthToken(old.tokens.accessToken) }
+        if (old is DigitalOceanStoredAuth.OAuth) {
+            scope.launch { client.revokeOAuthToken(old.tokens.accessToken) }
         }
     }
 
@@ -552,12 +423,10 @@ class ServerDeployController(
         if (snap.isDeploying) return
 
         val gen = ++deployGeneration
-        val provider = snap.provider
-        val client = providerClient(provider)
-
+        // Immediate synchronous feedback before any network call.
         _ui.update {
             it.copy(
-                activeStep = ServerDeployStep.CreatingServer(provider),
+                activeStep = ServerDeployStep.CreatingDroplet,
                 elapsedSeconds = 0,
                 completedServerName = null,
                 completedRelayUrl = null,
@@ -567,13 +436,14 @@ class ServerDeployController(
         startTimer(gen)
 
         deployJob = scope.launch {
-            var createdServer: DropletSummary? = null
+            var createdDroplet: DropletSummary? = null
             var bearerForCleanup: String? = null
             try {
-                val token = resolveBearerToken(provider)
+                val token = resolveBearerToken()
                 bearerForCleanup = token
                 _ui.update { it.copy(tokenSaved = true) }
 
+                // Generate device & relay keys locally; private halves NEVER leave Android.
                 val deviceKey = DeviceKey.create()
                 val deviceId = UUID.randomUUID().toString().replace("-", "")
                 val relayKeys = fleet.relayManager.createEphemeralKeys()
@@ -583,13 +453,8 @@ class ServerDeployController(
                     snap.serverName.ifBlank { ServerCloudInit.defaultServerName(snap.region) },
                 )
                 val customDomain = ServerCloudInit.normalizeDomain(snap.customDomain.ifBlank { null })
-                val sizeSlug = DropletSizing.resolveForRegion(
-                    snap.selectedSizeSlug,
-                    snap.region,
-                    snap.catalog.sizes,
-                    provider,
-                    snap.archFilter,
-                ) ?: throw DigitalOceanApiException("Selected size is unavailable in ${snap.region}.")
+                val sizeSlug = DropletSizing.resolveForRegion(snap.selectedSizeSlug, snap.region, snap.catalog.sizes)
+                    ?: throw DigitalOceanApiException("Selected droplet size is unavailable in ${snap.region}.")
 
                 val listenToken = ServerCloudInit.randomSecret()
                 val bootstrapSecret = ServerCloudInit.randomSecret()
@@ -611,17 +476,15 @@ class ServerDeployController(
                 )
 
                 ensureActive()
-                val created = client.createServer(
+                val created = client.createDroplet(
                     token = token,
-                    spec = CreateServerSpec(
-                        name = serverName,
-                        region = snap.region,
-                        size = sizeSlug,
-                        sshKeys = snap.catalog.sshKeys,
-                        userData = userData,
-                    ),
+                    name = serverName,
+                    region = snap.region,
+                    size = sizeSlug,
+                    sshKeys = snap.catalog.sshKeys.map { it.id },
+                    userData = userData,
                 )
-                createdServer = created
+                createdDroplet = created
                 upsertDroplet(created)
                 ensureActive()
 
@@ -629,7 +492,7 @@ class ServerDeployController(
                     _ui.update { it.copy(activeStep = ServerDeployStep.WaitingForIp(created.name)) }
                 }
                 val active = client.waitForPublicIp(token, created.id)
-                createdServer = active
+                createdDroplet = active
                 upsertDroplet(active)
                 val ip = active.ipv4 ?: throw DigitalOceanApiException("No public IP assigned.")
                 val relayUrl = customDomain?.let { "https://$it" }
@@ -638,7 +501,7 @@ class ServerDeployController(
                 if (deployGeneration == gen) {
                     _ui.update { it.copy(activeStep = ServerDeployStep.BootingAndInstalling(ip, relayUrl)) }
                 }
-                val info = digitalOceanClient.pollBootstrap(
+                val info = client.pollBootstrap(
                     relayUrl = relayUrl,
                     bootstrapSecret = bootstrapSecret,
                     onRelayUp = {
@@ -718,11 +581,11 @@ class ServerDeployController(
                     finishDeploy(gen)
                 }
             } catch (_: CancellationException) {
-                val created = createdServer
+                val created = createdDroplet
                 val bearer = bearerForCleanup
                 if (created != null && bearer != null) {
                     withContext(NonCancellable) {
-                        runCatching { client.destroyServer(bearer, created.id) }
+                        runCatching { client.destroyDroplet(bearer, created.id) }
                             .onSuccess {
                                 _ui.update { cur ->
                                     cur.copy(
@@ -757,8 +620,8 @@ class ServerDeployController(
         _ui.update { it.copy(destroyingIds = it.destroyingIds + droplet.id, errorMessage = null) }
         scope.launch {
             runCatching {
-                val bearer = resolveBearerToken(droplet.provider)
-                providerClient(droplet.provider).destroyServer(bearer, droplet.id)
+                val bearer = resolveBearerToken()
+                client.destroyDroplet(bearer, droplet.id)
             }
                 .onSuccess {
                     _ui.update { cur ->
@@ -774,7 +637,7 @@ class ServerDeployController(
                     _ui.update { cur ->
                         cur.copy(
                             destroyingIds = cur.destroyingIds - droplet.id,
-                            errorMessage = err.message ?: "Failed to destroy server.",
+                            errorMessage = err.message ?: "Failed to destroy droplet.",
                         )
                     }
                 }
@@ -788,13 +651,8 @@ class ServerDeployController(
             } else {
                 catalog.regions.firstOrNull()?.slug ?: cur.region
             }
-            val nextSize = DropletSizing.resolveForRegion(
-                cur.selectedSizeSlug,
-                nextRegion,
-                catalog.sizes,
-                cur.provider,
-                cur.archFilter,
-            ) ?: cur.selectedSizeSlug
+            val nextSize = DropletSizing.resolveForRegion(cur.selectedSizeSlug, nextRegion, catalog.sizes)
+                ?: cur.selectedSizeSlug
             cur.copy(
                 token = token,
                 tokenSaved = saved,

@@ -445,7 +445,6 @@ if [ -n "$CUSTOM_DOMAIN" ]; then
   DOMAIN="$CUSTOM_DOMAIN"
 else
   IP=$(curl -fsS --max-time 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \
-    || curl -fsS --max-time 3 http://169.254.169.254/hetzner/v1/metadata/public-ipv4 2>/dev/null | cut -d/ -f1 \
     || curl -fsS --max-time 3 http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null \
     || curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null \
     || curl -fsS --max-time 5 https://ifconfig.me/ip)
@@ -833,17 +832,4 @@ runcmd:
   - /opt/sheprd-server/setup.sh
 "#
     ))
-}
-
-/// Gzip-compresses a rendered `#cloud-config` YAML document. Standard
-/// `cloud-init` natively detects gzip magic bytes (`\x1f\x8b`), which keeps
-/// base64-encoded `user_data` comfortably below Linode's 16 KiB Metadata limit.
-pub fn gzip_cloud_init(yaml: &str) -> Result<Vec<u8>> {
-    use flate2::{Compression, write::GzEncoder};
-    use std::io::Write;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
-    encoder
-        .write_all(yaml.as_bytes())
-        .map_err(|e| Error::Format(e.to_string()))?;
-    encoder.finish().map_err(|e| Error::Format(e.to_string()))
 }

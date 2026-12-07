@@ -1,24 +1,22 @@
-//! Rendering for Settings > Remote control > Deploy Server across
-//! DigitalOcean, Hetzner Cloud (ARM64 + x86), Linode (Akamai), and Vultr.
+//! Rendering for Settings > Remote control > Deploy Server.
 // i18n: migrated
 
-use super::{
-    SettingsWindow,
-    render_widgets::{pill, preset_chip, primary_button, progress_card, size_row},
+use super::{DO_TOKENS_URL, SettingsWindow};
+use crate::{
+    config::{Theme, corners},
+    direction::Logical,
+    i18n::fl,
+    settings_window::ui,
 };
-use crate::{config::corners, direction::Logical, i18n::fl, settings_window::ui};
 use gpui::{prelude::*, *};
 use sheprd_remote::server_deploy::{
-    self, ArchFilter, CodingAgent, DeployStep, OAuthAvailability, ServerPreset, ServerProvider,
-    ServerSummary,
+    BootstrapStepState, CodingAgent, DeployStep, DropletSummary, ServerPreset,
 };
 
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_server_deploy(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let sd = &self.remote.server_deploy;
-        let provider = sd.provider;
-        let provider_name = provider.display_name();
         let busy = sd.deploying.is_some();
 
         let mut page = div()
@@ -27,186 +25,115 @@ impl SettingsWindow {
             .flex_col()
             .gap(px(4.));
 
-        // 0. Cloud provider selector
-        let provider_pills = div().row().flex_wrap().gap(px(6.)).py(px(8.)).children(
-            ServerProvider::ALL.iter().copied().map(|p| {
-                let active = p == provider;
-                pill(
-                    theme,
-                    format!("server-deploy-provider-{}", p.id()),
-                    p.display_name().to_owned(),
-                    active,
-                    !busy,
+        // 1. Account card: 1-click DigitalOcean OAuth + collapsible API token fallback
+        let signing_in = sd.signing_in_cancel.is_some();
+        let oauth_desc = if sd.signed_in_oauth {
+            fl!("server-deploy-oauth-signed-in")
+        } else if sd.token_saved {
+            fl!("server-deploy-token-saved")
+        } else {
+            fl!("server-deploy-oauth-note")
+        };
+
+        let mut oauth_controls = div()
+            .row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .pb(px(10.));
+        if sd.token_saved {
+            oauth_controls = oauth_controls
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-oauth-refresh",
+                        if sd.loading_catalog {
+                            fl!("server-deploy-token-loading")
+                        } else {
+                            fl!("server-deploy-token-refresh")
+                        },
+                        !sd.loading_catalog && !busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_do_catalog(cx))),
                 )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.select_server_provider(p, cx);
-                }))
-            }),
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-oauth-sign-out",
+                        fl!("server-deploy-oauth-sign-out"),
+                        !busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.forget_do_token(cx))),
+                );
+        } else if signing_in {
+            oauth_controls = oauth_controls
+                .child(ui::button(
+                    theme,
+                    "server-deploy-oauth-busy",
+                    fl!("server-deploy-oauth-signing-in"),
+                    false,
+                ))
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-oauth-cancel",
+                        fl!("server-deploy-cancel"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_do_sign_in(cx))),
+                );
+        } else {
+            oauth_controls = oauth_controls.child(
+                div()
+                    .id("server-deploy-oauth-btn")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .rounded(px(corners::CONTROL))
+                    .bg(crate::menu::accent(theme))
+                    .text_color(rgb(theme.background))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.9))
+                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_digitalocean(cx)))
+                    .child(fl!("server-deploy-oauth-button")),
+            );
+        }
+        oauth_controls = oauth_controls.child(
+            ui::button(
+                theme,
+                "server-deploy-token-toggle",
+                if sd.show_token_fallback {
+                    fl!("server-deploy-oauth-token-toggle-hide")
+                } else {
+                    fl!("server-deploy-oauth-token-toggle-show")
+                },
+                !busy && !signing_in,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.remote.server_deploy.show_token_fallback =
+                    !this.remote.server_deploy.show_token_fallback;
+                cx.notify();
+            })),
         );
-        let provider_card = ui::card(theme)
+
+        let mut account_card = ui::card(theme)
             .child(
                 ui::row(
                     theme,
-                    "server-deploy-provider",
-                    fl!("server-deploy-provider-label"),
+                    "server-deploy-oauth",
+                    fl!("server-deploy-oauth-title"),
                 )
-                .description(fl!("server-deploy-provider-note"))
+                .description(oauth_desc)
                 .last(),
             )
-            .child(provider_pills);
-        page = page
-            .child(ui::section(
-                theme,
-                &fl!("server-deploy-section-provider"),
-                None,
-            ))
-            .child(provider_card);
+            .child(oauth_controls);
 
-        // 1. Account card: OAuth (when supported & configured) + API token fallback
-        let oauth_avail = server_deploy::oauth_availability(provider);
-        let signing_in = sd.signing_in_cancel.is_some();
-        let mut account_card = ui::card(theme);
-
-        match oauth_avail {
-            OAuthAvailability::Ready => {
-                let oauth_desc = if sd.signed_in_oauth {
-                    fl!("server-deploy-oauth-signed-in", provider = provider_name)
-                } else if sd.token_saved {
-                    fl!("server-deploy-token-saved")
-                } else {
-                    fl!("server-deploy-oauth-note", provider = provider_name)
-                };
-                let mut oauth_controls = div()
-                    .row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.))
-                    .pb(px(10.));
-                if sd.token_saved {
-                    oauth_controls = oauth_controls
-                        .child(
-                            ui::button(
-                                theme,
-                                "server-deploy-oauth-refresh",
-                                if sd.loading_catalog {
-                                    fl!("server-deploy-token-loading")
-                                } else {
-                                    fl!("server-deploy-token-refresh")
-                                },
-                                !sd.loading_catalog && !busy,
-                            )
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.refresh_provider_catalog(cx)),
-                            ),
-                        )
-                        .child(
-                            ui::button(
-                                theme,
-                                "server-deploy-oauth-sign-out",
-                                fl!("server-deploy-oauth-sign-out"),
-                                !busy,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.forget_provider_token(cx))),
-                        );
-                } else if signing_in {
-                    oauth_controls = oauth_controls
-                        .child(ui::button(
-                            theme,
-                            "server-deploy-oauth-busy",
-                            fl!("server-deploy-oauth-signing-in"),
-                            false,
-                        ))
-                        .child(
-                            ui::button(
-                                theme,
-                                "server-deploy-oauth-cancel",
-                                fl!("server-deploy-cancel"),
-                                true,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_oauth_sign_in(cx))),
-                        );
-                } else {
-                    oauth_controls = oauth_controls.child(
-                        div()
-                            .id("server-deploy-oauth-btn")
-                            .px(px(12.))
-                            .py(px(6.))
-                            .rounded(px(corners::CONTROL))
-                            .bg(crate::menu::accent(theme))
-                            .text_color(rgb(theme.background))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.9))
-                            .on_click(cx.listener(|this, _, _, cx| this.sign_in_provider_oauth(cx)))
-                            .child(fl!("server-deploy-oauth-button", provider = provider_name)),
-                    );
-                }
-                oauth_controls = oauth_controls.child(
-                    ui::button(
-                        theme,
-                        "server-deploy-token-toggle",
-                        if sd.show_token_fallback {
-                            fl!("server-deploy-oauth-token-toggle-hide")
-                        } else {
-                            fl!("server-deploy-oauth-token-toggle-show")
-                        },
-                        !busy && !signing_in,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.remote.server_deploy.show_token_fallback =
-                            !this.remote.server_deploy.show_token_fallback;
-                        cx.notify();
-                    })),
-                );
-                account_card = account_card
-                    .child(
-                        ui::row(
-                            theme,
-                            "server-deploy-oauth",
-                            fl!("server-deploy-oauth-title", provider = provider_name),
-                        )
-                        .description(oauth_desc)
-                        .last(),
-                    )
-                    .child(oauth_controls);
-            }
-            OAuthAvailability::NeedsClientId {
-                apps_url, env_var, ..
-            } => {
-                account_card = account_card.child(
-                    ui::row(
-                        theme,
-                        "server-deploy-oauth-setup",
-                        fl!("server-deploy-oauth-title", provider = provider_name),
-                    )
-                    .description(fl!(
-                        "server-deploy-oauth-setup-needed",
-                        provider = provider_name,
-                        env = env_var
-                    ))
-                    .control(
-                        ui::button(
-                            theme,
-                            "server-deploy-oauth-apps",
-                            fl!("server-deploy-oauth-apps-link"),
-                            true,
-                        )
-                        .on_click(move |_, _, cx| cx.open_url(apps_url)),
-                    ),
-                );
-            }
-            OAuthAvailability::Unsupported => {}
-        }
-
-        let show_token_row =
-            sd.show_token_fallback || !matches!(oauth_avail, OAuthAvailability::Ready);
-        if show_token_row {
-            let tokens_url = provider.tokens_url();
+        if sd.show_token_fallback {
             let token_desc = if sd.token_saved && !sd.signed_in_oauth {
                 fl!("server-deploy-token-saved")
             } else {
-                provider.token_hint().to_owned()
+                fl!("server-deploy-token-needed")
             };
             let mut token_controls = div()
                 .row()
@@ -230,9 +157,7 @@ impl SettingsWindow {
                         },
                         !sd.loading_catalog && !busy,
                     )
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.save_provider_token_and_refresh(cx)),
-                    ),
+                    .on_click(cx.listener(|this, _, _, cx| this.save_do_token_and_refresh(cx))),
                 )
                 .child(
                     ui::button(
@@ -241,28 +166,18 @@ impl SettingsWindow {
                         fl!("server-deploy-token-get"),
                         true,
                     )
-                    .on_click(move |_, _, cx| cx.open_url(tokens_url)),
+                    .on_click(|_, _, cx| cx.open_url(DO_TOKENS_URL)),
                 );
             if sd.token_saved && !sd.signed_in_oauth {
-                token_controls = token_controls
-                    .child(
-                        ui::button(
-                            theme,
-                            "server-deploy-token-refresh",
-                            fl!("server-deploy-token-refresh"),
-                            !sd.loading_catalog && !busy,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.refresh_provider_catalog(cx))),
+                token_controls = token_controls.child(
+                    ui::button(
+                        theme,
+                        "server-deploy-token-forget",
+                        fl!("server-deploy-token-forget"),
+                        !busy,
                     )
-                    .child(
-                        ui::button(
-                            theme,
-                            "server-deploy-token-forget",
-                            fl!("server-deploy-token-forget"),
-                            !busy,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.forget_provider_token(cx))),
-                    );
+                    .on_click(cx.listener(|this, _, _, cx| this.forget_do_token(cx))),
+                );
             }
             account_card = account_card
                 .child(
@@ -280,19 +195,19 @@ impl SettingsWindow {
         page = page
             .child(ui::section(
                 theme,
-                &fl!("server-deploy-section-account", provider = provider_name),
+                &fl!("server-deploy-section-account"),
                 None,
             ))
             .child(account_card);
 
-        // 2. Beefy presets + optional Hetzner ARM64/x86 architecture toggle + all sizes + region
+        // 2. Beefy presets + all sizes up to the biggest droplets + region
         let sizes = self.available_server_sizes();
         let (effective_slug, effective_size) = self.resolved_server_size();
         let effective_detail = effective_size.map(|s| s.label()).unwrap_or_else(|| {
             ServerPreset::ALL
                 .iter()
-                .find(|p| p.slug_for(provider, sd.arch_filter) == effective_slug)
-                .map(|p| p.fallback_size_for(provider, sd.arch_filter).label())
+                .find(|p| p.slug() == effective_slug)
+                .map(|p| p.fallback_size().label())
                 .unwrap_or_else(|| effective_slug.clone())
         });
         let selected_summary = if effective_slug != sd.selected_size {
@@ -310,14 +225,14 @@ impl SettingsWindow {
         };
         let presets_grid = div().row().flex_wrap().gap(px(6.)).py(px(8.)).children(
             ServerPreset::ALL.iter().copied().map(|preset| {
-                let selected = effective_slug == preset.slug_for(provider, sd.arch_filter);
-                preset_chip(theme, provider, sd.arch_filter, preset, selected, !busy).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                let selected = effective_slug == preset.slug();
+                preset_chip(theme, preset, selected, !busy).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         if this.remote.server_deploy.deploying.is_none() {
                             this.select_server_preset(preset, cx);
                         }
-                    }),
-                )
+                    },
+                ))
             }),
         );
 
@@ -326,42 +241,14 @@ impl SettingsWindow {
         } else {
             fl!("server-deploy-all-sizes-toggle-show", count = sizes.len())
         };
-        let mut spec_card = ui::card(theme);
-        if provider.supports_arch_choice() {
-            let arch_pills =
-                div()
-                    .row()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(ArchFilter::ALL.iter().copied().map(|arch| {
-                        let active = sd.arch_filter == arch;
-                        pill(
-                            theme,
-                            format!("server-deploy-arch-{:?}", arch),
-                            arch.label().to_owned(),
-                            active,
-                            !busy,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.remote.server_deploy.deploying.is_none() {
-                                this.select_server_arch(arch, cx);
-                            }
-                        }))
-                    }));
-            spec_card = spec_card.child(
-                ui::row(theme, "server-deploy-arch", fl!("server-deploy-arch-label"))
-                    .description(fl!("server-deploy-arch-note"))
-                    .control(arch_pills),
-            );
-        }
-        spec_card = spec_card
+        let mut spec_card = ui::card(theme)
             .child(
                 ui::row(
                     theme,
                     "server-deploy-presets",
                     fl!("server-deploy-presets-label"),
                 )
-                .description(fl!("server-deploy-presets-note", provider = provider_name))
+                .description(fl!("server-deploy-presets-note"))
                 .control(
                     ui::button(
                         theme,
@@ -565,7 +452,7 @@ impl SettingsWindow {
                 .step
                 .lock()
                 .map(|s| s.clone())
-                .unwrap_or(DeployStep::CreatingServer { provider });
+                .unwrap_or(DeployStep::CreatingDroplet);
             let elapsed = active.started.elapsed().as_secs();
             page = page.child(progress_card(theme, &step, elapsed));
         }
@@ -628,26 +515,26 @@ impl SettingsWindow {
             );
         }
 
-        // 5. Running Sheprd servers on the user's cloud account
+        // 5. Running Sheprd server droplets on the user's DigitalOcean account
         let mut active_card = ui::card(theme);
-        if sd.catalog.servers.is_empty() {
+        if sd.catalog.droplets.is_empty() {
             active_card = active_card.child(
                 div()
                     .py(px(10.))
                     .text_size(px(11.))
                     .text_color(rgb(theme.subtext()))
-                    .child(fl!("server-deploy-active-empty", provider = provider_name)),
+                    .child(fl!("server-deploy-active-empty")),
             );
         } else {
-            let total = sd.catalog.servers.len();
-            for (index, server) in sd.catalog.servers.iter().enumerate() {
-                active_card = active_card.child(self.server_row(server, index + 1 == total, cx));
+            let total = sd.catalog.droplets.len();
+            for (index, droplet) in sd.catalog.droplets.iter().enumerate() {
+                active_card = active_card.child(self.droplet_row(droplet, index + 1 == total, cx));
             }
         }
         page = page
             .child(ui::section(
                 theme,
-                &fl!("server-deploy-section-active", provider = provider_name),
+                &fl!("server-deploy-section-active"),
                 None,
             ))
             .child(active_card);
@@ -655,19 +542,19 @@ impl SettingsWindow {
         page
     }
 
-    fn server_row(&self, server: &ServerSummary, last: bool, cx: &mut Context<Self>) -> ui::Row {
+    fn droplet_row(&self, droplet: &DropletSummary, last: bool, cx: &mut Context<Self>) -> ui::Row {
         let theme = &self.theme;
         let sd = &self.remote.server_deploy;
-        let id = server.id.clone();
+        let id = droplet.id;
         let destroying = sd.destroying.contains(&id);
-        let confirming = sd.confirming_destroy.as_deref() == Some(id.as_str());
-        let ip_part = server.ipv4.as_deref().unwrap_or("pending IP");
+        let confirming = sd.confirming_destroy == Some(id);
+        let ip_part = droplet.ipv4.as_deref().unwrap_or("pending IP");
         let desc = format!(
             "{} · {} vCPU · {} GB · {} · {}",
-            server.size_slug,
-            server.vcpus,
-            server.memory_gb(),
-            server.region,
+            droplet.size_slug,
+            droplet.vcpus,
+            droplet.memory_gb(),
+            droplet.region,
             ip_part
         );
         let control = if destroying {
@@ -679,7 +566,6 @@ impl SettingsWindow {
             )
             .into_any_element()
         } else if confirming {
-            let id_confirm = id.clone();
             div()
                 .row()
                 .gap(px(6.))
@@ -690,9 +576,7 @@ impl SettingsWindow {
                         fl!("server-deploy-destroy-confirm"),
                         true,
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.destroy_server(id_confirm.clone(), cx);
-                    })),
+                    .on_click(cx.listener(move |this, _, _, cx| this.destroy_do_droplet(id, cx))),
                 )
                 .child(
                     ui::button(
@@ -708,7 +592,6 @@ impl SettingsWindow {
                 )
                 .into_any_element()
         } else {
-            let id_ask = id.clone();
             ui::button(
                 theme,
                 format!("server-deploy-destroy-{id}"),
@@ -716,15 +599,15 @@ impl SettingsWindow {
                 true,
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.remote.server_deploy.confirming_destroy = Some(id_ask.clone());
+                this.remote.server_deploy.confirming_destroy = Some(id);
                 cx.notify();
             }))
             .into_any_element()
         };
         let mut row = ui::row(
             theme,
-            format!("server-deploy-server-{id}"),
-            server.name.clone(),
+            format!("server-deploy-droplet-{id}"),
+            droplet.name.clone(),
         )
         .description(desc)
         .control(control);
@@ -733,4 +616,245 @@ impl SettingsWindow {
         }
         row
     }
+}
+
+fn preset_chip(
+    theme: &Theme,
+    preset: ServerPreset,
+    selected: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    let border = if selected {
+        theme.primary()
+    } else {
+        theme.active
+    };
+    let mut el = div()
+        .id(SharedString::from(format!(
+            "server-deploy-preset-{}",
+            preset.slug()
+        )))
+        .role(Role::Button)
+        .px(px(10.))
+        .py(px(7.))
+        .rounded(px(corners::CONTROL))
+        .border_1()
+        .border_color(rgb(border))
+        .bg(rgb(if selected {
+            theme.active
+        } else {
+            theme.background
+        }))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(preset.title()),
+        )
+        .child(
+            div()
+                .text_size(px(10.))
+                .text_color(rgb(theme.subtext()))
+                .child(preset.summary()),
+        );
+    if enabled {
+        el = el.cursor_pointer().hover(|s| s.opacity(0.88));
+    } else {
+        el = el.opacity(0.5);
+    }
+    el
+}
+
+fn size_row(
+    theme: &Theme,
+    label: String,
+    tier: &str,
+    selected: bool,
+    enabled: bool,
+) -> Stateful<Div> {
+    let mut el = div()
+        .id(SharedString::from(format!("server-deploy-size-{label}")))
+        .role(Role::Button)
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(corners::CONTROL))
+        .border_1()
+        .border_color(rgb(if selected {
+            theme.primary()
+        } else {
+            theme.active
+        }))
+        .bg(rgb(if selected {
+            theme.active
+        } else {
+            theme.background
+        }))
+        .row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(div().text_size(px(11.)).child(label))
+        .child(
+            div()
+                .text_size(px(10.))
+                .text_color(rgb(theme.subtext()))
+                .child(tier.to_owned()),
+        );
+    if enabled {
+        el = el.cursor_pointer().hover(|s| s.opacity(0.88));
+    }
+    el
+}
+
+fn pill(theme: &Theme, id: String, label: String, active: bool, enabled: bool) -> Stateful<Div> {
+    let mut el = div()
+        .id(SharedString::from(id))
+        .role(Role::Button)
+        .px(px(9.))
+        .py(px(4.))
+        .rounded(px(corners::CONTROL))
+        .border_1()
+        .border_color(rgb(if active {
+            theme.primary()
+        } else {
+            theme.active
+        }))
+        .bg(rgb(if active {
+            theme.active
+        } else {
+            theme.background
+        }))
+        .text_size(px(11.))
+        .child(label);
+    if enabled {
+        el = el.cursor_pointer().hover(|s| s.opacity(0.88));
+    } else {
+        el = el.opacity(0.5);
+    }
+    el
+}
+
+fn primary_button(theme: &Theme, id: &'static str, label: String, enabled: bool) -> Stateful<Div> {
+    let fill = theme.primary();
+    let ink = theme.text_on(fill);
+    let mut el = div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .role(Role::Button)
+        .px(px(14.))
+        .py(px(7.))
+        .rounded(px(corners::CONTROL))
+        .border_1()
+        .border_color(rgb(fill))
+        .bg(rgb(fill))
+        .text_color(rgb(ink))
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label);
+    if enabled {
+        el = el.cursor_pointer().hover(|s| s.opacity(0.85));
+    } else {
+        el = el.opacity(0.5);
+    }
+    el
+}
+
+fn progress_card(theme: &Theme, step: &DeployStep, elapsed_secs: u64) -> Div {
+    let status = step.bootstrap_status();
+    let label = status
+        .map(|s| s.message.trim())
+        .filter(|m| !m.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| match step {
+            DeployStep::CreatingDroplet => fl!("server-deploy-step-creating"),
+            DeployStep::WaitingForIp { droplet } => {
+                fl!(
+                    "server-deploy-step-waiting-ip",
+                    name = droplet.name.as_str()
+                )
+            }
+            DeployStep::BootingAndInstalling { ip, .. } => {
+                fl!("server-deploy-step-booting", ip = ip.as_str())
+            }
+            DeployStep::WaitingForServer { .. } => fl!("server-deploy-step-waiting-server"),
+            DeployStep::Finishing => fl!("server-deploy-step-finishing"),
+        });
+    let pct = (step.progress() * 100.0).clamp(5.0, 100.0);
+    let mut card = div()
+        .mt(px(10.))
+        .p(px(12.))
+        .rounded(px(corners::PANEL))
+        .border_1()
+        .border_color(rgb(theme.active))
+        .bg(rgb(theme.surface))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .row()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(rgb(theme.subtext()))
+                        .child(fl!("server-deploy-elapsed", seconds = elapsed_secs)),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .h(px(4.))
+                .rounded(px(2.))
+                .bg(rgb(theme.active))
+                .child(
+                    div()
+                        .h_full()
+                        .w(relative(pct / 100.0))
+                        .rounded(px(2.))
+                        .bg(rgb(theme.primary())),
+                ),
+        );
+
+    if let Some(status) = status
+        && !status.steps.is_empty()
+    {
+        let mut list = div().flex().flex_col().gap(px(4.)).pt(px(2.));
+        for item in &status.steps {
+            let (glyph, glyph_color, text_color) = match item.state {
+                BootstrapStepState::Done => ("✓", theme.ink(theme.palette[2]), theme.subtext()),
+                BootstrapStepState::Running => ("●", theme.primary(), theme.foreground),
+                BootstrapStepState::Failed => (
+                    "✕",
+                    theme.ink(theme.palette[1]),
+                    theme.ink(theme.palette[1]),
+                ),
+                BootstrapStepState::Pending | BootstrapStepState::Unknown => {
+                    ("○", theme.subtext(), theme.subtext())
+                }
+            };
+            list = list.child(
+                div()
+                    .row()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(11.))
+                    .child(div().w(px(12.)).text_color(rgb(glyph_color)).child(glyph))
+                    .child(div().text_color(rgb(text_color)).child(item.label.clone())),
+            );
+        }
+        card = card.child(list);
+    }
+
+    card
 }
