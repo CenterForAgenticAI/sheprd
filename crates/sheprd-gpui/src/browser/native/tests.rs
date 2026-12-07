@@ -169,6 +169,14 @@ fn popup_reports_wait_for_their_tab() {
     assert!(pages.next_event().is_none());
     pages.adopted.insert(7, tab);
     report(&pages.outbox.sender, title("after"));
+    report(
+        &pages.outbox.sender,
+        Event::Posted(
+            popup,
+            r#"{"kind":"cancel"}"#.into(),
+            super::super::PostedFrom::Elsewhere,
+        ),
+    );
     pages
         .outbox
         .closed
@@ -178,6 +186,11 @@ fn popup_reports_wait_for_their_tab() {
     assert!(
         matches!(pages.next_event(), Some(Event::Title(id, text)) if id == tab && text == "after")
     );
+    assert!(matches!(
+        pages.next_event(),
+        Some(Event::Posted(id, body, super::super::PostedFrom::Elsewhere))
+            if id == tab && body == r#"{"kind":"cancel"}"#
+    ));
     assert!(matches!(pages.next_event(), Some(Event::Closed(id)) if id == tab));
     // Its tab closing forgets it.
     pages.close(tab);

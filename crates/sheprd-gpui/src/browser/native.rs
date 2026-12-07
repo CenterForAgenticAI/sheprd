@@ -226,7 +226,12 @@ fn with_handlers<'a>(
     outbox: &Outbox,
     allow_related_popup: bool,
 ) -> wry::WebViewBuilder<'a> {
-    let (title, loaded, popup) = (outbox.sender.clone(), outbox.sender.clone(), outbox.clone());
+    let (title, loaded, posted, popup) = (
+        outbox.sender.clone(),
+        outbox.sender.clone(),
+        outbox.sender.clone(),
+        outbox.clone(),
+    );
     builder
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |url| navigable_from(source, &url))
@@ -241,6 +246,14 @@ fn with_handlers<'a>(
         .with_on_page_load_handler(move |event, url| {
             if matches!(event, wry::PageLoadEvent::Finished) {
                 report(&loaded, Event::Loaded(source, url));
+            }
+        })
+        .with_ipc_handler(move |request| {
+            // wry names the frame that posted, not the page's main frame.
+            let from = super::PostedFrom::of(&request.uri().to_string());
+            let body = request.into_body();
+            if body.len() <= MAX_POST_BYTES {
+                report(&posted, Event::Posted(source, body, from));
             }
         })
 }
@@ -484,7 +497,6 @@ impl Pages {
             return Ok(());
         };
         let id = tab.id;
-        let posted = self.outbox.sender.clone();
         let preview = match &self.preview {
             Some(preview) => preview.clone(),
             None => {
@@ -534,17 +546,12 @@ impl Pages {
             ""
         })
         .with_url(location.page_url())
-        .with_asynchronous_custom_protocol(PREVIEW_SCHEME.into(), move |_, request, responder| {
-            preview.handle(root.as_deref(), csp, &request, responder);
-        })
-        .with_ipc_handler(move |request| {
-            // wry names the frame that posted, not the page's main frame.
-            let from = super::PostedFrom::of(&request.uri().to_string());
-            let body = request.into_body();
-            if body.len() <= MAX_POST_BYTES {
-                report(&posted, Event::Posted(Source::Tab(id), body, from));
-            }
-        });
+        .with_asynchronous_custom_protocol(
+            PREVIEW_SCHEME.into(),
+            move |_, request, responder| {
+                preview.handle(root.as_deref(), csp, &request, responder);
+            },
+        );
         #[cfg(target_os = "macos")]
         {
             let _ = cx;
