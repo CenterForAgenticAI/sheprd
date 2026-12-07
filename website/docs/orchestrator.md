@@ -6,7 +6,7 @@ status: shipped
 
 # Issues and pull requests
 
-The orchestrator lists issues, pull requests, and Beads tasks from discovered repositories and starts agents in new worktrees. Repository discovery still depends on Herdr 1 snapshots; a repository present only in an app-kept Herdr 2 workspace is not guaranteed to appear. Local Herdr 2 dispatch is available for discovered repositories, with the limits below. This page covers the sections it adds to the activity bar, its sources, dispatching agents, and review profiles.
+The orchestrator lists issues, pull requests, and Beads tasks from discovered repositories and starts agents in new worktrees. Repositories are discovered from Herdr 1 workspaces and from the Herdr 2 and tmux workspaces Sheprd keeps, on this computer and on connected hosts; dispatch has the limits below. This page covers the sections it adds to the activity bar, its sources, dispatching agents, and review profiles.
 
 ## Where it lives
 
@@ -83,7 +83,7 @@ Each row shows its branch, author, review state, checks as colored pills, diff s
 
 A new worktree is created from the main checkout's `HEAD` and the agent starts in it with the prompt. Its tab and pane are named with the issue or PR number and title. With more than one host connected, the dialog ranks hosts the way [Smart Dispatch](teleport.md#smart-dispatch) does; pick another host and the repository is set up there. Dispatching to another host needs a macOS or Linux client.
 
-On this computer, when [**Settings > Tabs > New terminals use Herdr 2**](terminals.md) is on, Git creates the worktree in the folder Herdr 1 would use, and the agent is typed into a Herdr 2 shell there with its model, then given the prompt once it is ready. The checkout gets no workspace until you open the run, which keeps one showing the agent's terminal. SSH hosts and other hosts still dispatch through Herdr 1.
+On a host whose workspaces Sheprd keeps, this computer when [**Settings > Tabs**](terminals.md) sets new terminals to Herdr 2 or tmux, or an SSH, cloud or WSL host whose `herdr-core` the window is connected to, Git creates the worktree in the folder Herdr 1 would use, and the agent starts in a Herdr 2 terminal there with its model, labelled with its run, then gets the prompt once it reports it is ready. The checkout gets no workspace until you open the run, which keeps one showing the agent's terminal. Sending a message, stopping, restarting and removing find the agent by that label and check that the agent, not a program started after it, is in front before acting. With tmux as the terminal backend, agents still run in Herdr 2, as tmux cannot tell when an agent's command line is ready for its prompt. Dispatching into a chat needs Herdr 1 on this computer.
 
 A pull request's **Review with agent** does the same on an `agent/review-…` branch with a read-only prompt: the agent verifies the pull request, reads its diff, and reports findings without writing to GitHub.
 

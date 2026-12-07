@@ -31,6 +31,7 @@ mod store;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
 mod testing;
+mod tmux;
 mod usage;
 mod usage_gate;
 
