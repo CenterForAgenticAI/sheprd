@@ -17,18 +17,22 @@ fn chrome_values_decrypt_with_the_derived_key() {
         sealed.extend_from_slice(&buffer[..length]);
         sealed
     };
+    let keys = cookies::Keys {
+        v10: Some(zeroize::Zeroizing::new(key)),
+        v11: None,
+    };
     assert_eq!(
-        cookies::decrypt(&seal(b"session-value"), &key, false).as_deref(),
+        cookies::decrypt(&seal(b"session-value"), &keys, false).as_deref(),
         Some("session-value")
     );
     let mut hashed = vec![0u8; 32];
     hashed.extend_from_slice(b"session-value");
     assert_eq!(
-        cookies::decrypt(&seal(&hashed), &key, true).as_deref(),
+        cookies::decrypt(&seal(&hashed), &keys, true).as_deref(),
         Some("session-value")
     );
-    assert_eq!(cookies::decrypt(b"v11whatever", &key, false), None);
-    assert_eq!(cookies::decrypt(&seal(b"x")[..10], &key, false), None);
+    assert_eq!(cookies::decrypt(b"v11whatever", &keys, false), None);
+    assert_eq!(cookies::decrypt(&seal(b"x")[..10], &keys, false), None);
 }
 
 #[test]
