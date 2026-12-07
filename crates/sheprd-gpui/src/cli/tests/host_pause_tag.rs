@@ -37,3 +37,18 @@ fn host_pause_and_resume_accept_a_tag() {
         CliError::Unexpected { .. }
     ));
 }
+
+#[test]
+fn host_pause_and_resume_accept_all_and_reject_mixing_targets() {
+    assert_eq!(
+        command(&["host", "pause", "--all"]),
+        ControlCommand::Host(HostCommand::PauseAll { paused: true })
+    );
+    assert_eq!(
+        command(&["host", "resume", "--all"]),
+        ControlCommand::Host(HostCommand::PauseAll { paused: false })
+    );
+    assert!(parse(&["host", "pause", "--all", "--tag", "work"]).is_err());
+    assert!(parse(&["host", "pause", "--all", "studio"]).is_err());
+    assert!(parse(&["host", "resume", "--all", "studio"]).is_err());
+}

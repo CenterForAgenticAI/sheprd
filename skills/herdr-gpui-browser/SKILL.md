@@ -540,7 +540,7 @@ what Sheprd shows or keeps.
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
 | Clear dotted Spaces rows left for closed or removed worktrees (only the reopen entry goes; no folder is touched, nothing to confirm) | `sheprd space closed list --json`, then `sheprd space closed forget --gone --dry-run`, `sheprd space closed forget --gone`, `sheprd space closed forget --repo PATH --merged`, or `sheprd space closed forget ID...` |
 | Silence a whole host's notifications | `sheprd host mute studio` |
-| Keep a host (or a whole tag group) listed but stop connecting to it, then reconnect | `sheprd host pause studio`, `sheprd host resume studio`, `sheprd host pause --tag work`, `sheprd host resume --tag work` |
+| Keep a host, a tag group, or all remote hosts listed but stop connecting, then reconnect | `sheprd host pause studio`, `sheprd host resume studio`, `sheprd host pause --tag work`, `sheprd host resume --tag work`, `sheprd host pause --all`, `sheprd host resume --all` |
 | Update the Sheprd app on another machine, everywhere, or across the whole fleet (the user confirms once in Sheprd) | `sheprd host update studio`, `sheprd host update --all`, `sheprd fleet update` |
 | Save the working tree before a risky change, and compare later | `sheprd checkpoint create before refactor`, `sheprd checkpoint diff ID` |
 | Your branch's pull request, its checks, and (with your workspace focused) its comments | `sheprd pr`, `sheprd pr checks`, `sheprd pr comments` |
