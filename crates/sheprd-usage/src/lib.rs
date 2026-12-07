@@ -184,6 +184,7 @@ struct Job {
     granted: HashSet<Provider>,
     retry: HashSet<Provider>,
     held: HashSet<Provider>,
+    manual_refresh: bool,
 }
 
 struct Worker {
@@ -208,6 +209,9 @@ pub struct Usage {
     /// Providers denied in a macOS prompt, for the window to take back the
     /// saved grant.
     denied: Vec<Provider>,
+    /// Whether the next dispatched read was requested manually, so cached
+    /// missing keyring entries are retried immediately.
+    manual_refresh: bool,
 }
 
 impl Usage {
@@ -281,6 +285,7 @@ impl Usage {
             // Asked for by hand, so a rejected sign-in is tried again too.
             entry.rejected.clear();
             entry.due = Some(now);
+            self.manual_refresh = true;
         }
     }
 
@@ -375,10 +380,12 @@ impl Usage {
                 .get(&host)
                 .map(|entry| entry.held(now))
                 .unwrap_or_default(),
+            manual_refresh: self.manual_refresh,
         };
         match worker.requests.try_send(job) {
             Ok(()) => {
                 self.retry.clear();
+                self.manual_refresh = false;
                 self.begin(host, now);
                 true
             }
@@ -514,6 +521,9 @@ fn spawn() -> Option<Worker> {
             // browser asks for Keychain access once.
             let mut cookies = CookieJar::default();
             for job in incoming {
+                if job.manual_refresh {
+                    cookies.forget_missing();
+                }
                 for provider in &job.retry {
                     cookies.forgive(*provider);
                 }
