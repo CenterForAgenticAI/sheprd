@@ -139,7 +139,16 @@ sheprd lock hooks install claude|codex|opencode
             "sheprd worktree groups\n    List the local Moonframe project groups with their IDs.\nsheprd worktree list\n    List app-kept Git workspaces on the caller's host; one sharing a main\n    checkout with another shows shared:checkout or shared:contended.\nsheprd worktree create [BRANCH] [--backend herdr|herdr-core|tmux|t3code] [--base BRANCH|HEAD] [--yes]\nsheprd worktree open\nsheprd worktree delete\n    Open the create, existing-checkout, or delete dialog for the caller's\n    workspace; the user confirms in Sheprd. create works from any workspace,\n    open and delete from a Herdr 2 one. --base preselects the local branch\n    the new branch starts from.\n    With --yes, create creates at once instead, without the dialog, on any\n    backend, and waits: the new worktree's workspace opens behind the\n    caller's, and its host, workspace, path, and branch print once it\n    exists. Without BRANCH, a branch is generated, as the dialog proposes\n    one; without --backend, the dialog's choice is used. Works from a\n    terminal on this computer; a setup script not yet trusted still asks.\nsheprd worktree [status]\n    Whether the caller's worktree is muted. JSON also reports its backend when known.\nsheprd worktree mute|unmute\n    Silence its notifications, or let them through again. Mutes stay in\n    this app; nothing reaches the daemon."
         }
         "space" => {
-            "sheprd space closed [list] [--repo PATH] [--gone] [--merged]
+            "sheprd space create [DIR] [--label NAME] [--backend herdr|herdr-core|tmux] [--focus|--no-focus]
+    Create a new space (workspace) in the background on the caller's host,
+    or on the selected host outside a workspace. Without --backend, picks
+    the backend you used last (Herdr 1, Herdr 2, or tmux) when the host can
+    run it, else the backend with the most open spaces, else your terminal
+    backend setting. DIR defaults to the caller's workspace folder; --label
+    sets its name. --focus switches the window to the new space. Waits until
+    the first terminal starts and prints host, workspace ID, backend, label,
+    folder, and pane ID (pass that pane to `sheprd chat new --pane ID`).
+sheprd space closed [list] [--repo PATH] [--gone] [--merged]
     The closed spaces the window's hosts keep: the dotted Spaces rows of
     folders whose last tab closed, kept so they can reopen. One line each:
     ID, folder (exists, gone, or unknown off this computer), last pull
