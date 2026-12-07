@@ -41,6 +41,10 @@ const CACHE_TTL: Duration = Duration::from_millis(200);
 const MAX_CACHED_FRAMES: usize = 16;
 /// How long a phone's frame HTTP request waits for Sheprd to answer.
 const FRAME_WAIT: Duration = Duration::from_secs(12);
+/// Maximum JPEG pixel width/height and total pixels accepted by the daemon
+/// before caching or serving to phones.
+const MAX_JPEG_DIMENSION: u32 = 4_096;
+const MAX_JPEG_PIXELS: u64 = 4_096 * 2_560;
 
 /// One active virtual machine, as a phone lists it in `Home`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -207,7 +211,11 @@ impl Mailbox {
                 height,
                 jpeg: Some(encoded),
             } => match base64::engine::general_purpose::STANDARD.decode(encoded) {
-                Ok(bytes) if !bytes.is_empty() && bytes.len() <= MAX_FRAME_JPEG_BYTES => {
+                Ok(bytes)
+                    if !bytes.is_empty()
+                        && bytes.len() <= MAX_FRAME_JPEG_BYTES
+                        && jpeg_dimensions_safe(&bytes) =>
+                {
                     let jpeg: Arc<[u8]> = Arc::from(bytes);
                     let now = Instant::now();
                     if inner.cache.len() >= MAX_CACHED_FRAMES
@@ -485,6 +493,60 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
+/// Scans JPEG markers for a Start-Of-Frame segment without decoding pixels and
+/// verifies dimensions stay within safe bounds against decompression bombs.
+fn jpeg_dimensions_safe(bytes: &[u8]) -> bool {
+    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 {
+        return false;
+    }
+    let mut i = 2;
+    while i + 1 < bytes.len() {
+        while i < bytes.len() && bytes[i] != 0xff {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i] == 0xff {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return false;
+        }
+        let marker = bytes[i];
+        i += 1;
+        // Standalone markers (TEM, RST0..RST7, SOI, EOI) have no length field.
+        if marker == 0x01 || (0xd0..=0xd9).contains(&marker) {
+            if marker == 0xd9 {
+                return false;
+            }
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            return false;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            return false;
+        }
+        let is_sof = matches!(
+            marker,
+            0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+        );
+        if is_sof {
+            if seg_len < 7 {
+                return false;
+            }
+            let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            return w > 0
+                && h > 0
+                && w <= MAX_JPEG_DIMENSION
+                && h <= MAX_JPEG_DIMENSION
+                && u64::from(w) * u64::from(h) <= MAX_JPEG_PIXELS;
+        }
+        i += seg_len;
+    }
+    false
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -503,7 +565,18 @@ mod tests {
         let asks = mailbox.take(Duration::from_millis(10));
         assert_eq!(asks.len(), 1);
         let id = asks[0].id;
-        let jpeg_bytes = vec![0xff, 0xd8, 0xff, 0xd9];
+        // Valid minimal JPEG with SOF0 declaring 640x400.
+        let jpeg_bytes = vec![
+            0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x01, 0x90, 0x02, 0x80, 0x01, 0x01, 0x11,
+            0x00, 0xff, 0xd9,
+        ];
+        // Oversized 8000x8000 SOF0 is rejected before serving to phones.
+        let bomb = vec![
+            0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x1f, 0x40, 0x1f, 0x40, 0x01, 0x01, 0x11,
+            0x00, 0xff, 0xd9,
+        ];
+        assert!(jpeg_dimensions_safe(&jpeg_bytes));
+        assert!(!jpeg_dimensions_safe(&bomb));
         mailbox.answer(
             id,
             FrameAnswer::Frame {

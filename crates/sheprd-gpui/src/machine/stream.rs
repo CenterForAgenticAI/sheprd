@@ -31,7 +31,7 @@ pub(crate) const FLAG_HEARTBEAT: u32 = 1;
 /// Hard cap on a single streamed JPEG payload (matches guest agents).
 pub(crate) const MAX_STREAM_JPEG_BYTES: usize = 4 << 20;
 /// Hard cap on announced screen pixel dimensions (matches `wire::MAX_PNG_DIMENSION`).
-const MAX_SCREEN_DIMENSION: u32 = 16_384;
+pub(crate) const MAX_SCREEN_DIMENSION: u32 = 16_384;
 /// Hard cap on decoded stream JPEG pixel width/height and total pixels to
 /// prevent a compromised guest from pushing decompression-bomb JPEGs into the host.
 const MAX_STREAM_DIMENSION: u32 = 4_096;

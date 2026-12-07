@@ -1,6 +1,25 @@
+import ImageIO
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
+
+private let maxDecodedFrameDimension = 4096
+private let maxDecodedFramePixels = 4096 * 2560
+
+/// Verifies JPEG header pixel dimensions via ImageIO without decoding pixels so a
+/// crafted decompression-bomb image can never OOM the iOS app.
+private func safeDecodeMachineImage(_ data: Data) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = props[kCGImagePropertyPixelWidth] as? Int,
+          let height = props[kCGImagePropertyPixelHeight] as? Int,
+          width > 0, height > 0,
+          width <= maxDecodedFrameDimension, height <= maxDecodedFrameDimension,
+          width * height <= maxDecodedFramePixels else {
+        return nil
+    }
+    return UIImage(data: data)
+}
 
 /// Toolbar button shown in an ACP chat when the chat is using a Sheprd VM.
 struct LiveMachineButton: View {
@@ -101,7 +120,7 @@ final class LiveMachineStream {
             switch result {
             case let .image(data, _, _, _):
                 lastBytes = data.count
-                if let decoded = UIImage(data: data) {
+                if let decoded = safeDecodeMachineImage(data) {
                     image = decoded
                 }
             case .unchanged:

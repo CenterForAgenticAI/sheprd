@@ -174,7 +174,12 @@ fn frame_via_screenshot(
 
 fn parse_frame_reply(raw: &[u8]) -> Result<Frame> {
     let reply: wire::FrameReply = wire::parse(raw)?;
-    if reply.hash.is_empty() || reply.width == 0 || reply.height == 0 {
+    if reply.hash.is_empty()
+        || reply.width == 0
+        || reply.height == 0
+        || reply.width > super::stream::MAX_SCREEN_DIMENSION
+        || reply.height > super::stream::MAX_SCREEN_DIMENSION
+    {
         return Err(Error::NotPng);
     }
     let jpeg = match reply.jpeg {
@@ -182,9 +187,12 @@ fn parse_frame_reply(raw: &[u8]) -> Result<Frame> {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(encoded)
                 .map_err(Error::Picture)?;
-            image::ImageReader::with_format(std::io::Cursor::new(&bytes), image::ImageFormat::Jpeg)
-                .into_dimensions()
-                .map_err(|_| Error::NotPng)?;
+            if bytes.len() > super::stream::MAX_STREAM_JPEG_BYTES
+                || super::stream::validate_jpeg_dimensions(&bytes, (reply.width, reply.height))
+                    .is_none()
+            {
+                return Err(Error::NotPng);
+            }
             Some(bytes)
         }
         None => None,

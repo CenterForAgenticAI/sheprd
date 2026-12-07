@@ -433,7 +433,7 @@ private fun LiveMachineLoop(
                         is MachineFrameResult.Image -> {
                             state.lastBytes = frame.jpeg.size
                             val decoded = withContext(Dispatchers.Default) {
-                                BitmapFactory.decodeByteArray(frame.jpeg, 0, frame.jpeg.size)?.asImageBitmap()
+                                safeDecodeMachineBitmap(frame.jpeg)
                             }
                             if (decoded != null) state.bitmap = decoded
                             true
@@ -455,4 +455,21 @@ private fun LiveMachineLoop(
             delay(delayMs)
         }
     }
+}
+
+private const val MAX_DECODED_FRAME_DIM = 4096
+private const val MAX_DECODED_FRAME_PIXELS = 4096L * 2560L
+
+/**
+ * Checks JPEG header dimensions before allocating bitmap pixels so an oversized
+ * decompression-bomb frame cannot OOM the Android app.
+ */
+private fun safeDecodeMachineBitmap(jpeg: ByteArray): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+    val w = bounds.outWidth
+    val h = bounds.outHeight
+    if (w !in 1..MAX_DECODED_FRAME_DIM || h !in 1..MAX_DECODED_FRAME_DIM) return null
+    if (w.toLong() * h.toLong() > MAX_DECODED_FRAME_PIXELS) return null
+    return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap()
 }

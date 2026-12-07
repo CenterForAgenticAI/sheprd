@@ -582,12 +582,23 @@ pub(crate) fn capture(
                     height,
                     jpeg,
                 }) => {
+                    if width == 0
+                        || height == 0
+                        || width > super::stream::MAX_SCREEN_DIMENSION
+                        || height > super::stream::MAX_SCREEN_DIMENSION
+                    {
+                        return Err(FrameFailure::Unavailable);
+                    }
                     let bytes = match jpeg {
                         Some(encoded) => {
                             let raw = base64::engine::general_purpose::STANDARD
                                 .decode(encoded)
                                 .map_err(|_| FrameFailure::Unavailable)?;
-                            if raw.is_empty() || raw.len() > MAX_FRAME_JPEG_BYTES {
+                            if raw.is_empty()
+                                || raw.len() > MAX_FRAME_JPEG_BYTES
+                                || super::stream::validate_jpeg_dimensions(&raw, (width, height))
+                                    .is_none()
+                            {
                                 return Err(FrameFailure::Unavailable);
                             }
                             Some(Arc::<[u8]>::from(raw))
