@@ -453,6 +453,7 @@ return mod {
 			drop = nil,
 			enabled_layouts = previous and previous.enabled_layouts or default_enabled(),
 			header = 34,
+			header_right = 0,
 			header_top = 0,
 			height = 780,
 			layout_create = false,
@@ -477,6 +478,7 @@ return mod {
 			state.build = msg.build
 			state.devices = msg.devices or 0
 			state.header = msg.header
+			state.header_right = msg.header_right or 0
 			state.header_top = msg.header_top or 0
 			state.full_header = msg.full_header
 			state.height = msg.height or state.height
@@ -766,7 +768,7 @@ return mod {
 				ui.mount "turns",
 			} else false,
 			if not state.full_header and not state.zen then ui.row {
-				float = { top = state.header_top, right = 0 },
+				float = { top = state.header_top, right = state.header_right },
 				width = math.max(state.titlebar, 1),
 				height = state.header,
 				gap = "none",

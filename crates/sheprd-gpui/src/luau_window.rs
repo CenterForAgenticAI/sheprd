@@ -565,6 +565,7 @@ impl SheprdRegion {
                         ("devices", f64::from(sizes.devices).into()),
                         ("full_header", sizes.full_header.into()),
                         ("header", f64::from(sizes.header).into()),
+                        ("header_right", f64::from(sizes.header_right).into()),
                         ("header_top", f64::from(sizes.header_top).into()),
                         ("height", f64::from(sizes.height).into()),
                         ("left", f64::from(sizes.left).into()),
