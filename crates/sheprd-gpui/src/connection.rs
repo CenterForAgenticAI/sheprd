@@ -211,7 +211,8 @@ impl ConnectionBridge {
         let target = self.target.clone();
         let startup_inbox = self.inbox.clone();
         let local_daemon_pid = self.local_daemon_pid.clone();
-        let start_local = self.start_local_herdr;
+        // The demo never starts Herdr 1, so its absence is final there.
+        let start_local = self.start_local_herdr && !crate::demo::active();
         let result =
             connect_with_connector(target, options, surface_active, move |target, stop| {
                 #[cfg(feature = "cloud")]
@@ -258,8 +259,10 @@ impl ConnectionBridge {
                     };
                     tracing::debug!(category, error_kind = ?error.kind(), raw_os_error = ?error.raw_os_error(), "Connection bridge connector failed");
                 }
-                let join_only_absent = !start_local && matches!(target, ConnectTarget::Local | ConnectTarget::Session { development: false, .. })
-                    && result.as_ref().is_err_and(|error| matches!(error.kind(),std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused));
+                // A demo host has no Herdr 1, ever.
+                let join_only_absent = matches!(target, ConnectTarget::Demo { .. })
+                    || (!start_local && matches!(target, ConnectTarget::Local | ConnectTarget::Session { development: false, .. })
+                        && result.as_ref().is_err_and(|error| matches!(error.kind(),std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)));
                 if (result.as_ref().is_err_and(crate::daemon::is_missing_installation) || join_only_absent)
                     && let Ok(mut state) = startup_inbox.lock()
                     && (state.status == ConnectionStatus::StartingDaemon || join_only_absent)

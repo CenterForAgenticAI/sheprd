@@ -481,8 +481,13 @@ pub(crate) async fn check_new_workspace(
         return Err(ApiError::Folder);
     }
     let branch = branch.trim();
-    if !branch.is_empty() && !valid_branch(branch) {
-        return Err(ApiError::Invalid("that is not a valid branch name"));
+    if !branch.is_empty() {
+        if state.demo {
+            return Err(ApiError::Invalid("demo mode does not create git worktrees"));
+        }
+        if !valid_branch(branch) {
+            return Err(ApiError::Invalid("that is not a valid branch name"));
+        }
     }
     Ok((agent, (!branch.is_empty()).then(|| branch.to_owned())))
 }

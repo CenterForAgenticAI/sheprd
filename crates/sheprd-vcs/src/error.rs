@@ -13,6 +13,9 @@ pub enum Error {
     CloudHostUnsupported,
     #[error(transparent)]
     CodeIndex(#[from] crate::code_index::Error),
+    /// A host of Sheprd's demo, which runs no Git.
+    #[error("The demo's hosts run no Git.")]
+    DemoHost,
     #[error(transparent)]
     Git(#[from] crate::git::Error),
     #[error(transparent)]

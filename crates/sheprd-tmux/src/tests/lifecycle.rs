@@ -213,6 +213,114 @@ done"#
     drop(cleanup);
     assert!(tmux.terminals().unwrap().is_empty());
     rebooted_shell(&tmux);
+    stopped_server(&tmux);
+}
+
+/// The end `view` reports within a few seconds, or its error.
+fn closed(view: &mut TmuxTerminal) -> Result<Option<sheprd_backend::Exit>> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let ended = sheprd_backend::Terminal::next(view, Duration::from_millis(50))?
+            .into_iter()
+            .find_map(|update| match update {
+                sheprd_backend::SurfaceUpdate::Ended(exit) => Some(exit),
+                _ => None,
+            });
+        if ended.is_some() || std::time::Instant::now() > deadline {
+            return Ok(ended);
+        }
+    }
+}
+
+/// A session that ends under a live server ends its view; a stopped server
+/// is a loss, and the next attach reopens the shell on the same boot. The
+/// ended view stays open throughout, as an app keeps it on screen: its
+/// client must not hold the stopping server.
+fn stopped_server(tmux: &Tmux) {
+    use std::{thread, time::Instant};
+    let folder = tempfile::tempdir().unwrap();
+    let request = Spawn {
+        cwd: Some(folder.path().canonicalize().unwrap()),
+        ..Default::default()
+    };
+    let size = Size::new(80, 24).unwrap();
+    let ended = tmux.spawn(&request).unwrap().id;
+    let mut shown = tmux.attach(&ended, size, Role::Active).unwrap();
+    let mut stop = tmux.command();
+    stop.args(["kill-session", "-t", &Tmux::target(&ended).unwrap()]);
+    tmux.run(stop).unwrap();
+    assert!(closed(&mut shown).unwrap().is_some(), "an ended session");
+    tmux.kill(&ended).unwrap();
+
+    let id = tmux.spawn(&request).unwrap().id;
+    let file = sheprd_chat_protocol::restore::restore_dir()
+        .unwrap()
+        .join("tmux")
+        .join(format!("{id}.shell"));
+    let stamped = |saved: String| {
+        saved
+            .lines()
+            .next()
+            .is_some_and(|stamp| stamp.contains(' '))
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !std::fs::read_to_string(&file).is_ok_and(stamped) {
+        assert!(Instant::now() < deadline, "shell did not stamp its server");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let mut view = tmux.attach(&id, size, Role::Active).unwrap();
+    let mut stop = tmux.command();
+    stop.args(["kill-server"]);
+    tmux.run(stop).unwrap();
+    // Another view or the phone service starts a new server before this
+    // view reads its `%exit`; that server never had the session.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let other = loop {
+        match tmux.spawn(&Spawn::default()) {
+            Ok(other) => break other.id,
+            Err(error) if Instant::now() < deadline => {
+                eprintln!("new server deferred: {error}");
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => panic!("no new server: {error}"),
+        }
+    };
+    assert!(
+        matches!(closed(&mut view), Err(Error::ServerStopped)),
+        "a stopped server is a loss, even with a new server on the socket"
+    );
+    tmux.kill(&other).unwrap();
+    drop(view);
+    // A server still stopping refuses the reopen; a view retries, and
+    // nothing is stamped until the reopened pane starts.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let restored = loop {
+        match tmux.attach(&id, size, Role::Active) {
+            Ok(restored) => break restored,
+            Err(error) if Instant::now() < deadline => {
+                eprintln!("reopen deferred: {error}");
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => panic!("shell did not reopen: {error}"),
+        }
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !tmux
+        .terminals()
+        .unwrap()
+        .iter()
+        .any(|info| info.id == id && info.cwd == request.cwd)
+    {
+        assert!(
+            Instant::now() < deadline,
+            "shell did not reopen in its folder"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    drop(restored);
+    drop(shown);
+    tmux.kill(&id).unwrap();
+    assert!(!file.exists());
 }
 
 /// Simulate the absent server and old boot stamp left by a cold boot. Only

@@ -748,7 +748,7 @@ impl SheprdWindow {
             }
             Command::Reconnect => self.reconnect(cx),
             Command::Quit => {
-                cx.quit();
+                crate::machine::request_quit(cx);
                 return;
             }
             Command::RenameTab => {

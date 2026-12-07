@@ -282,10 +282,13 @@ final class AgentControl {
         if let item = fleet.chatItems.first(where: { $0.computer.device == device && ScreenLink.pane($0.chat.pane, isNamed: pane) }) {
             return .chat(PaneKey(device: device, pane: item.chat.pane), title: item.chat.title)
         }
-        let terminal = fleet.terminalItems.first { item in
-            item.computer.device == device && item.agent?.pane.map { ScreenLink.pane($0, isNamed: pane) } == true
+        for item in fleet.terminalItems where item.computer.device == device {
+            if let listed = item.terminal.panes.first(where: { ScreenLink.pane($0.pane, isNamed: pane) }),
+               item.terminal.opensAsChat(pane: listed.pane) {
+                let title = item.agent?.pane == listed.pane ? item.title : (listed.label ?? item.terminal.label)
+                return .chat(PaneKey(device: device, pane: listed.pane), title: title)
+            }
         }
-        if case let .chat(key, title)? = terminal?.route { return .chat(key, title: title) }
         return nil
     }
 

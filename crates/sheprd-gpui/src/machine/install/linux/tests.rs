@@ -109,9 +109,19 @@ fn staging_stays_invisible_until_published_and_bundle_reads_cleanly() {
 
     let bundle = Bundle::read_in(&published, true).unwrap();
     assert_eq!(bundle.guest.os, GuestOs::Linux);
+    #[cfg(target_os = "macos")]
     assert!(matches!(
         bundle.boot,
         BootFiles::LinuxEfi {
+            seed_iso: Some(_),
+            serial_log: None,
+            ..
+        }
+    ));
+    #[cfg(target_os = "linux")]
+    assert!(matches!(
+        bundle.boot,
+        BootFiles::Kvm {
             seed_iso: Some(_),
             serial_log: None,
             ..
