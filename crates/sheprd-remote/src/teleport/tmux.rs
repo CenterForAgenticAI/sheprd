@@ -43,7 +43,7 @@ printf '%s\n' "$out"
 fg=$(ps -o tpgid= -p "${{out%%|*}}" 2>/dev/null | tr -d ' ' || :)
 printf '%s\n' "$fg"
 case "$fg" in ''|*[!0-9]*|0) ;; *)
-if [ -r "/proc/$fg/cmdline" ]; then printf 'nul\n'; tr '\000' '\037' < "/proc/$fg/cmdline" || :; printf '\n'
+if [ -r "/proc/$fg/cmdline" ] && command -v od >/dev/null 2>&1; then printf 'hex\n'; od -An -tx1 < "/proc/$fg/cmdline" || :; printf '\n'
 else printf 'ps\n'; ps -o args= -p "$fg" 2>/dev/null || :; fi;;
 esac
 else
@@ -104,7 +104,8 @@ fn whole_arguments(terminals: &mut HashMap<String, Terminal>) {
 
 /// One section per terminal: its ID, then, when tmux knows it, its shell's
 /// PID and folder, the foreground process group, and that process's
-/// arguments, NUL-separated from `/proc` or space-separated from `ps`.
+/// arguments, hex-encoded NUL-separated bytes from `/proc` or space-separated
+/// from `ps`.
 fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
     let mut found = HashMap::new();
     for section in output.split('\u{1e}').filter(|section| !section.is_empty()) {
@@ -121,19 +122,7 @@ fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
             .filter(|leader| *leader > 0)
             .ok_or_else(unreadable)?;
         let (argv, joined): (Vec<String>, bool) = match (lines.next(), lines.next()) {
-            (Some("nul"), Some(args)) => {
-                // `/proc/<pid>/cmdline` ends each argument with NUL (`\u{1f}`
-                // here): drop only the trailing separator so empty arguments
-                // between separators stay in place.
-                let body = args.trim_end_matches('\n');
-                let body = body.strip_suffix('\u{1f}').unwrap_or(body);
-                let argv = if body.is_empty() {
-                    Vec::new()
-                } else {
-                    body.split('\u{1f}').map(str::to_owned).collect()
-                };
-                (argv, false)
-            }
+            (Some("hex"), Some(args)) => (parse_hex_cmdline(args)?, false),
             (Some("ps"), Some(args)) => {
                 (args.split_whitespace().map(str::to_owned).collect(), true)
             }
@@ -165,6 +154,40 @@ fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
         found.insert(id.to_owned(), terminal);
     }
     Ok(found)
+}
+
+/// Decodes hex-encoded `/proc/<pid>/cmdline` bytes (from `od -An -tx1`) into
+/// exact NUL-separated arguments, preserving empty arguments and arbitrary
+/// control bytes (including `\u{1e}` and `\u{1f}`).
+fn parse_hex_cmdline(text: &str) -> Result<Vec<String>> {
+    let mut bytes = Vec::new();
+    let mut high: Option<u8> = None;
+    for b in text.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        let nibble = match b {
+            b'0'..=b'9' => b - b'0',
+            b'a'..=b'f' => b - b'a' + 10,
+            b'A'..=b'F' => b - b'A' + 10,
+            _ => return Err(unreadable()),
+        };
+        match high.take() {
+            None => high = Some(nibble),
+            Some(hi) => bytes.push((hi << 4) | nibble),
+        }
+    }
+    if high.is_some() {
+        return Err(unreadable());
+    }
+    let body = bytes.strip_suffix(&[0]).unwrap_or(&bytes);
+    if body.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(body
+        .split(|b| *b == 0)
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect())
 }
 
 fn unreadable() -> Error {

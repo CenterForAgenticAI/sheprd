@@ -29,6 +29,17 @@ fn a_shell_at_its_prompt_is_a_shell() {
     assert_eq!(found["s"].cwd().as_deref(), Some("/w/app"));
 }
 
+fn hex_cmdline(args: &[&str]) -> String {
+    let mut out = String::new();
+    for arg in args {
+        for b in arg.as_bytes() {
+            out.push_str(&format!(" {b:02x}"));
+        }
+        out.push_str(" 00");
+    }
+    out
+}
+
 #[test]
 fn a_foreground_agent_is_found_by_its_arguments() {
     let output = section("c", &["10|/w|x", "11", "ps", "claude --model opus"]);
@@ -51,8 +62,8 @@ fn a_foreground_agent_is_found_by_its_arguments() {
         &[
             "10|/w",
             "12",
-            "nul",
-            "node\u{1f}/opt/bin/codex\u{1f}--model\u{1f}gpt 5\u{1f}",
+            "hex",
+            &hex_cmdline(&["node", "/opt/bin/codex", "--model", "gpt 5"]),
         ],
     );
     let found = parse_terminals(&output).unwrap();
@@ -67,35 +78,51 @@ fn a_foreground_agent_is_found_by_its_arguments() {
 fn arguments_from_ps_are_marked_joined_and_from_proc_whole() {
     let joined = parse_terminals(&section("c", &["10|/w", "11", "ps", "vim a b"])).unwrap();
     assert!(joined["c"].foreground.as_ref().unwrap().joined);
-    let whole = parse_terminals(&section("c", &["10|/w", "11", "nul", "vim\u{1f}a b"])).unwrap();
+    let whole = parse_terminals(&section(
+        "c",
+        &["10|/w", "11", "hex", &hex_cmdline(&["vim", "a b"])],
+    ))
+    .unwrap();
     let front = whole["c"].foreground.as_ref().unwrap();
     assert!(!front.joined);
     assert_eq!(front.argv, ["vim", "a b"]);
-    // Empty arguments between `/proc` separators stay in place; only the
-    // single trailing NUL separator is removed.
-    let empty_mid = parse_terminals(&section(
+    // Empty arguments and control bytes (including `\u{1e}` and `\u{1f}`)
+    // survive hex framing intact.
+    let tricky = parse_terminals(&section(
         "c",
         &[
             "10|/w",
             "11",
-            "nul",
-            "python\u{1f}worker.py\u{1f}--name\u{1f}\u{1f}--mode\u{1f}safe\u{1f}",
+            "hex",
+            &hex_cmdline(&[
+                "python",
+                "worker.py",
+                "--name",
+                "",
+                "--dry\u{1f}run",
+                "\u{1e}end",
+                "--last",
+                "",
+            ]),
         ],
     ))
     .unwrap();
     assert_eq!(
-        empty_mid["c"].foreground.as_ref().unwrap().argv,
-        ["python", "worker.py", "--name", "", "--mode", "safe"]
+        tricky["c"].foreground.as_ref().unwrap().argv,
+        [
+            "python",
+            "worker.py",
+            "--name",
+            "",
+            "--dry\u{1f}run",
+            "\u{1e}end",
+            "--last",
+            "",
+        ]
     );
-    let empty_end = parse_terminals(&section(
-        "c",
-        &["10|/w", "11", "nul", "python\u{1f}--name\u{1f}\u{1f}"],
-    ))
-    .unwrap();
-    assert_eq!(
-        empty_end["c"].foreground.as_ref().unwrap().argv,
-        ["python", "--name", ""]
-    );
+    // Malformed hex fails closed rather than dropping arguments.
+    assert!(parse_terminals(&section("c", &["10|/w", "11", "hex", "zz"])).is_err());
+    assert!(parse_terminals(&section("c", &["10|/w", "11", "hex", "616"])).is_err());
 }
 
 #[test]
