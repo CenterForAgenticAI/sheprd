@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -61,6 +62,7 @@ import org.sheprd.remote.ui.theme.SheprdColors
 internal fun ComputersSettingsPage(
     machines: List<MachineState>,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit = {},
     onOpenComputer: (String) -> Unit,
 ) {
     val onlineCount = machines.count { it.presentedStatus == MachineLinkState.ONLINE }
@@ -157,6 +159,17 @@ internal fun ComputersSettingsPage(
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Pair Another Computer")
+            }
+            Spacer(Modifier.height(10.dp))
+            FilledTonalButton(
+                onClick = onOpenDeployServer,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(vertical = 14.dp),
+            ) {
+                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Deploy a Sheprd Server (DigitalOcean)")
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -458,6 +471,7 @@ internal fun FleetSettingsPage(
 internal fun RelaysSettingsPage(
     settings: UserSettings,
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
+    onOpenDeployServer: () -> Unit = {},
 ) {
     var newRelayUrl by remember { mutableStateOf("") }
     val trimmed = newRelayUrl.trim()
@@ -588,6 +602,17 @@ internal fun RelaysSettingsPage(
                         Text("Add Relay")
                     }
                 }
+            }
+            Spacer(Modifier.height(14.dp))
+            FilledTonalButton(
+                onClick = onOpenDeployServer,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(vertical = 14.dp),
+            ) {
+                Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Deploy a Sheprd Server + Private Relay")
             }
             Spacer(Modifier.height(24.dp))
         }

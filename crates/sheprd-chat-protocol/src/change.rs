@@ -100,6 +100,10 @@ pub enum Change {
     Draft {
         draft: crate::Draft,
     },
+    /// Agent authentication state changed (revision 9).
+    Auth {
+        auth: Option<crate::AuthPrompt>,
+    },
 }
 
 impl Transcript {
@@ -194,6 +198,7 @@ impl Transcript {
                 self.thread = Some(thread.clone());
             }
             Change::Draft { draft } => self.draft = Some(draft.clone()),
+            Change::Auth { auth } => self.auth.clone_from(auth),
         }
         Ok(())
     }

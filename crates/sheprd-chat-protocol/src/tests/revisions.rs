@@ -16,6 +16,7 @@ fn a_greeting_from_before_revisions_reads_as_revision_zero() {
             since: None,
             version: VERSION,
             drafts: false,
+            auth: false,
         }
     );
 }
