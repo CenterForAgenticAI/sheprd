@@ -40,6 +40,7 @@ mod remote;
 mod remote_update;
 mod security;
 mod space_closed;
+mod space_create;
 mod tab_finished;
 mod ui_agent_group;
 mod ui_panel;

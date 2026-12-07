@@ -18,25 +18,20 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let page = div().flex().flex_col();
-        let voice_drill = self.drill_row(
-            "chat-drill-voice",
-            super::super::Section::Voice,
-            None,
-            false,
-            cx,
-        );
-        let shortcuts_drill = self.drill_row(
-            "chat-drill-text-shortcuts",
-            super::super::Section::TextShortcuts,
-            None,
-            true,
-            cx,
-        );
         let drill_section = div()
             .flex()
             .flex_col()
             .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
-            .child(ui::card(theme).child(voice_drill).child(shortcuts_drill));
+            .child(self.drill_card(
+                &[
+                    ("chat-drill-voice", super::super::Section::Voice),
+                    (
+                        "chat-drill-text-shortcuts",
+                        super::super::Section::TextShortcuts,
+                    ),
+                ],
+                cx,
+            ));
         if !self.config.features.acp_chats {
             return page
                 .child(

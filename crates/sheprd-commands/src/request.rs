@@ -155,6 +155,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::ToggleMenuBar
         | Command::ToggleModPanel
         | Command::ToggleAllHosts
+        | Command::TogglePauseRemoteHosts
         | Command::FocusNextRegion
         | Command::FocusPreviousRegion
         | Command::ToggleZenMode

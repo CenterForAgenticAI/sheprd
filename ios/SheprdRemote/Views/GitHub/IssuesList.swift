@@ -7,6 +7,7 @@ import SwiftUI
 /// repository, plus swipe and context-menu shortcuts to create a worktree.
 struct IssuesList: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     var section: Binding<GitHubTabSection>?
     @State private var opened: WorkspaceKey?
     @State private var openedIssue: IssueRoute?
@@ -14,36 +15,31 @@ struct IssuesList: View {
     @State private var query = ""
     @AppStorage(IssueSort.key) private var sort = IssueSort.updated
     @AppStorage(IssueFilter.key) private var filter = IssueFilter()
-    @State private var headerJump = HeaderJump()
 
     private var direct: GitHubDirect { GitHubDirect.shared }
 
-    private static let indexedFrom = 12
-    private static let headerKey = "issues/list"
-
-    private var shown: IssueLists? {
-        direct.issueLists.lists?.filtered(filter).matching(query).sorted(sort)
-    }
-
-    private var sectionTitle: String {
-        switch filter.scope {
-        case .all: "Recent"
-        case .assigned: "Assigned to me"
-        case .created: "Created by me"
-        }
-    }
-
     var body: some View {
-        ScrollViewReader { proxy in
-            list
-                .overlay(alignment: .trailing) {
-                    if let shown, shown.items.count >= Self.indexedFrom {
-                        EdgeIndexStrip(parts: indexParts(shown)) { jump(to: $0, in: shown, proxy: proxy) }
-                            .padding(.vertical, 24)
-                            .padding(.trailing, 2)
-                    }
+        IssuesTable(
+            model: model,
+            config: .init(query: query, sort: sort, filter: filter),
+            actions: IssuesTableController.Actions(
+                openIssue: { openedIssue = $0 },
+                openWorkspace: { opened = $0 },
+                createWorktree: { creatingWorktreeFor = $0 },
+                openURL: { openURL($0) },
+                refresh: {
+                    await direct.refreshIssueLists(
+                        source: model.fleet.gitHubLenders,
+                        states: filter.states,
+                        repositories: model.fleet.gitHubRepositories,
+                        contributedOnly: filter.contributedOnly
+                    )
                 }
-        }
+            )
+        )
+        .equatable()
+        .ignoresSafeArea()
+        .overlay { empty }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title, repository, author, label")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -99,99 +95,6 @@ struct IssuesList: View {
                 startsInForm: true
             ) { opened = $0 }
             .presentationDetents([.large])
-        }
-    }
-
-    private var list: some View {
-        List {
-            if let lists = shown {
-                if case .failed = direct.issueLists {
-                    Section {
-                        Label("GitHub could not be read. These may be out of date.", systemImage: "exclamationmark.triangle")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                if !lists.items.isEmpty {
-                    Section {
-                        ForEach(lists.items) { issue in
-                            row(issue).id(rowID(issue))
-                        }
-                    } header: {
-                        header(sectionTitle, shown: lists.items.count, total: lists.total)
-                    }
-                }
-            }
-        }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(14)
-        .refreshable {
-            await direct.refreshIssueLists(
-                source: model.fleet.gitHubLenders,
-                states: filter.states,
-                repositories: model.fleet.gitHubRepositories,
-                contributedOnly: filter.contributedOnly
-            )
-        }
-        .overlay { empty }
-    }
-
-    private func rowID(_ issue: GitHubSearchIssue) -> String { "issues/\(issue.id)" }
-
-    private func indexParts(_ lists: IssueLists) -> [EdgeIndex.Part] {
-        guard !lists.items.isEmpty else { return [] }
-        return [
-            EdgeIndex.Part(
-                target: Self.headerKey,
-                title: sectionTitle,
-                rows: lists.items.map { (rowID($0), $0.dot) }
-            ),
-        ]
-    }
-
-    private func jump(to target: String, in lists: IssueLists, proxy: ScrollViewProxy) {
-        let header = lists.items.first.map(rowID) == target ? Self.headerKey : nil
-        headerJump.go(to: header ?? target, proxy: proxy)
-    }
-
-    private func header(_ title: String, shown: Int, total: Int) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            if total > shown { Text("\(shown) of \(total)").textCase(nil) }
-        }
-        .background(RefreshSpinner(active: direct.loadingIssueLists))
-        .id(Self.headerKey)
-        .background(HeaderMark(jump: headerJump, key: Self.headerKey))
-    }
-
-    private func row(_ issue: GitHubSearchIssue) -> some View {
-        let worktrees = IssueWorktrees(issue)
-        let places = worktrees.workspacePlaces(in: computers)
-        let repoComputers = worktrees.repoComputers(in: computers)
-        return NavigationLink(value: IssueRoute(issue)) {
-            IssueListRow(issue: issue, places: places, repoComputers: repoComputers)
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button {
-                creatingWorktreeFor = issue
-            } label: {
-                Label("Worktree", systemImage: "arrow.triangle.branch")
-            }
-            .tint(.blue)
-        }
-        .contextMenu {
-            Button("Create Worktree", systemImage: "arrow.triangle.branch") {
-                creatingWorktreeFor = issue
-            }
-            ForEach(places, id: \.self) { place in
-                Button("Open Workspace on \(place.computer)", systemImage: "laptopcomputer") {
-                    opened = WorkspaceKey(device: place.device, workspace: place.workspace)
-                }
-            }
-            if let url = issue.url {
-                Link(destination: url) { Label("Open on GitHub", systemImage: "safari") }
-                ShareLink(item: url)
-            }
         }
     }
 
@@ -282,66 +185,26 @@ private struct LoadingIssues: View {
     }
 }
 
-/// An issue's row: repository and number, title, labels & comment count, and
-/// whether a paired computer already has a worktree or checkout of its repo.
-private struct IssueListRow: View {
-    var issue: GitHubSearchIssue
-    var places: [WorkspacePlace]
-    var repoComputers: [String]
+/// Issues' UIKit table in SwiftUI.
+private struct IssuesTable: UIViewControllerRepresentable, Equatable {
+    let model: AppModel
+    let config: IssuesTableController.Config
+    let actions: IssuesTableController.Actions
 
-    var body: some View {
-        let look = IssueLook(issue.state, reason: issue.stateReason)
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: look.symbol).font(.caption.weight(.semibold)).foregroundStyle(look.color)
-                Text(verbatim: "\(issue.repository) #\(issue.number)").font(.caption.monospaced())
-                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                Text(verbatim: PullRequestLink.age(issue.updatedAt)).font(.caption).foregroundStyle(.secondary)
-            }
-            Text(verbatim: issue.title).lineLimit(2)
-            if !issue.labels.isEmpty || issue.commentCount > 0 {
-                HStack(spacing: 6) {
-                    ForEach(issue.labels.prefix(3)) { label in
-                        IssueLabelPill(label: label)
-                    }
-                    Spacer(minLength: 4)
-                    if issue.commentCount > 0 {
-                        IconText("\(issue.commentCount)", systemImage: "bubble.left")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            whereLine
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+    nonisolated static func == (lhs: IssuesTable, rhs: IssuesTable) -> Bool {
+        lhs.config == rhs.config
     }
 
-    private var whereLine: some View {
-        Group {
-            if let first = places.first {
-                let others = Set(places.map(\.device)).subtracting([first.device]).count
-                IconText(others == 0 ? "Worktree on \(first.computer)" : "Worktree on \(first.computer) and \(others) more",
-                         systemImage: "laptopcomputer")
-                    .foregroundStyle(.secondary)
-            } else if !repoComputers.isEmpty {
-                let names = repoComputers.prefix(2).joined(separator: ", ")
-                let suffix = repoComputers.count > 2 ? " +\(repoComputers.count - 2)" : ""
-                IconText("Repo on \(names)\(suffix)", systemImage: "arrow.triangle.branch")
-                    .foregroundStyle(Color.accentColor)
-            } else {
-                IconText("No checkout on any computer", systemImage: "icloud")
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .font(.caption2)
-        .lineLimit(1)
+    func makeUIViewController(context: Context) -> IssuesTableController {
+        let controller = IssuesTableController(model: model)
+        controller.actions = actions
+        controller.configure(config)
+        controller.loadViewIfNeeded()
+        return controller
     }
-}
 
-private extension GitHubSearchIssue {
-    var dot: Home.AgentStatus {
-        state == .open ? .idle : .done
+    func updateUIViewController(_ controller: IssuesTableController, context: Context) {
+        controller.actions = actions
+        controller.configure(config)
     }
 }

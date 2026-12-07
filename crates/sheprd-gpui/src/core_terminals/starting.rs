@@ -21,7 +21,11 @@ impl SheprdWindow {
             Ok(outcome) => outcome,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                self.core_terminals.starting = None;
+                if let Some(starting) = self.core_terminals.starting.take()
+                    && let Some(tx) = starting.notify
+                {
+                    let _ = tx.send(Err("Terminal start was interrupted".into()));
+                }
                 return;
             }
         };
@@ -29,6 +33,7 @@ impl SheprdWindow {
             purpose,
             host,
             fallback_shell,
+            notify,
             ..
         }) = self.core_terminals.starting.take()
         else {
@@ -46,11 +51,26 @@ impl SheprdWindow {
         let info = match outcome {
             // Known at once, so a chat it labels attaches without waiting
             // for the next list.
-            Ok(info) => match self.core_terminals.infos_of_mut(&host) {
-                Some(infos) => infos.insert(info),
-                None => info,
-            },
+            Ok(info) => {
+                if info.id.is_tmux() {
+                    self.core_terminals.record_tmux_state(&host, true);
+                }
+                match self.core_terminals.infos_of_mut(&host) {
+                    Some(infos) => infos.insert(info),
+                    None => info,
+                }
+            }
             Err(error) => {
+                #[cfg(feature = "tmux")]
+                if matches!(
+                    error,
+                    Error::Tmux(sheprd_tmux::Error::Command(_) | sheprd_tmux::Error::Io(_))
+                ) {
+                    self.core_terminals.record_tmux_state(&host, false);
+                }
+                if let Some(tx) = notify {
+                    let _ = tx.send(Err(error.to_string()));
+                }
                 self.show_start_failure(&error, cx);
                 if !matches!(error, Error::StaleCore(_) | Error::StaleCoreRestart(_))
                     && let Some((backend, cwd)) = fallback_shell
@@ -91,6 +111,9 @@ impl SheprdWindow {
                 scope, workspace, ..
             } if self.kept_workspace_gone(&scope, &workspace, cx) => {
                 self.end_core_terminal(&host, info.id);
+                if let Some(tx) = notify {
+                    let _ = tx.send(Err("The space closed before its terminal started".into()));
+                }
             }
             Purpose::Tab {
                 focus,
@@ -105,11 +128,18 @@ impl SheprdWindow {
                 }) else {
                     self.end_core_terminal(&host, terminal);
                     self.show_flash(Flash::warning(fl!("core-terminals-too-many-tabs")), cx);
+                    if let Some(tx) = notify {
+                        let _ = tx.send(Err("Too many open tabs".into()));
+                    }
                     return;
                 };
                 self.sync_core_views(cx);
                 if focus {
                     self.show_browser_tab_in(group, id, window, cx);
+                }
+                if let Some(tx) = notify {
+                    let pane = crate::chat::core_pane::key_on(&host, &terminal);
+                    let _ = tx.send(Ok(pane));
                 }
             }
             Purpose::Split { tab, at, axis } => {

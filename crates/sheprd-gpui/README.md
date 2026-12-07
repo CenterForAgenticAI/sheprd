@@ -398,9 +398,11 @@ again resumes the connection. It is the catalog's `enabled` flag, so an SSH
 device's pause is `herdr machine disable` (resume, `enable`); the host's own
 Herdr and its terminals keep running either way. When devices are grouped by
 tag, each section heading also offers a pause/resume button that pauses or
-resumes every saved SSH and cloud device in that group at once.
-`sheprd host pause|resume HOST` and `sheprd host pause|resume --tag TAG` do
-the same from a pane.
+resumes every saved SSH and cloud device in that group at once. The sidebar
+heading and Local's context menu also offer **Pause all but local** to pause or
+resume every saved remote device at once while leaving Local connected.
+`sheprd host pause|resume HOST`, `sheprd host pause|resume --tag TAG`, and
+`sheprd host pause|resume --all` do the same from a pane.
 
 A cloud device's header (Azure, Boat, boxd, Coder, Container, Daytona,
 OpenSandbox, Railway, or Sprites) has a menu too: **Rename…** changes the name the sidebar

@@ -360,7 +360,7 @@ private struct GitHubIssueRefresh: ViewModifier {
 
     func body(content: Content) -> some View {
         let direct = GitHubDirect.shared
-        let repositories = model.fleet.gitHubRepositories
+        let repositories = model.fleet.signals.gitHubRepositories
         content
             .onAppear { direct.watchSignIn() }
             .task(id: Key(
