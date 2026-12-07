@@ -2,7 +2,7 @@
 
 use sheprd_backend::{
     CursorState, Exit, FrameData, KeyReporting, PaneSurfacePatchRow, ScrollMetrics, SurfaceUpdate,
-    TerminalNotification, WorkingDirectory,
+    TerminalNotification,
 };
 use sheprd_client::{SurfaceImages, protocol::SurfaceGraphicsPlacement};
 use std::{collections::BTreeMap, sync::Arc};
@@ -30,8 +30,6 @@ pub(crate) struct Screen {
     /// The latest OSC 52 clipboard write since the window last took the
     /// screen: bounded UTF-8 text the emulator decoded.
     pub(crate) clipboard: Option<String>,
-    /// The latest working directory reported via OSC 7.
-    pub(crate) cwd: Option<WorkingDirectory>,
     pub(crate) ended: Option<Exit>,
     /// Why the terminal could not be shown, for its tab to say.
     pub(crate) failure: Option<String>,
@@ -65,7 +63,6 @@ pub(crate) struct Pending {
     pub(crate) bells: u32,
     pub(crate) clipboard: Option<String>,
     pub(crate) cursor: Option<Option<CursorState>>,
-    pub(crate) cwd: Option<WorkingDirectory>,
     pub(crate) ended: Option<Exit>,
     pub(crate) failure: Option<String>,
     pub(crate) full_frame: Option<FrameData>,
@@ -86,7 +83,6 @@ impl Pending {
         self.bells == 0
             && self.clipboard.is_none()
             && self.cursor.is_none()
-            && self.cwd.is_none()
             && self.ended.is_none()
             && self.failure.is_none()
             && self.full_frame.is_none()
@@ -127,11 +123,14 @@ impl Pending {
             SurfaceUpdate::Graphics(scene) => self.graphics = Some(scene.placements.into()),
             SurfaceUpdate::KeyReporting(keys) => self.keys = Some(keys),
             SurfaceUpdate::MouseReporting(reporting) => self.mouse_reporting = Some(reporting),
-            SurfaceUpdate::Cwd(path) => self.cwd = Some(path),
             SurfaceUpdate::Notification(note) => self.notification = Some(note),
+            // OSC 7 CWD comes from untrusted terminal output; keep view file
+            // link resolution strictly on the daemon-reported `TerminalInfo.cwd`
+            // so terminal bytes cannot steer relative links to arbitrary files.
             // OSC 9;4 / 133 / 7501 / 7577 are produced by `sheprd-terminal`
             // and handled by owning backends (e.g. tmux/rex).
-            SurfaceUpdate::ProgramStatus(_)
+            SurfaceUpdate::Cwd(_)
+            | SurfaceUpdate::ProgramStatus(_)
             | SurfaceUpdate::Progress(_)
             | SurfaceUpdate::Prompt(_)
             | SurfaceUpdate::Resume(_) => {}
@@ -187,9 +186,6 @@ impl Screen {
     /// Applies `pending` in place, returning the one-shot bells and clipboard
     /// write it carried so they are delivered once.
     pub(crate) fn apply_pending(&mut self, pending: Pending) -> (u32, Option<String>) {
-        if let Some(cwd) = pending.cwd {
-            self.cwd = Some(cwd);
-        }
         if let Some(ended) = pending.ended {
             self.ended = Some(ended);
         }

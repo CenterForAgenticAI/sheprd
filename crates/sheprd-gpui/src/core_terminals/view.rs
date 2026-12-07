@@ -443,9 +443,6 @@ impl CoreTerminalView {
             let touched_frame = pending.touches_frame();
             let (bells, clipboard) = self.screen.apply_pending(pending);
             let notification = self.screen.notification.take();
-            if let Some(cwd) = self.screen.cwd.take() {
-                self.set_cwd(Some(&cwd), cx);
-            }
             if touched_frame {
                 self.frame_generation = self.frame_generation.wrapping_add(1);
                 self.sleeping = None;
