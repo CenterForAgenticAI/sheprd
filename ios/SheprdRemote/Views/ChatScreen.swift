@@ -449,7 +449,7 @@ private struct ChatDocument: View {
 
     @ViewBuilder
     private var authOverlay: some View {
-        if let auth = transcript.auth {
+        if let auth = observer.auth {
             AgentAuthCard(auth: auth) { command in
                 Task { problem = await model.fleet.send(command, to: key) }
             }
