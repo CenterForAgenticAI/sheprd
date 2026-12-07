@@ -8,7 +8,7 @@ mod general;
 mod indicators;
 mod labs;
 mod language;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::settings_window) mod machines;
 pub(in crate::settings_window) mod notifications;
 pub(in crate::settings_window) mod remote_control;

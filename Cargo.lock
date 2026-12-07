@@ -11634,6 +11634,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-demo"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sheprd-backend",
+ "sheprd-chat-protocol",
+ "sheprd-core-client",
+ "sheprd-session",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "sheprd-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -11752,6 +11767,7 @@ dependencies = [
  "sheprd-control-protocol",
  "sheprd-core-client",
  "sheprd-credentials",
+ "sheprd-demo",
  "sheprd-diagnostics",
  "sheprd-github",
  "sheprd-i18n",
@@ -12281,6 +12297,8 @@ dependencies = [
  "aes 0.9.4",
  "cbc 0.2.1",
  "chrono",
+ "futures-lite",
+ "oo7",
  "pbkdf2 0.13.0",
  "rusqlite",
  "secrecy",

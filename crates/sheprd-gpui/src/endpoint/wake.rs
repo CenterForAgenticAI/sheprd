@@ -10,18 +10,23 @@
 //! the links this matters for, are not supported there.
 //!
 //! The network after a wake is often not up yet: Wi-Fi joins seconds later,
-//! and a dial made before then hangs until its timeout. On macOS the system's
-//! network path monitor says when a usable path comes back, which recovers
-//! connections as a wake does, and when a usable path changes, such as a VPN
-//! coming up or the primary interface moving, which only has live links
-//! prove themselves: such reports also arrive for changes that matter to no
-//! connection, so they must not abandon dials or start backoffs over.
-//! Elsewhere only the clocks are watched.
+//! and a dial made before then hangs until its timeout. On macOS (`NWPathMonitor`)
+//! and Linux (`AF_NETLINK` `NETLINK_ROUTE`), the platform network monitor says
+//! when a usable path comes back, which recovers connections as a wake does,
+//! and when a usable path changes, such as a VPN coming up or the primary
+//! interface or route moving, which only has live links prove themselves: such
+//! reports also arrive for changes that matter to no connection, so they must
+//! not abandon dials or start backoffs over. Elsewhere only the clocks are
+//! watched.
 use crate::SheprdWindow;
 use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(target_os = "macos")]
 mod network;
+#[cfg(target_os = "linux")]
+mod network_linux;
+#[cfg(target_os = "linux")]
+use network_linux as network;
 
 /// How far the wall clock must run ahead of the monotonic one to count as a
 /// sleep. Long enough that scheduling jitter and small clock slews never do.
@@ -150,18 +155,18 @@ impl WakeClock {
 /// test windows never start the system's monitor. Does nothing where no
 /// monitor is available.
 pub(crate) fn watch_network() {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     network::watch();
 }
 
 /// The network changes reported since [`watch_network`]; always none before
 /// it or where none is watched.
 pub(crate) fn network_changes() -> NetworkChanges {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         network::changes()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         NetworkChanges::default()
     }

@@ -155,12 +155,17 @@ enum Scanner {
     /// This Windows machine, read in this process (`native`).
     #[cfg(windows)]
     Native,
+    /// The demo's computer, whose terminals run nothing and listen on no
+    /// port; nothing on this machine is read.
+    Demo,
 }
 
 /// The scanner for `host`. `windows` is whether it answered as a Windows
 /// host before, so a reconnect goes straight to PowerShell.
 fn open(host: &Host, windows: bool) -> Result<Scanner> {
     match host {
+        Host::Local if crate::demo::active() => Ok(Scanner::Demo),
+        Host::Demo => Ok(Scanner::Demo),
         Host::Local => local(),
         Host::Ssh(target) if windows => windows_scanner(target),
         // A Windows host's `cmd.exe` or PowerShell cannot start `/bin/sh`;
@@ -238,6 +243,7 @@ fn scan(scanner: &mut Scanner) -> Result<Scan> {
         Scanner::Windows(session) => parse(&session.sample(STEP_TIMEOUT).map_err(failed)?),
         #[cfg(windows)]
         Scanner::Native => parse(&native::sample().map_err(failed)?),
+        Scanner::Demo => Ok(Scan::default()),
     }
 }
 

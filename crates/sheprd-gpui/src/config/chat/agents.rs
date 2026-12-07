@@ -30,6 +30,7 @@ pub(crate) fn host_key(target: &ConnectTarget) -> Option<String> {
         ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => None,
         ConnectTarget::Ssh { target, .. } => Some(format!("ssh:{target}")),
         ConnectTarget::Wsl { distro, .. } => Some(format!("wsl:{distro}")),
+        ConnectTarget::Demo { host } => Some(format!("demo:{host}")),
         #[cfg(feature = "cloud")]
         ConnectTarget::Cloud {
             provider,

@@ -15,10 +15,12 @@ final class TermTyping {
     var modifiers: TermInput.Modifiers = []
     private(set) var problem: String?
     /// What was typed but is not on the screen yet.
-    private(set) var echo = TermEcho()
+    var echo: TermEcho { queue.echo }
     /// What an input method is composing, typed once a candidate is picked.
     var composing = ""
-    private var pending: [Queued] = []
+    private var queue = TermSendQueue()
+    @ObservationIgnored private var callbacks: [Int: (Bool) -> Void] = [:]
+    @ObservationIgnored private var nextTag = 0
     private var draining = false
     private weak var fleet: Fleet?
 
@@ -58,16 +60,18 @@ final class TermTyping {
     /// `done` is called once, after the last of `sends` is delivered or
     /// dropped.
     private func enqueue(_ sends: [TermInput.Send], done: ((Bool) -> Void)? = nil) {
-        for (index, send) in sends.enumerated() {
-            echo.queue(send, at: .now)
-            let last = index == sends.count - 1
-            // Keys typed while a request is out join the last batch.
-            if case let .keys(more) = send, let queued = pending.last, queued.done == nil, case let .keys(keys) = queued.send,
-               keys.count + more.count <= TermInput.maxKeys {
-                pending[pending.count - 1] = Queued(send: .keys(keys + more), done: last ? done : nil)
-            } else {
-                pending.append(Queued(send: send, done: last ? done : nil))
-            }
+        let tag: Int?
+        if let done {
+            nextTag += 1
+            tag = nextTag
+            callbacks[nextTag] = done
+        } else {
+            tag = nil
+        }
+        queue.enqueue(sends, at: .now, tag: tag)
+        if queue.isEmpty {
+            if queue.echo.allTaken { scheduleSettle() }
+            return
         }
         guard !draining else { return }
         draining = true
@@ -76,14 +80,9 @@ final class TermTyping {
 
     private func drain() async {
         defer { draining = false }
-        while !pending.isEmpty, let fleet {
-            let queued = pending.removeFirst()
-            let send = queued.send
+        while let fleet, let batch = queue.popNext(at: .now) {
+            let send = batch.send
             let pane = key.pane
-            switch send {
-            case let .keys(keys): echo.sending(keys.count, at: .now)
-            case .paste: echo.sending(1, at: .now)
-            }
             do {
                 try await fleet.call(key.device) { client, token in
                     switch send {
@@ -92,31 +91,27 @@ final class TermTyping {
                     }
                 }
                 problem = nil
-                echo.delivered(at: .now)
-                queued.done?(true)
-                Task { [weak self] in
-                    // Typing since pushes this back: a later delivery
-                    // tries again after its own wait.
-                    try? await Task.sleep(for: TermEcho.quiet)
-                    self?.echo.settle(at: .now)
-                }
+                queue.delivered(at: .now)
+                if let tag = batch.tag { callbacks.removeValue(forKey: tag)?(true) }
+                scheduleSettle()
             } catch {
                 // What failed is dropped rather than replayed later into
                 // a screen that has moved on.
                 problem = error.localizedDescription
-                queued.done?(false)
-                for dropped in pending { dropped.done?(false) }
-                pending.removeAll()
-                echo.clear()
+                if let tag = batch.tag { callbacks.removeValue(forKey: tag)?(false) }
+                for tag in queue.failAll() { callbacks.removeValue(forKey: tag)?(false) }
             }
         }
     }
-}
 
-/// One request's worth of input, and who waits to hear it arrived.
-private struct Queued {
-    var send: TermInput.Send
-    var done: ((Bool) -> Void)?
+    private func scheduleSettle() {
+        Task { [weak self] in
+            // Typing since pushes this back: a later delivery
+            // tries again after its own wait.
+            try? await Task.sleep(for: TermEcho.quiet)
+            self?.queue.settle(at: .now)
+        }
+    }
 }
 
 /// What was typed but is not on the screen yet, above the key rows: its

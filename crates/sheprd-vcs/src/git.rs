@@ -9,6 +9,7 @@
 //! Commit, push, and pull request creation are explicit user actions and are
 //! never retried or replayed automatically.
 mod ahead;
+pub mod auto_pull;
 mod cache;
 mod create_pr;
 mod error;
@@ -17,6 +18,7 @@ pub mod restack;
 pub mod upstream;
 
 pub use ahead::Ahead;
+pub use auto_pull::{AutoPull, Checkout as AutoPullCheckout, Pulled};
 pub use error::Error;
 pub use identity::{Identity, identity};
 use sheprd_github::{
@@ -447,6 +449,23 @@ impl Git {
     /// not name: it is then known only by its directory.
     pub fn focused_ahead(&self) -> Option<&Ahead> {
         self.ahead.get(self.input.as_ref()?)
+    }
+
+    /// Expire cached status and ahead counts after an external update (such as
+    /// background auto-pull) moved branches in a repository.
+    pub fn expire_all(&mut self, now: Instant) {
+        if self.input.is_some() {
+            self.due = Some(now);
+        }
+        for probe in &mut self.probes {
+            probe.due = now;
+        }
+        if let Some(input) = self.input.clone() {
+            self.ahead.expire(&input, now);
+        }
+        for probe in &self.probes {
+            self.ahead.expire(&probe.input, now);
+        }
     }
 
     /// Queue an explicit user action against the tracked checkout.

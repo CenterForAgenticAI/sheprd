@@ -99,6 +99,7 @@ import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PlanStatus
 import org.sheprd.model.ScreenEffect
+import org.sheprd.model.SharedFileLink
 import org.sheprd.model.ToolContent
 import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
@@ -107,6 +108,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.WorkingOrbit
+import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -143,6 +145,7 @@ fun ChatScreen(
     var showSessionSheet by remember { mutableStateOf(false) }
     var showActivityPanel by remember { mutableStateOf(false) }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
+    var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     var draft by remember { mutableStateOf("") }
     var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
@@ -309,6 +312,14 @@ fun ChatScreen(
                                     onReplayEffect = { activeScreenEffect = it },
                                     onQuickReply = { reply ->
                                         scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }
+                                    },
+                                    onOpenLink = { url ->
+                                        val shared = SharedFileLink.parse(url)
+                                        if (shared != null) {
+                                            activeSharedFile = shared
+                                        } else {
+                                            openWebLink(context, url, settings.linkOpening)
+                                        }
                                     },
                                 )
                             }
@@ -492,6 +503,15 @@ fun ChatScreen(
             onStopActivity = { callId -> scope.launch { fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)) } },
         )
     }
+
+    activeSharedFile?.let { shared ->
+        SharedFileSheet(
+            fleet = fleet,
+            deviceId = key.device,
+            file = shared,
+            onDismiss = { activeSharedFile = null },
+        )
+    }
 }
 
 @Composable
@@ -500,6 +520,7 @@ private fun TurnDocumentCard(
     promptsOnly: Boolean,
     onReplayEffect: (ScreenEffect) -> Unit,
     onQuickReply: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
 ) {
     var toolsExpanded by remember { mutableStateOf(false) }
 
@@ -581,6 +602,7 @@ private fun TurnDocumentCard(
                     text = kind.text,
                     onReplayScreenEffect = onReplayEffect,
                     onSendQuickReply = onQuickReply,
+                    onOpenLink = onOpenLink,
                 )
 
                 is EntryKind.NoticeEntry -> Surface(
