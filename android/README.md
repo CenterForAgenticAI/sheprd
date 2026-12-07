@@ -45,12 +45,32 @@ Requires JDK 21 and Android SDK 35 (`ANDROID_HOME` or `android/local.properties`
 # Run all pure-JVM unit tests (verifies against Rust fixtures, no emulator needed)
 just android-test
 
-# Assemble debug APK (android/app/build/outputs/apk/debug/app-debug.apk)
+# Assemble direct (sideload / OTA) debug APK (android/app/build/outputs/apk/direct/debug/app-direct-debug.apk)
 just android-build
+
+# Build and share an over-the-air APK with paired Android phones
+just android-ota
 
 # Optional: build Rust sheprd-fleet-ffi shared libraries for Android ABIs (needs Android NDK + cargo-ndk)
 just android-fleet-ffi
 ```
+
+## Distribution Flavors (`direct` vs `play`)
+
+The Android app defines a `distribution` flavor dimension so Google Play releases stay strictly policy-compliant while sideloaded builds support in-app OTA updates:
+
+- **`direct` (default for local dev, `just android-ota`, and GitHub Release APKs):** Declares `REQUEST_INSTALL_PACKAGES` in `app/src/direct/AndroidManifest.xml` and compiles the `PackageInstaller.Session` implementation in `app/src/direct/`. Shared `.apk` links download directly over the end-to-end encrypted Sheprd connection and install in-app.
+- **`play` (Google Play `.aab`, `:app:bundlePlayRelease`):** Omits `REQUEST_INSTALL_PACKAGES` and all in-app APK installation code (`app/src/play/`). CI verifies that the merged `playRelease` manifest never declares `REQUEST_INSTALL_PACKAGES`. Shared `.apk` links open the temporary relay install page in the browser or share the file instead.
+
+Both flavors keep `applicationId = "org.sheprd.remote"` (`.debug` on debug builds) so Play Store uploads, FCM `google-services.json`, and `sheprd-push-relay` attestation stay compatible.
+
+## Over-the-air builds
+
+`just android-ota` builds the `direct` APK (`debug` by default, or signed `release` when `ANDROID_KEYSTORE_*` env vars are set) with a monotonically increasing `versionCode` (`UTC epoch / 10`, matching CI) and runs `sheprd phone share` on the `.apk`:
+
+- **Inside Sheprd (paired Android phone):** Tap the `sheprd://file/...apk` chat link, then **Download & Install**. On `direct` builds, the APK downloads directly over your paired, end-to-end encrypted connection (LAN, Tailscale, or Noise+ML-KEM relay tunnel) and installs via Android's package installer after a one-time "Allow app installs" toggle.
+- **In a browser (unpaired Android phone or Play Store build):** When this computer listens on a relay with `--install-links on`, `sheprd phone share` also prints a 1-hour `https://<relay>/install/...` page that downloads `app.apk` directly in Chrome. Unlike paired sessions, a relay install link carries the APK in the clear while it is open.
+- **Signing note:** Android only upgrades an app in place when both `applicationId` and the signing certificate match. Local debug builds (`org.sheprd.remote.debug`) install side-by-side with release / Google Play builds (`org.sheprd.remote`).
 
 ## Push Relay Setup (Dual APNs + FCM)
 

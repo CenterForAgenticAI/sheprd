@@ -52,7 +52,7 @@ pub(super) async fn show(
             })
             .ok_or(ApiError::NotFound)?
     };
-    let (desktop_tab, terminal, op) = match state.hub.core_keeper(&tab, &pane)? {
+    let (desktop_tab, terminal, op) = match state.hub.keeper(&tab, &pane)? {
         Some(Keeper::Saved { tab, terminal }) => {
             let desktop_tab = state
                 .hub

@@ -248,6 +248,7 @@ gdk.workspace          = true
 gtk.workspace          = true
 nix.workspace          = true
 oo7.workspace          = true
+webkit2gtk.workspace   = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit_macos.workspace       = true

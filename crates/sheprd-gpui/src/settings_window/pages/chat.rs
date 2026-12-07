@@ -143,6 +143,20 @@ impl SettingsWindow {
                 )),
             )
             .child(
+                ui::row(
+                    theme,
+                    "chat-auto-rename-spaces",
+                    fl!("settings-chat-auto-rename-spaces"),
+                )
+                .description(fl!("settings-chat-auto-rename-spaces-description"))
+                .switch(self.preference_toggle(
+                    "chat-auto-rename-spaces-toggle",
+                    chat.auto_rename_spaces,
+                    Preference::ChatAutoRenameSpaces(!chat.auto_rename_spaces),
+                    cx,
+                )),
+            )
+            .child(
                 ui::row(theme, "chat-glide", fl!("settings-chat-glide"))
                     .description(fl!("settings-chat-glide-description"))
                     .switch(self.preference_toggle(

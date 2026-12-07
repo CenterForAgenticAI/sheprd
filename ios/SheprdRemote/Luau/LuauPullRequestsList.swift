@@ -16,6 +16,8 @@ struct LuauPullRequestsList: View {
     var section: Binding<GitHubTabSection>? = nil
     /// Made on the first draw, not in a task, so the first frame has the list.
     @State private var store = LuauScreenStore()
+    /// A pull request opened by tapping a row in the UIKit MoonFrame table.
+    @State private var openedRoute: LuauRoute?
     /// A workspace opened from a row's menu.
     @State private var opened: WorkspaceKey?
     @State private var showingGitHub = false
@@ -25,8 +27,9 @@ struct LuauPullRequestsList: View {
 
     var body: some View {
         let screen = store.screen(model: model)
-        MoonCanvas()
-            .environment(screen.workspace)
+        MoonListHost(workspace: screen.workspace, provider: screen.provider) { route in
+            openedRoute = LuauRoute(value: route)
+        }
             .onAppear {
                 // Bindings and the action, not the view: the view holds the
                 // store, which holds the provider, so capturing it would
@@ -52,6 +55,9 @@ struct LuauPullRequestsList: View {
             .navigationDestination(for: LuauValue.self) { route in
                 destination(route)
             }
+            .navigationDestination(item: $openedRoute) { route in
+                destination(route.value)
+            }
             .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
             .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
     }
@@ -65,6 +71,13 @@ struct LuauPullRequestsList: View {
             ContentUnavailableView("This pull request is gone", systemImage: "arrow.triangle.pull")
         }
     }
+}
+
+/// Identifiable wrapper so `MoonListHost` can push `LuauValue` routes onto
+/// `NavigationStack` via `.navigationDestination(item:)`.
+struct LuauRoute: Identifiable, Hashable {
+    let id = UUID()
+    let value: LuauValue
 }
 
 /// Holds the screen once made. Not observed: making it is not a change
