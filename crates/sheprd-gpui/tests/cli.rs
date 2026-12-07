@@ -6,7 +6,7 @@
 mod clipboard;
 
 use std::{
-    io::Read as _,
+    io::Read,
     process::{Child, Command, Output, Stdio},
     sync::Once,
     thread,
@@ -62,42 +62,43 @@ fn warm_up() {
     });
 }
 
+fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
+}
+
 fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
-    // Drain stdout and stderr concurrently with `try_wait`: commands whose
-    // output exceeds the OS pipe buffer (64 KiB on macOS, e.g. `browser skill`
-    // under long release paths) otherwise deadlock before exiting.
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
-    let out_reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
+    // Drain stdout and stderr while waiting: output larger than the OS pipe
+    // buffer (such as `browser skill` with a long Nix store binary path)
+    // blocks the child on write and deadlocks a `try_wait` loop.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
-    loop {
+    let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
-            return Output {
-                status,
-                stdout: out_reader.join().unwrap(),
-                stderr: err_reader.join().unwrap(),
-            };
+            break status;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let status = child.wait().unwrap();
             let output = Output {
                 status,
-                stdout: out_reader.join().unwrap(),
-                stderr: err_reader.join().unwrap(),
+                stdout: stdout.join().unwrap(),
+                stderr: stderr.join().unwrap(),
             };
             panic!("CLI {args:?} did not exit before timeout: {output:?}");
         }
         thread::sleep(Duration::from_millis(10));
+    };
+    Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
     }
 }
 

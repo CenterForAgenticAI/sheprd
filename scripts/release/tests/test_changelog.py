@@ -190,8 +190,9 @@ class RealChangelogTests(unittest.TestCase):
         # No "## [v20260920.3]" check: that section is rightly absent when nothing
         # user-facing is unreleased, such as on a release commit. The beta test
         # below covers the heading against a scratch history.
-        # Merge commits and skipped types never reach a user-facing changelog.
-        self.assertNotIn("Merge pull request", changelog)
+        # Merge commits and skipped types never reach a user-facing changelog
+        # (a feature whose own subject mentions merging pull requests still does).
+        self.assertNotRegex(changelog, r"(?m)^- Merge pull request #")
         self.assertNotIn("### Chore", changelog)
         # git-cliff gives a commit one section, under its newest tag. A release
         # that failed after tagging can leave an older tag on the same commit
