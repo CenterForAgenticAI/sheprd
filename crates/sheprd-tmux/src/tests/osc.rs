@@ -70,7 +70,7 @@ fn tmux_terminal_preserves_root_status_when_followed_by_child_record() {
 }
 
 #[test]
-fn osc_report_ownership_distinguishes_osc_from_acp_and_round_trips_env_line() {
+fn saved_report_ownership_distinguishes_live_acp_from_stale_acp_and_osc() {
     let osc = AgentReport {
         pid: 0,
         status: AgentStatus::Working,
@@ -89,8 +89,34 @@ fn osc_report_ownership_distinguishes_osc_from_acp_and_round_trips_env_line() {
     };
     assert!(!acp.is_osc_report());
 
-    let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&osc).unwrap());
-    let env_line = format!("SHEPRD_TMUX_REPORT={encoded}\n");
-    assert_eq!(agent::parse_env_report(&env_line), Some(osc));
-    assert_eq!(agent::parse_env_report("-SHEPRD_TMUX_REPORT\n"), None);
+    let osc_encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&osc).unwrap());
+    let acp_encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&acp).unwrap());
+
+    let live_osc = agent::parse_saved_report(&format!("0|{osc_encoded}|codex\n")).unwrap();
+    assert_eq!(live_osc.report, osc);
+    assert!(!live_osc.is_active_acp());
+
+    let live_acp = agent::parse_saved_report(&format!("0|{acp_encoded}|sheprd-acp\n")).unwrap();
+    assert_eq!(live_acp.report, acp);
+    assert!(live_acp.is_active_acp());
+
+    let live_herdr_acp =
+        agent::parse_saved_report(&format!("0|{acp_encoded}|herdr-acp\n")).unwrap();
+    assert!(live_herdr_acp.is_active_acp());
+
+    // After `sheprd-acp` is killed inside a shell without cleanup, the shell or
+    // next OSC program owns the pane foreground, so the stale ACP report must
+    // not block subsequent OSC updates or clears.
+    let stale_acp_in_shell = agent::parse_saved_report(&format!("0|{acp_encoded}|zsh\n")).unwrap();
+    assert!(!stale_acp_in_shell.is_active_acp());
+
+    let stale_acp_next_app =
+        agent::parse_saved_report(&format!("0|{acp_encoded}|codex\n")).unwrap();
+    assert!(!stale_acp_next_app.is_active_acp());
+
+    let dead_acp_pane =
+        agent::parse_saved_report(&format!("1|{acp_encoded}|sheprd-acp\n")).unwrap();
+    assert!(!dead_acp_pane.is_active_acp());
+
+    assert_eq!(agent::parse_saved_report("0||zsh\n"), None);
 }

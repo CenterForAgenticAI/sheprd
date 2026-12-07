@@ -344,26 +344,28 @@ impl TmuxTerminal {
         }
         // `sheprd-acp` publishes its own richer AgentReport (including pid and
         // chat endpoint), so do not overwrite it with an OSC-only summary.
-        if matches!(status.app.as_deref(), Some("herdr-acp" | "sheprd-acp")) {
+        if status
+            .app
+            .as_deref()
+            .is_some_and(super::agent::is_acp_program)
+        {
             return;
         }
         let Some(attached) = &self.session else {
             return;
         };
         if status.state == ProgramState::Clear {
-            let owned_locally = self.last_published_status.take().is_some();
-            // After detaching and reattaching, `last_published_status` starts
-            // empty even though an earlier view may have saved an OSC report.
-            // Check ownership so a clear removes stale OSC status without
-            // deleting a richer `sheprd-acp` report.
-            let should_clear = owned_locally
-                || attached
-                    .tmux
-                    .read_report(&attached.id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|saved| saved.is_osc_report());
-            if should_clear {
+            self.last_published_status = None;
+            // Clear any saved OSC report or stale dead `sheprd-acp` report,
+            // even after detaching and reattaching, while never deleting a
+            // report owned by a live `sheprd-acp` foreground process.
+            if attached
+                .tmux
+                .read_saved_report(&attached.id)
+                .ok()
+                .flatten()
+                .is_some_and(|saved| !saved.is_active_acp())
+            {
                 let _ = attached.tmux.report(&attached.id, None);
             }
             return;
@@ -376,15 +378,17 @@ impl TmuxTerminal {
         if self.last_published_status.as_ref() == Some(&summary) {
             return;
         }
-        // On a fresh attach, never clobber an active `sheprd-acp` report.
-        if self.last_published_status.is_none()
-            && attached
-                .tmux
-                .read_report(&attached.id)
-                .ok()
-                .flatten()
-                .is_some_and(|saved| !saved.is_osc_report())
+        // Never clobber an active `sheprd-acp` report owned by a live
+        // foreground `sheprd-acp` process, while still replacing a stale
+        // report left behind if `sheprd-acp` was killed without cleanup.
+        if attached
+            .tmux
+            .read_saved_report(&attached.id)
+            .ok()
+            .flatten()
+            .is_some_and(|saved| saved.is_active_acp())
         {
+            self.last_published_status = None;
             return;
         }
         let report = AgentReport {

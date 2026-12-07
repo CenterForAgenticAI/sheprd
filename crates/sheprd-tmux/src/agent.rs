@@ -4,6 +4,30 @@ use super::{Error, Result, Tmux, URL_SAFE_NO_PAD};
 use base64::Engine as _;
 use sheprd_backend::{AgentStatus, TerminalId};
 
+const SAVED_REPORT_FORMAT: &str = "#{pane_dead}|#{SHEPRD_TMUX_REPORT}|#{?#{m/r:[[:cntrl:]|],#{pane_current_command}},,#{pane_current_command}}";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SavedReport {
+    pub(crate) dead: bool,
+    pub(crate) report: AgentReport,
+    pub(crate) program: String,
+}
+
+impl SavedReport {
+    /// Whether this report belongs to a live `sheprd-acp` process that still
+    /// owns the pane's foreground (matching `crate::record`). A stale report
+    /// left behind after `sheprd-acp` was killed without cleanup will no longer
+    /// have `sheprd-acp` as the live foreground command and may be replaced or
+    /// cleared by subsequent OSC 7501 updates.
+    pub(crate) fn is_active_acp(&self) -> bool {
+        !self.dead && !self.report.is_osc_report() && is_acp_program(&self.program)
+    }
+}
+
+pub(crate) fn is_acp_program(program: &str) -> bool {
+    matches!(program, "sheprd-acp" | "herdr-acp")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentReport {
     pub pid: u32,
@@ -57,19 +81,24 @@ impl Tmux {
 
     /// Reads the currently stored `SHEPRD_TMUX_REPORT` for `id`, if present.
     pub fn read_report(&self, id: &TerminalId) -> Result<Option<AgentReport>> {
+        Ok(self.read_saved_report(id)?.map(|saved| saved.report))
+    }
+
+    pub(crate) fn read_saved_report(&self, id: &TerminalId) -> Result<Option<SavedReport>> {
         let mut cmd = self.command();
         cmd.args([
-            "show-environment",
+            "display-message",
+            "-p",
             "-t",
-            &Self::target(id)?,
-            "SHEPRD_TMUX_REPORT",
+            &format!("{}:", Self::target(id)?),
+            SAVED_REPORT_FORMAT,
         ]);
         let out = match self.run(cmd) {
             Ok(bytes) => bytes,
-            Err(error) if super::missing(&error) || missing_env(&error) => return Ok(None),
+            Err(error) if super::missing(&error) => return Ok(None),
             Err(error) => return Err(error),
         };
-        Ok(parse_env_report(&String::from_utf8_lossy(&out)))
+        Ok(parse_saved_report(&String::from_utf8_lossy(&out)))
     }
 
     /// The PID of the process tmux started in this pane, the root from which
@@ -92,18 +121,20 @@ impl Tmux {
     }
 }
 
-fn missing_env(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::Command(sheprd_client::Error::ScriptExit { stderr, .. })
-            if stderr.contains("unknown variable:")
-    )
-}
-
-pub(crate) fn parse_env_report(output: &str) -> Option<AgentReport> {
-    let encoded = output
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("SHEPRD_TMUX_REPORT="))?;
+pub(crate) fn parse_saved_report(output: &str) -> Option<SavedReport> {
+    let line = output.lines().next()?.trim_end_matches(['\r', '\n']);
+    let mut fields = line.splitn(3, '|');
+    let dead = fields.next()? == "1";
+    let encoded = fields.next()?;
+    if encoded.is_empty() {
+        return None;
+    }
     let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let report = serde_json::from_slice(&bytes).ok()?;
+    let program = fields.next()?.to_owned();
+    Some(SavedReport {
+        dead,
+        report,
+        program,
+    })
 }
