@@ -111,4 +111,5 @@ fn first_prompt_label(transcript: &Transcript) -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;
