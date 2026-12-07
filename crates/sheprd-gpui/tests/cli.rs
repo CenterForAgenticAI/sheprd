@@ -6,6 +6,7 @@
 mod clipboard;
 
 use std::{
+    io::Read,
     process::{Child, Command, Output, Stdio},
     sync::Once,
     thread,
@@ -61,18 +62,43 @@ fn warm_up() {
     });
 }
 
+fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut reader) = pipe {
+            let _ = reader.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
 fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
+    // Drain stdout and stderr concurrently so commands whose output exceeds the
+    // OS pipe buffer (e.g. `browser skill` with a long binary path) never
+    // deadlock waiting for the parent before exiting.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            return child.wait_with_output().unwrap();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            let output = child.wait_with_output().unwrap();
+            let status = child.wait().unwrap();
+            let output = Output {
+                status,
+                stdout: stdout.join().unwrap(),
+                stderr: stderr.join().unwrap(),
+            };
             panic!("CLI {args:?} did not exit before timeout: {output:?}");
         }
         thread::sleep(Duration::from_millis(10));
+    };
+    Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
     }
 }
 
