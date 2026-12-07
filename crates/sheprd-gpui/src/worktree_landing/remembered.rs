@@ -3,7 +3,9 @@
 //! it was created on.
 
 use super::Landing;
-use crate::{menu::worktree_backend::Backend, state_file, teleport::AgentKind};
+use crate::{
+    config::TerminalBackend, menu::worktree_backend::Backend, state_file, teleport::AgentKind,
+};
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -25,6 +27,11 @@ pub(super) struct Saved {
     /// was created from the dialog, as in older files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     backend: Option<String>,
+    /// The terminal backend (`herdr`, `herdr-core`, or `tmux`) last used for
+    /// a space, terminal, or worktree. Absent in older files, which fall back
+    /// to `backend` when it names a terminal backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space_backend: Option<String>,
 }
 
 impl From<Landing> for Saved {
@@ -38,6 +45,7 @@ impl From<Landing> for Saved {
             agent: agent.map(str::to_owned),
             chat,
             backend: None,
+            space_backend: None,
         }
     }
 }
@@ -45,23 +53,31 @@ impl From<Landing> for Saved {
 /// An unknown agent, from a newer or edited file, lands in the terminal.
 #[cfg(test)]
 pub(super) fn parse(bytes: &[u8]) -> crate::Result<Landing> {
-    parse_saved(bytes).map(|(landing, _)| landing)
+    parse_saved(bytes).map(|(landing, _, _)| landing)
 }
 
-/// The landing and backend a file holds. An unknown backend is forgotten,
+/// The landing and backends a file holds. An unknown backend is forgotten,
 /// so the dialog offers its own default.
-fn parse_saved(bytes: &[u8]) -> crate::Result<(Landing, Option<Backend>)> {
+fn parse_saved(bytes: &[u8]) -> crate::Result<(Landing, Option<Backend>, Option<TerminalBackend>)> {
     let saved: Saved = serde_json::from_slice(bytes)?;
     let backend = saved.backend.as_deref().and_then(Backend::parse);
+    let space_backend = saved
+        .space_backend
+        .as_deref()
+        .and_then(TerminalBackend::parse)
+        .or_else(|| match backend {
+            Some(Backend::Terminal(terminal)) => Some(terminal),
+            _ => None,
+        });
     let Some(name) = saved.agent.as_deref() else {
-        return Ok((Landing::Terminal, backend));
+        return Ok((Landing::Terminal, backend, space_backend));
     };
     let landing = if saved.chat {
         name.parse().map_or(Landing::Terminal, Landing::Chat)
     } else {
         AgentKind::parse(name).map_or(Landing::Terminal, Landing::Agent)
     };
-    Ok((landing, backend))
+    Ok((landing, backend, space_backend))
 }
 
 /// The landing and backend chosen last, kept for the next dialog.
@@ -69,6 +85,7 @@ fn parse_saved(bytes: &[u8]) -> crate::Result<(Landing, Option<Backend>)> {
 pub(crate) struct Remembered {
     landing: Landing,
     backend: Option<Backend>,
+    space_backend: Option<TerminalBackend>,
     writer: Option<state_file::Writer<Saved>>,
     quitting: bool,
 }
@@ -87,13 +104,13 @@ impl Remembered {
     }
 
     fn at(path: Option<PathBuf>) -> Self {
-        let (landing, backend) = path
+        let (landing, backend, space_backend) = path
             .as_deref()
             .map(|path| {
                 state_file::read(path, MAX_FILE_BYTES).and_then(|bytes| {
                     bytes
                         .as_deref()
-                        .map_or(Ok((Landing::Terminal, None)), parse_saved)
+                        .map_or(Ok((Landing::Terminal, None, None)), parse_saved)
                 })
             })
             .transpose()
@@ -112,6 +129,7 @@ impl Remembered {
         Self {
             landing,
             backend,
+            space_backend,
             writer,
             quitting: false,
         }
@@ -144,6 +162,12 @@ impl Remembered {
         cx.try_global::<Self>()?.backend
     }
 
+    /// The terminal backend (`herdr`, `herdr-core`, or `tmux`) last used for
+    /// a space, terminal, or worktree.
+    pub(crate) fn space_backend(cx: &App) -> Option<TerminalBackend> {
+        cx.try_global::<Self>()?.space_backend
+    }
+
     /// Remember `landing`, creating an unsaved store for fixtures that never
     /// installed one.
     pub(crate) fn record(landing: Landing, cx: &mut App) {
@@ -157,8 +181,23 @@ impl Remembered {
     /// Remember `backend`, as [`Self::record`] remembers a landing.
     pub(crate) fn record_backend(backend: Backend, cx: &mut App) {
         let remembered = Self::store(cx);
-        if remembered.backend != Some(backend) {
+        let space = match backend {
+            Backend::Terminal(terminal) => Some(terminal),
+            Backend::T3 => remembered.space_backend,
+        };
+        if remembered.backend != Some(backend) || remembered.space_backend != space {
             remembered.backend = Some(backend);
+            remembered.space_backend = space;
+            remembered.save();
+        }
+    }
+
+    /// Remember `backend` as the terminal backend last used to create a space
+    /// or terminal, without replacing the worktree dialog's own choice.
+    pub(crate) fn record_space_backend(backend: TerminalBackend, cx: &mut App) {
+        let remembered = Self::store(cx);
+        if remembered.space_backend != Some(backend) {
+            remembered.space_backend = Some(backend);
             remembered.save();
         }
     }
@@ -173,6 +212,7 @@ impl Remembered {
     fn saved(&self) -> Saved {
         Saved {
             backend: self.backend.map(|backend| backend.name().to_owned()),
+            space_backend: self.space_backend.map(|backend| backend.name().to_owned()),
             ..self.landing.into()
         }
     }

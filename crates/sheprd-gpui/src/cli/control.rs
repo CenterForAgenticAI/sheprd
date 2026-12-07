@@ -254,7 +254,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "space",
-        "Closed spaces the sidebar keeps: list them, or forget them",
+        "Create a space on your last- or most-used backend, or manage closed spaces",
     ),
     (
         "progress",

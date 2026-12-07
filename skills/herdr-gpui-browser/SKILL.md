@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout without deadlocks. Use machine commands to reserve shared virtual Macs, borrow one from another Mac when they are full, wait with progress, run installs and tests, take screenshots, control guest UI without controlling the host desktop, and release reservations. Also use it for files, change reviews, repository memory, agent and worktree labels for iOS, worktree notes, forgetting closed Spaces rows, progress shown on your space in the sidebar, checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting another agent, settings navigation, highlighting controls and persistent guidance on desktop or phone, themes, fonts, and keeping the machine awake. Use herdr for daemon workspaces and panes."
+description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout without deadlocks. Use machine commands to reserve shared virtual Macs, borrow one from another Mac when they are full, wait with progress, run installs and tests, take screenshots, control guest UI without controlling the host desktop, and release reservations. Also use it for creating spaces (Herdr 1, Herdr 2, tmux), forgetting closed Spaces rows, files, change reviews, repository memory, agent and worktree labels for iOS, worktree notes, sidebar progress, checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting another agent, settings navigation, highlighting controls and guidance on desktop or phone, themes, fonts, and keeping the machine awake. Use herdr for Herdr 1 panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -30,8 +30,12 @@ APIs; use them as shown below.
 
 Keep the user's current tab, workspace, window, and keyboard focus while you
 work. Use focus commands, visible splits, and commands that open panels or
-dialogs only when the user asks to see or interact with them. When creating a
-Herdr workspace, worktree, or terminal tab, pass `--no-focus`.
+dialogs only when the user asks to see or interact with them. Create a Sheprd
+space with `sheprd space create [DIR] [--label NAME] --json` (it opens in the
+background and automatically picks Herdr 1, Herdr 2, or tmux — whichever the
+user used last or most; pass `--focus` only when asked, and `--backend
+herdr|herdr-core|tmux` only when the user names a backend). When creating a
+Herdr 1 worktree or terminal tab directly with `herdr`, pass `--no-focus`.
 
 ## Working inside a virtual Mac
 
@@ -478,11 +482,19 @@ When the user asks you to start another agent, such as in a new workspace,
 tab, or worktree, start the same kind you are, with the same settings,
 unless they ask for another:
 
+- **Creating a new Sheprd space**: run `sheprd space create [DIR] [--label NAME] --json`
+  instead of `herdr workspace create`. It creates the space in the background
+  on whichever backend the user used last or most (`herdr`, `herdr-core`, or
+  `tmux`), and prints its host, workspace ID, backend, label, and folder (plus
+  `pane` for Herdr 1). Pass `--backend herdr|herdr-core|tmux` only when the
+  user asks for a specific backend, and `--focus` only when they ask to switch
+  to it.
 - **You run in a Sheprd chat** (`SHEPRD_CHAT_ENDPOINT` is set, and Sheprd's
-  note told you so): create the workspace or tab with `herdr`, then run
-  `sheprd chat new --pane ID` with a pane of it. With no agent named it
-  starts your agent with your chat's model, thinking, and permission mode.
-  Do not run an agent's terminal command there instead.
+  note told you so): create a space with `sheprd space create --json` (or a
+  Herdr 1 tab with `herdr`), then run `sheprd chat new --pane ID` with a pane
+  of it. With no agent named it starts your agent with your chat's model,
+  thinking, and permission mode. Do not run an agent's terminal command there
+  instead.
 - **You hand it a task**: write the task to a file and start the chat with
   it, `sheprd chat new [AGENT] --pane ID --prompt-file PATH` (or
   `--prompt TEXT`, or `--prompt-file -` for standard input; at most 96 KB).
@@ -536,7 +548,8 @@ what Sheprd shows or keeps.
 | Show how far long work has come on your space's sidebar row, as it moves | `sheprd progress 15 --label "Running tests"`, `sheprd progress busy`, then `sheprd progress done` (or `failed`, `clear`) |
 | List app-kept Git workspaces on your host | `sheprd worktree list` |
 | List named project groups on the local Moonframe desktop | `sheprd worktree groups --json` |
-| Make a new worktree Sheprd shows in its sidebar, without disturbing your checkout | `sheprd worktree create BRANCH --base main --yes --json`, then work in the `path` it prints (never `git worktree add`) |
+| Create a new Sheprd space in the background (picks Herdr 1, Herdr 2, or tmux — whichever you used last or most) | `sheprd space create [DIR] [--label NAME] [--backend herdr\|herdr-core\|tmux] [--focus] --json` |
+| Make a new worktree Sheprd shows in its sidebar, without disturbing your checkout (picks your last- or most-used backend) | `sheprd worktree create BRANCH --base main --yes --json`, then work in the `path` it prints (never `git worktree add`) |
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
 | Clear dotted Spaces rows left for closed or removed worktrees (only the reopen entry goes; no folder is touched, nothing to confirm) | `sheprd space closed list --json`, then `sheprd space closed forget --gone --dry-run`, `sheprd space closed forget --gone`, `sheprd space closed forget --repo PATH --merged`, or `sheprd space closed forget ID...` |
 | Silence a whole host's notifications | `sheprd host mute studio` |

@@ -529,6 +529,12 @@ impl SheprdWindow {
                             store.mark_closing_herdr_workspaces(&scope, &members)
                         });
                     }
+                    if action == WorkspaceAction::NewWorkspace {
+                        crate::worktree_landing::Remembered::record_space_backend(
+                            crate::config::TerminalBackend::Herdr,
+                            cx,
+                        );
+                    }
                     Submission::Queued {
                         focus_changed: action != WorkspaceAction::Rename,
                     }

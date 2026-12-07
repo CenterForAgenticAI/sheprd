@@ -170,6 +170,7 @@ mod shared_checkout;
 mod sidebar;
 mod smooth_scroll;
 mod sound;
+mod space_backend;
 mod space_origin;
 mod space_progress;
 mod stagger;

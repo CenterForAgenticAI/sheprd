@@ -1,19 +1,33 @@
-//! `space closed [list]` and `space closed forget`.
+//! `space create` and `space closed [list|forget]`.
 use super::{Context, Output, unexpected};
 use crate::{
     cli::control::SpaceCommand,
     control::protocol::{
         Request, Response,
-        work::{ClosedSpaceInfo, Reply, WorkOp},
+        work::{ClosedSpaceInfo, Reply, SpaceInfo, WorkOp},
     },
 };
 
 pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
+        SpaceCommand::Create {
+            cwd,
+            label,
+            backend,
+            focus,
+        } => WorkOp::SpaceCreate {
+            cwd,
+            label,
+            backend,
+            focus,
+        },
         SpaceCommand::ClosedList(filter) => WorkOp::ClosedList { filter },
         SpaceCommand::ClosedForget(forget) => WorkOp::ClosedForget(forget),
     };
     match context.call(Request::Work, op)? {
+        Response::Work {
+            reply: Reply::Space { space },
+        } => Output::data(created_line(&space), &space),
         Response::Work {
             reply:
                 Reply::ClosedSpaces {
@@ -37,6 +51,21 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             })
         }
         response => Err(unexpected(response)),
+    }
+}
+
+pub(super) fn created_line(space: &SpaceInfo) -> String {
+    let base = format!(
+        "{}\t{}\t{}\t{}\t{}",
+        space.host,
+        space.workspace,
+        space.backend.name(),
+        space.label,
+        space.path.as_deref().unwrap_or("-"),
+    );
+    match &space.pane {
+        Some(pane) => format!("{base}\t{pane}"),
+        None => base,
     }
 }
 

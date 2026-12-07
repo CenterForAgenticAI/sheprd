@@ -242,6 +242,22 @@ impl SheprdWindow {
         true
     }
 
+    /// The backend of a terminal still queued to start in kept workspace
+    /// `workspace` on `scope`, if any.
+    pub(crate) fn pending_workspace_backend(
+        &self,
+        scope: &Scope,
+        workspace: &str,
+    ) -> Option<crate::config::TerminalBackend> {
+        self.core_terminals.wanted.iter().find_map(|wanted| {
+            matches!(
+                &wanted.purpose,
+                Purpose::Tab { scope: s, workspace: w, .. } if s == scope && w == workspace
+            )
+            .then_some(wanted.backend)
+        })
+    }
+
     /// The kept workspace on the selected host whose folder is `cwd`.
     pub(crate) fn kept_workspace_at(&self, cwd: &Path) -> Option<String> {
         self.core_terminals

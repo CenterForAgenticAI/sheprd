@@ -25,6 +25,7 @@ mod work;
 
 #[cfg(feature = "mockup")]
 pub(crate) use notes::send_notes;
+pub(super) use open::directory as open_directory;
 
 use super::{
     ErrorCode,

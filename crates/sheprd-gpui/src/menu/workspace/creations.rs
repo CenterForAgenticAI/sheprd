@@ -140,7 +140,7 @@ impl Creations {
     /// Whether a creation still runs on `endpoint_id`. The connection's
     /// creation slot holds one answer at a time, and a reuse between its
     /// requests (while it pulls) still needs it for the opening.
-    fn waiting_on(&self, endpoint_id: &str) -> bool {
+    pub(crate) fn waiting_on(&self, endpoint_id: &str) -> bool {
         self.items.iter().any(|item| {
             item.endpoint_id == endpoint_id
                 && matches!(item.phase, Phase::Creating | Phase::Reusing)

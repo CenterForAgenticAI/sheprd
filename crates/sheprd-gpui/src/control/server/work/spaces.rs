@@ -1,0 +1,605 @@
+//! `sheprd space create`: create a new space (workspace) on the caller's or
+//! selected host, automatically choosing the terminal backend (`herdr`,
+//! `herdr-core`, or `tmux`) the user used last or most unless `--backend`
+//! overrides it.
+use super::{
+    super::{Watches, not_found, socket, window_for},
+    find,
+};
+use crate::{
+    NavigationTarget, SheprdWindow,
+    control::protocol::{
+        Caller, ErrorCode, Response,
+        work::{Reply, SPACE_CREATE_WAIT_SECONDS, SpaceInfo},
+    },
+    core_terminals::Purpose,
+    menu::endpoint_error,
+    state::Answer,
+};
+use gpui::{App, Context, Window};
+use serde_json::Value;
+use sheprd_backend::{Spawn, TerminalBackend};
+use sheprd_client::Method;
+use sheprd_session::Keeper;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{Receiver, TryRecvError, sync_channel},
+    time::Duration,
+};
+
+const MAX_LABEL: usize = 256;
+const MAX_PATH: usize = 4096;
+
+pub(super) struct CreateArgs {
+    pub(super) cwd: Option<String>,
+    pub(super) label: Option<String>,
+    pub(super) backend: Option<TerminalBackend>,
+    pub(super) focus: bool,
+}
+
+struct Plan {
+    endpoint_id: String,
+    backend: TerminalBackend,
+    explicit: bool,
+    cwd: Option<String>,
+    label: Option<String>,
+    focus: bool,
+}
+
+struct HerdrWait {
+    endpoint_id: String,
+    generation: u64,
+    boot: String,
+    request_id: String,
+    explicit: bool,
+    focus: bool,
+    label: Option<String>,
+    path: Option<String>,
+}
+
+enum CreateStep {
+    Done(Response),
+    WaitingHerdr(HerdrWait),
+}
+
+enum Park {
+    CheckingDir {
+        rx: Receiver<Result<String, Response>>,
+        plan: Option<Plan>,
+    },
+    WaitingHerdr(HerdrWait),
+}
+
+pub(super) fn create(
+    caller: Caller,
+    args: CreateArgs,
+    incoming: socket::Incoming,
+    watches: &mut Watches,
+    cx: &mut App,
+) {
+    let args = match validate(args) {
+        Ok(args) => args,
+        Err(response) => {
+            incoming.respond(response);
+            return;
+        }
+    };
+    let handle = match window_for(&caller, cx) {
+        Ok(handle) => handle,
+        Err(response) => {
+            incoming.respond(response);
+            return;
+        }
+    };
+    let prepared = match handle.read_with(cx, |view, cx| prepare(view, &caller, args, cx)) {
+        Ok(Ok(prepared)) => prepared,
+        Ok(Err(response)) => {
+            incoming.respond(response);
+            return;
+        }
+        Err(_) => {
+            incoming.respond(Response::error(ErrorCode::NoWindow, "The window closed"));
+            return;
+        }
+    };
+    let (plan, check_local_dir) = prepared;
+    let initial = if let Some(dir) = check_local_dir {
+        let (send, rx) = sync_channel(1);
+        let spawned = std::thread::Builder::new()
+            .name("space-dir-check".into())
+            .spawn(move || {
+                let checked = check_local_directory(&dir);
+                let _ = send.send(checked);
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, "Could not start the space folder check");
+            incoming.respond(Response::error(
+                ErrorCode::Failed,
+                "Could not check the requested folder",
+            ));
+            return;
+        }
+        Park::CheckingDir {
+            rx,
+            plan: Some(plan),
+        }
+    } else {
+        match handle.update(cx, |view, window, cx| start_create(view, plan, window, cx)) {
+            Ok(CreateStep::Done(response)) => {
+                incoming.respond(response);
+                return;
+            }
+            Ok(CreateStep::WaitingHerdr(wait)) => Park::WaitingHerdr(wait),
+            Err(_) => {
+                incoming.respond(Response::error(ErrorCode::NoWindow, "The window closed"));
+                return;
+            }
+        }
+    };
+    let mut state = Some(initial);
+    watches.add(
+        incoming,
+        Duration::from_secs(SPACE_CREATE_WAIT_SECONDS),
+        move |cx| {
+            let current = state.take()?;
+            match current {
+                Park::CheckingDir { rx, mut plan } => match rx.try_recv() {
+                    Err(TryRecvError::Empty) => {
+                        state = Some(Park::CheckingDir { rx, plan });
+                        None
+                    }
+                    Err(TryRecvError::Disconnected) => Some(Response::error(
+                        ErrorCode::Failed,
+                        "Could not check the requested folder",
+                    )),
+                    Ok(Err(response)) => Some(response),
+                    Ok(Ok(canonical)) => {
+                        let mut plan = plan.take()?;
+                        plan.cwd = Some(canonical);
+                        match handle
+                            .update(cx, |view, window, cx| start_create(view, plan, window, cx))
+                        {
+                            Ok(CreateStep::Done(response)) => Some(response),
+                            Ok(CreateStep::WaitingHerdr(wait)) => {
+                                state = Some(Park::WaitingHerdr(wait));
+                                None
+                            }
+                            Err(_) => {
+                                Some(Response::error(ErrorCode::NoWindow, "The window closed"))
+                            }
+                        }
+                    }
+                },
+                Park::WaitingHerdr(wait) => {
+                    match handle.update(cx, |view, _, cx| poll_herdr(view, &wait, cx)) {
+                        Ok(Some(response)) => Some(response),
+                        Ok(None) => {
+                            state = Some(Park::WaitingHerdr(wait));
+                            None
+                        }
+                        Err(_) => Some(Response::error(ErrorCode::NoWindow, "The window closed")),
+                    }
+                }
+            }
+        },
+        Response::error(
+            ErrorCode::Timeout,
+            "Timed out creating the space; check Sheprd for status",
+        ),
+        cx,
+    );
+}
+
+fn validate(mut args: CreateArgs) -> Result<CreateArgs, Response> {
+    if let Some(cwd) = &args.cwd
+        && (cwd.is_empty() || cwd.len() > MAX_PATH || cwd.chars().any(char::is_control))
+    {
+        return Err(Response::error(
+            ErrorCode::InvalidRequest,
+            "Invalid directory path",
+        ));
+    }
+    if let Some(label) = args.label {
+        let trimmed = label.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_LABEL || trimmed.chars().any(char::is_control)
+        {
+            return Err(Response::error(
+                ErrorCode::InvalidRequest,
+                "Invalid space label",
+            ));
+        }
+        args.label = Some(trimmed.to_owned());
+    }
+    Ok(args)
+}
+
+fn check_local_directory(dir: &str) -> Result<String, Response> {
+    crate::control::client::open_directory(Path::new(dir)).map_err(|error| match error {
+        crate::Error::Control(crate::control::Error::Rejected { code, message }) => {
+            Response::error(code, message)
+        }
+        other => Response::error(ErrorCode::Failed, other.to_string()),
+    })
+}
+
+fn prepare(
+    view: &SheprdWindow,
+    caller: &Caller,
+    args: CreateArgs,
+    cx: &App,
+) -> Result<(Plan, Option<String>), Response> {
+    let caller_addressed = caller.workspace_id.is_some()
+        || caller.terminal_id.is_some()
+        || caller.pane_id.is_some()
+        || caller.daemon_socket.is_some();
+    let (index, caller_ws, default_cwd) = if caller_addressed {
+        let found = find(view, caller)?;
+        let keeper = if found.herdr.is_some() {
+            Keeper::Herdr1
+        } else {
+            Keeper::App
+        };
+        let cwd = (!found.workspace.cwd.is_empty()).then_some(found.workspace.cwd);
+        (found.index, Some((keeper, found.workspace.id)), cwd)
+    } else {
+        if view.endpoints.get(view.selected_endpoint).is_none() {
+            return Err(not_found("The window has no host"));
+        }
+        let cwd = view
+            .front_workspace_cwd()
+            .map(|path| path.to_string_lossy().into_owned());
+        (view.selected_endpoint, None, cwd)
+    };
+    let caller_ref = caller_ws
+        .as_ref()
+        .map(|(keeper, id)| (*keeper, id.as_str()));
+    let backend = match view.space_backend_for(index, args.backend, caller_ref, cx) {
+        Some(backend) => backend,
+        None => return Err(unavailable_error(view, index, args.backend)),
+    };
+    let endpoint = &view.endpoints[index];
+    let check_local_dir = (!endpoint.connection.target.is_remote())
+        .then(|| args.cwd.clone())
+        .flatten();
+    let plan = Plan {
+        endpoint_id: endpoint.id.clone(),
+        backend,
+        explicit: args.backend.is_some(),
+        cwd: args.cwd.or(default_cwd),
+        label: args.label,
+        focus: args.focus,
+    };
+    Ok((plan, check_local_dir))
+}
+
+fn unavailable_error(
+    view: &SheprdWindow,
+    index: usize,
+    requested: Option<TerminalBackend>,
+) -> Response {
+    match requested {
+        Some(TerminalBackend::Tmux) if !cfg!(feature = "tmux") => Response::error(
+            ErrorCode::Unsupported,
+            "This build does not include tmux support",
+        ),
+        Some(TerminalBackend::Tmux) => {
+            Response::error(ErrorCode::Unsupported, "tmux is not available on this host")
+        }
+        Some(TerminalBackend::Core) => Response::error(
+            ErrorCode::Unsupported,
+            "Herdr 2 (herdr-core) is not available on this host",
+        ),
+        Some(TerminalBackend::Herdr) => {
+            if view.live_at(index).herdr_1_unavailable() {
+                Response::error(
+                    ErrorCode::Unsupported,
+                    "Herdr 1 is not available on this host",
+                )
+            } else {
+                Response::error(ErrorCode::Busy, "Herdr 1 is not connected on this host")
+            }
+        }
+        None => Response::error(
+            ErrorCode::Failed,
+            "No terminal backend (Herdr 1, Herdr 2, or tmux) is available on this host",
+        ),
+    }
+}
+
+fn start_create(
+    view: &mut SheprdWindow,
+    plan: Plan,
+    window: &mut Window,
+    cx: &mut Context<SheprdWindow>,
+) -> CreateStep {
+    let Some(index) = view
+        .endpoints
+        .iter()
+        .position(|endpoint| endpoint.id == plan.endpoint_id)
+    else {
+        return CreateStep::Done(not_found("The host is no longer in the window"));
+    };
+    if plan.backend == TerminalBackend::Herdr {
+        return start_herdr_create(view, index, plan);
+    }
+    let scope = crate::browser::scope(&view.endpoints[index]);
+    let cwd_path = plan.cwd.as_deref().map(PathBuf::from);
+    let Some(workspace) =
+        view.keep_workspace_in(&scope, plan.label.as_deref(), cwd_path.as_deref(), cx)
+    else {
+        return CreateStep::Done(Response::error(
+            ErrorCode::Failed,
+            "Could not keep a new space",
+        ));
+    };
+    let actual_label = view
+        .sessions(index)
+        .core
+        .and_then(|session| session.workspace(&workspace).map(|ws| ws.label.clone()))
+        .or_else(|| plan.label.clone())
+        .or_else(|| fallback_label(plan.cwd.as_deref()))
+        .unwrap_or_else(|| workspace.clone());
+    let started = view.start_on_provider(
+        Purpose::Tab {
+            focus: plan.focus,
+            group: None,
+            scope: scope.clone(),
+            workspace: workspace.clone(),
+        },
+        Spawn {
+            cwd: cwd_path,
+            ..Spawn::default()
+        },
+        None,
+        Some(plan.backend),
+        cx,
+    );
+    if !started {
+        view.close_kept_workspace_in(&scope, &workspace, window, cx);
+        return CreateStep::Done(Response::error(
+            ErrorCode::Failed,
+            "Could not start a terminal in the new space",
+        ));
+    }
+    if plan.focus {
+        if index != view.selected_endpoint {
+            let _ = view.select_endpoint(&plan.endpoint_id, cx);
+        }
+        view.focus_kept_workspace(&workspace, cx);
+    }
+    if plan.explicit {
+        view.record_space_backend(plan.backend, cx);
+    }
+    CreateStep::Done(Response::Work {
+        reply: Reply::Space {
+            space: SpaceInfo {
+                host: plan.endpoint_id,
+                workspace,
+                backend: plan.backend,
+                label: actual_label,
+                path: plan.cwd,
+                pane: None,
+            },
+        },
+    })
+}
+
+fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> CreateStep {
+    let live = view.live_at(index);
+    if !live.status.is_connected() {
+        return CreateStep::Done(Response::error(
+            ErrorCode::Busy,
+            "Herdr 1 is not connected on this host",
+        ));
+    }
+    if !view.endpoints[index].connection.target.is_remote() && !live.local_daemon_peer {
+        return CreateStep::Done(Response::error(
+            ErrorCode::Failed,
+            "Cannot create a space on an untrusted local daemon",
+        ));
+    }
+    let Some(boot) = live
+        .snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.boot_id.clone())
+    else {
+        return CreateStep::Done(Response::error(
+            ErrorCode::Busy,
+            "Herdr 1 has not reported its state yet",
+        ));
+    };
+    if view.creations.waiting_on(&plan.endpoint_id) {
+        return CreateStep::Done(Response::error(
+            ErrorCode::Busy,
+            "Another workspace or worktree creation is already in progress on this host",
+        ));
+    }
+    let slot_busy = view.endpoints[index]
+        .connection
+        .inbox
+        .try_lock()
+        .map(|state| {
+            state
+                .creation_response
+                .as_ref()
+                .is_some_and(|(_, reply)| reply.is_none())
+        })
+        .unwrap_or(true);
+    if slot_busy {
+        return CreateStep::Done(Response::error(
+            ErrorCode::Busy,
+            "Another creation request is already in progress on this host",
+        ));
+    }
+    let mut params = serde_json::json!({
+        "focus": plan.focus,
+        "trust_repository": false,
+    });
+    if let Some(cwd) = &plan.cwd {
+        params["cwd"] = cwd.clone().into();
+    }
+    if let Some(label) = &plan.label {
+        params["label"] = label.clone().into();
+    }
+    let generation = view.endpoints[index].generation;
+    let request_id = match view.endpoints[index].connection.request_creation(
+        &boot,
+        Method::WorkspaceCreate,
+        params,
+    ) {
+        Ok(id) => id,
+        Err(error) => {
+            return CreateStep::Done(Response::error(ErrorCode::Failed, error.to_string()));
+        }
+    };
+    CreateStep::WaitingHerdr(HerdrWait {
+        endpoint_id: plan.endpoint_id,
+        generation,
+        boot,
+        request_id,
+        explicit: plan.explicit,
+        focus: plan.focus,
+        label: plan.label,
+        path: plan.cwd,
+    })
+}
+
+fn poll_herdr(
+    view: &mut SheprdWindow,
+    wait: &HerdrWait,
+    cx: &mut Context<SheprdWindow>,
+) -> Option<Response> {
+    let Some(index) = view
+        .endpoints
+        .iter()
+        .position(|endpoint| endpoint.id == wait.endpoint_id)
+    else {
+        return Some(Response::error(
+            ErrorCode::Failed,
+            "The host left the window while creating the space",
+        ));
+    };
+    let live = view.live_at(index);
+    let lost = view.endpoints[index].generation != wait.generation
+        || live
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.boot_id != wait.boot);
+    if lost {
+        return Some(Response::error(
+            ErrorCode::Failed,
+            "The Herdr 1 connection restarted while creating the space",
+        ));
+    }
+    let answer = if index == view.selected_endpoint {
+        view.take_answer(Answer::Creation, &wait.request_id)
+            .or_else(|| {
+                view.endpoints[index]
+                    .connection
+                    .inbox
+                    .try_lock()
+                    .ok()
+                    .and_then(|mut inbox| inbox.take_answer(Answer::Creation, &wait.request_id))
+            })
+    } else {
+        view.endpoints[index]
+            .connection
+            .inbox
+            .try_lock()
+            .ok()
+            .and_then(|mut inbox| inbox.take_answer(Answer::Creation, &wait.request_id))
+    }?;
+    let response = match answer {
+        Ok(value) => value,
+        Err(error) => return Some(Response::error(ErrorCode::Failed, error.to_string())),
+    };
+    if let Some(error) = response.get("error").filter(|error| !error.is_null()) {
+        let (code, message) = endpoint_error(error);
+        return Some(Response::error(
+            ErrorCode::Failed,
+            format!("{code}: {message}"),
+        ));
+    }
+    let Some(parsed) = parse_herdr_created(&response) else {
+        return Some(Response::error(
+            ErrorCode::Failed,
+            "Herdr 1 returned an unexpected reply when creating the space",
+        ));
+    };
+    if wait.focus {
+        view.navigate_endpoint(
+            &wait.endpoint_id,
+            NavigationTarget::Workspace(&parsed.workspace),
+            cx,
+        );
+    }
+    if wait.explicit {
+        view.record_space_backend(TerminalBackend::Herdr, cx);
+    }
+    let path = parsed.path.or_else(|| wait.path.clone());
+    let label = parsed
+        .label
+        .or_else(|| wait.label.clone())
+        .or_else(|| fallback_label(path.as_deref()))
+        .unwrap_or_else(|| parsed.workspace.clone());
+    Some(Response::Work {
+        reply: Reply::Space {
+            space: SpaceInfo {
+                host: wait.endpoint_id.clone(),
+                workspace: parsed.workspace,
+                backend: TerminalBackend::Herdr,
+                label,
+                path,
+                pane: parsed.pane,
+            },
+        },
+    })
+}
+
+struct ParsedHerdr {
+    workspace: String,
+    label: Option<String>,
+    path: Option<String>,
+    pane: Option<String>,
+}
+
+fn parse_herdr_created(response: &Value) -> Option<ParsedHerdr> {
+    let result = &response["result"];
+    if result["type"] != "workspace_created" {
+        return None;
+    }
+    let workspace = result["workspace"]["workspace_id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))?
+        .to_owned();
+    let label = result["workspace"]["label"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let path = result["workspace"]["cwd"]
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned);
+    let pane = result["root_pane"]["pane_id"]
+        .as_str()
+        .or_else(|| result["workspace"]["tabs"][0]["panes"][0]["pane_id"].as_str())
+        .filter(|id| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+        .map(str::to_owned);
+    Some(ParsedHerdr {
+        workspace,
+        label,
+        path,
+        pane,
+    })
+}
+
+fn fallback_label(path: Option<&str>) -> Option<String> {
+    let path = Path::new(path?);
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

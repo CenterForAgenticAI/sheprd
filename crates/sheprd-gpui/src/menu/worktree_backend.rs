@@ -92,16 +92,38 @@ impl SheprdWindow {
         }
     }
 
-    /// The backend a creation without the dialog uses when none is named,
-    /// as the dialog would start for a workspace kept by `keeper`: the one
-    /// the last worktree was created on where the shown host can run it,
-    /// else the app's terminal backend for its own workspaces and Herdr 1
-    /// for Herdr 1's.
+    /// The backend a creation without the dialog uses when none is named:
+    /// the one the last worktree or space was created on where the shown host
+    /// can run it, else the backend with the most open spaces, else the app's
+    /// terminal backend for its own workspaces and Herdr 1 for Herdr 1's.
     pub(crate) fn cli_worktree_backend(&self, keeper: Keeper, cx: &App) -> Backend {
         if let Some(last) = crate::worktree_landing::Remembered::backend(cx)
             .filter(|last| self.worktree_backend_serves(*last, None))
         {
             return last;
+        }
+        if let Some(last) = crate::worktree_landing::Remembered::space_backend(cx)
+            .map(Backend::Terminal)
+            .filter(|last| self.worktree_backend_serves(*last, None))
+        {
+            return last;
+        }
+        let available = crate::space_backend::Availability {
+            herdr: self.worktree_backend_serves(Backend::HERDR, None),
+            core: self.worktree_backend_serves(Backend::CORE, None),
+            tmux: self.worktree_backend_serves(Backend::TMUX, None),
+        };
+        let caller = match keeper {
+            Keeper::App => Some(match self.kept_worktree_backend() {
+                Backend::Terminal(terminal) => terminal,
+                Backend::T3 => TerminalBackend::Core,
+            }),
+            Keeper::Herdr1 => Some(TerminalBackend::Herdr),
+        };
+        if let Some(most) =
+            self.most_used_space_backend(self.selected_endpoint, caller, available, cx)
+        {
+            return Backend::Terminal(most);
         }
         match keeper {
             Keeper::App => self.kept_worktree_backend(),
