@@ -12085,6 +12085,7 @@ dependencies = [
  "sheprd-session",
  "sheprd-tmux",
  "sheprd-vcs",
+ "sysinfo 0.39.6",
  "tar",
  "tempfile",
  "thiserror 2.0.21",

@@ -8,7 +8,7 @@ use crate::{
     SheprdWindow,
     teleport::{
         Follow, Host, HostRepositories, Keeping, Mark, Place, Retired, Source, Teleport, host_for,
-        job::Repository, open_repositories,
+        open_repositories,
     },
 };
 use gpui::{App, Context, Window};
@@ -175,7 +175,8 @@ impl SheprdWindow {
                 .collect();
             (Keeping::Herdr1, label, tab_labels)
         };
-        // The workspace's Herdr 2 tabs, whose terminals the host's core runs.
+        // The workspace's Herdr 2 and tmux tabs, whose terminals the host's
+        // core or tmux server runs.
         let moving = core_tabs(cx, &crate::browser::scope(selected), &target.id);
         let source = Source {
             place: Place {
@@ -191,7 +192,7 @@ impl SheprdWindow {
             branch: target.branch.clone(),
             tab_labels,
             core_tabs: moving.iter().map(|(_, panes)| panes.clone()).collect(),
-            core_preferred: self.config.herdr_2_terminals,
+            terminals: self.config.terminal_backend,
         };
         // Every enabled host, connected or not: Teleport reaches each over its
         // own SSH. A connected host's snapshot saves a round trip; the others
@@ -218,8 +219,8 @@ impl SheprdWindow {
     }
 
     /// The host at `index` as a place to teleport to: the repositories open
-    /// there and the checkouts work left, in Herdr 1's workspaces and, on
-    /// this computer, those the app keeps for Herdr 2.
+    /// there and the checkouts work left, in Herdr 1's workspaces and those
+    /// the app keeps for Herdr 2 and tmux, on this computer or another host.
     fn teleport_host(&self, index: usize, host: Host) -> HostRepositories {
         let endpoint = &self.endpoints[index];
         let snapshot = endpoint
@@ -229,9 +230,9 @@ impl SheprdWindow {
             .filter(|_| endpoint.live.status.is_connected());
         let core = self.sessions(index).core;
         let kept = core.as_ref().map_or(&[][..], |core| &core.workspaces[..]);
-        // New workspaces there are the app's, as a new workspace on this
-        // computer is with Herdr 2 chosen or no Herdr 1 installed.
-        let lands_in = if self.core_host() == Some(index) && self.local_workspaces_use_core() {
+        // New workspaces there are the app's, as Smart Dispatch would open
+        // them: with Herdr 2 or tmux chosen, or no Herdr 1 there.
+        let lands_in = if self.dispatch_keeps(&endpoint.id) {
             Keeper::App
         } else {
             Keeper::Herdr1
@@ -272,22 +273,11 @@ impl SheprdWindow {
         // The app's workspaces there open a worktree only where new
         // workspaces are the app's: Herdr 1 knows none of their IDs. A
         // checkout work left comes back through its retired mark either way.
-        let mut repositories = snapshot.map(|snapshot| open_repositories(snapshot));
-        if lands_in == Keeper::App {
-            let found = repositories.get_or_insert_with(Vec::new);
-            for workspace in kept {
-                let Some(tree) = &workspace.worktree else {
-                    continue;
-                };
-                if !found.iter().any(|repo| repo.key == tree.key) {
-                    found.push(Repository {
-                        key: tree.key.clone(),
-                        label: tree.label.clone(),
-                        workspace_id: workspace.id.clone(),
-                    });
-                }
-            }
-        }
+        let repositories = if lands_in == Keeper::App {
+            Some(self.kept_repositories(index))
+        } else {
+            snapshot.map(|snapshot| open_repositories(snapshot))
+        };
         HostRepositories {
             place: Place {
                 endpoint_id: endpoint.id.clone(),

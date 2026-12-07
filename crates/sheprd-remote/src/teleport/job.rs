@@ -11,9 +11,10 @@ use super::{
     remote::MatchReason,
     sessions::{Route, move_session},
     snapshot::{PaneInfoResult, TabCreated, WorkspaceCreated},
+    terminals::{self, Spawned},
     warning::Warning,
 };
-use sheprd_backend::Generation;
+use sheprd_backend::TerminalBackend;
 use sheprd_client::{protocol::ClientShellSnapshot, shell_quote};
 use sheprd_session::{Keeper, panes::Panes};
 use std::{
@@ -73,13 +74,14 @@ pub struct Source {
     pub branch: Option<String>,
     /// Tab labels the user chose, by source tab id.
     pub tab_labels: HashMap<String, String>,
-    /// The workspace's Herdr 2 tabs, which the app lays out itself: their
-    /// terminals run in the source host's herdr-core, and each moves as one
-    /// more tab after the Herdr 1 ones.
+    /// The workspace's Herdr 2 and tmux tabs, which the app lays out
+    /// itself: their terminals run in the source host's herdr-core or tmux
+    /// server, told apart by their IDs, and each moves as one more tab after
+    /// the Herdr 1 ones.
     pub core_tabs: Vec<Panes>,
-    /// Herdr 2 was chosen for new tabs: on a destination with a herdr-core,
-    /// Herdr 1 tabs move into it too.
-    pub core_preferred: bool,
+    /// The backend chosen for new terminals. Herdr 2 or tmux takes the
+    /// Herdr 1 tabs too, on a destination that runs it.
+    pub terminals: TerminalBackend,
 }
 
 /// A repository open on some host, found through one of its workspaces.
@@ -213,7 +215,7 @@ pub fn run(
 
     // Notes are written into the source checkout first, so they travel with
     // the uncommitted changes.
-    let handoffs: Vec<(Generation, &PanePlan)> = review
+    let handoffs: Vec<(TerminalBackend, &PanePlan)> = review
         .tabs
         .iter()
         .flat_map(|tab| tab.panes.iter().map(|pane| (tab.generation, pane)))
@@ -226,9 +228,10 @@ pub fn run(
             let Action::Handoff { note, .. } = &pane.action else {
                 continue;
             };
-            let prompt = handoff_prompt(&format!("{}/{note}", review.checkout));
+            let path = format!("{}/{note}", review.checkout);
+            let prompt = handoff_prompt(&path);
             let asked = match generation {
-                Generation::Herdr1 => from.herdr_ok(
+                TerminalBackend::Herdr => from.herdr_ok(
                     Step::Handoff,
                     &[
                         "agent",
@@ -241,9 +244,14 @@ pub fn run(
                     ],
                     cancelled,
                 ),
-                Generation::Herdr2 => {
-                    core::prompt(from, &pane.pane_id, &prompt, HANDOFF_TIMEOUT, cancelled)
-                }
+                _ => terminals::prompt(
+                    from,
+                    &pane.pane_id,
+                    &prompt,
+                    &path,
+                    HANDOFF_TIMEOUT,
+                    cancelled,
+                ),
             };
             match asked {
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
@@ -282,9 +290,9 @@ pub fn run(
     let _ = git::discard_upload(to, &uploaded, cancelled);
     fetched?;
 
-    // Herdr 2 terminals started from here on end again unless the move
-    // finishes, since only its outcome gives them tabs.
-    let mut spawned = core::Spawned::new(to);
+    // Herdr 2 and tmux terminals started from here on end again unless the
+    // move finishes, since only its outcome gives them tabs.
+    let mut spawned = Spawned::new(to);
     let placed = (|| {
         let landing = land(
             source,
@@ -389,12 +397,12 @@ pub fn run(
             line = format!("cd -- {} && {line}", shell_quote(&target.cwd));
         }
         match target.generation {
-            Generation::Herdr1 => to.herdr_ok(
+            TerminalBackend::Herdr => to.herdr_ok(
                 Step::Launch,
                 &["pane", "run", &target.pane_id, &line],
                 cancelled,
             )?,
-            Generation::Herdr2 => core::type_line(to, &target.pane_id, &line, cancelled)?,
+            _ => terminals::type_line(to, &target.pane_id, &line, cancelled)?,
         }
         if let Some(resume) = resume {
             acknowledge::wait(to, target, &resume, &destination.place.label, cancelled)?;
@@ -430,7 +438,7 @@ pub fn run(
     }
     match confirm::sessions(from, review, &finish)
         .and_then(|()| retire(source, review, &finish))
-        .and_then(|()| core::stop(from, &core::ids(&source.core_tabs), &finish))
+        .and_then(|()| terminals::stop(from, &core::ids(&source.core_tabs), &finish))
     {
         Ok(()) => outcome.source_retired = true,
         Err(source) => outcome.warnings.push(Warning::SourcePaneOpen { source }),
@@ -525,10 +533,10 @@ pub(super) fn open_workspace(
 }
 
 /// A destination pane standing in for a source pane: a Herdr 1 pane, or a
-/// Herdr 2 terminal.
+/// Herdr 2 or tmux terminal.
 #[derive(Debug, Clone)]
 struct Target {
-    generation: Generation,
+    generation: TerminalBackend,
     pane_id: String,
     /// Where its program should run, and where its shell started.
     cwd: String,
@@ -537,12 +545,13 @@ struct Target {
 
 /// Rebuild the source tabs in `landing`, then close the tabs it replaces.
 /// Returns one target per pane in `review.panes()` order, and the pane trees
-/// of the tabs rebuilt in Herdr 2, whose terminals are also in `spawned`.
+/// of the tabs rebuilt in Herdr 2 or tmux, whose terminals are also in
+/// `spawned`.
 fn rebuild_tabs(
     to: &Host,
     landing: &Landing,
     review: &Review,
-    spawned: &mut core::Spawned<'_>,
+    spawned: &mut Spawned<'_>,
     report: &mut impl FnMut(Step),
     cancelled: &AtomicBool,
 ) -> Result<(Vec<Target>, Vec<Panes>)> {
@@ -562,20 +571,20 @@ fn rebuild_tabs(
     }
     for tab in &review.tabs {
         let build = tab.tree.plan();
-        if tab.into == Generation::Herdr2 {
-            let mut terminals = HashMap::new();
+        if tab.into != TerminalBackend::Herdr {
+            let mut started = HashMap::new();
             for source_pane in &build.slots {
                 let cwd = cwd_of(tab.pane(source_pane));
                 // A start is not cancelled midway, so every terminal the
-                // core starts is known to `spawned`, which ends them.
-                let terminal = core::start_shell(to, &cwd, &AtomicBool::new(false))?;
+                // backend starts is known to `spawned`, which ends them.
+                let terminal = terminals::start_shell(to, tab.into, &cwd)?;
                 spawned.push(terminal.clone());
                 if cancelled.load(Ordering::Acquire) {
                     return Err(Error::Cancelled);
                 }
-                terminals.insert(source_pane.clone(), terminal.clone());
+                started.insert(source_pane.clone(), terminal.clone());
                 let target = Target {
-                    generation: Generation::Herdr2,
+                    generation: tab.into,
                     pane_id: terminal,
                     cwd: cwd.clone(),
                     created_in: cwd,
@@ -583,9 +592,9 @@ fn rebuild_tabs(
                 targets.insert(source_pane.clone(), target);
             }
             core_tabs.push(
-                core::panes(&tab.tree, &terminals).ok_or_else(|| Error::Decode {
+                core::panes(&tab.tree, &started).ok_or_else(|| Error::Decode {
                     step: Step::Tabs,
-                    source: serde::de::Error::custom("a Herdr 2 tab could not be laid out"),
+                    source: serde::de::Error::custom("an app tab could not be laid out"),
                 })?,
             );
             continue;
@@ -649,7 +658,7 @@ fn rebuild_tabs(
             targets.insert(
                 source_pane.clone(),
                 Target {
-                    generation: Generation::Herdr1,
+                    generation: TerminalBackend::Herdr,
                     pane_id,
                     cwd: cwd_of(tab.pane(source_pane)),
                     created_in,
