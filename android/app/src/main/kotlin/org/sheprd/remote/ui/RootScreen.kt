@@ -7,18 +7,21 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -39,6 +42,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,9 +50,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.annotation.DrawableRes
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -56,11 +62,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.chat.ChatScreen
-import org.sheprd.remote.ui.github.PullRequestsScreen
+import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.github.GitHubScreen
 import org.sheprd.remote.ui.home.HomeScreen
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
@@ -74,11 +82,25 @@ import org.sheprd.remote.ui.workspaces.NewWorkspaceSheet
 import org.sheprd.remote.ui.workspaces.WorkspaceDetailScreen
 import org.sheprd.remote.ui.workspaces.WorkspacesScreen
 
-enum class RootTab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Default.Home),
-    WORKSPACES("Workspaces", Icons.Default.Layers),
-    PRS("PRs", Icons.Default.AccountTree),
-    SETTINGS("Settings", Icons.Default.Settings),
+enum class RootTab(
+    val label: String,
+    val icon: ImageVector? = null,
+    @DrawableRes val iconRes: Int? = null,
+) {
+    HOME("Home", icon = Icons.Default.Home),
+    WORKSPACES("Workspaces", icon = Icons.Default.Layers),
+    GITHUB("GitHub", iconRes = R.drawable.ic_github_mark),
+    SETTINGS("Settings", icon = Icons.Default.Settings),
+}
+
+@Composable
+private fun RootTabIcon(tab: RootTab) {
+    val vector = tab.icon
+    if (vector != null) {
+        Icon(vector, contentDescription = tab.label)
+    } else if (tab.iconRes != null) {
+        Icon(painter = painterResource(tab.iconRes), contentDescription = tab.label, modifier = Modifier.size(24.dp))
+    }
 }
 
 sealed class DetailRoute {
@@ -114,6 +136,7 @@ fun RootScreen(
     val snackbar = remember { SnackbarHostState() }
 
     var tab by remember { mutableStateOf(RootTab.HOME) }
+    var tabRetapTick by remember { mutableIntStateOf(0) }
     var settingsPage by remember { mutableStateOf(SettingsPage.HUB) }
     var detailStack by remember { mutableStateOf<List<DetailRoute>>(emptyList()) }
     var showPair by remember { mutableStateOf(false) }
@@ -134,6 +157,15 @@ fun RootScreen(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun selectTab(target: RootTab) {
+        if (tab == target) {
+            tabRetapTick++
+        } else {
+            tab = target
+            if (target != RootTab.SETTINGS) settingsPage = SettingsPage.HUB
+        }
     }
 
     fun push(route: DetailRoute) {
@@ -219,26 +251,30 @@ fun RootScreen(
 
     BackHandler(enabled = detailStack.isNotEmpty()) { pop() }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp && state.hasComputers
 
         if (isWide) {
             // Foldable / Tablet Adaptive Split View: NavigationRail + List Pane + Detail Pane
-            Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-                Row(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbar) },
+                contentWindowInsets = WindowInsets.navigationBars,
+            ) { padding ->
+                Row(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     NavigationRail {
                         RootTab.entries.forEach { t ->
                             NavigationRailItem(
                                 selected = tab == t,
-                                onClick = { tab = t },
+                                onClick = { selectTab(t) },
                                 label = { Text(t.label) },
                                 icon = {
                                     if (t == RootTab.HOME && state.waitingCount > 0) {
                                         BadgedBox(badge = { Badge { Text("${state.waitingCount}") } }) {
-                                            Icon(t.icon, contentDescription = t.label)
+                                            RootTabIcon(t)
                                         }
                                     } else {
-                                        Icon(t.icon, contentDescription = t.label)
+                                        RootTabIcon(t)
                                     }
                                 },
                             )
@@ -248,6 +284,7 @@ fun RootScreen(
                     Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
                         TabRootContent(
                             tab = tab,
+                            scrollToTopTrigger = tabRetapTick,
                             settingsPage = settingsPage,
                             fleet = fleet,
                             activity = activity,
@@ -266,14 +303,13 @@ fun RootScreen(
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         val current = detailStack.lastOrNull()
                         if (current == null) {
-                            Column(
-                                modifier = Modifier.fillMaxSize().padding(32.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text("Pick a chat or workspace", style = MaterialTheme.typography.titleLarge)
-                                Spacer(Modifier.height(6.dp))
-                                Text("Agents waiting on you appear at the top of Home.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                EmptyStateView(
+                                    title = "Pick a chat or workspace",
+                                    subtitle = "Agents waiting on your approval appear at the top of Home.",
+                                    icon = Icons.Rounded.Forum,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         } else {
                             DetailContent(
@@ -293,24 +329,22 @@ fun RootScreen(
             val currentDetail = detailStack.lastOrNull()
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
+                contentWindowInsets = WindowInsets.navigationBars,
                 bottomBar = {
                     if (currentDetail == null && state.hasComputers) {
                         NavigationBar {
                             RootTab.entries.forEach { t ->
                                 NavigationBarItem(
                                     selected = tab == t,
-                                    onClick = {
-                                        tab = t
-                                        if (t != RootTab.SETTINGS) settingsPage = SettingsPage.HUB
-                                    },
+                                    onClick = { selectTab(t) },
                                     label = { Text(t.label) },
                                     icon = {
                                         if (t == RootTab.HOME && state.waitingCount > 0) {
                                             BadgedBox(badge = { Badge { Text("${state.waitingCount}") } }) {
-                                                Icon(t.icon, contentDescription = t.label)
+                                                RootTabIcon(t)
                                             }
                                         } else {
-                                            Icon(t.icon, contentDescription = t.label)
+                                            RootTabIcon(t)
                                         }
                                     },
                                 )
@@ -319,7 +353,7 @@ fun RootScreen(
                     }
                 },
             ) { padding ->
-                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                Box(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     if (currentDetail != null) {
                         DetailContent(
                             route = currentDetail,
@@ -332,6 +366,7 @@ fun RootScreen(
                     } else {
                         TabRootContent(
                             tab = tab,
+                            scrollToTopTrigger = tabRetapTick,
                             settingsPage = settingsPage,
                             fleet = fleet,
                             activity = activity,
@@ -373,8 +408,9 @@ fun RootScreen(
         )
     }
 
-    newProjectDevice?.let { dev ->
-        NewProjectSheet(fleet = fleet, device = dev, onDismiss = { newProjectDevice = null })
+        newProjectDevice?.let { dev ->
+            NewProjectSheet(fleet = fleet, device = dev, onDismiss = { newProjectDevice = null })
+        }
     }
 }
 
@@ -385,7 +421,7 @@ private fun agentFront(tab: RootTab, detail: DetailRoute?): AgentDriver.Front = 
             when (tab) {
                 RootTab.HOME -> "home"
                 RootTab.WORKSPACES -> "workspaces"
-                RootTab.PRS -> "pull_requests"
+                RootTab.GITHUB -> "github"
                 RootTab.SETTINGS -> "settings"
             },
         ),
@@ -401,6 +437,7 @@ private fun agentFront(tab: RootTab, detail: DetailRoute?): AgentDriver.Front = 
 @Composable
 private fun TabRootContent(
     tab: RootTab,
+    scrollToTopTrigger: Int,
     settingsPage: SettingsPage,
     fleet: FleetController,
     activity: FragmentActivity?,
@@ -418,6 +455,7 @@ private fun TabRootContent(
         RootTab.HOME -> HomeScreen(
             fleet = fleet,
             activity = activity,
+            scrollToTopTrigger = scrollToTopTrigger,
             onOpenChat = onOpenChat,
             onOpenTerm = onOpenTerm,
             onOpenWorkspace = onOpenWorkspace,
@@ -428,14 +466,19 @@ private fun TabRootContent(
 
         RootTab.WORKSPACES -> WorkspacesScreen(
             fleet = fleet,
+            scrollToTopTrigger = scrollToTopTrigger,
             onOpenWorkspace = onOpenWorkspace,
             onOpenComputer = onOpenComputer,
             onNewProject = onNewProject,
             onNewWorkspace = onNewWorkspace,
         )
 
-        RootTab.PRS -> PullRequestsScreen(
+        RootTab.GITHUB -> GitHubScreen(
             fleet = fleet,
+            scrollToTopTrigger = scrollToTopTrigger,
+            onOpenWorkspace = onOpenWorkspace,
+            onOpenChat = onOpenChat,
+            onOpenTerm = onOpenTerm,
             onOpenGitHubSettings = onOpenGitHubSettings,
         )
 
@@ -443,6 +486,7 @@ private fun TabRootContent(
             fleet = fleet,
             activity = activity,
             initialPage = settingsPage,
+            scrollToTopTrigger = scrollToTopTrigger,
             onOpenPair = onOpenPair,
             onOpenComputer = onOpenComputer,
         )

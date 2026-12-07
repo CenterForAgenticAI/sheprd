@@ -13,6 +13,11 @@ import unicodedata
 MAX_REQUEST = 4096
 MAX_REPLY = 16384
 MAX_TAB_IDS = 64
+# A request waits this long for its answer; a worktree created without the
+# dialog answers once Git is done, as the full CLI waits for it.
+WAIT = 30
+CREATE_WAIT = 120
+BACKENDS = ("herdr", "herdr-core", "tmux", "t3code")
 EXIT = {"usage": 2, "invalid_url": 2, "not_found": 5, "workspace_not_found": 5,
         "no_window": 5, "window_busy": 6, "busy": 6, "tab_limit": 6,
         "timeout": 7, "unsupported": 8}
@@ -108,7 +113,7 @@ def parse(arguments):
         raise Unsupported("This command needs the full Sheprd CLI binary on the host")
     if family == "worktree":
         verb = args.pop(0) if args else "status"
-        base = None
+        base, backend, yes = None, None, False
         if verb == "create":
             rest, iterator = [], iter(args)
             for arg in iterator:
@@ -116,6 +121,14 @@ def parse(arguments):
                     base = next(iterator, "") if arg == "--base" else arg.split("=", 1)[1]
                     if not base:
                         raise ValueError("--base needs a branch or HEAD")
+                elif arg == "--backend" or arg.startswith("--backend="):
+                    backend = next(iterator, "") if arg == "--backend" else arg.split("=", 1)[1]
+                    if backend not in BACKENDS:
+                        raise ValueError("--backend needs one of " + ", ".join(BACKENDS))
+                elif arg == "--yes":
+                    yes = True
+                elif arg.startswith("-"):
+                    raise ValueError("Unknown option: " + arg)
                 else:
                     rest.append(arg)
             args = rest
@@ -123,6 +136,10 @@ def parse(arguments):
             operation = {"op": "kept_create", "branch": args[0] if args else None}
             if base is not None:
                 operation["base"] = base
+            if backend is not None:
+                operation["backend"] = backend
+            if yes:
+                operation["yes"] = True
             args = []
         elif verb in ("list", "open", "delete"):
             operation = {"op": "kept_" + verb}
@@ -345,7 +362,9 @@ def run(arguments):
         print("""Remote Herdr 2 work and tab commands [--json] [--window ID]:
   tab [list]                                   (scoped to this workspace and host)
   tab close-finished [ID...] [--dry-run]       (closes only definitively finished tabs)
-  worktree [status|mute|unmute|list|create [BRANCH] [--base BRANCH|HEAD]|open|delete]
+  worktree [status|mute|unmute|list|open|delete]
+  worktree create [BRANCH] [--base BRANCH|HEAD] [--backend NAME] [--yes]
+                                               (--yes creates without the dialog)
   notes [list|get|set TEXT|clear]              (list is restricted to this host)
   progress [PERCENT|busy|done|failed [PERCENT]|clear] [--label TEXT]
                                                (shown on this space's sidebar row)
@@ -353,7 +372,8 @@ def run(arguments):
   checkpoint restore [ID]
   teleport --to HOST
   fan-out PROMPT [--agent KIND[:COUNT]]...
-Dialogs only prepare work; confirm in Sheprd. A request waits at most 30s.
+Dialogs only prepare work; confirm in Sheprd. A request waits at most 30s,
+or 120s for worktree create --yes.
 After timeout or cancellation check the app before retrying: no retry is sent.
 Requires python3 and a window driving this terminal on its saved host.
 Checkpoint reads/diffs and scripts list need the full CLI on this host.""")
@@ -373,7 +393,8 @@ Checkpoint reads/diffs and scripts list need the full CLI on this host.""")
     nonce = secrets.token_hex(16)
     key, reply = "sheprd-work-" + nonce, "sheprd-work-reply-" + nonce
     claim = "sheprd-work-claim-" + nonce
-    deadline = time.monotonic() + 30
+    creating = json.loads(request)["operation"].get("yes", False)
+    deadline = time.monotonic() + (CREATE_WAIT if creating else WAIT)
 
     def call(*args, cleanup=False):
         command = [core, *args]

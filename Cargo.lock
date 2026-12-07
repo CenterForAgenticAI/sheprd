@@ -11637,6 +11637,8 @@ dependencies = [
 name = "sheprd-demo"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "gix",
  "serde",
  "serde_json",
  "sheprd-backend",
@@ -11645,6 +11647,7 @@ dependencies = [
  "sheprd-session",
  "tempfile",
  "thiserror 2.0.21",
+ "toml 1.2.2+spec-1.1.0",
  "tracing",
 ]
 
@@ -12083,6 +12086,7 @@ dependencies = [
  "sheprd-session",
  "sheprd-tmux",
  "sheprd-vcs",
+ "sysinfo 0.39.6",
  "tar",
  "tempfile",
  "thiserror 2.0.21",

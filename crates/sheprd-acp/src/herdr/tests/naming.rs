@@ -39,32 +39,22 @@ fn cutting_counts_characters_not_bytes() {
 }
 
 #[test]
-fn a_label_names_the_agent_then_the_prompt() {
-    assert_eq!(label("Claude", "fix the bug"), "Claude: fix the bug");
-    let long = label("Claude", "make the tab show the latest prompt I sent");
+fn a_label_cuts_the_prompt_without_the_agent_name() {
+    assert_eq!(label("fix the bug"), "fix the bug");
+    let long = label("make the tab show the latest prompt I sent right away");
     assert!(long.chars().count() <= 40);
-    assert!(long.starts_with("Claude: make the tab"));
+    assert!(long.starts_with("make the tab show"));
     assert!(long.ends_with('\u{2026}'));
 }
 
 #[test]
 fn only_the_agent_name_a_given_label_or_herdrs_number_is_replaced() {
     assert!(replaceable("Claude", "Claude", None, None));
-    assert!(replaceable(
-        "Claude: old",
-        "Claude",
-        Some("Claude: old"),
-        None
-    ));
+    assert!(replaceable("old", "Claude", Some("old"), None));
     assert!(replaceable("3", "Claude", None, Some("3")));
-    assert!(!replaceable(
-        "4999",
-        "Claude",
-        Some("Claude: old"),
-        Some("3")
-    ));
+    assert!(!replaceable("4999", "Claude", Some("old"), Some("3")));
     assert!(!replaceable("4999", "Claude", None, None));
-    assert!(!replaceable("my tab", "Claude", Some("Claude: old"), None));
+    assert!(!replaceable("my tab", "Claude", Some("old"), None));
     assert!(!replaceable("", "Claude", None, None));
 }
 

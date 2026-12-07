@@ -12,6 +12,8 @@ use std::{
 };
 
 mod local;
+#[cfg(feature = "tmux")]
+mod tmux;
 
 /// Output bound for queries; bulk transfers pass their own limits.
 const QUERY_OUTPUT: u64 = 32 * 1024 * 1024;

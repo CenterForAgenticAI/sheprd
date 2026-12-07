@@ -5,6 +5,8 @@ use std::path::PathBuf;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
+    #[error("A demo is already running in {}", .0.display())]
+    AlreadyRunning(PathBuf),
     #[error("Could not run the demo's made-up core: {0}")]
     Core(#[from] sheprd_demo::Error),
     #[error("The phone was not approved")]

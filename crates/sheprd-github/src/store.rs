@@ -237,6 +237,15 @@ pub(super) fn load_profile(
     account: &Account,
     github_cli: bool,
 ) -> Result<Option<Profile>> {
+    if crate::transport::installed() {
+        return match account {
+            Account::Main => profile(std::sync::Arc::new(SecretString::from(
+                "demo-github-token".to_owned(),
+            )))
+            .map(Some),
+            _ => Ok(None),
+        };
+    }
     // The environment names one account for this device. A host's own sign-in
     // exists precisely to differ from it, so only the main account reads it.
     if *account != Account::Main {
@@ -340,6 +349,9 @@ pub(super) fn credential_directory_for(name: &std::ffi::CStr) -> Result<std::pat
 }
 
 pub(super) fn save(token: Option<&SecretString>, store: Store, account: &Account) -> Result<()> {
+    if crate::transport::installed() {
+        return Ok(());
+    }
     transaction(|| save_unlocked(token, store, account))
 }
 

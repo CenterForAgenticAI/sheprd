@@ -60,4 +60,45 @@ class LiveHomeTests {
         val expected = SheprdJson.parseToJsonElement(v2("subscribe_home_changes"))
         assertEquals(expected, LiveRequest.Subscribe(LiveView.Home).toJsonObject())
     }
+
+    @Test
+    fun aHomeWithWorkspaceGitHubRepoDecodes() {
+        val live = LiveHome()
+        val raw = """
+            {
+              "type": "home",
+              "home": {
+                "api": 1,
+                "computer": "m4max",
+                "fingerprint": "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+                "connected": true,
+                "waiting": 0,
+                "workspaces": [
+                  {
+                    "id": "w1",
+                    "label": "sheprd",
+                    "cwd": "/repo",
+                    "github": {
+                      "host": "github.com",
+                      "owner": "sheprd-labs",
+                      "repo": "sheprd",
+                      "branch": "main",
+                      "head": "deadbeef",
+                      "head_owner": "penso"
+                    },
+                    "chats": [],
+                    "terminals": []
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val event = live.event(raw) as? LiveEvent.HomeEvent
+        assertNotNull(event)
+        val gh = event!!.home.workspaces.single().github
+        assertNotNull(gh)
+        assertEquals("sheprd-labs/sheprd", gh!!.fullName)
+        assertEquals("deadbeef", gh.head)
+        assertEquals("penso", gh.headOwner)
+    }
 }

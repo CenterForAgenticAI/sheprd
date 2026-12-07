@@ -23,4 +23,11 @@ fn a_profile_remembers_how_a_phone_reaches_it() {
         .unwrap();
     assert_eq!(profile.phone(), Some(crate::demo::phone::Reach::Network));
     assert_eq!(profile.phone_port(), None);
+    std::fs::write(profile.root().join("phone-port"), "7443").unwrap();
+    assert_eq!(profile.phone_port(), Some(7443));
+    profile.clear_phone().unwrap();
+    assert_eq!(profile.phone(), None);
+    assert_eq!(profile.phone_port(), None);
+    // Clearing when already absent is a no-op.
+    profile.clear_phone().unwrap();
 }

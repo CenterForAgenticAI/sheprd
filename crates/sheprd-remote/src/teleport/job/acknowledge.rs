@@ -50,7 +50,7 @@ pub(super) fn wait(
             return Err(Error::Cancelled);
         }
         let matched = match target.generation {
-            Generation::Herdr1 => {
+            TerminalBackend::Herdr => {
                 let snapshot: SnapshotResult =
                     host.herdr(Step::Launch, &["api", "snapshot"], cancelled)?;
                 snapshot.snapshot.pane(&target.pane_id).is_some_and(|pane| {
@@ -63,10 +63,9 @@ pub(super) fn wait(
                         && resume.matches(pane.agent_session.as_ref())
                 })
             }
-            Generation::Herdr2 => {
-                let terminals =
-                    core::terminals(host, std::slice::from_ref(&target.pane_id), cancelled)?;
-                let sessions = core::sessions(host, &terminals, cancelled)?;
+            _ => {
+                let (terminals, sessions) =
+                    terminals::read(host, std::slice::from_ref(&target.pane_id), cancelled)?;
                 terminals
                     .get(&target.pane_id)
                     .is_some_and(core::Terminal::idle)
