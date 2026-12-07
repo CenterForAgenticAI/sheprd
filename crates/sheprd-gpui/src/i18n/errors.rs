@@ -26,6 +26,7 @@ mod config;
 mod control;
 mod credentials;
 mod daemon;
+mod demo;
 mod devices;
 mod dispatch;
 mod editor;

@@ -159,8 +159,8 @@ pub(in crate::control::server::tabs) fn text(
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::control::server::tabs) use picture::screenshot;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod picture;

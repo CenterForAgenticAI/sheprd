@@ -8,6 +8,9 @@ host-menu-mute = Mute notifications
 # A switch: the device stays listed, but nothing connects to it until it is
 # switched off again. Its own Herdr keeps running.
 host-menu-pause = Pause device
+# A switch on Local's menu: pauses every saved remote device (leaving this
+# computer connected), or resumes them all when all are already paused.
+host-menu-pause-others = Pause all but local
 host-menu-server-keybindings = Use server keybindings
 host-menu-forward-port = Forward port…
 host-menu-theme = Terminal theme…

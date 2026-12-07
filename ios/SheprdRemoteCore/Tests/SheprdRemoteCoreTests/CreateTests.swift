@@ -110,4 +110,29 @@ import Testing
         let newer = try JSONDecoder().decode(CreationStatus.self, from: Data(#"{"step":"indexing","elapsed_ms":1}"#.utf8))
         #expect(newer.step == .working)
     }
+
+    @Test func agentPreferencePicksCurrentThenRecentThenFallback() {
+        let options = NewOptions(
+            agents: [
+                AgentChoice(id: "antigravity", name: "Antigravity"),
+                AgentChoice(id: "claude", name: "Claude"),
+                AgentChoice(id: "codex", name: "Codex"),
+            ],
+            home: nil,
+            recent: [],
+            roots: []
+        )
+        // Initial form load with an empty selection uses the recent ACP agent.
+        #expect(options.agent(preferring: ["", "codex", "claude"])?.id == "codex")
+        // Missing recent agent falls back to Claude, not the first agent.
+        #expect(options.agent(preferring: ["", "opencode", "claude"])?.id == "claude")
+        #expect(options.agent(preferring: ["", nil, "claude"])?.id == "claude")
+        // An explicit in-form pick stays when switching computers if available.
+        #expect(options.agent(preferring: ["antigravity", "codex", "claude"])?.id == "antigravity")
+        // If the in-form pick is missing on another computer, recent wins over Claude.
+        #expect(options.agent(preferring: ["opencode", "codex", "claude"])?.id == "codex")
+        // Empty agent list returns nil.
+        let empty = NewOptions(agents: [], home: nil, recent: [], roots: [])
+        #expect(empty.agent(preferring: ["", "codex", "claude"]) == nil)
+    }
 }

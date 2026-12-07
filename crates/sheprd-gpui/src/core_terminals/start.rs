@@ -10,6 +10,11 @@ use std::{
     sync::mpsc::{self, SyncSender},
 };
 
+/// Result of a terminal start observed by `sheprd space create`: either the
+/// chat-addressable pane key (`core:<id>` / `core@<host>:<id>`) once its tab
+/// has opened, or the failure message.
+pub(crate) type StartReply = Result<String, String>;
+
 /// A terminal spawn in flight on a worker thread.
 pub(super) struct Starting {
     pub(super) purpose: Purpose,
@@ -18,6 +23,7 @@ pub(super) struct Starting {
     /// kept workspace's only tab, a fallback shell starts in its folder.
     pub(super) fallback_shell: Option<(TerminalBackend, Option<PathBuf>)>,
     pub(super) outcome: Started,
+    pub(super) notify: Option<SyncSender<StartReply>>,
 }
 
 /// What a queued start hands its program once it starts, and removes when
@@ -127,6 +133,7 @@ impl crate::SheprdWindow {
             spawn,
             file,
             backend: terminal_backend,
+            notify,
         }) = terminals.wanted.remove(index)
         else {
             return;
@@ -161,9 +168,15 @@ impl crate::SheprdWindow {
                     host,
                     fallback_shell,
                     outcome: receive,
+                    notify,
                 })
             }
-            Err(error) => tracing::warn!(%error, "Could not start a herdr-core spawn worker"),
+            Err(error) => {
+                if let Some(tx) = notify {
+                    let _ = tx.send(Err(error.to_string()));
+                }
+                tracing::warn!(%error, "Could not start a herdr-core spawn worker");
+            }
         }
     }
 }

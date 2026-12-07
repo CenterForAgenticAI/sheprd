@@ -6,7 +6,7 @@ use crate::{i18n::fl, machine::Error};
 impl Localize for Error {
     fn localize(&self) -> String {
         match self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Agent(error) => error.localize(),
             Self::Busy(name) => fl!("error-machine-busy", name = name.as_str()),
             Self::Capacity { in_use, limit } => {
@@ -19,7 +19,7 @@ impl Localize for Error {
                 error = source.to_string()
             ),
             Self::Exists(name) => fl!("error-machine-exists", name = name.as_str()),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Install(error) => error.localize(),
             Self::Framework(message) => {
                 fl!("error-machine-framework", message = message.as_str())
@@ -36,6 +36,16 @@ impl Localize for Error {
             ),
             Self::InvalidName => fl!("error-machine-invalid-name"),
             Self::Memory { min, max } => fl!("error-machine-memory", min = *min, max = *max),
+            Self::MemoryBudget {
+                allocated_gib,
+                requested_gib,
+                budget_gib,
+            } => fl!(
+                "error-machine-memory-budget",
+                allocated = *allocated_gib,
+                requested = *requested_gib,
+                budget = *budget_gib
+            ),
             Self::NameMismatch {
                 requested,
                 installed,
@@ -71,7 +81,7 @@ impl Localize for Error {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Localize for crate::machine::agent::Error {
     fn localize(&self) -> String {
         use crate::machine::agent::{Error, Refusal};
@@ -111,7 +121,7 @@ impl Localize for crate::machine::agent::Error {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Localize for crate::machine::install::Error {
     fn localize(&self) -> String {
         use crate::machine::install::Error;

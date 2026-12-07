@@ -67,7 +67,9 @@ fn answer(call: LendCall) -> crate::Result<LendAnswer> {
         LendRequest::Tab { op } if op.lendable() => LendAnswer::Response {
             response: send(&Request::Tab(Call { caller, op }))?,
         },
-        LendRequest::Tab { .. } => refusal("Another computer may only ask for virtual Mac work"),
+        LendRequest::Tab { .. } => {
+            refusal("Another computer may only ask for virtual machine work")
+        }
         LendRequest::Picture { name } => match screenshot(caller, name, false)? {
             Ok(png) => picture(&png)?,
             Err(response) => LendAnswer::Response { response },

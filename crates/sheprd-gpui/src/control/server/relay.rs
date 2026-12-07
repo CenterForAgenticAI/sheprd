@@ -36,7 +36,7 @@ pub(super) fn lent(request: &Request, cx: &App) -> Option<Response> {
         _ => {
             return Some(Response::error(
                 ErrorCode::InvalidRequest,
-                "Another computer may only ask for virtual Mac work here",
+                "Another computer may only ask for virtual machine work here",
             ));
         }
     };
@@ -45,7 +45,7 @@ pub(super) fn lent(request: &Request, cx: &App) -> Option<Response> {
     }
     Some(Response::error(
         ErrorCode::Unsupported,
-        "This computer does not lend its virtual Macs: `[machine] lend` is off in its config",
+        "This computer does not lend its virtual machines: `[machine] lend` is off in its config",
     ))
 }
 

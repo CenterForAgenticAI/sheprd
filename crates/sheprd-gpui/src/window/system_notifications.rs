@@ -170,7 +170,7 @@ pub(crate) fn install(cx: &mut App) {
     .detach();
     // It posts as the app but never asks for permission, so the app asks as
     // it starts with notices going to the OS, as a new setup does.
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if cx
         .try_global::<crate::app::InitialAppearance>()
         .is_some_and(|appearance| appearance.config.notifications.system)

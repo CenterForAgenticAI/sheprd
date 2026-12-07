@@ -40,6 +40,8 @@ impl Origin {
                 ssh: false,
             },
             ConnectTarget::Ssh { target, .. } => Self::of_ssh(&host_name(target)),
+            // A demo host passes for another machine.
+            ConnectTarget::Demo { host } => Self::of_ssh(host),
         }
     }
 

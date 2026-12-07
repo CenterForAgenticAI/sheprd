@@ -185,6 +185,7 @@ impl SheprdWindow {
             app_update_notes: Default::default(),
             app_update_notes_scroll: ScrollHandle::new(),
             arrival: None,
+            auto_rename: Default::default(),
             automations: Default::default(),
             avatars: None,
             backdrop: Default::default(),

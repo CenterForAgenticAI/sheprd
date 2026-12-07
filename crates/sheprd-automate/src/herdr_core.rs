@@ -284,6 +284,18 @@ impl HerdrCore {
         Ok(())
     }
 
+    /// Every terminal a core that already runs keeps, without starting one:
+    /// `None` when none answers. For sampling agents an earlier drive
+    /// started, after the host moved to another backend.
+    pub fn running_terminals() -> Result<Option<Vec<Terminal>>> {
+        let endpoint = Endpoint::resolve(login_env::var)?;
+        match Core::connect(&endpoint) {
+            Ok(core) => Ok(Some(core.list(true)?.terminals)),
+            Err(sheprd_core_client::Error::Connect { .. }) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// Every terminal the core keeps, finished ones too, for sampling.
     pub fn terminals(&self) -> Result<Vec<Terminal>> {
         Ok(self.core()?.list(true)?.terminals)

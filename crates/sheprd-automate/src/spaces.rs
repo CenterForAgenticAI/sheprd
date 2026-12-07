@@ -29,7 +29,8 @@ pub(crate) fn repo_root_of(path: &Path) -> Option<PathBuf> {
 
 /// The spaces `wanted` names, in its order, or, with none named, every open
 /// space of `repo` (every open space at all for a personal script), at most
-/// [`MAX_PASSES`] either way. Works on both Herdr 1 and Herdr 2 (`herdr-core`).
+/// [`MAX_PASSES`] either way. Works on Herdr 1, Herdr 2 (`herdr-core`) and
+/// tmux, whose spaces are the folders their terminals run in.
 pub fn passes(
     drive: &Drive,
     repo: Option<&Path>,
@@ -48,6 +49,19 @@ pub fn passes(
                     .into_iter()
                     .map(|terminal| terminal.cwd)
                     .filter(|cwd| !cwd.is_empty())
+                    .collect::<Vec<_>>();
+                Ok(choose_core_open(paths, repo))
+            }
+        },
+        Drive::Tmux(tmux) => match wanted {
+            Some(wanted) => Ok(choose_core_refs(wanted)),
+            None => {
+                let paths = tmux
+                    .terminals()?
+                    .into_iter()
+                    .filter(crate::tmux::live)
+                    .filter_map(|terminal| terminal.cwd)
+                    .map(|cwd| cwd.to_string_lossy().into_owned())
                     .collect::<Vec<_>>();
                 Ok(choose_core_open(paths, repo))
             }

@@ -2,7 +2,7 @@
 //! address, go back or forward, zoom it, read its text, and picture it. Only
 //! builds that show pages have any; the rest answer that they cannot.
 use super::{find, kind};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use crate::control::server::{Watches, socket};
 use crate::{
     browser::{Location, Store, Tab, WebUrl},
@@ -14,7 +14,7 @@ use crate::{
 use gpui::App;
 
 mod embedded;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) use embedded::screenshot;
 pub(super) use embedded::{history, text};
 
@@ -126,9 +126,9 @@ fn load_everywhere(tab: &Tab, location: &Location, cx: &mut App) {
     }
 }
 
-/// WebKit's snapshot is the one way to picture a page, and only macOS
+/// WebKit's snapshot is the one way to picture a page; macOS and Linux X11
 /// builds call it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn screenshot(
     _: Caller,
     _: u64,
@@ -139,7 +139,7 @@ pub(super) fn screenshot(
 ) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
-        "Screenshots of pages need the macOS build",
+        "Screenshots of pages need macOS or Linux X11",
     ));
 }
 

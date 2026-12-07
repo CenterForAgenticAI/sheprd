@@ -15,6 +15,7 @@ data class VoiceCatalog(
     val chats: List<Chat> = emptyList(),
     val repositories: List<Repo> = emptyList(),
     val agents: List<AgentChoice> = defaultAgents,
+    val recentAgent: String? = null,
 ) {
     data class Host(val device: String, val name: String)
     data class Chat(val key: PaneKey, val title: String, val computer: String, val hasQuestion: Boolean)
@@ -186,7 +187,7 @@ object VoiceParser {
                 device = host?.device ?: context?.lastDevice ?: catalog.computers.firstOrNull()?.device,
                 allHosts = allHosts,
                 repo = repo?.cwd,
-                agent = agent?.id ?: "claude",
+                agent = agent?.id,
                 task = task,
             )
         }
@@ -229,13 +230,18 @@ object VoiceParser {
         VoiceIntent.NEW_WORKSPACE -> {
             val hostName = if (draft.allHosts) "every computer"
             else catalog.computers.firstOrNull { it.device == draft.device }?.name ?: "default computer"
-            val agentName = (draft.agent ?: "claude").replaceFirstChar { it.uppercaseChar() }
+            val resolvedAgent = draft.agent?.takeIf { it.isNotBlank() }
+                ?: catalog.recentAgent?.takeIf { it.isNotBlank() }
+                ?: "claude"
+            val resolvedDraft = if (draft.agent == resolvedAgent) draft else draft.copy(agent = resolvedAgent)
+            val agentName = catalog.agents.firstOrNull { it.id == resolvedAgent }?.name
+                ?: resolvedAgent.replaceFirstChar { it.uppercaseChar() }
             val taskLine = draft.task?.let { " — \"$it\"" }.orEmpty()
             VoicePlan(
                 headline = "New worktree on $hostName",
                 summary = "Start $agentName$taskLine",
                 intent = draft.intent,
-                draft = draft,
+                draft = resolvedDraft,
                 needsConfirmation = true,
                 voiceConfirmable = true,
             )

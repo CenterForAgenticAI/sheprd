@@ -31,6 +31,7 @@
 //! reconnects with the new one.
 
 mod error;
+pub(crate) mod install;
 pub(crate) mod keys;
 mod listen;
 mod nearest;
@@ -106,6 +107,10 @@ pub(crate) struct Relays {
     /// What `[remote] relays` calls each relay, by endpoint; unlabelled
     /// relays are left out.
     labels: BTreeMap<String, RelayLabel>,
+    /// Install links open now ([`install`]).
+    installs: Mutex<install::Open>,
+    /// The relays listened on that serve install links, by endpoint.
+    install_relays: Mutex<std::collections::BTreeSet<String>>,
     /// The QUIC certificate pin `[remote] relays` gives a relay, by
     /// endpoint: its listener trusts only that certificate.
     pins: BTreeMap<String, [u8; 32]>,
@@ -164,6 +169,8 @@ impl Relays {
         Ok(Self {
             changed: watch::Sender::new(0),
             configured: relays.into_iter().map(|relay| relay.endpoint).collect(),
+            installs: Mutex::default(),
+            install_relays: Mutex::default(),
             keys: keys::Keys::load_or_create(state_dir)?,
             labels,
             pins,
@@ -451,13 +458,15 @@ impl Relays {
     }
 
     /// Whether anyone can dial in: a device or fleet computer that gave its
-    /// relay keys, or an open pairing.
+    /// relay keys, an open pairing, or an open install link.
     fn needed(&self, served: &Served) -> bool {
         #[cfg(test)]
         if self.eager.load(std::sync::atomic::Ordering::Relaxed) {
             return true;
         }
-        self.pairing_key().is_some() || listen::any_dial_key(&served.state)
+        self.pairing_key().is_some()
+            || listen::any_dial_key(&served.state)
+            || !self.install_keys().is_empty()
     }
 
     /// Listens whether or not anyone can dial in, for tests about
