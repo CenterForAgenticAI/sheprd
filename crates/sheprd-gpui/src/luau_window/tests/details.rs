@@ -38,7 +38,7 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
     });
 }
 
-fn icons<'a>(node: &'a Node) -> Vec<&'a Icon> {
+fn icons(node: &Node) -> Vec<&Icon> {
     let mut found = Vec::new();
     walk(node, &mut |n| {
         if let Node::Icon(icon) = n {
@@ -48,7 +48,7 @@ fn icons<'a>(node: &'a Node) -> Vec<&'a Icon> {
     found
 }
 
-fn images<'a>(node: &'a Node) -> Vec<&'a Image> {
+fn images(node: &Node) -> Vec<&Image> {
     let mut found = Vec::new();
     walk(node, &mut |n| {
         if let Node::Image(image) = n {
@@ -58,7 +58,7 @@ fn images<'a>(node: &'a Node) -> Vec<&'a Image> {
     found
 }
 
-fn text_nodes<'a>(node: &'a Node) -> Vec<&'a Text> {
+fn text_nodes(node: &Node) -> Vec<&Text> {
     let mut found = Vec::new();
     walk(node, &mut |n| {
         if let Node::Text(text) = n {
