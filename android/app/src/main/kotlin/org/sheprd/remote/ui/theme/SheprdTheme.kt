@@ -5,16 +5,28 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.sheprd.model.AppAppearance
+import org.sheprd.model.AppFont
+import org.sheprd.model.AppTextSize
 import org.sheprd.model.Home
+import org.sheprd.remote.R
 
 /** Semantic status & brand colors aligned with Sheprd desktop and iOS. */
 object SheprdColors {
@@ -36,10 +48,14 @@ object SheprdColors {
     val TerminalSurface = Color(0xFF161B22)
     val TerminalForeground = Color(0xFFE6EDF3)
 
+    val AgentAgy = Color(0xFF2B6BF3)
     val AgentClaude = Color(0xFFD9643A)
     val AgentCodex = Color(0xFF1A1D24)
-    val AgentGemini = Color(0xFF3B7CF0)
+    val AgentGemini = Color(0xFF4285F4)
     val AgentCopilot = Color(0xFF6E40C9)
+    val AgentCursor = Color(0xFF22272E)
+    val AgentOpenCode = Color(0xFF1D9A6C)
+    val AgentPi = Color(0xFF8E4EC6)
 
     val RepoPalette = listOf(
         Color(0xFF2E9E5B),
@@ -120,10 +136,96 @@ private val ExpressiveShapes = Shapes(
     extraLarge = RoundedCornerShape(32.dp),
 )
 
+private val FiraCodeFamily = FontFamily(
+    Font(R.font.fira_code_regular, FontWeight.Normal),
+    Font(R.font.fira_code_regular, FontWeight.Medium),
+    Font(R.font.fira_code_bold, FontWeight.SemiBold),
+    Font(R.font.fira_code_bold, FontWeight.Bold),
+)
+
+private val MonaspaceNeonFamily = FontFamily(
+    Font(R.font.monaspace_neon_regular, FontWeight.Normal),
+    Font(R.font.monaspace_neon_regular, FontWeight.Medium),
+    Font(R.font.monaspace_neon_bold, FontWeight.SemiBold),
+    Font(R.font.monaspace_neon_bold, FontWeight.Bold),
+)
+
+private val MonaspaceKryptonFamily = FontFamily(
+    Font(R.font.monaspace_krypton_regular, FontWeight.Normal),
+    Font(R.font.monaspace_krypton_regular, FontWeight.Medium),
+    Font(R.font.monaspace_krypton_bold, FontWeight.SemiBold),
+    Font(R.font.monaspace_krypton_bold, FontWeight.Bold),
+)
+
+private val VictorMonoFamily = FontFamily(
+    Font(R.font.victor_mono_regular, FontWeight.Normal),
+    Font(R.font.victor_mono_regular, FontWeight.Medium),
+    Font(R.font.victor_mono_bold, FontWeight.SemiBold),
+    Font(R.font.victor_mono_bold, FontWeight.Bold),
+)
+
+private val FantasqueMonoFamily = FontFamily(
+    Font(R.font.fantasque_sans_mono_regular, FontWeight.Normal),
+    Font(R.font.fantasque_sans_mono_regular, FontWeight.Medium),
+    Font(R.font.fantasque_sans_mono_bold, FontWeight.SemiBold),
+    Font(R.font.fantasque_sans_mono_bold, FontWeight.Bold),
+)
+
+val LocalCodeFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
+
+fun resolveFontFamily(font: AppFont): FontFamily = when (font) {
+    AppFont.SYSTEM -> FontFamily.SansSerif
+    AppFont.ROUNDED -> FontFamily.SansSerif
+    AppFont.SERIF -> FontFamily.Serif
+    AppFont.MONO -> FontFamily.Monospace
+    AppFont.FIRA_CODE -> FiraCodeFamily
+    AppFont.MONASPACE_NEON -> MonaspaceNeonFamily
+    AppFont.MONASPACE_KRYPTON -> MonaspaceKryptonFamily
+    AppFont.VICTOR_MONO -> VictorMonoFamily
+    AppFont.FANTASQUE -> FantasqueMonoFamily
+}
+
+fun buildSheprdTypography(font: AppFont, textSize: AppTextSize): Typography {
+    val family = resolveFontFamily(font)
+    // Monospace glyphs are slightly wider; keep them optically balanced while lifting overall readability.
+    val monoFactor = if (font.isMonospace) 0.94f else 1.0f
+    val s = textSize.scale * monoFactor
+    val tracking = if (font.isMonospace) (-0.2).sp else 0.sp
+
+    fun style(
+        sizeSp: Float,
+        lineSp: Float,
+        weight: FontWeight = FontWeight.Normal,
+    ): TextStyle = TextStyle(
+        fontFamily = family,
+        fontWeight = weight,
+        fontSize = (sizeSp * s).sp,
+        lineHeight = (lineSp * s).sp,
+        letterSpacing = tracking,
+    )
+
+    return Typography(
+        displaySmall = style(34f, 42f, FontWeight.SemiBold),
+        headlineMedium = style(26f, 34f, FontWeight.SemiBold),
+        headlineSmall = style(23f, 30f, FontWeight.SemiBold),
+        titleLarge = style(21f, 28f, FontWeight.SemiBold),
+        titleMedium = style(17.5f, 24f, FontWeight.SemiBold),
+        titleSmall = style(16f, 22f, FontWeight.Medium),
+        bodyLarge = style(16.5f, 24f, FontWeight.Normal),
+        bodyMedium = style(15.5f, 22.5f, FontWeight.Normal),
+        bodySmall = style(14f, 20f, FontWeight.Normal),
+        labelLarge = style(14.5f, 20f, FontWeight.Medium),
+        labelMedium = style(13f, 18f, FontWeight.Medium),
+        labelSmall = style(12f, 16f, FontWeight.Medium),
+    )
+}
+
 @Composable
 fun SheprdTheme(
     appearance: AppAppearance = AppAppearance.SYSTEM,
     dynamicColor: Boolean = true,
+    appFont: AppFont = AppFont.SYSTEM,
+    textSize: AppTextSize = AppTextSize.STANDARD,
     content: @Composable () -> Unit,
 ) {
     val dark = when (appearance) {
@@ -138,9 +240,16 @@ fun SheprdTheme(
         dark -> BrandDarkScheme
         else -> BrandLightScheme
     }
-    MaterialTheme(
-        colorScheme = scheme,
-        shapes = ExpressiveShapes,
-        content = content,
-    )
+    val typography = remember(appFont, textSize) { buildSheprdTypography(appFont, textSize) }
+    val codeFamily = remember(appFont) {
+        if (appFont.isMonospace) resolveFontFamily(appFont) else FontFamily.Monospace
+    }
+    CompositionLocalProvider(LocalCodeFontFamily provides codeFamily) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = typography,
+            shapes = ExpressiveShapes,
+            content = content,
+        )
+    }
 }

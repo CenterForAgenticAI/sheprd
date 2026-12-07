@@ -284,11 +284,15 @@ through Herdr's JSON API:
 - each prompt the agent received, on one line and cut to 80 characters, as
   the pane's `title`, which Sheprd's sidebar and the phone's chat list
   show; a report or rename Herdr fails is tried again a few times;
-- `tab.rename` of its tab to the agent and that prompt (`Claude: fix the…`,
+- `tab.rename` of its tab to that prompt (`fix the…`,
   at most 40 characters), only while the chat is the tab's one pane and the
   tab still has the agent's name, a number, or the label the chat gave it, so
   a name the user typed stays (Herdr has no conditional rename, so a name
   saved in the instant between reading the label and renaming is replaced);
+- `workspace.rename` of its workspace once on the first prompt when the
+  workspace still holds a generated worktree placeholder name
+  (`worktree-green-meadow-54ab`); main checkouts and user-named workspaces are
+  left alone, and closing keeps the workspace name;
 - on exit, the token and title are cleared, the tab gets the agent's name
   back unless the user renamed it, and the agent is released.
 
@@ -341,8 +345,10 @@ not the entire inherited process environment. See
 for environment policy, supported launches, history limitations and remaining
 automatic-recovery work.
 
-It also writes OSC 7501 program status to the terminal, for terminals that read
-it; terminals that do not ignore it.
+It also writes OSC 7501 program status and OSC 2 terminal titles (the latest
+prompt, or the agent's name before any prompt) to the terminal, for terminals
+and backends (such as Herdr 2 and tmux) that read them; terminals that do not
+ignore them.
 
 In a terminal that sets `OSC7577_TOKEN`, a chat of a built-in agent also
 reports how to resume it with the
