@@ -354,16 +354,16 @@ fn parse_stsd_video_dimensions(payload: &[u8], out: &mut Vec<(u64, u64)>) {
 }
 
 fn inspect_ebml(file: &mut File, file_len: u64) -> VideoInspection {
-    let Ok((ebml_id, Some(ebml_size))) = read_ebml_header(file) else {
+    let Some((ebml_id, Some(ebml_size))) = read_ebml_header(file) else {
         return VideoInspection::UnknownDimensions;
     };
     if ebml_id != 0x1A45_DFA3 {
         return VideoInspection::InvalidHeader;
     }
-    if skip_bytes(file, ebml_size, file_len).is_err() {
+    if skip_bytes(file, ebml_size, file_len).is_none() {
         return VideoInspection::UnknownDimensions;
     }
-    let Ok((seg_id, seg_size)) = read_ebml_header(file) else {
+    let Some((seg_id, seg_size)) = read_ebml_header(file) else {
         return VideoInspection::UnknownDimensions;
     };
     if seg_id != 0x1853_8067 {
@@ -380,7 +380,7 @@ fn inspect_ebml(file: &mut File, file_len: u64) -> VideoInspection {
         if pos >= seg_end {
             break;
         }
-        let Ok((id, size)) = read_ebml_header(file) else {
+        let Some((id, size)) = read_ebml_header(file) else {
             return VideoInspection::UnknownDimensions;
         };
         if id == 0x1654_AE6B {
@@ -402,57 +402,48 @@ fn inspect_ebml(file: &mut File, file_len: u64) -> VideoInspection {
         let Some(skip) = size else {
             return VideoInspection::UnknownDimensions;
         };
-        if skip_bytes(file, skip, seg_end).is_err() {
+        if skip_bytes(file, skip, seg_end).is_none() {
             return VideoInspection::UnknownDimensions;
         }
     }
     VideoInspection::UnknownDimensions
 }
 
-fn skip_bytes(file: &mut File, count: u64, limit: u64) -> std::io::Result<()> {
-    let pos = file.stream_position()?;
-    let next = pos
-        .checked_add(count)
-        .filter(|&end| end <= limit)
-        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "out of bounds"))?;
-    file.seek(SeekFrom::Start(next))?;
-    Ok(())
+fn skip_bytes(file: &mut File, count: u64, limit: u64) -> Option<()> {
+    let pos = file.stream_position().ok()?;
+    let next = pos.checked_add(count).filter(|&end| end <= limit)?;
+    file.seek(SeekFrom::Start(next)).ok()?;
+    Some(())
 }
 
-fn read_ebml_header(file: &mut File) -> std::io::Result<(u32, Option<u64>)> {
+fn read_ebml_header(file: &mut File) -> Option<(u32, Option<u64>)> {
     let id = read_ebml_id_from_reader(file)?;
     let size = read_ebml_size_from_reader(file)?;
-    Ok((id, size))
+    Some((id, size))
 }
 
-fn read_ebml_id_from_reader(reader: &mut impl Read) -> std::io::Result<u32> {
+fn read_ebml_id_from_reader(reader: &mut impl Read) -> Option<u32> {
     let mut first = [0u8; 1];
-    reader.read_exact(&mut first)?;
+    reader.read_exact(&mut first).ok()?;
     let width = first[0].leading_zeros() as usize + 1;
     if width == 0 || width > 4 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid ebml id",
-        ));
+        return None;
     }
     let mut id = u32::from(first[0]);
     for _ in 1..width {
         let mut next = [0u8; 1];
-        reader.read_exact(&mut next)?;
+        reader.read_exact(&mut next).ok()?;
         id = (id << 8) | u32::from(next[0]);
     }
-    Ok(id)
+    Some(id)
 }
 
-fn read_ebml_size_from_reader(reader: &mut impl Read) -> std::io::Result<Option<u64>> {
+fn read_ebml_size_from_reader(reader: &mut impl Read) -> Option<Option<u64>> {
     let mut first = [0u8; 1];
-    reader.read_exact(&mut first)?;
+    reader.read_exact(&mut first).ok()?;
     let width = first[0].leading_zeros() as usize + 1;
     if width == 0 || width > 8 {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "invalid ebml size",
-        ));
+        return None;
     }
     let mask = if width == 8 {
         0u8
@@ -463,11 +454,11 @@ fn read_ebml_size_from_reader(reader: &mut impl Read) -> std::io::Result<Option<
     let mut all_ones = (first[0] & mask) == mask;
     for _ in 1..width {
         let mut next = [0u8; 1];
-        reader.read_exact(&mut next)?;
+        reader.read_exact(&mut next).ok()?;
         all_ones &= next[0] == 0xFF;
         value = (value << 8) | u64::from(next[0]);
     }
-    Ok((!all_ones).then_some(value))
+    Some((!all_ones).then_some(value))
 }
 
 fn iter_ebml(mut buf: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
@@ -475,8 +466,8 @@ fn iter_ebml(mut buf: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
         if buf.is_empty() {
             return None;
         }
-        let id = read_ebml_id_from_reader(&mut buf).ok()?;
-        let size = usize::try_from(read_ebml_size_from_reader(&mut buf).ok()??).ok()?;
+        let id = read_ebml_id_from_reader(&mut buf)?;
+        let size = usize::try_from(read_ebml_size_from_reader(&mut buf)??).ok()?;
         if size > buf.len() {
             return None;
         }
