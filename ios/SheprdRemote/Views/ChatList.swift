@@ -172,8 +172,8 @@ struct ChatList: View {
     }
 }
 
-/// A status as a filled round icon, idle included, which `StatusMark`
-/// leaves off a row's icon.
+/// A status as a filled round icon, idle included, which `StatusRail`
+/// leaves off a row's leading edge.
 private struct StatusDot: View {
     var status: Home.AgentStatus
 
