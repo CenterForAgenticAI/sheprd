@@ -54,11 +54,18 @@ function table(id, pairs) {
   );
 }
 
+function platformLabel(platforms) {
+  if (platforms === "apns+fcm") return "APNs + FCM";
+  if (platforms === "fcm") return "FCM";
+  if (platforms === "apns") return "APNs";
+  return platforms || "APNs";
+}
+
 function render(stats) {
   const totals = stats.totals;
   const devices = totals.devices;
   setText("version", stats.version);
-  setText("environment", `${stats.environment} APNs`);
+  setText("environment", `${stats.environment} · ${platformLabel(stats.platforms)}`);
   setText("active-day", count(devices.active_day));
   setText(
     "active-week",
@@ -79,6 +86,7 @@ function render(stats) {
   setText("uptime", duration(totals.uptime_secs));
   table("push-replies", totals.pushes);
   table("kinds", totals.kinds);
+  table("platforms", totals.platforms);
   table("attestations", totals.attestations);
   table("challenges", totals.challenges);
   table("revocations", totals.revocations);
