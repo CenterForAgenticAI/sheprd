@@ -149,7 +149,7 @@ impl SheprdWindow {
                 }
                 continue;
             }
-            match &pending.step {
+            match std::mem::replace(&mut pending.step, Step::Waiting) {
                 Step::Claim(receiver) => match receiver.try_recv() {
                     Ok(Ok(Some(fresh))) => {
                         let Some(request) = pending.request.take() else {
@@ -192,20 +192,26 @@ impl SheprdWindow {
                     Ok(Ok(None) | Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         continue;
                     }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        pending.step = Step::Claim(receiver);
+                    }
                 },
-                Step::Creating(creating) => {
-                    if let Some(response) = creating.reply() {
+                Step::Creating(mut creating) => {
+                    if let Some(response) = creating.poll_reply(self, cx) {
                         let Some(reply) = self.send_remote_reply(&pending, response) else {
                             continue;
                         };
                         pending.step = Step::Reply(reply);
+                    } else {
+                        pending.step = Step::Creating(creating);
                     }
                 }
                 Step::Reply(receiver) => match receiver.try_recv() {
-                    Ok(Ok(())) => pending.step = Step::Waiting,
+                    Ok(Ok(())) => {}
                     Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => continue,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        pending.step = Step::Reply(receiver);
+                    }
                 },
                 Step::Waiting => {}
             }

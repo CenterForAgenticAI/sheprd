@@ -61,11 +61,8 @@ impl SettingsWindow {
         let open_file = self.theme_open_file(cx);
         let results = self.render_theme_results(window, cx);
         let window_rows = self.render_window_rows(cx);
-        let fonts_drill = self.drill_row(
-            "appearance-drill-fonts",
-            super::super::Section::Fonts,
-            None,
-            true,
+        let fonts_drill = self.drill_card(
+            &[("appearance-drill-fonts", super::super::Section::Fonts)],
             cx,
         );
         let preview = self.render_mini_preview();
@@ -111,7 +108,7 @@ impl SettingsWindow {
             )
             .child(window_rows)
             .child(ui::section(theme, &fl!("settings-drill-typography"), None))
-            .child(ui::card(theme).child(fonts_drill))
+            .child(fonts_drill)
     }
 
     /// Whether the theme in effect is light, read from the drafted choice
