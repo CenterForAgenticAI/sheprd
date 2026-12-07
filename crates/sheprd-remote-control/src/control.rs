@@ -473,6 +473,9 @@ pub enum Request {
     /// Owner kill switch: stops every active share and closes guest streams
     /// without touching agents or paired phones.
     ShareStopAll,
+    /// Public identity and relay route of this daemon, for headless server
+    /// bootstrapping (`sheprd-remote-control relay-info`).
+    RelayInfo,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -565,6 +568,18 @@ pub enum Response {
     },
     SharePreview(sharing::SharePreview),
     ShareCreated(sharing::ShareCreated),
+    RelayInfo(Box<RelayInfoReport>),
+}
+
+/// Public identity and relay info reported by `sheprd-remote-control relay-info`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RelayInfoReport {
+    pub computer: String,
+    pub fingerprint: String,
+    pub origins: Vec<String>,
+    pub identity: String,
+    pub route: String,
+    pub relays: Vec<String>,
 }
 
 /// The daemon's answer to a nearby phone's first step, the same JSON over

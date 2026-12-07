@@ -672,6 +672,15 @@ fun ChatScreen(
                 Text(sendError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
 
+            transcript?.auth?.let { authPrompt ->
+                AgentAuthCard(
+                    auth = authPrompt,
+                    onCommand = { cmd ->
+                        scope.launch { fleet.sendChatCommand(key, cmd) }
+                    },
+                )
+            }
+
             // Composer bar (Material 3 expressive)
             Surface(
                 tonalElevation = 3.dp,

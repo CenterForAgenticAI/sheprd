@@ -36,6 +36,7 @@ final class ChatScreenObserver {
     private(set) var workingTools: [Tool] = []
     private(set) var turnStartedMs: UInt64?
     private(set) var activeQuestion: Permission?
+    private(set) var auth: AuthPrompt?
     private(set) var workspacePill: WorkspacePill?
     private(set) var computer: Computer?
     private(set) var terminal: TerminalItem?
@@ -201,11 +202,13 @@ final class ChatScreenObserver {
 
         guard let raw = snap.raw, let live = snap.live else {
             if hasTranscript { hasTranscript = false }
+            if auth != nil { auth = nil }
             if composerTranscript != nil { composerTranscript = nil; composerKey = nil }
             return
         }
 
         if !hasTranscript { hasTranscript = true }
+        if auth != live.auth { auth = live.auth }
 
         let offered = StartChoice.offered(in: raw)
         if offered != lastLearnedChoices {

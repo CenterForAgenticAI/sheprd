@@ -108,6 +108,7 @@ fun SettingsScreen(
     initialPage: SettingsPage = SettingsPage.HUB,
     scrollToTopTrigger: Int = 0,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit = {},
     onOpenComputer: (String) -> Unit,
 ) {
     val state by fleet.state.collectAsState()
@@ -197,6 +198,7 @@ fun SettingsScreen(
                 SettingsPage.COMPUTERS -> ComputersSettingsPage(
                     machines = state.machines,
                     onOpenPair = onOpenPair,
+                    onOpenDeployServer = onOpenDeployServer,
                     onOpenComputer = onOpenComputer,
                 )
 
@@ -214,6 +216,7 @@ fun SettingsScreen(
                 SettingsPage.RELAYS -> RelaysSettingsPage(
                     settings = settings,
                     onUpdate = ::update,
+                    onOpenDeployServer = onOpenDeployServer,
                 )
 
                 SettingsPage.GITHUB -> GitHubSettingsPage(
