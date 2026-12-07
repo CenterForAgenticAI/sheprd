@@ -31,6 +31,7 @@ pub(crate) enum Request {
         #[serde(skip_serializing_if = "Option::is_none")]
         since: Option<String>,
     },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Stream {
         width: u32,
         quality: u8,
@@ -127,6 +128,7 @@ pub(super) struct FrameReply {
     pub(super) jpeg: Option<String>,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Deserialize)]
 pub(in crate::machine) struct StreamReply {
     #[serde(default)]
