@@ -378,6 +378,11 @@ private struct ChatDocument: View {
     /// offset: the screen shows nothing until a drag.
     @State private var overshot = false
     @State private var scrolling = false
+    /// Whether the top session and pinned-prompt pills are hidden while scrolling up.
+    @State private var topBarsHidden = false
+    /// Non-observable scroll tracker so per-frame scroll callbacks never trigger
+    /// a view re-render unless `topBarsHidden` actually flips.
+    @State private var topBarsTracker = TopBarsTracker()
     /// Resting on the latest message, not merely near it as `away` allows:
     /// only then does the chat follow it back there.
     @State private var atLatest = true
@@ -435,7 +440,8 @@ private struct ChatDocument: View {
                 .frame(maxWidth: Self.readableWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 20)
-                .padding(.top, 10)
+                // Leaves room for the floating title ribbon at the very top of a short thread.
+                .padding(.top, 64)
                 .padding(.bottom, 24)
                 // A turn is jumped to by its proxy, which finds lazy rows
                 // by `.id` alone. A scroll target layout would do it through
@@ -456,6 +462,7 @@ private struct ChatDocument: View {
         .defaultScrollAnchor(.bottom)
         .scrollPosition($position)
         .onChange(of: filter.promptsOnly) { _, now in
+            showTopBars()
             if now {
                 promptAbove = false
                 // Bring the collapsed prompts neatly into view when folding a long thread.
@@ -480,7 +487,22 @@ private struct ChatDocument: View {
         // a frame during the scroll left behind.
         .onScrollPhaseChange { _, phase, context in
             scrolling = phase != .idle
+            topBarsTracker.userScrolling = phase == .interacting || phase == .decelerating
+            updateTopBars(context.geometry)
             if !scrolling, overshot, context.geometry.pastEnd { position.scrollTo(edge: .bottom) }
+        }
+        // Scrolling up hides the top pills to free reading space; scrolling
+        // down or reaching the latest reveals them again.
+        .onScrollGeometryChange(for: ScrollSample.self) { geometry in
+            ScrollSample(
+                offset: geometry.contentOffset.y,
+                contentHeight: geometry.contentSize.height,
+                containerHeight: geometry.containerSize.height,
+                insetTop: geometry.contentInsets.top,
+                insetBottom: geometry.contentInsets.bottom
+            )
+        } action: { _, sample in
+            updateTopBars(sample)
         }
         // Only a reader's own scroll moves them off the latest; content
         // shrinking under them while idle is repaired above instead.
@@ -529,23 +551,27 @@ private struct ChatDocument: View {
         // A picture opened full screen swipes through the chat's others.
         .environment(\.chatPictures, transcript.pictures.map(GalleryPicture.init))
         .opacity(store.stale ? 0.6 : 1)
-        .safeAreaBar(edge: .top) {
+        .overlay(alignment: .top) {
             VStack(spacing: 6) {
-                ChatTitleRibbon(
-                    title: LockState.shared.hidesNames ? "Sheprd" : name,
-                    subtitle: subtitle,
-                    favorite: favorite,
-                    canOpenSession: canOpenSession,
-                    openSession: openSession,
-                    toggleFavorite: { if let favorite { model.toggleFavorite(favorite) } }
-                )
-                if !filter.promptsOnly, let prompt, promptAbove, let latestId = latestTurnId {
-                    PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
-                        pendingJump = latestId
-                    }
+                if !topBarsHidden {
+                    ChatTitleRibbon(
+                        title: LockState.shared.hidesNames ? "Sheprd" : name,
+                        subtitle: subtitle,
+                        favorite: favorite,
+                        canOpenSession: canOpenSession,
+                        openSession: openSession,
+                        toggleFavorite: { if let favorite { model.toggleFavorite(favorite) } }
+                    )
                     .transition(.move(edge: .top).combined(with: .opacity))
+                    if !filter.promptsOnly, let prompt, promptAbove, let latestId = latestTurnId {
+                        PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
+                            pendingJump = latestId
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                 }
             }
+            .animation(.snappy(duration: 0.25), value: topBarsHidden)
             .animation(.snappy(duration: 0.34), value: filter.promptsOnly)
             .animation(.snappy, value: !filter.promptsOnly && promptAbove && prompt != nil)
         }
@@ -557,6 +583,7 @@ private struct ChatDocument: View {
             VStack(spacing: 8) {
                 if away {
                     Button {
+                        showTopBars()
                         withAnimation(.snappy) { position.scrollTo(edge: .bottom) }
                     } label: {
                         Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 36, height: 36)
@@ -648,6 +675,50 @@ private struct ChatDocument: View {
     private func sendNow(_ queued: Queued) {
         Task { problem = await model.fleet.send(.sendNow(queued.id), to: key) }
     }
+
+    private func showTopBars() {
+        topBarsTracker.state.show()
+        if topBarsHidden { topBarsHidden = false }
+    }
+
+    private func updateTopBars(_ geometry: ScrollGeometry) {
+        updateTopBars(ScrollSample(
+            offset: geometry.contentOffset.y,
+            contentHeight: geometry.contentSize.height,
+            containerHeight: geometry.containerSize.height,
+            insetTop: geometry.contentInsets.top,
+            insetBottom: geometry.contentInsets.bottom
+        ))
+    }
+
+    private func updateTopBars(_ sample: ScrollSample) {
+        topBarsTracker.state.update(
+            offset: sample.offset,
+            contentHeight: sample.contentHeight,
+            containerHeight: sample.containerHeight,
+            insetTop: sample.insetTop,
+            insetBottom: sample.insetBottom,
+            userScrolling: topBarsTracker.userScrolling
+        )
+        let next = topBarsTracker.state.hidden
+        if topBarsHidden != next { topBarsHidden = next }
+    }
+}
+
+/// Reference-type holder kept in `@State` so per-frame scroll geometry updates
+/// do not invalidate `ChatDocument.body` until `hidden` actually changes.
+@MainActor
+private final class TopBarsTracker {
+    var userScrolling = false
+    var state = ChatScroll.TopBars()
+}
+
+private struct ScrollSample: Equatable {
+    var offset: CGFloat
+    var contentHeight: CGFloat
+    var containerHeight: CGFloat
+    var insetTop: CGFloat
+    var insetBottom: CGFloat
 }
 
 private extension ScrollGeometry {
@@ -780,6 +851,7 @@ struct PinnedPrompt: View {
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
         .padding(.bottom, 2)
+        .accessibilityIdentifier("chat-pinned-prompt")
         .accessibilityLabel("Your prompt: \(text)")
         .accessibilityHint("Scrolls to it")
     }

@@ -6,6 +6,11 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +86,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -144,6 +154,7 @@ fun ChatScreen(
     val transcript = chatState.transcript
 
     var promptsOnly by remember { mutableStateOf(false) }
+    var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     var showActivityPanel by remember { mutableStateOf(false) }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
@@ -154,6 +165,34 @@ fun ChatScreen(
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
+    val ribbonThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val ribbonScrollConnection = remember(ribbonThresholdPx) {
+        object : NestedScrollConnection {
+            private var accumulated = 0f
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || consumed.y == 0f) return Offset.Zero
+                // Dragging downward (consumed.y > 0) scrolls up toward earlier messages.
+                accumulated = if ((accumulated > 0f && consumed.y < 0f) || (accumulated < 0f && consumed.y > 0f)) {
+                    consumed.y
+                } else {
+                    accumulated + consumed.y
+                }
+                if (accumulated >= ribbonThresholdPx) {
+                    hideSessionRibbon = true
+                    accumulated = 0f
+                } else if (accumulated <= -ribbonThresholdPx) {
+                    hideSessionRibbon = false
+                    accumulated = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(listState.canScrollForward, promptsOnly) {
+        if (!listState.canScrollForward || promptsOnly) hideSessionRibbon = false
+    }
 
     fun toggleFavorite() {
         val target = favoriteKey ?: return
@@ -264,28 +303,34 @@ fun ChatScreen(
                 }
                 val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
                 val ribbon = listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
+                AnimatedVisibility(
+                    visible = !hideSessionRibbon,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
                     ) {
-                        if (tr.answering) WorkingOrbit(size = 11.dp)
-                        Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (tr.runningActivities > 0) {
-                            Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                        if (favoriteKey != null) {
-                            IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
-                                Icon(
-                                    if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                                    contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                                    tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (tr.answering) WorkingOrbit(size = 11.dp)
+                            Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (tr.runningActivities > 0) {
+                                Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (favoriteKey != null) {
+                                IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
@@ -318,7 +363,7 @@ fun ChatScreen(
                     else -> {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().nestedScroll(ribbonScrollConnection),
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
