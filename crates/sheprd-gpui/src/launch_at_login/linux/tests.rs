@@ -333,19 +333,23 @@ fn resolve_executable_never_pins_nix_store_path() {
     let dir = tempfile::tempdir().unwrap();
     let nix_exe = || Ok(PathBuf::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd"));
 
-    // When `sheprd` is on PATH outside `/nix/store`, write bare `sheprd`.
+    // When `sheprd` is on PATH outside `/nix/store`, keep its absolute stable path
+    // (skipping relative PATH entries) so desktop sessions without shell PATH still find it.
     let path_bin = dir.path().join("path-bin");
     fs::create_dir_all(&path_bin).unwrap();
-    fs::write(path_bin.join(COMMAND_NAME), b"").unwrap();
+    let path_sheprd = path_bin.join(COMMAND_NAME);
+    fs::write(&path_sheprd, b"").unwrap();
+    let joined_path =
+        std::env::join_paths([Path::new("relative-bin"), path_bin.as_path()]).unwrap();
     let resolved = resolve_executable_with(
         None,
         Some(OsString::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd")),
-        Some(path_bin.as_os_str().to_os_string()),
+        Some(joined_path),
         None,
         nix_exe,
     )
     .unwrap();
-    assert_eq!(resolved, PathBuf::from(COMMAND_NAME));
+    assert_eq!(resolved, path_sheprd);
 
     // When not on PATH, prefer a stable non-store argv[0] symlink path.
     let custom_bin = dir.path().join("profile/bin/sheprd");

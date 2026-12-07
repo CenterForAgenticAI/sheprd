@@ -97,9 +97,8 @@ fn resolve_executable() -> Result<PathBuf, Error> {
 ///   points inside an ephemeral FUSE mount).
 /// - For Nix installs (`/nix/store/...`), avoids pinning a version-specific
 ///   store path that goes stale or gets garbage-collected after upgrades: uses
-///   bare `sheprd` when resolvable on `PATH`, otherwise a stable non-store
-///   profile path (`argv[0]` or `$HOME/.nix-profile/bin/sheprd`), falling back
-///   to `sheprd`.
+///   the stable absolute non-store command path found on `PATH`, via `argv[0]`,
+///   or at `$HOME/.nix-profile/bin/sheprd`, falling back to `sheprd`.
 /// - Otherwise returns `current_exe()`.
 fn resolve_executable_with(
     appimage: Option<OsString>,
@@ -129,11 +128,12 @@ fn resolve_nix_command(
 ) -> PathBuf {
     if let Some(path_env) = path_env {
         for dir in std::env::split_paths(&path_env) {
-            if dir.as_os_str().is_empty() || dir.starts_with(NIX_STORE_PREFIX) {
+            if !dir.is_absolute() || dir.starts_with(NIX_STORE_PREFIX) {
                 continue;
             }
-            if dir.join(COMMAND_NAME).is_file() {
-                return PathBuf::from(COMMAND_NAME);
+            let candidate = dir.join(COMMAND_NAME);
+            if candidate.is_file() {
+                return candidate;
             }
         }
     }
