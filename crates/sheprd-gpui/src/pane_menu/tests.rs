@@ -66,29 +66,30 @@ fn captured_pane_payloads_ignore_focus_and_reject_stale_membership() {
     assert_eq!(Action::MoveLeft.label(&target), "Move to Left");
     assert_eq!(Action::MoveUp.label(&target), "Move Up");
     assert_eq!(Action::MoveDown.label(&target), "Move Down");
-    let directional_moves = [
-        (
-            Action::MoveRight,
-            "inactive",
-            "right",
-            SplitDirection::Right,
-        ),
-        (Action::MoveLeft, "left", "inactive", SplitDirection::Right),
-        (Action::MoveUp, "up", "inactive", SplitDirection::Down),
-        (Action::MoveDown, "inactive", "down", SplitDirection::Down),
-    ];
-    for (action, source, target_pane_id, direction) in directional_moves {
+    // A directional move trades places with the pane on that side, which is
+    // the only same-tab move Herdr accepts.
+    for (action, neighbor) in [
+        (Action::MoveRight, "right"),
+        (Action::MoveLeft, "left"),
+        (Action::MoveUp, "up"),
+        (Action::MoveDown, "down"),
+    ] {
         assert_eq!(
-            action.split_destination(&target),
-            Some((
-                source.to_owned(),
-                Destination::Split {
-                    tab_id: "w1:t1".into(),
-                    target_pane_id: target_pane_id.to_owned(),
-                    direction,
-                },
-            ))
+            action.request(&target).unwrap(),
+            (
+                Method::PaneSwap,
+                json!({"source_pane_id":"inactive", "target_pane_id": neighbor})
+            )
         );
+    }
+    let alone = Target::capture(&original, "inactive").unwrap();
+    for action in [
+        Action::MoveRight,
+        Action::MoveLeft,
+        Action::MoveUp,
+        Action::MoveDown,
+    ] {
+        assert!(action.request(&alone).is_none());
     }
     let mut zoomed = original.clone();
     zoomed.tabs[0].zoomed = true;
