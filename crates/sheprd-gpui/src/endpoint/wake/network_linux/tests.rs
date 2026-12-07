@@ -1,4 +1,4 @@
-use super::*;
+use super::{netlink::*, *};
 use if_addrs::{IfAddr, IfOperStatus, Ifv4Addr, Ifv6Addr};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -40,8 +40,8 @@ fn loopback_v6() -> Interface {
     iface_v6("lo", 1, Ipv6Addr::LOCALHOST, IfOperStatus::Up)
 }
 
-fn default_v4_route(oif: u32, gateway: Ipv4Addr, priority: u32) -> DefaultRoute {
-    DefaultRoute {
+fn default_v4_route(oif: u32, gateway: Ipv4Addr, priority: u32) -> UsableRoute {
+    UsableRoute {
         family: AF_INET,
         dst_len: 0,
         dst: None,
@@ -49,6 +49,18 @@ fn default_v4_route(oif: u32, gateway: Ipv4Addr, priority: u32) -> DefaultRoute 
         oif,
         gateway: Some(IpAddr::V4(gateway)),
         priority,
+    }
+}
+
+fn subnet_v4_route(oif: u32, dst: Ipv4Addr, dst_len: u8) -> UsableRoute {
+    UsableRoute {
+        family: AF_INET,
+        dst_len,
+        dst: Some(IpAddr::V4(dst)),
+        table: 254,
+        oif,
+        gateway: None,
+        priority: 100,
     }
 }
 
@@ -167,27 +179,76 @@ fn offline_to_online_increments_restored() {
 }
 
 #[test]
+fn private_lan_without_default_route_recovers_on_restore_and_route_changes() {
+    let mut tracker = NetworkTracker::new();
+    let offline = NetworkSnapshot::from_interfaces_and_routes(&[loopback_v4()], Some(&[]));
+    let lan_ifaces = [
+        loopback_v4(),
+        iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
+    ];
+    let lan_subnet = subnet_v4_route(2, Ipv4Addr::new(10, 0, 0, 0), 24);
+    let lan_static = UsableRoute {
+        family: AF_INET,
+        dst_len: 24,
+        dst: Some(IpAddr::V4(Ipv4Addr::new(10, 100, 30, 0))),
+        table: 254,
+        oif: 2,
+        gateway: Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1))),
+        priority: 100,
+    };
+
+    let lan_online = NetworkSnapshot::from_interfaces_and_routes(
+        &lan_ifaces,
+        Some(std::slice::from_ref(&lan_subnet)),
+    );
+    let lan_expanded =
+        NetworkSnapshot::from_interfaces_and_routes(&lan_ifaces, Some(&[lan_subnet, lan_static]));
+
+    assert!(lan_online.is_usable());
+    assert!(!lan_online.has_default_route());
+
+    assert_eq!(tracker.observe(offline.clone(), false), None);
+    // Reconnecting a private LAN with only a subnet route must restore retries.
+    assert_eq!(
+        tracker.observe(lan_online.clone(), false),
+        Some(ChangeKind::Restored)
+    );
+    // Adding or changing a route on the private LAN probes live connections.
+    assert_eq!(
+        tracker.observe(lan_expanded, true),
+        Some(ChangeKind::Changed)
+    );
+    // Disconnecting the LAN transitions offline without incrementing counters.
+    assert_eq!(tracker.observe(offline, false), None);
+    // Reconnecting restores again.
+    assert_eq!(
+        tracker.observe(lan_online, false),
+        Some(ChangeKind::Restored)
+    );
+}
+
+#[test]
 fn default_route_removal_and_restoration_with_unchanged_addresses_increments_restored() {
     let mut tracker = NetworkTracker::new();
     let ifaces = [
         loopback_v4(),
         iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
     ];
-    let with_route = NetworkSnapshot::from_interfaces_and_routes(
-        &ifaces,
-        Some(&[default_v4_route(2, Ipv4Addr::new(10, 0, 0, 1), 100)]),
-    );
-    let without_route = NetworkSnapshot::from_interfaces_and_routes(&ifaces, Some(&[]));
+    let subnet = subnet_v4_route(2, Ipv4Addr::new(10, 0, 0, 0), 24);
+    let default = default_v4_route(2, Ipv4Addr::new(10, 0, 0, 1), 100);
+    let with_default =
+        NetworkSnapshot::from_interfaces_and_routes(&ifaces, Some(&[subnet.clone(), default]));
+    let without_default = NetworkSnapshot::from_interfaces_and_routes(&ifaces, Some(&[subnet]));
 
-    assert!(with_route.is_usable());
-    assert!(!without_route.is_usable());
+    assert!(with_default.has_default_route());
+    assert!(!without_default.has_default_route());
 
-    assert_eq!(tracker.observe(with_route.clone(), false), None);
-    // Default route disappears while eth0 keeps its address: transition offline.
-    assert_eq!(tracker.observe(without_route, true), None);
+    assert_eq!(tracker.observe(with_default.clone(), false), None);
+    // Default route disappears while eth0 keeps its address and subnet route: no recovery.
+    assert_eq!(tracker.observe(without_default, true), None);
     // Default route returns while addresses never changed: must count as restored.
     assert_eq!(
-        tracker.observe(with_route, true),
+        tracker.observe(with_default, true),
         Some(ChangeKind::Restored)
     );
 }
@@ -197,18 +258,21 @@ fn active_local_bridge_during_wifi_outage_does_not_block_restored() {
     let mut tracker = NetworkTracker::new();
     let docker = iface_v4("docker0", 4, Ipv4Addr::new(172, 17, 0, 1), IfOperStatus::Up);
     let wifi = iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up);
+    let docker_route = subnet_v4_route(4, Ipv4Addr::new(172, 17, 0, 0), 16);
     let wifi_route = default_v4_route(3, Ipv4Addr::new(192, 168, 1, 1), 600);
 
     let online = NetworkSnapshot::from_interfaces_and_routes(
         &[loopback_v4(), docker.clone(), wifi],
-        Some(&[wifi_route]),
+        Some(&[docker_route.clone(), wifi_route]),
     );
-    // Wi-Fi drops and default route disappears, but docker0 stays UP with an IP.
-    let bridge_only =
-        NetworkSnapshot::from_interfaces_and_routes(&[loopback_v4(), docker], Some(&[]));
+    // Wi-Fi drops and default route disappears, while docker0 keeps its IP and /16 route.
+    let bridge_only = NetworkSnapshot::from_interfaces_and_routes(
+        &[loopback_v4(), docker],
+        Some(&[docker_route]),
+    );
 
-    assert!(online.is_usable());
-    assert!(!bridge_only.is_usable());
+    assert!(online.has_default_route());
+    assert!(!bridge_only.has_default_route());
 
     assert_eq!(tracker.observe(online.clone(), false), None);
     assert_eq!(tracker.observe(bridge_only, true), None);
@@ -345,12 +409,12 @@ fn loopback_down_and_link_local_interfaces_are_ignored() {
 }
 
 #[test]
-fn default_route_family_must_match_interface_address_family() {
+fn route_family_must_match_interface_address_family() {
     let ifaces = [
         loopback_v4(),
         iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
     ];
-    let v6_only_route = DefaultRoute {
+    let v6_only_route = UsableRoute {
         family: AF_INET6,
         dst_len: 0,
         dst: None,
@@ -368,7 +432,34 @@ fn default_route_family_must_match_interface_address_family() {
 }
 
 #[test]
-fn route_dump_parser_extracts_default_split_default_and_multipath_routes() {
+fn retry_schedule_retries_bounded_times_and_preserves_route_signal() {
+    let mut retries = RetrySchedule::default();
+    assert!(!retries.is_pending());
+    assert_eq!(retries.on_timeout(), None);
+
+    // First failure arms bounded retries and records route_changed.
+    retries.record_failure(true);
+    assert!(retries.is_pending());
+    assert!(retries.merge_route_changed(false));
+
+    // Timeouts consume retries up to MAX_REFRESH_RETRIES, then stop.
+    for _ in 0..MAX_REFRESH_RETRIES {
+        assert_eq!(retries.on_timeout(), Some(true));
+    }
+    assert!(!retries.is_pending());
+    assert_eq!(retries.on_timeout(), None);
+    assert!(!retries.merge_route_changed(false));
+
+    // A successful refresh clears remaining retries immediately.
+    retries.record_failure(false);
+    assert!(retries.is_pending());
+    retries.record_success();
+    assert!(!retries.is_pending());
+    assert_eq!(retries.on_timeout(), None);
+}
+
+#[test]
+fn route_dump_parser_extracts_default_split_default_multipath_and_subnet_routes() {
     let loopback = BTreeSet::from([1u32]);
 
     // IPv4 default route on eth0 (oif 2).
@@ -424,7 +515,10 @@ fn route_dump_parser_extracts_default_split_default_and_multipath_routes() {
         &attrs_mp,
     ));
 
-    // Ignored routes: subnet (/24), linkdown default, local table, loopback oif.
+    // Usable private LAN subnet route 10.0.0.0/24 on eth0 (oif 2).
+    let mut attrs_lan = rtattr(RTA_DST, &[10, 0, 0, 0]);
+    attrs_lan.extend_from_slice(&rtattr_u32(RTA_OIF, 2));
+    attrs_lan.extend_from_slice(&rtattr_u32(RTA_PRIORITY, 100));
     packet.extend_from_slice(&route_msg_full(
         RTM_NEWROUTE,
         0,
@@ -434,7 +528,25 @@ fn route_dump_parser_extracts_default_split_default_and_multipath_routes() {
         253,
         RTN_UNICAST,
         0,
-        &rtattr_u32(RTA_OIF, 4),
+        &attrs_lan,
+    ));
+
+    // Ignored routes: link-local fe80::/64, linkdown default, local table, loopback oif.
+    let mut attrs_ll = rtattr(
+        RTA_DST,
+        &Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0).octets(),
+    );
+    attrs_ll.extend_from_slice(&rtattr_u32(RTA_OIF, 2));
+    packet.extend_from_slice(&route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET6,
+        64,
+        254,
+        0,
+        RTN_UNICAST,
+        0,
+        &attrs_ll,
     ));
     packet.extend_from_slice(&route_msg_full(
         RTM_NEWROUTE,
@@ -471,17 +583,18 @@ fn route_dump_parser_extracts_default_split_default_and_multipath_routes() {
     ));
     packet.extend_from_slice(&nlmsg_with_flags(NLMSG_DONE, NLM_F_DUMP_INTR, &[]));
 
-    let mut routes = Vec::new();
-    let step = parse_route_dump_packet(&packet, &loopback, &mut routes);
+    let mut batch = RouteBatch::default();
+    let step = parse_route_dump_packet(&packet, &loopback, &mut batch);
     assert_eq!(step, RouteDumpStep::Done { dump_intr: true });
-    assert_eq!(routes.len(), 3);
+    let routes = batch.into_vec();
+    assert_eq!(routes.len(), 4);
     assert_eq!(
         routes[0],
         default_v4_route(2, Ipv4Addr::new(10, 0, 0, 1), 100)
     );
     assert_eq!(
         routes[1],
-        DefaultRoute {
+        UsableRoute {
             family: AF_INET,
             dst_len: 1,
             dst: Some(IpAddr::V4(Ipv4Addr::new(128, 0, 0, 0))),
@@ -493,7 +606,7 @@ fn route_dump_parser_extracts_default_split_default_and_multipath_routes() {
     );
     assert_eq!(
         routes[2],
-        DefaultRoute {
+        UsableRoute {
             family: AF_INET6,
             dst_len: 0,
             dst: None,
@@ -503,16 +616,16 @@ fn route_dump_parser_extracts_default_split_default_and_multipath_routes() {
             priority: 0,
         }
     );
+    assert_eq!(
+        routes[3],
+        subnet_v4_route(2, Ipv4Addr::new(10, 0, 0, 0), 24)
+    );
 
     // NLMSG_ERROR returns typed errno cleanly.
     let err_payload = (-1i32).to_ne_bytes();
-    let mut err_routes = Vec::new();
+    let mut err_batch = RouteBatch::default();
     assert_eq!(
-        parse_route_dump_packet(
-            &nlmsg(NLMSG_ERROR, &err_payload),
-            &loopback,
-            &mut err_routes
-        ),
+        parse_route_dump_packet(&nlmsg(NLMSG_ERROR, &err_payload), &loopback, &mut err_batch),
         RouteDumpStep::Error(Errno::EPERM)
     );
 }
