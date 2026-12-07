@@ -22,7 +22,7 @@ use secrecy::SecretString;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use zeroize::Zeroizing;
 
@@ -37,13 +37,20 @@ const MACOS_PBKDF2_ROUNDS: u32 = 1003;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const LINUX_V10_PASSWORD: &[u8] = b"peanuts";
 
+/// How long a missing/timed-out browser keyring lookup is cached before
+/// retrying, so providers within one refresh share the miss while later
+/// refreshes pick up a newly started Secret Service or browser sign-in.
+pub(super) const MISSING_KEY_RETRY: Duration = Duration::from_secs(60);
+
 /// Result of querying the OS keyring for one browser's cookie key.
 #[derive(Clone)]
 pub(super) enum KeyLookup {
     Found(Zeroizing<[u8; 16]>),
-    /// No keyring service is available or this browser has no stored password.
+    /// No keyring service was available, lookup timed out, or this browser had
+    /// no stored password at the recorded instant; retried after
+    /// [`MISSING_KEY_RETRY`] or on manual refresh.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    Missing,
+    Missing(Instant),
     /// The keyring prompt was denied or the collection/item is locked.
     Refused,
 }
@@ -52,7 +59,7 @@ impl KeyLookup {
     fn key(&self) -> Option<Zeroizing<[u8; 16]>> {
         match self {
             Self::Found(key) => Some(key.clone()),
-            Self::Missing | Self::Refused => None,
+            Self::Missing(_) | Self::Refused => None,
         }
     }
 
@@ -60,8 +67,19 @@ impl KeyLookup {
         matches!(self, Self::Found(_))
     }
 
+    fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing(_))
+    }
+
     fn is_refused(&self) -> bool {
         matches!(self, Self::Refused)
+    }
+
+    fn is_expired(&self, now: Instant) -> bool {
+        match self {
+            Self::Missing(at) => now.saturating_duration_since(*at) >= MISSING_KEY_RETRY,
+            Self::Found(_) | Self::Refused => false,
+        }
     }
 }
 
@@ -136,9 +154,32 @@ impl CookieJar {
         self.keys.retain(|_, key| key.is_found());
     }
 
+    /// Forgets cached missing/timed-out browser key lookups on manual refresh
+    /// while keeping found keys and remembered refusals intact.
+    pub(super) fn forget_missing(&mut self) {
+        self.keys.retain(|_, key| !key.is_missing());
+    }
+
     #[cfg(test)]
     pub(super) fn record_key(&mut self, browser: &'static str, lookup: KeyLookup) {
         self.keys.insert(browser, lookup);
+    }
+
+    pub(super) fn resolve_cached(
+        &mut self,
+        browser: &'static str,
+        now: Instant,
+        lookup: impl FnOnce() -> KeyLookup,
+    ) -> Option<Zeroizing<[u8; 16]>> {
+        if let Some(entry) = self.keys.get(browser)
+            && !entry.is_expired(now)
+        {
+            return entry.key();
+        }
+        let outcome = lookup();
+        let key = outcome.key();
+        self.keys.insert(browser, outcome);
+        key
     }
 
     /// `name=value; …` for cookies of `domains` (and their subdomains) from the
@@ -180,11 +221,9 @@ impl CookieJar {
         #[cfg(target_os = "macos")]
         {
             match version {
-                CookieVersion::V10 => self
-                    .keys
-                    .entry(browser.spec.name)
-                    .or_insert_with(|| browser.macos_key())
-                    .key(),
+                CookieVersion::V10 => {
+                    self.resolve_cached(browser.spec.name, Instant::now(), || browser.macos_key())
+                }
                 CookieVersion::V11 => None,
             }
         }
@@ -199,10 +238,9 @@ impl CookieJar {
                 CookieVersion::V11 => {
                     #[cfg(target_os = "linux")]
                     {
-                        self.keys
-                            .entry(browser.spec.name)
-                            .or_insert_with(|| secret_service::lookup(&browser.spec))
-                            .key()
+                        self.resolve_cached(browser.spec.name, Instant::now(), || {
+                            secret_service::lookup(&browser.spec)
+                        })
                     }
                     #[cfg(not(target_os = "linux"))]
                     {

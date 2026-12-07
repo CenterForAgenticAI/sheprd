@@ -2,18 +2,26 @@
 //! Chromium's `v11` cookie encryption passwords ("Chrome Safe Storage" and the
 //! like). Uses `oo7::dbus::Service` directly with read-only collection lookups
 //! and explicit `is_locked` checks so it never creates a collection or pops an
-//! unexpected unlock dialog, and bounds the D-Bus round trips with a timeout.
+//! unexpected unlock dialog, and wraps the async query in a cancellable
+//! deadline so timed-out work is dropped immediately.
 
 use super::{
     BrowserSpec, KeyLookup, LINUX_PBKDF2_ROUNDS, SecretItemMeta, derive, rank_secret_service_items,
     secret_service_attributes,
 };
-use futures_lite::future::block_on;
+use futures_lite::future::{block_on, race};
 use oo7::{
     dbus::{Collection, Error as DBusError, Service, ServiceError},
     zbus,
 };
-use std::{collections::HashSet, sync::mpsc, thread, time::Duration};
+use std::{
+    collections::HashSet,
+    pin::Pin,
+    sync::{Arc, Mutex, mpsc},
+    task::{Context, Poll, Waker},
+    thread,
+    time::{Duration, Instant},
+};
 
 /// Upper bound on querying Secret Service for one browser's cookie password,
 /// so a wedged D-Bus daemon cannot stall the usage worker.
@@ -22,35 +30,87 @@ const SECRET_SERVICE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Looks up `spec`'s cookie encryption password in the desktop Secret Service
 /// and derives its 16-byte `v11` AES key.
 pub(super) fn lookup(spec: &BrowserSpec) -> KeyLookup {
-    let spec = *spec;
-    let (sender, receiver) = mpsc::sync_channel(1);
-    let spawned = thread::Builder::new()
-        .name("herdr-usage-keyring".into())
-        .spawn(move || {
-            let outcome = block_on(query(&spec));
-            let _ = sender.send(outcome);
-        });
-    if let Err(error) = spawned {
-        tracing::debug!(
-            category = "usage",
-            browser = spec.name,
-            %error,
-            "Could not start Secret Service lookup thread"
-        );
-        return KeyLookup::Missing;
-    }
-    match receiver.recv_timeout(SECRET_SERVICE_TIMEOUT) {
-        Ok(outcome) => outcome,
-        Err(mpsc::RecvTimeoutError::Timeout) => {
+    match run_with_timeout(SECRET_SERVICE_TIMEOUT, query(spec)) {
+        Some(outcome) => outcome,
+        None => {
             tracing::warn!(
                 category = "usage",
                 browser = spec.name,
                 "Timed out reading Linux Secret Service cookie key"
             );
-            KeyLookup::Missing
+            KeyLookup::Missing(Instant::now())
         }
-        Err(mpsc::RecvTimeoutError::Disconnected) => KeyLookup::Missing,
     }
+}
+
+struct TimerState {
+    expired: bool,
+    waker: Option<Waker>,
+}
+
+struct TimeoutFuture {
+    state: Arc<Mutex<TimerState>>,
+}
+
+impl Future for TimeoutFuture {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let Ok(mut state) = self.state.lock() else {
+            return Poll::Ready(());
+        };
+        if state.expired {
+            Poll::Ready(())
+        } else {
+            state.waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+}
+
+/// Drives `future` to completion up to `duration`, dropping it immediately if
+/// the deadline elapses so in-flight D-Bus work is cancelled cleanly.
+pub(crate) fn run_with_timeout<T>(
+    duration: Duration,
+    future: impl Future<Output = T>,
+) -> Option<T> {
+    let state = Arc::new(Mutex::new(TimerState {
+        expired: false,
+        waker: None,
+    }));
+    let (cancel_tx, cancel_rx) = mpsc::sync_channel::<()>(0);
+    let timer_state = Arc::clone(&state);
+    let Ok(timer) = thread::Builder::new()
+        .name("herdr-usage-keyring-timer".into())
+        .spawn(move || {
+            // Wakes immediately when `cancel_tx` drops on fast completion, or
+            // marks the deadline expired once `duration` elapses.
+            if matches!(
+                cancel_rx.recv_timeout(duration),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                let waker = timer_state.lock().ok().and_then(|mut guard| {
+                    guard.expired = true;
+                    guard.waker.take()
+                });
+                if let Some(waker) = waker {
+                    waker.wake();
+                }
+            }
+        })
+    else {
+        return None;
+    };
+
+    let work = async { Some(future.await) };
+    let timeout = async {
+        TimeoutFuture { state }.await;
+        None
+    };
+    let result = block_on(race(work, timeout));
+    drop(cancel_tx);
+    let _ = timer.join();
+    result
 }
 
 /// Whether `error` means no Secret Service or default bus is running.
@@ -103,7 +163,7 @@ async fn query(spec: &BrowserSpec) -> KeyLookup {
                 ?error,
                 "No Secret Service is available for browser cookies"
             );
-            return KeyLookup::Missing;
+            return KeyLookup::Missing(Instant::now());
         }
         Err(error) => {
             tracing::debug!(
@@ -112,7 +172,7 @@ async fn query(spec: &BrowserSpec) -> KeyLookup {
                 ?error,
                 "Could not open Secret Service for browser cookies"
             );
-            return KeyLookup::Missing;
+            return KeyLookup::Missing(Instant::now());
         }
     };
 
@@ -196,7 +256,7 @@ async fn query(spec: &BrowserSpec) -> KeyLookup {
     if saw_locked {
         KeyLookup::Refused
     } else {
-        KeyLookup::Missing
+        KeyLookup::Missing(Instant::now())
     }
 }
 

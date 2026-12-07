@@ -1,7 +1,7 @@
 use super::*;
 use crate::cookies::{
     self, CHROME_SECRET_SCHEMA, CHROMIUM_BROWSERS, Cookie, CookieVersion, KeyLookup, Keys,
-    LINUX_PBKDF2_ROUNDS, SecretItemMeta,
+    LINUX_PBKDF2_ROUNDS, MISSING_KEY_RETRY, SecretItemMeta,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -324,7 +324,7 @@ fn secret_service_item_ranking_prefers_os_crypt_schema_and_skips_dummy() {
 #[test]
 fn cookie_jar_refusal_distinguishes_missing_from_locked_and_respects_consent() {
     let mut jar = CookieJar::default();
-    jar.record_key("Chrome", KeyLookup::Missing);
+    jar.record_key("Chrome", KeyLookup::Missing(Instant::now()));
     assert!(
         !jar.key_refused(),
         "an absent Secret Service or missing entry is not a refusal"
@@ -358,6 +358,115 @@ fn cookie_jar_refusal_distinguishes_missing_from_locked_and_respects_consent() {
     );
     assert!(probe.cookies(&["claude.ai"], &["sessionKey"]).is_none());
     assert!(matches!(probe.missing(), Error::KeychainAccess));
+}
+
+#[test]
+fn missing_keys_retry_after_delay_and_on_manual_refresh() {
+    let start = Instant::now();
+    let mut jar = CookieJar::default();
+    let mut lookups = 0usize;
+
+    // First lookup misses; within MISSING_KEY_RETRY the miss stays cached.
+    assert!(
+        jar.resolve_cached("Chrome", start, || {
+            lookups += 1;
+            KeyLookup::Missing(start)
+        })
+        .is_none()
+    );
+    assert_eq!(lookups, 1);
+
+    assert!(
+        jar.resolve_cached("Chrome", start + Duration::from_secs(10), || {
+            lookups += 1;
+            KeyLookup::Found(Zeroizing::new([1u8; 16]))
+        })
+        .is_none()
+    );
+    assert_eq!(
+        lookups, 1,
+        "recent miss should stay cached within one round"
+    );
+
+    // Manual refresh forgets missing keys immediately while keeping Found/Refused.
+    jar.record_key("Brave", KeyLookup::Found(Zeroizing::new([2u8; 16])));
+    jar.record_key("Chromium", KeyLookup::Refused);
+    jar.forget_missing();
+    assert!(jar.key_refused(), "manual refresh must not drop refusals");
+    assert_eq!(
+        jar.resolve_cached("Brave", start + Duration::from_secs(15), || {
+            panic!("found key must remain cached")
+        })
+        .as_deref(),
+        Some(&[2u8; 16])
+    );
+
+    let after_manual = start + Duration::from_secs(15);
+    assert!(
+        jar.resolve_cached("Chrome", after_manual, || {
+            lookups += 1;
+            KeyLookup::Missing(after_manual)
+        })
+        .is_none()
+    );
+    assert_eq!(lookups, 2, "manual refresh must retry missing keys");
+
+    // Once MISSING_KEY_RETRY elapses, automatic refresh retries and caches Found.
+    let after_delay = after_manual + MISSING_KEY_RETRY;
+    assert_eq!(
+        jar.resolve_cached("Chrome", after_delay, || {
+            lookups += 1;
+            KeyLookup::Found(Zeroizing::new([9u8; 16]))
+        })
+        .as_deref(),
+        Some(&[9u8; 16])
+    );
+    assert_eq!(lookups, 3);
+
+    // Successful key stays cached indefinitely even well past MISSING_KEY_RETRY.
+    assert_eq!(
+        jar.resolve_cached("Chrome", after_delay + MISSING_KEY_RETRY * 10, || {
+            panic!("found key must stay cached")
+        })
+        .as_deref(),
+        Some(&[9u8; 16])
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn secret_service_timeout_drops_stalled_future() {
+    use crate::cookies::secret_service::run_with_timeout;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    // Fast completion returns immediately without waiting for the deadline.
+    let started = Instant::now();
+    let fast = run_with_timeout(Duration::from_secs(5), async { 42u32 });
+    assert_eq!(fast, Some(42));
+    assert!(started.elapsed() < Duration::from_secs(1));
+
+    // A stalled future is dropped when the deadline expires.
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = DropFlag(Arc::clone(&dropped));
+    let stalled = run_with_timeout(Duration::from_millis(50), async move {
+        let _guard = flag;
+        futures_lite::future::pending::<()>().await;
+    });
+    assert!(stalled.is_none());
+    assert!(
+        dropped.load(Ordering::Acquire),
+        "timed-out Secret Service query future must be dropped immediately"
+    );
 }
 
 #[cfg(target_os = "linux")]
