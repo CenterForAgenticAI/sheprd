@@ -430,6 +430,19 @@ class AgentProtocolTests(unittest.TestCase):
         token = "t" * 32
         self.assertEqual(agent.validate_tcp_auth_token(token), token)
 
+    def test_dispatch_connection_rejects_when_slots_exhausted(self) -> None:
+        server = agent.AgentServer(StubWaylandBackend(), auth_token="t" * 32)
+        slots = threading.BoundedSemaphore(1)
+        self.assertTrue(slots.acquire(blocking=False))
+        client, peer = socket.socketpair()
+        try:
+            self.assertFalse(agent.dispatch_connection(peer, server, slots, read_timeout_s=1.0))
+            # Rejected peer socket is closed immediately, so client observes EOF.
+            self.assertEqual(client.recv(16), b"")
+        finally:
+            client.close()
+            slots.release()
+
 
 if __name__ == "__main__":
     unittest.main()

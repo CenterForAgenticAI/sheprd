@@ -48,6 +48,14 @@ fn rejects_forbidden_flags_and_host_exec() {
         vec!["-acpitable".to_owned(), "file=/etc/shadow".to_owned()],
         vec!["-acpitable".to_owned(), "data=/etc/shadow".to_owned()],
         vec![
+            "-boot".to_owned(),
+            "order=cd,splash=/home/user/picture.bmp".to_owned(),
+        ],
+        vec![
+            "-device".to_owned(),
+            "virtio-net-pci,romfile=/etc/passwd".to_owned(),
+        ],
+        vec![
             "-audiodev".to_owned(),
             "wav,id=a,out.path=/home/user/.bashrc".to_owned(),
         ],

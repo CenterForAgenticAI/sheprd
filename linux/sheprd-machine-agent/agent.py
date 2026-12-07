@@ -269,9 +269,13 @@ class AgentServer:
             return self._posting(lambda: self.backend.key(request))
         raise Refusal("invalid", "unknown op")
 
-    def serve_connection(self, conn: socket.socket) -> None:
+    def serve_connection(
+        self, conn: socket.socket, read_timeout_s: float | None = None
+    ) -> None:
         try:
-            conn.settimeout(SOCKET_TIMEOUT_S)
+            conn.settimeout(
+                SOCKET_TIMEOUT_S if read_timeout_s is None else read_timeout_s
+            )
             header = read_exactly(conn, 4)
             if header is None:
                 return
@@ -282,6 +286,8 @@ class AgentServer:
             body = read_exactly(conn, length)
             if body is None:
                 return
+            # Restore standard write timeout once the request frame has been read.
+            conn.settimeout(SOCKET_TIMEOUT_S)
             if not self._begin():
                 send_frame(
                     conn,
@@ -312,6 +318,42 @@ class AgentServer:
                 pass
 
 
+MAX_CONCURRENT_CONNECTIONS = 16
+TCP_READ_TIMEOUT_S = 5.0
+
+
+def dispatch_connection(
+    conn: socket.socket,
+    server: AgentServer,
+    slots: threading.BoundedSemaphore,
+    read_timeout_s: float | None = None,
+) -> bool:
+    """Bounds concurrent worker threads and handles thread-start exhaustion."""
+    if not slots.acquire(blocking=False):
+        try:
+            conn.close()
+        except OSError:
+            pass
+        return False
+
+    def _run() -> None:
+        try:
+            server.serve_connection(conn, read_timeout_s=read_timeout_s)
+        finally:
+            slots.release()
+
+    try:
+        threading.Thread(target=_run, daemon=True).start()
+        return True
+    except RuntimeError:
+        slots.release()
+        try:
+            conn.close()
+        except OSError:
+            pass
+        return False
+
+
 def is_host_peer(addr: Any) -> bool:
     """Returns True only when a vsock peer address is VMADDR_CID_HOST (CID 2)."""
     return isinstance(addr, tuple) and len(addr) >= 1 and addr[0] == VMADDR_CID_HOST
@@ -334,6 +376,7 @@ def serve_vsock(port: int, server: AgentServer) -> int:
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
 
+    slots = threading.BoundedSemaphore(MAX_CONCURRENT_CONNECTIONS)
     try:
         while not server._stopping:
             try:
@@ -350,7 +393,7 @@ def serve_vsock(port: int, server: AgentServer) -> int:
                 except OSError:
                     pass
                 continue
-            threading.Thread(target=server.serve_connection, args=(conn,), daemon=True).start()
+            dispatch_connection(conn, server, slots)
     finally:
         try:
             sock.close()
@@ -546,6 +589,7 @@ def serve_tcp(host: str, port: int, server: AgentServer) -> int:
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
 
+    slots = threading.BoundedSemaphore(MAX_CONCURRENT_CONNECTIONS)
     try:
         while not server._stopping:
             try:
@@ -556,10 +600,7 @@ def serve_tcp(host: str, port: int, server: AgentServer) -> int:
                 if server._stopping:
                     break
                 raise
-            thread = threading.Thread(
-                target=server.serve_connection, args=(conn,), daemon=True
-            )
-            thread.start()
+            dispatch_connection(conn, server, slots, read_timeout_s=TCP_READ_TIMEOUT_S)
     finally:
         sock.close()
         server.wait_drained(5.0)
