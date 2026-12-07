@@ -292,11 +292,19 @@ fn oversized_or_non_utf8_desktop_entry_returns_typed_read_error_with_source() {
     assert!(err.source().is_some());
 }
 
+fn make_executable(path: &Path) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, b"").unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[test]
 fn resolve_executable_prefers_valid_appimage_else_current_exe() {
     let dir = tempfile::tempdir().unwrap();
     let appimage = dir.path().join("Sheprd.AppImage");
-    fs::write(&appimage, b"fake").unwrap();
+    make_executable(&appimage);
 
     let resolved = resolve_executable_with(
         Some(appimage.as_os_str().to_os_string()),
@@ -308,10 +316,15 @@ fn resolve_executable_prefers_valid_appimage_else_current_exe() {
     .unwrap();
     assert_eq!(resolved, appimage);
 
-    // Relative, missing, or unset APPIMAGE falls back to current_exe.
+    let non_exec_appimage = dir.path().join("NonExec.AppImage");
+    fs::write(&non_exec_appimage, b"fake").unwrap();
+    fs::set_permissions(&non_exec_appimage, fs::Permissions::from_mode(0o644)).unwrap();
+
+    // Non-executable, relative, missing, or unset APPIMAGE falls back to current_exe.
     for value in [
         None,
         Some(OsString::new()),
+        Some(non_exec_appimage.into_os_string()),
         Some(OsString::from("relative/Sheprd.AppImage")),
         Some(dir.path().join("missing.AppImage").into_os_string()),
     ] {
@@ -333,14 +346,23 @@ fn resolve_executable_never_pins_nix_store_path() {
     let dir = tempfile::tempdir().unwrap();
     let nix_exe = || Ok(PathBuf::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd"));
 
-    // When `sheprd` is on PATH outside `/nix/store`, keep its absolute stable path
-    // (skipping relative PATH entries) so desktop sessions without shell PATH still find it.
+    // Earlier non-executable or relative PATH entries are skipped in favor of
+    // a later absolute executable outside `/nix/store`.
+    let non_exec_bin = dir.path().join("non-exec-bin");
+    fs::create_dir_all(&non_exec_bin).unwrap();
+    let non_exec_sheprd = non_exec_bin.join(COMMAND_NAME);
+    fs::write(&non_exec_sheprd, b"").unwrap();
+    fs::set_permissions(&non_exec_sheprd, fs::Permissions::from_mode(0o644)).unwrap();
+
     let path_bin = dir.path().join("path-bin");
-    fs::create_dir_all(&path_bin).unwrap();
     let path_sheprd = path_bin.join(COMMAND_NAME);
-    fs::write(&path_sheprd, b"").unwrap();
-    let joined_path =
-        std::env::join_paths([Path::new("relative-bin"), path_bin.as_path()]).unwrap();
+    make_executable(&path_sheprd);
+    let joined_path = std::env::join_paths([
+        Path::new("relative-bin"),
+        non_exec_bin.as_path(),
+        path_bin.as_path(),
+    ])
+    .unwrap();
     let resolved = resolve_executable_with(
         None,
         Some(OsString::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd")),
@@ -351,10 +373,9 @@ fn resolve_executable_never_pins_nix_store_path() {
     .unwrap();
     assert_eq!(resolved, path_sheprd);
 
-    // When not on PATH, prefer a stable non-store argv[0] symlink path.
+    // When not on PATH, prefer a stable executable non-store argv[0] path.
     let custom_bin = dir.path().join("profile/bin/sheprd");
-    fs::create_dir_all(custom_bin.parent().unwrap()).unwrap();
-    fs::write(&custom_bin, b"").unwrap();
+    make_executable(&custom_bin);
     let resolved = resolve_executable_with(
         None,
         Some(custom_bin.as_os_str().to_os_string()),
@@ -365,11 +386,10 @@ fn resolve_executable_never_pins_nix_store_path() {
     .unwrap();
     assert_eq!(resolved, custom_bin);
 
-    // When neither PATH nor argv[0] yields a stable path, check ~/.nix-profile/bin/sheprd.
+    // When neither PATH nor argv[0] yields a stable executable, check ~/.nix-profile/bin/sheprd.
     let home = dir.path().join("home");
     let nix_profile_bin = home.join(".nix-profile/bin").join(COMMAND_NAME);
-    fs::create_dir_all(nix_profile_bin.parent().unwrap()).unwrap();
-    fs::write(&nix_profile_bin, b"").unwrap();
+    make_executable(&nix_profile_bin);
     let resolved = resolve_executable_with(
         None,
         Some(OsString::from("/nix/store/abc123-sheprd-0.1.0/bin/sheprd")),

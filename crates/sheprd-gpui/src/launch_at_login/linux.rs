@@ -9,7 +9,10 @@
 use super::{Error, State};
 use rustix::{
     fd::OwnedFd,
-    fs::{AtFlags, FileType, Mode, OFlags, mkdirat, open, openat, renameat, statat, unlinkat},
+    fs::{
+        Access, AtFlags, CWD, FileType, Mode, OFlags, accessat, mkdirat, open, openat, renameat,
+        statat, unlinkat,
+    },
     io::Errno,
 };
 use sheprd_client::local_path::PathError;
@@ -17,6 +20,7 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io::{self, Read, Write},
+    os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
 };
 
@@ -91,13 +95,22 @@ fn resolve_executable() -> Result<PathBuf, Error> {
     )
 }
 
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    meta.is_file()
+        && meta.permissions().mode() & 0o111 != 0
+        && accessat(CWD, path, Access::EXEC_OK, AtFlags::EACCESS).is_ok()
+}
+
 /// Resolves the command to write to `Exec=`.
 ///
 /// - Prefers `$APPIMAGE` when running from an AppImage (where `/proc/self/exe`
 ///   points inside an ephemeral FUSE mount).
 /// - For Nix installs (`/nix/store/...`), avoids pinning a version-specific
 ///   store path that goes stale or gets garbage-collected after upgrades: uses
-///   the stable absolute non-store command path found on `PATH`, via `argv[0]`,
+///   the stable absolute non-store executable found on `PATH`, via `argv[0]`,
 ///   or at `$HOME/.nix-profile/bin/sheprd`, falling back to `sheprd`.
 /// - Otherwise returns `current_exe()`.
 fn resolve_executable_with(
@@ -110,7 +123,7 @@ fn resolve_executable_with(
     if let Some(path) = appimage
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
+        .filter(|path| path.is_absolute() && is_executable_file(path))
     {
         return Ok(path);
     }
@@ -132,7 +145,7 @@ fn resolve_nix_command(
                 continue;
             }
             let candidate = dir.join(COMMAND_NAME);
-            if candidate.is_file() {
+            if is_executable_file(&candidate) {
                 return candidate;
             }
         }
@@ -140,7 +153,9 @@ fn resolve_nix_command(
     if let Some(path) = argv0
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && !path.starts_with(NIX_STORE_PREFIX) && path.is_file())
+        .filter(|path| {
+            path.is_absolute() && !path.starts_with(NIX_STORE_PREFIX) && is_executable_file(path)
+        })
     {
         return path;
     }
@@ -151,7 +166,7 @@ fn resolve_nix_command(
                 .join(".nix-profile/bin")
                 .join(COMMAND_NAME)
         })
-        .filter(|path| path.is_file())
+        .filter(|path| is_executable_file(path))
     {
         return profile_bin;
     }
