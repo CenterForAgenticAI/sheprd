@@ -64,18 +64,18 @@ fn warm_up() {
 
 fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut reader) = pipe {
-            let _ = reader.read_to_end(&mut buf);
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
         }
-        buf
+        bytes
     })
 }
 
 fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
-    // Drain stdout and stderr concurrently so commands whose output exceeds the
-    // OS pipe buffer (e.g. `browser skill` with a long binary path) never
-    // deadlock waiting for the parent before exiting.
+    // Drain stdout and stderr while waiting: output larger than the OS pipe
+    // buffer (such as `browser skill` with a long Nix store binary path)
+    // blocks the child on write and deadlocks a `try_wait` loop.
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
