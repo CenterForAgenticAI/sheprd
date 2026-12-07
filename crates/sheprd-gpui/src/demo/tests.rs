@@ -126,13 +126,12 @@ fn explicit_profiles_resolve_relative_paths_and_appear_in_profiles_list() {
     std::fs::create_dir_all(&home).unwrap();
 
     // Plain single-component name lands inside `home` as an absolute path.
-    let named = profile::resolve_explicit_profile(&home, PathBuf::from("my-demo")).unwrap();
+    let named = resolve_explicit_profile(&home, PathBuf::from("my-demo")).unwrap();
     assert!(named.is_absolute());
     assert_eq!(named, home.join("my-demo"));
 
     // Relative path with separators resolves against cwd to an absolute path.
-    let relative =
-        profile::resolve_explicit_profile(&home, PathBuf::from("./relative-demo")).unwrap();
+    let relative = resolve_explicit_profile(&home, PathBuf::from("./relative-demo")).unwrap();
     assert!(relative.is_absolute());
 
     // An external absolute profile registered in `home` is discovered by `profiles()`.

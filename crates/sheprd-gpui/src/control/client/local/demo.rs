@@ -77,7 +77,10 @@ pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Ou
             Output::data(text, &all)
         }
         DemoCommand::Stop => {
-            let stopped = stop(&home)?;
+            let stopped: Vec<String> = stop_profiles(&home)?
+                .into_iter()
+                .map(|profile| profile.root().display().to_string())
+                .collect();
             Output::data(
                 // i18n: data
                 format!("Asked {} demo(s) to quit", stopped.len()),
@@ -89,17 +92,40 @@ pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Ou
             phone,
             profile,
         } => {
-            let newest = demo::profiles(&home).into_iter().next();
-            let mut opts = newest
+            let target = profile
                 .as_ref()
-                .map(demo::Profile::options)
-                .unwrap_or_default();
+                .map(|dir| {
+                    demo::resolve_explicit_profile(&home, dir.clone()).map(demo::Profile::new)
+                })
+                .transpose()?;
+            let newest = demo::profiles(&home).into_iter().next();
+            let base = target
+                .as_ref()
+                .filter(|p| p.root().is_dir())
+                .or(newest.as_ref());
+            let mut opts = base.map(demo::Profile::options).unwrap_or_default();
             overrides.apply(&mut opts);
-            let phone = phone.or_else(|| newest.as_ref().and_then(demo::Profile::phone));
+            let phone = phone.or_else(|| base.and_then(demo::Profile::phone));
             // Nothing running is fine: reset then just starts one.
-            match stop(&home) {
-                Ok(_) | Err(crate::Error::Demo(demo::Error::NotRunning)) => {}
+            let mut stopped = match stop_profiles(&home) {
+                Ok(profiles) => profiles,
+                Err(crate::Error::Demo(demo::Error::NotRunning)) => Vec::new(),
                 Err(error) => return Err(error),
+            };
+            // An explicit external profile might not be listed under `home` yet;
+            // ask it to quit too if it is running.
+            if let Some(ref target_profile) = target
+                && !stopped.iter().any(|p| p.root() == target_profile.root())
+                && target_profile.running()
+            {
+                target_profile.quit()?;
+                stopped.push(target_profile.clone());
+            }
+            // Wait for the old demo app(s) to close their control socket before
+            // relaunching (especially when resetting into the same `--profile`,
+            // since `AppOp::Quit` replies before its brief shutdown delay).
+            for old in &stopped {
+                let _ = old.wait_until_stopped(STOP_WAIT);
             }
             started(&demo::launch_with(&home, &opts, phone, profile)?)
         }
@@ -183,9 +209,13 @@ fn started(profile: &demo::Profile) -> crate::Result<Output> {
     )
 }
 
-/// Asks every running demo to quit; the profiles asked. A phone daemon a
+/// How long `sheprd demo reset` waits for a quitting demo app to close its
+/// control socket before relaunching into the same profile.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Asks every running demo to quit; returns the profiles asked. A phone daemon a
 /// demo left behind, its app gone, is asked to stop too.
-fn stop(home: &std::path::Path) -> crate::Result<Vec<String>> {
+fn stop_profiles(home: &std::path::Path) -> crate::Result<Vec<demo::Profile>> {
     let (running, gone): (Vec<_>, Vec<_>) = demo::profiles(home)
         .into_iter()
         .partition(demo::Profile::running);
@@ -195,13 +225,10 @@ fn stop(home: &std::path::Path) -> crate::Result<Vec<String>> {
     if running.is_empty() {
         return Err(demo::Error::NotRunning.into());
     }
-    running
-        .iter()
-        .map(|profile| {
-            profile.quit()?;
-            Ok(profile.root().display().to_string())
-        })
-        .collect()
+    for profile in &running {
+        profile.quit()?;
+    }
+    Ok(running)
 }
 
 fn format_journal_entry(entry: &serde_json::Value) -> String {

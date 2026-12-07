@@ -92,3 +92,32 @@ fn launch_refuses_an_already_running_explicit_profile() {
         "solo"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn wait_until_stopped_waits_for_delayed_shutdown() {
+    let dir = tempfile::Builder::new()
+        .prefix("sd-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let profile = Profile::new(dir.path().join("p"));
+    profile.create().unwrap();
+    let state_dir = profile.root().join("state").join("herdr").join("gpui");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let sock_path = sheprd_control_protocol::socket::address(&state_dir).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
+    assert!(profile.running());
+
+    // Times out while the listener stays bound.
+    assert!(!profile.wait_until_stopped(std::time::Duration::from_millis(60)));
+    assert!(profile.running());
+
+    // Returns true once the listener closes after a brief shutdown delay.
+    let handle = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(listener);
+    });
+    assert!(profile.wait_until_stopped(std::time::Duration::from_secs(2)));
+    assert!(!profile.running());
+    handle.join().unwrap();
+}

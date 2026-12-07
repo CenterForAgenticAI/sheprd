@@ -23,7 +23,7 @@ pub(crate) mod ui;
 mod window;
 
 pub(crate) use error::Error;
-pub(crate) use profile::{Profile, launch, launch_with, profiles};
+pub(crate) use profile::{Profile, launch, launch_with, profiles, resolve_explicit_profile};
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode, sync::OnceLock};
 

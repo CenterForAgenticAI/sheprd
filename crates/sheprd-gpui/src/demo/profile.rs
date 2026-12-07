@@ -169,6 +169,20 @@ impl Profile {
             .is_ok_and(|path| sheprd_client::Stream::connect(&path).is_ok())
     }
 
+    /// Waits up to `timeout` for the demo app in this profile to stop answering
+    /// on its control socket (for example after `AppOp::Quit`, which replies
+    /// before its brief shutdown delay). Blocking.
+    pub(crate) fn wait_until_stopped(&self, timeout: Duration) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        while self.running() {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        true
+    }
+
     /// Asks the demo app in this profile to quit, as `sheprd app quit`
     /// would ask it from inside. Blocking.
     pub(crate) fn quit(&self) -> Result<(), Error> {
