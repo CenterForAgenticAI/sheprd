@@ -38,6 +38,7 @@ sheprd-control-protocol.workspace = true
 sheprd-core-client.workspace    = true
 sheprd-session.workspace        = true
 sheprd-credentials.workspace    = true
+sheprd-demo.workspace           = true
 sheprd-diagnostics.workspace    = true
 sheprd-github.workspace         = true
 sheprd-i18n.workspace           = true
