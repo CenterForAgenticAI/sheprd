@@ -2,10 +2,13 @@
 Type=Application
 Name=Sheprd
 # A translation adds Comment[TAG]= under Comment, TAG being the app's
-# language tag with an underscore (Comment[pt_BR]=), as the Desktop Entry
+# language tag with an underscore (Comment[pt_BR]=) or POSIX locale for
+# script-tagged catalogs (Comment[zh_CN]= for zh-Hans), as the Desktop Entry
 # Specification spells locales. Name is the product's and stays as it is.
 Comment=Native client for an existing local Herdr daemon
+Comment[ja]=ローカル Herdr デーモンに接続するネイティブクライアント
 Comment[ko]=로컬 Herdr 데몬에 연결하는 네이티브 클라이언트
+Comment[zh_CN]=连接本地 Herdr 守护进程的原生客户端
 Exec=sheprd
 Icon=sheprd
 Terminal=false

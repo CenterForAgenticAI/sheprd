@@ -3,9 +3,10 @@
 //! as the status bar's usage panel. Only the selected host is read; another
 //! host shows what was read while it was selected.
 
-use super::{Host, text, ui::Ui};
+use super::{Host, machines, text, ui::Ui};
 use crate::{
     SheprdWindow,
+    capacity::{Page, View},
     i18n::{Localize, fl},
 };
 use gpui::{prelude::*, *};
@@ -19,6 +20,24 @@ impl SheprdWindow {
         let font = &self.config.ui;
         let small = px(font.size - 1.);
         let now = SystemTime::now();
+        let look = self.overview_look(cx);
+        let view = self.machines.view;
+        let pages = [
+            (Page::Plans, "plans", fl!("usage-section-plans")),
+            (Page::Machines, "machines", fl!("usage-section-machines")),
+        ]
+        .map(|(page, name, label)| {
+            machines::segment(
+                &look,
+                format!("usage-section-{name}"),
+                label,
+                page == view.page,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.set_machines_view(View { page, ..view }, cx);
+            }))
+        });
+        let machines_shown = view.page == Page::Machines;
         let header = div()
             .debug_selector(|| "usage-section-header".into())
             .flex_none()
@@ -35,8 +54,12 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(fl!("usage-section-title")),
             )
+            .child(machines::switch(&look).children(pages))
             .child(div().flex_1())
-            .when(self.config.usage.show, |header| {
+            .when(machines_shown, |header| {
+                header.child(machines::controls(&look, view, cx))
+            })
+            .when(self.config.usage.show && !machines_shown, |header| {
                 header.child(
                     div()
                         .id("usage-section-refresh")
@@ -70,7 +93,10 @@ impl SheprdWindow {
                 )
             });
         let mut body = div().p_5().flex().flex_col().gap_5();
-        if !self.config.usage.show {
+        if machines_shown {
+            let recording = self.config.record_capacity;
+            body = body.child(machines::body(&look, &self.machines, recording));
+        } else if !self.config.usage.show {
             body = body.child(
                 div()
                     .debug_selector(|| "usage-section-off".into())
@@ -88,7 +114,7 @@ impl SheprdWindow {
             else {
                 continue;
             };
-            if !self.config.usage.show {
+            if !self.config.usage.show || machines_shown {
                 break;
             }
             body = body.child(self.usage_host(index, &endpoint.label, &host, &ui));

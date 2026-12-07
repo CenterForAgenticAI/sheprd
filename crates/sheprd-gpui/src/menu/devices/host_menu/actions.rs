@@ -10,6 +10,9 @@ pub(super) enum Action {
     Mute,
     /// Toggles whether the device is paused: listed, but not connected.
     Pause,
+    /// Pauses every saved remote device (leaving Local running), or resumes
+    /// them all when every one of them is already paused.
+    PauseOthers,
     /// Toggles `[devices.<id>] keybindings` between local and server.
     ServerKeybindings,
     /// Forwards one of the host's listening ports to this computer.
@@ -62,9 +65,19 @@ pub(super) const CLOUD_ACTIONS: &[(Action, &str)] = &[
     (Action::Remove, "host-menu-remove"),
 ];
 
-/// This computer is not saved anywhere, so it can only be grouped and muted.
+/// This computer is not saved anywhere, so it can only be grouped and muted
+/// when no saved remote devices exist.
 pub(super) const LOCAL_ACTIONS: &[(Action, &str)] = &[
     (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
     (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
     (Action::Mute, "host-menu-mute"),
+];
+
+/// When saved remote devices exist, Local's menu also offers pausing them all
+/// at once (or resuming them all when already paused).
+pub(super) const LOCAL_ACTIONS_WITH_REMOTES: &[(Action, &str)] = &[
+    (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
+    (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
+    (Action::Mute, "host-menu-mute"),
+    (Action::PauseOthers, "host-menu-pause-others"),
 ];

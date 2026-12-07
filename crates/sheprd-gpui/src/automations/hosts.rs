@@ -35,7 +35,10 @@ impl Machine {
                 account: account.clone(),
                 id: id.clone(),
             }),
-            ConnectTarget::Socket(_) | ConnectTarget::Wsl { .. } => None,
+            // A demo host runs no script.
+            ConnectTarget::Socket(_) | ConnectTarget::Wsl { .. } | ConnectTarget::Demo { .. } => {
+                None
+            }
         }
     }
 

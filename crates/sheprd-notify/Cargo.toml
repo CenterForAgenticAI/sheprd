@@ -1,0 +1,39 @@
+# Desktop notifications about agents on this computer: the rules the app and
+# the `sheprd-notify` daemon share, and the daemon that posts them while no
+# Sheprd window runs.
+[package]
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-notify"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace             = true
+getrandom.workspace          = true
+serde.workspace              = true
+serde_json.workspace         = true
+sha2.workspace               = true
+sheprd-backend.workspace     = true
+sheprd-client.workspace      = true
+sheprd-core-client.workspace = true
+sheprd-i18n.workspace        = true
+sheprd-session.workspace     = true
+thiserror.workspace          = true
+toml.workspace               = true
+tracing.workspace            = true
+tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+# The daemon posts over the session bus itself, so it hears the click.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { default-features = false, features = ["async-io", "blocking-api"], workspace = true }
+
+[dev-dependencies]
+tempfile.workspace = true

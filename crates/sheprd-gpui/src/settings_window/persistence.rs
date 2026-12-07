@@ -215,7 +215,6 @@ impl SettingsWindow {
             });
             let (shared, error, theme) = match herdr_settings::Settings::load() {
                 Ok(shared) => {
-                    config.apply_shared_notifications(&shared);
                     // i18n: data
                     let theme = if config.theme == "Follow Herdr" {
                         shared.theme(light)?.styled_for(&config)
@@ -267,6 +266,15 @@ impl SettingsWindow {
                         .is_some_and(|open| open.field == super::inputs::DropdownField::Language)
                 {
                     self.dropdown = None;
+                }
+                // A main window's reload follows notification settings; with
+                // none open, Settings does, so the service still follows.
+                if crate::window::main_window::MainWindow::all(cx).is_empty() {
+                    crate::window::system_notifications::follow_settings(
+                        &self.config.notifications,
+                        &loaded.config.notifications,
+                        cx,
+                    );
                 }
                 let code_before = std::mem::take(&mut self.config.code);
                 self.config = loaded.config;

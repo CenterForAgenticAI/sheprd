@@ -8,8 +8,7 @@ use super::{
 };
 use crate::direction::Logical;
 use crate::{
-    CheckForUpdates, Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ShowUpdatePreview,
-    UpdateAllSheprd, ZoomWindow,
+    Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ZoomWindow,
     actions::{RingBellPreview, ShowToastPreview},
     browser::Shown,
     fonts::StyledFont,
@@ -19,120 +18,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_client::ConnectOptions;
 
-impl SheprdWindow {
-    /// Config warnings, then the daemon's announcement, stacked over the
-    /// top-right of the terminal area below the tab strip, whose buttons stay
-    /// reachable. A menu page owns the window's attention, and zen mode keeps
-    /// the window clear; they wait behind either.
-    pub(super) fn render_notices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.notices_allowed() {
-            return None;
-        }
-        let mut cards = self.config_diagnostic_cards(cx);
-        cards.extend(self.borrow_notice(cx).map(|card| Notice {
-            card,
-            shrinks: false,
-        }));
-        #[cfg(target_os = "macos")]
-        cards.extend(self.machine_settings_notice(cx).map(|card| Notice {
-            card,
-            shrinks: false,
-        }));
-        cards.extend(self.announcement_card(cx));
-        if cards.is_empty() {
-            return None;
-        }
-        // Spans the terminal area so a narrow window shrinks the cards rather
-        // than pushing them off the left edge. Each card sits in its own row:
-        // a column only shrinks its children along its height, so a card with
-        // a long line kept its full width there. The stack ends above the
-        // window's foot, and a card that scrolls gives up height so the cards
-        // under it stay on screen; the rest keep theirs. Neither the stack nor
-        // a row takes the pointer, so the terminal around the cards scrolls
-        // and selects as before.
-        Some(
-            div()
-                .absolute()
-                .top(px(self.tab_strip_height() + 8.))
-                .bottom(px(8.))
-                .left(px(8.))
-                .right(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .children(cards.into_iter().map(|Notice { card, shrinks }| {
-                    div()
-                        .flex()
-                        .justify_end()
-                        .map(|row| match shrinks {
-                            true => row.min_h_0(),
-                            false => row.flex_none(),
-                        })
-                        .child(card)
-                }))
-                .into_any_element(),
-        )
-    }
-}
-
-/// A card the notice stack can draw.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum NoticeCard {
-    AppConfig,
-    IconFont,
-    DaemonConfig,
-    Announcement,
-    BorrowMachine,
-    #[cfg(target_os = "macos")]
-    MachineSettings,
-}
-
-/// One card in the notice stack, and whether it scrolls, so it can give up
-/// height to keep the stack inside the window.
-pub(super) struct Notice {
-    pub(super) card: AnyElement,
-    pub(super) shrinks: bool,
-}
-
-impl SheprdWindow {
-    fn notices_allowed(&self) -> bool {
-        self.menu.page.is_none() && !self.zen_active()
-    }
-
-    /// Whether [`Self::render_notices`] draws a card, so the keyboard can
-    /// reach the cards as a region of their own.
-    pub(super) fn notices_shown(&self) -> bool {
-        use NoticeCard::*;
-        [
-            AppConfig,
-            IconFont,
-            DaemonConfig,
-            Announcement,
-            BorrowMachine,
-            #[cfg(target_os = "macos")]
-            MachineSettings,
-        ]
-        .into_iter()
-        .any(|card| self.notice_shown(card))
-    }
-
-    /// Whether [`Self::render_notices`] draws `card`.
-    pub(crate) fn notice_shown(&self, card: NoticeCard) -> bool {
-        self.notices_allowed()
-            && match card {
-                NoticeCard::AppConfig => self.gui_config_diagnostic.visible().is_some(),
-                NoticeCard::IconFont => self.icon_font_notice.visible().is_some(),
-                NoticeCard::DaemonConfig => self
-                    .endpoints
-                    .get(self.selected_endpoint)
-                    .is_some_and(|endpoint| endpoint.config_diagnostic.visible().is_some()),
-                #[cfg(target_os = "macos")]
-                NoticeCard::MachineSettings => self.menu.machine_settings_request.is_some(),
-                NoticeCard::BorrowMachine => self.menu.machine_borrow.is_some(),
-                NoticeCard::Announcement => self.live.product_announcement().is_some(),
-            }
-    }
-}
+pub(super) use super::notices::{Notice, NoticeCard};
 
 impl Render for SheprdWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -823,15 +709,14 @@ impl Render for SheprdWindow {
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shift_taps.cancel()))
             .child({
                 let entity = cx.weak_entity();
-                let menu_bounds = self.menu.application_bar.content.clone();
+                let menu_bounds = (!self.hosted).then(|| self.menu.application_bar.content.clone());
                 canvas(
-                    move |bounds, _, _| menu_bounds.set(bounds),
+                    move |bounds, _, _| menu_bounds.iter().for_each(|cell| cell.set(bounds)),
                     move |_, _, window, _| {
                         // Native page clicks bypass GPUI. Every click reaching
                         // it must return the keyboard before a child handles
                         // it, even when that child occludes the root hitbox.
-                        #[cfg(any(target_os = "macos", windows))]
-                        {
+                        if crate::browser::embedded() {
                             let entity = entity.clone();
                             window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
                                 if phase == DispatchPhase::Capture {
@@ -886,39 +771,7 @@ impl Render for SheprdWindow {
             .on_action(cx.listener(|this, _: &ShowHerdrNotDetected, window, cx| {
                 this.show_install_modal(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
-                this.open_app_update(false, window, cx);
-                this.updater.check();
-            }))
-            .on_action(cx.listener(|this, _: &UpdateAllSheprd, window, cx| {
-                this.ask_remote_update_all(crate::remote_update::Scope::Everywhere, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowUpdatePreview, window, cx| {
-                this.open_app_update(true, window, cx);
-            }))
-            .on_action(cx.listener(
-                |this, _: &crate::actions::ShowUpdateDownloadPreview, window, cx| {
-                    this.open_update_progress_preview(
-                        crate::updater::State::Downloading {
-                            received: 50_000_000,
-                            total: 100_000_000,
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            ))
-            .on_action(cx.listener(
-                |this, _: &crate::actions::ShowUpdateHomebrewPreview, window, cx| {
-                    this.open_update_progress_preview(
-                        crate::updater::State::Upgrading {
-                            detail: crate::updater::Progress::Refreshing,
-                        },
-                        window,
-                        cx,
-                    );
-                },
-            ))
+            .map(|element| super::update_actions::register(element, cx))
             .on_action(cx.listener(|this, action: &ShowToastPreview, _, cx| {
                 this.show_toast_preview(action.kind, cx);
             }))
@@ -958,7 +811,7 @@ impl Render for SheprdWindow {
             // Text sets from the side it starts, the right in Hebrew; the
             // terminal paints its own cells and never follows.
             .text_start()
-            .when(crate::menus::IN_WINDOW && !zen, |root| {
+            .when(self.show_body_menu_bar(zen), |root| {
                 root.child(self.render_application_bar(window, cx))
             })
             .when(
@@ -987,8 +840,8 @@ impl Render for SheprdWindow {
             }
             self.append_overlays(&mut root, window, cx);
         } else {
-            // After every chat, which record where they are as they paint.
-            root.extend([self.chat_turns_sweep(cx).into_any_element()]);
+            // After every chat and mounted region, reconcile hosted state.
+            root.extend(self.hosted_frame_sweeps(cx));
         }
         root.extend(
             crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)

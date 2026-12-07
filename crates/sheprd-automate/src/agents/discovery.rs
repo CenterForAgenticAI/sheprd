@@ -98,6 +98,40 @@ pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenA
                 });
             }
         }
+        // Only chats report anything to prompt by on tmux: an agent's own
+        // program there has no status to read, so it is not listed.
+        Drive::Tmux(tmux) => {
+            for terminal in tmux.terminals()? {
+                if !crate::tmux::live(&terminal) {
+                    continue;
+                }
+                let Some(endpoint) = crate::tmux::endpoint(&terminal) else {
+                    continue;
+                };
+                let cwd = terminal.cwd.clone();
+                let branch = cwd.as_deref().and_then(git_branch);
+                let (idle, pull_requests) = match chat::inspect(&endpoint, until) {
+                    Ok(state) => (state.is_idle(), state.pull_requests),
+                    Err(_) => (crate::tmux::quiet(&terminal), Vec::new()),
+                };
+                let space_id = terminal
+                    .labels
+                    .get(crate::herdr_core::SPACE_LABEL)
+                    .cloned()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| cwd.as_ref().map(|p| p.to_string_lossy().into_owned()));
+                found.push(OpenAgent {
+                    pane: terminal.id.to_string(),
+                    space_id,
+                    cwd,
+                    branch,
+                    agent: crate::tmux::agent(&terminal),
+                    idle,
+                    chat_endpoint: Some(endpoint),
+                    pull_requests,
+                });
+            }
+        }
     }
     Ok(found)
 }
@@ -126,6 +160,7 @@ pub(super) fn prompt_open_agent(
         Drive::HerdrCore(core) => {
             core.prompt_existing(&agent.pane, prompt, idle_only, wait.is_some(), until)?;
         }
+        Drive::Tmux(_) => return Err(crate::tmux::Error::NotChat(agent.pane.clone()).into()),
     }
     Ok(())
 }

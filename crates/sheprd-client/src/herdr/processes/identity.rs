@@ -42,6 +42,46 @@ fn parse_stat(stat: &str) -> Option<ProcessIdentity> {
     })
 }
 
+/// The process group in front of `pid`'s controlling terminal on this host,
+/// the job that has the terminal now; `None` when it has no terminal, is
+/// gone, or cannot be read. A shell with its own group in front is idle at
+/// its prompt.
+#[cfg(target_os = "linux")]
+pub fn local_foreground_group(pid: u32) -> Option<u32> {
+    use std::io::Read;
+    let mut stat = String::new();
+    std::fs::File::open(format!("/proc/{pid}/stat"))
+        .ok()?
+        .take(MAX_STAT)
+        .read_to_string(&mut stat)
+        .ok()?;
+    parse_foreground_group(&stat)
+}
+
+/// The terminal's foreground group in a `/proc/PID/stat` line, its 8th
+/// field: -1 without a terminal.
+#[cfg(any(target_os = "linux", test))]
+fn parse_foreground_group(stat: &str) -> Option<u32> {
+    let fields: Vec<_> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let group: i64 = fields.get(5)?.parse().ok()?;
+    u32::try_from(group).ok().filter(|group| *group > 0)
+}
+
+/// [`local_foreground_group`] on this Mac, from the kernel's record.
+#[cfg(target_os = "macos")]
+pub fn local_foreground_group(pid: u32) -> Option<u32> {
+    use libproc::libproc::{bsd_info::BSDInfo, proc_pid::pidinfo};
+    let pid = i32::try_from(pid).ok().filter(|pid| *pid > 0)?;
+    let info = pidinfo::<BSDInfo>(pid, 0).ok()?;
+    Some(info.e_tpgid).filter(|group| *group > 0)
+}
+
+/// No other host's terminals are read here.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn local_foreground_group(_pid: u32) -> Option<u32> {
+    None
+}
+
 /// `pid` on this Mac, from the kernel's record of it; `None` when it is
 /// gone or cannot be read.
 #[cfg(target_os = "macos")]

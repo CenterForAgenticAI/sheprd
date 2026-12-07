@@ -28,7 +28,7 @@ mod share;
 pub(crate) use share::native as share_native;
 pub(crate) mod supervisor;
 
-pub(crate) use dialog::{PairingDialog, addresses};
+pub(crate) use dialog::{addresses, key_bindings as pairing_key_bindings};
 pub(crate) use revoke::Revoke;
 pub(crate) use share::{ShareDialog, pane_key as share_pane_key};
 pub use sheprd_remote_control::app::Error;

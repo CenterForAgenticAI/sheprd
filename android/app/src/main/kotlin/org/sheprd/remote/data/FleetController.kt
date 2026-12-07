@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
-import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +49,7 @@ import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
+import org.sheprd.model.LinkAttempts
 import org.sheprd.model.LiveEvent
 import org.sheprd.model.LiveHome
 import org.sheprd.model.LiveRequest
@@ -62,6 +62,8 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.favoriteState
+import org.sheprd.model.withFavorite
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.TermAction
 import org.sheprd.model.TermPrompt
@@ -81,121 +83,6 @@ import org.sheprd.remote.system.NeedsYouWidget
 import org.sheprd.remote.system.SheprdNotifications
 import org.sheprd.voice.VoiceCatalog
 import java.util.concurrent.ConcurrentHashMap
-
-enum class MachineLinkState {
-    ONLINE,
-    CONNECTING,
-    OFFLINE,
-    REVOKED,
-    OUTDATED,
-}
-
-@Immutable
-data class MachineState(
-    val computer: Computer,
-    val status: MachineLinkState = MachineLinkState.CONNECTING,
-    val activeOrigin: String? = null,
-    val home: Home? = null,
-    val diagnostic: String? = null,
-) {
-    val presentedStatus: MachineLinkState
-        get() = if (home?.needsUpdate == true) MachineLinkState.OUTDATED else status
-}
-
-@Immutable
-data class ChatViewState(
-    val key: PaneKey,
-    val transcript: Transcript? = null,
-    val cursor: Cursor? = null,
-    val connected: Boolean = false,
-    val problem: String? = null,
-)
-
-@Immutable
-data class TermViewState(
-    val key: PaneKey,
-    val screen: TermScreen? = null,
-    val size: TermSize? = null,
-    val problem: String? = null,
-)
-
-sealed class PairingState {
-    data object Idle : PairingState()
-    data class Claiming(val origin: String) : PairingState()
-    data class WaitingApproval(val computerName: String, val code: String) : PairingState()
-    data class Paired(val computer: Computer) : PairingState()
-    data class Failed(val message: String) : PairingState()
-}
-
-@Immutable
-data class FleetUiState(
-    val machines: List<MachineState> = emptyList(),
-    val demoMode: Boolean = false,
-    val syncing: Boolean = false,
-    val notice: String? = null,
-    val fleetStatus: FleetStatus = FleetStatus(),
-    val hostLinksByDevice: Map<String, List<HostLink>> = emptyMap(),
-    val postingHosts: Set<String> = emptySet(),
-    val pullRequests: PullRequestLists? = null,
-    val pullRequestsLoading: Boolean = false,
-    val pullRequestsError: String? = null,
-    val issues: IssueLists? = null,
-    val issuesLoading: Boolean = false,
-    val issuesError: String? = null,
-) {
-    val hasComputers: Boolean get() = machines.isNotEmpty()
-    val waitingCount: Int by lazy(LazyThreadSafetyMode.NONE) {
-        machines.sumOf { it.home?.waiting ?: 0 }
-    }
-
-    val chatItems: List<ChatItem> by lazy(LazyThreadSafetyMode.NONE) {
-        machines.flatMap { m ->
-            m.home?.workspaces.orEmpty().flatMap { ws ->
-                ws.chats.map { ChatItem(m.computer, ws, it) }
-            }
-        }
-    }
-
-    val terminalItems: List<TerminalItem> by lazy(LazyThreadSafetyMode.NONE) {
-        machines.flatMap { m ->
-            m.home?.workspaces.orEmpty().flatMap { ws ->
-                ws.terminals.map { TerminalItem(m.computer, ws, it) }
-            }
-        }
-    }
-
-    val agentTerminals: List<TerminalItem> by lazy(LazyThreadSafetyMode.NONE) {
-        terminalItems.filter { it.agent != null }
-    }
-
-    fun computerWorkspaces(): List<ComputerWorkspaces> =
-        machines.map { m ->
-            ComputerWorkspaces(
-                device = m.computer.device,
-                computer = m.computer.name,
-                workspaces = m.home?.workspaces.orEmpty(),
-            )
-        }
-
-    fun gitHubRepositories(host: String = "github.com"): List<String> =
-        machines.flatMap { m ->
-            m.home?.workspaces.orEmpty().mapNotNull { ws ->
-                val gh = ws.github ?: return@mapNotNull null
-                if (!gh.host.equals(host, ignoreCase = true)) return@mapNotNull null
-                gh.fullName
-            }
-        }
-
-    fun voiceCatalog(): VoiceCatalog = VoiceCatalog(
-        computers = machines.map { VoiceCatalog.Host(it.computer.device, it.computer.name) },
-        chats = chatItems.map { VoiceCatalog.Chat(it.key, it.chat.title, it.computer.name, it.question != null) },
-        repositories = machines.flatMap { m ->
-            m.home?.workspaces.orEmpty().map { ws ->
-                VoiceCatalog.Repo(m.computer.device, ws.worktree?.label ?: ws.label, ws.cwd)
-            }
-        },
-    )
-}
 
 /**
  * Multi-computer connection coordinator (`Fleet` + `ComputerLink` + `DemoFleet` + `GitHubDirect`):
@@ -219,6 +106,12 @@ class FleetController(
 
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
+
+    /** Each computer's latest address attempts, for its page. */
+    val attempts = LinkAttempts()
+
+    /** Answers computers' agents driving this app, and keeps each link's log for them. */
+    val driver = AgentDriver()
 
     private val pairingCoordinator = PairingCoordinator(
         scope = scope,
@@ -436,13 +329,20 @@ class FleetController(
         }
         activeLinks.remove(computer.device)?.stop()
         cachedSessions.remove(computer.device)
+        attempts.forget(computer.device)
+        driver.forget(computer.device)
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
-        _state.update { st -> st.copy(machines = st.machines.filterNot { it.computer.device == computer.device }) }
+        _state.update { st ->
+            st.copy(
+                machines = st.machines.filterNot { it.computer.device == computer.device },
+                pendingFavorites = st.pendingFavorites.forget { it.device == computer.device },
+            )
+        }
         fleetMembership.onComputersChanged()
         hostLinks.onComputersChanged()
         syncSystemSurfaces()
@@ -486,13 +386,22 @@ class FleetController(
         }
     }
 
-    fun refreshAll() {
+    fun refreshAll() = retry(_state.value.machines.map { it.computer.device })
+
+    /** Restarts [devices]' links now. */
+    fun retry(devices: Collection<String>) {
         if (_state.value.demoMode) return
-        _state.value.machines.forEach { m ->
+        _state.value.machines.filter { it.computer.device in devices }.forEach { m ->
             activeLinks[m.computer.device]?.reconnectNow() ?: startLink(m.computer)
             if (m.computer.via == null) hostLinks.onComputerOnline(m.computer, force = true)
         }
         fleetMembership.refresh()
+    }
+
+    /** Lets [device]'s agents drive this app (`sheprd phone`), or stops them. */
+    fun setAgentsAllowed(device: String, allowed: Boolean) {
+        updateComputer(device) { it.copy(agentsOff = !allowed) }
+        activeLinks[device]?.send(LiveRequest.AgentControl(allowed))
     }
 
     fun observeChat(key: PaneKey): StateFlow<ChatViewState> {
@@ -559,10 +468,12 @@ class FleetController(
 
     suspend fun sendChatCommand(key: PaneKey, command: ChatCommand): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send commands."
-        return runCatching {
+        val error = runCatching {
             val (client, bearer) = sessionFor(key.device)
             client.sendCommand(command, key.pane, bearer)
         }.getOrElse { it.message ?: "Command failed" }
+        if (error == null && command is ChatCommand.SetAgent) recordRecentAgent(command.agent)
+        return error
     }
 
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
@@ -633,12 +544,61 @@ class FleetController(
     }
 
     fun setFavorite(key: PaneKey, favorite: Boolean) {
-        if (DemoData.owns(key.device)) return
-        scope.launch {
-            runCatching {
-                val (client, bearer) = sessionFor(key.device)
-                client.setFavorite(favorite, key.pane, bearer)
+        if (DemoData.owns(key.device)) {
+            _state.update { st ->
+                st.copy(
+                    machines = st.machines.map { m ->
+                        if (m.computer.device == key.device) m.copy(home = m.home?.withFavorite(key.pane, favorite)) else m
+                    },
+                )
             }
+            return
+        }
+        var shouldStart = false
+        _state.update { st ->
+            val began = st.pendingFavorites.begin(key, favorite)
+            shouldStart = began.shouldStart
+            st.copy(pendingFavorites = began.state)
+        }
+        if (shouldStart) {
+            scope.launch { runFavoriteLoop(key) }
+        }
+    }
+
+    private suspend fun runFavoriteLoop(key: PaneKey) {
+        while (true) {
+            var next: org.sheprd.model.PendingFavorites.Request? = null
+            _state.update { st ->
+                val taken = st.pendingFavorites.takeNext(key)
+                next = taken.request
+                st.copy(pendingFavorites = taken.state)
+            }
+            val request = next ?: return
+            val result = runCatching {
+                val (client, bearer) = sessionFor(key.device)
+                client.setFavorite(request.favorite, key.pane, bearer)
+            }
+            var keepGoing = false
+            if (result.isSuccess) {
+                _state.update { st ->
+                    val current = st.machines.firstOrNull { it.computer.device == key.device }?.home?.favoriteState(key.pane)
+                    val step = st.pendingFavorites.complete(key, request.token, matchesServer = current == request.favorite)
+                    keepGoing = step.keepGoing
+                    st.copy(pendingFavorites = step.state)
+                }
+            } else {
+                val err = result.exceptionOrNull()
+                if (err is CancellationException) throw err
+                _state.update { st ->
+                    val step = st.pendingFavorites.fail(key, request.token)
+                    keepGoing = step.keepGoing
+                    st.copy(
+                        pendingFavorites = step.state,
+                        notice = if (step.keepGoing) st.notice else err?.message ?: if (request.favorite) "Could not add to Favorites" else "Could not remove from Favorites",
+                    )
+                }
+            }
+            if (!keepGoing) return
         }
     }
 
@@ -731,6 +691,7 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             val created = client.createWorkspace(req, bearer)
+            if (req.opens != "shell") recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
         }
     }
@@ -740,7 +701,20 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             val created = client.startChat(req, workspaceId, bearer)
+            recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
+        }
+    }
+
+    private suspend fun recordRecentAgent(agent: String) {
+        val id = agent.trim()
+        if (id.isEmpty()) return
+        try {
+            repository.updateSettings { if (it.recentAgent == id) it else it.copy(recentAgent = id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Preference persistence must not fail an already-completed remote action.
         }
     }
 
@@ -753,18 +727,7 @@ class FleetController(
     }
 
     suspend fun loadChanges(device: String, workspaceId: String, scope: ChangeScope): Result<ChangeList> {
-        if (DemoData.owns(device)) {
-            return Result.success(
-                ChangeList(
-                    total = 2,
-                    base = "main",
-                    files = listOf(
-                        org.sheprd.model.ChangedFile(path = "app/src/main/kotlin/NeedsYouWidget.kt", status = "modified", added = 48, removed = 12),
-                        org.sheprd.model.ChangedFile(path = "app/src/test/kotlin/WidgetTest.kt", status = "added", added = 44, removed = 2),
-                    ),
-                ),
-            )
-        }
+        if (DemoData.owns(device)) return Result.success(DemoData.changes)
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.changes(workspaceId, scope, bearer)
@@ -772,21 +735,7 @@ class FleetController(
     }
 
     suspend fun loadFileDiff(device: String, workspaceId: String, path: String, scope: ChangeScope): Result<FileDiff> {
-        if (DemoData.owns(device)) {
-            return Result.success(
-                FileDiff(
-                    path = path,
-                    lines = listOf(
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.HUNK, text = "@@ -12,6 +12,10 @@ class NeedsYouWidget : GlanceAppWidget() {"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.CONTEXT, old = 12, new = 12, text = "    override suspend fun provideGlance(context: Context, id: GlanceId) {"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.REMOVED, old = 13, text = "        val count = 0"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.ADDED, new = 13, text = "        val state = SheprdApp.from(context).fleet.state.value"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.ADDED, new = 14, text = "        val count = state.waitingCount"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.CONTEXT, old = 14, new = 15, text = "        provideContent { WidgetBody(count) }"),
-                    ),
-                ),
-            )
-        }
+        if (DemoData.owns(device)) return Result.success(DemoData.fileDiff(path))
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.fileDiff(path, workspaceId, scope, bearer)
@@ -943,82 +892,17 @@ class FleetController(
         _state.update { it.copy(notice = "Cache cleared") }
     }
 
-    private suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
+    internal suspend fun sessionFor(device: String): Pair<RemoteClient, String> {
         cachedSessions[device]?.let { return it }
         val machine = _state.value.machines.firstOrNull { it.computer.device == device }
             ?: error("Unknown computer")
-        val key = DeviceKey.load(machine.computer)
-        val directOrigins = machine.computer.sessionOrigins(machine.activeOrigin)
-        val fallbackOrigins = relayManager.proxyOrigins(machine.computer).filter { it !in directOrigins }
-
-        var lastError: Exception = IllegalStateException("Computer is offline")
-        if (directOrigins.isNotEmpty()) {
-            try {
-                val winner = raceOrigins(directOrigins, machine.computer, key)
-                cachedSessions[device] = winner
-                return winner
-            } catch (e: UnauthorizedDeviceException) {
-                updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
-                throw e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-            }
+        return try {
+            dialSession(machine.computer, machine.activeOrigin, relayManager, attempts)
+                .also { cachedSessions[device] = it }
+        } catch (e: UnauthorizedDeviceException) {
+            updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
+            throw e
         }
-        if (fallbackOrigins.isNotEmpty()) {
-            try {
-                val winner = raceOrigins(fallbackOrigins, machine.computer, key)
-                cachedSessions[device] = winner
-                return winner
-            } catch (e: UnauthorizedDeviceException) {
-                updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
-                throw e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        throw lastError
-    }
-
-    /** Races [origins] in parallel, returning the first authenticated session and cancelling the rest. */
-    private suspend fun raceOrigins(
-        origins: List<String>,
-        computer: Computer,
-        key: DeviceKey,
-    ): Pair<RemoteClient, String> = coroutineScope {
-        val results = Channel<Result<Pair<RemoteClient, String>>>(origins.size)
-        for (origin in origins) {
-            launch {
-                val res = try {
-                    val client = RemoteClient(origin, computer.fingerprint)
-                    val session = client.startSession(computer.device, key)
-                    Result.success(client to session.token)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
-                }
-                results.send(res)
-            }
-        }
-        var lastError: Throwable = IllegalStateException("Computer is offline")
-        repeat(origins.size) {
-            val res = results.receive()
-            res.getOrNull()?.let { winner ->
-                coroutineContext.cancelChildren()
-                return@coroutineScope winner
-            }
-            val err = res.exceptionOrNull()
-            if (err is UnauthorizedDeviceException) {
-                coroutineContext.cancelChildren()
-                throw err
-            }
-            if (err != null) lastError = err
-        }
-        throw (lastError as? Exception) ?: IllegalStateException(lastError.message ?: "Computer is offline")
     }
 
     private fun startLink(computer: Computer) {
@@ -1046,6 +930,10 @@ class FleetController(
     }
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
+        val before = _state.value.machines.firstOrNull { it.computer.device == device }
+        if (before != null && before.status != status) {
+            driver.logStatus(before.computer, status, origin, diagnostic, attempts.state.value[device])
+        }
         _state.update { st ->
             st.copy(
                 machines = st.machines.map { m ->
@@ -1070,8 +958,10 @@ class FleetController(
                         machines = st.machines.map { m ->
                             if (m.computer.device == device) m.copy(home = event.home, status = MachineLinkState.ONLINE, diagnostic = null) else m
                         },
+                        pendingFavorites = st.pendingFavorites.settle({ it.device == device }) { event.home.favoriteState(it.pane) },
                     )
                 }
+                driver.seen(device)
                 if (!_state.value.demoMode && hadGitHubHosts) {
                     if (_state.value.pullRequests == null) {
                         refreshPullRequests(force = false)
@@ -1139,6 +1029,13 @@ class FleetController(
             is LiveEvent.Reload -> {
                 val view = event.liveView()
                 activeLinks[device]?.send(LiveRequest.Subscribe(view))
+            }
+
+            is LiveEvent.Drive -> {
+                val st = _state.value
+                val (outcome, retrying) = driver.outcome(device, event, st.machines, attempts.state.value, settings.value.requireBiometricLock)
+                activeLinks[device]?.send(LiveRequest.Driven(event.id, outcome))
+                retry(retrying)
             }
         }
     }
@@ -1277,7 +1174,11 @@ class FleetController(
                                     backoffMs = 1500L
                                     android.util.Log.d("SheprdLive", "WS open origin=${client.origin} device=${computer.device}")
                                     updateMachineStatus(computer.device, MachineLinkState.ONLINE, origin = client.origin)
+                                    attempts.update(computer.device) { it.settle() }
                                     webSocket.send(LiveRequest.Subscribe(LiveView.Home).toJsonObject().toString())
+                                    if (_state.value.machines.none { it.computer.device == computer.device && it.computer.agentsOff }) {
+                                        webSocket.send(LiveRequest.AgentControl(true).toJsonObject().toString())
+                                    }
                                     subscribedViews[computer.device]?.forEach { v ->
                                         webSocket.send(LiveRequest.Subscribe(v).toJsonObject().toString())
                                     }

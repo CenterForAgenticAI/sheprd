@@ -59,6 +59,7 @@ impl Localize for Error {
             Self::Credentials(error) => error.localize(),
             Self::Daemon(error) => error.localize(),
             Self::DeletionLookup => fl!("error-deletion-lookup"),
+            Self::Demo(error) => error.localize(),
             Self::DetachedHead => fl!("error-detached-head"),
             Self::Devices(error) => error.localize(),
             Self::Dispatch(error) => error.localize(),
@@ -224,9 +225,7 @@ impl Localize for Error {
             Self::Update(error) => error.localize(),
             Self::Usage(error) => error.localize(),
             Self::Vcs(error) => error.localize(),
-            #[cfg(any(target_os = "macos", windows))]
             Self::WebView(error) => fl!("error-web-view", error = error.to_string()),
-            #[cfg(any(target_os = "macos", windows))]
             Self::WindowHandle(error) => fl!("error-window-handle", error = error.to_string()),
             Self::WindowsHost(error) => error.localize(),
             Self::WorkspaceCheckoutChanged => fl!("error-workspace-checkout-changed"),

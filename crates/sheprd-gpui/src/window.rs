@@ -45,6 +45,7 @@ mod links;
 mod monitors;
 pub(crate) use links::PressedLink;
 mod mouse;
+mod notices;
 mod pending_input;
 mod plugin_selection;
 pub(crate) mod prefix;
@@ -53,7 +54,8 @@ mod reconnecting;
 mod regions;
 mod rename_offer;
 mod render;
-pub(crate) use render::NoticeCard;
+mod update_actions;
+pub(crate) use notices::NoticeCard;
 mod report_issue;
 mod select_hint;
 mod selection;
@@ -160,6 +162,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) app_update_notes_scroll: ScrollHandle,
     /// A tab torn off another window, waiting for its host to be listed.
     pub(crate) arrival: Option<tab_tear::TornTab>,
+    /// Automatic background renaming of unnamed spaces after an agent round trip.
+    pub(crate) auto_rename: crate::naming::AutoRename,
     /// The activity bar's Automations section: every host's
     /// `herdr-automate` scripts and runs.
     pub(crate) automations: crate::automations::Automations,
@@ -277,6 +281,13 @@ pub(crate) struct SheprdWindow {
     /// A split-header host draws the standalone title bar above all its columns.
     /// None keeps the standalone bar in the main view for older layouts.
     pub(crate) hosted_full_header: Option<bool>,
+    /// A host that mounts `Region::MenuBar` draws the in-window menu bar above
+    /// all its columns rather than inside the main body region.
+    pub(crate) hosted_menu_bar: bool,
+    /// Set whenever `Region::MenuBar` renders in the current frame; cleared in
+    /// paint so removing `region "menu_bar"` on a layout reload restores the
+    /// body fallback.
+    pub(crate) hosted_menu_bar_seen: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the status bar's Devices popover is open.
     pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.
@@ -321,6 +332,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports: crate::local_ports::LocalPorts,
     /// The Ports section's search field.
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
+    /// The Usage section's Machines page, read while the section shows.
+    pub(crate) machines: crate::usage::machines::Prepared,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -653,7 +666,7 @@ impl SheprdWindow {
         if self.updater.poll() {
             match self.updater.commit_restart() {
                 Ok(true) => {
-                    cx.quit();
+                    crate::machine::request_quit(cx);
                     return;
                 }
                 Ok(false) => {}
@@ -741,6 +754,7 @@ impl SheprdWindow {
         self.poll_remote_browser(window, cx);
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
+        self.poll_auto_rename_spaces(cx);
         self.offer_app_rename(window, cx);
         self.offer_browser_skill(window, cx);
         self.poll_sessions(cx);
@@ -752,7 +766,7 @@ impl SheprdWindow {
         self.poll_copy_mode(window, cx);
         #[cfg(windows)]
         crate::taskbar::button::track(window);
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         crate::app_badge::sync(window.window_handle().window_id(), &self.endpoints, cx);
         self.observe_agent_work(window, cx);
         self.cancel_stale_image();
@@ -820,11 +834,15 @@ impl SheprdWindow {
         if self.update_git() {
             cx.notify();
         }
+        self.update_auto_pull(cx);
         if self.follow_changes_panel(cx) {
             cx.notify();
         }
         if self.update_usage(cx) {
             cx.notify();
+        }
+        if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
+            self.poll_machines(false);
         }
         self.poll_devices_overview(cx);
         self.poll_core_terminals(window, cx);

@@ -6,30 +6,40 @@ verifiable on its own. Read `AGENTS.md` first; its rules apply throughout.
 
 ## Where Linux stands
 
-- `crates/sheprd-gpui/Cargo.toml` pulls `wry` only for macOS and Windows:
-  "wry has no working GPUI child-view backend on Linux yet".
-  `browser/page.rs` lays a native view out where its group draws.
-- `browser::EMBEDDED` is `false` on Linux. `control::open_browser` then opens
-  web addresses in the system browser and refuses local files with
-  `ErrorCode::Unsupported`.
-- About 160 `cfg(any(target_os = "macos", windows))` gates across 26 files
-  leave out the parts that need a page: `browser/native.rs` (web views),
-  `browser/preview.rs` (the `herdr-preview` scheme serving local files and
-  the kit), `browser/annotate_view*` (notes panel and delivery), page
-  presentation in `browser/view/present.rs`, reload in
-  `browser/view/requests.rs`, and the VS Code tab's page in `browser/code.rs`.
-  `grep -rn 'target_os = "macos", windows' crates/sheprd-gpui/src` lists them.
-- macOS only: popups adopted as tabs (`browser/popup.rs`), WebKit snapshots
-  for note screenshots (`browser/snapshot.rs`), page keys
+- **Phase 1 (implemented)**: Loopback HTTP server for local pages, kit,
+  Markdown, and `herdr.send` with explicit in-window confirmation
+  (`browser/local_files.rs`, `browser/loopback.rs`, `browser/loopback/`, and
+  `browser/loopback_confirm.rs`). When `browser::embedded()` is `false`
+  (Wayland sessions), `control::open_browser` serves `Location::Local` over
+  `127.0.0.1:0` at `/p/<token>/<entry>`, opens it in the system browser, and
+  answers `OpenedIn::SystemBrowser`. `herdr.send` posts to
+  `/p/<token>/.herdr/send` and shows a Sheprd confirmation notice card
+  (`NoticeCard::PageResult`) before anything reaches an agent. Web addresses
+  with `--focus` open in the system browser; without `--focus`, they open as
+  placeholder tabs with an external-browser button.
+- **Phase 2 (implemented)**: Embedded WebKitGTK pages on X11 and XWayland
+  (`browser/linux.rs`, `crates/sheprd-gpui/Cargo.toml`, `scripts/install-linux-deps.sh`).
+  `browser::embedded()` is a runtime check driven by `browser::linux`:
+  - On X11/XWayland (`WAYLAND_DISPLAY` unset/empty and `DISPLAY` non-empty,
+    confirmed via `HasWindowHandle` in `window/construct.rs`), Sheprd forces
+    `gdk::set_allowed_backends("x11")`, initializes GTK once on the main
+    thread, adapts GPUI's `RawWindowHandle::Xcb` to `RawWindowHandle::Xlib`
+    for `lb-wry 0.53.3`, pumps GTK events in bounded slices (up to 64 events
+    per 16 ms window tick), and runs the full Windows-parity embedded page
+    stack: `browser/native.rs`, `browser/preview.rs` (`herdr-preview://`),
+    `browser/annotate_view*`, `browser/view/present.rs` (including overlay
+    cover hiding under menus, toasts, notice cards, file transfers, and status
+    bar tooltips), `browser/chat_pages.rs`, reload, zoom, history, text
+    extraction, page and annotation screenshots (`browser/snapshot/linux.rs`
+    via `webkit2gtk::WebViewExt::snapshot`), VS Code, and `px0`.
+  - On Wayland (`RawWindowHandle::Wayland`), `browser::embedded()` stays
+    `false`, routing cleanly to Phase 1 in the same binary.
+- macOS only: popups adopted as tabs (`browser/popup.rs`), page keys
   (`browser/page_keys.rs`), and pages beneath the window's drawing
-  (`browser/stacking.rs`). Windows does without these; Linux can too.
-- What already works on Linux and must keep working: tab strips, editor
-  groups and splits, the control socket, `browser feedback`, notes sent from
+  (`browser/stacking.rs`). Windows and Linux X11 do without these.
+- What already worked on Linux and stays working: tab strips, editor groups
+  and splits, the control socket, `browser feedback`, notes sent from
   mockups, and the agent skill.
-- `browser open` never places a tab on Linux: `open_browser` returns before
-  any window is asked when `EMBEDDED` is false. Placement beside the
-  caller's terminal (`--beside`, and the default for local files) therefore
-  does not work yet, and comes with phase 2.
 
 ## Target
 
@@ -81,6 +91,28 @@ every Linux desktop, while pages still open outside the window.
 
 ## Phase 2: embedded pages on X11 and XWayland
 
+### Prerequisites & findings (verified against `gpui-pre-linux 0.3.12` and `lb-wry 0.53.3`)
+
+- **Build dependencies**: `Cargo.lock` locks `lb-wry 0.53.3` and its Linux
+  crates (`gtk`, `gdk`, `gdkx11`, `webkit2gtk`, `soup3`, `javascriptcore-rs`),
+  and `scripts/install-linux-deps.sh` now installs `libgtk-3-dev` and
+  `libwebkit2gtk-4.1-dev` for CI and local Linux builds.
+- **XCB vs Xlib window handle mismatch**: `gpui-pre-linux` returns
+  `RawWindowHandle::Xcb(XcbWindowHandle)` for X11 windows, while
+  `lb-wry 0.53.3`'s `WebView::new_x11` matches only `RawWindowHandle::Xlib`
+  and returns `Error::UnsupportedWindowHandle` for `Xcb`. Since both wrap the
+  same X11 window XID, Phase 2 needs a small `HasWindowHandle` adapter that
+  converts `Xcb` to `Xlib` (or an upstream `lb-wry` patch).
+- **GDK backend under XWayland**: `lb-wry`'s `new_x11` downcasts
+  `gdk::Display::default()` directly to `gdkx11::X11Display` and panics if
+  GTK initialized on Wayland. Call `gdk::set_allowed_backends("x11")` before
+  `gtk::init()` whenever running on X11/XWayland.
+- **Runtime detection**: `gpui-pre-linux` selects Wayland whenever
+  `WAYLAND_DISPLAY` is set and X11 otherwise (e.g. X11 sessions or
+  `WAYLAND_DISPLAY=""` under XWayland). Inspecting `HasWindowHandle` at
+  runtime cleanly routes `RawWindowHandle::Xcb` to embedded WebKitGTK and
+  `RawWindowHandle::Wayland` to Phase 1's loopback server.
+
 1. Add a Linux dependency on `wry` with its GTK feature set, and give
    `browser/page.rs`'s `Page` a Linux branch with the same
    `show`/`hide`/bounds behavior. Keep the versions in root
@@ -117,6 +149,36 @@ Investigate before committing, and report findings rather than guessing:
 WPE WebKit or WebKitGTK offscreen rendering into a GPUI image (input
 forwarding and IME are the hard parts), or a CEF off-screen renderer. Until
 one works, Wayland keeps phase 1 and says so in the UI and the skill.
+
+### Investigation findings
+
+- **WebKitGTK offscreen rendering (not viable)**: While `libwebkit2gtk-4.1-0`
+  and `libwebkitgtk-6.0-4` ship in standard Ubuntu repos, WebKitGTK exposes no
+  offscreen frame-callback / damage API suitable for interactive embedded tabs.
+  `GtkOffscreenWindow` is GTK3-only, depends on GDK realization, and does not
+  reliably surface accelerated WebGL/composited frames; `webkit_web_view_get_snapshot`
+  is async screenshot-oriented and far too slow for interactive scrolling. On
+  Wayland, `gpui-pre-linux` also does not expose `wl_subcompositor` / child
+  surface embedding for external GTK toolkits (`xdg-foreign` only stacks
+  toplevels, not clipped regions inside a GPUI split).
+- **WPE WebKit (`libwpewebkit` + `wpebackend-fdo`) (packaging blocker)**:
+  Architecturally fits Wayland OSR (exports DMA-BUF/SHM frames and accepts
+  synthetic pointer/keyboard/touch events), but is not packaged in standard
+  Ubuntu repositories checked here (`apt-cache` has no `libwpe*`/`wpewebkit*`
+  packages). Adopting it would require building and bundling WPE WebKit and
+  tracking browser-engine security updates ourselves.
+- **CEF Off-Screen Rendering (most complete path, heavy distribution cost)**:
+  `CefRenderHandler::OnPaint` (BGRA pixel buffers with dirty rects or DMA-BUF
+  shared textures) maps cleanly onto GPUI `RenderImage` painting, with full
+  pointer/wheel/key/IME (`ImeSetComposition`/`ImeCommitText`) forwarding,
+  custom scheme handlers (`herdr-preview://`), and GPUI-controlled z-order so
+  menus and toasts draw over pages (like macOS) on both Wayland and X11. The
+  trade-off is bundling ~150-200 MB of Chromium/CEF runtime per architecture
+  plus helper processes and security-update maintenance.
+- **Recommendation**: Keep Phase 1 (loopback HTTP + explicit Sheprd
+  confirmation) as the Wayland default, ship Phase 2 for X11/XWayland, and
+  revisit CEF OSR only when native Wayland in-window tabs justify shipping a
+  bundled browser runtime.
 
 ## Verification for every phase
 

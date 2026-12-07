@@ -16,6 +16,24 @@ use std::collections::BTreeMap;
 
 /// Legacy Claude PID files need a birth fence too. A PID alone is reusable.
 pub(crate) fn claude_record(pid: u32, home: &std::path::Path) -> Result<String> {
+    claude_session(pid, home).map(|record| record.session)
+}
+
+/// What Claude Code records of its process `pid` under `home`, on this
+/// host: the session it runs, and whether it is between turns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClaudeSession {
+    pub session: String,
+    /// Whether the record says `idle`. Records from Claude Code versions
+    /// that keep no status, or any other status, are not idle.
+    pub idle: bool,
+}
+
+/// Blocking, owning host only: the record Claude Code keeps of its process
+/// `pid` in `home`'s `.claude/sessions`, once its birth stamp matches the
+/// live process before and after the read. A PID alone is reusable, and a
+/// missing record is an I/O `NotFound`, never a guess at another session.
+pub fn claude_session(pid: u32, home: &std::path::Path) -> Result<ClaudeSession> {
     use std::io::Read;
     #[derive(serde::Deserialize)]
     struct Record {
@@ -24,6 +42,8 @@ pub(crate) fn claude_record(pid: u32, home: &std::path::Path) -> Result<String> 
         session: String,
         #[serde(rename = "procStart")]
         started: String,
+        #[serde(default)]
+        status: Option<String>,
     }
     let before = process::read(pid)?;
     // The legacy file's birth stamp uses ps's calendar representation, even
@@ -73,7 +93,10 @@ pub(crate) fn claude_record(pid: u32, home: &std::path::Path) -> Result<String> 
     {
         return Err(Error::Identity.into());
     }
-    Ok(record.session)
+    Ok(ClaudeSession {
+        session: record.session,
+        idle: record.status.as_deref() == Some("idle"),
+    })
 }
 
 /// The OS birth token of a process on this host, or `None` once no process

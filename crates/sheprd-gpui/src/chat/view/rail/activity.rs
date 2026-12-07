@@ -3,7 +3,7 @@
 //! Which agents report these, and which can stop them, is the bridges' to
 //! say; nothing here knows which agent it shows.
 
-use super::{ROWS, chat_section_rows};
+use super::{ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
     SheprdWindow,
     chat::{chats::ChatPane, rail_folds::RailSection},
@@ -18,7 +18,7 @@ use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Command, Entry
 
 /// What a running activity does now, as it says, or for a shell that waits
 /// on something, such as a loop over `gh pr checks`, what it waits for.
-pub(super) fn running_detail(activity: &Activity, transcript: &Transcript) -> Option<String> {
+pub(crate) fn running_detail(activity: &Activity, transcript: &Transcript) -> Option<String> {
     match &activity.detail {
         Some(detail) => Some(safe_text(detail, 200)),
         None if activity.kind == ActivityKind::Shell => {
@@ -40,22 +40,20 @@ pub(super) fn running_detail(activity: &Activity, transcript: &Transcript) -> Op
     }
 }
 
-/// A running row's hover group, which swaps its time for Stop.
-const ROW: &str = "chat-rail-row";
 /// The height of a running row, for growing a fold in and out.
 const ROW_HEIGHT: f32 = 40.;
 
 /// One section's activities: what runs in the order it started, then what
 /// ended, most recent first.
 #[derive(Debug, Default, Eq, PartialEq)]
-pub(super) struct Group<'a> {
-    pub(super) ended: Vec<&'a Activity>,
-    pub(super) running: Vec<&'a Activity>,
+pub(crate) struct Group<'a> {
+    pub(crate) ended: Vec<&'a Activity>,
+    pub(crate) running: Vec<&'a Activity>,
 }
 
 impl<'a> Group<'a> {
     /// `section`'s share of `transcript`.
-    pub(super) fn of(transcript: &'a Transcript, section: RailSection) -> Self {
+    pub(crate) fn of(transcript: &'a Transcript, section: RailSection) -> Self {
         let mine = |activity: &&Activity| match activity.kind {
             ActivityKind::Subagent => section == RailSection::Subagents,
             ActivityKind::Other => section == RailSection::Tasks,
@@ -76,7 +74,7 @@ impl<'a> Group<'a> {
     }
 
     /// What the section's header says.
-    pub(super) fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> String {
         match self.running.len() {
             0 => fl!("chat-rail-ended", count = self.ended.len()),
             count => fl!("chat-rail-running", count = count),
@@ -85,7 +83,7 @@ impl<'a> Group<'a> {
 }
 
 /// The time an activity has run, or ran.
-fn elapsed(activity: &Activity, now_ms: u64) -> String {
+pub(crate) fn elapsed(activity: &Activity, now_ms: u64) -> String {
     crate::chat::text::duration(
         activity
             .finished_ms
@@ -116,7 +114,7 @@ impl SheprdWindow {
         let mut past = div().flex().flex_col().gap(px(4.));
         if shown > 0. {
             for activity in group.ended.iter().take(ROWS) {
-                past = past.child(self.render_chat_rail_ended(chat, activity, now_ms, cx));
+                past = past.child(self.render_chat_rail_ended(chat, activity, cx));
             }
         }
         list.child(self.render_chat_rail_ended_fold(chat, section, group.ended.len(), cx))
@@ -212,7 +210,7 @@ impl SheprdWindow {
             }))
     }
 
-    fn go_to_chat_call(&mut self, pane_id: &str, call: &str, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_chat_call(&mut self, pane_id: &str, call: &str, cx: &mut Context<Self>) {
         let id =
             self.chats.pane(pane_id).and_then(|chat| {
                 chat.session.transcript().entries.iter().find(
@@ -248,35 +246,26 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = &self.theme;
-        let time = div()
-            .text_color(rgb(theme.muted))
-            .child(elapsed(activity, now_ms));
+        let small = self.chat_small_text();
+        let status = match activity.kind {
+            ActivityKind::Subagent => fl!("chat-rail-status-working"),
+            ActivityKind::Monitor => fl!("chat-rail-status-watching"),
+            ActivityKind::Shell | ActivityKind::Other => fl!("chat-rail-status-running"),
+        };
         let stop =
             (activity.stoppable && !read_only).then(|| self.chat_rail_stop(chat, activity, cx));
-        let slot = div()
-            .relative()
-            .flex_none()
-            .min_w(px(18.))
-            .h(px(18.))
-            .flex()
-            .items_center()
-            .justify_end();
-        let slot = match stop {
-            Some(stop) => slot
-                .child(time.group_hover(ROW, |time| time.opacity(0.)))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .opacity(0.)
-                        .group_hover(ROW, |stop| stop.opacity(1.))
-                        .child(stop),
-                ),
-            None => slot.child(time),
+        let elapsed_text = elapsed(activity, now_ms);
+        let detail = running_detail(activity, chat.session.transcript());
+        let subtext = match (
+            !elapsed_text.is_empty() && elapsed_text != "0s",
+            detail.filter(|text| !text.is_empty()),
+        ) {
+            (true, Some(detail)) => Some(format!("{elapsed_text} \u{b7} {detail}")),
+            (false, Some(detail)) => Some(detail),
+            (true, None) => Some(elapsed_text),
+            (false, None) => None,
         };
         self.chat_rail_row(chat, activity, cx)
-            .group(ROW)
             .child(self.chat_rail_mark(activity.state))
             .child(
                 div()
@@ -288,14 +277,14 @@ impl SheprdWindow {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(5.))
                             .child(self.chat_rail_label(activity))
-                            .child(slot),
+                            .child(chat_rail_badge(status, crate::menu::accent(theme), small))
+                            .children(stop),
                     )
                     .children(
-                        running_detail(activity, chat.session.transcript()).map(|detail| {
-                            div().truncate().text_color(rgb(theme.muted)).child(detail)
-                        }),
+                        subtext
+                            .map(|text| div().truncate().text_color(rgb(theme.muted)).child(text)),
                     ),
             )
     }
@@ -329,6 +318,7 @@ impl SheprdWindow {
                 what = safe_text(&activity.label, 200)
             ))
             .size(px(18.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()
@@ -352,15 +342,15 @@ impl SheprdWindow {
         &self,
         chat: &ChatPane,
         activity: &Activity,
-        now_ms: u64,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = &self.theme;
+        let small = self.chat_small_text();
         let (text, color) = match activity.state {
             ActivityState::Failed => (fl!("chat-running-failed"), theme.ink(theme.palette[1])),
             ActivityState::Killed => (fl!("chat-running-stopped"), theme.muted),
             ActivityState::Running | ActivityState::Finished => {
-                (elapsed(activity, now_ms), theme.muted)
+                (fl!("chat-rail-status-done"), theme.ink(theme.palette[2]))
             }
         };
         self.chat_rail_row(chat, activity, cx)
@@ -370,7 +360,7 @@ impl SheprdWindow {
                 self.chat_rail_label(activity)
                     .text_color(rgb(theme.subtext())),
             )
-            .child(div().flex_none().text_color(rgb(color)).child(text))
+            .child(chat_rail_badge(text, rgb(color), small))
     }
 
     fn chat_rail_mark(&self, state: ActivityState) -> Svg {

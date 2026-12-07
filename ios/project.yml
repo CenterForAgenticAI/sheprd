@@ -9,7 +9,10 @@ name: SheprdRemote
 options:
   bundleIdPrefix: so.pen
   deploymentTarget:
-    iOS: "26.0"
+    # iOS 26.4 fixes the Swift concurrency StopLookupScope malloc crash on
+    # isolated deinits emitted by MoonKit's default MainActor isolation
+    # (swiftlang/swift#88036).
+    iOS: "26.4"
   createIntermediateGroups: true
 
 settings:

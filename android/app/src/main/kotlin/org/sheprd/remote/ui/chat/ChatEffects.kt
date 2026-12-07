@@ -57,11 +57,15 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,14 +102,15 @@ fun AgentMessageView(
     text: String,
     onReplayScreenEffect: (ScreenEffect) -> Unit,
     onSendQuickReply: (String) -> Unit,
+    onOpenLink: (String) -> Unit = {},
 ) {
     val parsed = remember(text) { cachedAgentMessage(text) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         parsed.parts.forEach { part ->
             when (part) {
-                is AgentMessage.Part.Markdown -> MarkdownBlocksView(part.blocks)
-                is AgentMessage.Part.Bubble -> BubbleEffectView(part.effect, part.blocks)
+                is AgentMessage.Part.Markdown -> MarkdownBlocksView(part.blocks, onOpenLink)
+                is AgentMessage.Part.Bubble -> BubbleEffectView(part.effect, part.blocks, onOpenLink)
                 is AgentMessage.Part.Interaction -> AgentInteractionCard(part.interaction, onSendQuickReply)
                 is AgentMessage.Part.Cue -> {}
             }
@@ -121,18 +126,18 @@ fun AgentMessageView(
 }
 
 @Composable
-fun MarkdownBlocksView(blocks: List<MarkdownBlock>) {
+fun MarkdownBlocksView(blocks: List<MarkdownBlock>, onOpenLink: (String) -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEach { block ->
-            MarkdownBlockItem(block)
+            MarkdownBlockItem(block, onOpenLink)
         }
     }
 }
 
 @Composable
-internal fun MarkdownBlockItem(block: MarkdownBlock) {
+internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Unit = {}) {
     when (block) {
-        is MarkdownBlock.Paragraph -> SizedInlineMarkdownText(block.text)
+        is MarkdownBlock.Paragraph -> SizedInlineMarkdownText(block.text, onOpenLink)
         is MarkdownBlock.Heading -> {
             val style = when (block.level) {
                 1 -> MaterialTheme.typography.headlineSmall
@@ -178,7 +183,7 @@ internal fun MarkdownBlockItem(block: MarkdownBlock) {
                             else -> "•"
                         }
                         Text(prefix, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                        SizedInlineMarkdownText(item.text)
+                        SizedInlineMarkdownText(item.text, onOpenLink)
                     }
                 }
             }
@@ -193,7 +198,7 @@ internal fun MarkdownBlockItem(block: MarkdownBlock) {
             ) {
                 Box(Modifier.width(3.dp).height(20.dp).background(MaterialTheme.colorScheme.primary))
                 Spacer(Modifier.width(10.dp))
-                SizedInlineMarkdownText(block.text)
+                SizedInlineMarkdownText(block.text, onOpenLink)
             }
         }
 
@@ -226,12 +231,12 @@ internal fun MarkdownBlockItem(block: MarkdownBlock) {
 }
 
 @Composable
-fun SizedInlineMarkdownText(raw: String) {
+fun SizedInlineMarkdownText(raw: String, onOpenLink: (String) -> Unit = {}) {
     val baseSize = MaterialTheme.typography.bodyMedium.fontSize
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
     val primary = MaterialTheme.colorScheme.primary
 
-    val annotated = remember(raw, codeBg, primary) {
+    val annotated = remember(raw, codeBg, primary, onOpenLink) {
         buildAnnotatedString {
             val spans = InlineTextSize.parseSpans(raw)
             for (span in spans) {
@@ -243,7 +248,7 @@ fun SizedInlineMarkdownText(raw: String) {
                 } else SpanStyle()
 
                 withStyle(style) {
-                    appendInlineMarkdown(span.text, codeBg, primary)
+                    appendInlineMarkdown(span.text, codeBg, primary, onOpenLink)
                 }
             }
         }
@@ -255,7 +260,15 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
     text: String,
     codeBg: Color,
     linkColor: Color,
+    onOpenLink: (String) -> Unit,
 ) {
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = linkColor,
+            fontWeight = FontWeight.Medium,
+            textDecoration = TextDecoration.Underline,
+        ),
+    )
     var i = 0
     while (i < text.length) {
         when {
@@ -287,9 +300,39 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
                 val end = if (mid > i) text.indexOf(')', mid + 2) else -1
                 if (mid > i && end > mid) {
                     val label = text.substring(i + 1, mid)
-                    withStyle(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium)) { append(label) }
+                    val target = text.substring(mid + 2, end).trim()
+                    if (target.isNotEmpty()) {
+                        withLink(
+                            LinkAnnotation.Clickable(
+                                tag = target,
+                                styles = linkStyles,
+                                linkInteractionListener = { onOpenLink(target) },
+                            ),
+                        ) {
+                            append(label)
+                        }
+                    } else {
+                        withStyle(SpanStyle(color = linkColor, fontWeight = FontWeight.Medium)) { append(label) }
+                    }
                     i = end + 1
                 } else { append('['); i++ }
+            }
+            text.startsWith("sheprd://file/", i) -> {
+                var end = i + "sheprd://file/".length
+                while (end < text.length && !text[end].isWhitespace() && text[end] !in ")]>,") {
+                    end++
+                }
+                val rawUrl = text.substring(i, end).trimEnd('.')
+                withLink(
+                    LinkAnnotation.Clickable(
+                        tag = rawUrl,
+                        styles = linkStyles,
+                        linkInteractionListener = { onOpenLink(rawUrl) },
+                    ),
+                ) {
+                    append(rawUrl)
+                }
+                i += rawUrl.length
             }
             else -> { append(text[i]); i++ }
         }
@@ -297,7 +340,11 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
 }
 
 @Composable
-internal fun BubbleEffectView(effect: BubbleEffect, blocks: List<MarkdownBlock>) {
+internal fun BubbleEffectView(
+    effect: BubbleEffect,
+    blocks: List<MarkdownBlock>,
+    onOpenLink: (String) -> Unit = {},
+) {
     var replayCount by remember { mutableIntStateOf(0) }
     var revealed by remember { mutableStateOf(effect != BubbleEffect.INK) }
     val scale = remember { Animatable(1f) }
@@ -337,7 +384,7 @@ internal fun BubbleEffectView(effect: BubbleEffect, blocks: List<MarkdownBlock>)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Box(modifier = if (!revealed) Modifier.blur(12.dp) else Modifier) {
-                MarkdownBlocksView(blocks)
+                MarkdownBlocksView(blocks, onOpenLink)
             }
             Spacer(Modifier.height(6.dp))
             Text(

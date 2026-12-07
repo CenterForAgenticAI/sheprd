@@ -51,6 +51,9 @@ extension AppModel {
         } catch RemoteError.status(404, _) {
             return false
         }
+        if request.opens != .shell, !request.agent.isEmpty {
+            recentAgent = request.agent
+        }
         let candidates: [String?] = [request.title, request.branch, URL(fileURLWithPath: request.cwd).lastPathComponent]
         let named = candidates
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -53,6 +53,19 @@ android {
         }
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "false")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

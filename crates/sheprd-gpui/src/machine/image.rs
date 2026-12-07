@@ -16,7 +16,7 @@ use super::{
     Error, Name, Result,
     configuration::new_identity_for,
     install::seed,
-    metadata::{self, BootMetadata, GuestMetadata, GuestOs},
+    metadata::{self, BootMetadata, GuestMetadata, GuestOs, KvmProfile},
     store::{
         self, AUXILIARY, DISK, EFI_VARS, FROM_IMAGE, GUEST_METADATA, GUIDE, HARDWARE, IDENTITY,
         READY, SEED_ISO, SETTINGS, STATE,
@@ -126,7 +126,14 @@ fn create_in(source: &Path, image: &Name, root: &Path, name: &Name, identity: &[
     clone_as(source, &guest, root, name, |staging| {
         let path = staging.join(IDENTITY);
         fs::write(&path, identity).map_err(|source| store::write_error(&path, source))?;
-        if matches!(guest.boot, BootMetadata::AppleLinuxEfi { .. }) {
+        if matches!(
+            guest.boot,
+            BootMetadata::AppleLinuxEfi { .. }
+                | BootMetadata::LinuxKvm {
+                    profile: KvmProfile::LinuxDesktop,
+                    ..
+                }
+        ) {
             let seed_path = staging.join(SEED_ISO);
             seed::write_clone_iso(&seed_path, name, identity)
                 .map_err(|source| store::write_error(&seed_path, source))?;
@@ -165,15 +172,44 @@ fn clone_as(
     let required: &[&str] = match guest.boot {
         BootMetadata::AppleMacos => &[AUXILIARY, DISK, HARDWARE],
         BootMetadata::AppleLinuxEfi { .. } => &[DISK, EFI_VARS],
+        BootMetadata::LinuxKvm {
+            profile: KvmProfile::Custom,
+            ..
+        } => &[DISK],
+        BootMetadata::LinuxKvm { .. } => &[DISK, EFI_VARS],
     };
     for file in required {
         clone_file(&source.join(file), &staging.path().join(file))?;
     }
-    for file in [GUEST_METADATA, READY, SETTINGS] {
+    let optional: &[&str] = match guest.boot {
+        BootMetadata::LinuxKvm {
+            profile: KvmProfile::Custom,
+            ..
+        } => &[EFI_VARS, GUEST_METADATA, READY, SETTINGS, "qemu.json"],
+        _ => &[GUEST_METADATA, READY, SETTINGS, "qemu.json"],
+    };
+    for file in optional {
         match clone_file(&source.join(file), &staging.path().join(file)) {
             Err(Error::Read { source, .. }) if source.kind() == ErrorKind::NotFound => {}
             cloned => cloned?,
         }
+    }
+    // Preserve Windows 11 / TPM-enabled guest TPM 2.0 state so cloned machines
+    // keep BitLocker/Credential Guard/TPM keys consistent with their disk.
+    let swtpm_src = source.join("swtpm");
+    if swtpm_src.is_dir() {
+        copy_dir_files(&swtpm_src, &staging.path().join("swtpm"))?;
+    }
+    #[cfg(target_os = "linux")]
+    if matches!(
+        guest.boot,
+        BootMetadata::LinuxKvm {
+            profile: KvmProfile::Custom,
+            ..
+        }
+    ) && source.join(super::backend::kvm::custom::FILE).is_file()
+    {
+        clone_custom_assets(source, staging.path())?;
     }
     finish(staging.path())?;
     fs::rename(staging.path(), &target).map_err(|source| match source.kind() {
@@ -182,14 +218,137 @@ fn clone_as(
     })
 }
 
-/// `fs::copy` clones on APFS, and copies where it cannot.
-fn clone_file(from: &Path, to: &Path) -> Result<()> {
-    if let Err(source) = fs::metadata(from) {
-        return Err(store::read_error(from, source));
+/// Recursively clones regular files inside `from` into `to` (skipping sockets
+/// and symlinks, e.g. for `swtpm/` TPM 2.0 state directories).
+fn copy_dir_files(from: &Path, to: &Path) -> Result<()> {
+    fs::create_dir_all(to).map_err(|source| store::write_error(to, source))?;
+    let entries = fs::read_dir(from).map_err(|source| store::read_error(from, source))?;
+    for entry in entries {
+        let entry = entry.map_err(|source| store::read_error(from, source))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|source| store::read_error(&entry.path(), source))?;
+        let src_path = entry.path();
+        let dst_path = to.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_files(&src_path, &dst_path)?;
+        } else if file_type.is_file() {
+            clone_file(&src_path, &dst_path)?;
+        }
     }
+    Ok(())
+}
+
+/// Clones machine-local relative drives and firmware files declared in
+/// `qemu.json` so cloned Custom VMs keep every attached disk and NVRAM file.
+#[cfg(target_os = "linux")]
+fn clone_custom_assets(source: &Path, staging: &Path) -> Result<()> {
+    use std::collections::BTreeSet;
+    let custom = super::backend::kvm::custom::read_in(source)?;
+    let mut relatives = BTreeSet::new();
+    for drive in &custom.drives {
+        let path = Path::new(&drive.file);
+        if !path.is_absolute() {
+            relatives.insert(path.to_path_buf());
+        }
+    }
+    if let Some(firmware) = &custom.firmware {
+        for firmware_path in [&firmware.code, &firmware.vars].into_iter().flatten() {
+            let path = Path::new(firmware_path);
+            if !path.is_absolute() {
+                relatives.insert(path.to_path_buf());
+            }
+        }
+    }
+    for rel in relatives {
+        if rel == Path::new(DISK) || rel == Path::new(EFI_VARS) {
+            continue;
+        }
+        let src = source.join(&rel);
+        if !src.is_file() {
+            continue;
+        }
+        let dst = staging.join(&rel);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|source| store::write_error(parent, source))?;
+        }
+        clone_file(&src, &dst)?;
+    }
+    Ok(())
+}
+
+/// Copies `from` to `to`, using copy-on-write reflinks on filesystems that
+/// support `FICLONE` (btrfs, XFS, bcachefs, APFS) and preserving sparse holes
+/// on Linux when reflinks are unavailable (e.g. ext4).
+fn clone_file(from: &Path, to: &Path) -> Result<()> {
+    let meta = fs::metadata(from).map_err(|source| store::read_error(from, source))?;
+    #[cfg(target_os = "linux")]
+    {
+        if try_reflink_linux(from, to)? {
+            return Ok(());
+        }
+        if meta.len() >= (1 << 20) {
+            return copy_sparse_linux(from, to, meta.len());
+        }
+    }
+    let _ = meta;
     fs::copy(from, to)
         .map(|_| ())
         .map_err(|source| store::write_error(to, source))
+}
+
+#[cfg(target_os = "linux")]
+fn try_reflink_linux(from: &Path, to: &Path) -> Result<bool> {
+    let src = fs::File::open(from).map_err(|source| store::read_error(from, source))?;
+    let dst = fs::File::create(to).map_err(|source| store::write_error(to, source))?;
+    match rustix::fs::ioctl_ficlone(&dst, &src) {
+        Ok(()) => Ok(true),
+        Err(
+            rustix::io::Errno::OPNOTSUPP
+            | rustix::io::Errno::XDEV
+            | rustix::io::Errno::INVAL
+            | rustix::io::Errno::NOSYS
+            | rustix::io::Errno::ISDIR
+            | rustix::io::Errno::BADF,
+        ) => {
+            drop(dst);
+            let _ = fs::remove_file(to);
+            Ok(false)
+        }
+        Err(errno) => {
+            drop(dst);
+            let _ = fs::remove_file(to);
+            Err(store::write_error(to, std::io::Error::from(errno)))
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn copy_sparse_linux(from: &Path, to: &Path, len: u64) -> Result<()> {
+    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+    let mut src = fs::File::open(from).map_err(|source| store::read_error(from, source))?;
+    let mut dst = fs::File::create(to).map_err(|source| store::write_error(to, source))?;
+    dst.set_len(len)
+        .map_err(|source| store::write_error(to, source))?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut offset: u64 = 0;
+    loop {
+        let n = src
+            .read(&mut buf)
+            .map_err(|source| store::read_error(from, source))?;
+        if n == 0 {
+            break;
+        }
+        let chunk = &buf[..n];
+        if chunk.iter().any(|&b| b != 0) {
+            dst.seek(SeekFrom::Start(offset))
+                .map_err(|source| store::write_error(to, source))?;
+            dst.write_all(chunk)
+                .map_err(|source| store::write_error(to, source))?;
+        }
+        offset = offset.saturating_add(n as u64);
+    }
+    Ok(())
 }
 
 /// `base`, or `base-2` and on, the first of them `taken` does not know.

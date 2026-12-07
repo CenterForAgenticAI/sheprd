@@ -177,7 +177,7 @@ internal fun ChatListCard(
             is Home.RowSummary.Ready -> "✨ ${plainPreviewText(rs.text)}"
             is Home.RowSummary.Pending -> "✨ Summarizing…"
             is Home.RowSummary.Failed -> "⚠ ${rs.reason}"
-            else -> item.chat.summary?.lastText?.let { plainPreviewText(AgentMessage.rowLine(it)) }
+            else -> item.chat.summary?.lastText?.let { plainPreviewText(AgentMessage.rowLine(it)) }?.takeIf { it.isNotBlank() }
                 ?: if (item.working) "Working…" else "No messages yet"
         }
     }

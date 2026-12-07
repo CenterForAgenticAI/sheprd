@@ -150,6 +150,7 @@ fun NewWorkspaceSheet(
     onCreated: (PaneKey?) -> Unit,
 ) {
     val state by fleet.state.collectAsState()
+    val settings by fleet.settings.collectAsState()
     val scope = rememberCoroutineScope()
 
     val defaultDevice = remember(initialDevice, state.machines) {
@@ -168,7 +169,7 @@ fun NewWorkspaceSheet(
     }
     var branchOrTitle by remember { mutableStateOf("") }
     val proposedBranch = remember { NewWorkspaceRequest.proposedBranch() }
-    var selectedAgent by remember { mutableStateOf("claude") }
+    var selectedAgent by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -183,7 +184,7 @@ fun NewWorkspaceSheet(
                     if (folder.isEmpty() || (initialFolder == null && folder !in opt.folders)) {
                         folder = FolderPaths.defaultFolder(opt)
                     }
-                    opt.agent(selectedAgent)?.id?.let { selectedAgent = it }
+                    selectedAgent = opt.agent(listOf(selectedAgent, fleet.settings.value.recentAgent, "claude"))?.id.orEmpty()
                 }
                 .onFailure { err ->
                     error = err.message
@@ -209,7 +210,7 @@ fun NewWorkspaceSheet(
                 NewWorkspaceRequest(
                     cwd = folder.trim(),
                     branch = branchName,
-                    agent = selectedAgent.ifBlank { "claude" },
+                    agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
                     prompt = prompt.trim(),
                     title = trimmed.takeIf { !worktree && it.isNotEmpty() },
                 ),

@@ -44,5 +44,8 @@ pub enum Error {
     #[cfg(feature = "server")]
     #[error(transparent)]
     Tls(#[from] crate::tls::Error),
+    #[cfg(feature = "server")]
+    #[error(transparent)]
+    Watchdog(#[from] crate::server::watchdog::Error),
     // keep-sorted end
 }

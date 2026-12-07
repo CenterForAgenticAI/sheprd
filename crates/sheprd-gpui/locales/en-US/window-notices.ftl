@@ -8,7 +8,7 @@ window-notices-request-failed = { $operation }: { $error }
 # Moving focus to a workspace, tab, or pane.
 window-notices-navigate = Navigate
 window-notices-recent-panes-needs-surface = Recent Pane needs a newer Herdr daemon.
-window-notices-annotate-pages-unsupported = Annotating pages needs macOS or Windows
+window-notices-annotate-pages-unsupported = Annotating pages needs macOS, Windows, or Linux on X11
 window-notices-scrollback-needs-newer = Opening scrollback needs a newer Herdr daemon
 window-notices-clear-needs-newer = Clear Pane needs a newer Herdr daemon.
 window-notices-move-tabs-needs-newer = Moving tabs needs a newer Herdr daemon.
@@ -67,3 +67,11 @@ window-notices-checkpoint-restored = Restored a checkpoint of { $branch }
 window-notices-checkpoint-not-restored = Checkpoint not restored: { $error }
 # $cause is what the failed Git commands or worker reported.
 window-notices-checkpoint-not-restored-cause = Checkpoint not restored: { $error }: { $cause }
+
+# Background auto-pull fast-forwarded one or more local branches from their remote.
+window-notices-auto-pulled-branch = Pulled { $branch } from remote
+window-notices-auto-pulled-branches =
+    { $count ->
+        [one] Pulled { $count } branch from remote
+       *[other] Pulled { $count } branches from remote
+    }

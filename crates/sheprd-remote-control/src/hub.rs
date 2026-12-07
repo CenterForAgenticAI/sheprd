@@ -93,6 +93,9 @@ pub enum Error {
     #[cfg(feature = "tmux")]
     #[error("This action requires a terminal view on the tmux host")]
     TmuxAction,
+    #[cfg(feature = "tmux")]
+    #[error("Open Sheprd on this computer once to give this tmux terminal a tab, then try again")]
+    TmuxUnkept,
     #[error("no such chat")]
     UnknownChat,
     #[error("no such workspace")]

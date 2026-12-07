@@ -65,13 +65,19 @@ impl Cache {
         self.queue.pop_front()
     }
 
-    pub(super) fn record(&mut self, input: Input, ahead: Option<Ahead>, due: Instant) {
+    /// Whether the checkout's count changed, or is its first.
+    pub(super) fn record(&mut self, input: Input, ahead: Option<Ahead>, due: Instant) -> bool {
         match self.entries.iter_mut().find(|entry| entry.input == input) {
             Some(entry) => {
+                let changed = entry.ahead != ahead;
                 entry.ahead = ahead;
                 entry.due = due;
+                changed
             }
-            None => self.entries.push(Entry { input, ahead, due }),
+            None => {
+                self.entries.push(Entry { input, ahead, due });
+                true
+            }
         }
     }
 

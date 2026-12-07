@@ -256,6 +256,7 @@ fn fleet_machines_restart_individual_and_all_services(cx: &mut TestAppContext) {
                         suspended: Vec::new(),
                         pending: 0,
                         heads: vec!["h".into()],
+                        locators: Vec::new(),
                         hosted: None,
                     })),
                     me: Some("a".into()),

@@ -74,6 +74,9 @@ impl SheprdWindow {
                 .try_global::<Store>()
                 .map(|store| self.core_session_of(Some(index), store, &scope, cx))
                 .unwrap_or_default();
+            let herdr_1 = self.live_at(index).session();
+            let linked = super::births::folders(herdr_1.as_deref(), &session);
+            checkouts_changed |= self.core_terminals.births.poll(linked);
             built.push((scope, Arc::new(session)));
         }
         // A saved host with no Herdr 1 gathers its tabs in a workspace of
@@ -458,7 +461,14 @@ impl SheprdWindow {
         let scope = scope(&self.endpoints[index]);
         let core = self.core_terminals.session_of(&scope).cloned();
         let core_answers = self.core_terminals.answers(&super::Host::of(&scope));
+        // Only this computer's folders can be read here.
+        let births = if self.core_host() == Some(index) && scope.is_local() {
+            self.core_terminals.births.births()
+        } else {
+            crate::session_model::Births::default()
+        };
         Sessions {
+            births,
             core,
             core_answers,
             herdr_1: live.session(),
