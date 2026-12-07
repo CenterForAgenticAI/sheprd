@@ -134,6 +134,40 @@ pub(super) fn opener_uri_allows_popup(uri: Option<&str>) -> bool {
     uri.is_none_or(|uri| super::super::PostedFrom::of(uri) != super::super::PostedFrom::Preview)
 }
 
+/// RAII guard for GDK's X11 error trap so the trap stack stays balanced even
+/// if child-view creation fails or unwinds.
+struct X11ErrorTrap {
+    active: bool,
+}
+
+impl X11ErrorTrap {
+    fn push() -> Self {
+        gdk::error_trap_push();
+        Self { active: true }
+    }
+
+    /// Syncs the X11 display and pops the trap, returning the X11 error code
+    /// (`0` when no X11 error occurred).
+    fn finish(mut self) -> i32 {
+        if let Some(display) = gdk::Display::default() {
+            display.sync();
+        }
+        self.active = false;
+        gdk::error_trap_pop()
+    }
+}
+
+impl Drop for X11ErrorTrap {
+    fn drop(&mut self) {
+        if self.active {
+            if let Some(display) = gdk::Display::default() {
+                display.sync();
+            }
+            gdk::error_trap_pop_ignored();
+        }
+    }
+}
+
 /// Builds the popup `opener` asked for as a hidden child of the GPUI X11
 /// `parent`, sharing `opener`'s WebKitGTK web process and session via
 /// `related-view`. `closed` runs at most once when the popup's script closes
@@ -147,7 +181,12 @@ pub(in crate::browser) fn build(
     if !linux::embedded() || !gtk::is_initialized_main_thread() {
         return Err(crate::Error::PopupOpener);
     }
-    let view = builder
+    // Trap X11 errors while creating the child window: if the GPUI parent
+    // window's XID was already destroyed during teardown before `Pages::drop`
+    // cleared `Outbox::parent_xid`, untrapped X11 requests (`BadWindow`) would
+    // otherwise abort the process.
+    let trap = X11ErrorTrap::push();
+    let built_view = builder
         .with_related_view(opener.webview)
         // Hidden and unfocused until the window adopts and presents the tab.
         // Keep at least 1x1 so X11/GDK never rejects a 0x0 child window.
@@ -157,10 +196,22 @@ pub(in crate::browser) fn build(
             size: wry::dpi::Size::Logical(wry::dpi::LogicalSize::new(1., 1.)),
             position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0., 0.)),
         })
-        .build_as_child(parent)?;
-    // `lb-wry 0.53.3`'s `new_x11` runs `set_visible(false)` before `x11` is
-    // stored, leaving the child X11 window mapped until called again here.
-    let _ = view.set_visible(false);
+        .build_as_child(parent);
+    if let Ok(ref view) = built_view {
+        // `lb-wry 0.53.3`'s `new_x11` runs `set_visible(false)` before `x11` is
+        // stored, leaving the child X11 window mapped until called again here.
+        let _ = view.set_visible(false);
+    }
+    let x11_error = trap.finish();
+    let view = built_view?;
+    if x11_error != 0 {
+        tracing::debug!(
+            x11_error,
+            "Rejecting popup built against a stale X11 parent"
+        );
+        linux::drop_webview(view, false);
+        return Err(crate::Error::PopupOpener);
+    }
 
     let webview = view.webview();
     let (close_guard, notify_close) = CloseGuard::arm(closed);
