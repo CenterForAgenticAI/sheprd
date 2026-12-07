@@ -151,6 +151,8 @@ mod superset_badges;
 #[cfg(test)]
 mod superset_dots;
 #[cfg(test)]
+mod superset_pull_requests;
+#[cfg(test)]
 mod text_width;
 #[cfg(test)]
 mod unread_agents;
@@ -184,6 +186,12 @@ mod worktree_rows;
 #[derive(Default)]
 struct TextProbes(std::collections::BTreeMap<String, (Bounds<Pixels>, String, Pixels)>);
 impl Global for TextProbes {}
+
+#[cfg(test)]
+#[derive(Default)]
+struct TextColors(std::collections::BTreeMap<String, gpui::Hsla>);
+#[cfg(test)]
+impl Global for TextColors {}
 
 #[derive(Default)]
 pub(crate) struct PaintedProbes(
@@ -299,6 +307,10 @@ impl Element for ProbeText {
             self.0.to_string(),
             (state.bounds(), state.wrapped_text(), width),
         );
+        #[cfg(test)]
+        cx.default_global::<TextColors>()
+            .0
+            .insert(self.0.to_string(), window.text_style().color);
         if !cx.has_global::<PaintedProbes>() {
             return;
         }
