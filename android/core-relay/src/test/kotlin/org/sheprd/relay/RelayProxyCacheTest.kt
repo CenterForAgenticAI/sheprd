@@ -182,4 +182,166 @@ class RelayProxyCacheTest {
             proxy.close()
         }
     }
+
+    @Test
+    fun relayProxySpeaksChallengeOkProtocolRetriesOfflinePairingAndSwitchesToSessionKey() {
+        val (dialKey, tunnelKey) = testKeys()
+        val pairingSecret = ByteArray(32) { (it + 1).toByte() }
+        val expectedPairingPub = Base64Url.encode(RelayProof.pairingDialKey(pairingSecret).compressedPublicBytes)
+        val expectedSessionPub = Base64Url.encode(dialKey.compressedPublicBytes)
+        val routeBytes = ByteArray(32) { 9 }
+        val identity = Tunnel.Identity.fromBytes(Base64Url.decode(randomIdentityB64())!!)
+
+        val seenKeys = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val firstHandshakeReceived = CountDownLatch(1)
+        val secondDialKeyReceived = CountDownLatch(1)
+
+        // Minimal RFC 6455 WebSocket mock relay server on IPv4 loopback.
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+        val attemptCounter = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverThread = thread {
+            try {
+                while (!server.isClosed) {
+                    val client = try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    thread {
+                        client.use { s ->
+                            val input = s.getInputStream()
+                            val output = s.getOutputStream()
+                            val headerBuf = StringBuilder()
+                            while (!headerBuf.endsWith("\r\n\r\n")) {
+                                val b = input.read()
+                                if (b < 0) return@use
+                                headerBuf.append(b.toChar())
+                            }
+                            val wsKey = Regex("(?i)Sec-WebSocket-Key:\\s*([^\r\n]+)")
+                                .find(headerBuf)?.groupValues?.get(1)?.trim() ?: return@use
+                            val accept = java.util.Base64.getEncoder().encodeToString(
+                                java.security.MessageDigest.getInstance("SHA-1")
+                                    .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray()),
+                            )
+                            output.write(
+                                (
+                                    "HTTP/1.1 101 Switching Protocols\r\n" +
+                                        "Upgrade: websocket\r\n" +
+                                        "Connection: Upgrade\r\n" +
+                                        "Sec-WebSocket-Accept: $accept\r\n\r\n"
+                                    ).toByteArray(),
+                            )
+                            output.flush()
+
+                            val nonce = Base64Url.encode(ByteArray(32) { 0x33 })
+                            writeWsFrame(output, 0x1, """{"t":"challenge","nonce":"$nonce","version":1}""".toByteArray())
+
+                            val (op1, helloBytes) = readWsFrame(input) ?: return@use
+                            assertEquals(0x1, op1)
+                            val hello = org.sheprd.model.SheprdJson.decodeFromString(
+                                RelayProof.Hello.serializer(),
+                                helloBytes.decodeToString(),
+                            )
+                            seenKeys.add(hello.key)
+
+                            when (attemptCounter.incrementAndGet()) {
+                                1 -> {
+                                    // First pairing attempt sees transient offline while desktop publishes offer.
+                                    writeWsFrame(output, 0x1, """{"t":"status","status":"offline"}""".toByteArray())
+                                }
+                                2 -> {
+                                    // Retry succeeds with "ok"; proxy must immediately send binary tunnel frame.
+                                    writeWsFrame(output, 0x1, """{"t":"status","status":"ok"}""".toByteArray())
+                                    val (op2, frameBytes) = readWsFrame(input) ?: return@use
+                                    if (op2 == 0x2 && frameBytes.isNotEmpty()) {
+                                        firstHandshakeReceived.countDown()
+                                    }
+                                }
+                                else -> {
+                                    // Subsequent connection after pairing consumed must use regular session dialKey.
+                                    secondDialKeyReceived.countDown()
+                                    writeWsFrame(output, 0x1, """{"t":"status","status":"offline"}""".toByteArray())
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        val proxy = RelayProxy(
+            relayEndpoint = "http://127.0.0.1:${server.localPort}",
+            routeBytes = routeBytes,
+            listenerIdentity = identity,
+            dialKey = dialKey,
+            tunnelLocalKey = tunnelKey,
+            pairingSecret = pairingSecret,
+        )
+        try {
+            // Connection 1: pairing dial retries after "offline" and sends tunnel handshake on "ok".
+            val s1 = java.net.Socket("127.0.0.1", proxy.port)
+            assertTrue("Pairing handshake frame must be sent after retry", firstHandshakeReceived.await(5, TimeUnit.SECONDS))
+            s1.close()
+
+            // Connection 2: pairing dial is now consumed, so proxy must dial with the regular session dialKey.
+            val s2 = java.net.Socket("127.0.0.1", proxy.port)
+            assertTrue("Second connection must dial with session key", secondDialKeyReceived.await(5, TimeUnit.SECONDS))
+            s2.close()
+
+            assertEquals(listOf(expectedPairingPub, expectedPairingPub, expectedSessionPub), seenKeys.take(3))
+        } finally {
+            proxy.close()
+            server.close()
+            serverThread.join(2_000)
+        }
+    }
+
+    private fun writeWsFrame(out: java.io.OutputStream, opcode: Int, payload: ByteArray) {
+        out.write(0x80 or opcode)
+        when {
+            payload.size < 126 -> out.write(payload.size)
+            payload.size <= 0xFFFF -> {
+                out.write(126)
+                out.write((payload.size shr 8) and 0xFF)
+                out.write(payload.size and 0xFF)
+            }
+            else -> error("Payload too large for test helper")
+        }
+        out.write(payload)
+        out.flush()
+    }
+
+    private fun readWsFrame(input: java.io.InputStream): Pair<Int, ByteArray>? {
+        val b0 = input.read()
+        if (b0 < 0) return null
+        val b1 = input.read()
+        if (b1 < 0) return null
+        val opcode = b0 and 0x0F
+        val masked = (b1 and 0x80) != 0
+        var len = b1 and 0x7F
+        if (len == 126) {
+            len = (input.read() shl 8) or input.read()
+        } else if (len == 127) {
+            var l = 0L
+            repeat(8) { l = (l shl 8) or input.read().toLong() }
+            len = l.toInt()
+        }
+        val mask = if (masked) ByteArray(4).also { readFully(input, it) } else null
+        val payload = ByteArray(len).also { readFully(input, it) }
+        if (mask != null) {
+            for (i in payload.indices) {
+                payload[i] = (payload[i].toInt() xor mask[i % 4].toInt()).toByte()
+            }
+        }
+        return opcode to payload
+    }
+
+    private fun readFully(input: java.io.InputStream, buf: ByteArray) {
+        var off = 0
+        while (off < buf.size) {
+            val n = input.read(buf, off, buf.size - off)
+            if (n < 0) throw java.io.EOFException()
+            off += n
+        }
+    }
 }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -48,7 +49,7 @@ class RelayProxy(
 ) : Closeable {
     private val serverSocket = ServerSocket(0, 8, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
     private val scope = CoroutineScope(Dispatchers.IO + Job())
-    private val pairingDialAvailable = AtomicBoolean(pairingSecret != null)
+    private val pairingDialConsumed = AtomicBoolean(pairingSecret == null)
 
     val port: Int get() = serverSocket.localPort
     val origin: String get() = "https://127.0.0.1:$port"
@@ -68,110 +69,157 @@ class RelayProxy(
         }
     }
 
+    private class RelayRefusedException(val status: String) : IllegalStateException("Relay refused: $status")
+
+    private suspend fun openRelaySession(
+        sock: Socket,
+        secret: ByteArray?,
+    ): Pair<WebSocket, Tunnel.Transport> {
+        val activeDialKey = if (secret != null) RelayProof.pairingDialKey(secret) else dialKey
+        val wsUrl = buildDialUrl(relayEndpoint, routeBytes)
+        val proofName = RelayProof.proofName(relayEndpoint)
+        val tunnelReady = CompletableDeferred<Pair<WebSocket, Tunnel.Transport>>()
+        val frameDecoder = Tunnel.Frame.Decoder()
+        var initiator: Tunnel.Initiator? = null
+        var activeTransport: Tunnel.Transport? = null
+
+        val listener = object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                try {
+                    val msg = SheprdJson.decodeFromString<RelayControlMessage>(text)
+                    when (msg.t) {
+                        "challenge" -> {
+                            if (msg.version != null && msg.version != PROTOCOL_VERSION) {
+                                throw IllegalStateException("Unsupported relay protocol version: ${msg.version}")
+                            }
+                            val nonce = msg.nonce?.let { Base64Url.decode(it) }
+                                ?.takeIf { it.size == RelayProof.NONCE_LENGTH }
+                                ?: throw IllegalStateException("Bad relay challenge nonce")
+                            val signed = RelayProof.dialSigned(proofName, nonce, routeBytes)
+                            webSocket.send(RelayProof.Hello.sign(activeDialKey, signed).toJsonString())
+                        }
+                        "status" -> {
+                            val status = msg.status
+                                ?: throw IllegalStateException("Missing relay status")
+                            if (status != "ok") {
+                                tunnelReady.completeExceptionally(RelayRefusedException(status))
+                                webSocket.close(1000, "refused")
+                                return
+                            }
+                            if (secret != null) {
+                                pairingDialConsumed.set(true)
+                            }
+                            val (init, first) = if (secret != null) {
+                                Tunnel.Initiator.pairing(
+                                    local = tunnelLocalKey,
+                                    listenerX25519 = listenerIdentity.x25519,
+                                    listenerFingerprint = listenerIdentity.fingerprint,
+                                    route = routeBytes,
+                                    secret = secret,
+                                )
+                            } else {
+                                Tunnel.Initiator.session(
+                                    local = tunnelLocalKey,
+                                    listener = listenerIdentity,
+                                    route = routeBytes,
+                                )
+                            }
+                            initiator = init
+                            webSocket.send(Tunnel.Frame.encode(first).toByteString())
+                        }
+                        else -> {
+                            tunnelReady.completeExceptionally(
+                                IllegalStateException("Unexpected relay control message: ${msg.t}"),
+                            )
+                            webSocket.close(1002, "protocol error")
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(e)
+                    webSocket.close(1011, "protocol error")
+                }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                try {
+                    frameDecoder.push(bytes.toByteArray())
+                    while (true) {
+                        val frame = frameDecoder.next() ?: break
+                        val transport = activeTransport
+                        if (transport == null) {
+                            val init = initiator ?: throw IllegalStateException("Unexpected frame before ok")
+                            val (t, _) = init.finish(frame)
+                            activeTransport = t
+                            tunnelReady.complete(webSocket to t)
+                        } else {
+                            when (val opened = transport.open(frame)) {
+                                is Tunnel.Transport.Opened.Data -> {
+                                    sock.getOutputStream().write(opened.bytes)
+                                    sock.getOutputStream().flush()
+                                }
+                                Tunnel.Transport.Opened.Closed -> {
+                                    webSocket.close(1000, "closed")
+                                    sock.close()
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(e)
+                    webSocket.close(1011, "tunnel error")
+                    try { sock.close() } catch (_: Exception) {}
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(t)
+                if (activeTransport != null) {
+                    try { sock.close() } catch (_: Exception) {}
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (!tunnelReady.isCompleted) {
+                    tunnelReady.completeExceptionally(IllegalStateException("Relay closed before ready ($code)"))
+                }
+                if (activeTransport != null) {
+                    try { sock.close() } catch (_: Exception) {}
+                }
+            }
+        }
+
+        val ws = httpClient.newWebSocket(Request.Builder().url(wsUrl).build(), listener)
+        return try {
+            withTimeout(15_000L) { tunnelReady.await() }
+        } catch (e: Exception) {
+            ws.close(1000, "failed")
+            throw e
+        }
+    }
+
     private suspend fun bridgeSocket(socket: Socket) {
         socket.use { sock ->
             sock.tcpNoDelay = true
-            val secret = if (pairingSecret != null && pairingDialAvailable.compareAndSet(true, false)) {
-                pairingSecret
-            } else {
-                null
-            }
-            val activeDialKey = if (secret != null) RelayProof.pairingDialKey(secret) else dialKey
-            val wsUrl = buildDialUrl(relayEndpoint, routeBytes)
-            val proofName = RelayProof.proofName(relayEndpoint)
-            val tunnelReady = CompletableDeferred<Pair<WebSocket, Tunnel.Transport>>()
-            val frameDecoder = Tunnel.Frame.Decoder()
-            var initiator: Tunnel.Initiator? = null
-            var activeTransport: Tunnel.Transport? = null
-
-            val listener = object : WebSocketListener() {
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    try {
-                        val msg = SheprdJson.decodeFromString<RelayControlMessage>(text)
-                        when {
-                            msg.challenge != null -> {
-                                val nonce = Base64Url.decode(msg.challenge)
-                                    ?: throw IllegalStateException("Bad relay challenge nonce")
-                                val signed = RelayProof.dialSigned(proofName, nonce, routeBytes)
-                                webSocket.send(RelayProof.Hello.sign(activeDialKey, signed).toJsonString())
-                            }
-                            msg.status == "ready" -> {
-                                val (init, first) = if (secret != null) {
-                                    Tunnel.Initiator.pairing(
-                                        local = tunnelLocalKey,
-                                        listenerX25519 = listenerIdentity.x25519,
-                                        listenerFingerprint = listenerIdentity.fingerprint,
-                                        route = routeBytes,
-                                        secret = secret,
-                                    )
-                                } else {
-                                    Tunnel.Initiator.session(
-                                        local = tunnelLocalKey,
-                                        listener = listenerIdentity,
-                                        route = routeBytes,
-                                    )
-                                }
-                                initiator = init
-                                webSocket.send(Tunnel.Frame.encode(first).toByteString())
-                            }
-                            msg.error != null -> {
-                                tunnelReady.completeExceptionally(IllegalStateException("Relay refused: ${msg.error}"))
-                                webSocket.close(1000, "refused")
-                            }
-                        }
-                    } catch (e: Exception) {
-                        tunnelReady.completeExceptionally(e)
-                        webSocket.close(1011, "protocol error")
+            val usePairing = pairingSecret != null && !pairingDialConsumed.get()
+            val maxAttempts = if (usePairing) PAIRING_OFFLINE_RETRIES else 1
+            var session: Pair<WebSocket, Tunnel.Transport>? = null
+            for (attempt in 0 until maxAttempts) {
+                val secret = if (pairingSecret != null && !pairingDialConsumed.get()) pairingSecret else null
+                try {
+                    session = openRelaySession(sock, secret)
+                    break
+                } catch (e: RelayRefusedException) {
+                    if (secret != null && e.status == "offline" && attempt + 1 < maxAttempts && scope.isActive && !sock.isClosed) {
+                        delay(PAIRING_RETRY_DELAY_MS)
+                        continue
                     }
-                }
-
-                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                    try {
-                        frameDecoder.push(bytes.toByteArray())
-                        while (true) {
-                            val frame = frameDecoder.next() ?: break
-                            val transport = activeTransport
-                            if (transport == null) {
-                                val init = initiator ?: throw IllegalStateException("Unexpected frame before ready")
-                                val (t, _) = init.finish(frame)
-                                activeTransport = t
-                                tunnelReady.complete(webSocket to t)
-                            } else {
-                                when (val opened = transport.open(frame)) {
-                                    is Tunnel.Transport.Opened.Data -> {
-                                        sock.getOutputStream().write(opened.bytes)
-                                        sock.getOutputStream().flush()
-                                    }
-                                    Tunnel.Transport.Opened.Closed -> {
-                                        webSocket.close(1000, "closed")
-                                        sock.close()
-                                    }
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(e)
-                        webSocket.close(1011, "tunnel error")
-                        try { sock.close() } catch (_: Exception) {}
-                    }
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    if (!tunnelReady.isCompleted) tunnelReady.completeExceptionally(t)
-                    try { sock.close() } catch (_: Exception) {}
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    if (!tunnelReady.isCompleted) {
-                        tunnelReady.completeExceptionally(IllegalStateException("Relay closed before ready ($code)"))
-                    }
-                    try { sock.close() } catch (_: Exception) {}
+                    return
+                } catch (_: Exception) {
+                    return
                 }
             }
-
-            val ws = httpClient.newWebSocket(Request.Builder().url(wsUrl).build(), listener)
+            val (ws, transport) = session ?: return
             try {
-                val (_, transport) = withTimeout(15_000L) { tunnelReady.await() }
                 val buf = ByteArray(Tunnel.Transport.MAX_DATA)
                 val input = sock.getInputStream()
                 while (scope.isActive && !sock.isClosed) {
@@ -198,16 +246,25 @@ class RelayProxy(
 
     @Serializable
     private data class RelayControlMessage(
-        val challenge: String? = null,
+        val t: String? = null,
+        val nonce: String? = null,
+        val version: Int? = null,
         val status: String? = null,
-        val error: String? = null,
     )
 
     companion object {
+        private const val PROTOCOL_VERSION = 1
+        private const val PAIRING_OFFLINE_RETRIES = 20
+        private const val PAIRING_RETRY_DELAY_MS = 250L
+
         fun buildDialUrl(endpoint: String, routeBytes: ByteArray): String {
-            val base = endpoint.trimEnd('/')
-                .replaceFirst("https://", "wss://")
-                .replaceFirst("http://", "ws://")
+            val trimmed = endpoint.trim().trimEnd('/')
+            val base = when {
+                trimmed.startsWith("https://", ignoreCase = true) -> "wss://" + trimmed.substring("https://".length)
+                trimmed.startsWith("http://", ignoreCase = true) -> "ws://" + trimmed.substring("http://".length)
+                trimmed.startsWith("wss://", ignoreCase = true) || trimmed.startsWith("ws://", ignoreCase = true) -> trimmed
+                else -> "wss://$trimmed"
+            }
             return "$base/v1/dial/${Base64Url.encode(routeBytes)}"
         }
 
