@@ -23,12 +23,45 @@ extension Fleet {
     }
 
     /// Stars or unstars the agent in `key`'s pane on its computer, which
-    /// every device then lists first.
+    /// every device then lists first. Updates optimistically so taps respond
+    /// immediately and reverts if the computer refuses or cannot be reached.
     func setFavorite(_ favorite: Bool, for key: PaneKey) async throws {
-        let pane = key.pane
-        try await call(key.device) { client, token in
-            try await client.setFavorite(favorite, pane: pane, bearer: token)
+        if demo {
+            setDemoFavorite(favorite, for: key)
+            return
         }
+        let token = pendingFavorites.begin(key, favorite: favorite)
+        let pane = key.pane
+        do {
+            try await call(key.device) { client, bearer in
+                try await client.setFavorite(favorite, pane: pane, bearer: bearer)
+            }
+            let current = machines.first { $0.id == key.device }?.home.flatMap { Self.favoriteState(for: pane, in: $0) }
+            pendingFavorites.confirm(key, token: token, matchesServer: current == favorite)
+        } catch {
+            pendingFavorites.fail(key, token: token)
+            throw error
+        }
+    }
+
+    /// Drops pending favorite overrides for `device` once `home` reflects
+    /// them or no longer lists the pane.
+    func settleFavorites(for device: String, home: Home) {
+        pendingFavorites.settle(where: { $0.device == device }) { key in
+            Self.favoriteState(for: key.pane, in: home)
+        }
+    }
+
+    private static func favoriteState(for pane: String, in home: Home) -> Bool? {
+        for workspace in home.workspaces {
+            if let chat = workspace.chats.first(where: { $0.pane == pane }) {
+                return chat.favorite == true
+            }
+            if let terminal = workspace.terminals.first(where: { $0.agent?.pane == pane }) {
+                return terminal.agent?.favorite == true
+            }
+        }
+        return nil
     }
 
     /// Marks `keys` read or unread, one request per computer.

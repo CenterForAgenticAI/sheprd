@@ -55,6 +55,18 @@ struct ChatScreen: View {
         item?.chat.title ?? terminal?.title ?? title
     }
 
+    /// The star state for the chat or terminal agent being read; `nil`
+    /// until its computer's home names the pane.
+    private var favoriteTarget: FavoriteTarget? {
+        if let item {
+            return FavoriteTarget(key: item.key, favorite: item.chat.favorite == true)
+        }
+        if let terminal, let pane = terminal.agent?.pane {
+            return FavoriteTarget(key: PaneKey(device: terminal.computer.device, pane: pane), favorite: terminal.agent?.favorite == true)
+        }
+        return nil
+    }
+
     private var promptCount: Int {
         store?.transcript.map { ChatTurns.promptCount(in: $0.entries) } ?? 0
     }
@@ -97,6 +109,7 @@ struct ChatScreen: View {
                     terminal: terminal,
                     name: name,
                     subtitle: subtitle,
+                    favorite: favoriteTarget,
                     canOpenSession: terminal == nil,
                     openSession: { showingSession = true },
                     filter: $filter,
@@ -348,6 +361,7 @@ private struct ChatDocument: View {
     let terminal: TerminalItem?
     let name: String
     let subtitle: String
+    let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
@@ -520,8 +534,10 @@ private struct ChatDocument: View {
                 ChatTitleRibbon(
                     title: LockState.shared.hidesNames ? "Sheprd" : name,
                     subtitle: subtitle,
+                    favorite: favorite,
                     canOpenSession: canOpenSession,
-                    openSession: openSession
+                    openSession: openSession,
+                    toggleFavorite: { if let favorite { model.toggleFavorite(favorite) } }
                 )
                 if !filter.promptsOnly, let prompt, promptAbove, let latestId = latestTurnId {
                     PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
@@ -684,8 +700,10 @@ private struct ActiveToolbarGlass: ViewModifier {
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
+    let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
+    let toggleFavorite: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -706,6 +724,19 @@ private struct ChatTitleRibbon: View {
             .accessibilityIdentifier("chat-session-title")
             .disabled(!canOpenSession)
             .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
+            if let favorite {
+                Button(action: toggleFavorite) {
+                    FavoriteStarIcon(favorite: favorite.favorite)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .haptic(.selection, trigger: favorite.favorite)
+                .accessibilityIdentifier("chat-favorite-button")
+                .accessibilityLabel(favorite.favorite ? "Remove from Favorites" : "Add to Favorites")
+                .accessibilityAddTraits(favorite.favorite ? .isSelected : [])
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)

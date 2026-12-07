@@ -64,3 +64,51 @@ struct AgentFavoritesWireTests {
         #expect(workspace.terminals.first?.agent?.favorite == true)
     }
 }
+
+struct PendingFavoritesTests {
+    @Test func togglesOptimisticallyAndSettlesWithHome() {
+        var pending = PendingFavorites<String>()
+        #expect(!pending.favorite(for: "d1/p1", server: false))
+
+        let token = pending.begin("d1/p1", favorite: true)
+        #expect(pending.favorite(for: "d1/p1", server: true))
+        #expect(pending.favorite(for: "d1/p1", server: false))
+
+        // A stale home still carrying false does not revert the optimistic star.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
+        #expect(pending.favorite(for: "d1/p1", server: false))
+
+        pending.confirm("d1/p1", token: token, matchesServer: false)
+        #expect(pending.favorite(for: "d1/p1", server: false))
+
+        // Once home reflects true, the override settles and future server changes show through.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
+        #expect(!pending.favorite(for: "d1/p1", server: false))
+    }
+
+    @Test func failureRevertsOnlyMatchingToken() {
+        var pending = PendingFavorites<String>()
+        let first = pending.begin("d1/p1", favorite: true)
+        let second = pending.begin("d1/p1", favorite: false)
+
+        // Late failure from the first tap must not clobber the second tap.
+        pending.fail("d1/p1", token: first)
+        #expect(!pending.favorite(for: "d1/p1", server: true))
+
+        pending.fail("d1/p1", token: second)
+        #expect(pending.favorite(for: "d1/p1", server: true))
+    }
+
+    @Test func settleDropsMissingPaneAndForgetDropsDevice() {
+        var pending = PendingFavorites<String>()
+        _ = pending.begin("d1/p1", favorite: true)
+        _ = pending.begin("d2/p2", favorite: true)
+
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in nil })
+        #expect(!pending.favorite(for: "d1/p1", server: false))
+        #expect(pending.favorite(for: "d2/p2", server: false))
+
+        pending.forget { $0.hasPrefix("d2/") }
+        #expect(!pending.favorite(for: "d2/p2", server: false))
+    }
+}

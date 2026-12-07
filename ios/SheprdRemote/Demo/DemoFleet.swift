@@ -34,6 +34,25 @@ enum DemoFleet {
         }
     }
 
+    /// Stars or unstars an agent in the in-memory demo, just as a paired
+    /// computer reports it in the next home it sends.
+    static func setFavorite(_ favorite: Bool, for key: PaneKey, in machines: inout [Fleet.Machine]) {
+        guard let machine = machines.firstIndex(where: { $0.id == key.device }),
+              var home = machines[machine].home else { return }
+        for workspace in home.workspaces.indices {
+            if let chat = home.workspaces[workspace].chats.firstIndex(where: { $0.pane == key.pane }) {
+                home.workspaces[workspace].chats[chat].favorite = favorite
+                machines[machine].home = home
+                return
+            }
+            if let terminal = home.workspaces[workspace].terminals.firstIndex(where: { $0.agent?.pane == key.pane }) {
+                home.workspaces[workspace].terminals[terminal].agent?.favorite = favorite
+                machines[machine].home = home
+                return
+            }
+        }
+    }
+
     /// What a demo chat shows when opened; nil for any other chat. The
     /// longer ones are the simulator loop's samples.
     static func transcript(_ key: PaneKey, now: Date = .now) -> Transcript? {
