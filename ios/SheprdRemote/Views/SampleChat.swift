@@ -6,6 +6,9 @@ import SheprdRemoteCore
 
 extension PaneKey {
     static let sample = PaneKey(device: "sample", pane: "sample")
+    #if DEBUG
+    static let benchSample = PaneKey(device: "sample", pane: "bench")
+    #endif
 }
 
 extension Transcript {
@@ -97,4 +100,94 @@ extension Transcript {
             return Entry(id: EntryId(id + UInt64(offset)), kind: .tool(decoded))
         }
     }
+
+    #if DEBUG
+    /// A long, realistic multi-turn coding chat for scroll benchmarking
+    /// (`-sampleChat bench`): 5 rich turns (~100+ markdown blocks with
+    /// headings, paragraphs, inline code, lists, code blocks, quotes,
+    /// folded tool steps, and folded diffs).
+    static var benchSample: Transcript {
+        var transcript = Transcript(agent: "Claude Code")
+        transcript.status = .idle
+        var nextID: UInt64 = 1
+        var entries: [Entry] = []
+        let topics = [
+            ("Profile the scroll hitches in the iOS client", "HomeListController.swift", "UITableView"),
+            ("Fix relay reconnection drops after wake from sleep", "RelaySession.swift", "NWConnection"),
+            ("Add incremental diff caching for large workspaces", "ChangesScreen.swift", "ChangeList"),
+            ("Make markdown rendering fast during live streaming", "ChatTableController.swift", "NSAttributedString"),
+            ("Ensure keyboard avoidance never jumps while reading", "Composer.swift", "UITextView"),
+        ]
+        let endedMs = UInt64(Date.now.addingTimeInterval(-120).timeIntervalSince1970 * 1000)
+        for (turnIndex, topic) in topics.enumerated() {
+            entries.append(Entry(id: EntryId(nextID), kind: .user(text: """
+            \(topic.0). Check why frames drop above 16.6 ms when scrolling fast \
+            through long transcripts, measure with Instruments first, and keep \
+            memory bounded under \(50 + turnIndex * 10) MB.
+            """, files: 0)))
+            nextID += 1
+            let edits = sampleEdits(from: nextID)
+            entries.append(contentsOf: edits)
+            nextID += UInt64(edits.count + 2)
+            let answer = """
+            ## Root cause in `\(topic.1)`
+
+            Profiling with Time Profiler showed two main bottlenecks during rapid \
+            flings: repeated **SwiftUI view-graph invalidation** on every 300 ms \
+            status report, and on-the-fly layout measurement inside `\(topic.2)`.
+
+            > Every frame spent 12–28 ms inside `AG::Graph::UpdateStack::update()` \
+            > and trait propagation even when none of the visible rows changed.
+
+            ### Measured breakdown
+
+            - **Inline parsing**: `InlineMarkdown.attributed(_:)` ran on every body \
+            re-evaluation instead of caching the finished `NSAttributedString` per \
+            style and content hash.
+            - **Height estimation**: self-sizing cells re-measured multiline text \
+            during fast scrolling, causing content-offset jitter near the bottom.
+            - **Trait cascades**: reading `@Observable` properties inside \
+            `updateUIViewController` made SwiftUI push trait changes down every \
+            mounted cell on each tick.
+
+            ```swift
+            // Cache measured heights per (rowID, width, styleVersion) so
+            // tableView(_:heightForRowAt:) returns in O(1) while scrolling.
+            func height(for id: RowID, width: CGFloat) -> CGFloat {
+                if let cached = heights[id] { return cached }
+                let h = measure(id, width: width)
+                heights[id] = h
+                return h
+            }
+            ```
+
+            ### Changes applied
+
+            1. Moved `\(topic.1)` to a dedicated `UITableView` backed by a diffable \
+            data source and `ModelFollower` outside SwiftUI's dependency graph.
+            2. Deferred live updates while dragging, tracking, or decelerating so \
+            nothing jumps under the user's finger.
+            3. Pre-rendered recurring icons, badges, and rounded backgrounds into \
+            shared bitmaps keyed by trait collection.
+
+            ### Verification
+
+            - Ran the simulator scroll benchmark across 3 fresh launches (`-O`).
+            - Verified light mode, dark mode, and Dynamic Type scaling in \
+            `\(topic.1)`.
+            - Checked `git diff --check` and `just check-file-size` with zero \
+            warnings.
+            """
+            entries.append(Entry(id: EntryId(nextID), kind: .agent(text: answer)))
+            nextID += 1
+            if let data = #"{"duration_ms":\#(95000 + turnIndex * 14000),"ended_ms":\#(endedMs),"end":"done"}"#.data(using: .utf8),
+               let summary = try? JSONDecoder().decode(TurnSummary.self, from: data) {
+                entries.append(Entry(id: EntryId(nextID), kind: .turn(summary)))
+                nextID += 1
+            }
+        }
+        transcript.entries = entries
+        return transcript
+    }
+    #endif
 }

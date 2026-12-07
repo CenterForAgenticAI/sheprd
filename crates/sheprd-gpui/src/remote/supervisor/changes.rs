@@ -205,6 +205,20 @@ fn change_layout(cx: &mut App, ask: &layout::Ask) -> Option<layout::Answer> {
             return answer;
         }
     }
+    // A saved tab of a workspace no window has shown since starting is in
+    // none of them yet: the first window loads it from the store and makes
+    // the change there, as it would once shown.
+    if ask.tab != 0
+        && let Some(window) = MainWindow::all(cx).into_iter().next()
+    {
+        let made = window.update(cx, |this, window, cx| {
+            this.load_core_tab(crate::browser::TabId::from(ask.tab), cx);
+            this.phone_layout(ask, window, cx)
+        });
+        if let Ok(Some(answer)) = made {
+            return answer;
+        }
+    }
     Some(layout::Answer::Failed(layout::Failure::Gone))
 }
 
