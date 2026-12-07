@@ -245,6 +245,7 @@ fn chats_jump_to_new_output_unless_glide_is_on() {
 
 mod agents;
 mod auto_accept;
+mod auto_rename_spaces;
 mod code;
 mod launcher;
 

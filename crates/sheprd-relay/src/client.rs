@@ -17,7 +17,9 @@ use quinn::{ClientConfig, Connection, Endpoint, RecvStream, SendStream};
 use std::{net::SocketAddr, sync::Arc};
 
 mod reach;
-pub use reach::{first_reachable, reach, reach_listen, reach_pinned, reach_share};
+pub use reach::{
+    first_reachable, reach, reach_listen, reach_listen_info, reach_pinned, reach_share,
+};
 
 /// Why reaching a relay, or a step on it, failed.
 #[derive(Debug, thiserror::Error)]

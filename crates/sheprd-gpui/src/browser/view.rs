@@ -437,8 +437,10 @@ impl SheprdWindow {
                     Some(favicon) => self.page_favicon(id, favicon, window, cx),
                     None => self.page_posted(id, &body, from, window, cx),
                 },
-                #[cfg(target_os = "macos")]
-                Event::Captured(id, capture, tiff) => self.page_captured(id, capture, tiff, cx),
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                Event::Captured(id, capture, captured) => {
+                    self.page_captured(id, capture, captured, cx);
+                }
                 Event::NewWindow(id, url) => {
                     if let Ok(url) = WebUrl::try_from(url.as_str())
                         && let Some((Some(group), opened)) = self.open_beside(id, url, cx)

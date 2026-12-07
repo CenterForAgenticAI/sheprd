@@ -11,6 +11,12 @@ pub(super) enum Message {
     Bytes(Vec<u8>),
     Resize(sheprd_backend::Size),
     Exit(sheprd_backend::Exit),
+    /// The control client ended without its pane reporting its death. tmux
+    /// prints the same bare `%exit` when the session ended and when its
+    /// server was stopped; `server_gone` is set only when it said so.
+    Closed {
+        server_gone: bool,
+    },
     Failed(Error),
     /// Ends an idle `next(timeout)` wait early so queued commands run at once.
     Wake,
@@ -361,7 +367,8 @@ pub(super) fn read(
                 return Ok(());
             }
         } else if line == b"%exit" || line.starts_with(b"%exit ") {
-            let _ = send.send(Message::Exit(sheprd_backend::Exit::default()));
+            let server_gone = line.starts_with(b"%exit server exited");
+            let _ = send.send(Message::Closed { server_gone });
             return Ok(());
         }
     }
