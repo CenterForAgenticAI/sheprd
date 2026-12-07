@@ -386,6 +386,7 @@ private struct ChatDocument: View {
                     RunningCapsule(startedMs: observer.turnStartedMs, tools: observer.workingTools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                authOverlay
                 Composer(
                     key: key,
                     store: store,
@@ -448,6 +449,17 @@ private struct ChatDocument: View {
 
     private func unqueue(_ queued: Queued) {
         Task { problem = await model.fleet.send(.unqueue(queued.id), to: key) }
+    }
+
+    @ViewBuilder
+    private var authOverlay: some View {
+        if let auth = observer.auth {
+            AgentAuthCard(auth: auth) { command in
+                Task { problem = await model.fleet.send(command, to: key) }
+            }
+            .frame(maxWidth: Self.readableWidth + 40)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func sendNow(_ queued: Queued) {
