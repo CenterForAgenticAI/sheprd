@@ -269,12 +269,13 @@ impl FcmConfig {
     }
 }
 
-/// A `.json` file in `fcm/` other than `config.json`: something before the
-/// extension and no path separator. `install-secrets.sh` copies `fcm/*.json`,
-/// so a file named otherwise would pass `--check` here and be left behind on
-/// the droplet.
+/// A non-hidden `.json` file in `fcm/` other than `config.json`: something
+/// before the extension, no leading dot, and no path separator.
+/// `install-secrets.sh` copies `fcm/*.json`, which skips dotfiles, so a file
+/// named otherwise would pass `--check` here and be left behind on the droplet.
 fn service_account_file_name(file: &str) -> bool {
     file != CONFIG_FILE
+        && !file.starts_with('.')
         && file
             .strip_suffix(".json")
             .is_some_and(|stem| !stem.is_empty())

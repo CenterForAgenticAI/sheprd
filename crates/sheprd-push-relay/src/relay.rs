@@ -168,13 +168,16 @@ pub struct AttestRequest {
 /// `POST /v1/attest/android`, as Android Keystore Key Attestation gives its
 /// parts: the X.509 certificate chain in standard base64 (leaf first), the
 /// challenge as the relay sent it (whose SHA-256 is `attestationChallenge`),
-/// and the key id (`SHA-256(uncompressed P-256 public key)` in standard base64).
+/// the key id (`SHA-256(uncompressed P-256 public key)` in standard base64),
+/// and an optional `package_name` to disambiguate shared-UID apps.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AndroidAttestRequest {
     pub certificates: Vec<String>,
     pub challenge: String,
     pub key_id: String,
+    #[serde(default)]
+    pub package_name: Option<String>,
 }
 
 /// What an attested phone gets: a credential for its handles, and the key
@@ -523,7 +526,13 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         }
         let client_data_hash: [u8; 32] = Sha256::digest(&request.challenge).into();
         let attested = verifier
-            .verify(&chain, &key_id, &client_data_hash, now_s)
+            .verify_package(
+                &chain,
+                &key_id,
+                &client_data_hash,
+                now_s,
+                request.package_name.as_deref(),
+            )
             .map_err(|error: attest::Error| {
                 tracing::info!(%error, "refused an Android attestation");
                 Reply::Refused

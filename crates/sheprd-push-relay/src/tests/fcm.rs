@@ -86,11 +86,14 @@ fn der_octets(bytes: &[u8]) -> Vec<u8> {
 fn key_description_der(
     security_level: u8,
     challenge_hash: &[u8],
-    package_name: &str,
+    packages: &[&str],
     sig_digest: &[u8],
 ) -> Vec<u8> {
-    let pkg_info = der_seq(&[der_octets(package_name.as_bytes()), der_int(1)]);
-    let app_id = der_seq(&[der_set(&[pkg_info]), der_set(&[der_octets(sig_digest)])]);
+    let pkg_infos: Vec<Vec<u8>> = packages
+        .iter()
+        .map(|name| der_seq(&[der_octets(name.as_bytes()), der_int(1)]))
+        .collect();
+    let app_id = der_seq(&[der_set(&pkg_infos), der_set(&[der_octets(sig_digest)])]);
     // Context-specific constructed tag [709]: 0xbf 0x85 0x45
     let tag_709 = der_tlv(&[0xbf, 0x85, 0x45], &der_octets(&app_id));
     let software_enforced = der_seq(&[tag_709]);
@@ -170,6 +173,16 @@ impl AndroidPki {
         package_name: &str,
         sig_digest: &[u8],
     ) -> (Vec<Vec<u8>>, [u8; 32]) {
+        self.attest_chain_packages(security_level, challenge, &[package_name], sig_digest)
+    }
+
+    pub(super) fn attest_chain_packages(
+        &self,
+        security_level: u8,
+        challenge: &str,
+        packages: &[&str],
+        sig_digest: &[u8],
+    ) -> (Vec<Vec<u8>>, [u8; 32]) {
         let leaf_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let mut leaf_params = CertificateParams::default();
         leaf_params.is_ca = IsCa::NoCa;
@@ -183,7 +196,7 @@ impl AndroidPki {
         let challenge_hash: [u8; 32] = Sha256::digest(challenge.as_bytes()).into();
         let ext = CustomExtension::from_oid_content(
             &[1, 3, 6, 1, 4, 1, 11_129, 2, 1, 17],
-            key_description_der(security_level, &challenge_hash, package_name, sig_digest),
+            key_description_der(security_level, &challenge_hash, packages, sig_digest),
         );
         leaf_params.custom_extensions.push(ext);
 
@@ -432,6 +445,7 @@ async fn android_attest_endpoint_issues_credential_that_delivers_fcm_push() {
         certificates: chain.iter().map(|c| STANDARD.encode(c)).collect(),
         challenge: challenge.clone(),
         key_id: STANDARD.encode(key_id),
+        package_name: None,
     };
     let issued = relay.attest_android(source(), &req, NOW_MS).unwrap();
     assert_eq!(

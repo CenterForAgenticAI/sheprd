@@ -125,6 +125,21 @@ impl AndroidVerifier {
         client_data_hash: &[u8; 32],
         now_s: u64,
     ) -> Result<AndroidAttested, Error> {
+        self.verify_package(chain, key_id, client_data_hash, now_s, None)
+    }
+
+    /// Checks `chain` as [`Self::verify`] does, selecting `requested_package`
+    /// when provided. When `requested_package` is `None`, the attestation must
+    /// match exactly one configured app so shared-UID packages cannot silently
+    /// receive another app's credential or policy.
+    pub fn verify_package(
+        &self,
+        chain: &[Vec<u8>],
+        key_id: &KeyId,
+        client_data_hash: &[u8; 32],
+        now_s: u64,
+        requested_package: Option<&str>,
+    ) -> Result<AndroidAttested, Error> {
         if !(MIN_CHAIN..=MAX_CHAIN).contains(&chain.len()) || self.roots.is_empty() {
             return Err(Error::Format);
         }
@@ -190,11 +205,28 @@ impl AndroidVerifier {
         if parsed.challenge != client_data_hash {
             return Err(Error::Nonce);
         }
-        let app = self
-            .apps
-            .iter()
-            .find(|app| parsed.packages.contains(&app.package_name.as_bytes()))
-            .ok_or(Error::App)?;
+        let app = match requested_package {
+            Some(package_name) => {
+                if !parsed.packages.contains(&package_name.as_bytes()) {
+                    return Err(Error::App);
+                }
+                self.apps
+                    .iter()
+                    .find(|app| app.package_name == package_name)
+                    .ok_or(Error::App)?
+            }
+            None => {
+                let mut matches = self
+                    .apps
+                    .iter()
+                    .filter(|app| parsed.packages.contains(&app.package_name.as_bytes()));
+                let first = matches.next().ok_or(Error::App)?;
+                if matches.next().is_some() {
+                    return Err(Error::App);
+                }
+                first
+            }
+        };
         if !app.allow_software && !parsed.security_level.is_hardware() {
             return Err(Error::SecurityLevel);
         }

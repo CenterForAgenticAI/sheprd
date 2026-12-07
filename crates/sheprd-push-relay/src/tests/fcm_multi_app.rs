@@ -82,6 +82,7 @@ fn attest_android_for(
         certificates: chain.iter().map(|c| STANDARD.encode(c)).collect(),
         challenge,
         key_id: STANDARD.encode(key_id),
+        package_name: None,
     };
     fixture
         .relay
@@ -238,6 +239,121 @@ fn android_verifier_enforces_per_app_signers_and_software_policy() {
     assert_eq!(attested.security_level, SecurityLevel::Software);
 }
 
+#[tokio::test]
+async fn shared_uid_attestation_requires_package_name_and_honors_selected_policy() {
+    let pki = AndroidPki::new();
+    let shared_sig = ANDROID_SIG;
+    let verifier = AndroidVerifier::with_apps(
+        vec![
+            AndroidApp {
+                allow_software: false,
+                package_name: ANDROID_PKG.to_owned(),
+                signature_digests: vec![shared_sig],
+            },
+            AndroidApp {
+                allow_software: true,
+                package_name: SECOND_ANDROID_PKG.to_owned(),
+                signature_digests: vec![shared_sig],
+            },
+        ],
+        vec![pki.root_der.clone()],
+    );
+    let challenge = issuer().challenge(NOW_S).unwrap();
+    let hash: [u8; 32] = Sha256::digest(challenge.as_bytes()).into();
+
+    // Shared-UID attestation listing both configured packages is ambiguous without package_name.
+    let (hw_chain, hw_key) = pki.attest_chain_packages(
+        1,
+        &challenge,
+        &[ANDROID_PKG, SECOND_ANDROID_PKG],
+        &shared_sig,
+    );
+    assert_eq!(
+        verifier.verify_package(&hw_chain, &hw_key, &hash, NOW_S, None),
+        Err(AttestError::App)
+    );
+    // Requesting the second package explicitly selects it instead of the first.
+    let attested = verifier
+        .verify_package(&hw_chain, &hw_key, &hash, NOW_S, Some(SECOND_ANDROID_PKG))
+        .unwrap();
+    assert_eq!(attested.app, AppId::of(SECOND_ANDROID_PKG));
+
+    // Software-level shared-UID attestation honors the selected package's own policy.
+    let (sw_chain, sw_key) = pki.attest_chain_packages(
+        0,
+        &challenge,
+        &[ANDROID_PKG, SECOND_ANDROID_PKG],
+        &shared_sig,
+    );
+    assert_eq!(
+        verifier.verify_package(&sw_chain, &sw_key, &hash, NOW_S, Some(ANDROID_PKG)),
+        Err(AttestError::SecurityLevel)
+    );
+    let sw_attested = verifier
+        .verify_package(&sw_chain, &sw_key, &hash, NOW_S, Some(SECOND_ANDROID_PKG))
+        .unwrap();
+    assert_eq!(sw_attested.app, AppId::of(SECOND_ANDROID_PKG));
+    assert_eq!(sw_attested.security_level, SecurityLevel::Software);
+
+    // Requesting a configured package absent from the attestation is refused.
+    let (single_chain, single_key) = pki.attest_chain(1, &challenge, ANDROID_PKG, &shared_sig);
+    assert_eq!(
+        verifier.verify_package(
+            &single_chain,
+            &single_key,
+            &hash,
+            NOW_S,
+            Some(SECOND_ANDROID_PKG),
+        ),
+        Err(AttestError::App)
+    );
+
+    // End-to-end through Relay::attest_android with package_name routes to the second app.
+    let mut fixture = fixture();
+    fixture.relay = fixture.relay.with_android(verifier);
+    let c1 = fixture.relay.challenge(source(), NOW_MS).unwrap();
+    let (chain1, key1) =
+        pki.attest_chain_packages(1, &c1, &[ANDROID_PKG, SECOND_ANDROID_PKG], &shared_sig);
+    let ambiguous = AndroidAttestRequest {
+        certificates: chain1.iter().map(|c| STANDARD.encode(c)).collect(),
+        challenge: c1,
+        key_id: STANDARD.encode(key1),
+        package_name: None,
+    };
+    assert_eq!(
+        fixture.relay.attest_android(source(), &ambiguous, NOW_MS),
+        Err(Reply::Refused)
+    );
+
+    let c2 = fixture.relay.challenge(source(), NOW_MS).unwrap();
+    let (chain2, key2) =
+        pki.attest_chain_packages(0, &c2, &[ANDROID_PKG, SECOND_ANDROID_PKG], &shared_sig);
+    let selected = AndroidAttestRequest {
+        certificates: chain2.iter().map(|c| STANDARD.encode(c)).collect(),
+        challenge: c2,
+        key_id: STANDARD.encode(key2),
+        package_name: Some(SECOND_ANDROID_PKG.to_owned()),
+    };
+    let issued = fixture
+        .relay
+        .attest_android(source(), &selected, NOW_MS)
+        .unwrap();
+    let handle = fcm_handle(
+        &issued.credential,
+        "alert",
+        &"99".repeat(16),
+        SAMPLE_FCM_TOKEN,
+    );
+    assert_eq!(
+        fixture
+            .relay
+            .push(source(), request(handle, PushType::Alert), NOW_MS)
+            .await,
+        Reply::Delivered
+    );
+    assert_eq!(fixture.apple.fcm_apps(), [AppId::of(SECOND_ANDROID_PKG)]);
+}
+
 #[test]
 fn fcm_config_loads_multi_app_list_with_shared_and_separate_service_accounts() {
     let pki = AndroidPki::new();
@@ -351,9 +467,10 @@ fn fcm_config_refuses_invalid_multi_app_lists() {
         Err(FcmError::Environment { app: 2 })
     ));
 
-    // Invalid service_account_file names (path traversal, config.json itself, non-.json)
+    // Invalid service_account_file names (path traversal, config.json itself, hidden, non-.json)
     for bad in [
         "config.json",
+        ".firebase.json",
         "../other.json",
         "sub/sa.json",
         "sa.pem",
