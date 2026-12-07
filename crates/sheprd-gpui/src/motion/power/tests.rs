@@ -164,7 +164,7 @@ fn sysfs_usb_and_usb_c_charging_count_as_external_power() {
         let dir = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
         write_supply(
             dir.path(),
-            "ucsi-source-psy-USBC000:001",
+            "ucsi-source-psy-USBC000-001",
             &[("type", usb_type), ("online", "1\n")],
         );
         write_supply(
@@ -187,7 +187,7 @@ fn sysfs_usb_and_usb_c_charging_count_as_external_power() {
         // Unplugged USB-C charger with unknown battery status => on battery.
         write_supply(
             dir.path(),
-            "ucsi-source-psy-USBC000:001",
+            "ucsi-source-psy-USBC000-001",
             &[("type", usb_type), ("online", "0\n")],
         );
         write_supply(
