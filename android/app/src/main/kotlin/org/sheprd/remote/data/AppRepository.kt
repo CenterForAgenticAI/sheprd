@@ -53,6 +53,7 @@ data class UserSettings(
     val githubToken: String = "",
     val githubHost: String = "github.com",
     val githubLogin: String = "",
+    val recentAgent: String = "",
 ) {
     companion object {
         val defaultRelays = listOf(
@@ -97,6 +98,7 @@ class AppRepository(private val context: Context) {
             githubToken = p[KEY_GH_TOKEN] ?: "",
             githubHost = p[KEY_GH_HOST] ?: "github.com",
             githubLogin = p[KEY_GH_LOGIN] ?: "",
+            recentAgent = p[KEY_RECENT_AGENT] ?: "",
         )
     }
 
@@ -128,6 +130,7 @@ class AppRepository(private val context: Context) {
                 githubToken = p[KEY_GH_TOKEN] ?: "",
                 githubHost = p[KEY_GH_HOST] ?: "github.com",
                 githubLogin = p[KEY_GH_LOGIN] ?: "",
+                recentAgent = p[KEY_RECENT_AGENT] ?: "",
             )
             val next = transform(current)
             p[KEY_APPEARANCE] = next.appearance.name
@@ -154,6 +157,7 @@ class AppRepository(private val context: Context) {
             p[KEY_GH_TOKEN] = next.githubToken
             p[KEY_GH_HOST] = next.githubHost
             p[KEY_GH_LOGIN] = next.githubLogin
+            p[KEY_RECENT_AGENT] = next.recentAgent
         }
     }
 
@@ -210,5 +214,6 @@ class AppRepository(private val context: Context) {
         private val KEY_GH_TOKEN = stringPreferencesKey("github_token")
         private val KEY_GH_HOST = stringPreferencesKey("github_host")
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
+        private val KEY_RECENT_AGENT = stringPreferencesKey("recent_agent")
     }
 }

@@ -46,6 +46,8 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.favoriteState
+import org.sheprd.model.withFavorite
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.TermAction
 import org.sheprd.model.TermPrompt
@@ -64,89 +66,6 @@ import org.sheprd.remote.system.NeedsYouWidget
 import org.sheprd.remote.system.SheprdNotifications
 import org.sheprd.voice.VoiceCatalog
 import java.util.concurrent.ConcurrentHashMap
-
-enum class MachineLinkState {
-    ONLINE,
-    CONNECTING,
-    OFFLINE,
-    REVOKED,
-    OUTDATED,
-}
-
-data class MachineState(
-    val computer: Computer,
-    val status: MachineLinkState = MachineLinkState.CONNECTING,
-    val activeOrigin: String? = null,
-    val home: Home? = null,
-    val diagnostic: String? = null,
-) {
-    val presentedStatus: MachineLinkState
-        get() = if (home?.needsUpdate == true) MachineLinkState.OUTDATED else status
-}
-
-data class ChatViewState(
-    val key: PaneKey,
-    val transcript: Transcript? = null,
-    val cursor: Cursor? = null,
-    val connected: Boolean = false,
-    val problem: String? = null,
-)
-
-data class TermViewState(
-    val key: PaneKey,
-    val screen: TermScreen? = null,
-    val size: TermSize? = null,
-    val problem: String? = null,
-)
-
-sealed class PairingState {
-    data object Idle : PairingState()
-    data class Claiming(val origin: String) : PairingState()
-    data class WaitingApproval(val computerName: String, val code: String) : PairingState()
-    data class Paired(val computer: Computer) : PairingState()
-    data class Failed(val message: String) : PairingState()
-}
-
-data class FleetUiState(
-    val machines: List<MachineState> = emptyList(),
-    val demoMode: Boolean = false,
-    val syncing: Boolean = false,
-    val notice: String? = null,
-    val fleetStatus: FleetStatus = FleetStatus(),
-    val pullRequests: PullRequestLists? = null,
-    val pullRequestsLoading: Boolean = false,
-    val pullRequestsError: String? = null,
-) {
-    val hasComputers: Boolean get() = machines.isNotEmpty()
-    val waitingCount: Int get() = machines.sumOf { it.home?.waiting ?: 0 }
-
-    val chatItems: List<ChatItem>
-        get() = machines.flatMap { m ->
-            m.home?.workspaces.orEmpty().flatMap { ws ->
-                ws.chats.map { ChatItem(m.computer, ws, it) }
-            }
-        }
-
-    val terminalItems: List<TerminalItem>
-        get() = machines.flatMap { m ->
-            m.home?.workspaces.orEmpty().flatMap { ws ->
-                ws.terminals.map { TerminalItem(m.computer, ws, it) }
-            }
-        }
-
-    val agentTerminals: List<TerminalItem>
-        get() = terminalItems.filter { it.agent != null }
-
-    fun voiceCatalog(): VoiceCatalog = VoiceCatalog(
-        computers = machines.map { VoiceCatalog.Host(it.computer.device, it.computer.name) },
-        chats = chatItems.map { VoiceCatalog.Chat(it.key, it.chat.title, it.computer.name, it.question != null) },
-        repositories = machines.flatMap { m ->
-            m.home?.workspaces.orEmpty().map { ws ->
-                VoiceCatalog.Repo(m.computer.device, ws.worktree?.label ?: ws.label, ws.cwd)
-            }
-        },
-    )
-}
 
 /**
  * Multi-computer connection coordinator (`Fleet` + `ComputerLink` + `DemoFleet` + `GitHubDirect`):
@@ -325,7 +244,12 @@ class FleetController(
         relayManager.removeComputer(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
-        _state.update { st -> st.copy(machines = st.machines.filterNot { it.computer.device == computer.device }) }
+        _state.update { st ->
+            st.copy(
+                machines = st.machines.filterNot { it.computer.device == computer.device },
+                pendingFavorites = st.pendingFavorites.forget { it.device == computer.device },
+            )
+        }
         syncSystemSurfaces()
     }
 
@@ -407,10 +331,12 @@ class FleetController(
 
     suspend fun sendChatCommand(key: PaneKey, command: ChatCommand): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send commands."
-        return runCatching {
+        val error = runCatching {
             val (client, bearer) = sessionFor(key.device)
             client.sendCommand(command, key.pane, bearer)
         }.getOrElse { it.message ?: "Command failed" }
+        if (error == null && command is ChatCommand.SetAgent) recordRecentAgent(command.agent)
+        return error
     }
 
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
@@ -481,11 +407,38 @@ class FleetController(
     }
 
     fun setFavorite(key: PaneKey, favorite: Boolean) {
-        if (DemoData.owns(key.device)) return
+        if (DemoData.owns(key.device)) {
+            _state.update { st ->
+                st.copy(
+                    machines = st.machines.map { m ->
+                        if (m.computer.device == key.device) m.copy(home = m.home?.withFavorite(key.pane, favorite)) else m
+                    },
+                )
+            }
+            return
+        }
+        var token = 0L
+        _state.update { st ->
+            val (next, issued) = st.pendingFavorites.begin(key, favorite)
+            token = issued
+            st.copy(pendingFavorites = next)
+        }
         scope.launch {
             runCatching {
                 val (client, bearer) = sessionFor(key.device)
                 client.setFavorite(favorite, key.pane, bearer)
+            }.onSuccess {
+                _state.update { st ->
+                    val current = st.machines.firstOrNull { it.computer.device == key.device }?.home?.favoriteState(key.pane)
+                    st.copy(pendingFavorites = st.pendingFavorites.confirm(key, token, matchesServer = current == favorite))
+                }
+            }.onFailure { err ->
+                _state.update { st ->
+                    st.copy(
+                        pendingFavorites = st.pendingFavorites.fail(key, token),
+                        notice = err.message ?: if (favorite) "Could not add to Favorites" else "Could not remove from Favorites",
+                    )
+                }
             }
         }
     }
@@ -579,6 +532,7 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             val created = client.createWorkspace(req, bearer)
+            if (req.opens != "shell") recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
         }
     }
@@ -588,8 +542,15 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             val created = client.startChat(req, workspaceId, bearer)
+            recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
         }
+    }
+
+    private suspend fun recordRecentAgent(agent: String) {
+        val id = agent.trim()
+        if (id.isEmpty()) return
+        repository.updateSettings { if (it.recentAgent == id) it else it.copy(recentAgent = id) }
     }
 
     suspend fun startTerminal(device: String, workspaceId: String): Result<PaneKey> {
@@ -756,6 +717,7 @@ class FleetController(
                         machines = st.machines.map { m ->
                             if (m.computer.device == device) m.copy(home = event.home, status = MachineLinkState.ONLINE, diagnostic = null) else m
                         },
+                        pendingFavorites = st.pendingFavorites.settle({ it.device == device }) { event.home.favoriteState(it.pane) },
                     )
                 }
                 driver.seen(device)
