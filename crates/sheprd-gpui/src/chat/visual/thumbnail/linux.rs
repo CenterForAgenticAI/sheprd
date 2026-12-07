@@ -5,13 +5,24 @@ use super::{Error, Kind, MAX_BYTES, MAX_SIDE, TIMEOUT, kind, read, read_bounded_
 use crate::chat::visual;
 use std::{
     ffi::OsString,
-    io::{Cursor, ErrorKind, Read},
+    io::{Cursor, ErrorKind},
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Child, Stdio},
     time::Instant,
 };
 
+pub(super) mod container;
+use container::VideoInspection;
+
 const FFMPEG_SCALE: &str = "scale='min(256,iw)':'min(256,ih)':force_original_aspect_ratio=decrease";
+/// Single-allocation cap for `ffmpeg` (`128 MiB`, matching `visual::MAX_DECODE_BYTES`).
+const FFMPEG_MAX_ALLOC: &str = "134217728";
+/// Decoded pixel cap for `ffmpeg` (`8192 × 8192`, matching `visual::MAX_IMAGE_SIDE²`).
+const FFMPEG_MAX_PIXELS: &str = "67108864";
+/// Child virtual address-space cap (`1 GiB`) applied via `prlimit` alongside
+/// `MALLOC_ARENA_MAX=2` so a crafted decoder bomb fails with `ENOMEM` rather
+/// than exhausting host memory.
+const CHILD_MAX_ADDRESS_SPACE: u64 = 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CommandSpec {
@@ -19,6 +30,17 @@ pub(super) struct CommandSpec {
     pub(super) args: Vec<OsString>,
     pub(super) output: PathBuf,
     pub(super) resize_output: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Plan {
+    Pdf,
+    /// Video container track dimensions were verified within `MAX_IMAGE_SIDE`:
+    /// try `ffmpegthumbnailer` first, then capped `ffmpeg`.
+    VideoBounded,
+    /// Valid video container whose track dimensions could not be verified:
+    /// skip uncapped `ffmpegthumbnailer` and use capped `ffmpeg` only.
+    VideoCappedOnly,
 }
 
 #[derive(Debug)]
@@ -32,68 +54,31 @@ pub(super) fn generate(path: &Path) -> Result<Vec<u8>, Error> {
     if !path.is_absolute() {
         return Err(Error::Unavailable);
     }
-    let kind = kind(path).ok_or(Error::Unavailable)?;
-    if !has_valid_header(path) {
-        return Err(Error::Unavailable);
-    }
+    let plan = match kind(path).ok_or(Error::Unavailable)? {
+        Kind::Pdf => {
+            if !container::has_valid_pdf_header(path) {
+                return Err(Error::Unavailable);
+            }
+            Plan::Pdf
+        }
+        Kind::Video => match container::inspect_video(path) {
+            VideoInspection::Bounded => Plan::VideoBounded,
+            VideoInspection::UnknownDimensions => Plan::VideoCappedOnly,
+            VideoInspection::InvalidHeader => return Err(Error::Unavailable),
+            VideoInspection::Oversized => return Err(Error::Limit),
+        },
+    };
     let directory = tempfile::Builder::new()
         .prefix("sheprd-thumbnail-")
         .tempdir()?;
     let deadline = Instant::now() + TIMEOUT;
-    generate_with(kind, path, directory.path(), |spec| {
+    generate_with(plan, path, directory.path(), |spec| {
         run_command(spec, deadline)
     })
 }
 
-/// Verifies that `path`'s leading bytes match a local PDF or video container
-/// for its extension before any external tool probes it. Disguised text
-/// playlists (HLS `#EXTM3U`, DASH `<MPD`, `ffconcat`) are rejected here so
-/// neither `ffmpegthumbnailer` nor `ffmpeg` can fetch embedded network URLs.
-pub(super) fn has_valid_header(path: &Path) -> bool {
-    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
-        return false;
-    };
-    let Ok(file) = std::fs::File::open(path) else {
-        return false;
-    };
-    let mut header = Vec::new();
-    if file.take(1024).read_to_end(&mut header).is_err() {
-        return false;
-    }
-    header_matches_extension(ext, &header)
-}
-
-pub(super) fn header_matches_extension(ext: &str, bytes: &[u8]) -> bool {
-    if ext.eq_ignore_ascii_case("pdf") {
-        return bytes.windows(5).any(|window| window == b"%PDF-");
-    }
-    if ext.eq_ignore_ascii_case("mkv") || ext.eq_ignore_ascii_case("webm") {
-        return bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
-    }
-    if ext.eq_ignore_ascii_case("avi") {
-        return bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"AVI ";
-    }
-    if ext.eq_ignore_ascii_case("mp4")
-        || ext.eq_ignore_ascii_case("m4v")
-        || ext.eq_ignore_ascii_case("mov")
-    {
-        if bytes.len() < 8 {
-            return false;
-        }
-        let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        let atom = &bytes[4..8];
-        return match atom {
-            b"ftyp" => (8..=4096).contains(&size),
-            b"moov" | b"mdat" | b"free" | b"skip" | b"wide" => size == 0 || size == 1 || size >= 8,
-            b"pnot" if ext.eq_ignore_ascii_case("mov") => size == 0 || size == 1 || size >= 8,
-            _ => false,
-        };
-    }
-    false
-}
-
 pub(super) fn generate_with(
-    kind: Kind,
+    plan: Plan,
     path: &Path,
     output_dir: &Path,
     mut run: impl FnMut(&CommandSpec) -> Attempt,
@@ -103,8 +88,8 @@ pub(super) fn generate_with(
     if !path.is_absolute() {
         return Err(Error::Unavailable);
     }
-    match kind {
-        Kind::Pdf => {
+    match plan {
+        Plan::Pdf => {
             let pdftoppm = pdftoppm_command(path, output_dir);
             match run(&pdftoppm) {
                 Attempt::Produced(bytes) => Ok(bytes),
@@ -119,13 +104,17 @@ pub(super) fn generate_with(
                 Attempt::Failed(error) => Err(error),
             }
         }
-        Kind::Video => {
-            let thumbnailer = ffmpegthumbnailer_command(path, output_dir);
-            let first_error = match run(&thumbnailer) {
-                Attempt::Produced(bytes) => return Ok(bytes),
-                Attempt::MissingTool => None,
-                Attempt::Failed(Error::Limit) => return Err(Error::Limit),
-                Attempt::Failed(error) => Some(error),
+        Plan::VideoBounded | Plan::VideoCappedOnly => {
+            let first_error = if plan == Plan::VideoBounded {
+                let thumbnailer = ffmpegthumbnailer_command(path, output_dir);
+                match run(&thumbnailer) {
+                    Attempt::Produced(bytes) => return Ok(bytes),
+                    Attempt::MissingTool => None,
+                    Attempt::Failed(Error::Limit) => return Err(Error::Limit),
+                    Attempt::Failed(error) => Some(error),
+                }
+            } else {
+                None
             };
             let first_frame = ffmpeg_command(path, output_dir, "00:00:01", "ffmpeg-1s.png");
             match run(&first_frame) {
@@ -228,10 +217,17 @@ pub(super) fn ffmpeg_command(
             OsString::from("-y"),
             OsString::from("-v"),
             OsString::from("error"),
-            // Restrict input probing strictly to local files so embedded URLs
-            // can never trigger network requests.
+            // Cap single allocations and decoded frame dimensions before
+            // libavcodec allocates frame buffers, and restrict input probing
+            // strictly to local files.
+            OsString::from("-max_alloc"),
+            OsString::from(FFMPEG_MAX_ALLOC),
             OsString::from("-protocol_whitelist"),
             OsString::from("file"),
+            OsString::from("-threads"),
+            OsString::from("1"),
+            OsString::from("-max_pixels"),
+            OsString::from(FFMPEG_MAX_PIXELS),
             OsString::from("-ss"),
             OsString::from(seek),
             OsString::from("-i"),
@@ -247,6 +243,28 @@ pub(super) fn ffmpeg_command(
     }
 }
 
+fn apply_memory_limit(child: &Child) {
+    use rustix::process::{Pid, Resource, Rlimit, getrlimit, prlimit};
+    let Ok(raw_pid) = i32::try_from(child.id()) else {
+        return;
+    };
+    let Some(pid) = Pid::from_raw(raw_pid) else {
+        return;
+    };
+    let inherited = getrlimit(Resource::As);
+    let cap = |existing: Option<u64>| {
+        Some(existing.map_or(CHILD_MAX_ADDRESS_SPACE, |limit| {
+            limit.min(CHILD_MAX_ADDRESS_SPACE)
+        }))
+    };
+    let limit = Rlimit {
+        current: cap(inherited.current),
+        maximum: cap(inherited.maximum),
+    };
+    // Best-effort: the child may already have exited (ESRCH).
+    let _ = prlimit(Some(pid), Resource::As, limit);
+}
+
 pub(super) fn run_command(spec: &CommandSpec, deadline: Instant) -> Attempt {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
@@ -254,6 +272,7 @@ pub(super) fn run_command(spec: &CommandSpec, deadline: Instant) -> Attempt {
     }
     let mut child = match sheprd_client::new_command(spec.program)
         .args(&spec.args)
+        .env("MALLOC_ARENA_MAX", "2")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -263,6 +282,7 @@ pub(super) fn run_command(spec: &CommandSpec, deadline: Instant) -> Attempt {
         Err(error) if error.kind() == ErrorKind::NotFound => return Attempt::MissingTool,
         Err(error) => return Attempt::Failed(Error::Io(error)),
     };
+    apply_memory_limit(&child);
     if let Err(error) = wait(&mut child, remaining) {
         return Attempt::Failed(error);
     }
