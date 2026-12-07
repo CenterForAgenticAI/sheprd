@@ -148,5 +148,30 @@ fn cli_worktree_backend_prefers_newer_space_backend_while_preserving_t3(
             view.config.features.acp_chats = false;
             assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::CORE);
         });
+        // Remembered tmux on an unprobed host asks for a tmux probe instead of
+        // silently skipping tmux forever; once confirmed available, tmux wins;
+        // once confirmed unavailable, it falls back cleanly until failure expires.
+        Remembered::record_backend(Backend::TMUX, cx);
+        Remembered::record_space_backend(TerminalBackend::Tmux, cx);
+        view.update(cx, |view, cx| {
+            assert_eq!(
+                view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx),
+                cfg!(feature = "tmux")
+            );
+            view.core_terminals
+                .record_tmux_state(&crate::core_terminals::Host::Local, false);
+            assert!(!view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx));
+            assert_ne!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::TMUX);
+            #[cfg(feature = "tmux")]
+            {
+                view.core_terminals
+                    .expire_tmux_failure_for_test(&crate::core_terminals::Host::Local);
+                assert!(view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx));
+                view.core_terminals
+                    .record_tmux_state(&crate::core_terminals::Host::Local, true);
+                assert!(!view.cli_worktree_needs_tmux_probe(Keeper::Herdr1, cx));
+                assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::TMUX);
+            }
+        });
     });
 }

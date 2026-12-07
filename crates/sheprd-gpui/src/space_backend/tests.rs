@@ -38,28 +38,30 @@ fn explicit_backend_wins_when_available_and_fails_when_not() {
             Availability {
                 herdr: true,
                 core: true,
-                tmux: TmuxState::Unavailable,
+                tmux: TmuxState::Unsupported,
             },
         ),
         None
     );
-    // Explicit --backend tmux may still proceed when availability is Unknown,
-    // keeping unknown separate from a confirmed failure.
-    assert_eq!(
-        pick(
-            Some(TerminalBackend::Tmux),
-            Some(TerminalBackend::Core),
-            Counts::default(),
-            None,
-            TerminalBackend::Core,
-            Availability {
-                herdr: true,
-                core: true,
-                tmux: TmuxState::Unknown,
-            },
-        ),
-        Some(TerminalBackend::Tmux)
-    );
+    // Explicit --backend tmux may retry when availability is Unknown or after
+    // a transient failure (Unavailable), keeping both separate from Unsupported.
+    for state in [TmuxState::Unknown, TmuxState::Unavailable] {
+        assert_eq!(
+            pick(
+                Some(TerminalBackend::Tmux),
+                Some(TerminalBackend::Core),
+                Counts::default(),
+                None,
+                TerminalBackend::Core,
+                Availability {
+                    herdr: true,
+                    core: true,
+                    tmux: state,
+                },
+            ),
+            Some(TerminalBackend::Tmux)
+        );
+    }
 }
 
 #[test]
@@ -347,7 +349,7 @@ fn unprobed_and_unavailable_tmux_fall_back_to_working_backend(cx: &mut gpui::Tes
                 if cfg!(feature = "tmux") {
                     TmuxState::Unknown
                 } else {
-                    TmuxState::Unavailable
+                    TmuxState::Unsupported
                 }
             );
             // User last used tmux locally, but this host has not confirmed tmux yet:
@@ -363,22 +365,41 @@ fn unprobed_and_unavailable_tmux_fall_back_to_working_backend(cx: &mut gpui::Tes
                 Some(TerminalBackend::Core)
             );
 
-            // Recording a confirmed tmux failure keeps it Unavailable (no probe)
-            // and falls back to Herdr 2.
+            // Recording a confirmed tmux failure suppresses automatic selection
+            // (falling back to Herdr 2), while explicit --backend tmux may retry
+            // when tmux is compiled in.
             view.core_terminals.record_tmux_state(&Host::Local, false);
             assert_eq!(
                 view.space_backend_availability(0, cx).tmux,
-                TmuxState::Unavailable
+                if cfg!(feature = "tmux") {
+                    TmuxState::Unavailable
+                } else {
+                    TmuxState::Unsupported
+                }
             );
             assert!(!view.space_needs_tmux_probe(0, None, None, cx));
             assert_eq!(
                 view.space_backend_for(0, None, None, cx),
                 Some(TerminalBackend::Core)
             );
+            assert_eq!(
+                view.space_backend_for(0, Some(TerminalBackend::Tmux), None, cx),
+                cfg!(feature = "tmux").then_some(TerminalBackend::Tmux)
+            );
 
-            // Recording confirmed tmux availability enables automatic selection.
+            // Once the failure TTL expires, the host returns to Unknown so the
+            // next automatic request re-probes after a transient outage.
             #[cfg(feature = "tmux")]
             {
+                view.core_terminals
+                    .expire_tmux_failure_for_test(&Host::Local);
+                assert_eq!(
+                    view.space_backend_availability(0, cx).tmux,
+                    TmuxState::Unknown
+                );
+                assert!(view.space_needs_tmux_probe(0, None, None, cx));
+
+                // Recording confirmed tmux availability enables automatic selection.
                 view.core_terminals.record_tmux_state(&Host::Local, true);
                 assert_eq!(
                     view.space_backend_availability(0, cx).tmux,

@@ -616,17 +616,42 @@ fn prepare_or_probe_checks_unknown_tmux_and_falls_back_when_unavailable(
                 backend: None,
                 focus: false,
             };
+            let original_id = view.endpoints[0].id.clone();
             let first = prepare_or_probe(view, &Caller::default(), &args, cx).unwrap();
             #[cfg(feature = "tmux")]
-            assert!(
-                matches!(first, PrepareResult::NeedTmuxProbe { .. }),
-                "unknown tmux availability must trigger an off-UI-thread probe"
-            );
+            {
+                let PrepareResult::NeedTmuxProbe { target, .. } = first else {
+                    panic!("unknown tmux availability must trigger an off-UI-thread probe");
+                };
+                assert_eq!(target.endpoint_id, original_id);
+
+                // Even if the user switches hosts while the probe runs, completing
+                // preparation with the captured target stays on the original host.
+                view.endpoints.push(crate::endpoint::Endpoint::new(
+                    "other-host".into(),
+                    "Other".into(),
+                    sheprd_client::ConnectTarget::Ssh {
+                        target: "other".into(),
+                        session: "default".into(),
+                    },
+                    true,
+                ));
+                view.selected_endpoint = 1;
+                view.core_terminals.record_tmux_state(&Host::Local, false);
+                let (plan, _) = prepare_for_target(view, target, args.clone(), cx).unwrap();
+                assert_eq!(plan.endpoint_id, original_id);
+                assert_eq!(plan.backend, TerminalBackend::Core);
+                view.selected_endpoint = 0;
+                view.endpoints.pop();
+            }
             #[cfg(not(feature = "tmux"))]
-            assert!(matches!(
-                first,
-                PrepareResult::Ready { plan, .. } if plan.backend == TerminalBackend::Core
-            ));
+            {
+                assert_eq!(original_id, view.endpoints[0].id);
+                assert!(matches!(
+                    first,
+                    PrepareResult::Ready { plan, .. } if plan.backend == TerminalBackend::Core
+                ));
+            }
 
             // Once the probe confirms tmux is unavailable on this host, prepare
             // falls back to Herdr 2 without probing again.

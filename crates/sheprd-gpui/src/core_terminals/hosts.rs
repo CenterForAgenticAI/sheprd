@@ -473,14 +473,14 @@ impl CoreTerminals {
     /// probed. Keeps unknown availability separate from a confirmed failure.
     pub(crate) fn tmux_state(&self, host: &Host) -> super::TmuxState {
         if !cfg!(feature = "tmux") {
-            return super::TmuxState::Unavailable;
+            return super::TmuxState::Unsupported;
         }
         if let Host::Remote(scope) = host
             && self
                 .remote_target(scope)
                 .is_some_and(|target| !target_supports_tmux(target))
         {
-            return super::TmuxState::Unavailable;
+            return super::TmuxState::Unsupported;
         }
         let known = self
             .infos_of(host)
@@ -505,6 +505,14 @@ impl CoreTerminals {
         };
         if let Some(infos) = self.infos_of_mut(host) {
             infos.set_tmux_state(state);
+        }
+    }
+
+    /// Ages a recorded tmux failure past its TTL so tests can verify recovery.
+    #[cfg(all(test, feature = "tmux"))]
+    pub(crate) fn expire_tmux_failure_for_test(&mut self, host: &Host) {
+        if let Some(infos) = self.infos_of_mut(host) {
+            infos.expire_tmux_failure_for_test();
         }
     }
 }

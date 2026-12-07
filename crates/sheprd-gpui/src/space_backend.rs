@@ -70,11 +70,13 @@ impl Availability {
     }
 
     /// Whether an explicit request for `backend` may proceed on this host.
+    /// Allows retrying tmux after a transient failure once the transport and
+    /// build support it; refuses only structural unavailability (`Unsupported`).
     pub(crate) fn supports_explicit(self, backend: TerminalBackend) -> bool {
         match backend {
             TerminalBackend::Herdr => self.herdr,
             TerminalBackend::Core => self.core,
-            TerminalBackend::Tmux => self.tmux != TmuxState::Unavailable,
+            TerminalBackend::Tmux => self.tmux != TmuxState::Unsupported,
         }
     }
 
@@ -181,7 +183,7 @@ impl SheprdWindow {
             return Availability {
                 herdr: false,
                 core: false,
-                tmux: TmuxState::Unavailable,
+                tmux: TmuxState::Unsupported,
             };
         };
         let live = self.live_at(index);
@@ -195,17 +197,18 @@ impl SheprdWindow {
         let host_enabled = matches!(host, Host::Local) || self.saved_target(&scope).is_some();
         let core = host_enabled && !self.core_terminals.lacks_core(&host);
         let tmux = if !cfg!(feature = "tmux") || !host_enabled {
-            TmuxState::Unavailable
+            TmuxState::Unsupported
         } else if let Host::Remote(ref remote_scope) = host
             && self
                 .saved_target(remote_scope)
                 .is_none_or(|target| !target_supports_tmux(target))
         {
-            TmuxState::Unavailable
+            TmuxState::Unsupported
         } else {
             match self.core_terminals.tmux_state(&host) {
                 TmuxState::Available => TmuxState::Available,
                 TmuxState::Unavailable => TmuxState::Unavailable,
+                TmuxState::Unsupported => TmuxState::Unsupported,
                 TmuxState::Unknown if store_has_tmux_tab(&scope, cx) => TmuxState::Available,
                 TmuxState::Unknown => TmuxState::Unknown,
             }

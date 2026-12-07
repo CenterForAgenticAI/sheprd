@@ -85,7 +85,7 @@ impl SheprdWindow {
             }
             host.as_ref().is_none_or(|host| {
                 self.core_terminals.tmux_state(host)
-                    != crate::core_terminals::TmuxState::Unavailable
+                    != crate::core_terminals::TmuxState::Unsupported
             })
         };
         match backend {
@@ -118,14 +118,37 @@ impl SheprdWindow {
     /// space creation, else the backend with the most open spaces, else the
     /// app's terminal backend for its own workspaces and Herdr 1 for Herdr 1's.
     pub(crate) fn cli_worktree_backend(&self, keeper: Keeper, cx: &App) -> Backend {
+        let tmux_state = self
+            .space_backend_availability(self.selected_endpoint, cx)
+            .tmux;
+        self.cli_worktree_backend_with_tmux(keeper, tmux_state, cx)
+    }
+
+    /// Whether `worktree create --yes` on the selected host should probe an
+    /// unprobed tmux host off the UI thread before deciding the backend.
+    pub(crate) fn cli_worktree_needs_tmux_probe(&self, keeper: Keeper, cx: &App) -> bool {
+        let tmux_state = self
+            .space_backend_availability(self.selected_endpoint, cx)
+            .tmux;
+        tmux_state == crate::core_terminals::TmuxState::Unknown
+            && self.cli_worktree_backend_with_tmux(
+                keeper,
+                crate::core_terminals::TmuxState::Available,
+                cx,
+            ) == Backend::TMUX
+    }
+
+    fn cli_worktree_backend_with_tmux(
+        &self,
+        keeper: Keeper,
+        tmux_state: crate::core_terminals::TmuxState,
+        cx: &App,
+    ) -> Backend {
         if crate::worktree_landing::Remembered::backend(cx) == Some(Backend::T3)
             && self.worktree_backend_serves(Backend::T3, None)
         {
             return Backend::T3;
         }
-        let tmux_state = self
-            .space_backend_availability(self.selected_endpoint, cx)
-            .tmux;
         let auto_serves = |backend: Backend| match backend {
             Backend::TMUX => {
                 tmux_state == crate::core_terminals::TmuxState::Available
@@ -150,7 +173,7 @@ impl SheprdWindow {
             tmux: if self.worktree_backend_serves(Backend::TMUX, None) {
                 tmux_state
             } else {
-                crate::core_terminals::TmuxState::Unavailable
+                crate::core_terminals::TmuxState::Unsupported
             },
         };
         let caller = match keeper {

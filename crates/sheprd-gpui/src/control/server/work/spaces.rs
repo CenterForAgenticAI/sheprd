@@ -102,6 +102,7 @@ enum PrepareResult {
     },
     NeedTmuxProbe {
         host: Host,
+        target: CapturedTarget,
         probe: Box<dyn FnOnce() -> bool + Send>,
         check_local_dir: Option<String>,
     },
@@ -111,7 +112,7 @@ enum Park {
     Probing {
         rx: Receiver<Result<(Option<String>, bool), Response>>,
         host: Host,
-        caller: Caller,
+        target: Option<CapturedTarget>,
         args: Option<CreateArgs>,
     },
     CheckingDir {
@@ -158,6 +159,7 @@ pub(super) fn create(
     let initial = match prepared {
         PrepareResult::NeedTmuxProbe {
             host,
+            target,
             probe,
             check_local_dir,
         } => {
@@ -189,7 +191,7 @@ pub(super) fn create(
             Park::Probing {
                 rx,
                 host,
-                caller,
+                target: Some(target),
                 args: Some(args),
             }
         }
@@ -243,14 +245,14 @@ pub(super) fn create(
                 Park::Probing {
                     rx,
                     host,
-                    caller,
+                    mut target,
                     mut args,
                 } => match rx.try_recv() {
                     Err(TryRecvError::Empty) => {
                         state = Some(Park::Probing {
                             rx,
                             host,
-                            caller,
+                            target,
                             args,
                         });
                         None
@@ -261,13 +263,14 @@ pub(super) fn create(
                     )),
                     Ok(Err(response)) => Some(response),
                     Ok(Ok((canonical_dir, tmux_ok))) => {
+                        let target = target.take()?;
                         let mut args = args.take()?;
                         if let Some(canonical) = canonical_dir {
                             args.cwd = Some(canonical);
                         }
                         match handle.update(cx, |view, window, cx| {
                             view.core_terminals.record_tmux_state(&host, tmux_ok);
-                            let (plan, _) = match prepare(view, &caller, args, cx) {
+                            let (plan, _) = match prepare_for_target(view, target, args, cx) {
                                 Ok(prepared) => prepared,
                                 Err(response) => return CreateStep::Done(response),
                             };
@@ -381,13 +384,18 @@ fn check_local_directory(dir: &str) -> Result<String, Response> {
     })
 }
 
-struct LocatedTarget {
-    index: usize,
+/// Target host and default folder captured when `space create` begins, so a
+/// host switch while probing tmux cannot redirect creation to another computer.
+struct CapturedTarget {
+    endpoint_id: String,
     caller_ws: Option<(Keeper, String)>,
     default_cwd: Option<String>,
 }
 
-fn locate_target(view: &SheprdWindow, caller: &Caller) -> Result<LocatedTarget, Response> {
+fn capture_target(
+    view: &SheprdWindow,
+    caller: &Caller,
+) -> Result<(usize, CapturedTarget), Response> {
     let caller_addressed = caller.workspace_id.is_some()
         || caller.terminal_id.is_some()
         || caller.pane_id.is_some()
@@ -400,23 +408,30 @@ fn locate_target(view: &SheprdWindow, caller: &Caller) -> Result<LocatedTarget, 
             Keeper::App
         };
         let default_cwd = (!found.workspace.cwd.is_empty()).then_some(found.workspace.cwd);
-        Ok(LocatedTarget {
-            index: found.index,
-            caller_ws: Some((keeper, found.workspace.id)),
-            default_cwd,
-        })
+        let endpoint_id = view.endpoints[found.index].id.clone();
+        Ok((
+            found.index,
+            CapturedTarget {
+                endpoint_id,
+                caller_ws: Some((keeper, found.workspace.id)),
+                default_cwd,
+            },
+        ))
     } else {
-        if view.endpoints.get(view.selected_endpoint).is_none() {
+        let Some(endpoint) = view.endpoints.get(view.selected_endpoint) else {
             return Err(not_found("The window has no host"));
-        }
+        };
         let default_cwd = view
             .front_workspace_cwd()
             .map(|path| path.to_string_lossy().into_owned());
-        Ok(LocatedTarget {
-            index: view.selected_endpoint,
-            caller_ws: None,
-            default_cwd,
-        })
+        Ok((
+            view.selected_endpoint,
+            CapturedTarget {
+                endpoint_id: endpoint.id.clone(),
+                caller_ws: None,
+                default_cwd,
+            },
+        ))
     }
 }
 
@@ -426,10 +441,9 @@ fn prepare_or_probe(
     args: &CreateArgs,
     cx: &App,
 ) -> Result<PrepareResult, Response> {
-    let LocatedTarget {
-        index, caller_ws, ..
-    } = locate_target(view, caller)?;
-    let caller_ref = caller_ws
+    let (index, target) = capture_target(view, caller)?;
+    let caller_ref = target
+        .caller_ws
         .as_ref()
         .map(|(keeper, id)| (*keeper, id.as_str()));
     if view.space_needs_tmux_probe(index, args.backend, caller_ref, cx) {
@@ -441,31 +455,35 @@ fn prepare_or_probe(
         if let Some(probe) = view.probe_tmux_provider(&host) {
             return Ok(PrepareResult::NeedTmuxProbe {
                 host,
+                target,
                 probe,
                 check_local_dir,
             });
         }
         view.core_terminals.record_tmux_state(&host, false);
     }
-    let (plan, check_local_dir) = prepare(view, caller, args.clone(), cx)?;
+    let (plan, check_local_dir) = prepare_for_target(view, target, args.clone(), cx)?;
     Ok(PrepareResult::Ready {
         plan,
         check_local_dir,
     })
 }
 
-fn prepare(
+fn prepare_for_target(
     view: &SheprdWindow,
-    caller: &Caller,
+    target: CapturedTarget,
     args: CreateArgs,
     cx: &App,
 ) -> Result<(Plan, Option<String>), Response> {
-    let LocatedTarget {
-        index,
-        caller_ws,
-        default_cwd,
-    } = locate_target(view, caller)?;
-    let caller_ref = caller_ws
+    let Some(index) = view
+        .endpoints
+        .iter()
+        .position(|endpoint| endpoint.id == target.endpoint_id)
+    else {
+        return Err(not_found("The host is no longer in the window"));
+    };
+    let caller_ref = target
+        .caller_ws
         .as_ref()
         .map(|(keeper, id)| (*keeper, id.as_str()));
     let backend = match view.space_backend_for(index, args.backend, caller_ref, cx) {
@@ -477,14 +495,25 @@ fn prepare(
         .then(|| args.cwd.clone())
         .flatten();
     let plan = Plan {
-        endpoint_id: endpoint.id.clone(),
+        endpoint_id: target.endpoint_id,
         backend,
         explicit: args.backend.is_some(),
-        cwd: args.cwd.or(default_cwd),
+        cwd: args.cwd.or(target.default_cwd),
         label: args.label,
         focus: args.focus,
     };
     Ok((plan, check_local_dir))
+}
+
+#[cfg(all(test, feature = "tmux"))]
+fn prepare(
+    view: &SheprdWindow,
+    caller: &Caller,
+    args: CreateArgs,
+    cx: &App,
+) -> Result<(Plan, Option<String>), Response> {
+    let (_, target) = capture_target(view, caller)?;
+    prepare_for_target(view, target, args, cx)
 }
 
 fn unavailable_error(

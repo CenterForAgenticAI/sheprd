@@ -14,6 +14,10 @@ use std::{
 /// How often the list is read again.
 const EVERY: Duration = Duration::from_secs(2);
 
+/// How long a failed tmux probe suppresses automatic tmux selection before
+/// another probe may retry (so a transient SSH outage recovers after reconnect).
+const TMUX_FAILURE_TTL: Duration = Duration::from_secs(30);
+
 type Inventory = Result<Vec<TerminalInfo>, super::Error>;
 
 #[derive(Default)]
@@ -24,13 +28,16 @@ struct Listed {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TmuxState {
-    /// Tmux has not been probed on this host yet (or polling paused).
+    /// Tmux has not been probed on this host yet, or a prior failure expired.
     #[default]
     Unknown,
     /// Tmux answered a probe or terminal start on this host.
     Available,
-    /// Tmux failed a probe or terminal start on this host, or is unsupported.
+    /// A recent tmux probe or terminal start failed on this host. Automatic
+    /// selection skips tmux until the failure expires; explicit requests may retry.
     Unavailable,
+    /// Tmux cannot run on this build or host transport (structural).
+    Unsupported,
 }
 
 #[derive(Default)]
@@ -46,6 +53,7 @@ pub(super) struct Infos {
     lists: u64,
     core_read: Option<Instant>,
     tmux_state: TmuxState,
+    tmux_failed_at: Option<Instant>,
     /// The list on its way, and when it was asked for.
     pending: Option<(Instant, Receiver<Listed>)>,
 }
@@ -103,12 +111,20 @@ impl Infos {
     }
 
     pub(super) fn tmux_state(&self) -> TmuxState {
+        if self.tmux_state == TmuxState::Unavailable
+            && self
+                .tmux_failed_at
+                .is_some_and(|at| at.elapsed() >= TMUX_FAILURE_TTL)
+        {
+            return TmuxState::Unknown;
+        }
         self.tmux_state
     }
 
     pub(super) fn set_tmux_state(&mut self, state: TmuxState) -> bool {
         let was_available = self.tmux_available();
         self.tmux_state = state;
+        self.tmux_failed_at = (state == TmuxState::Unavailable).then(Instant::now);
         was_available != self.tmux_available()
     }
 
@@ -119,6 +135,7 @@ impl Infos {
     pub(super) fn clear_tmux_available(&mut self) -> bool {
         if self.tmux_state == TmuxState::Available {
             self.tmux_state = TmuxState::Unknown;
+            self.tmux_failed_at = None;
             true
         } else {
             false
@@ -172,11 +189,19 @@ impl Infos {
     /// Marks tmux as available or unavailable on this host for tests.
     #[cfg(test)]
     pub(super) fn set_tmux_available_for_test(&mut self, available: bool) {
-        self.tmux_state = if available {
+        self.set_tmux_state(if available {
             TmuxState::Available
         } else {
             TmuxState::Unavailable
-        };
+        });
+    }
+
+    /// Ages a recorded tmux failure past `TMUX_FAILURE_TTL` for tests.
+    #[cfg(all(test, feature = "tmux"))]
+    pub(super) fn expire_tmux_failure_for_test(&mut self) {
+        if self.tmux_state == TmuxState::Unavailable {
+            self.tmux_failed_at = Instant::now().checked_sub(TMUX_FAILURE_TTL);
+        }
     }
 
     /// Records a terminal just started, until the next list replaces it,
