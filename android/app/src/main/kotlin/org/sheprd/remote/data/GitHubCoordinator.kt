@@ -86,6 +86,7 @@ class GitHubCoordinator(
     val lastLeaseIssue: StateFlow<String?> = _lastLeaseIssue.asStateFlow()
 
     private val leases = ConcurrentHashMap<String, CachedLease>()
+    private val leaseLock = Any()
     private val leaseMutexes = ConcurrentHashMap<String, Mutex>()
     private val refreshMutex = Mutex()
     private val credentialEpoch = AtomicLong(0L)
@@ -102,47 +103,59 @@ class GitHubCoordinator(
      */
     suspend fun resolveToken(host: String, machines: List<MachineState>): String {
         val normalizedHost = host.trim().lowercase().ifEmpty { "github.com" }
+        val epoch = credentialEpoch.get()
         val own = resolveOwnToken(normalizedHost)
         if (own.isNotBlank()) {
             _lastLeaseIssue.value = null
             return own
         }
+        if (credentialEpoch.get() != epoch) return ""
 
-        leases[normalizedHost]?.takeIf { it.isFresh() }?.let { cached ->
-            _activeLease.value = cached.info
-            _lastLeaseIssue.value = null
-            return cached.token
+        synchronized(leaseLock) {
+            if (credentialEpoch.get() != epoch) return ""
+            leases[normalizedHost]?.takeIf { it.isFresh() }?.let { cached ->
+                _activeLease.value = cached.info
+                _lastLeaseIssue.value = null
+                return cached.token
+            }
         }
 
         return mutexForHost(normalizedHost).withLock {
             // Re-check inside lock so parallel PRs + Issues calls coalesce into one lease request.
-            leases[normalizedHost]?.takeIf { it.isFresh() }?.let { cached ->
-                _activeLease.value = cached.info
-                _lastLeaseIssue.value = null
-                return@withLock cached.token
+            synchronized(leaseLock) {
+                if (credentialEpoch.get() != epoch) return@withLock ""
+                leases[normalizedHost]?.takeIf { it.isFresh() }?.let { cached ->
+                    _activeLease.value = cached.info
+                    _lastLeaseIssue.value = null
+                    return@withLock cached.token
+                }
             }
-            leaseFromMachines(normalizedHost, machines)
+            leaseFromMachines(normalizedHost, machines, epoch)
         }
     }
 
     /** Drops a cached lease (e.g., if GitHub rejected it with HTTP 401). */
     fun evictLease(host: String) {
         val key = host.trim().lowercase().ifEmpty { "github.com" }
-        leases.remove(key)
-        if (_activeLease.value?.host.equals(key, ignoreCase = true)) {
-            _activeLease.value = null
+        synchronized(leaseLock) {
+            leases.remove(key)
+            if (_activeLease.value?.host.equals(key, ignoreCase = true)) {
+                _activeLease.value = null
+            }
         }
     }
 
     /** Clears own saved GitHub credentials and cached leases. */
     fun signOut() {
-        // Bump epoch immediately so any in-flight token refresh cannot persist credentials
-        // after sign-out is requested, even while waiting on the refresh lock.
-        credentialEpoch.incrementAndGet()
+        // Bump epoch and clear leases atomically so any in-flight token refresh or computer lease
+        // cannot repopulate credentials after sign-out is requested.
+        synchronized(leaseLock) {
+            credentialEpoch.incrementAndGet()
+            leases.clear()
+            _activeLease.value = null
+            _lastLeaseIssue.value = null
+        }
         cancelDeviceSignIn()
-        leases.clear()
-        _activeLease.value = null
-        _lastLeaseIssue.value = null
         scope.launch {
             refreshMutex.withLock {
                 repository.updateSettings {
@@ -344,7 +357,7 @@ class GitHubCoordinator(
         }
     }
 
-    private suspend fun leaseFromMachines(host: String, machines: List<MachineState>): String {
+    private suspend fun leaseFromMachines(host: String, machines: List<MachineState>, epoch: Long): String {
         val online = machines.filter { it.status == MachineLinkState.ONLINE }
         if (online.isEmpty()) {
             Log.d(TAG, "No online computers available to lease GitHub token for $host")
@@ -358,6 +371,7 @@ class GitHubCoordinator(
 
         var lastReason: String? = null
         for (m in ordered) {
+            if (credentialEpoch.get() != epoch) return ""
             val device = m.computer.device
             val attempt = requestLeaseWithRetry(device, host)
             attempt.onSuccess { lease ->
@@ -369,9 +383,17 @@ class GitHubCoordinator(
                         source = lease.source,
                         expiresAtMs = lease.expiresAtMs,
                     )
-                    leases[host] = CachedLease(lease.token, info)
-                    _activeLease.value = info
-                    _lastLeaseIssue.value = null
+                    val accepted = synchronized(leaseLock) {
+                        if (credentialEpoch.get() != epoch) {
+                            false
+                        } else {
+                            leases[host] = CachedLease(lease.token, info)
+                            _activeLease.value = info
+                            _lastLeaseIssue.value = null
+                            true
+                        }
+                    }
+                    if (!accepted) return ""
                     Log.d(TAG, "Leased GitHub token for $host from ${m.computer.name} (source=${lease.source ?: "unknown"})")
                     return lease.token
                 }
@@ -387,7 +409,11 @@ class GitHubCoordinator(
                 }
             }
         }
-        _lastLeaseIssue.value = lastReason
+        synchronized(leaseLock) {
+            if (credentialEpoch.get() == epoch) {
+                _lastLeaseIssue.value = lastReason
+            }
+        }
         return ""
     }
 
