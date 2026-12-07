@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 use super::wire::*;
 use super::*;
 use std::io::{self, Cursor, Read, Write};

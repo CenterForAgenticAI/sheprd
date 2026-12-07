@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use super::*;
 use cadence::{LIVE_FAST_MS, LIVE_MAX_IDLE_MS, SLOW_FAST_MS};
 

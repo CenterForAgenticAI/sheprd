@@ -10,13 +10,15 @@
 mod cadence;
 pub(crate) use cadence::{Cadence, StreamMode};
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::machine::remote::frame::Frame;
 use crate::{
     browser::{Location, Store},
     control::protocol::{
         lend::{LendAnswer, LendCall, LendRequest, MAX_FRAME_WIDTH, MIN_FRAME_WIDTH},
         tabs::{MachineButton, MachineModifier, TabOp},
     },
-    machine::remote::{frame::Frame, link},
+    machine::remote::link,
     teleport::Host,
 };
 use base64::Engine as _;
@@ -147,15 +149,15 @@ pub(crate) fn note_pane_use(
     live.prune(now);
     *live.activity.entry((name.clone(), host_id)).or_default() += 1;
     if let Some(pane) = pane.filter(|p| !p.is_empty()) {
-        if live.panes.len() >= MAX_BINDINGS && !live.panes.contains_key(&pane) {
-            if let Some(oldest) = live
+        if live.panes.len() >= MAX_BINDINGS
+            && !live.panes.contains_key(&pane)
+            && let Some(oldest) = live
                 .panes
                 .iter()
                 .min_by_key(|(_, b)| b.updated_at)
                 .map(|(k, _)| k.clone())
-            {
-                live.panes.remove(&oldest);
-            }
+        {
+            live.panes.remove(&oldest);
         }
         let was_claimed = live
             .panes
@@ -411,7 +413,7 @@ pub(crate) fn for_chat(
 pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
     let mut by_key: BTreeMap<(String, Option<String>), MachineSession> = BTreeMap::new();
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     for name in crate::machine::running() {
         let (os, state) = machine_os_and_state(name.as_str(), false);
         by_key.insert(
@@ -624,7 +626,7 @@ pub(crate) fn capture(
         });
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let Ok(parsed_name) = crate::machine::Name::try_from(name.clone()) else {
             return Task::ready(Err(FrameFailure::NotFound));
@@ -719,7 +721,7 @@ pub(crate) fn capture(
             result
         })
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         let _ = (cache_key, since);
         Task::ready(Err(FrameFailure::Unsupported))
@@ -776,7 +778,7 @@ fn machine_os_and_state(name: &str, remote: bool) -> (String, String) {
     if remote {
         return ("macos".into(), "running".into());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         if let Ok(parsed) = crate::machine::Name::try_from(name.to_owned()) {
             let state = match crate::machine::status(&parsed) {
@@ -799,12 +801,12 @@ fn machine_os_and_state(name: &str, remote: bool) -> (String, String) {
 /// Scans the most recent tool calls in `transcript` for a `sheprd machine`
 /// invocation targeting a currently running local VM.
 fn mentioned_running_machine(transcript: &Transcript) -> Option<String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let running: BTreeSet<String> = crate::machine::running()
         .into_iter()
         .map(|name| name.to_string())
         .collect();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let running: BTreeSet<String> = BTreeSet::new();
 
     if running.is_empty() {

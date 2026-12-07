@@ -76,6 +76,7 @@ pub(crate) fn make_with_quality(
 /// Derives a lower-resolution / lower-quality JPEG from a higher-resolution
 /// guest-stream JPEG on the host so Eco mobile viewers never download
 /// desktop-sized frames while sharing a single guest capture.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn transcode_jpeg(
     source_jpeg: &[u8],
     screen: (u32, u32),

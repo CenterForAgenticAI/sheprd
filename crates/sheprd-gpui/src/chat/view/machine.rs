@@ -102,16 +102,13 @@ struct ChatMachineWatches(HashMap<String, Watch>);
 
 impl Global for ChatMachineWatches {}
 
-enum Step {
-    Stop,
-    Capture {
-        name: String,
-        remote: Option<(Host, String, String)>,
-        width: u32,
-        quality: u8,
-        since: Option<String>,
-        tall: bool,
-    },
+struct CaptureStep {
+    name: String,
+    remote: Option<(Host, String, String)>,
+    width: u32,
+    quality: u8,
+    since: Option<String>,
+    tall: bool,
 }
 
 fn viewer_id(pane_id: &str) -> String {
@@ -833,15 +830,13 @@ impl SheprdWindow {
             loop {
                 let step = this.update(cx, |view, cx| {
                     let watches = cx.default_global::<ChatMachineWatches>();
-                    let Some(watch) = watches.0.get_mut(&pane_id) else {
-                        return Step::Stop;
-                    };
+                    let watch = watches.0.get_mut(&pane_id)?;
                     if !watch.open
                         || watch.cadence.mode == StreamMode::Paused
                         || watch.drawn.elapsed() > SHOWN_TIMEOUT
                     {
                         watch.running = false;
-                        return Step::Stop;
+                        return None;
                     }
                     let (width, quality) = watch.cadence.params(watch.tall);
                     let name = watch.machine.clone();
@@ -851,23 +846,23 @@ impl SheprdWindow {
                         .remote
                         .as_ref()
                         .and_then(|(endpoint, _)| view.resolve_remote_host(endpoint));
-                    Step::Capture {
+                    Some(CaptureStep {
                         name,
                         remote,
                         width,
                         quality,
                         since,
                         tall,
-                    }
+                    })
                 });
-                let Ok(Step::Capture {
+                let Ok(Some(CaptureStep {
                     name,
                     remote,
                     width,
                     quality,
                     since,
                     tall,
-                }) = step
+                })) = step
                 else {
                     break;
                 };
@@ -885,9 +880,7 @@ impl SheprdWindow {
                         .and_then(|w| w.remote.as_ref().map(|(id, _)| id.clone()));
                     let seq = live::activity_seq(&name, host_id.as_deref(), cx);
                     let watches = cx.default_global::<ChatMachineWatches>();
-                    let Some(watch) = watches.0.get_mut(&pane_id) else {
-                        return None;
-                    };
+                    let watch = watches.0.get_mut(&pane_id)?;
                     let changed = match result {
                         Ok(captured) => {
                             watch.problem = None;

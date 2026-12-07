@@ -80,11 +80,11 @@ impl Cadence {
     /// expanded height (`tall`), and recent capture RTT.
     pub(crate) fn params(&self, tall: bool) -> (u32, u8) {
         match self.mode {
-            StreamMode::Slow => (self.width.min(480).max(256), 45),
+            StreamMode::Slow => (self.width.clamp(256, 480), 45),
             StreamMode::Live | StreamMode::Paused => {
                 let cap = if tall { 960 } else { 640 };
                 let quality = if tall { 65 } else { 55 };
-                (self.width.min(cap).max(256), quality)
+                (self.width.clamp(256, cap), quality)
             }
         }
     }

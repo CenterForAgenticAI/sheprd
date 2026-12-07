@@ -8,7 +8,11 @@
 //! via 12-byte `SHCF` control frames and closing the vsock immediately when
 //! the last viewer leaves so idle CPU returns to 0%.
 
-use gpui::{App, Global, Image, ImageFormat};
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
+#[cfg(target_os = "macos")]
+use gpui::ImageFormat;
+use gpui::{App, Global, Image};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -400,10 +404,10 @@ pub(crate) fn subscribe(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (viewer_id, name, spec, expires_at, cx);
-        return StreamSnapshot {
+        StreamSnapshot {
             status: StreamStatus::Unsupported,
             frame: None,
-        };
+        }
     }
 
     #[cfg(target_os = "macos")]
