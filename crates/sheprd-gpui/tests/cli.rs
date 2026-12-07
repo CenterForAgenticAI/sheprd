@@ -6,6 +6,7 @@
 mod clipboard;
 
 use std::{
+    io::Read as _,
     process::{Child, Command, Output, Stdio},
     sync::Once,
     thread,
@@ -62,14 +63,38 @@ fn warm_up() {
 }
 
 fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
+    // Drain stdout and stderr concurrently with `try_wait`: commands whose
+    // output exceeds the OS pipe buffer (64 KiB on macOS, e.g. `browser skill`
+    // under long release paths) otherwise deadlock before exiting.
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let out_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let err_reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
+        buf
+    });
     let deadline = Instant::now() + limit;
     loop {
-        if child.try_wait().unwrap().is_some() {
-            return child.wait_with_output().unwrap();
+        if let Some(status) = child.try_wait().unwrap() {
+            return Output {
+                status,
+                stdout: out_reader.join().unwrap(),
+                stderr: err_reader.join().unwrap(),
+            };
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            let output = child.wait_with_output().unwrap();
+            let status = child.wait().unwrap();
+            let output = Output {
+                status,
+                stdout: out_reader.join().unwrap(),
+                stderr: err_reader.join().unwrap(),
+            };
             panic!("CLI {args:?} did not exit before timeout: {output:?}");
         }
         thread::sleep(Duration::from_millis(10));
