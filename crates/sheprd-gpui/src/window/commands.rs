@@ -668,6 +668,10 @@ impl SheprdWindow {
                 self.toggle_all_devices(cx);
                 return;
             }
+            Command::TogglePauseRemoteHosts => {
+                self.toggle_remote_devices_paused(cx);
+                return;
+            }
             Command::ToggleZenMode => {
                 self.toggle_zen(window, cx);
                 return;

@@ -885,7 +885,7 @@ impl SheprdWindow {
                             .flex_1()
                             .min_w_0(),
                     )
-                    .children(self.fold_hosts_button(look, cx)),
+                    .children(self.sidebar_heading_buttons(look, cx)),
             )
             .children(headed.then(|| self.tag_switch(cx)).flatten())
             // The wrapper clips the pinned header as the next host's
