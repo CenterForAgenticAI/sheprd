@@ -359,6 +359,7 @@ impl CoreTerminals {
             host,
             fallback_shell,
             outcome: receive,
+            notify: None,
         });
     }
 
@@ -522,6 +523,11 @@ impl SheprdWindow {
                     wanted.host == host && wanted.backend != crate::config::TerminalBackend::Tmux
                 });
                 self.core_terminals.wanted = others;
+                for wanted in &here {
+                    if let Some(tx) = &wanted.notify {
+                        let _ = tx.send(Err(error.to_string()));
+                    }
+                }
                 if let Some(wanted) = here.into_iter().next() {
                     self.core_unavailable(wanted.purpose, &error, window, cx);
                 }

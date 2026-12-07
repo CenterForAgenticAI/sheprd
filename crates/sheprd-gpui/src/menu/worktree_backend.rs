@@ -93,17 +93,23 @@ impl SheprdWindow {
     }
 
     /// The backend a creation without the dialog uses when none is named:
-    /// the one the last worktree or space was created on where the shown host
-    /// can run it, else the backend with the most open spaces, else the app's
-    /// terminal backend for its own workspaces and Herdr 1 for Herdr 1's.
+    /// preserves a remembered T3 Code dialog choice where the host can run it,
+    /// otherwise uses the latest terminal backend from either a worktree or
+    /// space creation, else the backend with the most open spaces, else the
+    /// app's terminal backend for its own workspaces and Herdr 1 for Herdr 1's.
     pub(crate) fn cli_worktree_backend(&self, keeper: Keeper, cx: &App) -> Backend {
-        if let Some(last) = crate::worktree_landing::Remembered::backend(cx)
+        if crate::worktree_landing::Remembered::backend(cx) == Some(Backend::T3)
+            && self.worktree_backend_serves(Backend::T3, None)
+        {
+            return Backend::T3;
+        }
+        if let Some(last) = crate::worktree_landing::Remembered::space_backend(cx)
+            .map(Backend::Terminal)
             .filter(|last| self.worktree_backend_serves(*last, None))
         {
             return last;
         }
-        if let Some(last) = crate::worktree_landing::Remembered::space_backend(cx)
-            .map(Backend::Terminal)
+        if let Some(last) = crate::worktree_landing::Remembered::backend(cx)
             .filter(|last| self.worktree_backend_serves(*last, None))
         {
             return last;

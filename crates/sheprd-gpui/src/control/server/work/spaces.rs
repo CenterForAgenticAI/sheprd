@@ -8,13 +8,14 @@ use super::{
 };
 use crate::{
     NavigationTarget, SheprdWindow,
+    browser::Scope,
     control::protocol::{
         Caller, ErrorCode, Response,
         work::{Reply, SPACE_CREATE_WAIT_SECONDS, SpaceInfo},
     },
-    core_terminals::Purpose,
+    core_terminals::{Purpose, StartReply},
     menu::endpoint_error,
-    state::Answer,
+    state::{Answer, LiveState},
 };
 use gpui::{App, Context, Window};
 use serde_json::Value;
@@ -23,12 +24,18 @@ use sheprd_client::Method;
 use sheprd_session::Keeper;
 use std::{
     path::{Path, PathBuf},
-    sync::mpsc::{Receiver, TryRecvError, sync_channel},
+    sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, TryRecvError, sync_channel},
+    },
     time::Duration,
 };
 
+const MAX_ID: usize = 512;
 const MAX_LABEL: usize = 256;
 const MAX_PATH: usize = 4096;
+const MAX_ERROR: usize = 512;
+const MAX_CODE: usize = 64;
 
 pub(super) struct CreateArgs {
     pub(super) cwd: Option<String>,
@@ -51,15 +58,40 @@ struct HerdrWait {
     generation: u64,
     boot: String,
     request_id: String,
+    inbox: Arc<Mutex<LiveState>>,
+    settled: bool,
     explicit: bool,
     focus: bool,
     label: Option<String>,
     path: Option<String>,
 }
 
+impl Drop for HerdrWait {
+    fn drop(&mut self) {
+        if !self.settled
+            && let Ok(mut state) = self.inbox.lock()
+        {
+            state.clear_answer(Answer::Creation, &self.request_id);
+        }
+    }
+}
+
+struct KeptWait {
+    rx: Receiver<StartReply>,
+    endpoint_id: String,
+    scope: Scope,
+    workspace: String,
+    backend: TerminalBackend,
+    explicit: bool,
+    focus: bool,
+    label: String,
+    path: Option<String>,
+}
+
 enum CreateStep {
     Done(Response),
     WaitingHerdr(HerdrWait),
+    WaitingKept(KeptWait),
 }
 
 enum Park {
@@ -68,6 +100,7 @@ enum Park {
         plan: Option<Plan>,
     },
     WaitingHerdr(HerdrWait),
+    WaitingKept(KeptWait),
 }
 
 pub(super) fn create(
@@ -130,6 +163,7 @@ pub(super) fn create(
                 return;
             }
             Ok(CreateStep::WaitingHerdr(wait)) => Park::WaitingHerdr(wait),
+            Ok(CreateStep::WaitingKept(wait)) => Park::WaitingKept(wait),
             Err(_) => {
                 incoming.respond(Response::error(ErrorCode::NoWindow, "The window closed"));
                 return;
@@ -164,17 +198,31 @@ pub(super) fn create(
                                 state = Some(Park::WaitingHerdr(wait));
                                 None
                             }
+                            Ok(CreateStep::WaitingKept(wait)) => {
+                                state = Some(Park::WaitingKept(wait));
+                                None
+                            }
                             Err(_) => {
                                 Some(Response::error(ErrorCode::NoWindow, "The window closed"))
                             }
                         }
                     }
                 },
-                Park::WaitingHerdr(wait) => {
-                    match handle.update(cx, |view, _, cx| poll_herdr(view, &wait, cx)) {
+                Park::WaitingHerdr(mut wait) => {
+                    match handle.update(cx, |view, _, cx| poll_herdr(view, &mut wait, cx)) {
                         Ok(Some(response)) => Some(response),
                         Ok(None) => {
                             state = Some(Park::WaitingHerdr(wait));
+                            None
+                        }
+                        Err(_) => Some(Response::error(ErrorCode::NoWindow, "The window closed")),
+                    }
+                }
+                Park::WaitingKept(wait) => {
+                    match handle.update(cx, |view, window, cx| poll_kept(view, &wait, window, cx)) {
+                        Ok(Some(response)) => Some(response),
+                        Ok(None) => {
+                            state = Some(Park::WaitingKept(wait));
                             None
                         }
                         Err(_) => Some(Response::error(ErrorCode::NoWindow, "The window closed")),
@@ -339,7 +387,7 @@ fn start_create(
         .or_else(|| plan.label.clone())
         .or_else(|| fallback_label(plan.cwd.as_deref()))
         .unwrap_or_else(|| workspace.clone());
-    let started = view.start_on_provider(
+    let Some(rx) = view.start_space_shell(
         Purpose::Tab {
             focus: plan.focus,
             group: None,
@@ -350,38 +398,77 @@ fn start_create(
             cwd: cwd_path,
             ..Spawn::default()
         },
-        None,
-        Some(plan.backend),
+        plan.backend,
         cx,
-    );
-    if !started {
+    ) else {
         view.close_kept_workspace_in(&scope, &workspace, window, cx);
         return CreateStep::Done(Response::error(
             ErrorCode::Failed,
             "Could not start a terminal in the new space",
         ));
-    }
-    if plan.focus {
-        if index != view.selected_endpoint {
-            let _ = view.select_endpoint(&plan.endpoint_id, cx);
-        }
-        view.focus_kept_workspace(&workspace, cx);
-    }
-    if plan.explicit {
-        view.record_space_backend(plan.backend, cx);
-    }
-    CreateStep::Done(Response::Work {
-        reply: Reply::Space {
-            space: SpaceInfo {
-                host: plan.endpoint_id,
-                workspace,
-                backend: plan.backend,
-                label: actual_label,
-                path: plan.cwd,
-                pane: None,
-            },
-        },
+    };
+    CreateStep::WaitingKept(KeptWait {
+        rx,
+        endpoint_id: plan.endpoint_id,
+        scope,
+        workspace,
+        backend: plan.backend,
+        explicit: plan.explicit,
+        focus: plan.focus,
+        label: actual_label,
+        path: plan.cwd,
     })
+}
+
+fn poll_kept(
+    view: &mut SheprdWindow,
+    wait: &KeptWait,
+    window: &mut Window,
+    cx: &mut Context<SheprdWindow>,
+) -> Option<Response> {
+    let result = match wait.rx.try_recv() {
+        Ok(result) => result,
+        Err(TryRecvError::Empty) => return None,
+        Err(TryRecvError::Disconnected) => {
+            Err("Could not start a terminal in the new space".to_owned())
+        }
+    };
+    match result {
+        Ok(pane) => {
+            if wait.focus {
+                let index = view
+                    .endpoints
+                    .iter()
+                    .position(|endpoint| endpoint.id == wait.endpoint_id);
+                if index.is_some_and(|index| index != view.selected_endpoint) {
+                    let _ = view.select_endpoint(&wait.endpoint_id, cx);
+                }
+                view.focus_kept_workspace(&wait.workspace, cx);
+            }
+            if wait.explicit {
+                view.record_space_backend(wait.backend, cx);
+            }
+            Some(Response::Work {
+                reply: Reply::Space {
+                    space: Box::new(SpaceInfo {
+                        host: wait.endpoint_id.clone(),
+                        workspace: wait.workspace.clone(),
+                        backend: wait.backend,
+                        label: wait.label.clone(),
+                        path: wait.path.clone(),
+                        pane: clean_daemon_field(&pane, MAX_ID),
+                    }),
+                },
+            })
+        }
+        Err(error) => {
+            view.close_kept_workspace_in(&wait.scope, &wait.workspace, window, cx);
+            Some(Response::error(
+                ErrorCode::Failed,
+                sanitize_daemon_message(&error, MAX_ERROR),
+            ))
+        }
+    }
 }
 
 fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> CreateStep {
@@ -414,23 +501,6 @@ fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> Crea
             "Another workspace or worktree creation is already in progress on this host",
         ));
     }
-    let slot_busy = view.endpoints[index]
-        .connection
-        .inbox
-        .try_lock()
-        .map(|state| {
-            state
-                .creation_response
-                .as_ref()
-                .is_some_and(|(_, reply)| reply.is_none())
-        })
-        .unwrap_or(true);
-    if slot_busy {
-        return CreateStep::Done(Response::error(
-            ErrorCode::Busy,
-            "Another creation request is already in progress on this host",
-        ));
-    }
     let mut params = serde_json::json!({
         "focus": plan.focus,
         "trust_repository": false,
@@ -442,14 +512,24 @@ fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> Crea
         params["label"] = label.clone().into();
     }
     let generation = view.endpoints[index].generation;
+    let inbox = Arc::clone(&view.endpoints[index].connection.inbox);
     let request_id = match view.endpoints[index].connection.request_creation(
         &boot,
         Method::WorkspaceCreate,
         params,
     ) {
         Ok(id) => id,
+        Err(crate::Error::CreationBusy | crate::Error::ConnectionBusy) => {
+            return CreateStep::Done(Response::error(
+                ErrorCode::Busy,
+                "Another creation request is already in progress on this host",
+            ));
+        }
         Err(error) => {
-            return CreateStep::Done(Response::error(ErrorCode::Failed, error.to_string()));
+            return CreateStep::Done(Response::error(
+                ErrorCode::Failed,
+                sanitize_daemon_message(&error.to_string(), MAX_ERROR),
+            ));
         }
     };
     CreateStep::WaitingHerdr(HerdrWait {
@@ -457,6 +537,8 @@ fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> Crea
         generation,
         boot,
         request_id,
+        inbox,
+        settled: false,
         explicit: plan.explicit,
         focus: plan.focus,
         label: plan.label,
@@ -466,7 +548,7 @@ fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> Crea
 
 fn poll_herdr(
     view: &mut SheprdWindow,
-    wait: &HerdrWait,
+    wait: &mut HerdrWait,
     cx: &mut Context<SheprdWindow>,
 ) -> Option<Response> {
     let Some(index) = view
@@ -509,12 +591,20 @@ fn poll_herdr(
             .ok()
             .and_then(|mut inbox| inbox.take_answer(Answer::Creation, &wait.request_id))
     }?;
+    wait.settled = true;
     let response = match answer {
         Ok(value) => value,
-        Err(error) => return Some(Response::error(ErrorCode::Failed, error.to_string())),
+        Err(error) => {
+            return Some(Response::error(
+                ErrorCode::Failed,
+                sanitize_daemon_message(&error.to_string(), MAX_ERROR),
+            ));
+        }
     };
     if let Some(error) = response.get("error").filter(|error| !error.is_null()) {
         let (code, message) = endpoint_error(error);
+        let code = sanitize_daemon_message(code, MAX_CODE);
+        let message = sanitize_daemon_message(message, MAX_ERROR);
         return Some(Response::error(
             ErrorCode::Failed,
             format!("{code}: {message}"),
@@ -544,14 +634,14 @@ fn poll_herdr(
         .unwrap_or_else(|| parsed.workspace.clone());
     Some(Response::Work {
         reply: Reply::Space {
-            space: SpaceInfo {
+            space: Box::new(SpaceInfo {
                 host: wait.endpoint_id.clone(),
                 workspace: parsed.workspace,
                 backend: TerminalBackend::Herdr,
                 label,
                 path,
                 pane: parsed.pane,
-            },
+            }),
         },
     })
 }
@@ -563,6 +653,37 @@ struct ParsedHerdr {
     pane: Option<String>,
 }
 
+fn clean_daemon_field(text: &str, max_bytes: usize) -> Option<String> {
+    (!text.is_empty() && text.len() <= max_bytes && !text.chars().any(char::is_control))
+        .then(|| text.to_owned())
+}
+
+/// Removes all control characters (including ANSI/OSC/CSI escapes) and bounds
+/// length so untrusted daemon diagnostics cannot inject escape sequences into
+/// a caller's terminal.
+fn sanitize_daemon_message(text: &str, max_bytes: usize) -> String {
+    let mut cleaned = String::with_capacity(text.len().min(max_bytes));
+    for ch in text.chars() {
+        let ch = if matches!(ch, '\n' | '\r' | '\t') {
+            ' '
+        } else if ch.is_control() {
+            continue;
+        } else {
+            ch
+        };
+        if cleaned.len() + ch.len_utf8() > max_bytes {
+            break;
+        }
+        cleaned.push(ch);
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "Daemon refused the request".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 fn parse_herdr_created(response: &Value) -> Option<ParsedHerdr> {
     let result = &response["result"];
     if result["type"] != "workspace_created" {
@@ -570,21 +691,17 @@ fn parse_herdr_created(response: &Value) -> Option<ParsedHerdr> {
     }
     let workspace = result["workspace"]["workspace_id"]
         .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))?
-        .to_owned();
+        .and_then(|id| clean_daemon_field(id, MAX_ID))?;
     let label = result["workspace"]["label"]
         .as_str()
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
+        .and_then(|text| clean_daemon_field(text, MAX_LABEL));
     let path = result["workspace"]["cwd"]
         .as_str()
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned);
+        .and_then(|text| clean_daemon_field(text, MAX_PATH));
     let pane = result["root_pane"]["pane_id"]
         .as_str()
         .or_else(|| result["workspace"]["tabs"][0]["panes"][0]["pane_id"].as_str())
-        .filter(|id| !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
-        .map(str::to_owned);
+        .and_then(|id| clean_daemon_field(id, MAX_ID));
     Some(ParsedHerdr {
         workspace,
         label,
@@ -597,7 +714,9 @@ fn fallback_label(path: Option<&str>) -> Option<String> {
     let path = Path::new(path?);
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
+        .filter(|name| {
+            !name.is_empty() && name.len() <= MAX_LABEL && !name.chars().any(char::is_control)
+        })
 }
 
 #[cfg(test)]

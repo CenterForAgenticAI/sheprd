@@ -75,6 +75,7 @@ pub(crate) use hub::{Hub, Start, State, restart_local};
 pub(crate) use sheprd_session::panes;
 #[cfg(test)]
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;
+pub(crate) use start::StartReply;
 pub(crate) use view::{CoreTerminalView, LinkClick, Look};
 pub(crate) use workspaces::kept_label;
 
@@ -145,6 +146,7 @@ struct Wanted {
     spawn: Spawn,
     file: Option<start::Handoff>,
     backend: TerminalBackend,
+    notify: Option<std::sync::mpsc::SyncSender<StartReply>>,
 }
 
 /// One tab's panes as the window holds them. The tab's saved location
@@ -446,6 +448,8 @@ pub(crate) struct CoreTerminals {
     remote: HashMap<Scope, hosts::Remote>,
     /// A shell starting, and what for.
     starting: Option<start::Starting>,
+    /// One-shot reply channel handed to the next queued `Wanted` start.
+    next_start_reply: Option<std::sync::mpsc::SyncSender<StartReply>>,
     /// Keeps queued spawns in `wanted` during unit tests so providers such as
     /// local tmux do not launch real child processes.
     #[cfg(test)]
@@ -773,12 +777,14 @@ impl SheprdWindow {
                 .take()
                 .map(|brief| start::Handoff::Brief(crate::chat::brief::Unread::new(brief)))
         });
+        let notify = self.core_terminals.next_start_reply.take();
         self.core_terminals.wanted.push_back(Wanted {
             purpose,
             host,
             spawn,
             file,
             backend,
+            notify,
         });
         self.start_core_shell();
         true

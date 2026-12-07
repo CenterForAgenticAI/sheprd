@@ -27,7 +27,7 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
     match context.call(Request::Work, op)? {
         Response::Work {
             reply: Reply::Space { space },
-        } => Output::data(created_line(&space), &space),
+        } => Output::data(created_line(&space), &*space),
         Response::Work {
             reply:
                 Reply::ClosedSpaces {
@@ -55,15 +55,26 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
 }
 
 pub(super) fn created_line(space: &SpaceInfo) -> String {
+    let clean = |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
     let base = format!(
         "{}\t{}\t{}\t{}\t{}",
-        space.host,
-        space.workspace,
+        clean(&space.host),
+        clean(&space.workspace),
         space.backend.name(),
-        space.label,
-        space.path.as_deref().unwrap_or("-"),
+        clean(&space.label),
+        space
+            .path
+            .as_deref()
+            .map(clean)
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| "-".to_owned()),
     );
-    match &space.pane {
+    match space
+        .pane
+        .as_deref()
+        .map(clean)
+        .filter(|pane| !pane.is_empty())
+    {
         Some(pane) => format!("{base}\t{pane}"),
         None => base,
     }

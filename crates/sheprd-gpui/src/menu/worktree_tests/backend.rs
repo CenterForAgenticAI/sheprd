@@ -121,3 +121,32 @@ fn a_remembered_backend_the_host_cannot_run_falls_back(cx: &mut gpui::TestAppCon
         })
     });
 }
+
+#[gpui::test]
+fn cli_worktree_backend_prefers_newer_space_backend_while_preserving_t3(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::worktree_landing::Remembered;
+    use sheprd_backend::TerminalBackend;
+    use sheprd_session::Keeper;
+
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.update(|_, cx| {
+        // Worktree on Herdr 1 followed by space on Herdr 2 -> Herdr 2 wins.
+        Remembered::record_backend(Backend::HERDR, cx);
+        Remembered::record_space_backend(TerminalBackend::Core, cx);
+        view.update(cx, |view, cx| {
+            assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::CORE);
+        });
+        // Worktree on T3 followed by space on Herdr 2 -> T3 is preserved for worktrees
+        // when ACP chats are enabled, while falling back to Herdr 2 when disabled.
+        Remembered::record_backend(Backend::T3, cx);
+        Remembered::record_space_backend(TerminalBackend::Core, cx);
+        view.update(cx, |view, cx| {
+            view.config.features.acp_chats = true;
+            assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::T3);
+            view.config.features.acp_chats = false;
+            assert_eq!(view.cli_worktree_backend(Keeper::Herdr1, cx), Backend::CORE);
+        });
+    });
+}

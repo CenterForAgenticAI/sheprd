@@ -1,9 +1,24 @@
 use super::*;
 use crate::{sidebar::layout_tests::fixture_window, worktree_landing::Remembered};
 use serde_json::json;
+use sheprd_backend::{RunState, TerminalId, TerminalInfo};
+
+fn terminal_info(id: &str, cwd: Option<&str>) -> TerminalInfo {
+    TerminalInfo {
+        id: TerminalId::new(id).unwrap(),
+        name: None,
+        title: None,
+        cwd: cwd.map(PathBuf::from),
+        foreground: None,
+        reporter: None,
+        state: RunState::Running,
+        agent: sheprd_client::protocol::AgentStatus::Unknown,
+        labels: Default::default(),
+    }
+}
 
 #[test]
-fn parses_herdr_workspace_created_with_optional_pane() {
+fn parses_herdr_workspace_created_and_filters_control_sequences() {
     let parsed = parse_herdr_created(&json!({
         "result": {
             "type": "workspace_created",
@@ -22,6 +37,42 @@ fn parses_herdr_workspace_created_with_optional_pane() {
     assert_eq!(parsed.label.as_deref(), Some("api"));
     assert_eq!(parsed.path.as_deref(), Some("/work/api"));
     assert_eq!(parsed.pane.as_deref(), Some("w9:p1"));
+
+    // Hostile OSC 52 / CSI escape sequences or oversized label/cwd are dropped.
+    let hostile = parse_herdr_created(&json!({
+        "result": {
+            "type": "workspace_created",
+            "workspace": {
+                "workspace_id": "w9",
+                "label": "\u{1b}]52;c;ZWFzdGVy\u{7}api",
+                "cwd": "/work/\u{1b}[31mred"
+            },
+            "root_pane": {
+                "pane_id": "w9:p1\u{1b}[2J"
+            }
+        }
+    }))
+    .unwrap();
+    assert_eq!(hostile.workspace, "w9");
+    assert_eq!(hostile.label, None);
+    assert_eq!(hostile.path, None);
+    assert_eq!(hostile.pane, None);
+
+    // Oversized label is dropped.
+    let long = "a".repeat(MAX_LABEL + 1);
+    let oversized = parse_herdr_created(&json!({
+        "result": {
+            "type": "workspace_created",
+            "workspace": { "workspace_id": "w9", "label": long }
+        }
+    }))
+    .unwrap();
+    assert_eq!(oversized.label, None);
+
+    // Error text sanitizer strips OSC 52 / CSI control bytes and bounds length.
+    let sanitized = sanitize_daemon_message("\u{1b}]52;c;Zm9v\u{7}bad\nline", 64);
+    assert!(!sanitized.chars().any(char::is_control), "{sanitized:?}");
+    assert!(sanitized.contains("bad line"), "{sanitized:?}");
 
     assert!(parse_herdr_created(&json!({"result": {"type": "other"}})).is_none());
     assert!(
@@ -68,7 +119,7 @@ fn rejects_invalid_args_and_nonexistent_local_dir() {
 }
 
 #[gpui::test]
-fn creates_kept_spaces_on_core_and_tmux_and_remembers_explicit_choice(
+fn kept_space_waits_for_terminal_start_returns_pane_and_cleans_up_on_failure(
     cx: &mut gpui::TestAppContext,
 ) {
     let (view, cx) = cx.add_window_view(fixture_window);
@@ -80,7 +131,7 @@ fn creates_kept_spaces_on_core_and_tmux_and_remembers_explicit_choice(
             view.live.missing_installation = true;
             view.core_terminals.pause_spawns_for_test();
 
-            // Background Herdr 2 space.
+            // Background Herdr 2 space parks until the terminal actually starts.
             let step = start_create(
                 view,
                 Plan {
@@ -94,25 +145,83 @@ fn creates_kept_spaces_on_core_and_tmux_and_remembers_explicit_choice(
                 window,
                 cx,
             );
-            let CreateStep::Done(Response::Work {
+            let CreateStep::WaitingKept(wait) = step else {
+                panic!("expected WaitingKept");
+            };
+            assert!(
+                poll_kept(view, &wait, window, cx).is_none(),
+                "must not reply before terminal starts"
+            );
+            view.finish_wanted_for_test(Ok(terminal_info("t42", Some(&dir_str))), window, cx);
+            let Response::Work {
                 reply: Reply::Space { space },
-            }) = step
+            } = poll_kept(view, &wait, window, cx).unwrap()
             else {
                 panic!("expected created space");
             };
             assert_eq!(space.backend, TerminalBackend::Core);
             assert_eq!(space.label, "api");
             assert_eq!(space.path.as_deref(), Some(dir_str.as_str()));
+            assert_eq!(space.pane.as_deref(), Some("core:t42"));
             assert!(view.is_kept_workspace(&space.workspace));
-            // Implicit pick did not overwrite Remembered.
             assert_eq!(Remembered::space_backend(cx), None);
-            let scope = crate::browser::scope(&view.endpoints[0]);
-            assert_eq!(
-                view.pending_workspace_backend(&scope, &space.workspace),
-                Some(TerminalBackend::Core)
-            );
 
-            // Explicit tmux space records tmux as last-used and focuses when asked.
+            // The returned pane key targets a new chat inside that background kept space.
+            view.config.features.acp_chats = true;
+            view.chats.program = crate::chat::Program::Found("/opt/herdr-acp".into());
+            view.start_core_chat_beside(
+                sheprd_chat_protocol::Agent::Claude,
+                space.pane.as_deref().unwrap(),
+                None,
+                cx,
+            )
+            .unwrap();
+            let (chat_backend, chat_workspace) = view.pop_wanted_tab_for_test().unwrap();
+            assert_eq!(chat_backend, TerminalBackend::Core);
+            assert_eq!(chat_workspace, space.workspace);
+
+            // A failed terminal start returns Failed and cleans up the empty workspace.
+            let fail_step = start_create(
+                view,
+                Plan {
+                    endpoint_id: view.endpoints[0].id.clone(),
+                    backend: TerminalBackend::Core,
+                    explicit: true,
+                    cwd: Some(dir_str.clone()),
+                    label: Some("broken".into()),
+                    focus: false,
+                },
+                window,
+                cx,
+            );
+            let CreateStep::WaitingKept(fail_wait) = fail_step else {
+                panic!("expected WaitingKept");
+            };
+            let doomed = fail_wait.workspace.clone();
+            assert!(view.is_kept_workspace(&doomed));
+            view.finish_wanted_for_test(
+                Err(sheprd_core_client::Error::Refused {
+                    method: sheprd_core_client::Method::TerminalRun,
+                    kind: Some("spawn_failed".into()),
+                    message: "spawn\u{1b}[31m refused".into(),
+                }),
+                window,
+                cx,
+            );
+            let Response::Error { code, message } =
+                poll_kept(view, &fail_wait, window, cx).unwrap()
+            else {
+                panic!("expected failure response");
+            };
+            assert_eq!(code, ErrorCode::Failed);
+            assert!(!message.chars().any(char::is_control), "{message:?}");
+            assert!(
+                !view.is_kept_workspace(&doomed),
+                "failed space must be cleaned up"
+            );
+            assert_eq!(Remembered::space_backend(cx), None);
+
+            // Explicit tmux space waits for spawn, returns its pane key, focuses, and remembers.
             #[cfg(feature = "tmux")]
             {
                 let step = start_create(
@@ -128,20 +237,24 @@ fn creates_kept_spaces_on_core_and_tmux_and_remembers_explicit_choice(
                     window,
                     cx,
                 );
-                let CreateStep::Done(Response::Work {
+                let CreateStep::WaitingKept(tmux_wait) = step else {
+                    panic!("expected WaitingKept for tmux");
+                };
+                let tmux_id = "tmux-00000000-0000-4000-8000-000000000099";
+                view.finish_wanted_for_test(Ok(terminal_info(tmux_id, Some(&dir_str))), window, cx);
+                let Response::Work {
                     reply: Reply::Space { space: tmux_space },
-                }) = step
+                } = poll_kept(view, &tmux_wait, window, cx).unwrap()
                 else {
                     panic!("expected created tmux space");
                 };
                 assert_eq!(tmux_space.backend, TerminalBackend::Tmux);
+                assert_eq!(
+                    tmux_space.pane.as_deref(),
+                    Some("core:tmux-00000000-0000-4000-8000-000000000099")
+                );
                 assert_eq!(view.kept_in_front(), Some(tmux_space.workspace.as_str()));
                 assert_eq!(Remembered::space_backend(cx), Some(TerminalBackend::Tmux));
-                assert_eq!(
-                    view.pending_workspace_backend(&scope, &tmux_space.workspace),
-                    Some(TerminalBackend::Tmux)
-                );
-                // Next implicit space picks tmux (last used).
                 let (plan, _) = prepare(
                     view,
                     &Caller::default(),
@@ -161,7 +274,7 @@ fn creates_kept_spaces_on_core_and_tmux_and_remembers_explicit_choice(
 }
 
 #[gpui::test]
-fn creates_herdr_1_space_in_background_and_returns_workspace_and_pane(
+fn creates_herdr_1_space_guards_concurrent_creation_slot_and_sanitizes_errors(
     cx: &mut gpui::TestAppContext,
 ) {
     use sheprd_client::{
@@ -189,7 +302,7 @@ fn creates_herdr_1_space_in_background_and_returns_workspace_and_pane(
         "../../../../../../sheprd-protocol/tests/fixtures/endpoint-welcome-v1.json"
     ))
     .unwrap();
-    welcome["methods"] = json!(["workspace.create", "workspace.focus"]);
+    welcome["methods"] = json!(["workspace.create", "workspace.focus", "worktree.create"]);
     let snapshot: ClientShellSnapshot = serde_json::from_str(include_str!(
         "../../../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"
     ))
@@ -215,7 +328,7 @@ fn creates_herdr_1_space_in_background_and_returns_workspace_and_pane(
     let snapshot_event = client.events.recv_timeout(Duration::from_secs(3)).unwrap();
 
     let (view, cx) = cx.add_window_view(fixture_window);
-    let wait = cx.update(|window, cx| {
+    let mut wait = cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.live.apply(connected);
             view.live.apply(snapshot_event);
@@ -235,9 +348,20 @@ fn creates_herdr_1_space_in_background_and_returns_workspace_and_pane(
                 window,
                 cx,
             );
+            // Concurrent creation on the same host (including worktree.create)
+            // is refused rather than overwriting the shared creation_response slot.
+            assert!(matches!(
+                view.endpoints[0].connection.request_creation(
+                    &snapshot.boot_id,
+                    Method::WorktreeCreate,
+                    json!({}),
+                ),
+                Err(crate::Error::CreationBusy)
+            ));
             match step {
                 CreateStep::WaitingHerdr(wait) => wait,
                 CreateStep::Done(other) => panic!("expected WaitingHerdr, got {other:?}"),
+                CreateStep::WaitingKept(_) => panic!("expected WaitingHerdr"),
             }
         })
     });
@@ -298,7 +422,7 @@ fn creates_herdr_1_space_in_background_and_returns_workspace_and_pane(
                 inbox.clone()
             };
             view.live = live;
-            let response = poll_herdr(view, &wait, cx).unwrap();
+            let response = poll_herdr(view, &mut wait, cx).unwrap();
             let Response::Work {
                 reply: Reply::Space { space },
             } = response
@@ -312,6 +436,39 @@ fn creates_herdr_1_space_in_background_and_returns_workspace_and_pane(
             assert_eq!(space.path.as_deref(), Some("/work/demo"));
             assert_eq!(space.pane.as_deref(), Some("w9:p1"));
             assert_eq!(Remembered::space_backend(cx), Some(TerminalBackend::Herdr));
+        });
+    });
+
+    // Dropping an unsettled HerdrWait releases the creation slot immediately.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let step = start_create(
+                view,
+                Plan {
+                    endpoint_id: view.endpoints[0].id.clone(),
+                    backend: TerminalBackend::Herdr,
+                    explicit: false,
+                    cwd: None,
+                    label: None,
+                    focus: false,
+                },
+                window,
+                cx,
+            );
+            let CreateStep::WaitingHerdr(abandoned) = step else {
+                panic!("expected WaitingHerdr");
+            };
+            drop(abandoned);
+            assert!(
+                view.endpoints[0]
+                    .connection
+                    .inbox
+                    .lock()
+                    .unwrap()
+                    .creation_response
+                    .is_none(),
+                "dropping unsettled wait must release the creation slot"
+            );
         });
     });
     client.handle.disconnect();

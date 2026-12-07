@@ -242,6 +242,63 @@ impl SheprdWindow {
         true
     }
 
+    /// Queues the first shell of a kept space on `backend` and returns a
+    /// one-shot channel that resolves once its terminal actually starts and
+    /// its tab opens (with its `core:` pane key) or fails.
+    pub(crate) fn start_space_shell(
+        &mut self,
+        purpose: Purpose,
+        spawn: Spawn,
+        backend: crate::config::TerminalBackend,
+        cx: &App,
+    ) -> Option<std::sync::mpsc::Receiver<super::start::StartReply>> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.core_terminals.next_start_reply = Some(tx);
+        let queued = self.start_on_provider(purpose, spawn, None, Some(backend), cx);
+        self.core_terminals.next_start_reply = None;
+        queued.then_some(rx)
+    }
+
+    /// Resolves the queued start for a kept space in tests without launching a
+    /// real core or tmux process.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn finish_wanted_for_test(
+        &mut self,
+        outcome: Result<sheprd_backend::TerminalInfo, sheprd_core_client::Error>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let wanted = self
+            .core_terminals
+            .wanted
+            .pop_front()
+            .expect("queued start");
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let _ = send.send(super::start::Outcome::unwatched(
+            outcome.map_err(Into::into),
+        ));
+        self.core_terminals.starting = Some(super::start::Starting {
+            purpose: wanted.purpose,
+            host: wanted.host,
+            fallback_shell: None,
+            outcome: receive,
+            notify: wanted.notify,
+        });
+        self.place_started_core_terminal(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pop_wanted_tab_for_test(
+        &mut self,
+    ) -> Option<(crate::config::TerminalBackend, String)> {
+        let wanted = self.core_terminals.wanted.pop_back()?;
+        match wanted.purpose {
+            Purpose::Tab { workspace, .. } => Some((wanted.backend, workspace)),
+            Purpose::Split { .. } => None,
+        }
+    }
+
     /// The backend of a terminal still queued to start in kept workspace
     /// `workspace` on `scope`, if any.
     pub(crate) fn pending_workspace_backend(

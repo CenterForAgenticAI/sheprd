@@ -483,18 +483,18 @@ tab, or worktree, start the same kind you are, with the same settings,
 unless they ask for another:
 
 - **Creating a new Sheprd space**: run `sheprd space create [DIR] [--label NAME] --json`
-  instead of `herdr workspace create`. It creates the space in the background
-  on whichever backend the user used last or most (`herdr`, `herdr-core`, or
-  `tmux`), and prints its host, workspace ID, backend, label, and folder (plus
-  `pane` for Herdr 1). Pass `--backend herdr|herdr-core|tmux` only when the
-  user asks for a specific backend, and `--focus` only when they ask to switch
-  to it.
+  instead of `herdr workspace create`. It waits until the new space's first
+  terminal starts in the background on whichever backend the user used last or
+  most (`herdr`, `herdr-core`, or `tmux`), and prints `host`, `workspace`,
+  `backend`, `label`, `path`, and `pane` (usable directly with `--pane`). Pass
+  `--backend herdr|herdr-core|tmux` only when the user asks for a specific
+  backend, and `--focus` only when they ask to switch to it.
 - **You run in a Sheprd chat** (`SHEPRD_CHAT_ENDPOINT` is set, and Sheprd's
   note told you so): create a space with `sheprd space create --json` (or a
-  Herdr 1 tab with `herdr`), then run `sheprd chat new --pane ID` with a pane
-  of it. With no agent named it starts your agent with your chat's model,
-  thinking, and permission mode. Do not run an agent's terminal command there
-  instead.
+  Herdr 1 tab with `herdr`), then run `sheprd chat new --pane ID` using the
+  returned `pane` (works for Herdr 1, Herdr 2, and tmux spaces alike). With no
+  agent named it starts your agent with your chat's model, thinking, and
+  permission mode. Do not run an agent's terminal command there instead.
 - **You hand it a task**: write the task to a file and start the chat with
   it, `sheprd chat new [AGENT] --pane ID --prompt-file PATH` (or
   `--prompt TEXT`, or `--prompt-file -` for standard input; at most 96 KB).

@@ -199,7 +199,7 @@ pub enum Reply {
     },
     /// A newly created space (`sheprd space create`).
     Space {
-        space: SpaceInfo,
+        space: Box<SpaceInfo>,
     },
 }
 

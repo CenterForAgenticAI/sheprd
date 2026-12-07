@@ -142,8 +142,9 @@ sheprd lock hooks install claude|codex|opencode
     the backend you used last (Herdr 1, Herdr 2, or tmux) when the host can
     run it, else the backend with the most open spaces, else your terminal
     backend setting. DIR defaults to the caller's workspace folder; --label
-    sets its name. --focus switches the window to the new space. Prints
-    host, workspace ID, backend, label, and folder (plus pane ID for Herdr 1).
+    sets its name. --focus switches the window to the new space. Waits until
+    the first terminal starts and prints host, workspace ID, backend, label,
+    folder, and pane ID (pass that pane to `sheprd chat new --pane ID`).
 sheprd space closed [list] [--repo PATH] [--gone] [--merged]
     The closed spaces the window's hosts keep: the dotted Spaces rows of
     folders whose last tab closed, kept so they can reopen. One line each:

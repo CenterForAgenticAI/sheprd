@@ -65,7 +65,7 @@ fn parse_saved(bytes: &[u8]) -> crate::Result<(Landing, Option<Backend>, Option<
         .space_backend
         .as_deref()
         .and_then(TerminalBackend::parse)
-        .or_else(|| match backend {
+        .or(match backend {
             Some(Backend::Terminal(terminal)) => Some(terminal),
             _ => None,
         });

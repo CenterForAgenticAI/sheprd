@@ -107,6 +107,7 @@ fn a_split_is_answered_once_its_pane_is_in_the_tab() {
         spawn: Spawn::default(),
         file: None,
         backend: crate::config::TerminalBackend::Core,
+        notify: None,
     }]);
     assert!(terminals.settled_phone_split(now).is_none());
     assert!(matches!(
@@ -150,6 +151,7 @@ fn a_split_that_never_lands_is_refused() {
         spawn: Spawn::default(),
         file: None,
         backend: crate::config::TerminalBackend::Core,
+        notify: None,
     }]);
     assert!(terminals.settled_phone_split(now).is_none());
     assert_eq!(

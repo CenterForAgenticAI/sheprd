@@ -63,14 +63,14 @@ fn space_create_requests_reject_unknown_fields_and_backends() {
 fn space_create_replies_round_trip() {
     let response = Response::Work {
         reply: Reply::Space {
-            space: SpaceInfo {
+            space: Box::new(SpaceInfo {
                 host: "local".into(),
                 workspace: "core-1".into(),
                 backend: TerminalBackend::Core,
                 label: "api".into(),
                 path: Some("/work/api".into()),
                 pane: None,
-            },
+            }),
         },
     };
     let text = serde_json::to_string(&response).unwrap();
@@ -79,14 +79,14 @@ fn space_create_replies_round_trip() {
 
     let herdr = Response::Work {
         reply: Reply::Space {
-            space: SpaceInfo {
+            space: Box::new(SpaceInfo {
                 host: "local".into(),
                 workspace: "w9".into(),
                 backend: TerminalBackend::Herdr,
                 label: "api".into(),
                 path: Some("/work/api".into()),
                 pane: Some("w9:p1".into()),
-            },
+            }),
         },
     };
     let text = serde_json::to_string(&herdr).unwrap();
