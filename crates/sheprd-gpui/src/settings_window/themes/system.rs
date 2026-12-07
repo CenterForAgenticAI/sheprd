@@ -4,9 +4,11 @@
 use super::{Choice, FOLLOW, Scope, SettingsWindow};
 use crate::{
     config::{Theme, ThemeName},
-    contrast::{Contrast, luminance},
+    contrast::luminance,
     i18n::{Localize, fl},
 };
+#[cfg(target_os = "linux")]
+use gpui::App;
 use gpui::{Context, ScrollStrategy};
 
 /// What a theme is paired with when following starts: the current theme
@@ -172,18 +174,19 @@ impl SettingsWindow {
             }
             return;
         }
-        if !ThemeName::follows_system(&self.config.theme) {
+        if !ThemeName::follows_system(&self.config.theme)
+            && self.theme.contrast == self.config.contrast.or_system()
+        {
             return;
         }
         if let Some(theme) = self.prepared_app_theme(&self.config.theme, light) {
             self.theme = theme.styled_for(&self.config);
             return;
         }
-        let mut config = self.config.clone();
-        config.contrast = Contrast::Standard;
+        let config = self.config.clone();
         let load = cx
             .background_executor()
-            .spawn(async move { config.theme(light).map(|theme| (config.theme, theme)) });
+            .spawn(async move { config.theme_raw(light).map(|theme| (config.theme, theme)) });
         cx.spawn(async move |this, cx| {
             let result = load.await;
             let _ = this.update(cx, |this, cx| {
@@ -217,5 +220,17 @@ impl SettingsWindow {
             });
         })
         .detach();
+    }
+}
+
+/// Refreshes the open Settings window when an asynchronous Linux portal
+/// setting (such as High Contrast) changes.
+#[cfg(target_os = "linux")]
+pub(crate) fn refresh_system_appearance(cx: &mut App) {
+    if let Some(handle) = cx
+        .try_global::<super::super::SettingsWindowHandle>()
+        .and_then(|state| state.window)
+    {
+        let _ = handle.update(cx, |view, _, cx| view.apply_window_appearance(cx));
     }
 }

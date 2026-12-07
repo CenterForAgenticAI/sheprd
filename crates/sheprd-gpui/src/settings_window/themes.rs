@@ -13,6 +13,8 @@ use gpui::{prelude::*, *};
 mod appearance;
 mod grid;
 mod system;
+#[cfg(target_os = "linux")]
+pub(crate) use system::refresh_system_appearance;
 
 /// The theme value that uses Herdr's own theme. A config value, not text:
 /// the page shows `settings-theme-follow-herdr` for it.
@@ -380,7 +382,7 @@ impl SettingsWindow {
                 (Scope::App, Some(shared)) if ThemeName::side(&config.theme, light) == FOLLOW => {
                     Ok((shared.theme(light)?, None))
                 }
-                _ => Ok((config.theme(light)?, None)),
+                _ => Ok((config.theme_raw(light)?, None)),
             }
         }
     }

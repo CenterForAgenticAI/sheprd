@@ -145,6 +145,7 @@ impl SheprdWindow {
                 };
                 if config.theme != this.config.theme
                     || config.contrast != this.config.contrast
+                    || theme.contrast != this.config.contrast.or_system()
                     || light != crate::app::light_appearance(cx)
                     || this.menu.page == Some(crate::menu::Page::Themes)
                     || this.theme_save_in_flight()
