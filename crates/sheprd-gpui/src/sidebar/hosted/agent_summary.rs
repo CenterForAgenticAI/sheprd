@@ -32,12 +32,15 @@ pub(super) struct AgentSummary {
 }
 
 /// Computes the best non-redundant title and concise live activity for `agent`.
+/// `core_pane_label` is the user-assigned name of a `herdr-core` split pane
+/// (from `shown.names` / saved `Location::CoreTerminal`), if any.
 pub(super) fn summarize(
     agent: &Listed<'_>,
+    core_pane_label: Option<&str>,
     transcript: Option<&Transcript>,
     status: AgentStatus,
 ) -> AgentSummary {
-    let title = resolve_title(agent, transcript);
+    let title = resolve_title(agent, core_pane_label, transcript);
     let activity = resolve_activity(agent, transcript, status, title.as_deref());
     AgentSummary { title, activity }
 }
@@ -178,7 +181,11 @@ fn first_user_prompt(agent: &Listed<'_>, transcript: &Transcript) -> Option<Stri
         })
 }
 
-fn resolve_title(agent: &Listed<'_>, transcript: Option<&Transcript>) -> Option<String> {
+fn resolve_title(
+    agent: &Listed<'_>,
+    core_pane_label: Option<&str>,
+    transcript: Option<&Transcript>,
+) -> Option<String> {
     let session_title = transcript.and_then(|t| {
         accept_title(
             t.session.as_ref().and_then(|s| s.title.as_deref()),
@@ -217,6 +224,7 @@ fn resolve_title(agent: &Listed<'_>, transcript: Option<&Transcript>) -> Option<
                 })
         }
         Listed::Core(core) => {
+            let pane_label = accept_title(core_pane_label, agent, transcript);
             let core_title = accept_title(
                 core.info.and_then(|info| info.title.as_deref()),
                 agent,
@@ -228,7 +236,8 @@ fn resolve_title(agent: &Listed<'_>, transcript: Option<&Transcript>) -> Option<
                 .and_then(|ws| ws.tabs.iter().find(|tab| tab.id == core.agent.tab))
                 .and_then(|tab| accept_title(Some(&tab.label), agent, transcript))
                 .filter(|label| !is_generic_tab_label(label));
-            session_title
+            pane_label
+                .or(session_title)
                 .or(core_title)
                 .or(tab_label)
                 .or_else(|| transcript.and_then(|t| first_user_prompt(agent, t)))

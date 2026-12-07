@@ -347,9 +347,30 @@ impl SheprdWindow {
         stamp
     }
 
+    /// The user-assigned name of a `herdr-core` split pane, if any: first from
+    /// the live tab's `shown.names`, falling back to its saved `Store` entry
+    /// when the tab has not yet been opened in this window.
+    fn hosted_core_pane_label(&self, agent: &Listed<'_>, cx: &App) -> Option<String> {
+        let Listed::Core(core) = agent else {
+            return None;
+        };
+        let tab = crate::browser::TabId::from(core.agent.tab.parse::<u64>().ok()?);
+        let terminal = sheprd_backend::TerminalId::new(core.agent.pane.as_str()).ok()?;
+        if let Some(name) = self.core_terminals.pane_name(tab, &terminal) {
+            return Some(name.to_owned());
+        }
+        let store = cx.try_global::<crate::browser::Store>()?;
+        let Some(crate::browser::Location::CoreTerminal { names, .. }) =
+            store.get(tab)?.location.as_ref()
+        else {
+            return None;
+        };
+        names.get(&terminal).cloned()
+    }
+
     /// Every listed device's agents in the order the agents list paints them,
     /// each with its device, and the device's name when several are listed.
-    fn hosted_agents(&self) -> Vec<Value> {
+    fn hosted_agents(&self, cx: &App) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
         self.panel_agents()
             .into_iter()
@@ -366,11 +387,13 @@ impl SheprdWindow {
                     .is_some_and(|key| self.agent_read.contains(&endpoint.id, &key));
                 let drafted = self.drafted(index, &agent);
                 let status = self.listed_status(index, &agent);
+                let core_label = self.hosted_core_pane_label(&agent, cx);
                 let transcript = self
                     .listed_chat_pane(index, &agent)
                     .filter(|pane| pane.session.synced())
                     .map(|pane| pane.session.transcript());
-                let summary = agent_summary::summarize(&agent, transcript, status);
+                let summary =
+                    agent_summary::summarize(&agent, core_label.as_deref(), transcript, status);
                 Some(agent_state(
                     &agent,
                     status,
@@ -434,7 +457,7 @@ impl SheprdWindow {
                 warning: theme.palette[3],
             },
             main: json!({
-                "agents": self.hosted_agents(),
+                "agents": self.hosted_agents(cx),
                 "sidebar_title_height": self.activity_title_height(),
                 "sidebar_line_height": super::line_height(&self.config.sidebar),
                 "primary_label": crate::i18n::fl!("sidebar-primary").to_string(),

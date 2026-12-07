@@ -22,6 +22,7 @@ mod folders;
 mod herdr_1_folders;
 mod herdr_app;
 mod history;
+mod hosted_agents;
 mod images;
 mod kept_chat;
 mod kept_checkouts;

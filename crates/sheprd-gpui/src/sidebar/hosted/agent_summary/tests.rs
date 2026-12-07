@@ -151,7 +151,7 @@ fn herdr1_title_prefers_pane_then_session_then_agent_and_skips_vendor_name() {
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .title
             .as_deref(),
         Some("Renamed pane")
@@ -164,7 +164,7 @@ fn herdr1_title_prefers_pane_then_session_then_agent_and_skips_vendor_name() {
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .title
             .as_deref(),
         Some("Session title")
@@ -177,7 +177,7 @@ fn herdr1_title_prefers_pane_then_session_then_agent_and_skips_vendor_name() {
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .title
             .as_deref(),
         Some("Terminal title")
@@ -193,7 +193,7 @@ fn herdr1_title_prefers_pane_then_session_then_agent_and_skips_vendor_name() {
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .title
             .as_deref(),
         Some("Improve the details agents list")
@@ -206,7 +206,7 @@ fn herdr1_title_prefers_pane_then_session_then_agent_and_skips_vendor_name() {
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working).title,
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working).title,
         None
     );
 }
@@ -232,8 +232,21 @@ fn core_agent_resolves_session_terminal_tab_and_prompt_titles() {
         info: Some(&info),
         focused: true,
     });
+    // Saved core split name wins over session title, terminal title, and shared tab label.
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(
+            &listed,
+            Some("Backend worker split"),
+            Some(&transcript),
+            AgentStatus::Working
+        )
+        .title
+        .as_deref(),
+        Some("Backend worker split")
+    );
+
+    assert_eq!(
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .title
             .as_deref(),
         Some("Core ACP session")
@@ -242,7 +255,7 @@ fn core_agent_resolves_session_terminal_tab_and_prompt_titles() {
     // Without session title, skips vendor terminal title ("Antigravity") and picks tab label.
     transcript.session = None;
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .title
             .as_deref(),
         Some("Refactor relay")
@@ -259,7 +272,7 @@ fn core_agent_resolves_session_terminal_tab_and_prompt_titles() {
         focused: true,
     });
     assert_eq!(
-        summarize(&listed_named, Some(&transcript), AgentStatus::Working)
+        summarize(&listed_named, None, Some(&transcript), AgentStatus::Working)
             .title
             .as_deref(),
         Some("Fix auth timeout")
@@ -279,9 +292,14 @@ fn core_agent_resolves_session_terminal_tab_and_prompt_titles() {
         focused: true,
     });
     assert_eq!(
-        summarize(&listed_generic, Some(&transcript), AgentStatus::Working)
-            .title
-            .as_deref(),
+        summarize(
+            &listed_generic,
+            None,
+            Some(&transcript),
+            AgentStatus::Working
+        )
+        .title
+        .as_deref(),
         Some("Debug websocket reconnect")
     );
 }
@@ -314,7 +332,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
 
     // 1. Active in_progress plan step when working with no running tool.
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .activity
             .as_deref(),
         Some("Redesign Details Agents tab")
@@ -332,7 +350,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
         stoppable: true,
     });
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .activity
             .as_deref(),
         Some("Running cargo test")
@@ -347,7 +365,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
         &["/repo/crates/sheprd-gpui/moonframe/app/mods/details/main.luau"],
     ));
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .activity
             .as_deref(),
         Some("Editing details/main.luau")
@@ -362,7 +380,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
         &[],
     ));
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Working)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Working)
             .activity
             .as_deref(),
         Some("cargo test -p sheprd-gpui (+1 more)")
@@ -383,7 +401,7 @@ fn activity_prioritizes_permission_then_running_tool_then_background_then_plan_t
         title: "Ask question".into(),
     });
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Blocked)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Blocked)
             .activity
             .as_deref(),
         Some("Should I push the branch now?")
@@ -420,7 +438,7 @@ fn idle_and_non_acp_fallbacks_are_concise_and_never_duplicate_title_or_status() 
         },
     ];
     assert_eq!(
-        summarize(&listed, Some(&transcript), AgentStatus::Done)
+        summarize(&listed, None, Some(&transcript), AgentStatus::Done)
             .activity
             .as_deref(),
         Some("Summary")
@@ -434,7 +452,7 @@ fn idle_and_non_acp_fallbacks_are_concise_and_never_duplicate_title_or_status() 
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, None, AgentStatus::Working)
+        summarize(&listed, None, None, AgentStatus::Working)
             .activity
             .as_deref(),
         Some("Running clippy")
@@ -449,7 +467,7 @@ fn idle_and_non_acp_fallbacks_are_concise_and_never_duplicate_title_or_status() 
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, None, AgentStatus::Working).activity,
+        summarize(&listed, None, None, AgentStatus::Working).activity,
         None
     );
 
@@ -460,7 +478,7 @@ fn idle_and_non_acp_fallbacks_are_concise_and_never_duplicate_title_or_status() 
         snapshot: &snapshot,
     };
     assert_eq!(
-        summarize(&listed, None, AgentStatus::Working)
+        summarize(&listed, None, None, AgentStatus::Working)
             .activity
             .as_deref(),
         Some("Testing OAuth flow")
