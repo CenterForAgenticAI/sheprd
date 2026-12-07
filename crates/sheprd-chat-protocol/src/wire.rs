@@ -17,9 +17,11 @@ pub const VERSION: u32 = 1;
 /// guests: `Permission::guest`, `EntryKind::User::guest`, and
 /// `Queued::guest`, 7 is drafts: `Change::Draft` and `Transcript::draft`,
 /// 8 is history pagination: `Command::LoadHistory` and
-/// `ServerMessage::History`. A program sends a client of an earlier revision
+/// `ServerMessage::History`, 9 is interactive agent sign-in: `Change::Auth`,
+/// `Transcript::auth`, `Command::StartAuth`, `Command::SubmitAuthCode`, and
+/// `Command::CancelAuth`. A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 8;
+pub const REVISION: u32 = 9;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -87,6 +89,11 @@ pub enum ClientMessage {
         /// remote control daemon reads them for the phones that ask.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drafts: bool,
+        /// Interactive agent authentication prompts (`Change::Auth` and
+        /// `Transcript::auth`) are sent to this client whatever its revision:
+        /// the remote control daemon reads them for phones that ask.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auth: bool,
     },
     Command {
         command: Command,
@@ -183,6 +190,17 @@ pub enum Command {
         #[serde(default)]
         limit: u32,
     },
+    /// Starts an interactive agent sign-in flow (revision 9).
+    StartAuth {
+        method_id: String,
+    },
+    /// Submits an authorization code, callback URL, or API key to an in-flight
+    /// agent sign-in flow (revision 9).
+    SubmitAuthCode {
+        value: String,
+    },
+    /// Cancels an in-flight agent sign-in flow (revision 9).
+    CancelAuth,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
