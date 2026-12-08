@@ -71,6 +71,8 @@ menus-cycle-through-windows = Cycle Through Windows
 menus-close-window = Close Window
 menus-logs = Logs
 
+menus-help = Help
+
 ## QA, shown when the qa_menu feature is on: previews for checking by hand.
 
 menus-qa = QA

@@ -1,11 +1,21 @@
 package org.sheprd.remote.data
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.builtins.ListSerializer
@@ -14,6 +24,8 @@ import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.ActivityGrouping
 import org.sheprd.model.AgentSort
 import org.sheprd.model.AppAppearance
+import org.sheprd.model.AppFont
+import org.sheprd.model.AppTextSize
 import org.sheprd.model.Computer
 import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
@@ -24,12 +36,13 @@ import org.sheprd.model.TextShortcuts
 import org.sheprd.relay.SavedRelay
 import org.sheprd.terminal.TermKeysLayout
 import org.sheprd.voice.SpeechAccount
-import java.io.File
 
 private val Context.dataStore by preferencesDataStore(name = "sheprd_prefs")
 
 data class UserSettings(
     val appearance: AppAppearance = AppAppearance.SYSTEM,
+    val appFont: AppFont = AppFont.SYSTEM,
+    val textSize: AppTextSize = AppTextSize.STANDARD,
     val dynamicColor: Boolean = true,
     val linkOpening: LinkOpening = LinkOpening.IN_APP,
     val liveStyle: LiveActivityStyle = LiveActivityStyle.STANDARD,
@@ -51,13 +64,17 @@ data class UserSettings(
     val shortcuts: TextShortcuts = TextShortcuts(),
     val relays: List<SavedRelay> = defaultRelays,
     val githubToken: String = "",
+    val githubRefreshToken: String = "",
+    val githubTokenExpiresAtMs: Long = 0L,
     val githubHost: String = "github.com",
     val githubLogin: String = "",
+    val githubSection: String = "pullRequests",
+    val recentAgent: String = "",
 ) {
     companion object {
         val defaultRelays = listOf(
-            SavedRelay("https://us.relay.sheprd.org", name = "US Relay", region = "us"),
-            SavedRelay("https://eu.relay.sheprd.org", name = "EU Relay", region = "eu"),
+            SavedRelay("https://sfo3.relay.sheprd.org", name = "San Francisco", region = "sfo3"),
+            SavedRelay("https://ams3.relay.sheprd.org", name = "Amsterdam", region = "ams3"),
         )
     }
 }
@@ -73,6 +90,8 @@ class AppRepository(private val context: Context) {
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(
             appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
+            appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
+            textSize = p[KEY_TEXT_SIZE]?.let { runCatching { AppTextSize.valueOf(it) }.getOrNull() } ?: AppTextSize.STANDARD,
             dynamicColor = p[KEY_DYNAMIC_COLOR] ?: true,
             linkOpening = p[KEY_LINK_OPENING]?.let { runCatching { LinkOpening.valueOf(it) }.getOrNull() } ?: LinkOpening.IN_APP,
             liveStyle = p[KEY_LIVE_STYLE]?.let { runCatching { LiveActivityStyle.valueOf(it) }.getOrNull() } ?: LiveActivityStyle.STANDARD,
@@ -94,9 +113,13 @@ class AppRepository(private val context: Context) {
             shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts(),
             relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                 ?: UserSettings.defaultRelays,
-            githubToken = p[KEY_GH_TOKEN] ?: "",
+            githubToken = decryptSecret(p[KEY_GH_TOKEN]),
+            githubRefreshToken = decryptSecret(p[KEY_GH_REFRESH_TOKEN]),
+            githubTokenExpiresAtMs = p[KEY_GH_TOKEN_EXPIRES_MS] ?: 0L,
             githubHost = p[KEY_GH_HOST] ?: "github.com",
             githubLogin = p[KEY_GH_LOGIN] ?: "",
+            githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
+            recentAgent = p[KEY_RECENT_AGENT] ?: "",
         )
     }
 
@@ -104,6 +127,8 @@ class AppRepository(private val context: Context) {
         context.dataStore.edit { p ->
             val current = UserSettings(
                 appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
+                appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
+                textSize = p[KEY_TEXT_SIZE]?.let { runCatching { AppTextSize.valueOf(it) }.getOrNull() } ?: AppTextSize.STANDARD,
                 dynamicColor = p[KEY_DYNAMIC_COLOR] ?: true,
                 linkOpening = p[KEY_LINK_OPENING]?.let { runCatching { LinkOpening.valueOf(it) }.getOrNull() } ?: LinkOpening.IN_APP,
                 liveStyle = p[KEY_LIVE_STYLE]?.let { runCatching { LiveActivityStyle.valueOf(it) }.getOrNull() } ?: LiveActivityStyle.STANDARD,
@@ -125,12 +150,18 @@ class AppRepository(private val context: Context) {
                 shortcuts = p[KEY_SHORTCUTS]?.let { runCatching { SheprdJson.decodeFromString<TextShortcuts>(it) }.getOrNull() } ?: TextShortcuts(),
                 relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                     ?: UserSettings.defaultRelays,
-                githubToken = p[KEY_GH_TOKEN] ?: "",
+                githubToken = decryptSecret(p[KEY_GH_TOKEN]),
+                githubRefreshToken = decryptSecret(p[KEY_GH_REFRESH_TOKEN]),
+                githubTokenExpiresAtMs = p[KEY_GH_TOKEN_EXPIRES_MS] ?: 0L,
                 githubHost = p[KEY_GH_HOST] ?: "github.com",
                 githubLogin = p[KEY_GH_LOGIN] ?: "",
+                githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
+                recentAgent = p[KEY_RECENT_AGENT] ?: "",
             )
             val next = transform(current)
             p[KEY_APPEARANCE] = next.appearance.name
+            p[KEY_APP_FONT] = next.appFont.name
+            p[KEY_TEXT_SIZE] = next.textSize.name
             p[KEY_DYNAMIC_COLOR] = next.dynamicColor
             p[KEY_LINK_OPENING] = next.linkOpening.name
             p[KEY_LIVE_STYLE] = next.liveStyle.name
@@ -151,9 +182,13 @@ class AppRepository(private val context: Context) {
             p[KEY_TERM_KEYS] = SheprdJson.encodeToString(TermKeysLayout.serializer(), next.termKeys)
             p[KEY_SHORTCUTS] = SheprdJson.encodeToString(TextShortcuts.serializer(), next.shortcuts)
             p[KEY_RELAYS] = SheprdJson.encodeToString(ListSerializer(SavedRelay.serializer()), next.relays)
-            p[KEY_GH_TOKEN] = next.githubToken
+            p[KEY_GH_TOKEN] = encryptSecret(next.githubToken)
+            p[KEY_GH_REFRESH_TOKEN] = encryptSecret(next.githubRefreshToken)
+            p[KEY_GH_TOKEN_EXPIRES_MS] = next.githubTokenExpiresAtMs
             p[KEY_GH_HOST] = next.githubHost
             p[KEY_GH_LOGIN] = next.githubLogin
+            p[KEY_GH_SECTION] = next.githubSection
+            p[KEY_RECENT_AGENT] = next.recentAgent
         }
     }
 
@@ -185,8 +220,62 @@ class AppRepository(private val context: Context) {
         cacheDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
+    @Synchronized
+    private fun secretWrappingKey(): SecretKey {
+        val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        return (ks.getKey(GITHUB_WRAP_KEY_ALIAS, null) as? SecretKey) ?: run {
+            val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            kg.init(
+                KeyGenParameterSpec.Builder(
+                    GITHUB_WRAP_KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+            kg.generateKey()
+        }
+    }
+
+    private fun encryptSecret(plain: String): String {
+        if (plain.isEmpty()) return ""
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretWrappingKey())
+        val iv = cipher.iv
+        val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val blob = byteArrayOf(SECRET_FORMAT_AES_GCM, iv.size.toByte()) + iv + ciphertext
+        return SECRET_PREFIX + Base64.encodeToString(blob, Base64.NO_WRAP)
+    }
+
+    private fun decryptSecret(stored: String?): String {
+        if (stored.isNullOrEmpty()) return ""
+        if (!stored.startsWith(SECRET_PREFIX)) {
+            // Legacy plaintext token from prior builds; re-encrypted on next settings write.
+            return stored
+        }
+        return runCatching {
+            val blob = Base64.decode(stored.removePrefix(SECRET_PREFIX), Base64.NO_WRAP)
+            require(blob.size >= 3 && blob[0] == SECRET_FORMAT_AES_GCM) { "Invalid secret format" }
+            val ivLen = blob[1].toInt() and 0xFF
+            require(blob.size > 2 + ivLen) { "Truncated secret blob" }
+            val iv = blob.copyOfRange(2, 2 + ivLen)
+            val ct = blob.copyOfRange(2 + ivLen, blob.size)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretWrappingKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+
     companion object {
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val GITHUB_WRAP_KEY_ALIAS = "sheprd_github_wrap_v1"
+        private const val SECRET_FORMAT_AES_GCM: Byte = 1
+        private const val SECRET_PREFIX = "enc:v1:"
         private val KEY_APPEARANCE = stringPreferencesKey("appearance")
+        private val KEY_APP_FONT = stringPreferencesKey("app_font")
+        private val KEY_TEXT_SIZE = stringPreferencesKey("text_size")
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val KEY_LINK_OPENING = stringPreferencesKey("link_opening")
         private val KEY_LIVE_STYLE = stringPreferencesKey("live_style")
@@ -208,7 +297,11 @@ class AppRepository(private val context: Context) {
         private val KEY_SHORTCUTS = stringPreferencesKey("text_shortcuts")
         private val KEY_RELAYS = stringPreferencesKey("saved_relays")
         private val KEY_GH_TOKEN = stringPreferencesKey("github_token")
+        private val KEY_GH_REFRESH_TOKEN = stringPreferencesKey("github_refresh_token")
+        private val KEY_GH_TOKEN_EXPIRES_MS = longPreferencesKey("github_token_expires_ms")
         private val KEY_GH_HOST = stringPreferencesKey("github_host")
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
+        private val KEY_GH_SECTION = stringPreferencesKey("github_section")
+        private val KEY_RECENT_AGENT = stringPreferencesKey("recent_agent")
     }
 }

@@ -19,7 +19,7 @@ class FontNoticeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.package = dict(
-            id="font-crate", name="ratex-katex-fonts", version="0.1.15", license="MIT",
+            id="font-crate", name="ratex-katex-fonts", version="0.1.16", license="MIT",
             source="registry+https://github.com/rust-lang/crates.io-index",
             manifest_path=str(self.root / "Cargo.toml"), license_file=None,
         )
@@ -45,7 +45,7 @@ class FontNoticeTests(unittest.TestCase):
         for name, text in self.terms.items():
             self.assertIn(f"--- fonts/{name} ---\n{text}", report)
         self.assertIn("Bundled KaTeX fonts: SIL Open Font License 1.1 (OFL-1.1); crate code: MIT.", report)
-        self.assertIn("https://crates.io/api/v1/crates/ratex-katex-fonts/0.1.15/download", report)
+        self.assertIn("https://crates.io/api/v1/crates/ratex-katex-fonts/0.1.16/download", report)
         self.assertNotIn(str(self.root), report)
 
     def test_each_missing_font_notice_prevents_any_report_output(self):
@@ -82,6 +82,6 @@ class FontNoticeTests(unittest.TestCase):
             notices.render(self.evidence, b"lock")
 
     def test_new_font_crate_version_requires_notice_review(self):
-        self.package["version"] = "0.1.16"
+        self.package["version"] = "0.1.17"
         with self.assertRaisesRegex(ValueError, "KaTeX font notices need version review"):
             notices.render(self.evidence, b"lock")

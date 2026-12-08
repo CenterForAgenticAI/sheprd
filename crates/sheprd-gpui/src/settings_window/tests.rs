@@ -25,9 +25,11 @@ mod fleet_unsaved;
 mod fleet_updates;
 mod gpu_settings;
 mod guidance;
+#[cfg(unix)]
+mod herdr_draft_contrast;
 mod language_picker;
 mod language_reload;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod layout_drafts;
 mod load_save;

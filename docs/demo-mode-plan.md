@@ -1,35 +1,50 @@
 # Demo mode plan
 
-Status, 2026-12-05:
+Status, 2026-12-06:
 - Phase 0 (the spike) is done; see "Spike results" at the end.
-- Phase 1 is done except Windows. It has the banner, the menu items, the
-  violet icon, `sheprd demo start|stop|status|reset|journal`, profile
-  cleanup, and `just test-demo`. Port and GPU scanners do not run in the
-  demo.
-- Phase 2 is done. There are three hosts: `demo-studio` (this computer, on
-  its socket), and `build-box` and `gpu-sprite`, both `ConnectTarget::Demo`
-  reached through socket pairs (`Core::over_stream`). Each has its own scene
-  with agents of eight kinds. The window opens on the first tab, with no
-  stand-in shell, and Herdr 1 counts as absent on every demo host.
-  Credit-aware sending moves to phase 6, with the stress preset.
-- Phase 3 is done for this computer's chats. Claude and Codex in
-  `demo-studio` are chats (`sheprd-demo`'s `chat` module). Each keeps a real
-  `Transcript` changed by the protocol's reducer and serves the attach wire
-  on its endpoint socket. The terminal reports `sheprd-acp` in front, with a
-  pid no system hands out. The native chat view shows history, reasoning,
-  tool calls with diffs, a plan, turn summaries, and a permission card.
-  Prompts, answers, cancels, and settings are journaled, and a prompt gets a
-  scripted reply. Chats on the other demo hosts would need a demo route for
-  `Route::Remote`; those agents stay in their terminals for now.
-- Phase 4 is under way. Done so far:
-  - **Usage.** `sheprd_usage::demo_only()` answers every read with
-    made-up reports for Claude, Codex (near its limit), Cursor (with
-    on-demand spend), Copilot, and Gemini.
-  - **Load.** System load samples a made-up busy machine.
-  - **Ports.** Six made-up servers with pids no system hands out. Stop,
-    pause, and resume are journaled, never signalled.
-  - Still to do: pull requests, issues, and security (GitHub), Beads
-    tasks, traces, memory, and automations.
+- Phase 1 is done except Windows. It has the banner, the `Sheprd › Try the Demo`,
+  `Help › Try the Demo`, macOS Dock menu, and Command Palette entries, the
+  violet icon, `sheprd demo start|stop|status|reset|journal|tick|set|stats`,
+  profile cleanup, and `just test-demo`. Port and GPU scanners do not run in
+  the demo.
+- Phase 2 is done. There are three hosts in `team` (`demo-studio`, `build-box`,
+  `gpu-sprite`), eight in `warrior`, and twelve in `stress`, reached through
+  socket pairs (`Core::over_stream`) with credit-aware sending and `missed`
+  notices.
+- Phase 3 is done for this computer's chats (`sheprd-demo`'s `chat` module).
+- Phase 4 is done:
+  - **GitHub (Pull requests, Issues, Security).** Each demo project is
+    initialized as a real Git repository on disk in pure Rust via `gix` (zero
+    `git` subprocesses) with an `acme/<project>` remote. `sheprd-github`
+    routes GraphQL, REST, profile, and job-log reads through an in-process
+    `Transport` hook (`sheprd-demo::github::DemoGitHub`), journaling mutations
+    and blocking avatar network fetches.
+  - **Beads tasks.** Demo repos carry `.beads/metadata.json`, and
+    `sheprd-orchestrator::beads` uses an in-process `DemoProvider`
+    (`sheprd-demo::beads::DemoBeads`) with zero `bd` subprocesses.
+  - **Traces.** `sheprd-demo::traces::seed` writes Claude Code and Codex JSONL
+    transcripts into the profile's `$HOME`; the real `sheprd-traces` indexer
+    reads them unchanged.
+  - **Memory.** `sheprd-memory::Checkout` falls back to pure-filesystem `.git`
+    discovery when `git` is sealed, and demo startup seeds entries through
+    `sheprd-memory`'s public API.
+  - **Automations.** `automations/fetch.rs` serves stateful in-process demo
+    reports (`demo/automations.rs`) and journals mutations.
+  - **Sample mod.** Demo startup seeds a sandboxed Luau activity-bar mod
+    (`demo-pulse`) into the profile's `gpui-mods/` directory.
+  - **Usage, Load, Ports.** Already done in PR #1949.
+- Phase 5 is done: native **Demo Journal** tab (`Location::DemoJournal`) with
+  live updates, effect-kind filter chips, and click-to-jump; banner button,
+  menu item, and Command Palette command (`demo_journal`); `sheprd demo journal
+  [--lines N] [--follow] [--kind EFFECT]`; and `Journal::deliveries()` /
+  `deliveries_of()` in tests.
+- Phase 6 is done: TOML scenario files (`--scenario NAME|PATH`, built-in `tour`
+  and `pr-failing-checks`), deterministic `--seed N`, `--hosts N`, `--agents N`,
+  `--tps N`, `--clock manual`, `--bare`, `--profile DIR`, `stress` preset (12
+  hosts, ~300 agents), credit-aware stream sending + `missed` notice, and
+  `sheprd demo tick [N]`, `sheprd demo set AGENT STATE`, and `sheprd demo stats
+  [--json]`.
+- Phase 7 (onboarding) still waits for PR #1733 (`feat/onboarding-tour`).
 - **Presets** (the owner's ask, 2026-12-05): starter, team, and warrior. Every
   preset shows agents in chats (ACP) and agents in their terminals (CLI).
   - **starter:** one computer, two projects, Claude in a chat and OpenCode

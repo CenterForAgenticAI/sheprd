@@ -119,8 +119,13 @@ pub enum CliError {
     #[cfg(feature = "integration-test")]
     #[error("--integration-test requires an explicit --socket")]
     MissingIntegrationSocket,
-    #[cfg(all(feature = "integration-test", not(any(target_os = "macos", windows))))]
-    #[error("--performance-test currently requires macOS or Windows native event delivery")]
+    #[cfg(all(
+        feature = "integration-test",
+        not(any(target_os = "macos", windows, target_os = "linux"))
+    ))]
+    #[error(
+        "--performance-test currently requires macOS, Windows, or Linux (X11/XWayland) native event delivery"
+    )]
     UnsupportedPerformancePlatform,
 }
 
@@ -274,7 +279,7 @@ impl LaunchOptions {
             if mode == LaunchMode::Integration && socket.is_none() {
                 return Err(CliError::MissingIntegrationSocket);
             }
-            #[cfg(not(any(target_os = "macos", windows)))]
+            #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
             if mode == LaunchMode::Performance {
                 return Err(CliError::UnsupportedPerformancePlatform);
             }

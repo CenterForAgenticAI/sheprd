@@ -27,6 +27,7 @@ browser-tab-review = Review · { $branch }
 # An orchestrator tab. $repo is a repository's name.
 browser-tab-orchestrator = Orchestrator · { $repo }
 browser-tab-devices = Devices
+browser-tab-demo-journal = Demo Journal
 browser-tab-terminal = Terminal
 browser-tab-machine = { $name }
 

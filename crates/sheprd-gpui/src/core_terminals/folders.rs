@@ -215,12 +215,13 @@ impl SheprdWindow {
             }
         };
         let identity = checkouts.get(&checkout)?;
-        let branch = identity.branch.clone()?;
-        Some(crate::pull_request::Input {
-            checkout: Some(checkout),
-            repo_key: (host != super::Host::Local).then(|| identity.key.clone()),
+        let branch = identity.branch.as_deref()?;
+        crate::pull_request::checkout_input(
+            &checkout,
+            &identity.key,
             branch,
-        })
+            host != super::Host::Local,
+        )
     }
 
     /// The folder of the herdr-core pane the active group showed at the

@@ -67,6 +67,18 @@ struct FavoriteMenuButton: View {
     }
 }
 
+/// The star icon a chat screen or session sheet toggles in place.
+struct FavoriteStarIcon: View {
+    let favorite: Bool
+
+    var body: some View {
+        Image(systemName: favorite ? "star.fill" : "star")
+            .foregroundStyle(favorite ? AnyShapeStyle(.yellow) : AnyShapeStyle(.secondary))
+            .contentTransition(.symbolEffect(.replace))
+            .animation(.snappy, value: favorite)
+    }
+}
+
 extension View {
     /// The star at the row's leading edge, after Read or Unread, for a row
     /// that offers nothing else there (`summarizeSwipe` shows them beside

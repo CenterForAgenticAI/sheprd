@@ -2,8 +2,9 @@
 
 ## Recipes
 
-Run from the repository root on a logged-in macOS desktop. These fixtures do not
-connect to, start, stop, or send input to a Herdr daemon.
+Run from the repository root on a logged-in desktop (macOS, Windows, or Linux
+under X11/XWayland; on Wayland sessions pass `WAYLAND_DISPLAY=""`). These
+fixtures do not connect to, start, stop, or send input to a Herdr daemon.
 
 ```sh
 cargo build --release -p sheprd-gpui --features integration-test
@@ -26,7 +27,9 @@ target/release/sheprd --sidebar-test
 cargo clippy -p sheprd-gpui --all-targets --features integration-test -- -D warnings
 ```
 
-`--performance-test` requires `integration-test` and macOS. It is mutually
+`--performance-test` requires `integration-test` and a desktop on macOS,
+Windows, or Linux X11/XWayland (pure Wayland exits with an error directing the
+caller to force XWayland with `WAYLAND_DISPLAY=""`). It is mutually
 exclusive with the other fixture modes and all connection options. No benchmark
 library or external desktop automation service is needed. The native test is
 ignored by default; do not enable it on headless CI.

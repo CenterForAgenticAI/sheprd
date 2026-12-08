@@ -56,6 +56,7 @@ sheprd-remote-control.workspace         = true
 # A plain host's relay agent without its runtime: its `status --json` and
 # the access file the app hands it (Settings > Fleet).
 sheprd-relay-agent.workspace            = true
+sheprd-rex = { optional = true, workspace = true }
 sheprd-updater.workspace        = true
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-traces.workspace         = true
@@ -130,6 +131,9 @@ libc.workspace = true
 # tmux as a terminal backend beside Herdr 1 and 2. On by default; a build
 # without it hides the choice and keeps saved tmux panes for a later build.
 tmux = ["dep:sheprd-tmux", "sheprd-commands/tmux", "sheprd-remote/tmux"]
+# Opt-in client and backend adapter for Superlogical's Rex server (`sheprd-rex`).
+# Off by default; tracks Rex's unofficial client-server protocol.
+rex = ["dep:sheprd-rex"]
 default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "mcp", "moonframe", "opensandbox", "railway", "sprites", "tmux"]
 # Machines from cloud providers as devices: the shared device list, background
 # jobs, and connector. Turned on by each provider below; not useful alone.
@@ -249,6 +253,7 @@ gtk.workspace          = true
 nix.workspace          = true
 oo7.workspace          = true
 webkit2gtk.workspace   = true
+x11rb.workspace        = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit_macos.workspace       = true

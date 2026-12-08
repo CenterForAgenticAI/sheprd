@@ -160,15 +160,17 @@ final class ActivityTests: XCTestCase {
         let link = ChatLink(computer: "Fabien's Mac", computerId: id, pane: "w1 p/3")
         XCTAssertEqual(ChatLink(url: link.url), link)
         XCTAssertEqual(link.fingerprint?.hex, id)
-        XCTAssertEqual(link.url.scheme, "herdr-remote")
+        XCTAssertEqual(link.url.scheme, "sheprd")
+        let legacyURL = try XCTUnwrap(URL(string: "herdr-remote://chat?id=\(id)&computer=Mac&pane=w1"))
+        XCTAssertEqual(ChatLink(url: legacyURL)?.pane, "w1")
         XCTAssertEqual(
             link.page(origin: "https://192.168.1.20:7443")?.absoluteString,
             "https://192.168.1.20:7443/chat/w1%20p%2F3"
         )
         XCTAssertNil(ChatLink(url: try XCTUnwrap(URL(string: "https://example.com/chat?pane=x&computer=y"))))
-        XCTAssertNil(ChatLink(url: try XCTUnwrap(URL(string: "herdr-remote://chat?computer=y&id=\(id)"))))
+        XCTAssertNil(ChatLink(url: try XCTUnwrap(URL(string: "sheprd://chat?computer=y&id=\(id)"))))
         // The name alone never names a computer.
-        XCTAssertNil(ChatLink(url: try XCTUnwrap(URL(string: "herdr-remote://chat?computer=y&pane=p"))))
+        XCTAssertNil(ChatLink(url: try XCTUnwrap(URL(string: "sheprd://chat?computer=y&pane=p"))))
     }
 
     func testATerminalLinkOpensTheTerminal() throws {

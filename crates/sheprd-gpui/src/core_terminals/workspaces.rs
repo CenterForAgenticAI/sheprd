@@ -140,6 +140,57 @@ impl SheprdWindow {
         started
     }
 
+    /// Keeps a new workspace at `cwd` on `host_id` (verifying its target still
+    /// matches `expected_target`) and starts an ACP chat tab carrying `carry`
+    /// (model, thinking level, mode, auto-accept), returning its workspace id
+    /// and the chat's [`sheprd_chat_protocol::EndpointId`]. Never falls back to
+    /// the currently selected host when `focus` is `false`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_kept_chat_workspace_with_settings(
+        &mut self,
+        host_id: &str,
+        expected_target: &sheprd_client::ConnectTarget,
+        agent: sheprd_chat_protocol::Agent,
+        label: Option<&str>,
+        cwd: PathBuf,
+        carry: Option<&sheprd_chat_protocol::Settings>,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(String, sheprd_chat_protocol::EndpointId)>, crate::chat::StartError> {
+        let Some(endpoint) = self.endpoints.iter().find(|endpoint| {
+            endpoint.id == host_id && endpoint.connection.target == *expected_target
+        }) else {
+            return Err(crate::chat::StartError::NotConnected);
+        };
+        let target_scope = scope(endpoint);
+        if self.core_terminals.lacks_core(&Host::of(&target_scope)) {
+            self.show_flash(
+                Flash::warning(fl!("core-terminals-workspaces-need-core")),
+                cx,
+            );
+            return Ok(None);
+        }
+        let Some(id) = self.keep_workspace_in(&target_scope, label, Some(&cwd), cx) else {
+            return Ok(None);
+        };
+        if focus {
+            self.focus_kept_workspace(&id, cx);
+        }
+        let chat_endpoint = self.start_core_chat_tab_tracked(
+            agent,
+            Purpose::Tab {
+                focus,
+                scope: target_scope,
+                workspace: id.clone(),
+                group: None,
+            },
+            Some(cwd),
+            carry,
+            cx,
+        )?;
+        Ok(Some((id, chat_endpoint)))
+    }
+
     /// Keeps a new workspace for a checkout at `cwd` whose first tab shows
     /// `location`, such as a herdr-core terminal a worker already started,
     /// and brings it to the front. Answers its ID, or `None` when it could
@@ -240,6 +291,79 @@ impl SheprdWindow {
         }
         self.refresh_core_session(cx);
         true
+    }
+
+    /// Queues the first shell of a kept space on `backend` and returns a
+    /// one-shot channel that resolves once its terminal actually starts and
+    /// its tab opens (with its `core:` pane key) or fails.
+    pub(crate) fn start_space_shell(
+        &mut self,
+        purpose: Purpose,
+        spawn: Spawn,
+        backend: crate::config::TerminalBackend,
+        cx: &App,
+    ) -> Option<std::sync::mpsc::Receiver<super::start::StartReply>> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.core_terminals.next_start_reply = Some(tx);
+        let queued = self.start_on_provider(purpose, spawn, None, Some(backend), cx);
+        self.core_terminals.next_start_reply = None;
+        queued.then_some(rx)
+    }
+
+    /// Resolves the queued start for a kept space in tests without launching a
+    /// real core or tmux process.
+    #[cfg(test)]
+    #[allow(clippy::expect_used)]
+    pub(crate) fn finish_wanted_for_test(
+        &mut self,
+        outcome: Result<sheprd_backend::TerminalInfo, sheprd_core_client::Error>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let wanted = self
+            .core_terminals
+            .wanted
+            .pop_front()
+            .expect("queued start");
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let _ = send.send(super::start::Outcome::unwatched(
+            outcome.map_err(Into::into),
+        ));
+        self.core_terminals.starting = Some(super::start::Starting {
+            purpose: wanted.purpose,
+            host: wanted.host,
+            fallback_shell: None,
+            outcome: receive,
+            notify: wanted.notify,
+        });
+        self.place_started_core_terminal(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pop_wanted_tab_for_test(
+        &mut self,
+    ) -> Option<(crate::config::TerminalBackend, String)> {
+        let wanted = self.core_terminals.wanted.pop_back()?;
+        match wanted.purpose {
+            Purpose::Tab { workspace, .. } => Some((wanted.backend, workspace)),
+            Purpose::Split { .. } => None,
+        }
+    }
+
+    /// The backend of a terminal still queued to start in kept workspace
+    /// `workspace` on `scope`, if any.
+    pub(crate) fn pending_workspace_backend(
+        &self,
+        scope: &Scope,
+        workspace: &str,
+    ) -> Option<crate::config::TerminalBackend> {
+        self.core_terminals.wanted.iter().find_map(|wanted| {
+            matches!(
+                &wanted.purpose,
+                Purpose::Tab { scope: s, workspace: w, .. } if s == scope && w == workspace
+            )
+            .then_some(wanted.backend)
+        })
     }
 
     /// The kept workspace on the selected host whose folder is `cwd`.
@@ -476,15 +600,25 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Closes the kept workspace `id` of `scope` when it has no tab left,
-    /// as when the first terminal it was made for could not start.
-    pub(super) fn forget_empty_kept_workspace(
+    /// Closes the kept workspace `id` of `scope` when it has no tab left and no
+    /// other terminal start pending in it, as when the first terminal it was
+    /// made for could not start.
+    pub(crate) fn forget_empty_kept_workspace(
         &mut self,
         scope: &Scope,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let starting_here = self.core_terminals.starting.as_ref().is_some_and(|start| {
+            matches!(
+                &start.purpose,
+                Purpose::Tab { scope: s, workspace: w, .. } if s == scope && w == id
+            )
+        });
+        if starting_here || self.pending_workspace_backend(scope, id).is_some() {
+            return;
+        }
         let empty = cx.try_global::<Store>().is_some_and(|store| {
             store.kept_workspace(scope, id).is_some()
                 && store.in_workspace(scope, id).next().is_none()
@@ -498,6 +632,7 @@ impl SheprdWindow {
         }
         Store::update(cx, |store| store.forget_kept(scope, id));
         self.refresh_core_session(cx);
+        cx.notify();
     }
 
     /// Moves a kept workspace beside another of the selected host's.

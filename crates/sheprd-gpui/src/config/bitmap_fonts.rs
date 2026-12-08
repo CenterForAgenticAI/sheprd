@@ -46,13 +46,7 @@ pub(super) fn has_undrawable_bitmap(data: &[u8], index: u32) -> bool {
 /// config resolution that asks.
 #[cfg(target_os = "linux")]
 pub(super) fn is_undrawable(family: &str) -> bool {
-    use std::sync::OnceLock;
-    static FONTS: OnceLock<fontdb::Database> = OnceLock::new();
-    let fonts = FONTS.get_or_init(|| {
-        let mut fonts = fontdb::Database::new();
-        fonts.load_system_fonts();
-        fonts
-    });
+    let fonts = super::fonts::system_fonts();
     fonts
         .faces()
         .filter(|face| face.families.iter().any(|(name, _)| name == family))

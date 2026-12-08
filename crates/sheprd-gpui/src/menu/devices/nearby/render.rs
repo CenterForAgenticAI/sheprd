@@ -43,54 +43,51 @@ impl SheprdWindow {
                     .text_color(rgb(theme.subtext()))
                     .child(fl!("devices-nearby-intro")),
             );
+        let busy_status = |text: String| {
+            div()
+                .debug_selector(|| "nearby-setup-status".into())
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_color(rgb(theme.muted))
+                .child(crate::progress::spinner(
+                    "nearby-setup-loader",
+                    14.,
+                    crate::menu::accent(theme),
+                ))
+                .child(div().flex_1().min_w_0().child(text))
+        };
         body = match &setup.step {
             Step::Looking => body
                 .children(self.nearby_remote_hosts(setup, cx))
                 .child(self.nearby_list(setup, cx))
                 .child(self.nearby_link(setup, cx)),
-            Step::Connecting(found) | Step::Exchanging(found) => body.child(
-                div()
-                    .debug_selector(|| "nearby-setup-status".into())
-                    .text_color(rgb(theme.muted))
-                    .child(fl!(
-                        "devices-nearby-connecting",
-                        computer = found.name.as_str()
-                    )),
-            ),
+            Step::Connecting(found) | Step::Exchanging(found) => body.child(busy_status(fl!(
+                "devices-nearby-connecting",
+                computer = found.name.as_str()
+            ))),
             Step::Code {
                 computer,
                 code,
                 claimed,
             } => body.child(self.nearby_code(computer, code, nearby_status(computer, *claimed))),
-            Step::Inspecting { computer, via } => body.child(
-                div()
-                    .debug_selector(|| "nearby-setup-status".into())
-                    .text_color(rgb(theme.muted))
-                    .child(fl!(
-                        "devices-nearby-inspecting",
-                        computer = computer.as_str(),
-                        via = via.as_str()
-                    )),
-            ),
+            Step::Inspecting { computer, via } => body.child(busy_status(fl!(
+                "devices-nearby-inspecting",
+                computer = computer.as_str(),
+                via = via.as_str()
+            ))),
             Step::ConfirmHostKey(pending) => {
                 body.child(self.nearby_confirm_host_key(setup, pending))
             }
-            Step::Enrolling { computer, via } => body.child(
-                div()
-                    .debug_selector(|| "nearby-setup-status".into())
-                    .text_color(rgb(theme.muted))
-                    .child(fl!(
-                        "devices-nearby-enrolling",
-                        computer = computer.as_str(),
-                        via = via.as_str()
-                    )),
-            ),
-            Step::Saving(name) => body.child(
-                div()
-                    .debug_selector(|| "nearby-setup-status".into())
-                    .text_color(rgb(theme.muted))
-                    .child(fl!("devices-nearby-saving", computer = name.as_str())),
-            ),
+            Step::Enrolling { computer, via } => body.child(busy_status(fl!(
+                "devices-nearby-enrolling",
+                computer = computer.as_str(),
+                via = via.as_str()
+            ))),
+            Step::Saving(name) => body.child(busy_status(fl!(
+                "devices-nearby-saving",
+                computer = name.as_str()
+            ))),
         };
         if let Some(error) = &setup.error {
             body = body.child(
@@ -250,7 +247,19 @@ impl SheprdWindow {
             return list.child(note(fl!("devices-nearby-unavailable")));
         }
         if setup.found.is_empty() {
-            return list.child(note(fl!("devices-nearby-looking")));
+            return list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(rgb(theme.muted))
+                    .child(crate::progress::spinner(
+                        "nearby-setup-looking-loader",
+                        13.,
+                        rgb(theme.muted),
+                    ))
+                    .child(fl!("devices-nearby-looking")),
+            );
         }
         for (index, found) in setup.found.iter().enumerate() {
             let peripheral = found.peripheral.clone();
@@ -341,8 +350,16 @@ impl SheprdWindow {
         if code.is_empty() {
             return div()
                 .debug_selector(|| "nearby-setup-code".into())
+                .flex()
+                .items_center()
+                .gap(px(8.))
                 .text_color(rgb(theme.muted))
-                .child(status);
+                .child(crate::progress::spinner(
+                    "nearby-setup-code-loader",
+                    14.,
+                    crate::menu::accent(theme),
+                ))
+                .child(div().flex_1().min_w_0().child(status));
         }
         let spaced = match code.split_at_checked(3) {
             Some((first, second)) => format!("{first} {second}"),
@@ -366,7 +383,19 @@ impl SheprdWindow {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(spaced),
             )
-            .child(div().text_color(rgb(theme.muted)).child(status))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_color(rgb(theme.muted))
+                    .child(crate::progress::spinner(
+                        "nearby-setup-code-loader",
+                        14.,
+                        crate::menu::accent(theme),
+                    ))
+                    .child(div().flex_1().min_w_0().child(status)),
+            )
     }
 }
 

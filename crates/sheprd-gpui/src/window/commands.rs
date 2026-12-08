@@ -501,6 +501,14 @@ impl SheprdWindow {
                 self.install_browser_skill(window, cx);
                 return;
             }
+            Command::TryDemo => {
+                crate::demo::ui::try_demo(sheprd_demo::Preset::default(), cx);
+                return;
+            }
+            Command::DemoJournal => {
+                self.open_demo_journal(window, cx);
+                return;
+            }
             Command::Palette | Command::WorkspacePicker => {
                 self.open_palette(
                     if command == Command::WorkspacePicker {
@@ -562,6 +570,7 @@ impl SheprdWindow {
             // A new workspace starts where the one in front is.
             Command::Workspace if self.new_workspaces_use_core() => {
                 let cwd = self.front_workspace_cwd();
+                self.record_kept_space_backend(cx);
                 self.dismiss_menu(window, cx);
                 self.new_kept_workspace(None, cwd, cx);
                 return;
@@ -686,13 +695,21 @@ impl SheprdWindow {
             }
             Command::NewTmuxTerminal => {
                 #[cfg(feature = "tmux")]
-                self.new_provider_terminal(Some(crate::config::TerminalBackend::Tmux), window, cx);
+                {
+                    self.new_provider_terminal(
+                        Some(crate::config::TerminalBackend::Tmux),
+                        window,
+                        cx,
+                    );
+                    self.record_space_backend(crate::config::TerminalBackend::Tmux, cx);
+                }
                 #[cfg(not(feature = "tmux"))]
                 self.show_flash(Flash::warning(fl!("core-terminals-tmux-disabled")), cx);
                 return;
             }
             Command::NewCoreTerminal => {
                 self.new_provider_terminal(Some(crate::config::TerminalBackend::Core), window, cx);
+                self.record_space_backend(crate::config::TerminalBackend::Core, cx);
                 return;
             }
             // A herdr-core pane with the keyboard mirrors itself above.
@@ -843,6 +860,9 @@ impl SheprdWindow {
         if let Some(snapshot) = &self.live.snapshot
             && let Some((method, params)) = controls::request(command, snapshot)
         {
+            if method == sheprd_client::Method::WorkspaceCreate {
+                self.record_space_backend(crate::config::TerminalBackend::Herdr, cx);
+            }
             self.request_focus_change(method.as_str(), None, |handle, boot| {
                 handle.request(boot, method, params)
             });
@@ -945,40 +965,7 @@ impl SheprdWindow {
     }
 }
 
-/// Runs a command that acts on the window itself rather than its content,
-/// for every kind of window, so the Settings and Log windows do not swallow
-/// it; whether `command` was one.
-pub(crate) fn run_window_command(
-    command: Command,
-    window: &mut Window,
-    cx: &mut gpui::App,
-) -> bool {
-    match command {
-        Command::ToggleFullScreen => window.toggle_fullscreen(),
-        Command::CycleWindows => cycle_windows(window, cx),
-        Command::CloseWindow => window.remove_window(),
-        _ => return false,
-    }
-    true
-}
-
-/// Brings the app's next window forward, in the stable order the app lists
-/// its windows, as macOS's Cmd-` does: a front-to-back order would only ever
-/// swap the two most recent. Deferred, since activating a window updates it.
-fn cycle_windows(window: &Window, cx: &mut gpui::App) {
-    let Some(next) = next_window(&cx.windows(), window.window_handle()) else {
-        return;
-    };
-    cx.defer(move |cx| {
-        next.update(cx, |_, window, _| window.activate_window())
-            .ok();
-    });
-}
-
-/// The window after `current` in `windows`, wrapping; none when `current`
-/// is alone or unknown.
-pub(super) fn next_window<T: Copy + PartialEq>(windows: &[T], current: T) -> Option<T> {
-    let at = windows.iter().position(|window| *window == current)?;
-    let next = windows[(at + 1) % windows.len()];
-    (next != current).then_some(next)
-}
+mod window_actions;
+#[cfg(test)]
+pub(super) use window_actions::next_window;
+pub(crate) use window_actions::run_window_command;

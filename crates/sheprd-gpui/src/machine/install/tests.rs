@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 
+#[cfg(target_os = "macos")]
 fn release(min_cpus: u16, min_memory_gib: u64) -> Release {
     Release {
         url: "https://updates.cdn-apple.com/macos.ipsw".to_owned(),
@@ -14,6 +15,7 @@ fn release(min_cpus: u16, min_memory_gib: u64) -> Release {
 
 /// A new machine takes the defaults where this Mac allows them, and what
 /// macOS needs where that is more.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_new_machine_starts_within_the_host_and_above_what_macos_needs() {
     let roomy = Limits::of(12, 32 << 30);
@@ -25,6 +27,7 @@ fn a_new_machine_starts_within_the_host_and_above_what_macos_needs() {
     assert_eq!((demanding.cpus, demanding.memory_gib), (6, 12));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn versions_read_as_apple_writes_them() {
     assert_eq!(apple::version(26, 1, 0), "26.1");
@@ -32,6 +35,7 @@ fn versions_read_as_apple_writes_them() {
 }
 
 /// Another build's download, whole or not, goes once a newer one starts.
+#[cfg(target_os = "macos")]
 #[test]
 fn starting_a_download_forgets_other_builds() {
     let folder = tempfile::tempdir().unwrap();

@@ -220,7 +220,9 @@ impl SheprdWindow {
                         }
                         this.apply_shared_theme(cx);
                         this.theme_light = light;
-                        if light != crate::app::light_appearance(cx) {
+                        if light != crate::app::light_appearance(cx)
+                            || this.theme.contrast != this.config.contrast.or_system()
+                        {
                             this.apply_system_theme(cx);
                         }
                         crate::settings_window::apply_loaded_theme(&mut this.config, &mut this.theme, theme_revision, cx);
@@ -428,7 +430,9 @@ impl SheprdWindow {
                 | Command::ToggleFullScreen
                 | Command::CycleWindows
                 | Command::CloseWindow
-                | Command::ReloadConfig => 2,
+                | Command::ReloadConfig
+                | Command::TryDemo
+                | Command::DemoJournal => 2,
                 Command::OpenNotificationTarget => 1,
             };
             groups[group].1.push((

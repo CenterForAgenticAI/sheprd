@@ -15,6 +15,9 @@ struct ChatScreen: View {
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
     @State private var showingPanel = false
+    @State private var showingMachine = false
+    @State private var expandedMachine = false
+    @State private var machineStream = LiveMachineStream()
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
     @State private var nearby = OpenNearbyModel()
@@ -34,6 +37,14 @@ struct ChatScreen: View {
     /// agent pane).
     private var terminalRoute: Route? {
         observer.terminal.map { .term(key, title: $0.terminal.label) }
+    }
+
+    /// The active Sheprd VM bound to this chat (or its workspace), if any.
+    private var activeMachine: Home.Machine? {
+        model.fleet.machines
+            .first { $0.id == key.device }?
+            .home?
+            .machine(forPane: key.pane, workspace: observer.workspacePill?.id)
     }
 
     /// The phone's stay near the chat's computer (presence); `nil` away.
@@ -60,7 +71,11 @@ struct ChatScreen: View {
                     canOpenSession: observer.terminal == nil,
                     openSession: { showingSession = true },
                     filter: $filter,
-                    nearby: nearby
+                    nearby: nearby,
+                    activeMachine: activeMachine,
+                    showingMachine: $showingMachine,
+                    expandedMachine: $expandedMachine,
+                    machineStream: machineStream
                 )
                 // Installed outside `ChatDocument` so its `@Environment(\.openURL)`
                 // routes UIKit text/heading/quote links through screen/file
@@ -112,6 +127,13 @@ struct ChatScreen: View {
                         .accessibilityLabel("Open the terminal")
                 }
             }
+            if let machine = activeMachine {
+                ToolbarItem(placement: .topBarTrailing) {
+                    LiveMachineButton(machine: machine, active: showingMachine) {
+                        withAnimation(.snappy) { showingMachine.toggle() }
+                    }
+                }
+            }
             if observer.promptCount > 0 {
                 ToolbarItem(placement: .topBarTrailing) {
                     PromptsFilterButton(active: filter.promptsOnly, count: observer.promptCount) {
@@ -151,6 +173,15 @@ struct ChatScreen: View {
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
             }
+        }
+        .fullScreenCover(isPresented: $expandedMachine) {
+            if let machine = activeMachine {
+                LiveMachineSheet(device: key.device, machine: machine, stream: machineStream)
+                    .environment(model)
+            }
+        }
+        .onChange(of: activeMachine.map { "\($0.name)|\($0.hostId ?? "")" }, initial: true) {
+            machineStream.syncTarget(device: key.device, machine: activeMachine)
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
             if scenePhase == .active {
@@ -304,6 +335,10 @@ private struct ChatDocument: View {
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
     let nearby: OpenNearbyModel
+    let activeMachine: Home.Machine?
+    @Binding var showingMachine: Bool
+    @Binding var expandedMachine: Bool
+    let machineStream: LiveMachineStream
     @State private var problem: String?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
@@ -327,6 +362,7 @@ private struct ChatDocument: View {
         )
         .equatable()
         .onChange(of: filter.promptsOnly) { _, now in
+            chrome.showTopBars()
             if now {
                 chrome.scrollToBottom(animated: true)
             }
@@ -353,20 +389,28 @@ private struct ChatDocument: View {
         // (not inside `.safeAreaBar`), so toggling them during scroll neither
         // rebuilds `ChatDocument` nor changes `table.adjustedContentInset`.
         .overlay(alignment: .top) {
-            ChatPinnedPromptOverlay(chrome: chrome, hidden: filter.promptsOnly)
+            ChatTopChromeOverlay(
+                chrome: chrome,
+                title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
+                subtitle: observer.subtitle,
+                favorite: observer.favoriteTarget,
+                canOpenSession: canOpenSession,
+                promptsOnly: filter.promptsOnly,
+                openSession: openSession,
+                toggleFavorite: {
+                    if let target = observer.favoriteTarget { model.toggleFavorite(target) }
+                },
+                device: key.device,
+                activeMachine: activeMachine,
+                showingMachine: $showingMachine,
+                expandedMachine: $expandedMachine,
+                machineStream: machineStream
+            )
         }
         .overlay(alignment: .bottomTrailing) {
             ChatJumpButtonOverlay(chrome: chrome)
         }
         .opacity(observer.stale ? 0.6 : 1)
-        .safeAreaBar(edge: .top) {
-            ChatTitleRibbon(
-                title: LockState.shared.hidesNames ? "Sheprd" : observer.name,
-                subtitle: observer.subtitle,
-                canOpenSession: canOpenSession,
-                openSession: openSession
-            )
-        }
         // A bar, not an inset: what scrolls under it fades as under the
         // system's own toolbars.
         .safeAreaBar(edge: .bottom) {
@@ -382,6 +426,7 @@ private struct ChatDocument: View {
                     RunningCapsule(startedMs: observer.turnStartedMs, tools: observer.workingTools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                authOverlay
                 Composer(
                     key: key,
                     store: store,
@@ -444,6 +489,17 @@ private struct ChatDocument: View {
 
     private func unqueue(_ queued: Queued) {
         Task { problem = await model.fleet.send(.unqueue(queued.id), to: key) }
+    }
+
+    @ViewBuilder
+    private var authOverlay: some View {
+        if let auth = observer.auth {
+            AgentAuthCard(auth: auth) { command in
+                Task { problem = await model.fleet.send(command, to: key) }
+            }
+            .frame(maxWidth: Self.readableWidth + 40)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func sendNow(_ queued: Queued) {
@@ -519,8 +575,10 @@ private struct ActiveToolbarGlass: ViewModifier {
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
+    let favorite: FavoriteTarget?
     let canOpenSession: Bool
     let openSession: () -> Void
+    let toggleFavorite: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -541,6 +599,19 @@ private struct ChatTitleRibbon: View {
             .accessibilityIdentifier("chat-session-title")
             .disabled(!canOpenSession)
             .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
+            if let favorite {
+                Button(action: toggleFavorite) {
+                    FavoriteStarIcon(favorite: favorite.favorite)
+                        .font(.body.weight(.semibold))
+                        .frame(width: 32, height: 32)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .haptic(.selection, trigger: favorite.favorite)
+                .accessibilityIdentifier("chat-favorite-button")
+                .accessibilityLabel(favorite.favorite ? "Remove from Favorites" : "Add to Favorites")
+                .accessibilityAddTraits(favorite.favorite ? .isSelected : [])
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -562,25 +633,61 @@ private extension View {
     }
 }
 
-/// Isolated overlay for the pinned prompt bar so `chrome.promptAbove` toggles
-/// never rebuild `ChatDocument` or resize `.safeAreaBar(edge: .top)` mid-scroll.
-private struct ChatPinnedPromptOverlay: View {
+/// Isolated overlay for the floating session title ribbon and pinned prompt so
+/// scroll-driven visibility flips never rebuild `ChatDocument` or resize
+/// `table.adjustedContentInset`.
+private struct ChatTopChromeOverlay: View {
     let chrome: ChatChromeState
-    let hidden: Bool
+    let title: String
+    let subtitle: String
+    let favorite: FavoriteTarget?
+    let canOpenSession: Bool
+    let promptsOnly: Bool
+    let openSession: () -> Void
+    let toggleFavorite: () -> Void
+    let device: String
+    let activeMachine: Home.Machine?
+    @Binding var showingMachine: Bool
+    @Binding var expandedMachine: Bool
+    let machineStream: LiveMachineStream
 
     var body: some View {
-        let shown = !hidden && chrome.promptAbove && chrome.latestPrompt != nil && chrome.latestTurnId != nil
-        if let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
-            PinnedPrompt(text: prompt) {
-                chrome.scrollToPrompt(latestId, animated: true)
+        let barsVisible = !chrome.topBarsHidden
+        let promptVisible = barsVisible && !promptsOnly && chrome.promptAbove && chrome.latestPrompt != nil && chrome.latestTurnId != nil
+        VStack(spacing: 6) {
+            if barsVisible {
+                ChatTitleRibbon(
+                    title: title,
+                    subtitle: subtitle,
+                    favorite: favorite,
+                    canOpenSession: canOpenSession,
+                    openSession: openSession,
+                    toggleFavorite: toggleFavorite
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            .padding(.top, 4)
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : -12)
-            .allowsHitTesting(shown)
-            .accessibilityHidden(!shown)
-            .animation(.snappy, value: shown)
+
+            if showingMachine, !expandedMachine, let machine = activeMachine {
+                LiveMachineBanner(
+                    device: device,
+                    machine: machine,
+                    stream: machineStream,
+                    onExpand: { expandedMachine = true },
+                    onClose: { withAnimation(.snappy) { showingMachine = false } }
+                )
+                .frame(maxWidth: ChatDocument.readableWidth)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if promptVisible, let prompt = chrome.latestPrompt, let latestId = chrome.latestTurnId {
+                PinnedPrompt(text: prompt) {
+                    chrome.scrollToPrompt(latestId, animated: true)
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
         }
+        .animation(.snappy(duration: 0.25), value: barsVisible)
+        .animation(.snappy(duration: 0.25), value: promptVisible)
     }
 }
 
@@ -631,6 +738,7 @@ struct PinnedPrompt: View {
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
         .padding(.bottom, 2)
+        .accessibilityIdentifier("chat-pinned-prompt")
         .accessibilityLabel("Your prompt: \(text)")
         .accessibilityHint("Scrolls to it")
     }

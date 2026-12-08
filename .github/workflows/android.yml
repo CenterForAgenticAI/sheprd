@@ -12,6 +12,9 @@ on:
     paths:
       - 'android/**'
       - '!android/**/*.md'
+      - 'android/PlayStore/**'
+      - 'website/site/privacy/index.html'
+      - 'website/site/support/index.html'
       # Shared daemon wire fixtures and relay test vectors verified by Kotlin tests.
       - 'crates/sheprd-remote-control/src/native.rs'
       - 'crates/sheprd-remote-control/src/native/**'
@@ -26,6 +29,9 @@ on:
     paths:
       - 'android/**'
       - '!android/**/*.md'
+      - 'android/PlayStore/**'
+      - 'website/site/privacy/index.html'
+      - 'website/site/support/index.html'
       - 'crates/sheprd-remote-control/src/native.rs'
       - 'crates/sheprd-remote-control/src/native/**'
       - 'crates/sheprd-remote-control/src/control/fleet.rs'
@@ -67,6 +73,8 @@ jobs:
       - name: Build direct debug/release APKs and Play Store AAB
         working-directory: android
         run: ./gradlew :app:assembleDirectDebug :app:assembleDirectRelease :app:bundlePlayRelease --console=plain
+      - name: Verify Google Play listing metadata and manifest policy
+        run: python3 android/tools/test_play_store.py
       - name: Verify Google Play manifest omits REQUEST_INSTALL_PACKAGES
         run: |
           set -euo pipefail
@@ -137,6 +145,7 @@ jobs:
 
           version="$(date -u +%Y%m%d).${RUN_NUMBER}"
           version_code="$(( $(date -u +%s) / 10 ))"
+          play_version_code="${RUN_NUMBER}"
           short_sha="${SHORT_SHA:0:9}"
 
           work="$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")"
@@ -156,6 +165,7 @@ jobs:
 
           mkdir -p dist
           export ANDROID_VERSION_CODE="$version_code"
+          export ANDROID_PLAY_VERSION_CODE="$play_version_code"
           export ANDROID_VERSION_NAME="$version"
 
           signed=false
@@ -195,6 +205,7 @@ jobs:
           {
             echo "version=$version"
             echo "version_code=$version_code"
+            echo "play_version_code=$play_version_code"
             echo "short_sha=$short_sha"
             echo "signed=$signed"
             echo "fcm_configured=$gs_injected"
@@ -217,6 +228,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ steps.build.outputs.version }}
           VERSION_CODE: ${{ steps.build.outputs.version_code }}
+          PLAY_VERSION_CODE: ${{ steps.build.outputs.play_version_code }}
           SHORT_SHA: ${{ steps.build.outputs.short_sha }}
           SIGNED: ${{ steps.build.outputs.signed }}
           FCM_CONFIGURED: ${{ steps.build.outputs.fcm_configured }}
@@ -241,7 +253,7 @@ jobs:
 
           # shellcheck disable=SC2016
           {
-            printf 'Sheprd for Android %s (versionCode %s, commit `%s`).\n\n' "$VERSION" "$VERSION_CODE" "$SHORT_SHA"
+            printf 'Sheprd for Android %s (direct versionCode %s, Play versionCode %s, commit `%s`).\n\n' "$VERSION" "$VERSION_CODE" "$PLAY_VERSION_CODE" "$SHORT_SHA"
             printf -- '- **Build:** %s\n' "$build_kind"
             printf -- '- **Push:** %s\n' "$push_note"
             printf -- '- **Install on Android:** Download `%s` on your phone and open it (allow "Install unknown apps" for your browser if prompted).\n' "$APK_NAME"

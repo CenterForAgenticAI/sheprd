@@ -7,15 +7,11 @@ use crate::config::{Theme, corners};
 use crate::direction::Logical;
 use gpui::{Div, div, prelude::*, px, rgb, svg};
 
-/// The fill of a set mark and the ink drawn on it: the theme's primary color
-/// when set, `active` when clear, with whichever of background or foreground
-/// reads better on it, moved as far as the contrast setting needs.
-pub(crate) fn colors(theme: &Theme, checked: bool) -> (u32, u32) {
-    let fill = if checked {
-        theme.primary()
-    } else {
-        theme.active
-    };
+/// The fill of a set mark and the ink drawn on it: `on_track` when set,
+/// `active` when clear, with whichever of background or foreground reads
+/// better on it, moved as far as the contrast setting needs.
+fn track_colors(theme: &Theme, checked: bool, on_track: u32) -> (u32, u32) {
+    let fill = if checked { on_track } else { theme.active };
     let ink = if crate::contrast::ratio(theme.background, fill)
         >= crate::contrast::ratio(theme.foreground, fill)
     {
@@ -25,6 +21,13 @@ pub(crate) fn colors(theme: &Theme, checked: bool) -> (u32, u32) {
     };
     let ink = crate::contrast::ink(ink, &[fill], theme.contrast.mark_ratio());
     (fill, ink)
+}
+
+/// The fill of a set mark and the ink drawn on it: the theme's primary color
+/// when set, `active` when clear, with whichever of background or foreground
+/// reads better on it, moved as far as the contrast setting needs.
+pub(crate) fn colors(theme: &Theme, checked: bool) -> (u32, u32) {
+    track_colors(theme, checked, theme.primary())
 }
 
 /// An outlined box when clear; a primary-filled box with a check mark when set.
@@ -73,7 +76,13 @@ pub(crate) fn radio(theme: &Theme, size: f32, selected: bool) -> Div {
 /// or right to left the left. `height` sets the scale; the track is about
 /// 1.6 times as wide.
 pub(crate) fn switch(theme: &Theme, height: f32, on: bool) -> Div {
-    let (track, thumb) = colors(theme, on);
+    switch_with_track(theme, height, on, theme.primary())
+}
+
+/// Like [`switch`], using `on_track` for the filled track when on (for
+/// example, a live-connection green on a power toggle).
+pub(crate) fn switch_with_track(theme: &Theme, height: f32, on: bool, on_track: u32) -> Div {
+    let (track, thumb) = track_colors(theme, on, on_track);
     let inset = (height / 8.).round();
     div()
         .w(px((height * 1.64).round()))

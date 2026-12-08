@@ -120,7 +120,38 @@ impl CoreTerminals {
 
     /// Whether `host`'s core is connected now.
     pub(crate) fn answers(&self, host: &Host) -> bool {
-        self.backend_of(host).is_some() || self.infos_of(host).is_some_and(Infos::tmux_available)
+        #[cfg(feature = "rex")]
+        let rex = self.infos_of(host).is_some_and(Infos::rex_available);
+        #[cfg(not(feature = "rex"))]
+        let rex = false;
+        self.backend_of(host).is_some()
+            || self.infos_of(host).is_some_and(Infos::tmux_available)
+            || rex
+    }
+
+    /// What `host`'s backend last reported of `terminal`, while it answers. A
+    /// lost backend's last list may name agents that have since stopped, so
+    /// none is reported until it answers again.
+    pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
+        if terminal.is_tmux() {
+            self.infos_of(host)?.tmux_available().then_some(())?;
+        } else if terminal.is_rex() {
+            #[cfg(feature = "rex")]
+            self.infos_of(host)?.rex_available().then_some(())?;
+            #[cfg(not(feature = "rex"))]
+            return None;
+        } else {
+            self.backend_of(host)?;
+        }
+        self.listed(host, terminal)
+    }
+
+    /// `host`'s last list of `terminal`, found by its address or by its name.
+    /// A restart that finds the stand-in shell still live reuses it under the
+    /// name it was spawned with, so the window holds a name no address key
+    /// answers to; every other pane is held by the address the core gave it.
+    pub(super) fn listed(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
+        self.infos_of(host)?.named(terminal)
     }
 
     pub(super) fn infos_of(&self, host: &Host) -> Option<&Infos> {
@@ -135,6 +166,32 @@ impl CoreTerminals {
             Host::Local => Some(&mut self.infos),
             Host::Remote(scope) => self.remote.get_mut(scope).map(|remote| &mut remote.infos),
         }
+    }
+
+    /// The user-assigned name of `terminal` in `tab`, if any.
+    pub(crate) fn pane_name(&self, tab: TabId, terminal: &TerminalId) -> Option<&str> {
+        self.tabs.get(&tab)?.names.get(terminal).map(String::as_str)
+    }
+
+    /// Cheap fingerprint of every reported herdr-core terminal title and saved
+    /// pane name across local and saved remote hosts, for invalidating hosted
+    /// agent summaries.
+    pub(crate) fn titles_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = self.infos.titles_stamp();
+        for (scope, remote) in &self.remote {
+            let mut hasher = DefaultHasher::new();
+            (scope, remote.infos.titles_stamp()).hash(&mut hasher);
+            stamp = stamp.wrapping_add(hasher.finish());
+        }
+        for (tab, shown) in &self.tabs {
+            for (terminal, name) in &shown.names {
+                let mut hasher = DefaultHasher::new();
+                (tab.number(), terminal.as_str(), name.as_str()).hash(&mut hasher);
+                stamp = stamp.wrapping_add(hasher.finish());
+            }
+        }
+        stamp
     }
 
     /// The core `tab`'s terminals run in; this computer's for a tab the
@@ -359,6 +416,7 @@ impl CoreTerminals {
             host,
             fallback_shell,
             outcome: receive,
+            notify: None,
         });
     }
 
@@ -467,9 +525,86 @@ impl CoreTerminals {
             Some(State::Unavailable(error)) if error.core_missing()
         )
     }
+
+    /// Whether `host` is known to support tmux, known not to, or not yet
+    /// probed. Keeps unknown availability separate from a confirmed failure.
+    pub(crate) fn tmux_state(&self, host: &Host) -> super::TmuxState {
+        if !cfg!(feature = "tmux") {
+            return super::TmuxState::Unsupported;
+        }
+        if let Host::Remote(scope) = host
+            && self
+                .remote_target(scope)
+                .is_some_and(|target| !target_supports_tmux(target))
+        {
+            return super::TmuxState::Unsupported;
+        }
+        let known = self
+            .infos_of(host)
+            .map_or(super::TmuxState::Unknown, Infos::tmux_state);
+        if known != super::TmuxState::Unknown {
+            return known;
+        }
+        if self.tabs.values().any(|shown| {
+            shown.host == *host && shown.panes.terminals().into_iter().any(TerminalId::is_tmux)
+        }) {
+            return super::TmuxState::Available;
+        }
+        super::TmuxState::Unknown
+    }
+
+    /// Records a runtime tmux availability result for `host`.
+    pub(crate) fn record_tmux_state(&mut self, host: &Host, available: bool) {
+        let state = if available {
+            super::TmuxState::Available
+        } else {
+            super::TmuxState::Unavailable
+        };
+        if let Some(infos) = self.infos_of_mut(host) {
+            infos.set_tmux_state(state);
+        }
+    }
+
+    /// Ages a recorded tmux failure past its TTL so tests can verify recovery.
+    #[cfg(all(test, feature = "tmux"))]
+    pub(crate) fn expire_tmux_failure_for_test(&mut self, host: &Host) {
+        if let Some(infos) = self.infos_of_mut(host) {
+            infos.expire_tmux_failure_for_test();
+        }
+    }
+}
+
+/// Whether a remote connection target has a command transport that can run tmux.
+#[cfg(feature = "tmux")]
+pub(crate) fn target_supports_tmux(target: &ConnectTarget) -> bool {
+    sheprd_remote::tmux::supports(target)
+}
+
+/// Whether a remote connection target has a command transport that can run tmux.
+#[cfg(not(feature = "tmux"))]
+pub(crate) fn target_supports_tmux(_target: &ConnectTarget) -> bool {
+    false
 }
 
 impl SheprdWindow {
+    /// Builds a background-thread probe that checks whether `host` can run tmux
+    /// without blocking the UI thread. Returns `None` if tmux is disabled or
+    /// the host has no tmux-capable transport.
+    pub(crate) fn probe_tmux_provider(
+        &mut self,
+        host: &Host,
+    ) -> Option<Box<dyn FnOnce() -> bool + Send>> {
+        if !cfg!(feature = "tmux") {
+            return None;
+        }
+        // Ensure a remote host entry exists so `tmux_on` can read its target
+        // and `record_tmux_state` has an `Infos` slot to cache the result.
+        if matches!(host, Host::Remote(_)) {
+            self.core_hub(host)?;
+        }
+        let provider = self.core_terminals.tmux_on(host, 0)?;
+        Some(Box::new(move || provider.terminals().is_ok()))
+    }
     /// Takes each hub's outcome. A lost connection ended the workers of its
     /// host's panes: their views stay with their last frame dimmed, and drop
     /// what is typed until that core answers again and each terminal is
@@ -541,6 +676,11 @@ impl SheprdWindow {
                     wanted.host == host && wanted.backend != crate::config::TerminalBackend::Tmux
                 });
                 self.core_terminals.wanted = others;
+                for wanted in &here {
+                    if let Some(tx) = &wanted.notify {
+                        let _ = tx.send(Err(error.to_string()));
+                    }
+                }
                 if let Some(wanted) = here.into_iter().next() {
                     self.core_unavailable(wanted.purpose, &error, window, cx);
                 }

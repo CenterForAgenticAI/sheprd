@@ -8,3 +8,11 @@ error-launch-at-login-registry = { $operation ->
     [write] 시작 항목을 쓰지 못했습니다
    *[remove] 시작 항목을 제거하지 못했습니다
 }
+error-launch-at-login-invalid-executable-path = 로그인할 때 실행에 실행 파일 경로 { $path }을(를) 기록할 수 없습니다
+error-launch-at-login-unsafe-path = 심볼릭 링크이거나 일반 파일이 아닌 자동 시작 경로 { $path }을(를) 사용할 수 없습니다
+error-launch-at-login-autostart-dir = 자동 시작 디렉터리 { $path }을(를) 만들지 못했습니다
+error-launch-at-login-autostart = { $operation ->
+    [read] { $path }의 자동 시작 항목을 읽지 못했습니다
+    [write] { $path }에 자동 시작 항목을 쓰지 못했습니다
+   *[remove] { $path }의 자동 시작 항목을 제거하지 못했습니다
+}

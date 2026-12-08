@@ -16,12 +16,28 @@ public struct NewOptions: Codable, Hashable, Sendable {
         public var path: String
         public var folders: [String]
         public var id: String { path }
+
+        public init(path: String, folders: [String]) {
+            self.path = path
+            self.folders = folders
+        }
     }
 
     /// Keeps the chosen agent when offered, otherwise selects the first
     /// available one. An empty list has no valid selection.
     public func agent(preferring id: String) -> AgentChoice? {
-        agents.first { $0.id == id } ?? agents.first
+        agent(preferring: [id])
+    }
+
+    /// Keeps the first offered agent named in `ids`, skipping empty and
+    /// `nil` entries, otherwise selects the first available one. An empty
+    /// list has no valid selection.
+    public func agent(preferring ids: [String?]) -> AgentChoice? {
+        for id in ids {
+            guard let id, !id.isEmpty else { continue }
+            if let match = agents.first(where: { $0.id == id }) { return match }
+        }
+        return agents.first
     }
 
     /// Every folder offered, recent ones first, once each.
@@ -31,14 +47,82 @@ public struct NewOptions: Codable, Hashable, Sendable {
     }
 }
 
+public struct OptionChoice: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
+    public var name: String
+    public var description: String?
+
+    public init(id: String, name: String, description: String? = nil) {
+        self.id = id
+        self.name = name
+        self.description = description
+    }
+}
+
 public struct AgentChoice: Codable, Hashable, Sendable, Identifiable {
     /// What requests name it by, such as `claude`.
     public var id: String
     public var name: String
+    public var models: [OptionChoice]
+    public var modelOption: String?
+    public var defaultModel: String?
+    public var thoughtLevels: [OptionChoice]
+    public var thoughtOption: String?
+    public var defaultThought: String?
+    public var modes: [OptionChoice]
+    public var modeOption: String?
+    public var defaultMode: String?
 
-    public init(id: String, name: String) {
+    enum CodingKeys: String, CodingKey {
+        case id, name, models, modes
+        case modelOption = "model_option"
+        case defaultModel = "default_model"
+        case thoughtLevels = "thought_levels"
+        case thoughtOption = "thought_option"
+        case defaultThought = "default_thought"
+        case modeOption = "mode_option"
+        case defaultMode = "default_mode"
+    }
+
+    public init(
+        id: String,
+        name: String,
+        models: [OptionChoice] = [],
+        modelOption: String? = nil,
+        defaultModel: String? = nil,
+        thoughtLevels: [OptionChoice] = [],
+        thoughtOption: String? = nil,
+        defaultThought: String? = nil,
+        modes: [OptionChoice] = [],
+        modeOption: String? = nil,
+        defaultMode: String? = nil
+    ) {
         self.id = id
         self.name = name
+        self.models = models
+        self.modelOption = modelOption
+        self.defaultModel = defaultModel
+        self.thoughtLevels = thoughtLevels
+        self.thoughtOption = thoughtOption
+        self.defaultThought = defaultThought
+        self.modes = modes
+        self.modeOption = modeOption
+        self.defaultMode = defaultMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        models = try c.decodeIfPresent([OptionChoice].self, forKey: .models) ?? []
+        modelOption = try c.decodeIfPresent(String.self, forKey: .modelOption)
+        defaultModel = try c.decodeIfPresent(String.self, forKey: .defaultModel)
+        thoughtLevels = try c.decodeIfPresent([OptionChoice].self, forKey: .thoughtLevels) ?? []
+        thoughtOption = try c.decodeIfPresent(String.self, forKey: .thoughtOption)
+        defaultThought = try c.decodeIfPresent(String.self, forKey: .defaultThought)
+        modes = try c.decodeIfPresent([OptionChoice].self, forKey: .modes) ?? []
+        modeOption = try c.decodeIfPresent(String.self, forKey: .modeOption)
+        defaultMode = try c.decodeIfPresent(String.self, forKey: .defaultMode)
     }
 }
 
@@ -94,6 +178,8 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
     public var agent: String
     /// Sent once the chat is ready; empty sends nothing.
     public var prompt: String
+    /// Opaque upload ids from `POST /api/v2/uploads`, attached to the first prompt.
+    public var attachments: [String]?
     /// What the chat starts with, before the prompt goes.
     public var start: ChatStart?
     /// The Herdr session to open it in, as the computer's home names it;
@@ -154,11 +240,12 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         case chat, shell
     }
 
-    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil) {
+    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil) {
         self.cwd = cwd
         self.branch = branch
         self.agent = agent
         self.prompt = prompt
+        self.attachments = attachments
         self.start = start
         self.session = session
         self.title = title
@@ -216,12 +303,15 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
 public struct NewChatRequest: Codable, Hashable, Sendable {
     public var agent: String
     public var prompt: String
+    /// Opaque upload ids from `POST /api/v2/uploads`, attached to the first prompt.
+    public var attachments: [String]?
     /// What the chat starts with, before the prompt goes.
     public var start: ChatStart?
 
-    public init(agent: String, prompt: String = "", start: ChatStart? = nil) {
+    public init(agent: String, prompt: String = "", attachments: [String]? = nil, start: ChatStart? = nil) {
         self.agent = agent
         self.prompt = prompt
+        self.attachments = attachments
         self.start = start
     }
 }

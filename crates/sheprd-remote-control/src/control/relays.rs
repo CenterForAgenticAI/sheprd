@@ -28,6 +28,16 @@ pub const MAX_SOURCES: usize = 16;
 pub const MAX_RELAYS: usize = 16;
 /// The longest source name, in bytes.
 pub const MAX_SOURCE_BYTES: usize = 128;
+/// What a paired phone's source name starts with: the relays a person
+/// added on their phone with a listen token, which it shares with each of
+/// its computers (`PUT /api/relay/shared`). The device id follows.
+pub const PHONE_SOURCE: &str = "phone:";
+
+/// The source name of the paired phone with device id `device`.
+#[must_use]
+pub fn phone_source(device: &str) -> String {
+    format!("{PHONE_SOURCE}{device}")
+}
 
 /// What Sheprd sends: the relays it listens on, named for the computer
 /// it runs on, and the listen tokens of the private ones, keyed by relay
@@ -49,6 +59,12 @@ pub struct Shared {
     tokens: BTreeMap<String, BTreeMap<String, ListenToken>>,
 }
 
+// Phone offers are advertised as HTTPS-only for credentials. Preserve the
+// existing desktop-to-desktop policy for explicitly configured LAN relays.
+fn accepts_token(source: &str, endpoint: &Endpoint) -> bool {
+    !source.starts_with(PHONE_SOURCE) || endpoint.is_secure()
+}
+
 impl Shared {
     /// Takes `offer`'s relays in place of what its source shared before.
     /// Returns whether anything changed; refuses an offer it cannot keep
@@ -65,6 +81,9 @@ impl Shared {
                 relay: relay.clone(),
                 source,
             })?;
+            if !accepts_token(source, &endpoint) && offer.tokens.contains_key(&relay) {
+                return Err(Error::InsecureToken);
+            }
             if relays.len() < MAX_RELAYS && !relays.contains(&endpoint) {
                 // A token counts only beside the relay it is for.
                 if let Some(token) = offer.tokens.get(&relay) {
@@ -87,6 +106,15 @@ impl Shared {
             self.tokens.insert(source.to_owned(), tokens.clone())
         };
         Ok(before.as_ref() != Some(&relays) || tokens_before.unwrap_or_default() != tokens)
+    }
+
+    /// Keeps only the sources `keep` names, with their tokens. Returns
+    /// whether any went.
+    pub fn retain_sources(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        let before = self.sources.len() + self.tokens.len();
+        self.sources.retain(|source, _| keep(source));
+        self.tokens.retain(|source, _| keep(source));
+        before != self.sources.len() + self.tokens.len()
     }
 
     /// The listen token some source shared for `endpoint`, if any.
@@ -129,7 +157,9 @@ impl Shared {
                 let tokens: BTreeMap<_, _> = tokens
                     .into_iter()
                     .filter(|(endpoint, _)| {
-                        relays.iter().any(|relay| relay.to_string() == *endpoint)
+                        relays.iter().any(|relay| {
+                            accepts_token(&source, relay) && relay.to_string() == *endpoint
+                        })
                     })
                     .collect();
                 (!tokens.is_empty()).then_some((source, tokens))

@@ -55,9 +55,13 @@ mod notes;
 /// Results a local page sends with `herdr.send`, queued as notes.
 mod page_results;
 
-/// A machine's setup guide; machines run on macOS only.
-#[cfg(target_os = "macos")]
+/// A machine's setup guide.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod machine_guide;
+
+/// Restoring saved machine tabs on local and remote workspaces.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod machine_tab;
 
 /// Middle-clicking a strip's tab closes it.
 mod middle_click;
@@ -153,3 +157,7 @@ mod en_xa;
 /// Terminal padding beside a page; only builds that show pages open one.
 #[cfg(any(target_os = "macos", windows))]
 mod terminal_padding;
+
+/// Popup window.close() and NewWindow fallback adoption in editor groups.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod popups;

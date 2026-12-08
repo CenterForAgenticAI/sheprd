@@ -39,7 +39,9 @@ mod quota;
 mod remote;
 mod remote_update;
 mod security;
+mod share;
 mod space_closed;
+mod space_create;
 mod tab_finished;
 mod ui_agent_group;
 mod ui_panel;
@@ -447,4 +449,15 @@ fn test_modes_are_exclusive() {
             "fixture tests cannot be combined with connection options or --integration-test"
         );
     }
+}
+
+#[cfg(all(
+    feature = "integration-test",
+    any(target_os = "macos", windows, target_os = "linux")
+))]
+#[test]
+fn performance_test_mode_is_accepted_on_desktop_platforms() {
+    let parsed = LaunchOptions::parse(["--performance-test"]).unwrap();
+    assert_eq!(parsed.target, ConnectTarget::Local);
+    assert_eq!(parsed.mode, LaunchMode::Performance);
 }

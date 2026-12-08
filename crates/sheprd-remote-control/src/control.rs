@@ -20,6 +20,7 @@ pub mod host_relay;
 pub mod hosts;
 pub mod labels;
 pub mod layout;
+pub mod machines;
 pub mod pairing_link;
 pub mod phone;
 pub mod pull_requests;
@@ -29,6 +30,7 @@ pub mod relays;
 pub mod sharing;
 pub mod shortcuts;
 pub mod tags;
+pub mod usage;
 pub mod voice;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -95,6 +97,17 @@ fn response_timeout(request: &Request) -> Duration {
         | Request::SharePreview {
             source: Some(_), ..
         } => SHARE_TIMEOUT,
+        Request::Fleet(ask)
+            if matches!(
+                ask.as_ref(),
+                fleet::sync::Ask::Apply(_)
+                    | fleet::sync::Ask::Admit { .. }
+                    | fleet::sync::Ask::AddHost { .. }
+                    | fleet::sync::Ask::Scrub { .. }
+            ) =>
+        {
+            SHARE_TIMEOUT
+        }
         _ => RESPONSE_TIMEOUT,
     }
 }
@@ -221,6 +234,24 @@ pub enum Request {
     /// in their workspaces and open through this daemon.
     BrowserTabs {
         snapshot: browser_tabs::BrowserTabs,
+    },
+    /// The desktop's local LLM provider plan usage snapshot, for phones'
+    /// Settings > LLM Providers screen. Answered with whether a phone asked to
+    /// refresh it.
+    Usage {
+        snapshot: usage::ProviderUsage,
+    },
+    /// Active virtual machine sessions on or borrowed by this computer, fenced
+    /// by daemon boot, so paired phones know which chats are using a VM.
+    Machines {
+        snapshot: machines::MachineSessions,
+    },
+    /// Long-polls up to [`ASK_WAIT`] for phones' on-demand live VM frame requests.
+    MachineFrameAsks,
+    /// Sheprd's answer to a phone's [`machines::FrameAsk`].
+    MachineFrameAnswer {
+        id: changes::AskId,
+        answer: machines::FrameAnswer,
     },
     /// A phone nearby starts pairing over Bluetooth, which Sheprd relays:
     /// the first step of the code exchange (`docs/ios-app-plan.md`,
@@ -462,6 +493,9 @@ pub enum Request {
     /// Owner kill switch: stops every active share and closes guest streams
     /// without touching agents or paired phones.
     ShareStopAll,
+    /// Public identity and relay route of this daemon, for headless server
+    /// bootstrapping (`sheprd-remote-control relay-info`).
+    RelayInfo,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -528,6 +562,11 @@ pub enum Response {
         /// A phone asked to update since the last report. Taken by reading.
         requested: bool,
     },
+    Usage {
+        /// A phone asked to refresh LLM provider usage since the last report.
+        /// Taken by reading.
+        refresh_requested: bool,
+    },
     VoiceAsks {
         asks: Vec<voice::Ask>,
     },
@@ -554,6 +593,21 @@ pub enum Response {
     },
     SharePreview(sharing::SharePreview),
     ShareCreated(sharing::ShareCreated),
+    MachineFrameAsks {
+        asks: Vec<machines::FrameAsk>,
+    },
+    RelayInfo(Box<RelayInfoReport>),
+}
+
+/// Public identity and relay info reported by `sheprd-remote-control relay-info`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RelayInfoReport {
+    pub computer: String,
+    pub fingerprint: String,
+    pub origins: Vec<String>,
+    pub identity: String,
+    pub route: String,
+    pub relays: Vec<String>,
 }
 
 /// The daemon's answer to a nearby phone's first step, the same JSON over

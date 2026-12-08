@@ -13,15 +13,24 @@ use std::collections::BTreeSet;
 /// How the ids of Herdr's spaces and tabs start in the store, apart from
 /// every id the app gives.
 const PREFIX: &str = "herdr-app:";
+/// How the ids of projected Rex sessions and windows start in the store.
+const REX_PREFIX: &str = "rex-session:";
 
-/// Whether `id`, a workspace's or a tab's document id, is one of Herdr's.
+/// Whether `id`, a workspace's or a tab's document id, belongs to an
+/// externally owned mirrored space (Herdr desktop app or Rex server).
 pub(crate) fn is_herdr_app(id: &str) -> bool {
-    id.starts_with(PREFIX)
+    id.starts_with(PREFIX) || id.starts_with(REX_PREFIX)
 }
 
 /// The store's id for Herdr's space or tab `id`.
 pub(crate) fn herdr_app_id(id: &str) -> String {
     format!("{PREFIX}{id}")
+}
+
+/// The store's id for a projected Rex session or window `id`.
+#[cfg(feature = "rex")]
+pub(crate) fn rex_space_id(id: &str) -> String {
+    format!("{REX_PREFIX}{id}")
 }
 
 /// What one read of Herdr's document lists for a core.
@@ -71,16 +80,30 @@ impl Store {
     /// [dropped](Self::dropped_shared), so no window ends its terminals.
     /// Whether anything changed.
     pub(crate) fn mirror_herdr_app(&mut self, scope: &Scope, herdr: &HerdrSpaces) -> bool {
-        let HerdrSpaces { spaces, listed } = herdr;
-        // Hidden here until Herdr's document drops it, even while a tab of
+        self.mirror_external(scope, PREFIX, herdr)
+    }
+
+    /// Mirrors a Rex server's projected sessions and windows for `scope`,
+    /// independently of Herdr's desktop spaces (`herdr-app:`). Non-persisted
+    /// and non-destructive: closing a mirrored tab hides it without killing
+    /// Rex blocks.
+    #[cfg(feature = "rex")]
+    pub(crate) fn mirror_rex(&mut self, scope: &Scope, rex: &HerdrSpaces) -> bool {
+        self.mirror_external(scope, REX_PREFIX, rex)
+    }
+
+    fn mirror_external(&mut self, scope: &Scope, prefix: &str, external: &HerdrSpaces) -> bool {
+        let HerdrSpaces { spaces, listed } = external;
+        // Hidden here until the external source drops it, even while a tab of
         // the app holds its terminals.
-        self.herdr_hidden
-            .retain(|(hidden, id)| hidden != scope || listed.contains(id));
+        self.herdr_hidden.retain(|(hidden, id)| {
+            hidden != scope || !id.starts_with(prefix) || listed.contains(id)
+        });
         let hidden = |id: &str| self.herdr_hidden.contains(&(scope.clone(), id.to_owned()));
         let shown: Vec<&HerdrSpace> = (spaces.iter()).filter(|space| !hidden(&space.id)).collect();
         let before = (self.workspaces.clone(), self.tabs.clone());
         let ours = |workspace: &SavedWorkspace| {
-            workspace.scope == scope.as_str() && is_herdr_app(&workspace.id)
+            workspace.scope == scope.as_str() && workspace.id.starts_with(prefix)
         };
         self.workspaces.retain(|workspace| !ours(workspace));
         let at = (self.workspaces.iter())
@@ -99,7 +122,7 @@ impl Store {
         self.workspaces.splice(at..at, workspaces);
         let mut held: Vec<Tab> = Vec::new();
         self.tabs.retain(|tab| {
-            if &tab.scope != scope || !tab.is_herdr_app() {
+            if &tab.scope != scope || !tab.space.as_deref().is_some_and(|s| s.starts_with(prefix)) {
                 return true;
             }
             held.push(tab.clone());

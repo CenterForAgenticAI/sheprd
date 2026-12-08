@@ -26,6 +26,12 @@ impl TerminalBackend {
         if id.is_tmux() { Self::Tmux } else { Self::Core }
     }
 
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Herdr, Self::Core, Self::Tmux]
+            .into_iter()
+            .find(|choice| choice.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Herdr => "herdr",

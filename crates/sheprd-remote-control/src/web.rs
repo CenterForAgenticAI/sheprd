@@ -40,6 +40,7 @@ pub(crate) mod test_push;
 mod typed;
 mod update;
 mod uploads;
+pub(crate) mod usage;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -70,7 +71,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use serde_json::json;
 use std::{
@@ -142,6 +143,10 @@ pub(crate) struct State {
     /// The desktop's browser tabs, as Sheprd last sent them.
     pub(crate) browser_tabs:
         tokio::sync::watch::Sender<Arc<crate::control::browser_tabs::BrowserTabs>>,
+    /// Active virtual machine sessions, as Sheprd last sent them.
+    pub(crate) machines: tokio::sync::watch::Sender<Arc<crate::control::machines::MachineSessions>>,
+    /// Phones' on-demand live VM frame asks, waiting for Sheprd.
+    pub(crate) machine_frames: crate::native::machines::Mailbox,
     pub(crate) push: Option<Sender>,
     /// How the last APNs push of each kind went.
     pub(crate) pushes: crate::apns::Ledger,
@@ -164,6 +169,8 @@ pub(crate) struct State {
     /// Where the app's updater stands, and a phone's request to run it.
     pub(crate) updates: Mutex<update::Relay>,
     pub(crate) uploads: Uploads,
+    /// Connected LLM providers and plan usage snapshots for phones.
+    pub(crate) usage: usage::Store,
 }
 
 impl State {
@@ -269,6 +276,11 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/push/key", get(api::push_key))
         .route("/api/relay", get(relay::info).post(relay::enroll))
         .route(
+            "/api/relay/shared",
+            // 16 relays, each with a token of up to 255 bytes.
+            put(relay::share).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
             "/api/apns",
             // 32 activities, each a token or a relay handle of up to 2 KiB.
             post(api::register_apns).layer(DefaultBodyLimit::max(96 * 1024)),
@@ -321,6 +333,10 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/files/{key}/install", get(shared_files::install))
         .route("/api/v2/home", get(crate::native::get_home))
         .route(
+            "/api/v2/machines/{name}/frame",
+            get(crate::native::machines::frame),
+        )
+        .route(
             "/api/v2/browser/{tab}/page",
             any(crate::native::browser_page::page),
         )
@@ -358,8 +374,14 @@ pub(crate) fn router(state: Shared) -> Router {
                 )),
         )
         .route("/api/v2/tags", get(tags::get).put(tags::put))
+        .route(
+            "/api/v2/uploads",
+            post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
+        )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
+        .route("/api/v2/usage", get(usage::get))
+        .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
@@ -437,7 +459,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' data:; connect-src 'self' https:; frame-ancestors 'none'; \
+             img-src 'self' data: blob:; connect-src 'self' https:; frame-ancestors 'none'; \
              base-uri 'none'; form-action 'self'; object-src 'none'",
         ),
     );
@@ -615,6 +637,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Share(#[from] share::Error),
     #[error(transparent)]
+    SharedRelays(#[from] crate::relay::shared::Error),
+    #[error(transparent)]
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
@@ -674,6 +698,11 @@ impl IntoResponse for ApiError {
             Self::Fleet(error) => fleet_status(error),
             Self::Update(update::Error::AppClosed) => StatusCode::CONFLICT,
             Self::App(crate::app::Error::Favorites(_)) => StatusCode::BAD_REQUEST,
+            // An offer this computer cannot keep, such as a bad address or
+            // too many sources, is the phone's to change.
+            Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
+            Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
+            Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::App(_) | Self::Upload(uploads::Error::Write(_)) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }

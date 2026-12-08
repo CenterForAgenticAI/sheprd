@@ -484,6 +484,14 @@ relays = []   # none (the default): LAN and Tailscale only
   in the config: the daemon keeps them in `STATE_DIR/relay/tokens.json`
   (0600), keyed by endpoint, set through Settings or
   `sheprd remote relays token ENDPOINT` (read from stdin).
+- A phone may share private relays too. In the iPhone app's Settings >
+  Relays, a relay added with its listen token, or one the person approved after an agent requested it with
+  `sheprd phone relay add`, is kept in the phone's keychain and sent whole
+  to each paired computer (`PUT /api/relay/shared`). The computer keeps it
+  as the source `phone:DEVICE`, beside the relays other computers share,
+  and listens there. Removing the relay sends the shorter list. When the
+  phone is unpaired, the daemon drops its source on revocation. A
+  token goes only to an `https` relay.
 - Adding an endpoint calls `/v1/info` first. Settings refuses a relay that
   does not answer or speaks another protocol version, and asks for the
   token when `listen_token` is true. A relay that later goes away shows as

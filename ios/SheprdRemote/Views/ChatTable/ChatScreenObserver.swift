@@ -36,9 +36,11 @@ final class ChatScreenObserver {
     private(set) var workingTools: [Tool] = []
     private(set) var turnStartedMs: UInt64?
     private(set) var activeQuestion: Permission?
+    private(set) var auth: AuthPrompt?
     private(set) var workspacePill: WorkspacePill?
     private(set) var computer: Computer?
     private(set) var terminal: TerminalItem?
+    private(set) var favoriteTarget: FavoriteTarget?
     private(set) var backendName: String?
     /// Snapshot handed to `Composer`, updated only when `ComposerKey` changes.
     private(set) var composerTranscript: Transcript?
@@ -91,6 +93,7 @@ final class ChatScreenObserver {
         var workspacePill: WorkspacePill?
         var computer: Computer?
         var terminal: TerminalItem?
+        var favoriteTarget: FavoriteTarget?
         var name: String
         var backendName: String?
         var problem: String?
@@ -135,10 +138,18 @@ final class ChatScreenObserver {
             } else {
                 fallbackTitle
             }
+            let favoriteTarget: FavoriteTarget? = if let item {
+                FavoriteTarget(key: item.key, favorite: item.chat.favorite == true)
+            } else if let term, let pane = term.agent?.pane {
+                FavoriteTarget(key: PaneKey(device: term.computer.device, pane: pane), favorite: term.agent?.favorite == true)
+            } else {
+                nil
+            }
             return Snapshot(
                 workspacePill: (item?.workspace ?? term?.workspace).map { WorkspacePill(id: $0.id, label: $0.label) },
                 computer: item?.computer ?? term?.computer,
                 terminal: term,
+                favoriteTarget: favoriteTarget,
                 name: name,
                 backendName: item?.chat.backendName,
                 problem: store.problem,
@@ -171,6 +182,7 @@ final class ChatScreenObserver {
             || terminal?.agent?.pane != snap.terminal?.agent?.pane {
             terminal = snap.terminal
         }
+        if favoriteTarget != snap.favoriteTarget { favoriteTarget = snap.favoriteTarget }
         if name != snap.name { name = snap.name }
         if backendName != snap.backendName { backendName = snap.backendName }
         if problem != snap.problem { problem = snap.problem }
@@ -190,11 +202,13 @@ final class ChatScreenObserver {
 
         guard let raw = snap.raw, let live = snap.live else {
             if hasTranscript { hasTranscript = false }
+            if auth != nil { auth = nil }
             if composerTranscript != nil { composerTranscript = nil; composerKey = nil }
             return
         }
 
         if !hasTranscript { hasTranscript = true }
+        if auth != live.auth { auth = live.auth }
 
         let offered = StartChoice.offered(in: raw)
         if offered != lastLearnedChoices {

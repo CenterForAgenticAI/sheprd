@@ -36,6 +36,7 @@ struct Agent {
 /// How to start an agent's process and reach it.
 struct Start {
     args: Vec<std::ffi::OsString>,
+    builtin: Option<crate::agents::Agent>,
     /// Added to what the agent inherits.
     env: Vec<(&'static str, &'static str)>,
     program: std::ffi::OsString,
@@ -76,6 +77,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
             login_hint: None,
             start: Start {
                 args: args.clone(),
+                builtin: None,
                 env: Vec::new(),
                 program: program.clone(),
                 reach: Box::new(Acp),
@@ -139,6 +141,7 @@ fn builtin(
         login_hint: Some(agent.login_hint().to_owned()),
         start: Start {
             args,
+            builtin: Some(agent),
             env,
             program,
             reach,
@@ -154,13 +157,20 @@ fn search_path() -> std::ffi::OsString {
     )
 }
 
+fn has_saved_env(agent: crate::agents::Agent, key: &str) -> bool {
+    crate::agent_auth::saved_env(agent)
+        .iter()
+        .any(|(k, _)| k == key)
+}
+
 /// Authenticates Antigravity through the ACP method the person selected, or
-/// a credential explicitly present in the chat's environment.
+/// a credential explicitly present in the chat's environment or saved env file.
 fn antigravity_auth_method() -> String {
     let requested = std::env::var("SHEPRD_ANTIGRAVITY_AUTH_METHOD").ok();
     antigravity_auth_method_for(
         requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some(),
+        std::env::var_os("GEMINI_API_KEY").is_some()
+            || has_saved_env(crate::agents::Agent::Antigravity, "GEMINI_API_KEY"),
         std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
             && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some(),
     )
@@ -197,7 +207,8 @@ fn gemini_auth_method() -> String {
         });
     gemini_auth_method_for(
         requested.as_deref(),
-        std::env::var_os("GEMINI_API_KEY").is_some(),
+        std::env::var_os("GEMINI_API_KEY").is_some()
+            || has_saved_env(crate::agents::Agent::Gemini, "GEMINI_API_KEY"),
         use_vertex
             || (std::env::var_os("GOOGLE_CLOUD_PROJECT").is_some()
                 && std::env::var_os("GOOGLE_CLOUD_LOCATION").is_some())
@@ -257,12 +268,19 @@ fn start(
     sheprd: Option<&std::path::Path>,
 ) -> crate::Result<Started> {
     let lock_env = crate::locks::child_env(sheprd);
+    let saved_auth_env = start
+        .builtin
+        .map(crate::agent_auth::saved_env)
+        .unwrap_or_default();
     let mut env = start.env.clone();
     if let Some(chat) = chat {
         env.push((sheprd_chat_protocol::AGENT_CHAT_ENV, chat.as_str()));
     }
     for (key, value) in &lock_env {
         env.push((key, value.as_str()));
+    }
+    for (key, value) in &saved_auth_env {
+        env.push((key.as_str(), value.as_str()));
     }
     let spawned = process::spawn(&start.program, &start.args, &env, cwd)?;
     let process = spawned.process.clone();
@@ -420,21 +438,23 @@ pub(crate) fn run_owned(
         ),
         AgentChoice::Command { .. } => None,
     };
-    // The server reading the thread, then those the chat was started with.
-    let servers: Vec<crate::mcp::Server> = thread_id
-        .and_then(crate::mcp::Server::thread)
-        .into_iter()
-        .chain(options.mcp_servers.iter().cloned())
-        .collect();
-    let agent = agent(&options, &cwd, &servers);
-    let (inputs, receiver) = bounded::<Input>(INPUTS);
     // Where the chat listens is chosen before its agent starts, so the agent
-    // can be told.
+    // and its right-sidebar MCP server can both be told.
     let address = options.attach.then(crate::attach::address);
     let chat = address
         .as_ref()
         .and_then(|address| address.as_ref().ok())
         .map(|(_, id)| id.clone());
+    // The servers reading the thread and managing right-sidebar panels, then
+    // those the chat was started with.
+    let servers: Vec<crate::mcp::Server> = thread_id
+        .and_then(crate::mcp::Server::thread)
+        .into_iter()
+        .chain(chat.as_ref().and_then(crate::mcp::Server::rail))
+        .chain(options.mcp_servers.iter().cloned())
+        .collect();
+    let agent = agent(&options, &cwd, &servers);
+    let (inputs, receiver) = bounded::<Input>(INPUTS);
     let sheprd_bin = crate::context::sheprd_executable();
     let first = start(
         agent.start,
@@ -674,18 +694,23 @@ pub(crate) fn run_owned(
                     Some(deadline) => crossbeam_channel::at(deadline),
                     None => crossbeam_channel::never(),
                 };
-                let input = crossbeam_channel::select! {
+                let (expected, flow) = crossbeam_channel::select! {
                     recv(receiver) -> input => match input {
-                        Ok(input) => input,
+                        Ok(input) => {
+                            let expected = crate::restore::expected_end(&input);
+                            (expected, session.handle(input))
+                        }
                         Err(_) => break,
                     },
                     recv(timer) -> _ => {
                         session.tick(std::time::Instant::now());
-                        continue;
+                        match session.take_launch() {
+                            Some(flow) => (false, flow),
+                            None => continue,
+                        }
                     }
                 };
-                let expected = crate::restore::expected_end(&input);
-                match session.handle(input) {
+                match flow {
                     Flow::Continue => {}
                     Flow::Exit => return (expected, current, stopping),
                     Flow::Launch {

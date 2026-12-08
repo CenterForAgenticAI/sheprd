@@ -36,6 +36,7 @@ mod indicators;
 mod layout;
 mod lend;
 mod load_history;
+mod machines;
 mod nearby;
 mod new_terminal;
 mod origins;
@@ -44,6 +45,7 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod relay_share;
 mod rename;
 mod routes;
 mod service_worker;
@@ -64,6 +66,7 @@ mod typed;
 mod unread;
 mod update;
 mod uploads;
+mod usage;
 mod workspace;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
@@ -129,6 +132,8 @@ pub(crate) fn state_lending(
         privacy: Privacy::Generic,
         pull_requests,
         browser_tabs,
+        machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        machine_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),
@@ -141,6 +146,7 @@ pub(crate) fn state_lending(
         typed: Typed::default(),
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
+        usage: Default::default(),
     })
 }
 

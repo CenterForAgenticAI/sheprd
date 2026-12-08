@@ -84,6 +84,12 @@ impl Surface {
             .map(|event| match event {
                 Event::Bell { .. } => SurfaceUpdate::Bell,
                 Event::Clipboard(text) => SurfaceUpdate::Clipboard(text),
+                Event::Cwd(path) => SurfaceUpdate::Cwd(path),
+                Event::Notification(note) => SurfaceUpdate::Notification(note),
+                Event::ProgramStatus(status) => SurfaceUpdate::ProgramStatus(status),
+                Event::Progress(progress) => SurfaceUpdate::Progress(progress),
+                Event::Prompt(mark) => SurfaceUpdate::Prompt(mark),
+                Event::Resume(report) => SurfaceUpdate::Resume(report),
                 Event::Title(title) => SurfaceUpdate::Title(title.unwrap_or_default()),
             })
             .collect();

@@ -8,16 +8,15 @@ import UIKit
 /// Showing a row sets finished text and pictures (`HomeRowContent`) and
 /// places them at frames worked out once per row and width
 /// (`HomeRowLayout`): no Auto Layout, no text measured, and no picture
-/// drawn while scrolling. Only the text is in views; the tile, badge,
-/// pills, dot, chevron, and separator are bare layers showing cached
+/// drawn while scrolling. Only the text is in views; the status rail,
+/// pills, unread dot, chevron, and separator are bare layers showing cached
 /// bitmaps, which a cell going in and out of reuse does not have to tell
 /// about traits, visibility, or touches.
 final class HomeRowCell: UITableViewCell {
     static let reuseID = "HomeRow"
 
+    private let rail = HomeRowCell.layer()
     private let dot = HomeRowCell.layer()
-    private let tile = HomeRowCell.layer()
-    private let disc = HomeRowCell.layer()
     private let draft = HomeRowCell.layer()
     private let pill = HomeRowCell.layer()
     private let chevron = HomeRowCell.layer()
@@ -26,10 +25,7 @@ final class HomeRowCell: UITableViewCell {
     private let title = UILabel()
     private let time = UILabel()
     private let detail = UILabel()
-    /// A working agent's three pulsing dots as bare `CALayer`s (zero `UIImageView`
-    /// or SF Symbol effect engine allocations during cell reuse).
-    private var dotLayers: [CALayer] = []
-    private var dotsShown = false
+    private let place = UILabel()
 
     private(set) var content: HomeRowContent?
     private var style: HomeRowStyle?
@@ -39,16 +35,18 @@ final class HomeRowCell: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        dot.cornerRadius = 5
-        for label in [title, detail] {
+        rail.cornerRadius = HomeRowStyle.railWidth / 2
+        dot.cornerRadius = HomeRowStyle.dotSide / 2
+        for label in [title, detail, place] {
             label.lineBreakMode = .byTruncatingTail
         }
+        place.numberOfLines = 1
         time.textAlignment = .right
         let layer = contentView.layer
-        for sublayer in [dot, tile, disc, draft, pill, chevron, separator] {
+        for sublayer in [rail, dot, draft, pill, chevron, separator] {
             layer.addSublayer(sublayer)
         }
-        for label in [title, time, detail] {
+        for label in [title, time, detail, place] {
             contentView.addSubview(label)
         }
         isAccessibilityElement = true
@@ -81,23 +79,44 @@ final class HomeRowCell: UITableViewCell {
         let text = content.text(style)
         let traits = traitCollection
         let scale = traits.displayScale
-        for layer in [dot, tile, disc, draft, pill, chevron, separator] + tags {
+        for layer in [rail, dot, draft, pill, chevron, separator] + tags {
             layer.contentsScale = scale
+        }
+        rail.isHidden = face.rail == nil
+        if let status = face.rail {
+            if style.differentiateWithoutColor, let symbol = status.railSymbol {
+                rail.backgroundColor = nil
+                rail.cornerRadius = 0
+                rail.contentsGravity = .resizeAspect
+                rail.contents = style.art.painted(
+                    symbol, font: style.caption, color: UIColor(status.color), weight: .semibold
+                )?.cgImage
+            } else {
+                rail.contents = nil
+                rail.cornerRadius = HomeRowStyle.railWidth / 2
+                rail.contentsGravity = .resize
+                rail.backgroundColor = UIColor(status.color).resolvedColor(with: traits).cgColor
+            }
+        } else {
+            rail.contents = nil
+            rail.backgroundColor = nil
         }
         dot.backgroundColor = tintColor.resolvedColor(with: traits).cgColor
         dot.isHidden = !face.unread
-        tile.contents = style.art.tile(face.mark).cgImage
-        disc.isHidden = face.badge == nil
-        disc.contents = face.badge.map { style.art.disc($0).cgImage } ?? nil
-        showDots(face.badge == .working)
         title.attributedText = text.title
         title.numberOfLines = style.titleLines
         detail.attributedText = text.detail
         detail.numberOfLines = style.detailLines
+        place.attributedText = text.place
+        place.isHidden = face.place.isEmpty
         draft.isHidden = !face.drafted
-        if face.drafted { draft.contents = style.art.painted("pencil.circle.fill", font: style.title, color: tintColor)?.cgImage }
+        if face.drafted { draft.contents = style.art.painted("pencil.circle.fill", font: style.footnote, color: tintColor)?.cgImage }
         time.font = HomeRowLayout.timeFont(face, style)
-        if case .time(_, unread: true) = face.trailing { time.textColor = tintColor } else { time.textColor = .secondaryLabel }
+        switch face.trailing {
+        case .timer: time.textColor = UIColor(Home.AgentStatus.working.color)
+        case .time(_, unread: true): time.textColor = tintColor
+        case .time(_, unread: false), .none: time.textColor = .secondaryLabel
+        }
         time.text = content.trailingText(now: now)
         time.isHidden = time.text == nil
         pill.contents = face.pill.map { HomeRowLayout.pill($0, style).cgImage } ?? nil
@@ -118,41 +137,6 @@ final class HomeRowCell: UITableViewCell {
         setNeedsLayout()
     }
 
-    /// Moves the working badge's dots using pure GPU `CALayer` opacity animations.
-    private func showDots(_ shown: Bool) {
-        if shown, dotLayers.isEmpty {
-            let white = UIColor.white.cgColor
-            for _ in 0..<3 {
-                let d = Self.layer()
-                d.backgroundColor = white
-                d.cornerRadius = 1.25
-                contentView.layer.addSublayer(d)
-                dotLayers.append(d)
-            }
-        }
-        guard shown != dotsShown else { return }
-        dotsShown = shown
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        for (i, d) in dotLayers.enumerated() {
-            d.isHidden = !shown
-            if shown, !reduceMotion {
-                if d.animation(forKey: "pulse") == nil {
-                    let anim = CAKeyframeAnimation(keyPath: "opacity")
-                    anim.values = [0.35, 1.0, 0.35, 0.35]
-                    anim.keyTimes = [0, 0.25, 0.55, 1.0]
-                    anim.duration = 1.1
-                    anim.beginTime = CACurrentMediaTime() + Double(i) * 0.22
-                    anim.repeatCount = .infinity
-                    anim.isRemovedOnCompletion = false
-                    d.add(anim, forKey: "pulse")
-                }
-            } else {
-                d.removeAnimation(forKey: "pulse")
-                d.opacity = 1
-            }
-        }
-    }
-
     /// Moves a running turn's time on, without laying anything out again.
     func tick(_ now: Date) {
         guard let content, case .timer = content.face.trailing else { return }
@@ -167,23 +151,13 @@ final class HomeRowCell: UITableViewCell {
         let layout = content.layout(style, width: geometry.width, leading: geometry.leading, trailing: geometry.trailing)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        rail.frame = layout.rail
         dot.frame = layout.dot
-        tile.frame = layout.tile
-        disc.frame = layout.disc
-        if dotsShown, dotLayers.count == 3 {
-            let side: CGFloat = 2.5
-            let gap: CGFloat = 1.5
-            let total = side * 3 + gap * 2
-            let startX = layout.disc.midX - total / 2
-            let y = layout.disc.midY - side / 2
-            for (i, d) in dotLayers.enumerated() {
-                d.frame = CGRect(x: startX + CGFloat(i) * (side + gap), y: y, width: side, height: side)
-            }
-        }
         title.frame = layout.title
         draft.frame = layout.draft
         time.frame = layout.time
         detail.frame = layout.detail
+        place.frame = layout.place
         pill.frame = layout.pill
         for (layer, frame) in zip(tags, layout.tags) { layer.frame = frame }
         chevron.frame = layout.chevron
@@ -203,8 +177,8 @@ struct RowGeometry: Equatable {
     var leading: CGFloat
     var trailing: CGFloat
 
-    /// A SwiftUI list row's insets, which leave the unread dot room
-    /// before the tile.
+    /// A SwiftUI list row's insets, which leave the leading status rail room
+    /// before the text.
     static let inset: CGFloat = 20
 
     @MainActor

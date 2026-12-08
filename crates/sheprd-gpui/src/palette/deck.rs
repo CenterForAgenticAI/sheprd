@@ -10,7 +10,7 @@ use crate::{
     i18n::{Localize, fl},
     icons::AgentIcon,
     notifications::safe_text,
-    pull_request::{Input as PrInput, Tone as PrTone},
+    pull_request::Tone as PrTone,
 };
 use gpui::{Context, SharedString};
 use sheprd_chat_protocol::{
@@ -694,13 +694,7 @@ impl SheprdWindow {
         workspace: &sheprd_client::protocol::ClientShellWorkspace,
     ) -> Option<PrPill> {
         let view = self.endpoint_pr_view(endpoint_index)?;
-        let tree = workspace.worktree.as_ref()?;
-        let branch = workspace.branch.as_deref()?;
-        let input = PrInput {
-            checkout: None,
-            repo_key: Some(tree.key.clone()),
-            branch: branch.to_owned(),
-        };
+        let input = crate::pull_request::workspace_input(workspace, &view.origin).ok()?;
         let pr = self.menu.pr_cache.peek_input(&view, &input)?;
         let tone = pr.tone();
         Some(PrPill {

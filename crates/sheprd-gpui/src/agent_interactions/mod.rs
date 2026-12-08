@@ -4,6 +4,8 @@
 
 pub(crate) mod audio;
 pub(crate) mod error;
+#[cfg(target_os = "linux")]
+mod hud_linux;
 pub(crate) mod hud_window;
 pub(crate) mod parse;
 pub(crate) mod render_window;

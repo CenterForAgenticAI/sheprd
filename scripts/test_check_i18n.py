@@ -283,5 +283,23 @@ class PlatformTests(unittest.TestCase):
             ],
         )
 
+    def test_script_tagged_chinese_maps_to_posix_desktop_tag(self) -> None:
+        zh = parse("language-name = 简体中文\n", Path("crates/app/locales/zh-Hans/language.ftl"))[0]
+        files = [self.FILES[0], zh]
+        plist = {"CFBundleDevelopmentRegion": "en-US", "CFBundleLocalizations": ["en-US", "zh-Hans"]}
+        installer = [Path("scripts/release/installer/en-US.isl")]
+        desktop = "[Desktop Entry]\nComment=Client\nComment[zh_CN]=客户端\n"
+        self.assertEqual(
+            check_i18n.platform(files, plist, installer, desktop, frozenset({"zh-Hans"})),
+            [],
+        )
+        errors = check_i18n.platform(
+            files,
+            plist,
+            [*installer, Path("scripts/release/installer/zh-Hans.isl")],
+            "Comment=Client\n",
+        )
+        self.assertEqual(errors, [f"{check_i18n.DESKTOP_ENTRY}: no Comment[zh_CN] for zh-Hans"])
+
 if __name__ == "__main__":
     unittest.main()

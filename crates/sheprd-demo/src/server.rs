@@ -139,7 +139,14 @@ fn dispatch(
 ) -> Result<(), crate::Error> {
     match (frame.channel, frame.kind) {
         (0, Kind::Data) => request(world, conn, out, next_channel, &frame.payload),
-        (0, _) | (_, Kind::Credit | Kind::Focus | Kind::Facts) => Ok(()),
+        (0, _) | (_, Kind::Focus | Kind::Facts) => Ok(()),
+        (channel, Kind::Credit) => {
+            if let [b0, b1, b2, b3] = frame.payload[..] {
+                let bytes = u32::from_le_bytes([b0, b1, b2, b3]);
+                lock(world).credit(conn, channel, bytes);
+            }
+            Ok(())
+        }
         (channel, Kind::Data) => {
             lock(world).typed(conn, channel, &frame.payload);
             Ok(())

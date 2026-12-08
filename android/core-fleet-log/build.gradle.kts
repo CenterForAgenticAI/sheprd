@@ -9,5 +9,6 @@ kotlin {
 
 dependencies {
     api(project(":core-model"))
+    implementation(libs.bouncycastle.prov)
     testImplementation(libs.junit)
 }
