@@ -20,6 +20,7 @@ mod browser_pages;
 mod changes;
 mod convert;
 mod demo;
+mod displays;
 #[cfg(unix)]
 mod echo;
 mod empty_core;
@@ -132,6 +133,8 @@ pub(crate) fn state_lending(
         browser_tabs,
         machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
         machine_frames: Default::default(),
+        displays: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        display_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),

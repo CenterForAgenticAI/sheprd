@@ -476,6 +476,27 @@ and report when acquired. This does not boot the machine or promise guest
 readiness. No FIFO queue is promised.
 
 
+### Remote host & Android displays (`display`)
+
+Stream or capture a remote host's desktop display (`host` or `host:ID`) or an
+ADB-connected Android device (`android:SERIAL`) on a connected remote host or
+this computer (locally, only Android devices are listed):
+
+```sh
+sheprd display list [--host HOST] [--json]
+sheprd display open android:emulator-5554 [--pane ID] [--host HOST]
+sheprd display close [--pane ID]
+sheprd display screenshot android:emulator-5554 /tmp/android.jpg [--host HOST] [--width 1280]
+```
+
+- `list` probes the host via `sheprd-acp display list --json` over the shared
+  host connection (`SshLane::Quick` on SSH) and exits `4` when no displays are
+  found.
+- `open` opens the inline live `SHFM`/`SHCF` preview panel in the named or
+  focused chat pane; `close` closes it and immediately stops capture.
+- `screenshot` captures one scaled JPEG frame and writes it to `PATH` on this
+  computer.
+
 ### Virtual Macs on other computers
 
 When both slots here are busy, `machine --host HOST` borrows a virtual Mac

@@ -32,12 +32,19 @@ data class Home(
     @SerialName("shortcuts_ms") val shortcutsMs: Long? = null,
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
     val machines: List<Machine> = emptyList(),
+    val displays: List<Display> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 
     fun machineFor(pane: String, workspaceId: String?): Machine? =
         machines.firstOrNull { pane in it.panes }
             ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
+
+    fun displayFor(pane: String): Display? =
+        displays.firstOrNull { pane in it.panes }
+
+    fun liveTargetFor(pane: String, workspaceId: String?): Machine? =
+        machineFor(pane, workspaceId) ?: displayFor(pane)?.asLiveMachine()
 
     @Serializable
     data class Machine(
@@ -50,8 +57,41 @@ data class Home(
         val workspaces: List<String> = emptyList(),
         @SerialName("action_seq") val actionSeq: Long = 0L,
         @SerialName("last_action") val lastAction: String? = null,
+        val displayId: String? = null,
     ) {
-        val isRunning: Boolean get() = state == "running"
+        val isRunning: Boolean get() = state == "running" || state == "ready" || state == "device"
+        val isAndroid: Boolean get() = os == "android"
+    }
+
+    @Serializable
+    data class Display(
+        val id: String,
+        val target: String,
+        val kind: String,
+        val label: String,
+        val state: String,
+        val host: String? = null,
+        @SerialName("host_id") val hostId: String? = null,
+        val model: String? = null,
+        val panes: List<String> = emptyList(),
+        @SerialName("action_seq") val actionSeq: Long = 0L,
+        @SerialName("last_action") val lastAction: String? = null,
+    ) {
+        val isAndroid: Boolean get() = kind == "android_device"
+        val isOnline: Boolean get() = state == "device" || state == "ready"
+
+        fun asLiveMachine(): Machine = Machine(
+            name = label,
+            os = if (isAndroid) "android" else "desktop",
+            state = state,
+            host = host,
+            hostId = hostId,
+            panes = panes,
+            workspaces = emptyList(),
+            actionSeq = actionSeq,
+            lastAction = lastAction,
+            displayId = id,
+        )
     }
 
     @Serializable

@@ -278,7 +278,7 @@ fun ChatScreen(
             val machine = st.machines
                 .firstOrNull { it.computer.device == key.device }
                 ?.home
-                ?.machineFor(key.pane, ws?.id)
+                ?.liveTargetFor(key.pane, ws?.id)
             val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
             ChatScreenMeta(foundItem, foundTerm, ws, machine, resolvedTitle)
         }.distinctUntilChanged()

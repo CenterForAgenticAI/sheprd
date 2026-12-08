@@ -203,7 +203,41 @@ final class RemoteClient: Sendable {
         if let since, !since.isEmpty {
             params["since"] = since
         }
-        guard let url = URL(string: origin + "/api/v2/machines/\(Self.segment(name))/frame?\(Self.query(params))") else {
+        return try await fetchFrame(
+            path: "/api/v2/machines/\(Self.segment(name))/frame",
+            params: params,
+            since: since,
+            bearer: bearer
+        )
+    }
+
+    /// Fetches one scaled live remote host or Android display frame (`GET /api/v2/displays/{id}/frame`).
+    func displayFrame(
+        id: String,
+        width: Int,
+        quality: Int,
+        since: String?,
+        bearer: String
+    ) async throws -> MachineFrameResult {
+        var params = ["width": "\(width)", "quality": "\(quality)"]
+        if let since, !since.isEmpty {
+            params["since"] = since
+        }
+        return try await fetchFrame(
+            path: "/api/v2/displays/\(Self.segment(id))/frame",
+            params: params,
+            since: since,
+            bearer: bearer
+        )
+    }
+
+    private func fetchFrame(
+        path: String,
+        params: [String: String],
+        since: String?,
+        bearer: String
+    ) async throws -> MachineFrameResult {
+        guard let url = URL(string: origin + "\(path)?\(Self.query(params))") else {
             throw RemoteError.unreachable
         }
         var request = URLRequest(url: url)

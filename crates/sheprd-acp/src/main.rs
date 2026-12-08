@@ -10,6 +10,7 @@ mod claude;
 mod cli;
 mod codex;
 mod context;
+mod display;
 mod error;
 mod files;
 mod harness;
@@ -58,6 +59,13 @@ fn main() -> ExitCode {
             println!("sheprd-acp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Ok(cli::Parsed::Display(command)) => match display::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Agents { json }) => {
             let path = agents::search_path(
                 std::env::var_os("PATH").as_deref(),

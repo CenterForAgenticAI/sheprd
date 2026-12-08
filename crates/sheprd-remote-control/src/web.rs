@@ -146,6 +146,10 @@ pub(crate) struct State {
     pub(crate) machines: tokio::sync::watch::Sender<Arc<crate::control::machines::MachineSessions>>,
     /// Phones' on-demand live VM frame asks, waiting for Sheprd.
     pub(crate) machine_frames: crate::native::machines::Mailbox,
+    /// Active remote host displays & Android devices, as Sheprd last sent them.
+    pub(crate) displays: tokio::sync::watch::Sender<Arc<crate::control::displays::DisplaySessions>>,
+    /// Phones' on-demand live display frame asks, waiting for Sheprd.
+    pub(crate) display_frames: crate::native::displays::Mailbox,
     pub(crate) push: Option<Sender>,
     /// How the last APNs push of each kind went.
     pub(crate) pushes: crate::apns::Ledger,
@@ -327,6 +331,10 @@ pub(crate) fn router(state: Shared) -> Router {
         .route(
             "/api/v2/machines/{name}/frame",
             get(crate::native::machines::frame),
+        )
+        .route(
+            "/api/v2/displays/{id}/frame",
+            get(crate::native::displays::frame),
         )
         .route(
             "/api/v2/browser/{tab}/page",

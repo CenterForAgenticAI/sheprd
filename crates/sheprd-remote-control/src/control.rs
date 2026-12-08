@@ -12,6 +12,7 @@ pub mod app_update;
 pub mod browser_tabs;
 pub mod changes;
 pub mod desktop;
+pub mod displays;
 pub mod edited;
 pub mod favorites;
 pub mod fleet;
@@ -222,6 +223,18 @@ pub enum Request {
     /// in their workspaces and open through this daemon.
     BrowserTabs {
         snapshot: browser_tabs::BrowserTabs,
+    },
+    /// Active remote host displays and ADB-connected Android devices, fenced
+    /// by daemon boot, so paired phones can stream them in chat sessions.
+    Displays {
+        snapshot: displays::DisplaySessions,
+    },
+    /// Long-polls up to [`ASK_WAIT`] for phones' on-demand live display frame requests.
+    DisplayFrameAsks,
+    /// Sheprd's answer to a phone's [`displays::DisplayFrameAsk`].
+    DisplayFrameAnswer {
+        id: changes::AskId,
+        answer: machines::FrameAnswer,
     },
     /// Active virtual machine sessions on or borrowed by this computer, fenced
     /// by daemon boot, so paired phones know which chats are using a VM.
@@ -570,6 +583,9 @@ pub enum Response {
     },
     SharePreview(sharing::SharePreview),
     ShareCreated(sharing::ShareCreated),
+    DisplayFrameAsks {
+        asks: Vec<displays::DisplayFrameAsk>,
+    },
     MachineFrameAsks {
         asks: Vec<machines::FrameAsk>,
     },

@@ -6,6 +6,7 @@ pub mod app;
 pub mod chat;
 pub mod cloud;
 pub mod demo;
+pub mod display;
 pub mod events;
 pub mod fleet;
 pub mod hosts;
@@ -56,7 +57,8 @@ pub enum Placement {
 /// 28: `work` `space_create` (create a space on the last-used, most-used, or
 /// requested backend).
 /// 29: `demo` (`tick`, `set`, `stats`) and `TabKind::DemoJournal`.
-pub const PROTOCOL_VERSION: u32 = 29;
+/// 30: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -97,6 +99,7 @@ macro_rules! relay {
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
             Request::Demo(call) => $($borrow)+ call.caller.via,
+            Request::Display(call) => $($borrow)+ call.caller.via,
         }
     };
 }
@@ -152,6 +155,8 @@ pub enum Request {
     Phone(Call<phone::Ask>),
     #[serde(rename = "demo")]
     Demo(Call<demo::DemoOp>),
+    #[serde(rename = "display")]
+    Display(Call<display::DisplayOp>),
 }
 
 /// A `herdr-gpui://` link the shell started a second copy of the app with.
@@ -187,6 +192,7 @@ impl Request {
             Self::Fleet(call) => call.op.wait_seconds(),
             Self::Phone(_) => phone::WAIT_SECONDS,
             Self::Work(call) => call.op.wait_seconds(),
+            Self::Display(call) => call.op.wait_seconds(),
             _ => 0,
         };
         wait.min(MAX_WAIT_SECONDS)
@@ -440,6 +446,9 @@ pub enum Response {
     },
     Demo {
         reply: demo::Reply,
+    },
+    Display {
+        reply: display::Reply,
     },
     Error {
         code: ErrorCode,

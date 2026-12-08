@@ -5,7 +5,7 @@
 
 use super::{icons, markdown, ring, session, status_word};
 use crate::{
-    control::machines::MachineSession,
+    control::{displays::DisplaySession, machines::MachineSession},
     hub::{ChatRow, View, Workspace},
 };
 use maud::{Markup, PreEscaped, html};
@@ -32,7 +32,41 @@ pub(crate) fn chat(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u6
     chat_with_machine(workspace, row, view, now_ms, None)
 }
 
+/// Normalized live preview target (either a Sheprd VM or a remote/Android display).
+struct LiveTarget<'a> {
+    name: &'a str,
+    host: &'a str,
+    url: Option<String>,
+    action_seq: u64,
+    last_action: &'a str,
+}
+
+impl<'a> LiveTarget<'a> {
+    fn from(
+        machine: Option<&'a MachineSession>,
+        display: Option<&'a DisplaySession>,
+    ) -> Option<Self> {
+        if let Some(m) = machine {
+            return Some(Self {
+                name: &m.name,
+                host: m.host_id.as_deref().unwrap_or(""),
+                url: None,
+                action_seq: m.action_seq,
+                last_action: m.last_action.as_deref().unwrap_or(""),
+            });
+        }
+        display.map(|d| Self {
+            name: &d.label,
+            host: d.host_id.as_deref().unwrap_or(""),
+            url: Some(format!("/api/v2/displays/{}/frame", d.id)),
+            action_seq: d.action_seq,
+            last_action: d.last_action.as_deref().unwrap_or(""),
+        })
+    }
+}
+
 /// The whole chat fragment, with an optional active Sheprd VM session for live viewing.
+#[cfg(test)]
 pub(crate) fn chat_with_machine(
     workspace: &Workspace,
     row: &ChatRow,
@@ -40,10 +74,23 @@ pub(crate) fn chat_with_machine(
     now_ms: u64,
     machine: Option<&MachineSession>,
 ) -> Markup {
+    chat_with_live(workspace, row, view, now_ms, machine, None)
+}
+
+/// The whole chat fragment, with an optional active VM or remote/Android display.
+pub(crate) fn chat_with_live(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    machine: Option<&MachineSession>,
+    display: Option<&DisplaySession>,
+) -> Markup {
+    let target = LiveTarget::from(machine, display);
     html! {
         div id="chat" class="flex flex-col min-h-full min-w-0" data-pane=(row.pane) {
-            (head(workspace, row, view, now_ms, machine))
-            (vm_panel(machine))
+            (head(workspace, row, view, now_ms, target.as_ref()))
+            (vm_panel(target.as_ref()))
             (PreEscaped(Turn::new(row, view).whole()))
             (sheet(row, &view.transcript))
             (session::sheet(workspace, row, &view.transcript))
@@ -61,18 +108,23 @@ pub(crate) fn chat_patches(
     view: &View,
     now_ms: u64,
 ) -> Vec<(&'static str, Markup)> {
-    chat_patches_with_machine(workspace, row, view, now_ms, None)
+    chat_patches_with_live(workspace, row, view, now_ms, None, None)
 }
 
-pub(crate) fn chat_patches_with_machine(
+pub(crate) fn chat_patches_with_live(
     workspace: &Workspace,
     row: &ChatRow,
     view: &View,
     now_ms: u64,
     machine: Option<&MachineSession>,
+    display: Option<&DisplaySession>,
 ) -> Vec<(&'static str, Markup)> {
+    let target = LiveTarget::from(machine, display);
     vec![
-        ("chat-head", head(workspace, row, view, now_ms, machine)),
+        (
+            "chat-head",
+            head(workspace, row, view, now_ms, target.as_ref()),
+        ),
         ("chat-sheet", sheet(row, &view.transcript)),
         (
             "chat-settings",
@@ -82,12 +134,13 @@ pub(crate) fn chat_patches_with_machine(
     ]
 }
 
-fn vm_panel(machine: Option<&MachineSession>) -> Markup {
-    let name = machine.map(|m| m.name.as_str()).unwrap_or("");
-    let host = machine.and_then(|m| m.host_id.as_deref()).unwrap_or("");
-    let action = machine.and_then(|m| m.last_action.as_deref()).unwrap_or("");
+fn vm_panel(target: Option<&LiveTarget<'_>>) -> Markup {
+    let name = target.map(|t| t.name).unwrap_or("");
+    let host = target.map(|t| t.host).unwrap_or("");
+    let url = target.and_then(|t| t.url.as_deref()).unwrap_or("");
+    let action = target.map(|t| t.last_action).unwrap_or("");
     html! {
-        div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) data-vm-host=(host) {
+        div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) data-vm-host=(host) data-vm-url=(url) {
             div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs min-w-0" {
                 span class="inline-block w-2 h-2 rounded-full bg-green shrink-0" data-vm-dot {}
                 b class="truncate shrink-0 max-w-[96px]" data-vm-title { (name) }
@@ -111,7 +164,7 @@ fn head(
     row: &ChatRow,
     view: &View,
     now_ms: u64,
-    machine: Option<&MachineSession>,
+    target: Option<&LiveTarget<'_>>,
 ) -> Markup {
     let transcript = &view.transcript;
     let (word, tone) = status_word(&transcript.status, transcript.permissions.len());
@@ -146,12 +199,13 @@ fn head(
                         (status)
                     }
                 }
-                @if let Some(m) = machine {
+                @if let Some(m) = target {
                     button type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-raised border border-line text-xs shrink-0"
                         data-vm-toggle=(m.name)
-                        data-vm-host=(m.host_id.as_deref().unwrap_or(""))
+                        data-vm-host=(m.host)
+                        data-vm-url=(m.url.as_deref().unwrap_or(""))
                         data-vm-action-seq=(m.action_seq)
-                        data-vm-action=(m.last_action.as_deref().unwrap_or(""))
+                        data-vm-action=(m.last_action)
                         aria-label={ "Show live session for " (m.name) } {
                         span class="inline-block w-2 h-2 rounded-full bg-green" {}
                         span class="max-w-[96px] truncate" { (m.name) }

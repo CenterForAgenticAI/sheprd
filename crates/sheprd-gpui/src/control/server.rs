@@ -7,6 +7,7 @@ mod browser;
 mod chat;
 mod cloud;
 mod demo;
+mod display;
 mod events;
 mod fleet;
 mod hosts;
@@ -302,6 +303,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Fleet(call) => call.caller.window,
         Request::Phone(call) => call.caller.window,
         Request::Demo(call) => call.caller.window,
+        Request::Display(call) => call.caller.window,
     }
 }
 
@@ -318,6 +320,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Remote(_)
             | Request::Fleet(_)
             | Request::Phone(_)
+            | Request::Display(_)
             | Request::Chat(super::protocol::Call {
                 op: super::protocol::chat::ChatOp::New {
                     prompt: Some(_),
@@ -375,6 +378,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),
         Request::Modal(call) => incoming.respond(modal::serve(call, cx)),
         Request::Demo(call) => incoming.respond(demo::serve(call)),
+        Request::Display(call) => display::serve(call, incoming, &mut state.watches, cx),
     }
 }
 

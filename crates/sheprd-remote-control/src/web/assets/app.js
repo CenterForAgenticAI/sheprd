@@ -2017,8 +2017,12 @@ async function pollVmFrame(singleShot = false) {
   vmLive.abort = ctrl;
   const started = performance.now();
   let changed = false;
+  const customUrl = panel.dataset.vmUrl || "";
+  const endpoint = customUrl
+    ? `${app.origin}${customUrl}?${params}`
+    : `${app.origin}/api/v2/machines/${encodeURIComponent(reqName)}/frame?${params}`;
   try {
-    const res = await fetch(`${app.origin}/api/v2/machines/${encodeURIComponent(reqName)}/frame?${params}`, {
+    const res = await fetch(endpoint, {
       headers: { Authorization: `Bearer ${app.session.token}` },
       signal: ctrl.signal,
     });

@@ -7,6 +7,7 @@ mod batch;
 mod browser;
 mod chat;
 mod demo;
+mod display;
 mod exec;
 mod fleet;
 mod hosts;
@@ -37,6 +38,7 @@ pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
 pub use demo::DemoCommand;
 #[cfg(test)]
 pub use demo::DemoResetOverrides;
+pub use display::DisplayCommand;
 pub use exec::ExecCommand;
 pub use fleet::FleetCommand;
 pub use hosts::{
@@ -90,6 +92,7 @@ pub enum ControlCommand {
     Tab(TabCommand),
     Code(CodeCommand),
     Devices,
+    Display(DisplayCommand),
     Machine(MachineCommand),
     Orchestrator(OrchestratorCommand),
     Review,
@@ -221,6 +224,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "Show a file in a code tab or open it in your editor",
     ),
     ("devices", "Open the Devices overview"),
+    (
+        "display",
+        "Stream or capture remote host displays and ADB Android devices",
+    ),
     (
         "machine",
         "Virtual machines: show, list, set up, suspend, or delete one",
@@ -475,6 +482,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "notes" => ControlCommand::Notes(work::notes(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
         "demo" => ControlCommand::Demo(demo::demo(args)?),
+        "display" => ControlCommand::Display(display::display(args)?),
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),

@@ -82,10 +82,38 @@ pub(super) async fn chat(
     let link = state.hub.chat(&pane).ok_or(ApiError::NotFound)?;
     state.mark_opened(&layout, &pane);
     let machine = active_machine_for(&state, &layout.boot, &pane, &workspace.id);
+    let display = if machine.is_none() {
+        active_display_for(&state, &layout.boot, &pane)
+    } else {
+        None
+    };
     Ok(Html(
-        render::chat_with_machine(workspace, row, &link.view(), now_ms(), machine.as_ref())
-            .into_string(),
+        render::chat_with_live(
+            workspace,
+            row,
+            &link.view(),
+            now_ms(),
+            machine.as_ref(),
+            display.as_ref(),
+        )
+        .into_string(),
     ))
+}
+
+pub(super) fn active_display_for(
+    state: &Shared,
+    boot: &str,
+    pane: &str,
+) -> Option<crate::control::displays::DisplaySession> {
+    let sessions = state.displays.borrow();
+    if sessions.boot_id != boot {
+        return None;
+    }
+    sessions
+        .displays
+        .iter()
+        .find(|d| d.panes.iter().any(|p| p == pane))
+        .cloned()
 }
 
 pub(super) fn active_machine_for(

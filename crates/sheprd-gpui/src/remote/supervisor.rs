@@ -10,12 +10,14 @@ use crate::{config::RemoteConfig, i18n::Localize};
 use gpui::{App, BackgroundExecutor, Global, Task};
 use sheprd_remote_control::app::firewall::{self, Approval};
 use sheprd_remote_control::control::browser_tabs::BrowserTabs;
+use sheprd_remote_control::control::displays::DisplaySessions;
 use sheprd_remote_control::control::machines::MachineSessions;
 use sheprd_remote_control::control::pull_requests::PullRequests;
 use sheprd_remote_control::control::{self, Device, DeviceId, Request, Response, Status};
 
 mod browser_tabs;
 mod changes;
+mod displays;
 mod github;
 mod heal;
 mod links;
@@ -115,6 +117,10 @@ pub(crate) struct Supervisor {
     /// The `[remote]` settings as last loaded.
     config: RemoteConfig,
     devices: Option<Vec<Device>>,
+    /// On-demand live remote/Android display frame polling for connected phones.
+    display_frames: displays::DisplayFrames,
+    displays: Option<Arc<DisplaySessions>>,
+    displays_sent: Option<Arc<DisplaySessions>>,
     /// Why the last service change failed, until the next one.
     failure: Option<Arc<crate::Error>>,
     /// Lending the main GitHub account to phones.
@@ -179,6 +185,9 @@ impl Default for Supervisor {
             check_approval: check_approval_host,
             config: RemoteConfig::default(),
             devices: None,
+            display_frames: displays::DisplayFrames::default(),
+            displays: None,
+            displays_sent: None,
             failure: None,
             github: github::Lending::default(),
             heal: heal::Watcher::default(),
@@ -454,6 +463,7 @@ impl Supervisor {
         Self::poll_github_leases(cx);
         Self::poll_voice(cx);
         Self::poll_machine_frames(cx);
+        Self::poll_display_frames(cx);
         let supervisor = cx.global_mut::<Self>();
         let watched = supervisor.watchers.get() > 0;
         let interval = if watched { WATCHED } else { UNWATCHED };
@@ -487,6 +497,8 @@ impl Supervisor {
             .filter(|snapshot| supervisor.browser_tabs_sent.as_ref() != Some(snapshot));
         let machines =
             machines::snapshot_if_unsent(&supervisor.machines, &supervisor.machines_sent);
+        let displays =
+            displays::snapshot_if_unsent(&supervisor.displays, &supervisor.displays_sent);
         let outgoing = supervisor.links.outgoing();
         let update = supervisor.updates.outgoing();
         let task = executor.spawn(async move {
@@ -558,7 +570,8 @@ impl Supervisor {
                     Ok(Response::AppUpdate { requested: true })
                 )
             });
-            let sent = (sent, sent_prs, sent_tabs, sent_machines);
+            let sent_displays = displays::send_snapshot(&address, send, status.is_ok(), displays);
+            let sent = (sent, sent_prs, sent_tabs, sent_machines, sent_displays);
             (status, devices, push, sent, hosts, update_asked)
         });
         cx.spawn(async move |cx| {
@@ -566,7 +579,7 @@ impl Supervisor {
                 status,
                 devices,
                 push,
-                (sent, sent_prs, sent_tabs, sent_machines),
+                (sent, sent_prs, sent_tabs, sent_machines, sent_displays),
                 hosts,
                 update_asked,
             ) = task.await;
@@ -588,6 +601,7 @@ impl Supervisor {
                     supervisor.pull_requests_sent_at = None;
                     supervisor.browser_tabs_sent = None;
                     supervisor.machines_sent = None;
+                    supervisor.displays_sent = None;
                     supervisor.links.lost();
                 } else if sent.is_some() {
                     supervisor.indicators_sent = sent;
@@ -597,6 +611,9 @@ impl Supervisor {
                 }
                 if let Some(sent) = sent_machines {
                     supervisor.machines_sent = Some(sent);
+                }
+                if let Some(sent) = sent_displays {
+                    supervisor.displays_sent = Some(sent);
                 }
                 if let Some(sent) = sent_prs {
                     supervisor.pull_requests_sent = Some(sent);
