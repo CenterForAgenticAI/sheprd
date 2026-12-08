@@ -57,6 +57,7 @@ import org.sheprd.model.TermSize
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Transcript
 import org.sheprd.model.applyChange
+import org.sheprd.nearby.NearbyComputer
 import org.sheprd.remote.net.DeviceKey
 import org.sheprd.remote.net.NearbyDiscovery
 import org.sheprd.remote.net.RelayManager
@@ -99,6 +100,16 @@ class FleetController(
 
     private val _pairing = MutableStateFlow<PairingState>(PairingState.Idle)
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
+    private var pairingJob: Job? = null
+    private val pairingFlow by lazy {
+        PairingFlow(
+            context = context,
+            relayManager = relayManager,
+            nearby = nearby,
+            onState = { _pairing.value = it },
+            onPaired = { addComputer(it) },
+        )
+    }
 
     private val chats = ConcurrentHashMap<PaneKey, MutableStateFlow<ChatViewState>>()
     private val terms = ConcurrentHashMap<PaneKey, MutableStateFlow<TermViewState>>()
@@ -160,63 +171,33 @@ class FleetController(
     }
 
     fun resetPairing() {
+        pairingJob?.cancel()
+        pairingJob = null
         _pairing.value = PairingState.Idle
     }
 
     fun pairWithLink(rawLink: String) {
-        scope.launch {
+        pairingJob?.cancel()
+        pairingJob = scope.launch {
             try {
-                val link = PairingLink.parse(rawLink)
-                _pairing.value = PairingState.Claiming(link.origin)
-                val key = DeviceKey.create()
-                val relayKeys = relayManager.createEphemeralKeys()
-                val client = RemoteClient(link.origin, link.fingerprint)
-                val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercaseChar() }} ${Build.MODEL}"
-                val claim = client.claim(
-                    ApiModels.ClaimRequest(
-                        token = link.token,
-                        name = deviceName,
-                        publicKey = key.publicKeyBase64Url,
-                        relay = relayKeys.wirePublic(),
-                    ),
-                )
-                _pairing.value = PairingState.WaitingApproval("Computer", claim.code)
-
-                // Poll for desktop dual-approval up to 3 minutes
-                repeat(120) {
-                    delay(1500)
-                    val status = client.claimStatus(claim.claim)
-                    when (status.state) {
-                        "approved" -> {
-                            val deviceId = status.device ?: error("Missing device id")
-                            runCatching { relayManager.saveKeys(deviceId, relayKeys) }
-                            val pc = Computer(
-                                device = deviceId,
-                                name = status.computer ?: "Computer",
-                                origins = status.origins?.ifEmpty { listOf(link.origin) } ?: listOf(link.origin),
-                                fingerprint = status.fingerprint ?: link.fingerprint,
-                                keyKind = key.kind,
-                                keyRef = key.keyRef,
-                            )
-                            addComputer(pc)
-                            _pairing.value = PairingState.Paired(pc)
-                            return@launch
-                        }
-
-                        "denied" -> {
-                            _pairing.value = PairingState.Failed("Pairing was denied on the computer.")
-                            return@launch
-                        }
-
-                        "expired" -> {
-                            _pairing.value = PairingState.Failed("Pairing request expired. Try again.")
-                            return@launch
-                        }
-                    }
-                }
-                _pairing.value = PairingState.Failed("Timed out waiting for approval on the computer.")
+                pairingFlow.pairWithLink(rawLink)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _pairing.value = PairingState.Failed(e.message ?: "Pairing failed")
+            }
+        }
+    }
+
+    fun pairNearby(computer: NearbyComputer) {
+        pairingJob?.cancel()
+        pairingJob = scope.launch {
+            try {
+                pairingFlow.pairNearby(computer)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _pairing.value = PairingState.Failed(e.message ?: "Nearby pairing failed")
             }
         }
     }

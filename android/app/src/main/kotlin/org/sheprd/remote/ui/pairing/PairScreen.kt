@@ -158,7 +158,7 @@ fun PairSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("Confirm this 6-digit code on your computer", style = MaterialTheme.typography.titleSmall)
+                            Text("Confirm this 6-digit code on ${st.computerName}", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = st.code.chunked(3).joinToString(" "),
                                 style = MaterialTheme.typography.displayMedium.copy(
@@ -338,7 +338,15 @@ fun PairSheet(
                                                     }
                                                     Text(subtitle, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                                                 }
-                                                FilledTonalButton(onClick = { mode = 0 }) { Text("Scan QR") }
+                                                if (pc.pairing) {
+                                                    Button(onClick = { fleet.pairNearby(pc) }) { Text("Pair") }
+                                                } else {
+                                                    Text(
+                                                        "Not pairing",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
