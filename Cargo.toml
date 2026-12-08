@@ -42,9 +42,9 @@ pulldown-cmark       = { default-features = false, features = ["html"], version 
 # The remote control pairing QR, drawn as quads; no image or SVG renderer.
 qrcode               = { default-features = false, version = "0.14.1" }
 # Native chat math: the engine exposes baseline metrics and bounds before rasterization.
-ratex-layout         = "=0.1.15"
+ratex-layout         = "=0.1.16"
 ratex-parser         = "=0.1.16"
-ratex-render         = { features = ["embed-fonts"], version = "=0.1.15" }
+ratex-render         = { features = ["embed-fonts"], version = "=0.1.16" }
 ratex-types          = "=0.1.16"
 # User-written link-handler patterns; already in the lockfile through other crates.
 regex                = "1.13"
