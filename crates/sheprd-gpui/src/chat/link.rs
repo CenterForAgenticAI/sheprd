@@ -156,22 +156,40 @@ fn open(dial: Dial) -> std::io::Result<Parts> {
     }
 }
 
+/// Items queued for the writer thread.
+enum Outbound {
+    Message(ClientMessage),
+    /// Wakes the writer when the reader thread closes the connection so it
+    /// drops its end of the transport immediately (needed on Windows named
+    /// pipes, where the handle stays open until both ends drop).
+    Close,
+}
+
 pub(crate) struct Link {
-    commands: SyncSender<ClientMessage>,
+    commands: SyncSender<Outbound>,
     events: Receiver<ServerMessage>,
     end: Arc<Mutex<Option<Error>>>,
     socket: Arc<Socket>,
 }
 
-/// The connection's closer, kept so dropping the link closes it at once: the
-/// threads end on their own, and nothing joins them.
-#[derive(Default)]
+/// The connection's closer, kept so dropping the link or ending the reader
+/// closes both ends at once: the threads end on their own, and nothing joins
+/// them.
 struct Socket {
     closed: AtomicBool,
     closer: Mutex<Option<Closer>>,
+    wake: SyncSender<Outbound>,
 }
 
 impl Socket {
+    fn new(wake: SyncSender<Outbound>) -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            closer: Mutex::new(None),
+            wake,
+        }
+    }
+
     /// Keeps `closer`, closing at once if the link was dropped while it
     /// connected. The flag is read after the store, so a close that missed
     /// the connection is seen here.
@@ -186,7 +204,8 @@ impl Socket {
         }
     }
 
-    /// Never waits: a connection being attached meanwhile sees the flag.
+    /// Never waits: a connection being attached meanwhile sees the flag, and
+    /// the writer thread wakes to drop its transport handle.
     fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         if let Ok(slot) = self.closer.try_lock()
@@ -194,6 +213,7 @@ impl Socket {
         {
             closer.close();
         }
+        let _ = self.wake.try_send(Outbound::Close);
     }
 }
 
@@ -220,11 +240,13 @@ impl Link {
         let dial = dial.into();
         let (commands, queued) = mpsc::sync_channel(MAX_COMMANDS);
         for message in resend {
-            commands.try_send(message).map_err(|_| Error::Busy)?;
+            commands
+                .try_send(Outbound::Message(message))
+                .map_err(|_| Error::Busy)?;
         }
         let (sender, events) = mpsc::sync_channel(MAX_EVENTS);
         let end = Arc::new(Mutex::new(None));
-        let socket = Arc::new(Socket::default());
+        let socket = Arc::new(Socket::new(commands.clone()));
         let (thread_end, thread_socket) = (end.clone(), socket.clone());
         thread::Builder::new()
             .name("herdr-gui-chat".into())
@@ -248,8 +270,11 @@ impl Link {
 
     /// Queues `message` for the writer without waiting.
     pub(crate) fn send(&self, message: ClientMessage) -> Result<()> {
+        if self.socket.closed.load(Ordering::Acquire) {
+            return Err(Error::NotAttached);
+        }
         self.commands
-            .try_send(message)
+            .try_send(Outbound::Message(message))
             .map_err(|error| match error {
                 TrySendError::Full(_) => Error::Busy,
                 TrySendError::Disconnected(_) => Error::NotAttached,
@@ -287,9 +312,9 @@ fn run(
     pane: &str,
     dial: Dial,
     since: Option<Cursor>,
-    queued: Receiver<ClientMessage>,
+    queued: Receiver<Outbound>,
     events: &SyncSender<ServerMessage>,
-    socket: &Socket,
+    socket: &Arc<Socket>,
 ) -> Error {
     if socket.closed.load(Ordering::Acquire) {
         return Error::NotAttached;
@@ -438,9 +463,9 @@ fn serve(
     stream_id: Option<sheprd_chat_protocol::mux::StreamId>,
     (reader, writer, closer, tail): Parts,
     since: Option<Cursor>,
-    queued: Receiver<ClientMessage>,
+    queued: Receiver<Outbound>,
     events: &SyncSender<ServerMessage>,
-    socket: &Socket,
+    socket: &Arc<Socket>,
 ) -> Error {
     let writer_closer = match closer.try_clone() {
         Ok(writer_closer) => writer_closer,
@@ -451,6 +476,7 @@ fn serve(
         }
     };
     socket.attach(&closer);
+    let writer_socket = Arc::clone(socket);
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
         revision: REVISION,
@@ -461,8 +487,9 @@ fn serve(
     };
     if let Err(error) = thread::Builder::new()
         .name("herdr-gui-chat-writer".into())
-        .spawn(move || write(writer, &writer_closer, hello, &queued))
+        .spawn(move || write(writer, &writer_closer, &writer_socket, hello, &queued))
     {
+        socket.close();
         closer.close();
         return Error::Spawn(error);
     }
@@ -534,6 +561,7 @@ fn serve(
             Err(error) => break Error::Read(error),
         }
     };
+    socket.close();
     closer.close();
     closer.reap();
     // `ssh` says why a remote chat's connection failed only here.
@@ -611,18 +639,26 @@ fn relay_direct_budget() -> &'static RelayDirectBudget {
 }
 
 /// The writer thread: the greeting, then each queued command in order,
-/// until the link is dropped or a write fails.
+/// until the link is dropped, the reader ends the connection, or a write fails.
 fn write(
     writer: impl Write,
     closer: &Closer,
+    socket: &Socket,
     hello: ClientMessage,
-    queued: &Receiver<ClientMessage>,
+    queued: &Receiver<Outbound>,
 ) {
     let mut writer = BufWriter::new(writer);
     if write_frame(&mut writer, &hello).is_ok() {
-        while let Ok(message) = queued.recv() {
-            if write_frame(&mut writer, &message).is_err() {
-                break;
+        while !socket.closed.load(Ordering::Acquire) {
+            match queued.recv() {
+                Ok(Outbound::Message(message)) => {
+                    if socket.closed.load(Ordering::Acquire)
+                        || write_frame(&mut writer, &message).is_err()
+                    {
+                        break;
+                    }
+                }
+                Ok(Outbound::Close) | Err(_) => break,
             }
         }
     }
