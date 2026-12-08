@@ -265,7 +265,7 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[error("The page that opened a popup is no longer in a window")]
     PopupOpener,
     #[error(transparent)]

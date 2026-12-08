@@ -448,7 +448,7 @@ impl SheprdWindow {
                         self.show_browser_tab_in(Some(group), opened, window, cx);
                     }
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Event::Opened(id, url, source, popup) => {
                     // Without a tab the popup is dropped, and with it the
                     // opener's link to it.
@@ -465,7 +465,7 @@ impl SheprdWindow {
                         }
                     }
                 }
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Event::Closed(id) => self.close_browser_tab(id, window, cx),
             }
         }
