@@ -135,6 +135,7 @@ pub(crate) fn run_at(
     if transcript.read_only {
         return Err(rejected(
             ErrorCode::Unsupported,
+            // i18n: data
             "This chat is read-only and cannot switch agents or models",
         ));
     }
@@ -173,6 +174,7 @@ pub(crate) fn run_at(
             let Some(option) = transcript.option(OptionCategory::Model) else {
                 return Err(rejected(
                     ErrorCode::Unsupported,
+                    // i18n: data
                     "This chat's current agent exposes no selectable models",
                 ));
             };
@@ -183,6 +185,7 @@ pub(crate) fn run_at(
                 return Err(rejected(
                     ErrorCode::InvalidRequest,
                     format!(
+                        // i18n: data
                         "Unknown model `{requested_model}` for {}; available models: {}",
                         transcript.agent,
                         available.join(", ")
@@ -242,6 +245,7 @@ fn validate_agent(transcript: &Transcript, target: Agent) -> crate::Result<()> {
     let Some(harnesses) = &transcript.harnesses else {
         return Err(rejected(
             ErrorCode::Unsupported,
+            // i18n: data
             "This chat cannot switch ACP agents",
         ));
     };
@@ -250,6 +254,7 @@ fn validate_agent(transcript: &Transcript, target: Agent) -> crate::Result<()> {
         return Err(rejected(
             ErrorCode::Unsupported,
             format!(
+                // i18n: data
                 "Agent `{}` is not installed where this chat runs; available agents: {}",
                 target.name(),
                 offered.join(", ")

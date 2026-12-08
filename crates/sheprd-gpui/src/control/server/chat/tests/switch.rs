@@ -151,19 +151,17 @@ fn rejected_switch_returns_error_and_does_not_update_last_started(cx: &mut gpui:
     let (view, cx) = cx.add_window_view(fixture_window);
     attach_gemini_pane(&view, cx);
 
-    let submitted = cx
-        .cx
-        .update(|cx| {
-            submit(
-                &Caller::default(),
-                Some("claude".into()),
-                None,
-                Some("p1".into()),
-                cx,
-            )
-        })
-        .ok()
-        .expect("switch should submit");
+    let Ok(submitted) = cx.cx.update(|cx| {
+        submit(
+            &Caller::default(),
+            Some("claude".into()),
+            None,
+            Some("p1".into()),
+            cx,
+        )
+    }) else {
+        panic!("switch should submit");
+    };
 
     // Before the chat acknowledges, no response is ready and last_started is unchanged.
     assert_eq!(cx.cx.update(|cx| poll_ack(&submitted, cx)), None);
@@ -181,10 +179,9 @@ fn rejected_switch_returns_error_and_does_not_update_last_started(cx: &mut gpui:
             })
             .unwrap();
     });
-    let response = cx
-        .cx
-        .update(|cx| poll_ack(&submitted, cx))
-        .expect("rejected Ack should produce a response");
+    let Some(response) = cx.cx.update(|cx| poll_ack(&submitted, cx)) else {
+        panic!("rejected Ack should produce a response");
+    };
     assert_eq!(code(&response), Some(ErrorCode::Unsupported));
     assert_eq!(view.read_with(cx, |view, _| view.chats.last_started), None);
 }
@@ -195,19 +192,17 @@ fn accepted_switch_and_model_rejection_report_after_ack(cx: &mut gpui::TestAppCo
     attach_gemini_pane(&view, cx);
 
     // Model-only switch: rejected Ack surfaces as an error.
-    let submitted_model = cx
-        .cx
-        .update(|cx| {
-            submit(
-                &Caller::default(),
-                None,
-                Some("Gemini 2.5 Flash".into()),
-                Some("p1".into()),
-                cx,
-            )
-        })
-        .ok()
-        .expect("model switch should submit");
+    let Ok(submitted_model) = cx.cx.update(|cx| {
+        submit(
+            &Caller::default(),
+            None,
+            Some("Gemini 2.5 Flash".into()),
+            Some("p1".into()),
+            cx,
+        )
+    }) else {
+        panic!("model switch should submit");
+    };
     assert_eq!(cx.cx.update(|cx| poll_ack(&submitted_model, cx)), None);
     view.update(cx, |view, _| {
         view.chats
@@ -220,26 +215,23 @@ fn accepted_switch_and_model_rejection_report_after_ack(cx: &mut gpui::TestAppCo
             })
             .unwrap();
     });
-    let response = cx
-        .cx
-        .update(|cx| poll_ack(&submitted_model, cx))
-        .expect("rejected model Ack should produce a response");
+    let Some(response) = cx.cx.update(|cx| poll_ack(&submitted_model, cx)) else {
+        panic!("rejected model Ack should produce a response");
+    };
     assert_eq!(code(&response), Some(ErrorCode::InvalidRequest));
 
     // Same-agent switch: rejected Ack surfaces as an error.
-    let submitted_same = cx
-        .cx
-        .update(|cx| {
-            submit(
-                &Caller::default(),
-                Some("gemini".into()),
-                None,
-                Some("p1".into()),
-                cx,
-            )
-        })
-        .ok()
-        .expect("same-agent switch should submit");
+    let Ok(submitted_same) = cx.cx.update(|cx| {
+        submit(
+            &Caller::default(),
+            Some("gemini".into()),
+            None,
+            Some("p1".into()),
+            cx,
+        )
+    }) else {
+        panic!("same-agent switch should submit");
+    };
     view.update(cx, |view, _| {
         view.chats
             .pane_mut("p1")
@@ -251,27 +243,24 @@ fn accepted_switch_and_model_rejection_report_after_ack(cx: &mut gpui::TestAppCo
             })
             .unwrap();
     });
-    let response = cx
-        .cx
-        .update(|cx| poll_ack(&submitted_same, cx))
-        .expect("rejected same-agent Ack should produce a response");
+    let Some(response) = cx.cx.update(|cx| poll_ack(&submitted_same, cx)) else {
+        panic!("rejected same-agent Ack should produce a response");
+    };
     assert_eq!(code(&response), Some(ErrorCode::Unsupported));
 
     // Agent switch: accepted Ack after a new-epoch Snapshot reports switched
     // immediately (scheduled: false) and updates last_started.
-    let submitted_agent = cx
-        .cx
-        .update(|cx| {
-            submit(
-                &Caller::default(),
-                Some("claude".into()),
-                Some("opus".into()),
-                Some("p1".into()),
-                cx,
-            )
-        })
-        .ok()
-        .expect("agent switch should submit");
+    let Ok(submitted_agent) = cx.cx.update(|cx| {
+        submit(
+            &Caller::default(),
+            Some("claude".into()),
+            Some("opus".into()),
+            Some("p1".into()),
+            cx,
+        )
+    }) else {
+        panic!("agent switch should submit");
+    };
     view.update(cx, |view, _| {
         let mut claude = Transcript::new("Claude");
         claude.harnesses = Some(Harnesses {
@@ -292,10 +281,9 @@ fn accepted_switch_and_model_rejection_report_after_ack(cx: &mut gpui::TestAppCo
             })
             .unwrap();
     });
-    let response = cx
-        .cx
-        .update(|cx| poll_ack(&submitted_agent, cx))
-        .expect("accepted Ack should produce a response");
+    let Some(response) = cx.cx.update(|cx| poll_ack(&submitted_agent, cx)) else {
+        panic!("accepted Ack should produce a response");
+    };
     assert_eq!(
         response,
         Response::Chat {

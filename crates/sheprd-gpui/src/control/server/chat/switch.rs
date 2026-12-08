@@ -95,7 +95,7 @@ pub(super) fn submit(
     };
     let handle = super::super::window_for(caller, cx)?;
     let window_handle = handle.clone();
-    let result = handle
+    handle
         .update(cx, move |view, window, cx| {
             let Some(pane) = target_pane(caller, pane, view, window, cx) else {
                 return Err(Response::error(
@@ -235,8 +235,7 @@ pub(super) fn submit(
                 switched_to,
             })
         })
-        .unwrap_or_else(|_| Err(Response::error(ErrorCode::NoWindow, "The window closed")));
-    result
+        .unwrap_or_else(|_| Err(Response::error(ErrorCode::NoWindow, "The window closed")))
 }
 
 /// Checks whether the chat has acknowledged `submitted`, returning a final
