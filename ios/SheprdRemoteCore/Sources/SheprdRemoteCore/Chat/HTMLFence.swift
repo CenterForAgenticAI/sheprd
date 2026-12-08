@@ -22,22 +22,25 @@ public enum HTMLFence {
     }
 
     /// `html` with a Content-Security-Policy that keeps it offline, placed
-    /// after its doctype so it stays in standards mode. A page's own
-    /// policy can only narrow this one, as browsers enforce both.
+    /// after a plain `<!doctype html>` so it stays in standards mode, and
+    /// first otherwise. A page's own policy can only narrow this one, as
+    /// browsers enforce both.
     public static func sandboxed(_ html: String) -> String {
         let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">"
-        let lead = html.range(of: #"^\s*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive])?.upperBound
+        let lead = html.range(of: #"^\s*<!doctype\s+html\s*>"#, options: [.regularExpression, .caseInsensitive])?.upperBound
             ?? html.startIndex
         return String(html[..<lead]) + meta + String(html[lead...])
     }
 
     /// The page's `<title>`, whitespace folded, for the card; `nil` when it has none.
     public static func title(_ html: String) -> String? {
-        guard let open = html.range(of: #"<title[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
-              let close = html.range(of: #"</title\s*>"#, options: [.regularExpression, .caseInsensitive],
-                                     range: open.upperBound..<html.endIndex)
+        // Plain searches, each from where the last stopped: linear on any input.
+        guard let open = html.range(of: "<title", options: .caseInsensitive),
+              let gt = html[open.upperBound...].firstIndex(of: ">"),
+              let close = html.range(of: "</title", options: .caseInsensitive,
+                                     range: html.index(after: gt)..<html.endIndex)
         else { return nil }
-        let folded = html[open.upperBound..<close.lowerBound]
+        let folded = html[html.index(after: gt)..<close.lowerBound]
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !folded.isEmpty else { return nil }
         return folded.count > maxTitle ? String(folded.prefix(maxTitle - 1)) + "…" : folded

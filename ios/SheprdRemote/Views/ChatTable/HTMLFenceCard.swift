@@ -56,10 +56,13 @@ private struct HTMLFenceViewer: View {
     @State var tab: HTMLFenceTab
     @State private var page: WebPage?
 
+    /// A fence that grew past `maxPage` while open only has its source.
+    private var shown: HTMLFenceTab { previewable ? tab : .source }
+
     var body: some View {
         NavigationStack {
             Group {
-                switch tab {
+                switch shown {
                 case .page:
                     if let page {
                         WebView(page).overlay(alignment: .top) {
@@ -95,11 +98,13 @@ private struct HTMLFenceViewer: View {
                 }
             }
         }
-        .task(id: tab) { if tab == .page { open() } }
+        .task(id: shown) { if shown == .page { open() } }
+        // A fence still streaming grows while open: show the page as it is now.
+        .onChange(of: code) { if let page { load(page) } }
     }
 
-    /// The page with scripts but no network or storage; web links open
-    /// outside, as the chat opens them.
+    /// The page with scripts but no network or storage. Only a link the
+    /// user taps opens outside, as the chat opens them.
     private func open() {
         guard page == nil else { return }
         var configuration = WebPage.Configuration()
@@ -108,7 +113,11 @@ private struct HTMLFenceViewer: View {
         outside.open = { openURL($0) }
         let made = WebPage(configuration: configuration, navigationDecider: HTMLFenceDecider(outside: outside))
         page = made
-        _ = made.load(html: HTMLFence.sandboxed(code))
+        load(made)
+    }
+
+    private func load(_ page: WebPage) {
+        _ = page.load(html: HTMLFence.sandboxed(code))
     }
 }
 
@@ -117,7 +126,8 @@ private final class HTMLFenceOutside {
     var open: ((URL) -> Void)?
 }
 
-/// Lets only the page itself load; a tapped web link opens outside it.
+/// Lets only the page itself load. A tapped web link opens outside it;
+/// a navigation a script starts is dropped.
 private struct HTMLFenceDecider: WebPage.NavigationDeciding {
     let outside: HTMLFenceOutside
 
@@ -127,7 +137,7 @@ private struct HTMLFenceDecider: WebPage.NavigationDeciding {
         case "about":
             return .allow
         case "http", "https":
-            if action.target?.isMainFrame ?? true { outside.open?(url) }
+            if action.navigationType == .linkActivated, action.target?.isMainFrame ?? true { outside.open?(url) }
             return .cancel
         default:
             return .cancel

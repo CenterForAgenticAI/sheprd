@@ -31,6 +31,19 @@ class HtmlFenceTests {
     }
 
     @Test
+    fun policyGoesFirstBeforeAnOddDoctype() {
+        // A quoted `>` must not let the policy land inside the doctype.
+        val page = "<!DOCTYPE html SYSTEM 'x>y'><img src=\"https://example.com/pixel\">"
+        assertTrue(HtmlFence.sandboxed(page).startsWith("<meta http-equiv=\"Content-Security-Policy\""))
+    }
+
+    @Test
+    fun titleSearchStaysLinearWithoutAClose() {
+        val page = "<title>".repeat(100_000)
+        assertNull(HtmlFence.title(page))
+    }
+
+    @Test
     fun readsAFoldedTitle() {
         assertEquals("Session screen", HtmlFence.title("<html><head><TITLE>\n Session \n screen </title></head>"))
         assertNull(HtmlFence.title("<html><body>no title</body></html>"))

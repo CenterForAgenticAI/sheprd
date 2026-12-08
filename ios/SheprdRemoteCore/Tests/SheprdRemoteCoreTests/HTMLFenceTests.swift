@@ -21,6 +21,16 @@ import Testing
         #expect(out.hasSuffix("<div>hi</div>"))
     }
 
+    @Test func policyGoesFirstBeforeAnOddDoctype() {
+        // A quoted `>` must not let the policy land inside the doctype.
+        let page = "<!DOCTYPE html SYSTEM 'x>y'><img src=\"https://example.com/pixel\">"
+        #expect(HTMLFence.sandboxed(page).hasPrefix("<meta http-equiv=\"Content-Security-Policy\""))
+    }
+
+    @Test func titleSearchStaysLinearWithoutAClose() {
+        #expect(HTMLFence.title(String(repeating: "<title>", count: 100_000)) == nil)
+    }
+
     @Test func readsAFoldedTitle() {
         #expect(HTMLFence.title("<html><head><TITLE>\n Session \n screen </title></head>") == "Session screen")
         #expect(HTMLFence.title("<html><body>no title</body></html>") == nil)

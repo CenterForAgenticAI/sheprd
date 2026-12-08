@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -115,6 +116,8 @@ private fun HtmlFenceDialog(
     onDismiss: () -> Unit,
 ) {
     var tab by remember { mutableStateOf(initial) }
+    // A fence that grew past MAX_PAGE while open only has its source.
+    val shown = if (previewable) tab else HtmlTab.Source
     val context = LocalContext.current
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
@@ -139,7 +142,7 @@ private fun HtmlFenceDialog(
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                         HtmlTab.entries.forEachIndexed { index, each ->
                             SegmentedButton(
-                                selected = tab == each,
+                                selected = shown == each,
                                 onClick = { tab = each },
                                 shape = SegmentedButtonDefaults.itemShape(index, HtmlTab.entries.size),
                             ) { Text(each.name) }
@@ -147,7 +150,7 @@ private fun HtmlFenceDialog(
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (tab) {
+                    when (shown) {
                         HtmlTab.Page -> SandboxedPage(code, onOpenLink)
                         HtmlTab.Source -> HtmlSource(code)
                     }
@@ -157,7 +160,11 @@ private fun HtmlFenceDialog(
     }
 }
 
-/** The page with scripts but no network, files, or storage; web links open outside. */
+/**
+ * The page with scripts but no network, files, or storage. Only a link the
+ * user taps opens outside; script navigations are dropped. It reloads as a
+ * streaming fence grows.
+ */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun SandboxedPage(code: String, onOpenLink: (String) -> Unit) {
@@ -177,7 +184,8 @@ private fun SandboxedPage(code: String, onOpenLink: (String) -> Unit) {
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val url = request.url
-                            if (request.isForMainFrame && (url.scheme == "https" || url.scheme == "http")) {
+                            val web = url.scheme == "https" || url.scheme == "http"
+                            if (request.isForMainFrame && request.hasGesture() && web) {
                                 onOpenLink(url.toString())
                             }
                             return true
@@ -187,7 +195,13 @@ private fun SandboxedPage(code: String, onOpenLink: (String) -> Unit) {
                             loading = false
                         }
                     }
-                    loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                }
+            },
+            update = { view ->
+                if (view.tag != html) {
+                    view.tag = html
+                    loading = true
+                    view.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
                 }
             },
             onRelease = { it.destroy() },
@@ -205,13 +219,15 @@ private fun HtmlSource(code: String) {
             .verticalScroll(rememberScrollState())
             .horizontalScroll(rememberScrollState()),
     ) {
-        Text(
-            code,
-            color = SheprdColors.TerminalForeground,
-            fontFamily = LocalCodeFontFamily.current,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(12.dp),
-        )
+        SelectionContainer {
+            Text(
+                code,
+                color = SheprdColors.TerminalForeground,
+                fontFamily = LocalCodeFontFamily.current,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(12.dp),
+            )
+        }
     }
 }
 

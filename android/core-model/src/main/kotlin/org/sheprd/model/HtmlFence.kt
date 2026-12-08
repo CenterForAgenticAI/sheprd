@@ -14,8 +14,8 @@ object HtmlFence {
     const val POLICY: String = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
         "img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'"
 
-    private val doctype = Regex("""^\s*<!doctype[^>]*>""", RegexOption.IGNORE_CASE)
-    private val title = Regex("""<title[^>]*>([\s\S]*?)</title\s*>""", RegexOption.IGNORE_CASE)
+    /** Only the plain HTML5 doctype is kept first; anything odder goes after the policy. */
+    private val doctype = Regex("""^\s*<!doctype\s+html\s*>""", RegexOption.IGNORE_CASE)
 
     fun isHtml(language: String?): Boolean = language.equals("html", ignoreCase = true)
 
@@ -23,8 +23,9 @@ object HtmlFence {
 
     /**
      * [html] with a Content-Security-Policy that keeps it offline, placed
-     * after its doctype so it stays in standards mode. A page's own policy
-     * can only narrow this one, as browsers enforce both.
+     * after a plain `<!doctype html>` so it stays in standards mode, and
+     * first otherwise. A page's own policy can only narrow this one, as
+     * browsers enforce both.
      */
     fun sandboxed(html: String): String {
         val meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"$POLICY\">"
@@ -34,7 +35,11 @@ object HtmlFence {
 
     /** The page's `<title>`, whitespace folded, for the card; null when it has none. */
     fun title(html: String): String? {
-        val raw = title.find(html)?.groupValues?.get(1) ?: return null
+        // Plain searches, each from where the last stopped: linear on any input.
+        val open = html.indexOf("<title", ignoreCase = true).takeIf { it >= 0 } ?: return null
+        val start = html.indexOf('>', open).takeIf { it >= 0 }?.plus(1) ?: return null
+        val end = html.indexOf("</title", start, ignoreCase = true).takeIf { it >= 0 } ?: return null
+        val raw = html.substring(start, end)
         val folded = raw.split(Regex("""\s+""")).filter { it.isNotEmpty() }.joinToString(" ")
         if (folded.isEmpty()) return null
         return if (folded.length > MAX_TITLE) folded.take(MAX_TITLE - 1) + "…" else folded
