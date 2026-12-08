@@ -25,6 +25,7 @@ mod questions;
 mod revisions;
 mod sent_notes;
 mod settings;
+mod switch;
 mod threads;
 mod wire;
 

@@ -299,6 +299,7 @@ pub fn dispatch(
         Command::StopActivity { .. } => return Err(Rejection::UnknownActivity),
         Command::SetAutoAccept { .. }
         | Command::SetAgent { .. }
+        | Command::SwitchAgent { .. }
         | Command::AddPullRequest { .. } => {
             return Err(Rejection::NotReady);
         }

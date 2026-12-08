@@ -163,6 +163,16 @@ pub enum Command {
     SetAgent {
         agent: Agent,
     },
+    /// Switches the chat to another built-in agent, optionally scheduling the
+    /// switch for when the current turn ends (`when_idle`) and/or selecting
+    /// `model` (by id or display name) once the session is ready.
+    SwitchAgent {
+        agent: Agent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        when_idle: bool,
+    },
     /// Lists a pull request the agent worked on, by its GitHub address, as
     /// `sheprd chat pr add` asks for one changed without `gh`.
     AddPullRequest {

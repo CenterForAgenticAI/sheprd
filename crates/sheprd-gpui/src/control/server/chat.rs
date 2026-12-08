@@ -172,6 +172,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Switch { agent, model, pane } => switch::serve(&caller, agent, model, pane, cx),
         ChatOp::Voice { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             let pane = pane
                 .or_else(|| callers_pane(&caller))
@@ -526,6 +527,7 @@ fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
 
 mod brief_copy;
 mod resume;
+mod switch;
 
 mod info {
     use crate::{

@@ -71,6 +71,17 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+    /// Lists a chat's available ACP agents and models (when both `agent` and
+    /// `model` are absent), or switches its agent and/or model.
+    Switch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// The pane, else the caller's own, else the focused one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
     /// Opens voice mode over a pane's chat (`on`), which listens on the
     /// microphone and reads the answers aloud, or ends it (`off`).
     Voice {
@@ -79,6 +90,15 @@ pub enum ChatOp {
         #[serde(default)]
         pane: Option<String>,
     },
+}
+
+/// The longest model identifier or name `chat switch --model` takes, in bytes.
+pub const MAX_MODEL_NAME: usize = 256;
+
+/// Whether `model` is a valid non-empty, bounded model selector.
+pub fn valid_model(model: &str) -> bool {
+    let trimmed = model.trim();
+    !trimmed.is_empty() && trimmed.len() <= MAX_MODEL_NAME
 }
 
 /// The longest brief `chat new` carries, in bytes: one of newlines, which
@@ -209,6 +229,58 @@ pub enum Reply {
         /// [`MAX_SHORTCUT_BYTES`] encoded rather than exceed the message bound.
         complete: bool,
     },
+    /// The chat's current ACP agent/model and the providers and models it can
+    /// switch to.
+    SwitchOptions(Box<SwitchOptionsInfo>),
+    /// The chat switched (or scheduled a switch) to another agent and/or model.
+    Switched {
+        pane_id: String,
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// True when an agent switch was scheduled for the end of the running turn.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        scheduled: bool,
+    },
+}
+
+/// The chat's current ACP agent/model and the providers and models it can
+/// switch to (boxed in [`Reply::SwitchOptions`] to keep `Response` small).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchOptionsInfo {
+    pub pane_id: String,
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    pub available_agents: Vec<SwitchAgentInfo>,
+    pub models: Vec<ModelChoiceInfo>,
+}
+
+/// One built-in ACP agent/provider offered for switching.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchAgentInfo {
+    pub name: String,
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub current: bool,
+    /// Cached model choices last reported for this agent on its host, if known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelChoiceInfo>,
+}
+
+/// One selectable model option of a chat agent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelChoiceInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub current: bool,
 }
 
 /// The most sessions a [`Reply::Resumable`] lists.

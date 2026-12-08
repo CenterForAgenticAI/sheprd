@@ -392,6 +392,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.config.settings = None;
         }
         self.carry_picks(loaded);
+        self.apply_pending_model();
         self.carry_deferred();
         self.note_carried();
         self.carry_next();
@@ -723,6 +724,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.keep_entries();
         self.turn_ended_steering();
+        if self.run_pending_switch(end == TurnEnd::Cancelled) {
+            return;
+        }
         self.next_queued();
     }
 
@@ -748,6 +752,8 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.explain_sign_in_at = None;
         self.pending.clear();
+        self.pending_model = None;
+        self.pending_switch = None;
         self.turn = None;
         self.watchdog.clear();
         self.ready = false;
