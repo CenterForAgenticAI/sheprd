@@ -10,7 +10,6 @@ struct SettingsView: View {
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(AppFont.key) private var appFont = AppFont.system
-    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
     @AppStorage(LinkOpening.key) private var linkOpening = LinkOpening.sheprd
     #if DEBUG
     @State private var showingComputers = false
@@ -63,7 +62,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 NavigationLink {
-                    FontSettingsView(appFont: $appFont, textSize: $textSize)
+                    FontSettingsView().makesRoomForConnectionToast()
                 } label: {
                     LabeledContent {
                         Text(appFont.title)
@@ -177,8 +176,8 @@ private struct ProblemRow: View {
 
 /// Settings > Font & Text Size: live-previewed system & geek monospace fonts plus text scaling.
 private struct FontSettingsView: View {
-    @Binding var appFont: AppFont
-    @Binding var textSize: AppTextSize
+    @AppStorage(AppFont.key) private var appFont = AppFont.system
+    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
 
     var body: some View {
         List {
