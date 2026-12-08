@@ -74,13 +74,10 @@ fn a_caught_budget_error_still_stops_the_script() {
 #[test]
 fn bytecode_is_never_loaded() {
     let bytecode = mlua::chunk::Compiler::new().compile("return 42").unwrap();
-    assert!(
-        bytecode[0] < b'\n',
-        "Luau bytecode starts with its version byte"
-    );
-    // The default loader would run it; ours must treat it as text.
-    let source = as_text(&bytecode);
     let (lua, _) = sealed(Policy::Interactive, Limits::default());
+    // The default loader runs compiled bytecode; ours must treat it as text.
+    assert_eq!(lua.load(&bytecode).eval::<i64>().unwrap(), 42);
+    let source = as_text(&bytecode);
     let error = text(&lua, &source, "evil").eval::<i64>().unwrap_err();
     assert!(
         matches!(error, mlua::Error::SyntaxError { .. }),
