@@ -31,7 +31,13 @@ final class AppearanceTextSizeTests: XCTestCase {
         window.isHidden = false
         defer { window.isHidden = true }
 
-        let systemDynamic = DynamicTypeSize(host.traitCollection.preferredContentSizeCategory) ?? .large
+        let systemCategory = host.traitCollection.preferredContentSizeCategory
+        let systemDynamic = DynamicTypeSize(systemCategory) ?? .large
+        let systemTitleSize = HomeRowStyle(
+            traits: UITraitCollection(preferredContentSizeCategory: systemCategory),
+            titleLines: 1,
+            detailLines: 2
+        ).title.pointSize
 
         try await settle { probe.token != nil && probe.dynamicType == systemDynamic }
         let initialToken = try XCTUnwrap(probe.token)
@@ -39,6 +45,7 @@ final class AppearanceTextSizeTests: XCTestCase {
 
         var pointSizes: [AppTextSize: CGFloat] = [:]
         pointSizes[.standard] = HomeRowStyle(traits: window.traitCollection, titleLines: 1, detailLines: 2).title.pointSize
+        XCTAssertEqual(pointSizes[.standard], systemTitleSize)
 
         for size in [AppTextSize.compact, .large, .extraLarge] {
             defaults.set(size.rawValue, forKey: AppTextSize.key)
@@ -54,20 +61,25 @@ final class AppearanceTextSizeTests: XCTestCase {
         }
 
         // Switching back to Standard removes the window override without
-        // recreating the root view.
+        // recreating the root view and restores the system text size.
         defaults.set(AppTextSize.standard.rawValue, forKey: AppTextSize.key)
         try await settle {
             !window.traitOverrides.contains(UITraitPreferredContentSizeCategory.self)
                 && probe.dynamicType == systemDynamic
+                && window.traitCollection.preferredContentSizeCategory == systemCategory
         }
         XCTAssertEqual(probe.token, initialToken, "Switching back to standard recreated the root view")
+        XCTAssertEqual(
+            HomeRowStyle(traits: window.traitCollection, titleLines: 1, detailLines: 2).title.pointSize,
+            systemTitleSize
+        )
 
+        // Compare ordering among the fixed override sizes so the test stays
+        // independent of whatever system Dynamic Type the device uses.
         let compact = try XCTUnwrap(pointSizes[.compact])
-        let standard = try XCTUnwrap(pointSizes[.standard])
         let large = try XCTUnwrap(pointSizes[.large])
         let extraLarge = try XCTUnwrap(pointSizes[.extraLarge])
-        XCTAssertLessThan(compact, standard)
-        XCTAssertLessThan(standard, large)
+        XCTAssertLessThan(compact, large)
         XCTAssertLessThan(large, extraLarge)
     }
 

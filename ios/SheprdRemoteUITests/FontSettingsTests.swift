@@ -11,6 +11,10 @@ final class FontSettingsTests: XCTestCase {
         app.launchArguments = [
             "-demo", "YES", "-hideDemoBar", "YES", "-tab", "settings",
             "-AppleLanguages", "(en)",
+            // Pin the system baseline to iOS's default Large category so
+            // Standard vs. Extra Large comparisons do not depend on simulator
+            // Accessibility settings.
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
         ]
         app.launch()
 
