@@ -89,7 +89,7 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(hint) = &self.config.login_hint {
             message.push_str(&format!(" If no page opened, {hint}."));
         }
-        let notice = self.projector.notice(NoticeLevel::Info, message);
+        let notice = self.projector.notice(NoticeLevel::Info, message.clone());
         let id = match &notice {
             Change::Push { entry } => Some(entry.id),
             _ => None,
@@ -98,6 +98,7 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(id) = id {
             self.sign_in = State::Explained(id);
         }
+        self.offer_agent_auth(message);
     }
 
     /// Updates the wait notice once `authenticate` succeeds, while the session

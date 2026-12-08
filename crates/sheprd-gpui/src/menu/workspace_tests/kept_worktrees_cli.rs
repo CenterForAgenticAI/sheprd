@@ -198,3 +198,65 @@ fn a_creation_lands_on_its_host_without_selecting_it_again(cx: &mut TestAppConte
         })
     });
 }
+
+/// What a remote caller of `worktree create --yes` reads once Git is done:
+/// nothing while it runs, then one reply, the new workspace or Git's
+/// refusal, and never a second.
+#[gpui::test]
+fn a_remote_creation_replies_once_with_what_git_did(cx: &mut TestAppContext) {
+    use crate::control::{
+        protocol::work::{Reply, WorktreeInfo},
+        server::RemoteCreation,
+    };
+    let (view, cx, _) = window(cx, LINKED, Some(true));
+    let reply =
+        |result: crate::Result<(Ask, String)>, branch: &str, cx: &mut gpui::VisualTestContext| {
+            let answer = KeptAnswer::default();
+            let creating = RemoteCreation::new(answer.clone());
+            assert_eq!(creating.reply(), None, "nothing while Git runs");
+            cx.update(|window, cx| {
+                view.update(cx, |view, cx| {
+                    view.kept_worktree_done.push(KeptDone::Checkout {
+                        request: format!("kept-cli-{branch}"),
+                        landing: Box::new(KeptLanding::in_background(
+                            view.endpoints[0].connection.target.clone(),
+                            answer,
+                            branch,
+                        )),
+                        result,
+                    });
+                    view.poll_kept_worktree(window, cx);
+                })
+            });
+            let text = creating.reply().unwrap();
+            assert_eq!(creating.reply(), None, "replied once");
+            assert!(text.len() <= crate::control::protocol::work::remote::MAX_REPLY);
+            serde_json::from_str::<crate::control::Response>(&text).unwrap()
+        };
+    let made = reply(made("lane"), "lane", cx);
+    let kept = view.read_with(cx, |view, _| {
+        view.kept_workspace_at(Path::new(NEW)).unwrap()
+    });
+    let host = view.read_with(cx, |view, _| view.endpoints[0].id.clone());
+    assert_eq!(
+        made,
+        crate::control::Response::Work {
+            reply: Reply::Worktrees {
+                worktrees: vec![WorktreeInfo {
+                    host,
+                    workspace: kept,
+                    path: NEW.into(),
+                    branch: Some("lane".into()),
+                    linked: true,
+                    shared_checkout: None,
+                }],
+            },
+        }
+    );
+    let refused = reply(Err(crate::Error::InvalidBranchName), "bad", cx);
+    assert!(
+        matches!(&refused, crate::control::Response::Error { code: crate::control::ErrorCode::Failed, message }
+            if *message == crate::Error::InvalidBranchName.to_string()),
+        "{refused:?}"
+    );
+}

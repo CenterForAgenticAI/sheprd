@@ -152,7 +152,7 @@ impl Relays {
     /// Opens the link of the shared file `key` for [`WINDOW`] within `limit`
     /// open links (at most [`MAX_OPEN`], closing the oldest first), and names
     /// its dial key on every relay. Returns `None` when `limit` is zero.
-    fn open_install_within(&self, key: &str, limit: usize) -> Option<(RouteId, [u8; 32])> {
+    fn open_install_within(&self, key: &str, limit: usize) -> Option<(RouteId, [u8; 32], Key)> {
         let cap = MAX_OPEN.min(limit);
         if cap == 0 {
             return None;
@@ -180,7 +180,7 @@ impl Relays {
             }
         }
         self.devices_changed();
-        Some((self.keys.route(), secret))
+        Some((self.keys.route(), secret, dial))
     }
 
     /// Opens the link of the shared file `key` for [`WINDOW`], and names
@@ -188,6 +188,7 @@ impl Relays {
     #[cfg(test)]
     fn open_install(&self, key: &str) -> (RouteId, [u8; 32]) {
         self.open_install_within(key, MAX_OPEN)
+            .map(|(route, secret, _)| (route, secret))
             .unwrap_or_else(|| (self.keys.route(), self.install_secret(key)))
     }
 
@@ -222,15 +223,35 @@ impl Relays {
             .unwrap_or_else(PoisonError::into_inner);
         let key = endpoint.to_string();
         if serves == Some(true) {
-            serving.insert(key);
+            serving.insert(key, None);
         } else {
             serving.remove(&key);
         }
     }
 
+    /// Records the dial keys an install-serving `endpoint` has acknowledged,
+    /// so [`Self::install_link`] never hands out a link before the relay will
+    /// accept its dial key.
+    pub(super) fn set_install_keys(&self, endpoint: &Endpoint, keys: Vec<Key>) {
+        let mut serving = self
+            .install_relays
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        serving.insert(endpoint.to_string(), Some(keys));
+    }
+
     /// The relay to give links on: of those listened on that serve them,
     /// the nearest.
+    #[cfg(test)]
     pub(crate) fn install_relay(&self) -> Option<Endpoint> {
+        self.pick_install_relay(None)
+    }
+
+    fn install_relay_for(&self, dial: &Key) -> Option<Endpoint> {
+        self.pick_install_relay(Some(dial))
+    }
+
+    fn pick_install_relay(&self, dial: Option<&Key>) -> Option<Endpoint> {
         let serving = self
             .install_relays
             .lock()
@@ -239,8 +260,11 @@ impl Relays {
         let rtt = self.rtt.lock().unwrap_or_else(PoisonError::into_inner);
         serving
             .iter()
-            .min_by_key(|endpoint| rtt.get(*endpoint).copied().unwrap_or(Duration::MAX))
-            .and_then(|endpoint| Endpoint::parse(endpoint).ok())
+            .filter(|(_, keys)| {
+                dial.is_none_or(|dial| keys.as_ref().is_none_or(|keys| keys.contains(dial)))
+            })
+            .min_by_key(|(endpoint, _)| rtt.get(*endpoint).copied().unwrap_or(Duration::MAX))
+            .and_then(|(endpoint, _)| Endpoint::parse(endpoint).ok())
     }
 
     /// Opens the link of the shared file `key`, holding `app`, on the
@@ -259,17 +283,17 @@ impl Relays {
         room: usize,
         wait: Duration,
     ) -> Result<Link, Refusal> {
-        let (route, secret) = self.open_install_within(key, room).ok_or(Refusal::Full)?;
+        let (route, secret, dial) = self.open_install_within(key, room).ok_or(Refusal::Full)?;
         let until = Instant::now() + wait;
         let relay = loop {
-            if let Some(relay) = self.install_relay() {
+            if let Some(relay) = self.install_relay_for(&dial) {
                 break relay;
             }
             if Instant::now() >= until {
                 self.close_install(key);
                 return Err(Refusal::NoRelay);
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(20));
         };
         let secret = URL_SAFE_NO_PAD.encode(secret);
         let query = app.query();

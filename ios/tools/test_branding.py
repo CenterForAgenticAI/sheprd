@@ -31,6 +31,7 @@ class BrandingTests(unittest.TestCase):
 
     def test_existing_urls_and_nearby_discovery_remain_registered(self):
         info = plist(IOS / "SheprdRemote/Info.plist")
+        self.assertIn("sheprd", info["CFBundleURLTypes"][0]["CFBundleURLSchemes"])
         self.assertIn("herdr-remote", info["CFBundleURLTypes"][0]["CFBundleURLSchemes"])
         self.assertIn("_herdr-remote._tcp", info["NSBonjourServices"])
         watch = plist(IOS / "SheprdRemoteWatch/Info.plist")

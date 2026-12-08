@@ -11,14 +11,17 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
-serde.workspace              = true
-serde_json.workspace         = true
-sheprd-backend.workspace     = true
+chrono.workspace               = true
+gix.workspace                  = true
+serde.workspace                = true
+serde_json.workspace           = true
+sheprd-backend.workspace       = true
 sheprd-chat-protocol.workspace = true
-sheprd-core-client.workspace = true
-sheprd-session.workspace     = true
-thiserror.workspace          = true
-tracing.workspace            = true
+sheprd-core-client.workspace   = true
+sheprd-session.workspace       = true
+thiserror.workspace            = true
+toml.workspace                 = true
+tracing.workspace              = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -82,6 +82,16 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-perf"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+        }
     }
 
     dependenciesInfo {
@@ -109,6 +119,10 @@ android {
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
 dependencies {
@@ -153,6 +167,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.okhttp)
     implementation(libs.bouncycastle.prov)
     implementation(libs.kotlinx.coroutines.android)

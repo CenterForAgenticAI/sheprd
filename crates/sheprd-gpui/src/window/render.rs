@@ -563,22 +563,25 @@ impl Render for SheprdWindow {
                         )
                         .size_full(),
                     );
+                let overlays = div()
+                    .relative()
+                    .size_full()
+                    .children(self.render_reconnecting(cx))
+                    .when_some(find_bar, |terminal, bar| terminal.child(bar))
+                    .when_some(terminal_note, |terminal, note| terminal.child(note))
+                    .when_some(copy_badge, |terminal, badge| terminal.child(badge))
+                    .children(
+                        terminal_slot
+                            .filter(|slot| self.flash_in_slot(*slot))
+                            .and_then(|_| self.render_flash()),
+                    );
                 // The sub-row remainder of the box falls above the first row,
-                // so the last row sits on the terminal's bottom edge.
-                bottom_rows(
-                    cell_height,
-                    cells
-                        .children(chats)
-                        .children(self.render_reconnecting(cx))
-                        .when_some(find_bar, |terminal, bar| terminal.child(bar))
-                        .when_some(terminal_note, |terminal, note| terminal.child(note))
-                        .when_some(copy_badge, |terminal, badge| terminal.child(badge))
-                        .children(
-                            terminal_slot
-                                .filter(|slot| self.flash_in_slot(*slot))
-                                .and_then(|_| self.render_flash()),
-                        ),
-                )
+                // so the last row sits on the terminal's bottom edge. Top-edge
+                // chat overlays extend into that remainder to sit flush below
+                // the tab strip while splits and terminal rows stay aligned.
+                bottom_rows(cell_height, cells)
+                    .with_overlays(chats)
+                    .with_above(overlays)
             });
         // A focus handle belongs to one element: the terminal when drawn,
         // otherwise the group in use.

@@ -7,7 +7,7 @@ fn the_accent_follows_the_theme_unless_the_system_is_asked_for() -> anyhow::Resu
     assert_eq!(Config::parse("accent = 'system'\n")?.accent, Accent::System);
     assert!(Config::parse("accent = 'blue'\n").is_err());
     assert_eq!(Accent::Theme.color(), None);
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "linux")) {
         assert_eq!(Accent::System.color(), None);
     }
     Ok(())

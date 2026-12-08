@@ -213,7 +213,7 @@ fn handle(
     message: ClientMessage,
     outbound: &Outbound,
 ) -> Option<Refusal> {
-    let (view, since, size, background, drafts, changes) = match message {
+    let (view, since, size, background, drafts, auth, changes) = match message {
         ClientMessage::Unsubscribe { view } => {
             tracing::debug!(?view, "a phone stopped following a view");
             views.stop(&view);
@@ -225,11 +225,12 @@ fn handle(
             size,
             background,
             drafts,
+            auth,
             changes,
         } => {
             // Only a chat is followed in the background.
             let background = background && matches!(view, View::Chat { .. });
-            (view, since, size, background, drafts, changes)
+            (view, since, size, background, drafts, auth, changes)
         }
         // `run` takes them before they get here.
         ClientMessage::AgentControl { .. } | ClientMessage::Driven { .. } => return None,
@@ -299,7 +300,7 @@ fn handle(
                         }
                     },
                 };
-                follow_chat(state, link, since, drafts, out).await;
+                follow_chat(state, link, since, drafts, auth, out).await;
             });
         }
         View::Term { pane } => {
@@ -360,6 +361,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
     let mut layout = state.hub.watch_layout();
     let mut pull_requests = state.pull_requests.subscribe();
     let mut browser_tabs = state.browser_tabs.subscribe();
+    let mut machines = state.machines.subscribe();
     let mut load = state.load.clone();
     let mut tags = state.tags.subscribe();
     let mut shortcuts = state.shortcuts.subscribe();
@@ -389,6 +391,7 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
                 changed = layout.changed() => if changed.is_err() { return } else { break },
                 changed = pull_requests.changed() => if changed.is_err() { return } else { break },
                 changed = browser_tabs.changed() => if changed.is_err() { return } else { break },
+                changed = machines.changed() => if changed.is_err() { return } else { break },
                 changed = tags.changed() => if changed.is_err() { return } else { break },
                 changed = shortcuts.changed() => if changed.is_err() { return } else { break },
                 changed = labels.changed() => if changed.is_err() { return } else { break },
@@ -409,9 +412,12 @@ async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbou
 /// `event` as a phone reads it: one that does not read drafts gets the
 /// attached-client count in place of each, so its cursor moves on as the
 /// chat's does.
-fn for_phone(event: Event, drafts: bool, link: &Chat) -> Event {
+fn for_phone(event: Event, drafts: bool, auth: bool, link: &Chat) -> Event {
     match event {
-        Event::Change { change, cursor } if !drafts && matches!(*change, Change::Draft { .. }) => {
+        Event::Change { change, cursor }
+            if (!drafts && matches!(*change, Change::Draft { .. }))
+                || (!auth && matches!(*change, Change::Auth { .. })) =>
+        {
             let count = link.read(|transcript| transcript.clients);
             Event::Change {
                 change: Arc::new(Change::Clients { count }),
@@ -545,6 +551,7 @@ async fn follow_chat(
     link: Arc<Chat>,
     since: Option<Cursor>,
     drafts: bool,
+    auth: bool,
     out: Outbound,
 ) {
     let pane = link.pane.clone();
@@ -568,7 +575,7 @@ async fn follow_chat(
         let mut batch = Batch::default();
         tokio::select! {
             event = events.recv() => match event {
-                Ok(event) => batch.take(for_phone(event, drafts, &link), &mut held),
+                Ok(event) => batch.take(for_phone(event, drafts, auth, &link), &mut held),
                 Err(_) => {
                     let _ = out.send(reload).await;
                     return;
@@ -594,7 +601,7 @@ async fn follow_chat(
             tokio::select! {
                 () = &mut gather => break,
                 event = events.recv() => match event {
-                    Ok(event) => batch.take(for_phone(event, drafts, &link), &mut held),
+                    Ok(event) => batch.take(for_phone(event, drafts, auth, &link), &mut held),
                     Err(_) => {
                         let _ = out.send(reload).await;
                         return;

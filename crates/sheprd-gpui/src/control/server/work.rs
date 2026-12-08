@@ -19,6 +19,8 @@ mod tests;
 mod worktrees;
 
 pub(super) use flows::bring_forward;
+pub(crate) use remote::Served as RemoteServed;
+pub(crate) use worktrees::Creating as RemoteCreation;
 
 use super::{Watches, in_free_window, in_window, not_found, socket, target};
 use crate::{

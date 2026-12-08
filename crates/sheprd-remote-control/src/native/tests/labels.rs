@@ -14,6 +14,7 @@ async fn labels_follow_home_subscriptions_and_survive_restart() {
         .send(ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
             changes: false,
             view: wire::View::Home,
             since: None,

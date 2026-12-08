@@ -123,6 +123,13 @@ struct AgentControlTests {
         #expect(!AgentCommand.validPaste("a\u{0}b"))
     }
 
+    @Test func decodesARelayToAddWithItsToken() throws {
+        #expect(try event(#"{"type":"drive","id":5,"command":"request_relay","endpoint":"https://relay.example.org","token":"0123456789abcdef-private"}"#)
+            == .drive(id: 5, command: .addRelay(endpoint: "https://relay.example.org", token: "0123456789abcdef-private")))
+        #expect(try event(#"{"type":"drive","id":5,"command":"add_relay","endpoint":"https://open.example.org","from":{"screen":"chat","pane":"p1"}}"#)
+            == .drive(id: 5, command: .addRelay(endpoint: "https://open.example.org", token: nil, from: .chat(pane: "p1"))))
+    }
+
     @Test func decodesALuauPushAndASnapshotAndAnswersThem() throws {
         #expect(try event(#"{"type":"drive","id":3,"command":"luau","screen":"pull-requests","files":{"main.luau":"return 1"}}"#)
             == .drive(id: 3, command: .luau(screen: "pull-requests", files: ["main.luau": "return 1"])))

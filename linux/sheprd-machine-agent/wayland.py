@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import glob
+import hashlib
 import json
 import math
 import os
@@ -392,6 +393,55 @@ class WaylandBackend:
         if len(encoded) > MAX_REPLY_BYTES - 1024:
             raise Refusal("failed", "screenshot exceeds maximum reply size")
         return {"png": encoded, "width": dims[0], "height": dims[1]}
+
+    def frame(self, request: dict[str, Any]) -> dict[str, Any]:
+        raw_width = request.get("width", 640)
+        raw_quality = request.get("quality", 60)
+        since = request.get("since")
+        if isinstance(raw_width, bool) or not isinstance(raw_width, int):
+            raise Refusal("invalid", "frame width must be an integer")
+        if isinstance(raw_quality, bool) or not isinstance(raw_quality, int):
+            raise Refusal("invalid", "frame quality must be an integer")
+        if since is not None and not isinstance(since, str):
+            raise Refusal("invalid", "frame since must be a string")
+        width = max(160, min(3840, raw_width))
+        quality = max(20, min(95, raw_quality))
+
+        state = self.probe()
+        if not state.desktop_ready:
+            raise Refusal("not_ready", "Wayland desktop session is not ready yet")
+        if not state.has_grim:
+            raise Refusal("unsupported", "screen capture is unavailable because grim is not installed")
+        full_w = state.display.width
+        full_h = state.display.height
+        scale = min(1.0, max(0.1, width / full_w)) if full_w > 0 else 1.0
+        target_w = min(full_w, width) if full_w > 0 else width
+        target_h = max(1, (full_h * target_w) // full_w) if full_w > 0 else 1
+
+        argv = ["grim", "-t", "jpeg", "-q", str(quality), "-s", f"{scale:.4f}", "-"]
+        res = self._run_tool(argv, state.env)
+        if res.returncode != 0:
+            detail = res.stderr.decode("utf-8", errors="replace").strip() or "grim failed"
+            raise Refusal("failed", f"frame capture failed: {detail}")
+        jpeg = res.stdout
+        if len(jpeg) < 4 or jpeg[:2] != b"\xff\xd8":
+            raise Refusal("failed", "grim did not produce a valid JPEG image")
+        digest = hashlib.sha256(
+            struct.pack(">II", target_w, target_h) + jpeg
+        ).digest()[:16]
+        frame_hash = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+        reply: dict[str, Any] = {
+            "hash": frame_hash,
+            "width": full_w,
+            "height": full_h,
+        }
+        if since == frame_hash:
+            return reply
+        encoded = base64.b64encode(jpeg).decode("ascii")
+        if len(encoded) > MAX_REPLY_BYTES - 1024:
+            raise Refusal("failed", "frame exceeds maximum reply size")
+        reply["jpeg"] = encoded
+        return reply
 
     def click(self, request: dict[str, Any]) -> dict[str, Any]:
         raw_x = request.get("x")

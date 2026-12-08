@@ -1556,11 +1556,13 @@ graphics) to 4.5:1 (the level for text), lifts dim labels to it too, and makes
 selected rows stand further off the surface. Terminal output is never
 adjusted; programs keep the colors they asked for.
 
-On Windows, top-level `accent = "system"` takes the app's own accent (the
-current tab, selected rows, focus marks) from **Settings > Personalization >
-Colors** instead of the theme. It is read whenever a theme loads, so a new
-accent shows at the next theme or appearance change, or the next start. Other
-platforms keep the theme's accent.
+On Windows and Linux, top-level `accent = "system"` takes the app's own accent
+(the current tab, selected rows, focus marks) from the desktop instead of the
+theme: **Settings > Personalization > Colors** on Windows (read whenever a theme
+loads), and the Freedesktop Settings portal (`org.freedesktop.appearance` →
+`accent-color`, read off the UI thread and updated live on `SettingChanged`) on
+Linux. Other platforms, and Linux desktops without a portal accent color, keep
+the theme's accent.
 
 **Settings > Theme > Window** offers three backdrop tiles: **Solid** (the
 default), **Translucent**, and **Picture**, each showing only its own controls.
@@ -5655,8 +5657,11 @@ Apps > Startup** can switch the entry off without removing it (a mark under
 `Explorer\StartupApproved\Run`). The app never overrides that: the row then
 says where to turn it back on. The installer's uninstaller removes both values;
 an `install.ps1` copy has no uninstaller, so turn the setting off before
-deleting its folder. macOS and Linux have no launch-at-login setting yet
-(`src/launch_at_login.rs`).
+deleting its folder. On Linux, the same setting writes and removes an XDG
+Autostart desktop entry at `$XDG_CONFIG_HOME/autostart/org.sheprd.Sheprd.desktop`
+(falling back to `~/.config/autostart/org.sheprd.Sheprd.desktop`), treating
+`Hidden=true` or `X-GNOME-Autostart-enabled=false` as off. macOS has no
+launch-at-login setting yet (`src/launch_at_login.rs`).
 
 The app runs once per user. A plain second launch, such as the Start menu
 entry or the launcher with no link, sends `app focus` over the control pipe,

@@ -11,7 +11,7 @@ impl SheprdWindow {
         pane: &PaneSurfacePane,
         surface: &PaneSurfaceFrame,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<crate::terminal::GridOverlay> {
         // A clipped editor reports AwaitingFit instead of Blocked in the
         // geometry. Its live approval/question still must remain uncovered.
         if self.chats.raw(&pane.pane_id)
@@ -42,15 +42,14 @@ impl SheprdWindow {
         let pane_id = pane.pane_id.clone();
         let focus_pane = pane_id.clone();
         let theme = &self.theme;
-        Some(
+        Some(crate::terminal::GridOverlay::fill(
+            bounds,
+            layout.conversation.y == 0,
             div()
                 .id(SharedString::from(format!("chat-loading-{}", pane.pane_id)))
                 .debug_selector(|| "chat-loading".into())
-                .absolute()
-                .left(bounds.origin.x)
-                .top(bounds.origin.y)
-                .w(bounds.size.width)
-                .h(bounds.size.height)
+                .relative()
+                .size_full()
                 .occlude()
                 .overflow_hidden()
                 .bg(rgb(theme.background))
@@ -108,8 +107,7 @@ impl SheprdWindow {
                                 this.redraw_terminal(cx);
                             }
                         })),
-                )
-                .into_any_element(),
-        )
+                ),
+        ))
     }
 }

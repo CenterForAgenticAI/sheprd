@@ -15,6 +15,8 @@ mod herdr_app;
 mod kept;
 pub(crate) mod spaces;
 
+#[cfg(feature = "rex")]
+pub(crate) use herdr_app::rex_space_id;
 pub(crate) use herdr_app::{HerdrSpace, HerdrSpaces, HerdrTab, herdr_app_id, is_herdr_app};
 pub(crate) use kept::{WorkspacePromotion, is_kept_id};
 
@@ -467,7 +469,10 @@ impl Store {
     fn with_tabs(mut tabs: Vec<Tab>, writer: Option<state_file::Writer<Saved>>) -> Self {
         // Earlier builds hosted the orchestrator in a tab; its sections now
         // own it, so such tabs are dropped rather than restored.
-        tabs.retain(|tab| !matches!(tab.location, Some(Location::Orchestrator { .. })));
+        tabs.retain(|tab| {
+            !matches!(tab.location, Some(Location::Orchestrator { .. }))
+                && (crate::demo::active() || !matches!(tab.location, Some(Location::DemoJournal)))
+        });
         let next = tabs.iter().map(|tab| tab.id.0 + 1).max().unwrap_or(0);
         Self {
             _owner: None,

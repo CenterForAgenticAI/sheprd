@@ -59,17 +59,5 @@ fn place<'a>(chat: &Chat<'a>) -> &'a str {
 /// `green-meadow-a5eb` or `worktree-green-forest-0c5b`: two words and four
 /// hex digits at its end.
 pub(super) fn generated(name: &str) -> bool {
-    let name = name.rsplit('/').next().unwrap_or(name);
-    let mut parts = name.rsplit('-');
-    let suffix = parts.next().unwrap_or_default();
-    let words = [parts.next(), parts.next()];
-    suffix.len() == 4
-        && suffix
-            .chars()
-            .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
-        && words.iter().all(|word| {
-            word.is_some_and(|word| {
-                !word.is_empty() && word.chars().all(|ch| ch.is_ascii_lowercase())
-            })
-        })
+    sheprd_chat_protocol::naming::generated_workspace(name)
 }
