@@ -223,6 +223,11 @@ impl Localize for sheprd_chat_protocol::Rejection {
                 "error-chat-rejection-too-many-pull-requests",
                 count = sheprd_chat_protocol::MAX_PULL_REQUESTS
             ),
+            Self::InvalidRailPanel => fl!("error-chat-rejection-invalid-rail-panel"),
+            Self::TooManyRailPanels => fl!(
+                "error-chat-rejection-too-many-rail-panels",
+                count = sheprd_chat_protocol::MAX_RAIL_PANELS
+            ),
             Self::TooManyAttachments => fl!(
                 "error-chat-rejection-too-many-attachments",
                 count = sheprd_chat_protocol::MAX_ATTACHMENTS

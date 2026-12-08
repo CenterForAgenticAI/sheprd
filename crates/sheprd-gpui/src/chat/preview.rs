@@ -37,6 +37,7 @@ mod machine;
 mod progress;
 mod pull_requests;
 mod questions;
+mod rail_panels;
 mod resume;
 mod running;
 mod scroll;
@@ -158,6 +159,9 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "rail-panels"
+                | "rail-panels-customize"
+                | "rail-panels-empty"
                 | "resume"
                 | "running"
                 | "running-open"
@@ -549,6 +553,9 @@ fn install(
     if options.case.starts_with("pull-requests") {
         pull_requests::apply(&mut transcript, options.case == "pull-requests");
     }
+    if options.case.starts_with("rail-panels") {
+        rail_panels::apply(&mut transcript, &options.case);
+    }
     if options.case == "resume" {
         resume::transcript(&mut transcript);
     }
@@ -670,14 +677,25 @@ fn install(
         pane.toggle_expanded(EntryId(4));
     }
     // The rail, which a fixture leaves off, listing what runs.
-    if (options.case == "running-rail" || options.case.starts_with("pull-requests"))
+    if (options.case == "running-rail"
+        || options.case.starts_with("pull-requests")
+        || options.case.starts_with("rail-panels"))
         && let Some(pane) = view.chats.pane_mut(PANE)
     {
         pane.rail = true;
+        if options.case.starts_with("rail-panels") {
+            pane.rail_state.pinned_open = true;
+            pane.rail_state.customize_open = options.case == "rail-panels-customize";
+            view.chat_rail_width.restore(Some(340.));
+        }
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
         pull_requests::seed(&mut view.menu.pr_cache);
+    }
+    #[cfg(feature = "mockup")]
+    if options.case.starts_with("rail-panels") {
+        rail_panels::seed(&mut view.menu.pr_cache);
     }
     // Every running step in full, from the working row.
     if options.case == "steps-open"

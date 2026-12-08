@@ -155,6 +155,10 @@ pub struct Chrome {
     pub mod_panel_width: Option<f32>,
     /// The rail beside an agent chat's width, once dragged.
     pub chat_rail_width: Option<f32>,
+    /// The section keys of the chat right sidebar, in the order the user dragged them.
+    pub chat_rail_order: Vec<String>,
+    /// The section keys the user hid from the chat right sidebar.
+    pub chat_rail_hidden: Vec<String>,
     /// The review's file list's width, once dragged.
     pub review_files_width: Option<f32>,
     /// The device IDs in the order the user dragged them into.
@@ -323,6 +327,8 @@ fn read_chrome(path: &Path) -> crate::Result<Chrome> {
         notes_width: panel_width("notes_width_px"),
         mod_panel_width: panel_width("mod_panel_width_px"),
         chat_rail_width: panel_width("chat_rail_width_px"),
+        chat_rail_order: rail_keys(object.get("chat_rail_order")),
+        chat_rail_hidden: rail_keys(object.get("chat_rail_hidden")),
         review_files_width: panel_width("review_files_width_px"),
         details_position: object
             .get("details_position")
@@ -367,6 +373,28 @@ fn device_order(value: Option<&serde_json::Value>) -> Vec<String> {
 /// each ID far longer than a catalog key.
 const MAX_DEVICES: usize = 1024;
 const MAX_DEVICE_ID: usize = 1024;
+const MAX_RAIL_SECTIONS: usize = 64;
+const MAX_RAIL_KEY: usize = 96;
+
+/// Stored section keys for the chat right sidebar (order or hidden set).
+fn rail_keys(value: Option<&serde_json::Value>) -> Vec<String> {
+    let mut keys = Vec::new();
+    for key in value
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|id| {
+            !id.is_empty() && id.len() <= MAX_RAIL_KEY && !id.chars().any(char::is_control)
+        })
+        .take(MAX_RAIL_SECTIONS)
+    {
+        if !keys.iter().any(|seen: &String| seen == key) {
+            keys.push(key.to_owned());
+        }
+    }
+    keys
+}
 
 fn write_chrome(path: &Path, chrome: Chrome) -> crate::Result<()> {
     let width = chrome.sidebar_width;
@@ -414,6 +442,8 @@ fn write_chrome(path: &Path, chrome: Chrome) -> crate::Result<()> {
                 "chat_rail_width_px": chrome
                     .chat_rail_width
                     .filter(|width| width.is_finite() && *width > 0.0),
+                "chat_rail_order": chrome.chat_rail_order,
+                "chat_rail_hidden": chrome.chat_rail_hidden,
                 "details_position": chrome.details_position,
                 "review_files_width_px": chrome
                     .review_files_width

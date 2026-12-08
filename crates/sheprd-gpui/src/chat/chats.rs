@@ -115,6 +115,7 @@ pub(crate) struct ChatPane {
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
+    pub(crate) rail_state: super::rail_state::RailPanelState,
     /// The `/resume` picker's project folders, found when it opens.
     pub(crate) resume: super::resume::Picker,
     /// A read-only overlay owns the keyboard without installing an input handler.
@@ -277,6 +278,7 @@ impl ChatPane {
             rail: true,
             resume: Default::default(),
             rail_folds: Default::default(),
+            rail_state: Default::default(),
             read_only_focus: None,
             retry_at: None,
             running: Default::default(),
@@ -444,8 +446,10 @@ impl ChatPane {
             self.sync_view();
         }
         if changed {
-            let busy = self.session.transcript().running().total() > 0;
-            self.rail_folds.follow(busy, crate::motion::now());
+            let transcript = self.session.transcript();
+            self.rail_state.retain_panels(&transcript.rail_panels);
+            self.rail_folds
+                .follow(transcript.running().total() > 0, crate::motion::now());
         }
         if shown && self.should_auto_load_history() {
             changed |= self.load_earlier_history();
