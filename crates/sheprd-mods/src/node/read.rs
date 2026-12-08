@@ -383,7 +383,8 @@ impl Props {
         Ok(url)
     }
 
-    /// At most one of `command`, `msg`, `inspect`, `stop`, or `open_url`.
+    /// At most one of `command`, `msg`, `inspect`, `stop`, `open_url`,
+    /// `draft_greptile`, or `refresh_greptile`.
     fn optional_action(&mut self) -> Found<Option<Action>> {
         let command = self.text("command", MAX_LABEL)?;
         let msg = self.data("msg")?;
@@ -394,6 +395,9 @@ impl Props {
         } else {
             None
         };
+        let draft_greptile = self.text("draft_greptile", MAX_TEXT)?;
+        let refresh_greptile = self.bool("refresh_greptile")?;
+        let trigger_greptile = self.bool("trigger_greptile")?;
         let mut chosen: Option<(&'static str, Action)> = None;
         let mut pick = |key: &'static str, action: Action| -> Found<()> {
             if let Some((first, _)) = &chosen {
@@ -430,6 +434,18 @@ impl Props {
         }
         if let Some(url) = open_url {
             pick("open_url", Action::OpenUrl(url))?;
+        }
+        if let Some(finding_id) = draft_greptile {
+            if finding_id.trim().is_empty() {
+                return Err((self.at("draft_greptile"), Problem::Empty));
+            }
+            pick("draft_greptile", Action::ChatDraftGreptile(finding_id))?;
+        }
+        if refresh_greptile == Some(true) {
+            pick("refresh_greptile", Action::ChatRefreshGreptile)?;
+        }
+        if trigger_greptile == Some(true) {
+            pick("trigger_greptile", Action::ChatTriggerGreptile)?;
         }
         Ok(chosen.map(|(_, action)| action))
     }

@@ -198,8 +198,9 @@ impl SettingsWindow {
             }))
     }
 
-    fn pane_badge(&self, pane: Pane) -> Option<String> {
+    fn pane_badge(&self, pane: Pane, cx: &App) -> Option<String> {
         match pane {
+            Pane::Providers => self.providers_badge(cx),
             #[cfg(feature = "cloud")]
             Pane::Cloud => {
                 let count = crate::cloud::enabled().len();
@@ -224,7 +225,7 @@ impl SettingsWindow {
     fn navigation_row(&self, index: usize, pane: Pane, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
         let selected = !self.showing_search() && self.section.pane() == pane;
-        let badge = self.pane_badge(pane);
+        let badge = self.pane_badge(pane, cx);
         let root = pane.root();
         div()
             .id(("settings-section", index))

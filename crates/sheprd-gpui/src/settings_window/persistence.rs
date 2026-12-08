@@ -310,6 +310,7 @@ impl SettingsWindow {
             self.publish_appearance(cx);
             #[cfg(feature = "cloud")]
             self.cloud_config_changed(cx);
+            self.providers_config_changed(cx);
         }
         cx.notify();
     }

@@ -4,6 +4,8 @@
 //! the header then keeps the plan's progress at hand.
 
 pub(crate) mod activity;
+#[cfg(feature = "greptile")]
+mod greptile;
 pub(super) mod pull_requests;
 
 use self::activity::{Group, running_height};
@@ -80,12 +82,24 @@ pub(crate) fn short_path(path: &str) -> &str {
 }
 
 impl SheprdWindow {
-    fn chat_rail_has_content(chat: &ChatPane) -> bool {
+    fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
         let transcript = chat.session.transcript();
+        let has_greptile = {
+            #[cfg(feature = "greptile")]
+            {
+                self.chat_greptile_insights(chat)
+                    .is_some_and(sheprd_greptile::ChatInsights::has_content)
+            }
+            #[cfg(not(feature = "greptile"))]
+            {
+                false
+            }
+        };
         !transcript.plan.is_empty()
             || !transcript.activities.is_empty()
             || !chat.prepared.changed().is_empty()
             || !transcript.pull_requests.is_empty()
+            || has_greptile
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
@@ -95,12 +109,12 @@ impl SheprdWindow {
 
     fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
         if !self.chat_rail_uses_luau() {
-            return Self::chat_rail_has_content(chat);
+            return self.chat_rail_has_content(chat);
         }
         match self.mods.chat_rail.tree(&chat.target.pane_id) {
             Some(Some(_)) => true,
             Some(None) => self.mods.chat_rail.error().is_some(),
-            None => Self::chat_rail_has_content(chat) || self.mods.chat_rail.error().is_some(),
+            None => self.chat_rail_has_content(chat) || self.mods.chat_rail.error().is_some(),
         }
     }
 
@@ -399,12 +413,18 @@ impl SheprdWindow {
         let plan = self.render_chat_rail_plan(chat, busy, cx);
         let files = self.render_chat_rail_changed(chat, busy, cx);
         let pull_requests = self.render_chat_rail_pull_requests(chat, busy, cx);
+        #[cfg(feature = "greptile")]
+        let greptile = self.render_chat_rail_greptile(chat, busy, cx);
         let mut sections: Vec<Div> = Vec::new();
-        // Match the Session (Luau) rail order: PR -> Plan -> Work -> Changed.
+        // Match the Session (Luau) rail order: PR -> Greptile Issues -> Plan -> Work -> Changed.
         // Plan stays open while busy, so Work and its Stop controls never
         // shift under the cursor on busy transitions.
         if let Some(pull_requests) = pull_requests {
             sections.push(pull_requests);
+        }
+        #[cfg(feature = "greptile")]
+        if let Some(greptile) = greptile {
+            sections.push(greptile);
         }
         if let Some(plan) = plan {
             sections.push(plan);

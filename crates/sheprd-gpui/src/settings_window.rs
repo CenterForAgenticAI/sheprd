@@ -14,7 +14,13 @@ mod inputs;
 mod launch_at_login;
 mod layouts;
 mod navigation;
+mod open;
 mod pages;
+mod providers;
+pub(crate) use open::open;
+use open::{SettingsWindowHandle, open_now};
+#[cfg(test)]
+use open::open_with;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
 pub(crate) use pages::fleet::{Pending as FleetPending, open as open_fleet};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -79,92 +85,6 @@ pub(crate) fn key_bindings() -> [KeyBinding; 2] {
     ]
 }
 
-#[derive(Default)]
-struct SettingsWindowHandle {
-    window: Option<WindowHandle<SettingsWindow>>,
-    model: Option<WeakEntity<SettingsWindow>>,
-}
-impl Global for SettingsWindowHandle {}
-
-pub(crate) fn open(source: WeakEntity<SheprdWindow>, cx: &mut App) {
-    cx.defer(move |cx| open_now(source, cx));
-}
-
-fn open_now(source: WeakEntity<SheprdWindow>, cx: &mut App) {
-    open_with(source, cx, |view, window, cx| {
-        view.initialize_theme_browser(window, cx);
-        view.initialize_controls(cx);
-        #[cfg(any(windows, target_os = "linux"))]
-        view.refresh_launch_at_login(None, cx);
-        view.reload(cx);
-        view.watch_config(cx);
-    });
-}
-
-fn open_with(
-    source: WeakEntity<SheprdWindow>,
-    cx: &mut App,
-    initialize: impl FnOnce(&mut SettingsWindow, &mut Window, &mut Context<SettingsWindow>) + 'static,
-) {
-    if let Some(handle) = cx.default_global::<SettingsWindowHandle>().window
-        && handle
-            .update(cx, |view, window, cx| {
-                view.retarget_source(source.clone(), cx);
-                window.activate_window();
-            })
-            .is_ok()
-    {
-        return;
-    }
-    // A detached save retains this model after close. Reopening must not create
-    // a second editor with a stale baseline while that write is still running.
-    let retained = cx
-        .default_global::<SettingsWindowHandle>()
-        .model
-        .as_ref()
-        .and_then(WeakEntity::upgrade);
-    let bounds = Bounds::centered(None, size(px(960.), px(780.)), cx);
-    match cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(680.), px(560.))),
-            titlebar: Some(crate::titlebar::options(&fl!("settings-title"))),
-            app_owns_titlebar_drag: cfg!(target_os = "macos"),
-            ..Default::default()
-        },
-        move |window, cx| {
-            crate::taskbar::mark(window, cx);
-            let model = retained.unwrap_or_else(|| {
-                cx.new(|cx| {
-                    let mut view = SettingsWindow::new(source.clone(), cx);
-                    initialize(&mut view, window, cx);
-                    view
-                })
-            });
-            model.update(cx, |view, cx| {
-                view.retarget_source(source, cx);
-                #[cfg(any(windows, target_os = "linux"))]
-                view.watch_launch_at_login(window, cx);
-                view._appearance = Some(cx.observe_window_appearance(window, |view, _, cx| {
-                    view.apply_window_appearance(cx);
-                }));
-            });
-            let weak = model.downgrade();
-            window.on_window_should_close(cx, move |window, cx| {
-                weak.update(cx, |view, cx| view.should_close(window, cx))
-                    .unwrap_or(true)
-            });
-            let focus = model.read(cx).focus.clone();
-            window.focus(&focus, cx);
-            cx.default_global::<SettingsWindowHandle>().model = Some(model.downgrade());
-            model
-        },
-    ) {
-        Ok(handle) => cx.default_global::<SettingsWindowHandle>().window = Some(handle),
-        Err(_) => tracing::error!("Unable to open Settings window"),
-    }
-}
-
 struct SettingsWindow {
     caption: crate::caption::Caption,
     _guidance: Option<Subscription>,
@@ -197,6 +117,7 @@ struct SettingsWindow {
     fleet: pages::fleet::FleetPage,
     voice: pages::voice::VoicePage,
     text_shortcuts: pages::text_shortcuts::TextShortcutsPage,
+    providers: providers::ProvidersPage,
     /// The open override dropdown, if any; its list renders inside its button.
     dropdown: Option<ui::Dropdown>,
     /// The number field being typed into, if any.
@@ -374,6 +295,7 @@ impl SettingsWindow {
             fleet: Default::default(),
             voice: pages::voice::VoicePage::new(cx),
             text_shortcuts: Default::default(),
+            providers: Default::default(),
             dropdown: None,
             number_edit: None,
             number_preview: None,
@@ -818,6 +740,9 @@ impl SettingsWindow {
         if section == Section::TextShortcuts {
             self.open_text_shortcuts_page(cx);
         }
+        if section == Section::Providers {
+            self.open_providers(cx);
+        }
         if section == Section::RemoteControl {
             self.open_remote_control(cx);
         } else {
@@ -875,6 +800,7 @@ impl Render for SettingsWindow {
                 Section::Theme => self.render_theme(window, cx),
                 Section::Integrations => self.render_integration_controls(cx),
                 Section::Plugins => self.render_plugin_controls(cx),
+                Section::Providers => self.render_providers(cx),
                 Section::Code => self.render_code_controls(window, cx),
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Section::Machines => self.render_machines(cx),
