@@ -19,7 +19,7 @@ struct MacShareView: View {
                         screenshotStrip
                     }
                     modePicker
-                    if model.mode == .newWorktree {
+                    if model.mode == .worktree {
                         worktreeCard
                     } else {
                         existingChatCard
@@ -87,35 +87,44 @@ struct MacShareView: View {
                 .foregroundStyle(.secondary)
                 Spacer()
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(model.screenshots) { item in
-                        ZStack(alignment: .topTrailing) {
-                            Image(nsImage: item.image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: model.screenshots.count == 1 ? 260 : 124, height: 112)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(.separator, lineWidth: 1)
-                                )
-                            Button {
-                                model.removeScreenshot(item.id)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 16))
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, .black.opacity(0.65))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(model.sending)
-                            .padding(5)
-                            .help("Remove screenshot")
+            if model.screenshots.count == 1, let item = model.screenshots.first {
+                screenshotTile(item, maxWidth: nil, maxHeight: 220)
+                    .frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(model.screenshots) { item in
+                            screenshotTile(item, maxWidth: 260, maxHeight: 148)
                         }
                     }
                 }
             }
+        }
+    }
+
+    private func screenshotTile(_ item: SharedScreenshot, maxWidth: CGFloat?, maxHeight: CGFloat) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Image(nsImage: item.image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.separator, lineWidth: 1)
+                )
+            Button {
+                model.removeScreenshot(item.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 16))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.65))
+            }
+            .buttonStyle(.plain)
+            .disabled(model.sending)
+            .padding(5)
+            .help("Remove screenshot")
         }
     }
 
@@ -160,33 +169,49 @@ struct MacShareView: View {
                         .foregroundStyle(.orange)
                 }
 
-                formRow("Project", icon: "folder") {
-                    if model.projects.isEmpty {
-                        TextField("/path/to/repository", text: $model.customProjectPath)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.callout.monospaced())
-                    } else {
-                        Picker("Project", selection: Binding(
-                            get: { model.projectPickerSelection },
-                            set: { model.selectProject($0) }
-                        )) {
-                            ForEach(model.projects) { project in
-                                Text(project.recent ? "\(project.name) · \(shortPath(project.path))" : project.name)
-                                    .tag(project.path)
-                            }
-                            Divider()
-                            Text("Custom path…").tag(MacShareModel.customProjectTag)
-                        }
-                        .labelsHidden()
+                Picker("Worktree Mode", selection: Binding(
+                    get: { model.worktreeMode },
+                    set: { model.selectWorktreeMode($0) }
+                )) {
+                    ForEach(WorktreeChoiceMode.allCases, id: \.self) { choice in
+                        Text(choice.title).tag(choice)
                     }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(model.sending)
 
-                if model.usingCustomProject && !model.projects.isEmpty {
-                    formRow("Path", icon: "folder.badge.plus") {
-                        TextField("/path/to/repository", text: $model.customProjectPath)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.callout.monospaced())
+                if model.worktreeMode == .createNew {
+                    formRow("Project", icon: "folder") {
+                        if model.projects.isEmpty {
+                            TextField("/path/to/repository", text: $model.customProjectPath)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.callout.monospaced())
+                        } else {
+                            Picker("Project", selection: Binding(
+                                get: { model.projectPickerSelection },
+                                set: { model.selectProject($0) }
+                            )) {
+                                ForEach(model.projects) { project in
+                                    Text(project.recent ? "\(project.name) · \(shortPath(project.path))" : project.name)
+                                        .tag(project.path)
+                                }
+                                Divider()
+                                Text("Custom path…").tag(MacShareModel.customProjectTag)
+                            }
+                            .labelsHidden()
+                        }
                     }
+
+                    if model.usingCustomProject && !model.projects.isEmpty {
+                        formRow("Path", icon: "folder.badge.plus") {
+                            TextField("/path/to/repository", text: $model.customProjectPath)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.callout.monospaced())
+                        }
+                    }
+                } else {
+                    existingWorktreePicker
                 }
 
                 Divider()
@@ -251,16 +276,21 @@ struct MacShareView: View {
 
                 Divider()
 
-                DisclosureGroup("Worktree & permissions", isExpanded: $model.showAdvanced) {
+                DisclosureGroup(
+                    model.worktreeMode == .createNew ? "Worktree & permissions" : "Permissions",
+                    isExpanded: $model.showAdvanced
+                ) {
                     VStack(alignment: .leading, spacing: 8) {
-                        formRow("Branch", icon: "arrow.triangle.branch") {
-                            TextField("worktree/fix-issue", text: $model.branch)
-                                .textFieldStyle(.roundedBorder)
-                                .font(.callout.monospaced())
-                        }
-                        formRow("Title", icon: "tag") {
-                            TextField("Optional workspace title", text: $model.title)
-                                .textFieldStyle(.roundedBorder)
+                        if model.worktreeMode == .createNew {
+                            formRow("Branch", icon: "arrow.triangle.branch") {
+                                TextField("worktree/fix-issue", text: $model.branch)
+                                    .textFieldStyle(.roundedBorder)
+                                    .font(.callout.monospaced())
+                            }
+                            formRow("Title", icon: "tag") {
+                                TextField("Optional workspace title", text: $model.title)
+                                    .textFieldStyle(.roundedBorder)
+                            }
                         }
                         Toggle("Auto-accept tool calls", isOn: $model.autoAccept)
                             .font(.callout)
@@ -338,10 +368,117 @@ struct MacShareView: View {
             .foregroundStyle(model.canSend ? Color.accentColor : Color.secondary)
             .disabled(!model.canSend)
             .keyboardShortcut(.return, modifiers: .command)
-            .help(model.mode == .newWorktree ? "Create worktree & start agent (⌘↩)" : "Send to chat (⌘↩)")
+            .help(
+                model.mode == .worktree
+                    ? (model.worktreeMode == .createNew ? "Create worktree & start agent (⌘↩)" : "Start agent in worktree (⌘↩)")
+                    : "Send to chat (⌘↩)"
+            )
         }
         .padding(12)
         .background(.bar)
+    }
+
+    private var existingWorktreePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                TextField("Search worktrees, branches, or PR #", text: $model.worktreeQuery)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                if !model.worktreeQuery.isEmpty {
+                    Button {
+                        model.worktreeQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(.background, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(.separator, lineWidth: 1)
+            )
+
+            if model.worktrees.isEmpty {
+                Text("No open worktrees found on this host.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else if model.filteredWorktrees.isEmpty {
+                Text("No matching worktrees or PRs.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(model.filteredWorktrees) { wt in
+                            let selected = model.selectedWorktreeId == wt.id
+                            Button {
+                                model.selectWorktree(wt.id)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(wt.label)
+                                                .font(.callout.weight(selected ? .semibold : .regular))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            if let pr = wt.prNumber {
+                                                Text("#\(pr)")
+                                                    .font(.caption2.monospaced().weight(.semibold))
+                                                    .foregroundStyle(prColor(wt.prState))
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(prColor(wt.prState).opacity(0.14), in: Capsule())
+                                            }
+                                        }
+                                        let meta = [wt.repoLabel, wt.branch]
+                                            .compactMap { $0 }
+                                            .filter { !$0.isEmpty }
+                                            .joined(separator: " · ")
+                                        if !meta.isEmpty {
+                                            Text(meta)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.12) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 150)
+            }
+        }
+    }
+
+    private func prColor(_ state: String?) -> Color {
+        switch state {
+        case "merged": .purple
+        case "open": .green
+        case "closed": .red
+        default: .secondary
+        }
     }
 
     private func formRow<Content: View>(

@@ -272,4 +272,32 @@ class CoreModelFixtureTests {
         assertTrue(encoded.contains("\"model\":\"opus\""))
         assertTrue(encoded.contains("\"thought_level\":\"high\""))
     }
+
+    @Test
+    fun `workspace share query searches PR numbers, branches, and multi-tokens`() {
+        val ws = Home.Workspace(
+            id = "w1",
+            label = "Share sheets",
+            labels = listOf("mobile", "android"),
+            branch = "feat/share-sheets",
+            cwd = "/Users/me/code/sheprd-wt",
+            worktree = Home.Worktree(key = "/repo", label = "sheprd", isLinkedWorktree = true),
+            pullRequest = Home.PullRequest(
+                number = 2048L,
+                url = "https://github.com/sheprd-labs/sheprd/pull/2048",
+                tone = Home.PullRequest.Tone.READY,
+            ),
+        )
+        assertTrue(ws.matchesShareQuery(""))
+        assertTrue(ws.matchesShareQuery("2048"))
+        assertTrue(ws.matchesShareQuery("#2048"))
+        assertTrue(ws.matchesShareQuery("PR#2048"))
+        assertTrue(ws.matchesShareQuery("pr 2048"))
+        assertTrue(ws.matchesShareQuery("204"))
+        assertTrue(ws.matchesShareQuery("sheprd #2048"))
+        assertTrue(ws.matchesShareQuery("feat/share android"))
+        assertFalse(ws.matchesShareQuery("2049"))
+        assertFalse(ws.matchesShareQuery("#999"))
+        assertFalse(ws.matchesShareQuery("sheprd 2049"))
+    }
 }

@@ -634,8 +634,9 @@ ACP chat (or message an existing chat) with up to four screenshot attachments.
 
 | Command | What it does |
 | --- | --- |
-| `share [catalog]` | List configured hosts, projects, installed ACP agents (with models, thinking levels, and modes), and open chats. Also refreshes `~/.local/state/herdr/gpui/share-catalog.json` |
+| `share [catalog]` | List configured hosts, projects, open worktrees (with PR numbers), installed ACP agents (with models, thinking levels, and modes), and open chats. Also refreshes `~/.local/state/herdr/gpui/share-catalog.json` |
 | `share dispatch --project PATH [--host ID] [--branch NAME] [--title TITLE] [--agent AGENT] [--model ID] [--thought ID] [--mode ID] [--auto-accept] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Create a new Git worktree on HOST, start an ACP chat with AGENT and the chosen model/thinking/mode, attach up to four PNG/JPEG/GIF/WebP screenshots, and send the prompt |
+| `share dispatch --workspace ID [--host ID] [--agent AGENT] [--model ID] [--thought ID] [--mode ID] [--auto-accept] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Start a new ACP chat with AGENT inside an existing worktree/workspace on HOST, attach up to four PNG/JPEG/GIF/WebP screenshots, and send the prompt |
 | `share dispatch --pane ID [--host ID] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Send up to four screenshots and a prompt directly to an existing ACP chat pane |
 
 Phone-driving commands take `--device ID|NAME`; without it, the phone with

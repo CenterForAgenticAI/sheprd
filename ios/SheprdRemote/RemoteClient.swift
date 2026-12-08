@@ -318,6 +318,11 @@ final class RemoteClient: Sendable {
         return answer.id
     }
 
+    /// The computer's open workspaces, chats, and pull requests.
+    func home(bearer: String) async throws -> Home {
+        try await send("GET", "/api/v2/home", bearer: bearer)
+    }
+
     /// The agents and folders a new workspace or chat may use.
     func newOptions(bearer: String) async throws -> NewOptions {
         try await send("GET", "/api/v2/new", bearer: bearer)

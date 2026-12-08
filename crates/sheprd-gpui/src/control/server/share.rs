@@ -2,11 +2,13 @@
 //! macOS Share Sheet extension (`macos/sheprd-share`).
 
 mod catalog;
+mod existing_worktree;
 mod inbox;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests;
 
+use self::existing_worktree::ExistingWorktreeJob;
 use self::inbox::{DispatchSink, StagedInbox};
 use super::{Watches, in_window, main_windows, not_found, socket, window_for, work::bring_forward};
 use crate::{
@@ -14,8 +16,8 @@ use crate::{
     control::protocol::{
         Call, Caller, ErrorCode, Response,
         share::{
-            DISPATCH_WAIT_SECONDS, DispatchRequest, DispatchTarget, MAX_SHARE_ATTACHMENTS,
-            MAX_SHARE_PROMPT, NewWorktreeTarget, Reply, ShareOp,
+            DISPATCH_WAIT_SECONDS, DispatchRequest, DispatchTarget, ExistingWorktreeTarget,
+            MAX_SHARE_ATTACHMENTS, MAX_SHARE_PROMPT, NewWorktreeTarget, Reply, ShareOp,
         },
     },
 };
@@ -277,6 +279,52 @@ fn start_dispatch(
                 request.prompt,
                 paths,
                 request.focus,
+                sink,
+                watches,
+                cx,
+            );
+        }
+        DispatchTarget::ExistingWorktree(boxed) => {
+            let ExistingWorktreeTarget {
+                host_id,
+                workspace_id,
+                agent,
+                model,
+                model_option,
+                thought_level,
+                thought_option,
+                mode,
+                mode_option,
+                auto_accept,
+            } = *boxed;
+            let Ok(parsed_agent) = agent.trim().parse::<Agent>() else {
+                sink.finish(
+                    Response::error(ErrorCode::InvalidRequest, format!("Unknown agent: {agent}")),
+                    cx,
+                );
+                return Err(());
+            };
+            let carry = build_carry_settings(
+                parsed_agent,
+                model,
+                model_option,
+                thought_level,
+                thought_option,
+                mode,
+                mode_option,
+                auto_accept,
+            );
+            existing_worktree::dispatch(
+                ExistingWorktreeJob {
+                    caller,
+                    host_id,
+                    workspace_id,
+                    agent: parsed_agent,
+                    carry,
+                    prompt: request.prompt,
+                    attachments: paths,
+                    focus: request.focus,
+                },
                 sink,
                 watches,
                 cx,
@@ -745,66 +793,22 @@ fn dispatch_new_worktree(
                 endpoint_id,
                 attachments,
             } => {
-                let workspace_id = workspace_id.clone();
-                let endpoint_id = endpoint_id.clone();
-                let resolved = attachments.clone();
-                let prompt = job.prompt.clone();
-                let host_id = job.host_id.clone();
                 let agent_name = job.agent.display_name().to_owned();
-                let branch_name = job.branch.clone();
-                let delivered = with_window(&job.caller, cx, |view, window, cx| {
-                    let Some(pane) = view
-                        .chats
-                        .panes_mut()
-                        .find(|pane| pane.target.endpoint == endpoint_id)
-                    else {
-                        return Ok(None);
-                    };
-                    if !pane.available() {
-                        return Ok(None);
-                    }
-                    match &pane.session.transcript().status {
-                        Status::Idle => {}
-                        Status::Failed { message }
-                        | Status::Exited {
-                            message,
-                            restarts: false,
-                        } => {
-                            let detail = if message.trim().is_empty() {
-                                format!("{agent_name} stopped before starting")
-                            } else {
-                                message.clone()
-                            };
-                            return Err(Response::error(ErrorCode::Failed, detail));
-                        }
-                        Status::Starting
-                        | Status::Working
-                        | Status::Exited { restarts: true, .. } => {
-                            return Ok(None);
-                        }
-                    }
-                    let pane_id = pane.target.pane_id.clone();
-                    let origin = Some(pane.target.origin());
-                    if let Err(error) = pane.send(Command::Prompt {
-                        text: prompt,
-                        attachments: resolved,
-                        origin,
-                    }) {
-                        return Err(Response::error(ErrorCode::Failed, error.to_string()));
-                    }
-                    if job.focus {
-                        bring_forward(window, cx);
-                    }
-                    cx.notify();
-                    Ok(Some(pane_id))
-                });
-                match delivered {
+                match try_deliver_to_new_chat(
+                    &job.caller,
+                    endpoint_id,
+                    &agent_name,
+                    job.prompt.clone(),
+                    attachments.clone(),
+                    job.focus,
+                    cx,
+                ) {
                     Ok(Some(pane_id)) => Some(Response::Share {
                         reply: Reply::Dispatched {
-                            host_id,
-                            workspace: Some(workspace_id),
+                            host_id: job.host_id.clone(),
+                            workspace: Some(workspace_id.clone()),
                             pane_id: Some(pane_id),
-                            message: format!("Started {agent_name} in {branch_name}"),
+                            message: format!("Started {agent_name} in {}", job.branch),
                         },
                     }),
                     Ok(None) => None,
@@ -821,6 +825,61 @@ fn dispatch_new_worktree(
         watches,
         cx,
     );
+}
+
+fn try_deliver_to_new_chat(
+    caller: &Caller,
+    endpoint_id: &EndpointId,
+    agent_name: &str,
+    prompt: String,
+    resolved: Vec<Attachment>,
+    focus: bool,
+    cx: &mut App,
+) -> Result<Option<String>, Response> {
+    with_window(caller, cx, |view, window, cx| {
+        let Some(pane) = view
+            .chats
+            .panes_mut()
+            .find(|pane| pane.target.endpoint == *endpoint_id)
+        else {
+            return Ok(None);
+        };
+        if !pane.available() {
+            return Ok(None);
+        }
+        match &pane.session.transcript().status {
+            Status::Idle => {}
+            Status::Failed { message }
+            | Status::Exited {
+                message,
+                restarts: false,
+            } => {
+                let detail = if message.trim().is_empty() {
+                    format!("{agent_name} stopped before starting")
+                } else {
+                    message.clone()
+                };
+                return Err(Response::error(ErrorCode::Failed, detail));
+            }
+            Status::Starting | Status::Working | Status::Exited { restarts: true, .. } => {
+                return Ok(None);
+            }
+        }
+        let pane_id = pane.target.pane_id.clone();
+        let origin = Some(pane.target.origin());
+        if let Err(error) = pane.send(Command::Prompt {
+            text: prompt,
+            attachments: resolved,
+            origin,
+        }) {
+            return Err(Response::error(ErrorCode::Failed, error.to_string()));
+        }
+        if focus {
+            bring_forward(window, cx);
+        }
+        cx.notify();
+        Ok(Some(pane_id))
+    })
 }
 
 fn drive_async_dispatch(

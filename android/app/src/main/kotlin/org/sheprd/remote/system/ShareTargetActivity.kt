@@ -64,13 +64,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.sheprd.model.ChatStart
+import org.sheprd.model.NewChatRequest
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.ui.theme.SheprdTheme
 
 private enum class AndroidShareMode(val label: String) {
-    NEW_WORKTREE("New Worktree"),
+    WORKTREE("Worktree"),
     EXISTING_CHAT("Existing Chat"),
 }
 
@@ -95,7 +96,8 @@ class ShareTargetActivity : FragmentActivity() {
             val fleetState by app.fleet.state.collectAsState()
             val scope = rememberCoroutineScope()
 
-            var mode by remember { mutableStateOf(AndroidShareMode.NEW_WORKTREE) }
+            var mode by remember { mutableStateOf(AndroidShareMode.WORKTREE) }
+            var worktreeMode by remember { mutableStateOf(AndroidWorktreeMode.fromPref(prefs.getString("worktreeMode", null))) }
             var prompt by remember { mutableStateOf(sharedText) }
             var images by remember { mutableStateOf<List<SharedImageItem>>(emptyList()) }
             var imagesLoaded by remember(initialUris) { mutableStateOf(initialUris.isEmpty()) }
@@ -105,6 +107,8 @@ class ShareTargetActivity : FragmentActivity() {
             val options = optionsByDevice[selectedDevice]
             var loadingOptions by remember { mutableStateOf(false) }
             var projectPath by remember { mutableStateOf(prefs.getString("project", "").orEmpty()) }
+            var selectedWorkspaceId by remember { mutableStateOf(prefs.getString("workspace", "").orEmpty()) }
+            var worktreeQuery by remember { mutableStateOf("") }
             var selectedAgent by remember { mutableStateOf(prefs.getString("agent", "claude").orEmpty().ifEmpty { "claude" }) }
             var selectedModel by remember { mutableStateOf(prefs.getString("model", "").orEmpty()) }
             var selectedThought by remember { mutableStateOf(prefs.getString("thought", "").orEmpty()) }
@@ -265,9 +269,19 @@ class ShareTargetActivity : FragmentActivity() {
                 }
 
                 val hasContent = prompt.isNotBlank() || images.isNotEmpty()
+                val selectedMachine = fleetState.machines.firstOrNull { it.computer.device == selectedDevice }
+                val hostWorkspaces = selectedMachine?.home?.workspaces.orEmpty()
+                val effectiveWorkspaceId = if (hostWorkspaces.any { it.id == selectedWorkspaceId }) {
+                    selectedWorkspaceId
+                } else {
+                    hostWorkspaces.firstOrNull()?.id.orEmpty()
+                }
                 val selectedChat = fleetState.chatItems.firstOrNull { it.id == selectedChatId }
                 val canSend = !sending && !loadingImages && hasContent && when (mode) {
-                    AndroidShareMode.NEW_WORKTREE -> selectedDevice.isNotEmpty() && projectPath.isNotBlank() && selectedAgent.isNotBlank() && plausibleBranch(branch)
+                    AndroidShareMode.WORKTREE -> selectedDevice.isNotEmpty() && selectedAgent.isNotBlank() && when (worktreeMode) {
+                        AndroidWorktreeMode.CREATE_NEW -> projectPath.isNotBlank() && plausibleBranch(branch)
+                        AndroidWorktreeMode.CHOOSE_EXISTING -> effectiveWorkspaceId.isNotEmpty()
+                    }
                     AndroidShareMode.EXISTING_CHAT -> selectedChat != null
                 }
 
@@ -324,6 +338,8 @@ class ShareTargetActivity : FragmentActivity() {
                                             error = null
                                             prefs.edit()
                                                 .putString("device", selectedDevice)
+                                                .putString("worktreeMode", worktreeMode.prefValue)
+                                                .putString("workspace", effectiveWorkspaceId)
                                                 .putString("project", projectPath)
                                                 .putString("agent", selectedAgent)
                                                 .putString("model", selectedModel)
@@ -334,8 +350,7 @@ class ShareTargetActivity : FragmentActivity() {
                                             scope.launch {
                                                 val jpegs = images.map { it.jpegBytes }
                                                 when (mode) {
-                                                    AndroidShareMode.NEW_WORKTREE -> {
-                                                        statusMessage = if (jpegs.isEmpty()) "Starting worktree & agent…" else "Uploading screenshots & starting agent…"
+                                                    AndroidShareMode.WORKTREE -> {
                                                         val agentInfo = options?.agents?.firstOrNull { it.id == selectedAgent }
                                                         val start = ChatStart(
                                                             mode = selectedMode.ifEmpty { null },
@@ -346,35 +361,60 @@ class ShareTargetActivity : FragmentActivity() {
                                                             thoughtLevel = selectedThought.ifEmpty { null },
                                                             thoughtOption = agentInfo?.thoughtOption,
                                                         ).takeIf { it.mode != null || it.autoAccept || it.model != null || it.thoughtLevel != null }
-                                                        val req = NewWorkspaceRequest(
-                                                            cwd = projectPath.trim(),
-                                                            branch = branch.trim(),
-                                                            agent = selectedAgent.trim(),
-                                                            prompt = prompt.trim(),
-                                                            start = start,
-                                                            title = title.trim().ifEmpty { null },
-                                                        )
-                                                        app.fleet.startWorktreeFromShare(
-                                                            selectedDevice,
-                                                            req,
-                                                            jpegs,
-                                                            onStep = { step ->
-                                                                statusMessage = when (step) {
-                                                                    "fetching" -> "Fetching branch…"
-                                                                    "checking_out" -> "Creating Git worktree…"
-                                                                    "opening" -> "Opening workspace…"
-                                                                    "starting_chat" -> "Starting agent & sending prompt…"
-                                                                    "done" -> "Sent to agent"
-                                                                    else -> "Working…"
-                                                                }
-                                                            },
-                                                        )
-                                                            .onSuccess { finish() }
-                                                            .onFailure {
-                                                                error = it.message ?: "Failed to start worktree"
-                                                                statusMessage = null
-                                                                sending = false
+                                                        when (worktreeMode) {
+                                                            AndroidWorktreeMode.CREATE_NEW -> {
+                                                                statusMessage = if (jpegs.isEmpty()) "Starting worktree & agent…" else "Uploading screenshots & starting agent…"
+                                                                val req = NewWorkspaceRequest(
+                                                                    cwd = projectPath.trim(),
+                                                                    branch = branch.trim(),
+                                                                    agent = selectedAgent.trim(),
+                                                                    prompt = prompt.trim(),
+                                                                    start = start,
+                                                                    title = title.trim().ifEmpty { null },
+                                                                )
+                                                                app.fleet.startWorktreeFromShare(
+                                                                    selectedDevice,
+                                                                    req,
+                                                                    jpegs,
+                                                                    onStep = { step ->
+                                                                        statusMessage = when (step) {
+                                                                            "fetching" -> "Fetching branch…"
+                                                                            "checking_out" -> "Creating Git worktree…"
+                                                                            "opening" -> "Opening workspace…"
+                                                                            "starting_chat" -> "Starting agent & sending prompt…"
+                                                                            "done" -> "Sent to agent"
+                                                                            else -> "Working…"
+                                                                        }
+                                                                    },
+                                                                )
+                                                                    .onSuccess { finish() }
+                                                                    .onFailure {
+                                                                        error = it.message ?: "Failed to start worktree"
+                                                                        statusMessage = null
+                                                                        sending = false
+                                                                    }
                                                             }
+                                                            AndroidWorktreeMode.CHOOSE_EXISTING -> {
+                                                                statusMessage = if (jpegs.isEmpty()) "Starting agent in worktree…" else "Uploading screenshots & starting agent…"
+                                                                val req = NewChatRequest(
+                                                                    agent = selectedAgent.trim(),
+                                                                    prompt = prompt.trim(),
+                                                                    start = start,
+                                                                )
+                                                                app.fleet.startChatInWorktreeFromShare(
+                                                                    selectedDevice,
+                                                                    effectiveWorkspaceId,
+                                                                    req,
+                                                                    jpegs,
+                                                                )
+                                                                    .onSuccess { finish() }
+                                                                    .onFailure {
+                                                                        error = it.message ?: "Failed to start agent in worktree"
+                                                                        statusMessage = null
+                                                                        sending = false
+                                                                    }
+                                                            }
+                                                        }
                                                     }
                                                     AndroidShareMode.EXISTING_CHAT -> {
                                                         val targetChat = selectedChat ?: return@launch
@@ -445,17 +485,29 @@ class ShareTargetActivity : FragmentActivity() {
                         }
 
                         when (mode) {
-                            AndroidShareMode.NEW_WORKTREE -> {
+                            AndroidShareMode.WORKTREE -> {
                                 ShareWorktreeForm(
                                     machines = fleetState.machines,
                                     selectedDevice = selectedDevice,
                                     onSelectDevice = { device ->
                                         if (device != selectedDevice) {
                                             selectedDevice = device
+                                            worktreeQuery = ""
                                             val cached = optionsByDevice[device]
                                             projectPath = cached?.recent?.firstOrNull() ?: cached?.folders?.firstOrNull().orEmpty()
+                                            val nextWs = fleetState.machines
+                                                .firstOrNull { it.computer.device == device }
+                                                ?.home?.workspaces?.firstOrNull()?.id.orEmpty()
+                                            selectedWorkspaceId = nextWs
                                         }
                                     },
+                                    worktreeMode = worktreeMode,
+                                    onSelectWorktreeMode = { worktreeMode = it },
+                                    workspaces = hostWorkspaces,
+                                    selectedWorkspaceId = effectiveWorkspaceId,
+                                    onSelectWorkspace = { selectedWorkspaceId = it },
+                                    worktreeQuery = worktreeQuery,
+                                    onWorktreeQueryChange = { worktreeQuery = it },
                                     options = options,
                                     loadingOptions = loadingOptions,
                                     projectPath = projectPath,
