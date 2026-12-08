@@ -158,22 +158,17 @@ pub(crate) fn parse_devices_l(raw: &str) -> Vec<DisplayDescriptor> {
         }
         let mut model = None;
         let mut device = None;
-        let mut has_usb = false;
         for token in parts {
             if let Some(val) = token.strip_prefix("model:") {
                 model = Some(val.replace('_', " "));
             } else if let Some(val) = token.strip_prefix("device:") {
                 device = Some(val.to_owned());
-            } else if token.starts_with("usb:") {
-                has_usb = true;
             }
         }
         let transport = if serial.starts_with("emulator-") {
             AndroidTransport::Emulator
         } else if serial.contains(':') {
             AndroidTransport::Tcp
-        } else if has_usb {
-            AndroidTransport::Usb
         } else {
             AndroidTransport::Usb
         };
@@ -269,13 +264,13 @@ pub(crate) fn parse_raw_screencap(raw: &[u8]) -> Result<RawScreencap, Error> {
         1 => {} // RGBA_8888
         2 => {
             // RGBX_8888: force opaque alpha.
-            for chunk in pixels.chunks_exact_mut(4) {
+            for chunk in pixels.as_chunks_mut::<4>().0 {
                 chunk[3] = 255;
             }
         }
         5 => {
             // BGRA_8888 -> RGBA_8888.
-            for chunk in pixels.chunks_exact_mut(4) {
+            for chunk in pixels.as_chunks_mut::<4>().0 {
                 chunk.swap(0, 2);
             }
         }
