@@ -209,6 +209,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     crate::motion::set_power_policy(still_motion, cx);
     crate::motion::follow_system(cx);
     crate::contrast::follow_system(cx);
+    crate::config::follow_system_accent(cx);
     crate::caffeine::install(cx);
     let start_keep_awake = personal
         && cx

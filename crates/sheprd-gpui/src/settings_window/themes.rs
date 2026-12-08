@@ -13,6 +13,8 @@ use gpui::{prelude::*, *};
 mod appearance;
 mod grid;
 mod system;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use system::refresh_system_accent;
 #[cfg(target_os = "linux")]
 pub(crate) use system::refresh_system_appearance;
 

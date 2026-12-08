@@ -7,7 +7,7 @@ use crate::{
     contrast::luminance,
     i18n::{Localize, fl},
 };
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use gpui::App;
 use gpui::{Context, ScrollStrategy};
 
@@ -232,7 +232,6 @@ impl SettingsWindow {
         .detach();
     }
 }
-
 /// Refreshes the open Settings window when an asynchronous Linux portal
 /// setting (such as High Contrast) changes.
 #[cfg(target_os = "linux")]
@@ -243,4 +242,28 @@ pub(crate) fn refresh_system_appearance(cx: &mut App) {
     {
         let _ = handle.update(cx, |view, _, cx| view.apply_window_appearance(cx));
     }
+}
+
+/// Re-applies the desktop accent color to an open or retained Settings window
+/// when `accent = "system"` is configured.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn refresh_system_accent(accent: Option<u32>, cx: &mut App) {
+    let Some(model) = cx
+        .try_global::<crate::settings_window::SettingsWindowHandle>()
+        .and_then(|state| state.model.as_ref())
+        .and_then(gpui::WeakEntity::upgrade)
+    else {
+        return;
+    };
+    model.update(cx, |view, cx| {
+        if view.config.accent == crate::config::Accent::System && view.theme.system_accent != accent
+        {
+            view.theme = view.theme.clone().with_accent(accent);
+            view.themes.search.update(cx, |input, cx| {
+                input.set_appearance(view.config.ui.clone(), view.theme.clone(), cx);
+            });
+            view.refresh_control_appearance(cx);
+            cx.notify();
+        }
+    });
 }

@@ -40,6 +40,38 @@ pub(crate) struct Style {
     pub size: Option<Size>,
 }
 
+/// How much larger than the text a heading is set. Deeper levels are set
+/// at the text's size; their weight sets them apart.
+pub(crate) fn heading_scale(level: HeadingLevel) -> f32 {
+    match level {
+        HeadingLevel::H1 => 1.35,
+        HeadingLevel::H2 => 1.18,
+        HeadingLevel::H3 => 1.05,
+        _ => 1.,
+    }
+}
+
+/// How much larger than the chat's text a formula is drawn, from the heading
+/// and size span it sits in, in whole hundredths so that one scale always
+/// names one drawing.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub(crate) struct Scale(u16);
+
+impl Scale {
+    pub(crate) const ONE: Self = Self(100);
+
+    pub(crate) fn of(heading: Option<HeadingLevel>, size: Option<Size>) -> Self {
+        let factor = heading.map_or(1., heading_scale) * size.map_or(1., Size::scale);
+        // Steps and heading scales are a few fixed values within 0.85 to 4.05.
+        Self((factor * 100.).round() as u16)
+    }
+
+    /// The scale as a multiple of the chat's text size.
+    pub(crate) fn factor(self) -> f32 {
+        f32::from(self.0) / 100.
+    }
+}
+
 /// How a formula is typeset: within a line, or set apart as its own display.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(crate) enum MathMode {
@@ -54,6 +86,7 @@ pub(crate) enum Inline {
         id: VisualId,
         source: Arc<str>,
         mode: MathMode,
+        scale: Scale,
     },
     Break,
 }
@@ -102,12 +135,19 @@ impl Block {
     pub(super) fn request_visible(&self, visuals: &Visuals) {
         let inline = |content: &[Inline]| {
             for part in content {
-                if let Inline::Math { id, source, mode } = part {
+                if let Inline::Math {
+                    id,
+                    source,
+                    mode,
+                    scale,
+                } = part
+                {
                     visuals.request_visible(
                         *id,
                         Source::Math {
                             source: source.clone(),
                             mode: *mode,
+                            scale: *scale,
                         },
                     );
                 }
@@ -119,6 +159,7 @@ impl Block {
                 Source::Math {
                     source: source.clone(),
                     mode: MathMode::Display,
+                    scale: Scale::ONE,
                 },
             ),
             Self::Code {
@@ -158,6 +199,7 @@ impl Block {
 fn formula(
     source: &str,
     mode: MathMode,
+    scale: Scale,
     count: &mut usize,
     visuals: &mut Visuals,
 ) -> Option<(VisualId, Arc<str>)> {
@@ -166,12 +208,13 @@ fn formula(
     }
     *count += 1;
     let source: Arc<str> = source.into();
-    let id = VisualId::of(("math", mode, &source));
+    let id = VisualId::of(("math", mode, scale, &source));
     visuals.want(
         id,
         Source::Math {
             source: source.clone(),
             mode,
+            scale,
         },
     );
     Some((id, source))

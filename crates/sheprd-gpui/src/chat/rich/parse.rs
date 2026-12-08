@@ -1,5 +1,5 @@
 use super::{
-    Block, Fence, Inline, Kind, MathMode, Style, formula,
+    Block, Fence, Inline, Kind, MathMode, Scale, Style, formula,
     math_input::Normalized,
     size::{Size, Sizes},
 };
@@ -247,11 +247,23 @@ impl<'a> Builder<'a> {
             Event::Start(tag) => self.start(tag, range),
             Event::End(tag) => return self.end(tag),
             Event::InlineMath(source) => {
-                match formula(&source, MathMode::Inline, &mut self.maths, self.visuals) {
+                let heading = match self.kind {
+                    Kind::Heading(level) => Some(level),
+                    _ => None,
+                };
+                let scale = Scale::of(heading, self.style.size);
+                match formula(
+                    &source,
+                    MathMode::Inline,
+                    scale,
+                    &mut self.maths,
+                    self.visuals,
+                ) {
                     Some((id, source)) => self.content.push(Inline::Math {
                         id,
                         source,
                         mode: MathMode::Inline,
+                        scale,
                     }),
                     None => self.text(&format!("${source}$")),
                 }
@@ -477,8 +489,18 @@ impl<'a> Builder<'a> {
     fn display_math(&mut self, source: &str, range: Range<usize>) {
         let display = self.display;
         let source = display.get(&range.start).map_or(source, String::as_str);
-        let Some((id, source)) = formula(source, MathMode::Display, &mut self.maths, self.visuals)
-        else {
+        // A display formula is set in a table's line, and on its own at the text's size.
+        let scale = match self.table {
+            Some(_) => Scale::of(None, self.style.size),
+            None => Scale::ONE,
+        };
+        let Some((id, source)) = formula(
+            source,
+            MathMode::Display,
+            scale,
+            &mut self.maths,
+            self.visuals,
+        ) else {
             self.text(&format!("$${source}$$"));
             return;
         };
@@ -487,6 +509,7 @@ impl<'a> Builder<'a> {
                 id,
                 source,
                 mode: MathMode::Display,
+                scale,
             });
         } else {
             self.flush();

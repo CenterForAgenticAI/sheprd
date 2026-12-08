@@ -99,6 +99,28 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
                 Asked::Paste,
             )
         }
+        PhoneCommand::AddRelay {
+            device,
+            endpoint,
+            token_stdin,
+        } => {
+            let token = if token_stdin {
+                Some(super::remote::piped_token()?)
+            } else {
+                None
+            };
+            (
+                drive(
+                    device,
+                    Command::AddRelay {
+                        endpoint,
+                        token,
+                        from: from(context),
+                    },
+                ),
+                Asked::Relay,
+            )
+        }
         PhoneCommand::Links { device, computer } => {
             (drive(device, Command::Links { computer }), Asked::Links)
         }
@@ -200,6 +222,7 @@ pub(super) enum Asked {
     Open,
     Show,
     Paste,
+    Relay,
     Links,
     Retry,
 }
@@ -244,6 +267,7 @@ fn done(phone: &Phone, state: &PhoneState, asked: Asked) -> String {
     match asked {
         Asked::Show => format!("Shown on {name}"),
         Asked::Paste => format!("Copied to {name}'s clipboard"),
+        Asked::Relay => format!("Requested relay approval in Settings > Relays on {name}"),
         Asked::Retry => format!("{name} is reconnecting; see phone links in a few seconds"),
         _ if state.locked => format!("{name} is locked"),
         Asked::Open => match &state.screen {
