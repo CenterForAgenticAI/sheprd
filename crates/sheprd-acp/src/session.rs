@@ -248,8 +248,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// ACP authentication methods advertised in `initialize`.
     auth_methods: Vec<wire::AuthMethod>,
     briefs: briefs::Briefs,
-    /// When to say the agent waits on a browser sign-in, if it still does.
-    explain_sign_in_at: Option<std::time::Instant>,
+    /// Interactive browser sign-in wait and completion feedback state.
+    sign_in: sign_in::State,
     /// Whether this harness advertised `loadSession` in `initialize`.
     can_load_session: bool,
     /// Whether this harness takes prompts into a running turn.
@@ -406,7 +406,7 @@ impl<R: FnMut(Update)> Session<R> {
             auth_attempted: false,
             auth_methods: Vec::new(),
             briefs: briefs::Briefs::default(),
-            explain_sign_in_at: None,
+            sign_in: sign_in::State::Idle,
             can_load_session: false,
             can_steer: false,
             commands: pull_requests::Commands::default(),
@@ -526,7 +526,7 @@ impl<R: FnMut(Update)> Session<R> {
         let watchdog = self
             .watchdog
             .next_deadline(self.antigravity_quiet_after_reply());
-        watchdog.into_iter().chain(self.explain_sign_in_at).min()
+        watchdog.into_iter().chain(self.sign_in.next_tick()).min()
     }
 
     /// Runs periodic session checks (such as the Antigravity silent-turn
@@ -862,7 +862,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The session cannot continue: say why, and stop taking prompts.
     fn fail(&mut self, message: &str) {
-        self.explain_sign_in_at = None;
+        self.cancel_sign_in();
         let notice = self
             .projector
             .notice(sheprd_chat_protocol::NoticeLevel::Error, message);

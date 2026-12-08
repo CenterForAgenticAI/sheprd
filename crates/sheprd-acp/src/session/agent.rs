@@ -214,10 +214,12 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn authenticated(&mut self, load_session: bool, result: Result<Value, wire::Error>) {
-        self.explain_sign_in_at = None;
         match result {
             Ok(value) => match serde_json::from_value::<wire::AuthenticateResponse>(value) {
-                Ok(_) => self.open_session(load_session),
+                Ok(_) => {
+                    self.finish_sign_in();
+                    self.open_session(load_session);
+                }
                 Err(error) => self.fail(&format!(
                     "{} returned an invalid authentication response: {error}",
                     self.config.agent
@@ -386,6 +388,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.learn(loaded);
         self.projector.close();
         self.hand_over(loaded);
+        self.sign_in_ready();
         self.status(Status::Idle);
         if loaded {
             // A continued session keeps its own settings.
@@ -746,7 +749,7 @@ impl<R: FnMut(Update)> Session<R> {
         for id in pending {
             self.emit(Change::PermissionResolved { id });
         }
-        self.explain_sign_in_at = None;
+        self.cancel_sign_in();
         self.pending.clear();
         self.turn = None;
         self.watchdog.clear();
