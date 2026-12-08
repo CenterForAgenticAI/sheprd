@@ -33,17 +33,23 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 const COMPACT_HEIGHT: f32 = 240.;
 const TALL_HEIGHT: f32 = 420.;
 const STREAM_LEASE_TTL: Duration = Duration::from_secs(3);
+const STREAM_LEASE_RENEW: Duration = Duration::from_millis(1200);
 const ACTION_PILL_DURATION: Duration = Duration::from_secs(3);
 const AUTO_SURFACE_WINDOW: Duration = Duration::from_secs(6);
 
 struct DisplayWatch {
     route: Route,
     target_id: String,
+    /// True when the user or CLI explicitly chose `(route, target_id)` (e.g.
+    /// `sheprd display open --host ... --target ...` or target switcher click).
+    /// Explicit selections never silently fall back to a different device or route.
+    explicit: bool,
     open: bool,
     dismissed: bool,
     tall: bool,
     mode: StreamMode,
     resume_mode: StreamMode,
+    lease_task_running: bool,
     frame: Option<Arc<Image>>,
     frame_size: (u32, u32),
     frame_bytes: usize,
@@ -54,15 +60,17 @@ struct DisplayWatch {
 }
 
 impl DisplayWatch {
-    fn new(route: Route, target_id: String) -> Self {
+    fn new(route: Route, target_id: String, explicit: bool) -> Self {
         Self {
             route,
             target_id,
+            explicit,
             open: false,
             dismissed: false,
             tall: false,
             mode: StreamMode::Live,
             resume_mode: StreamMode::Live,
+            lease_task_running: false,
             frame: None,
             frame_size: (0, 0),
             frame_bytes: 0,
@@ -73,7 +81,7 @@ impl DisplayWatch {
         }
     }
 
-    fn switch_target(&mut self, route: Route, target_id: String) {
+    fn switch_target(&mut self, route: Route, target_id: String, explicit: bool) {
         if self.route != route || self.target_id != target_id {
             self.route = route;
             self.target_id = target_id;
@@ -84,6 +92,7 @@ impl DisplayWatch {
             self.backend = None;
             self.problem = None;
         }
+        self.explicit = explicit;
     }
 }
 
@@ -117,12 +126,21 @@ fn target_icon(kind: DisplayKind) -> &'static str {
 }
 
 impl SheprdWindow {
-    /// Programmatically opens the inline display viewer for `pane_id` (used by `sheprd display open`).
+    /// Translates a desktop chat pane key (`pane-1`, `core:t1`, `core@…`) into
+    /// the phone-facing pane ID advertised by `sheprd-remote-control`.
+    fn display_remote_pane_id(&self, pane_id: &str) -> Option<String> {
+        self.core_terminals.remote_pane_id(pane_id)
+    }
+
+    /// Programmatically opens the inline display viewer for `pane_id` (used by `sheprd display open`
+    /// and target switcher clicks). Pass `explicit = true` whenever a specific `(route, target_id)`
+    /// was chosen so discovery never silently substitutes another device or route.
     pub(crate) fn open_chat_display_panel(
         &mut self,
         pane_id: &str,
         route: Route,
         target_id: String,
+        explicit: bool,
         cx: &mut Context<Self>,
     ) {
         let prev = cx
@@ -139,10 +157,14 @@ impl SheprdWindow {
         let watch = watches
             .0
             .entry(pane_id.to_owned())
-            .or_insert_with(|| DisplayWatch::new(route.clone(), target_id.clone()));
-        watch.switch_target(route, target_id);
+            .or_insert_with(|| DisplayWatch::new(route.clone(), target_id.clone(), explicit));
+        watch.switch_target(route, target_id, explicit);
         watch.open = true;
         watch.dismissed = false;
+        if watch.mode == StreamMode::Paused {
+            watch.mode = watch.resume_mode;
+        }
+        self.ensure_display_lease_timer(pane_id, cx);
         cx.notify();
     }
 
@@ -153,50 +175,133 @@ impl SheprdWindow {
             watches.0.get_mut(pane_id).map(|w| {
                 w.open = false;
                 w.dismissed = true;
+                w.explicit = false;
+                w.lease_task_running = false;
                 (w.route.clone(), w.target_id.clone())
             })
         };
         if let Some((route, target)) = stop_target {
             stream::unsubscribe(&viewer_id(pane_id), &route, &target, cx);
         }
+        live::unbind_pane(pane_id, cx);
         cx.notify();
+    }
+
+    /// Renews the viewer lease on a timer while `pane_id` remains visible and
+    /// open so quiet displays stay connected without redrawing, and immediately
+    /// unsubscribes when the pane is hidden, paused, or closed.
+    fn ensure_display_lease_timer(&self, pane_id: &str, cx: &mut Context<Self>) {
+        let should_spawn = cx
+            .default_global::<ChatDisplayWatches>()
+            .0
+            .get_mut(pane_id)
+            .is_some_and(|w| {
+                w.open
+                    && w.mode != StreamMode::Paused
+                    && !std::mem::replace(&mut w.lease_task_running, true)
+            });
+        if !should_spawn {
+            return;
+        }
+        let pane_key = pane_id.to_owned();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(STREAM_LEASE_RENEW).await;
+                let keep_going = this.update(cx, |view, cx| {
+                    let visible = view.chats.shown(&pane_key)
+                        && view.on_screen_chat_panes(cx).iter().any(|p| p == &pane_key);
+                    let state = cx
+                        .try_global::<ChatDisplayWatches>()
+                        .and_then(|watches| watches.0.get(&pane_key))
+                        .map(|w| (w.open, w.mode, w.tall, w.route.clone(), w.target_id.clone()));
+                    let Some((open, mode, tall, route, target_id)) = state else {
+                        return false;
+                    };
+                    if !open || mode == StreamMode::Paused || !visible {
+                        if let Some(w) = cx
+                            .default_global::<ChatDisplayWatches>()
+                            .0
+                            .get_mut(&pane_key)
+                        {
+                            w.lease_task_running = false;
+                        }
+                        stream::unsubscribe(&viewer_id(&pane_key), &route, &target_id, cx);
+                        return false;
+                    }
+                    let _ = stream::subscribe(
+                        &viewer_id(&pane_key),
+                        &route,
+                        &target_id,
+                        stream_spec(mode, tall),
+                        STREAM_LEASE_TTL,
+                        cx,
+                    );
+                    true
+                });
+                if !matches!(keep_going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn resolve_chat_displays(
         &self,
         chat: &ChatPane,
         cx: &mut Context<Self>,
-    ) -> Option<(Vec<DisplayDescriptor>, DisplayDescriptor)> {
-        let (available, _unsupported) = discovery::displays_for_route(&chat.target.route, cx);
-        if available.is_empty() {
-            return None;
-        }
-        let detected = actions::latest_from_transcript(chat.session.transcript());
-        let selected_id = cx
+    ) -> Option<(Route, Vec<DisplayDescriptor>, DisplayDescriptor)> {
+        let watch_state = cx
             .try_global::<ChatDisplayWatches>()
             .and_then(|w| w.0.get(&chat.target.pane_id))
-            .map(|w| w.target_id.clone());
-        let active = selected_id
-            .as_deref()
-            .and_then(|id| available.iter().find(|d| d.id == id))
-            .or_else(|| live::pick_default_display(&available, detected.as_ref()))?
-            .clone();
-        live::note_pane_target(
-            &chat.target.pane_id,
-            chat.target.route.clone(),
-            active.clone(),
-            cx,
-        );
+            .map(|w| (w.explicit, w.open, w.route.clone(), w.target_id.clone()));
+
+        let effective_route = match watch_state.as_ref() {
+            Some((true, _, route, _)) => route.clone(),
+            _ => chat.target.route.clone(),
+        };
+        let rkey = discovery::route_key(&effective_route);
+        let (available, _unsupported) = discovery::displays_for_route(&effective_route, cx);
+        let probed = discovery::has_probed_route(&rkey, cx);
+        let detected = actions::latest_from_transcript(chat.session.transcript());
+
+        let active = match watch_state {
+            Some((true, open, _, target_id))
+                if open || available.iter().any(|d| d.id == target_id) =>
+            {
+                live::resolve_explicit_descriptor(&effective_route, &target_id, &available, probed)
+            }
+            _ => {
+                if available.is_empty() {
+                    live::unbind_pane(&chat.target.pane_id, cx);
+                    return None;
+                }
+                live::pick_default_display(&available, detected.as_ref())?.clone()
+            }
+        };
+
+        let remote_pane_id = self.display_remote_pane_id(&chat.target.pane_id);
+        if active.online || !probed {
+            live::note_pane_target(
+                &chat.target.pane_id,
+                remote_pane_id,
+                effective_route.clone(),
+                active.clone(),
+                cx,
+            );
+        } else {
+            live::unbind_pane(&chat.target.pane_id, cx);
+        }
         if let Some(ref act) = detected {
             live::note_transcript_action(
                 &chat.target.pane_id,
-                &chat.target.route,
+                &effective_route,
                 &active.id,
                 act,
                 cx,
             );
         }
-        Some((available, active))
+        Some((effective_route, available, active))
     }
 
     /// Header pill shown when this chat's host has a streamable remote display
@@ -206,7 +311,7 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (available, active) = self.resolve_chat_displays(chat, cx)?;
+        let (route, available, active) = self.resolve_chat_displays(chat, cx)?;
         let pane_id = chat.target.pane_id.clone();
         let open = cx
             .try_global::<ChatDisplayWatches>()
@@ -226,7 +331,6 @@ impl SheprdWindow {
         } else {
             rgb(theme.subtext())
         };
-        let route = chat.target.route.clone();
         let target_id = active.id.clone();
         let count_suffix = if available.len() > 1 {
             format!(" +{}", available.len() - 1)
@@ -270,6 +374,7 @@ impl SheprdWindow {
                             &pane_id,
                             route.clone(),
                             target_id.clone(),
+                            false,
                             cx,
                         );
                     }
@@ -284,9 +389,8 @@ impl SheprdWindow {
         chat: &ChatPane,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (available, active) = self.resolve_chat_displays(chat, cx)?;
+        let (route, available, active) = self.resolve_chat_displays(chat, cx)?;
         let pane_id = chat.target.pane_id.clone();
-        let route = chat.target.route.clone();
         let recent_action = live::last_action(&route, &active.id, cx);
 
         // Auto-surface on fresh Android `adb` actions unless user dismissed the panel.
@@ -298,7 +402,7 @@ impl SheprdWindow {
             let watch = watches
                 .0
                 .entry(pane_id.clone())
-                .or_insert_with(|| DisplayWatch::new(route.clone(), active.id.clone()));
+                .or_insert_with(|| DisplayWatch::new(route.clone(), active.id.clone(), false));
             if !watch.open && !watch.dismissed && action.seq > watch.last_seen_action_seq {
                 watch.open = true;
             }
@@ -354,6 +458,7 @@ impl SheprdWindow {
 
         let mut idle = false;
         if mode != StreamMode::Paused && active.online {
+            self.ensure_display_lease_timer(&pane_id, cx);
             let (snap, detected_backend) = stream::subscribe(
                 &viewer_id(&pane_id),
                 &route,
@@ -482,7 +587,13 @@ impl SheprdWindow {
                     .child(safe_text(&item.label, 16))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_chat_display_panel(&sw_pane, sw_route.clone(), sw_id.clone(), cx);
+                        this.open_chat_display_panel(
+                            &sw_pane,
+                            sw_route.clone(),
+                            sw_id.clone(),
+                            true,
+                            cx,
+                        );
                     }))
                     .into_any_element()
                 })
@@ -524,7 +635,7 @@ impl SheprdWindow {
             } else {
                 fl!("chat-vm-pause")
             })
-            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 let mut paused_now = false;
                 if let Some(w) = cx
@@ -537,11 +648,14 @@ impl SheprdWindow {
                     } else {
                         w.resume_mode = w.mode;
                         w.mode = StreamMode::Paused;
+                        w.lease_task_running = false;
                         paused_now = true;
                     }
                 }
                 if paused_now {
                     stream::unsubscribe(&viewer_id(&pause_pane), &pause_route, &pause_target, cx);
+                } else {
+                    this.ensure_display_lease_timer(&pause_pane, cx);
                 }
                 cx.notify();
             }));

@@ -114,3 +114,101 @@ fn enforces_stricter_stream_cap_on_relay_ssh_hosts() {
     );
     assert_eq!(stream::stream_cap_for_route(&Route::Local), 4);
 }
+
+#[test]
+fn explicit_target_never_silently_opens_another_device() {
+    let available = vec![
+        DisplayDescriptor {
+            id: "host".into(),
+            kind: DisplayKind::HostDisplay,
+            label: "Host Display".into(),
+            state: "ready".into(),
+            online: true,
+            serial: None,
+            model: Some("Linux".into()),
+            transport: None,
+            width: None,
+            height: None,
+        },
+        DisplayDescriptor {
+            id: "android:emulator-5554".into(),
+            kind: DisplayKind::AndroidDevice,
+            label: "Pixel 9".into(),
+            state: "device".into(),
+            online: true,
+            serial: Some("emulator-5554".into()),
+            model: Some("Pixel 9".into()),
+            transport: Some(AndroidTransport::Emulator),
+            width: None,
+            height: None,
+        },
+    ];
+    let remote = Route::Ssh("dev@box".into());
+    // `host:2` must stay `host:2` rather than falling back to the online Android device.
+    let multi = live::resolve_explicit_descriptor(&remote, "host:2", &available, true);
+    assert_eq!(multi.id, "host:2");
+    assert_eq!(multi.kind, DisplayKind::HostDisplay);
+    assert!(multi.online);
+
+    // An explicitly requested missing Android serial reports unavailable, never switches targets.
+    let missing =
+        live::resolve_explicit_descriptor(&remote, "android:missing-123", &available, true);
+    assert_eq!(missing.id, "android:missing-123");
+    assert!(!missing.online);
+    assert_eq!(missing.state, "unavailable");
+
+    // Local `host` mirroring is refused rather than opening an Android device.
+    let local_host =
+        live::resolve_explicit_descriptor(&Route::Local, "host", &available[1..], true);
+    assert_eq!(local_host.id, "host");
+    assert!(!local_host.online);
+}
+
+#[test]
+fn inventory_membership_prunes_unplugged_android_and_keeps_host_subdisplays() {
+    let host_only = vec![DisplayDescriptor {
+        id: "host".into(),
+        kind: DisplayKind::HostDisplay,
+        label: "Host Display".into(),
+        state: "ready".into(),
+        online: true,
+        serial: None,
+        model: None,
+        transport: None,
+        width: None,
+        height: None,
+    }];
+    assert!(live::target_present_in_inventory("host", &host_only));
+    assert!(live::target_present_in_inventory("host:2", &host_only));
+    assert!(!live::target_present_in_inventory(
+        "android:emulator-5554",
+        &host_only
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn bounded_command_enforces_stdout_cap_and_wall_timeout() {
+    use std::time::Duration;
+
+    let mut noisy = sheprd_client::new_command("/bin/sh");
+    noisy.args(["-c", "dd if=/dev/zero bs=1024 count=64 2>/dev/null"]);
+    let err = discovery::run_bounded_command(noisy, 1024, Duration::from_secs(5))
+        .expect_err("must reject output over cap");
+    assert!(
+        matches!(err, sheprd_client::Error::ScriptOutputLimit),
+        "expected ScriptOutputLimit, got {err:?}"
+    );
+
+    let mut stalled = sheprd_client::new_command("/bin/sh");
+    stalled.args(["-c", "sleep 10"]);
+    let err = discovery::run_bounded_command(stalled, 1024, Duration::from_millis(200))
+        .expect_err("must abort stalled command");
+    assert!(
+        matches!(
+            err,
+            sheprd_client::Error::ScriptCancelled | sheprd_client::Error::ScriptTimeout
+        ),
+        "expected timeout/cancel, got {err:?}"
+    );
+}

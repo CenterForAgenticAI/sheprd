@@ -3,7 +3,9 @@
 
 use super::{
     actions::DetectedDisplayAction,
-    discovery::{self, build_remote_command, locate_local_acp, route_key, route_label},
+    discovery::{
+        self, build_remote_command, locate_local_acp, route_key, route_label, run_bounded_command,
+    },
     stream,
 };
 use crate::{
@@ -22,13 +24,17 @@ use sheprd_remote_control::control::machines::{
 };
 use std::{
     collections::{BTreeMap, HashMap},
-    process::Stdio,
     sync::{Arc, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
 const CACHE_TTL: Duration = Duration::from_millis(200);
 const MAX_CACHED: usize = 16;
+const BINDING_TTL: Duration = Duration::from_secs(60);
+/// Hard cap on stdout bytes read from `sheprd-acp display frame` (base64 JPEG + JSON envelope).
+const MAX_FRAME_REPLY_BYTES: u64 = ((MAX_FRAME_JPEG_BYTES as u64) * 4 / 3) + 4096;
+/// Hard wall-clock deadline for one `sheprd-acp display frame` capture.
+const FRAME_WALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct FrameCacheKey {
@@ -53,6 +59,10 @@ pub(crate) struct PaneDisplayState {
     pub(crate) route: Route,
     pub(crate) target: String,
     pub(crate) descriptor: DisplayDescriptor,
+    /// Phone-facing pane identifier (Herdr 1 ID, or `core_pane` / `tmux_pane`
+    /// for Herdr 2 panes so mobile clients match the daemon's chat IDs).
+    pub(crate) remote_pane_id: Option<String>,
+    pub(crate) updated_at: Instant,
 }
 
 #[derive(Default)]
@@ -77,6 +87,7 @@ pub(crate) fn registry_version(cx: &App) -> u64 {
 /// so paired phone frame requests can reach it.
 pub(crate) fn note_pane_target(
     pane_id: &str,
+    remote_pane_id: Option<String>,
     route: Route,
     descriptor: DisplayDescriptor,
     cx: &mut App,
@@ -85,7 +96,10 @@ pub(crate) fn note_pane_target(
     let live = cx.default_global::<LiveDisplays>();
     live.routes.insert(rkey, route.clone());
     let changed = live.panes.get(pane_id).is_none_or(|prev| {
-        prev.target != descriptor.id || prev.descriptor.state != descriptor.state
+        prev.route != route
+            || prev.target != descriptor.id
+            || prev.descriptor.state != descriptor.state
+            || prev.remote_pane_id != remote_pane_id
     });
     live.panes.insert(
         pane_id.to_owned(),
@@ -93,9 +107,65 @@ pub(crate) fn note_pane_target(
             route,
             target: descriptor.id.clone(),
             descriptor,
+            remote_pane_id,
+            updated_at: Instant::now(),
         },
     );
     if changed {
+        live.version = live.version.wrapping_add(1);
+    }
+}
+
+/// Removes `pane_id`'s display binding when its panel closes or has no target.
+pub(crate) fn unbind_pane(pane_id: &str, cx: &mut App) {
+    let Some(live) = cx.try_global::<LiveDisplays>() else {
+        return;
+    };
+    if !live.panes.contains_key(pane_id) {
+        return;
+    }
+    let live = cx.default_global::<LiveDisplays>();
+    live.panes.remove(pane_id);
+    live.last_entry_seq.remove(pane_id);
+    live.version = live.version.wrapping_add(1);
+}
+
+/// Returns whether `target` is satisfied by a fresh discovery list `fresh`.
+/// An explicit `host:<id>` target stays valid while a `HostDisplay` is present.
+pub(crate) fn target_present_in_inventory(target: &str, fresh: &[DisplayDescriptor]) -> bool {
+    if fresh.iter().any(|d| d.id == target) {
+        return true;
+    }
+    target.starts_with("host:") && fresh.iter().any(|d| d.kind == DisplayKind::HostDisplay)
+}
+
+/// Drops pane bindings on `rkey` whose target disappeared from a fresh discovery
+/// probe (e.g. an Android device was unplugged), and purges expired bindings.
+pub(crate) fn prune_missing_targets(rkey: &str, fresh: &[DisplayDescriptor], cx: &mut App) {
+    let Some(live) = cx.try_global::<LiveDisplays>() else {
+        return;
+    };
+    let now = Instant::now();
+    let needs_prune = live.panes.values().any(|binding| {
+        now.saturating_duration_since(binding.updated_at) >= BINDING_TTL
+            || (route_key(&binding.route) == rkey
+                && !target_present_in_inventory(&binding.target, fresh))
+    });
+    if !needs_prune {
+        return;
+    }
+    let live = cx.default_global::<LiveDisplays>();
+    let before = live.panes.len();
+    live.panes.retain(|_, binding| {
+        if now.saturating_duration_since(binding.updated_at) >= BINDING_TTL {
+            return false;
+        }
+        if route_key(&binding.route) == rkey {
+            return target_present_in_inventory(&binding.target, fresh);
+        }
+        true
+    });
+    if live.panes.len() != before {
         live.version = live.version.wrapping_add(1);
     }
 }
@@ -147,6 +217,93 @@ pub(crate) fn last_action(route: &Route, target: &str, cx: &App) -> Option<Machi
     let key = (route_key(route), target.to_owned());
     cx.try_global::<LiveDisplays>()
         .and_then(|live| live.actions.get(&key).cloned())
+}
+
+/// Builds a descriptor for an explicitly requested display target without ever
+/// silently substituting a different device (for example honoring `host:2` when
+/// host discovery only advertises `host`, or reporting an unavailable explicit target).
+pub(crate) fn resolve_explicit_descriptor(
+    route: &Route,
+    target_id: &str,
+    available: &[DisplayDescriptor],
+    probed: bool,
+) -> DisplayDescriptor {
+    if let Some(found) = available.iter().find(|d| d.id == target_id) {
+        return found.clone();
+    }
+    match DisplayTargetSpec::parse(target_id) {
+        Ok(DisplayTargetSpec::Host { display_id }) => {
+            if matches!(route, Route::Local) {
+                return DisplayDescriptor {
+                    id: target_id.to_owned(),
+                    kind: DisplayKind::HostDisplay,
+                    label: "Local desktop disabled".into(),
+                    state: "unavailable".into(),
+                    online: false,
+                    serial: None,
+                    model: None,
+                    transport: None,
+                    width: None,
+                    height: None,
+                };
+            }
+            let host_ready = !probed
+                || available
+                    .iter()
+                    .any(|d| d.kind == DisplayKind::HostDisplay && d.online);
+            let label = match display_id {
+                Some(ref id) => format!("Host Display ({id})"),
+                None => "Host Display".into(),
+            };
+            DisplayDescriptor {
+                id: target_id.to_owned(),
+                kind: DisplayKind::HostDisplay,
+                label,
+                state: if host_ready { "ready" } else { "unavailable" }.into(),
+                online: host_ready,
+                serial: None,
+                model: available
+                    .iter()
+                    .find(|d| d.kind == DisplayKind::HostDisplay)
+                    .and_then(|d| d.model.clone()),
+                transport: None,
+                width: None,
+                height: None,
+            }
+        }
+        Ok(DisplayTargetSpec::Android { serial }) => {
+            let still_probing = !probed;
+            DisplayDescriptor {
+                id: target_id.to_owned(),
+                kind: DisplayKind::AndroidDevice,
+                label: serial.clone(),
+                state: if still_probing {
+                    "connecting"
+                } else {
+                    "unavailable"
+                }
+                .into(),
+                online: still_probing,
+                serial: Some(serial),
+                model: None,
+                transport: None,
+                width: None,
+                height: None,
+            }
+        }
+        Err(_) => DisplayDescriptor {
+            id: target_id.to_owned(),
+            kind: DisplayKind::HostDisplay,
+            label: target_id.to_owned(),
+            state: "unavailable".into(),
+            online: false,
+            serial: None,
+            model: None,
+            transport: None,
+            width: None,
+            height: None,
+        },
+    }
 }
 
 /// Resolves the best default display from `available` given optional `adb` transcript hints.
@@ -244,16 +401,27 @@ pub(crate) fn remote_snapshot(
 
     if let Some(live) = cx.try_global::<LiveDisplays>() {
         let now = Instant::now();
-        for (pane_id, binding) in &live.panes {
+        for binding in live.panes.values() {
+            if now.saturating_duration_since(binding.updated_at) >= BINDING_TTL {
+                continue;
+            }
             let rkey = route_key(&binding.route);
-            let host_id = if rkey == "local" {
-                None
+            let key = (rkey.clone(), binding.target.clone());
+            // Never revive a display that disappeared from a fresh discovery probe.
+            let allow_insert = if let Some(probed) = discovery::probed_displays(&rkey, cx) {
+                target_present_in_inventory(&binding.target, &probed)
             } else {
-                Some(rkey.clone())
+                !discovery::has_probed_route(&rkey, cx)
             };
-            let entry = by_key
-                .entry((rkey.clone(), binding.target.clone()))
-                .or_insert_with(|| DisplaySession {
+            let entry = if let Some(existing) = by_key.get_mut(&key) {
+                existing
+            } else if allow_insert {
+                let host_id = if rkey == "local" {
+                    None
+                } else {
+                    Some(rkey.clone())
+                };
+                by_key.entry(key).or_insert_with(|| DisplaySession {
                     id: make_session_id(&rkey, &binding.target),
                     target: binding.target.clone(),
                     kind: match binding.descriptor.kind {
@@ -272,9 +440,15 @@ pub(crate) fn remote_snapshot(
                     panes: Vec::new(),
                     action_seq: 0,
                     last_action: None,
-                });
-            if entry.panes.len() < MAX_LINKS_PER_MACHINE && !entry.panes.contains(pane_id) {
-                entry.panes.push(pane_id.clone());
+                })
+            } else {
+                continue;
+            };
+            if let Some(remote_pane) = binding.remote_pane_id.as_ref()
+                && entry.panes.len() < MAX_LINKS_PER_MACHINE
+                && !entry.panes.contains(remote_pane)
+            {
+                entry.panes.push(remote_pane.clone());
             }
         }
 
@@ -432,9 +606,11 @@ pub(crate) fn capture_one_shot(
     since: Option<String>,
 ) -> Result<CapturedFrame, FrameFailure> {
     let target_arg = target.as_arg();
-    let output = match route {
+    let _chan: Option<sheprd_client::SshChannel>;
+    let cmd = match route {
         Route::Local => {
             let program = locate_local_acp().ok_or(FrameFailure::Unavailable)?;
+            _chan = None;
             let mut cmd = sheprd_client::new_command(&program);
             cmd.args([
                 "display",
@@ -449,10 +625,7 @@ pub(crate) fn capture_one_shot(
             if let Some(ref hash) = since {
                 cmd.args(["--since", hash]);
             }
-            cmd.stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-                .map_err(|_| FrameFailure::Unavailable)?
+            cmd
         }
         Route::Ssh(host) => {
             let mut args = format!(
@@ -466,18 +639,16 @@ pub(crate) fn capture_one_shot(
                 args.push_str(&sheprd_client::shell_quote(hash));
             }
             let script = crate::chat::remote_program_script(&args);
-            let (mut cmd, _chan) = sheprd_client::shared_script_command_until(
+            let (cmd, chan) = sheprd_client::shared_script_command_until(
                 host,
                 &script,
                 sheprd_client::SshLane::Quick,
-                Instant::now() + Duration::from_secs(12),
+                Instant::now() + FRAME_WALL_TIMEOUT,
                 || false,
             )
             .map_err(|_| FrameFailure::Unavailable)?;
-            cmd.stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-                .map_err(|_| FrameFailure::Unavailable)?
+            _chan = chan;
+            cmd
         }
         Route::Remote(connect) => {
             let mut args = format!(
@@ -492,20 +663,15 @@ pub(crate) fn capture_one_shot(
             }
             let script = crate::chat::remote_program_script(&args);
             let stop = AtomicBool::new(false);
-            let mut cmd = build_remote_command(connect, &script, &stop)
-                .map_err(|_| FrameFailure::Unavailable)?;
-            cmd.stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .output()
-                .map_err(|_| FrameFailure::Unavailable)?
+            _chan = None;
+            build_remote_command(connect, &script, &stop).map_err(|_| FrameFailure::Unavailable)?
         }
     };
 
-    if !output.status.success() {
-        return Err(FrameFailure::Unavailable);
-    }
+    let stdout = run_bounded_command(cmd, MAX_FRAME_REPLY_BYTES, FRAME_WALL_TIMEOUT)
+        .map_err(|_| FrameFailure::Unavailable)?;
     let reply: OneFrameReply =
-        serde_json::from_slice(&output.stdout).map_err(|_| FrameFailure::Unavailable)?;
+        serde_json::from_slice(&stdout).map_err(|_| FrameFailure::Unavailable)?;
     if !reply.ok || reply.width == 0 || reply.height == 0 {
         return Err(FrameFailure::Unavailable);
     }

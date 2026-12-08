@@ -115,26 +115,26 @@ impl SharedStream {
 
     fn shutdown(&self) {
         self.stop.store(true, Ordering::Release);
-        // Dropping stdin closes the remote `sheprd-acp display stream` cleanly on EOF.
+        // Dropping stdin first signals `sheprd-acp display stream` to stop its
+        // capture children cleanly via its own `ChildGuard` on stdin EOF.
         let _ = self
             .stdin
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(mut child) = self
+        let child = self
             .child
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-        let _ = self
+            .take();
+        let ssh_channel = self
             ._ssh_channel
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        if let Some(child) = child {
+            reap_stream_child_async(child, ssh_channel);
+        }
     }
 
     fn update_spec(&self, spec: StreamSpec) {
@@ -485,6 +485,7 @@ fn run_process_stream(
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = ssh_channel;
 
+    crate::owned_process::isolate(&mut cmd);
     let mut child = match cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -498,8 +499,7 @@ fn run_process_stream(
         }
     };
     let Some(stdout) = child.stdout.take() else {
-        let _ = child.kill();
-        let _ = child.wait();
+        reap_stream_child(child, None);
         set_status(
             &shared,
             StreamStatus::Failed("missing display stream stdout".into()),
@@ -529,9 +529,63 @@ fn run_process_stream(
     shared.shutdown();
 }
 
-/// Reads handshake + `SHFM` frames from `reader` with rate limiting and JPEG
-/// decompression-bomb validation.
-fn consume_stream<R: Read>(
+/// Gives a stream child a short grace period to exit cleanly on stdin EOF
+/// (so `sheprd-acp` can reap its capture tools via `ChildGuard`), then terminates
+/// and kills the entire owned process tree before reaping the child.
+fn reap_stream_child(mut child: Child, _ssh_channel: Option<sheprd_client::SshChannel>) {
+    let eof_deadline = Instant::now() + Duration::from_millis(450);
+    while Instant::now() < eof_deadline {
+        if crate::owned_process::exited(&mut child).unwrap_or(true) {
+            let _ = child.wait();
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    crate::owned_process::terminate(&child);
+    let term_deadline = Instant::now() + Duration::from_millis(200);
+    while Instant::now() < term_deadline {
+        if crate::owned_process::exited(&mut child).unwrap_or(true) {
+            let _ = child.wait();
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    crate::owned_process::kill(&mut child);
+    let _ = child.wait();
+}
+
+fn reap_stream_child_async(child: Child, ssh_channel: Option<sheprd_client::SshChannel>) {
+    let slot = Arc::new(Mutex::new(Some((child, ssh_channel))));
+    let worker_slot = slot.clone();
+    if thread::Builder::new()
+        .name("sheprd-disp-reap".into())
+        .spawn(move || {
+            if let Some((child, ssh_channel)) = worker_slot
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                reap_stream_child(child, ssh_channel);
+            }
+        })
+        .is_err()
+        && let Some((child, ssh_channel)) =
+            slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+    {
+        reap_stream_child(child, ssh_channel);
+    }
+}
+
+enum StreamPacket {
+    Heartbeat(FrameHeader),
+    Frame(FrameHeader, Vec<u8>),
+    Eof,
+    Error(String),
+}
+
+/// Reads handshake + `SHFM` frames from `reader` with rate limiting, timed
+/// deferred-frame publication, and JPEG decompression-bomb validation.
+fn consume_stream<R: Read + Send + 'static>(
     mut reader: R,
     initial_spec: StreamSpec,
     shared: &Arc<SharedStream>,
@@ -583,6 +637,52 @@ fn consume_stream<R: Read>(
 
     set_status(shared, StreamStatus::Streaming, wake);
 
+    // Read framed headers/payloads on a dedicated thread so the main loop can
+    // wake on `recv_timeout` to publish deferred frames right as their rate
+    // window opens rather than waiting for the 5-second heartbeat.
+    let (pkt_tx, pkt_rx) = mpsc::sync_channel::<StreamPacket>(2);
+    let reader_stop = shared.clone();
+    let _ = thread::Builder::new()
+        .name("sheprd-disp-read".into())
+        .spawn(move || {
+            loop {
+                if reader_stop.stop.load(Ordering::Acquire) {
+                    return;
+                }
+                let mut header_buf = [0u8; HEADER_LEN];
+                if let Err(err) = reader.read_exact(&mut header_buf) {
+                    let pkt = if err.kind() == ErrorKind::UnexpectedEof {
+                        StreamPacket::Eof
+                    } else {
+                        StreamPacket::Error(err.to_string())
+                    };
+                    let _ = pkt_tx.send(pkt);
+                    return;
+                }
+                let header = match decode_header(&header_buf) {
+                    Ok(h) => h,
+                    Err(err) => {
+                        let _ = pkt_tx.send(StreamPacket::Error(err.to_string()));
+                        return;
+                    }
+                };
+                if header.flags & FLAG_HEARTBEAT != 0 {
+                    if pkt_tx.send(StreamPacket::Heartbeat(header)).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+                let mut jpeg = vec![0u8; header.jpeg_len];
+                if let Err(err) = reader.read_exact(&mut jpeg) {
+                    let _ = pkt_tx.send(StreamPacket::Error(err.to_string()));
+                    return;
+                }
+                if pkt_tx.send(StreamPacket::Frame(header, jpeg)).is_err() {
+                    return;
+                }
+            }
+        });
+
     let mut seq = shared
         .latest
         .lock()
@@ -597,24 +697,31 @@ fn consume_stream<R: Read>(
         if shared.stop.load(Ordering::Acquire) || shared.is_expired() {
             break;
         }
-        let mut header_buf = [0u8; HEADER_LEN];
-        if let Err(err) = reader.read_exact(&mut header_buf) {
-            if let Some((hdr, bytes, quality)) = deferred.take() {
-                let _ = publish_frame(shared, wake, &mut seq, hdr, bytes, quality);
+        let spec = *shared
+            .desired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let wait = if deferred.is_some() {
+            let remaining = limiter.time_until_ready(stream_origin.elapsed(), spec.max_fps);
+            if remaining.is_zero() {
+                if let Some((hdr, bytes, quality)) = deferred.take() {
+                    if !publish_frame(shared, wake, &mut seq, hdr, bytes, quality) {
+                        return;
+                    }
+                    limiter.mark_published(stream_origin.elapsed());
+                }
+                Duration::from_millis(500)
+            } else {
+                remaining.clamp(Duration::from_millis(5), Duration::from_millis(500))
             }
-            if !shared.stop.load(Ordering::Acquire) && err.kind() != ErrorKind::UnexpectedEof {
-                set_status(shared, StreamStatus::Failed(err.to_string()), wake);
-                return;
-            }
-            break;
-        }
+        } else {
+            Duration::from_millis(500)
+        };
 
-        let header = match decode_header(&header_buf) {
-            Ok(h) => h,
-            Err(err) => {
-                set_status(shared, StreamStatus::Failed(err.to_string()), wake);
-                return;
-            }
+        let pkt = match pkt_rx.recv_timeout(wait) {
+            Ok(pkt) => pkt,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => StreamPacket::Eof,
         };
 
         let spec = *shared
@@ -623,61 +730,72 @@ fn consume_stream<R: Read>(
             .unwrap_or_else(PoisonError::into_inner);
         let elapsed = stream_origin.elapsed();
 
-        if header.flags & FLAG_HEARTBEAT != 0 {
-            if !limiter.record_budget(elapsed, HEADER_LEN, spec.max_fps) {
-                set_status(
-                    shared,
-                    StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
-                    wake,
+        match pkt {
+            StreamPacket::Eof => {
+                if let Some((hdr, bytes, quality)) = deferred.take() {
+                    let _ = publish_frame(shared, wake, &mut seq, hdr, bytes, quality);
+                }
+                break;
+            }
+            StreamPacket::Error(msg) => {
+                if let Some((hdr, bytes, quality)) = deferred.take() {
+                    let _ = publish_frame(shared, wake, &mut seq, hdr, bytes, quality);
+                }
+                if !shared.stop.load(Ordering::Acquire) {
+                    set_status(shared, StreamStatus::Failed(msg), wake);
+                    return;
+                }
+                break;
+            }
+            StreamPacket::Heartbeat(_header) => {
+                if !limiter.record_budget(elapsed, HEADER_LEN, spec.max_fps) {
+                    set_status(
+                        shared,
+                        StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
+                        wake,
+                    );
+                    return;
+                }
+                if deferred.is_some()
+                    && limiter.time_until_ready(elapsed, spec.max_fps).is_zero()
+                    && let Some((hdr, bytes, quality)) = deferred.take()
+                {
+                    if !publish_frame(shared, wake, &mut seq, hdr, bytes, quality) {
+                        return;
+                    }
+                    limiter.mark_published(elapsed);
+                }
+            }
+            StreamPacket::Frame(header, jpeg) => {
+                let verdict = limiter.check(
+                    elapsed,
+                    HEADER_LEN.saturating_add(header.jpeg_len),
+                    spec.max_fps,
                 );
-                return;
-            }
-            if let Some((hdr, bytes, quality)) = deferred.take()
-                && limiter.time_until_ready(elapsed, spec.max_fps).is_zero()
-            {
-                if !publish_frame(shared, wake, &mut seq, hdr, bytes, quality) {
+                if verdict == RateVerdict::Flood {
+                    set_status(
+                        shared,
+                        StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
+                        wake,
+                    );
                     return;
                 }
-                limiter.mark_published(elapsed);
-            }
-            continue;
-        }
-
-        let verdict = limiter.check(
-            elapsed,
-            HEADER_LEN.saturating_add(header.jpeg_len),
-            spec.max_fps,
-        );
-        if verdict == RateVerdict::Flood {
-            set_status(
-                shared,
-                StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
-                wake,
-            );
-            return;
-        }
-
-        let mut jpeg = vec![0u8; header.jpeg_len];
-        if let Err(err) = reader.read_exact(&mut jpeg) {
-            if !shared.stop.load(Ordering::Acquire) {
-                set_status(shared, StreamStatus::Failed(err.to_string()), wake);
-            }
-            return;
-        }
-        if jpeg.len() < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 {
-            continue;
-        }
-        match verdict {
-            RateVerdict::Accept => {
-                deferred = None;
-                if !publish_frame(shared, wake, &mut seq, header, jpeg, spec.quality) {
-                    return;
+                if jpeg.len() < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 {
+                    continue;
+                }
+                match verdict {
+                    RateVerdict::Accept => {
+                        deferred = None;
+                        if !publish_frame(shared, wake, &mut seq, header, jpeg, spec.quality) {
+                            return;
+                        }
+                    }
+                    RateVerdict::Defer => {
+                        deferred = Some((header, jpeg, spec.quality));
+                    }
+                    RateVerdict::Flood => return,
                 }
             }
-            RateVerdict::Defer => {
-                deferred = Some((header, jpeg, spec.quality));
-            }
-            RateVerdict::Flood => return,
         }
     }
 

@@ -137,9 +137,9 @@ pub(crate) fn stream_android<W: Write>(
         {
             return Ok(());
         }
-        if !emitter.handshake_sent()
-            && !control.is_stopped()
-            && stream_via_screenrecord(
+        if !control.is_stopped() {
+            adb::check_device_ready(serial)?;
+            if stream_via_screenrecord(
                 &adb_bin,
                 &ffmpeg,
                 serial,
@@ -148,14 +148,16 @@ pub(crate) fn stream_android<W: Write>(
                 emitter,
             )
             .is_ok()
-        {
-            return Ok(());
+            {
+                return Ok(());
+            }
         }
     }
 
     if control.is_stopped() {
         return Ok(());
     }
+    adb::check_device_ready(serial)?;
     adb::stream_raw_screencap(serial, control, emitter)
 }
 
@@ -208,7 +210,6 @@ fn stream_via_scrcpy<W: Write>(
         return Err(Error::Decode("could not push scrcpy-server".into()));
     }
 
-    let mut emitted_any = false;
     while !control.is_stopped() {
         let gen_start = control.generation();
         let spec = control.spec();
@@ -242,15 +243,15 @@ fn stream_via_scrcpy<W: Write>(
             emitter,
         )?;
         producer.kill_and_wait();
-        emitted_any |= got;
-        if !emitted_any {
+        let reconfigured = control.generation() != gen_start;
+        if !got && !reconfigured && !control.is_stopped() {
             return Err(Error::Decode(
                 "scrcpy-server produced no video frames".into(),
             ));
         }
-        if control.generation() == gen_start && !control.is_stopped() {
-            // Stream ended unexpectedly; break to let caller report or fall back.
-            break;
+        if !reconfigured && !control.is_stopped() {
+            // Stream ended unexpectedly without a reconfigure; let caller fall back.
+            return Err(Error::Decode("scrcpy-server stream ended".into()));
         }
     }
     Ok(())
@@ -264,7 +265,6 @@ fn stream_via_screenrecord<W: Write>(
     control: Arc<StreamControl>,
     emitter: &mut FrameEmitter<W>,
 ) -> Result<(), Error> {
-    let mut emitted_any = false;
     while !control.is_stopped() {
         let gen_start = control.generation();
         let spec = control.spec();
@@ -304,8 +304,8 @@ fn stream_via_screenrecord<W: Write>(
             emitter,
         )?;
         producer.kill_and_wait();
-        emitted_any |= got;
-        if !emitted_any {
+        let reconfigured = control.generation() != gen_start;
+        if !got && !reconfigured && !control.is_stopped() {
             return Err(Error::Decode(
                 "screenrecord produced no video frames".into(),
             ));
@@ -429,7 +429,7 @@ pub(crate) fn read_mjpeg_pipe<R: Read + Send + 'static, W: Write>(
         if max_duration.is_some_and(|d| started.elapsed() >= d) {
             break;
         }
-        match rx.recv_timeout(Duration::from_millis(250)) {
+        match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(jpeg) => {
                 let Some((w, h)) = jpeg_sof_dimensions(&jpeg) else {
                     continue;

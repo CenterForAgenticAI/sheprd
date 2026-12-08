@@ -83,13 +83,13 @@ pub(super) fn serve(
             );
         }
         DisplayOp::Open { target, pane, host } => {
-            if DisplayTargetSpec::parse(&target).is_err() {
+            let Ok(parsed_target) = DisplayTargetSpec::parse(&target) else {
                 incoming.respond(Response::error(
                     ErrorCode::InvalidRequest,
                     "Target must be `host`, `host:ID`, or `android:SERIAL`",
                 ));
                 return;
-            }
+            };
             let caller_pane = caller.pane_id.clone();
             let resp = in_window(&caller, cx, move |view, window, cx| {
                 let pane_id = pane
@@ -102,7 +102,24 @@ pub(super) fn serve(
                     Ok(pair) => pair,
                     Err(resp) => return resp,
                 };
-                view.open_chat_display_panel(&pane_id, route, target.clone(), cx);
+                if matches!(route, Route::Local)
+                    && matches!(parsed_target, DisplayTargetSpec::Host { .. })
+                {
+                    return Response::error(
+                        ErrorCode::InvalidRequest,
+                        "Local desktop mirroring is disabled; specify `android:SERIAL` or pass `--host <remote>`",
+                    );
+                }
+                let rkey = discovery::route_key(&route);
+                if let Some(probed) = discovery::probed_displays(&rkey, cx)
+                    && !live::target_present_in_inventory(&target, &probed)
+                {
+                    return Response::error(
+                        ErrorCode::NotFound,
+                        format!("Display `{target}` was not found on this host"),
+                    );
+                }
+                view.open_chat_display_panel(&pane_id, route, target.clone(), true, cx);
                 Response::Display {
                     reply: Reply::Opened {
                         pane: pane_id,

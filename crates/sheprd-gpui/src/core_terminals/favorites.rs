@@ -27,6 +27,23 @@ impl super::CoreTerminals {
                 .map(|terminal| (*tab, terminal.clone()))
         })
     }
+
+    /// Translates a desktop pane key (`pane-1`, `core:t1`, `core@…`) into the
+    /// phone-facing pane ID published by `sheprd-remote-control`.
+    pub(crate) fn remote_pane_id(&self, key: &str) -> Option<String> {
+        if !key.starts_with("core:") && !key.starts_with("core@") {
+            return Some(key.to_owned());
+        }
+        let (tab, terminal) = self.terminal_keyed(key)?;
+        if terminal.is_tmux() {
+            return Some(sheprd_remote_control::control::favorites::tmux_pane(
+                terminal.as_str(),
+            ));
+        }
+        let host = self.host_of(tab);
+        let core = self.backend_of(&host)?.core();
+        Some(core_pane(&core.hello().core.id, terminal.as_str()))
+    }
 }
 
 impl SheprdWindow {
