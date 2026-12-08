@@ -77,6 +77,10 @@ internal class PairingFlow(
             }
         }
 
+        if (!pc.matches(result.fingerprint)) {
+            error("The computer's identity changed during pairing.")
+        }
+
         onState(PairingState.WaitingApproval(result.computer, result.code))
 
         val relayRecord = result.offer.relay
@@ -209,6 +213,9 @@ internal class PairingFlow(
             when (status.state) {
                 "approved" -> {
                     val deviceId = status.device ?: error("Missing device id")
+                    if (status.fingerprint != null && status.fingerprint != fingerprint) {
+                        error("The computer's certificate changed during pairing.")
+                    }
                     runCatching { relayManager.saveKeys(deviceId, relayKeys) }
                     val origins = status.origins
                         ?.filter { it.startsWith("https://") }
@@ -218,7 +225,7 @@ internal class PairingFlow(
                         device = deviceId,
                         name = status.computer ?: computerLabel,
                         origins = origins,
-                        fingerprint = status.fingerprint ?: fingerprint,
+                        fingerprint = fingerprint,
                         keyKind = key.kind,
                         keyRef = key.keyRef,
                         relay = relayRecord,

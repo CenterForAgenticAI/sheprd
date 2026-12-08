@@ -33,6 +33,8 @@ import org.sheprd.nearby.NearbySas
 import java.net.Inet4Address
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * Discovers computers advertising Sheprd nearby over:
@@ -46,13 +48,15 @@ class NearbyDiscovery(private val context: Context) {
     val computers: StateFlow<List<NearbyComputer>> = _computers.asStateFlow()
 
     private val nsdManager: NsdManager? = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
-    private val callbackExecutor = Executors.newSingleThreadExecutor()
+    private val callbackExecutor = Executors.newSingleThreadScheduledExecutor()
     private var nsdListener: NsdManager.DiscoveryListener? = null
     private val serviceInfoCallbacks = LinkedHashMap<String, NsdManager.ServiceInfoCallback>()
     private val legacyResolveQueue = ArrayDeque<NsdServiceInfo>()
     private var legacyResolving = false
 
     private var bleCallback: ScanCallback? = null
+    private var bleExpiryTask: ScheduledFuture<*>? = null
+    private val bleLastSeenMs = HashMap<String, Long>()
     private val lastBleProbeMs = HashMap<String, Long>()
     private val activeGatts = LinkedHashMap<String, BluetoothGatt>()
     private val discovered = LinkedHashMap<String, NearbyComputer>()
@@ -214,6 +218,12 @@ class NearbyDiscovery(private val context: Context) {
             discovered.values.removeAll {
                 it.route is NearbyComputer.Route.Network && it.name == pc.name
             }
+            // If Wi-Fi now reports pairing closed, discard any older Bluetooth pairing sighting for this host.
+            if (!pc.pairing) {
+                discovered.values.removeAll {
+                    it.route is NearbyComputer.Route.Bluetooth && it.fingerprintPrefix == pc.fingerprintPrefix
+                }
+            }
             discovered[pc.id] = pc
             publishLocked()
         }
@@ -270,6 +280,7 @@ class NearbyDiscovery(private val context: Context) {
                 val device = result.device ?: return
                 val addr = device.address ?: return
                 val now = System.currentTimeMillis()
+                synchronized(bleLastSeenMs) { bleLastSeenMs[addr] = now }
                 val alreadyPairing = synchronized(discovered) {
                     discovered.values.any { it.route == NearbyComputer.Route.Bluetooth(addr) && it.pairing }
                 }
@@ -293,17 +304,45 @@ class NearbyDiscovery(private val context: Context) {
             override fun onScanFailed(errorCode: Int) {
                 Log.w(TAG, "BLE scan failed: $errorCode")
                 bleCallback = null
+                bleExpiryTask?.cancel(false)
+                bleExpiryTask = null
             }
         }
         bleCallback = callback
         return try {
             scanner.startScan(listOf(filter), settings, callback)
+            bleExpiryTask?.cancel(false)
+            bleExpiryTask = callbackExecutor.scheduleWithFixedDelay(
+                { expireSilentBluetooth() },
+                BLE_EXPIRY_CHECK_MS,
+                BLE_EXPIRY_CHECK_MS,
+                TimeUnit.MILLISECONDS,
+            )
             Log.d(TAG, "BLE scan started for ${NearbySas.BLE_SERVICE_UUID}")
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "BLE scan SecurityException", e)
             bleCallback = null
             false
+        }
+    }
+
+    private fun expireSilentBluetooth() {
+        val now = System.currentTimeMillis()
+        val staleAddresses = synchronized(bleLastSeenMs) {
+            val expired = bleLastSeenMs.entries
+                .filter { (_, seenAt) -> now - seenAt >= BLE_EXPIRY_MS }
+                .map { it.key }
+            expired.forEach { bleLastSeenMs.remove(it) }
+            expired.toSet()
+        }
+        if (staleAddresses.isEmpty()) return
+        synchronized(discovered) {
+            val removed = discovered.values.removeAll { pc ->
+                val route = pc.route
+                route is NearbyComputer.Route.Bluetooth && route.address in staleAddresses
+            }
+            if (removed) publishLocked()
         }
     }
 
@@ -318,7 +357,8 @@ class NearbyDiscovery(private val context: Context) {
                     return
                 }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    runCatching { gatt.discoverServices() }.onFailure { closeGatt(address, gatt) }
+                    val started = runCatching { gatt.discoverServices() }.getOrDefault(false)
+                    if (!started) closeGatt(address, gatt)
                 }
             }
 
@@ -332,7 +372,8 @@ class NearbyDiscovery(private val context: Context) {
                     closeGatt(address, gatt)
                     return
                 }
-                runCatching { gatt.readCharacteristic(infoChar) }.onFailure { closeGatt(address, gatt) }
+                val started = runCatching { gatt.readCharacteristic(infoChar) }.getOrDefault(false)
+                if (!started) closeGatt(address, gatt)
             }
 
             override fun onCharacteristicRead(
@@ -404,7 +445,9 @@ class NearbyDiscovery(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun closeGatt(address: String, gatt: BluetoothGatt) {
-        synchronized(activeGatts) { activeGatts.remove(address) }
+        synchronized(activeGatts) {
+            if (activeGatts[address] === gatt) activeGatts.remove(address)
+        }
         runCatching { gatt.disconnect() }
         runCatching { gatt.close() }
     }
@@ -413,6 +456,8 @@ class NearbyDiscovery(private val context: Context) {
     fun stopBluetoothScan(): Boolean {
         val cb = bleCallback
         bleCallback = null
+        bleExpiryTask?.cancel(false)
+        bleExpiryTask = null
         if (cb != null) {
             runCatching {
                 val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
@@ -427,6 +472,7 @@ class NearbyDiscovery(private val context: Context) {
             runCatching { gatt.close() }
         }
         synchronized(lastBleProbeMs) { lastBleProbeMs.clear() }
+        synchronized(bleLastSeenMs) { bleLastSeenMs.clear() }
         return gatts.isNotEmpty()
     }
 
@@ -461,7 +507,9 @@ class NearbyDiscovery(private val context: Context) {
     companion object {
         private const val TAG = "SheprdNearby"
         private const val BLE_PROBE_COOLDOWN_MS = 3_000L
-        private const val BLE_RESOLVED_COOLDOWN_MS = 15_000L
+        private const val BLE_RESOLVED_COOLDOWN_MS = 10_000L
+        private const val BLE_EXPIRY_MS = 6_000L
+        private const val BLE_EXPIRY_CHECK_MS = 2_000L
 
         fun requiredBluetoothPermissions(): Array<String> =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

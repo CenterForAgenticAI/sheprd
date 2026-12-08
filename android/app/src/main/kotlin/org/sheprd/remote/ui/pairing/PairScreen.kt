@@ -111,11 +111,16 @@ fun PairSheet(
         }
     }
 
-    DisposableEffect(Unit) {
-        fleet.nearby.startMdns()
-        if (fleet.nearby.hasBluetoothPermissions()) {
-            fleet.nearby.startBluetoothScan()
+    LaunchedEffect(pairingState) {
+        if (pairingState is PairingState.Idle) {
+            fleet.nearby.startMdns()
+            if (fleet.nearby.hasBluetoothPermissions()) {
+                fleet.nearby.startBluetoothScan()
+            }
         }
+    }
+
+    DisposableEffect(Unit) {
         onDispose {
             fleet.nearby.stopAll()
             fleet.resetPairing()

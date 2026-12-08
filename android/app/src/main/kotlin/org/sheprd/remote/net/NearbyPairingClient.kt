@@ -140,7 +140,8 @@ object NearbyPairingClient {
                         Log.d(TAG, "BLE connected to $address; requesting MTU")
                         val requested = runCatching { gatt.requestMtu(512) }.getOrDefault(false)
                         if (!requested) {
-                            runCatching { gatt.discoverServices() }.onFailure { failAll(it) }
+                            val started = runCatching { gatt.discoverServices() }.getOrDefault(false)
+                            if (!started) failAll(IllegalStateException("Could not start Bluetooth service discovery."))
                         }
                     }
                     BluetoothProfile.STATE_DISCONNECTED -> {
@@ -154,7 +155,8 @@ object NearbyPairingClient {
                     mtuChunkSize = (mtu - 3).coerceIn(20, 509)
                 }
                 Log.d(TAG, "BLE MTU=$mtu (chunk=$mtuChunkSize); discovering services")
-                runCatching { gatt.discoverServices() }.onFailure { failAll(it) }
+                val started = runCatching { gatt.discoverServices() }.getOrDefault(false)
+                if (!started) failAll(IllegalStateException("Could not start Bluetooth service discovery."))
             }
 
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -292,7 +294,7 @@ object NearbyPairingClient {
         sas: NearbySas,
     ): NearbySas.Result = withContext(Dispatchers.IO) {
         val origin = formatOrigin(host, port)
-        val client = buildCodeAuthHttpClient()
+        val client = codeAuthHttpClient
 
         fun post(path: String, body: String): String {
             val req = Request.Builder()
@@ -360,8 +362,8 @@ object NearbyPairingClient {
         gatt.writeDescriptor(descriptor)
     }
 
-    /** Ephemeral client accepting any cert solely for the SAS-code-authenticated `/api/nearby/{start,reveal}` calls. */
-    private fun buildCodeAuthHttpClient(): OkHttpClient {
+    /** Shared client accepting any cert solely for the SAS-code-authenticated `/api/nearby/{start,reveal}` calls. */
+    private val codeAuthHttpClient: OkHttpClient by lazy {
         val trustAll = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
@@ -370,7 +372,7 @@ object NearbyPairingClient {
         val ssl = SSLContext.getInstance("TLS").apply {
             init(null, arrayOf(trustAll), SecureRandom())
         }
-        return OkHttpClient.Builder()
+        OkHttpClient.Builder()
             .sslSocketFactory(ssl.socketFactory, trustAll)
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(8, TimeUnit.SECONDS)
