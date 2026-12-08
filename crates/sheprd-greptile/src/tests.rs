@@ -736,6 +736,32 @@ fn token_renewal_saves_only_while_the_renewed_credential_is_still_saved() {
             .is_none()
     );
     assert!(read_saved(Store::File, dir.path()).unwrap().is_none());
+
+    // Another sign-in meanwhile stops the request rather than handing the
+    // new account's token to settings made for the old one.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    let base = spawn_mock_server(move |_, _, _| {
+        let other = SavedCredential::ApiKey {
+            token: SecretString::from("other_account_key".to_owned()),
+            organization: None,
+            label: None,
+        };
+        save(Store::File, &path, Some(&other)).unwrap();
+        (200, "application/json", token_reply())
+    });
+    save(
+        Store::File,
+        dir.path(),
+        Some(&expiring_oauth(format!("{base}/token"))),
+    )
+    .unwrap();
+    assert!(matches!(
+        resolve_fresh_with_env(Store::File, dir.path(), true, None),
+        Err(Error::CredentialChanged)
+    ));
+    let saved = read_saved(Store::File, dir.path()).unwrap().unwrap();
+    assert_eq!(saved.bearer().expose_secret(), "other_account_key");
 }
 
 #[test]

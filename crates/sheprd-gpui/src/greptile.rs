@@ -156,6 +156,11 @@ impl GreptileStore {
                 self.signed_in = Some(false);
                 false
             }
+            // Another sign-in replaced this one meanwhile: check it again.
+            Err(sheprd_greptile::Error::CredentialChanged) => {
+                self.signed_in = None;
+                false
+            }
             Err(error) => {
                 tracing::debug!(
                     category = "greptile",

@@ -13,6 +13,8 @@ pub enum Error {
     Authentication,
     #[error("Greptile request cancelled")]
     Cancelled,
+    #[error("the Greptile sign-in changed during the request; try again")]
+    CredentialChanged,
     #[error("Greptile credential store: {0}")]
     Credentials(#[from] sheprd_credentials::Error),
     #[error("Greptile denied access to this resource")]

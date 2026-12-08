@@ -273,8 +273,10 @@ pub fn resolve(store: Store, directory: &Path) -> Result<Option<ResolvedCredenti
 /// request reports the server's answer rather than a refresh error.
 ///
 /// The renewal is saved only while the stored credential is still the one it
-/// renewed: after a sign-out or another sign-in meanwhile, the caller gets
-/// what is stored now instead, so a background request never undoes either.
+/// renewed, so a background request never undoes a sign-out or another
+/// sign-in made meanwhile. Nor does it carry on with the new account: the
+/// caller's settings may name the old one's server, so a replaced credential
+/// is [`Error::CredentialChanged`] and a removed one is `None`.
 pub fn resolve_fresh(
     store: Store,
     directory: &Path,
@@ -305,10 +307,12 @@ pub(crate) fn resolve_fresh_with_env(
     };
     let _writing = write_lock();
     let renewed = resolved.credential.bearer().expose_secret();
-    let unchanged = read_saved(store, directory)?
-        .is_some_and(|saved| saved.bearer().expose_secret() == renewed);
-    if !unchanged {
-        return resolve_with_env(store, directory, env_key);
+    match read_saved(store, directory)? {
+        None => return Ok(None),
+        Some(saved) if saved.bearer().expose_secret() != renewed => {
+            return Err(Error::CredentialChanged);
+        }
+        Some(_) => {}
     }
     if let Err(error) = save_unlocked(store, directory, Some(&refreshed)) {
         tracing::debug!(
