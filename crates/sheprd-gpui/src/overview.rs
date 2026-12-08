@@ -86,6 +86,23 @@ pub enum Error {
     ReplyScript(#[source] sheprd_client::Error),
 }
 
+/// Which inline reply surface currently owns the shared `inline_reply` draft,
+/// keyed by [`selection::Pick`] so drafts never leak to another agent or across
+/// twin agents sharing a checkout and name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum InlineReplyOwner {
+    Row(selection::Pick),
+    Drawer(selection::Pick),
+}
+
+impl InlineReplyOwner {
+    pub(super) fn pick(&self) -> &selection::Pick {
+        match self {
+            Self::Row(pick) | Self::Drawer(pick) => pick,
+        }
+    }
+}
+
 /// The page's own state in a window.
 pub(crate) struct Page {
     /// When each agent entered its state.
@@ -103,8 +120,8 @@ pub(crate) struct Page {
     group_by: filter::GroupBy,
     /// Inline quick-reply input shared by blocked row strips and the bottom peek drawer.
     inline_reply: Entity<crate::search_input::SearchInput>,
-    /// The row currently targeted by an inline blocked reply strip (when not using the drawer).
-    inline_reply_row: Option<Key>,
+    /// The surface and exact agent (`Pick`) that currently owns `inline_reply`.
+    inline_reply_owner: Option<InlineReplyOwner>,
     _inline_reply_changed: Subscription,
     /// The row whose snooze menu is open.
     menu: Option<Key>,
@@ -164,6 +181,7 @@ impl Page {
             &search,
             |this, input, _: &crate::search_input::Changed, cx| {
                 this.overview.search_words = filter::words(input.read(cx).text());
+                this.prune_overview_focus(cx);
                 cx.notify();
             },
         );
@@ -188,7 +206,7 @@ impl Page {
             status_filter: filter::StatusFilter::All,
             group_by: filter::GroupBy::Status,
             inline_reply,
-            inline_reply_row: None,
+            inline_reply_owner: None,
             _inline_reply_changed: inline_reply_changed,
             menu: None,
             snoozed_open: false,
@@ -424,30 +442,38 @@ impl SheprdWindow {
         });
         let revision = Marks::of(cx).map_or(0, Marks::revision);
         let sections = Sections::of(rows, Marks::of(cx), now);
+        let visible = self.overview_filter_sections(&sections);
         let unfolded = self.overview.idle_open;
-        if self.overview.selection.retain(
-            &sections
-                .active(unfolded)
-                .filter(|row| {
-                    let shown = self.overview.host_filter.as_deref();
-                    shown.is_none_or(|endpoint| row.endpoint == endpoint)
-                })
-                .map(Row::pick)
-                .collect::<Vec<_>>(),
-        ) {
+        let visible_picks: Vec<_> = visible
+            .displayed_active(self.overview.group_by, unfolded)
+            .into_iter()
+            .map(Row::pick)
+            .collect();
+        if self.overview.selection.retain(&visible_picks) {
             if self.overview.selection.is_empty() {
                 self.overview.batch_menu = false;
             }
             cx.notify();
         }
-        // An agent that closed takes its inspector with it; the host
-        // column comes back.
-        if self.overview.inspector.is_open() && self.inspected_row(&sections).is_none() {
+        // An agent that closed takes its peek drawer and any draft with it.
+        if self.overview.inspector.is_open() && self.inspected_row(&visible).is_none() {
             self.overview
                 .inspector
                 .set(false, crate::motion::now(), true);
             self.overview.inspected = None;
             self.overview.inspector_menu = false;
+            if matches!(
+                self.overview.inline_reply_owner,
+                Some(InlineReplyOwner::Drawer(_))
+            ) {
+                self.clear_inline_overview_reply(cx);
+            }
+            cx.notify();
+        }
+        if let Some(owner) = &self.overview.inline_reply_owner
+            && !visible.active(true).any(|row| row.pick() == *owner.pick())
+        {
+            self.clear_inline_overview_reply(cx);
             cx.notify();
         }
         let (needing, working) = (sections.needing(), sections.working.len());

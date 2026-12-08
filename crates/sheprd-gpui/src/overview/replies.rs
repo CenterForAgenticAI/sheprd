@@ -409,19 +409,29 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Focuses the inline reply field for `row`, clearing any draft for a
-    /// different row first.
-    pub(super) fn begin_inline_overview_reply(
-        &mut self,
-        key: super::Key,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.overview.inline_reply_row.as_ref() != Some(&key) {
+    /// Clears any in-progress inline reply draft and drops its owner.
+    pub(super) fn clear_inline_overview_reply(&mut self, cx: &mut Context<Self>) {
+        self.overview.inline_reply_owner = None;
+        if !self.overview.inline_reply.read(cx).text().is_empty() {
             self.overview
                 .inline_reply
                 .update(cx, |input, cx| input.clear(cx));
-            self.overview.inline_reply_row = Some(key);
+        }
+    }
+
+    /// Focuses the inline reply field for `owner` (a blocked row strip or the
+    /// bottom peek drawer), clearing any draft belonging to a different agent.
+    pub(super) fn focus_inline_overview_reply(
+        &mut self,
+        owner: super::InlineReplyOwner,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.overview.inline_reply_owner.as_ref() != Some(&owner) {
+            self.overview
+                .inline_reply
+                .update(cx, |input, cx| input.clear(cx));
+            self.overview.inline_reply_owner = Some(owner);
         }
         let focus = self.overview.inline_reply.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -429,13 +439,21 @@ impl SheprdWindow {
     }
 
     /// Queues the inline reply text directly for `row`, without opening the
-    /// modal reply dialog.
+    /// modal reply dialog. Refuses to send if the draft belongs to another agent.
     pub(super) fn submit_inline_overview_reply(
         &mut self,
         row: &Row,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self
+            .overview
+            .inline_reply_owner
+            .as_ref()
+            .is_none_or(|owner| owner.pick() != &row.pick())
+        {
+            return;
+        }
         let text = self.overview.inline_reply.read(cx).text().trim().to_owned();
         if text.is_empty() {
             return;
@@ -461,10 +479,7 @@ impl SheprdWindow {
             );
             return;
         }
-        self.overview
-            .inline_reply
-            .update(cx, |input, cx| input.clear(cx));
-        self.overview.inline_reply_row = None;
+        self.clear_inline_overview_reply(cx);
         self.poll_overview_replies(cx);
         self.focus_activity_section(window, cx);
         cx.notify();

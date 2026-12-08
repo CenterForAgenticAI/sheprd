@@ -114,9 +114,59 @@ impl Sections {
             .filter(|row| status.matches(row.state))
             .count()
     }
+
+    /// Active rows grouped by repository or host, in their first-seen group order.
+    pub(super) fn grouped_active(
+        &self,
+        group_by: GroupBy,
+        long_idle: bool,
+    ) -> Vec<(String, Vec<&Row>)> {
+        let mut groups: Vec<(String, Vec<&Row>)> = Vec::new();
+        for active in self.active(long_idle) {
+            let key = match group_by {
+                GroupBy::Repo => active
+                    .place
+                    .repository
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| active.workspace.clone()),
+                GroupBy::Host => active.host.clone(),
+                GroupBy::Status => String::new(),
+            };
+            match groups.iter_mut().find(|(name, _)| *name == key) {
+                Some((_, rows)) => rows.push(active),
+                None => groups.push((key, vec![active])),
+            }
+        }
+        groups
+    }
+
+    /// Active rows in the exact order they are drawn on screen for `group_by`,
+    /// shared by rendering, arrow-key stepping, and Shift-click range selection.
+    pub(super) fn displayed_active(&self, group_by: GroupBy, long_idle: bool) -> Vec<&Row> {
+        match group_by {
+            GroupBy::Status => self.active(long_idle).collect(),
+            GroupBy::Repo | GroupBy::Host => self
+                .grouped_active(group_by, long_idle)
+                .into_iter()
+                .flat_map(|(_, rows)| rows)
+                .collect(),
+        }
+    }
 }
 
 impl SheprdWindow {
+    /// Applies the active host, search, and status filters to `sections`.
+    pub(super) fn overview_filter_sections(&self, sections: &Sections) -> Sections {
+        let mut filtered = sections.clone();
+        if let Some(endpoint) = &self.overview.host_filter {
+            filtered.only_host(endpoint);
+        }
+        filtered.only_matching(&self.overview.search_words);
+        filtered.only_status(self.overview.status_filter);
+        filtered
+    }
+
     /// Sections narrowed by host and search, before the status pill, so the
     /// command bar's status pill counts stay meaningful while one is active.
     pub(super) fn overview_base_sections(&self, cx: &App) -> Sections {
@@ -168,13 +218,25 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Drops selection or an open peek drawer if the active filters hid it.
-    fn prune_overview_focus(&mut self, cx: &mut Context<Self>) {
-        self.overview.selection.clear();
-        self.overview.batch_menu = false;
+    /// Prunes selection, peek drawer, and inline draft when filters hide rows.
+    pub(super) fn prune_overview_focus(&mut self, cx: &mut Context<Self>) {
         let sections = self.overview_page_sections(cx);
+        let visible_picks: Vec<_> = sections
+            .displayed_active(self.overview.group_by, self.overview.idle_open)
+            .into_iter()
+            .map(Row::pick)
+            .collect();
+        self.overview.selection.retain(&visible_picks);
+        if self.overview.selection.is_empty() {
+            self.overview.batch_menu = false;
+        }
         if self.inspected_row(&sections).is_none() {
             self.close_overview_inspector(cx);
+        }
+        if let Some(owner) = &self.overview.inline_reply_owner
+            && !sections.active(true).any(|row| row.pick() == *owner.pick())
+        {
+            self.clear_inline_overview_reply(cx);
         }
     }
 }

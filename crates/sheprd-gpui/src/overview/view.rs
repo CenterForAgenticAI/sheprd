@@ -496,24 +496,9 @@ impl SheprdWindow {
                     }
                 }
                 GroupBy::Repo | GroupBy::Host => {
-                    let mut groups: Vec<(String, Vec<&Row>)> = Vec::new();
-                    for active in sections.active(self.overview.idle_open) {
-                        let key = match self.overview.group_by {
-                            GroupBy::Repo => active
-                                .place
-                                .repository
-                                .clone()
-                                .filter(|name| !name.is_empty())
-                                .unwrap_or_else(|| active.workspace.clone()),
-                            GroupBy::Host => active.host.clone(),
-                            GroupBy::Status => String::new(),
-                        };
-                        match groups.iter_mut().find(|(name, _)| *name == key) {
-                            Some((_, rows)) => rows.push(active),
-                            None => groups.push((key, vec![active])),
-                        }
-                    }
-                    for (label, rows) in groups {
+                    for (label, rows) in
+                        sections.grouped_active(self.overview.group_by, self.overview.idle_open)
+                    {
                         list = list.child(heading(look, label, Some(rows.len())));
                         for grouped in rows {
                             list = list.child(row(grouped, Shelf::Active, cx));

@@ -11,14 +11,15 @@ impl SheprdWindow {
         let pick = row.pick();
         self.overview.menu = None;
         if range {
-            // Only the rows the page shows: a range never reaches a host
-            // the chips hide.
+            // Match the exact order drawn on screen (including Repo/Host grouping
+            // and active filters) so ranges never include rows outside the range.
             let sections = self.overview_page_sections(cx);
-            let unfolded = self.overview.idle_open;
-            self.overview.selection.extend(
-                &pick,
-                &sections.active(unfolded).map(Row::pick).collect::<Vec<_>>(),
-            );
+            let order: Vec<_> = sections
+                .displayed_active(self.overview.group_by, self.overview.idle_open)
+                .into_iter()
+                .map(Row::pick)
+                .collect();
+            self.overview.selection.extend(&pick, &order);
         } else {
             self.overview.selection.toggle(&pick);
         }
@@ -31,7 +32,8 @@ impl SheprdWindow {
     /// The selected rows of `sections`, as the page drew them.
     fn overview_selected(&self, sections: &Sections) -> Vec<Row> {
         sections
-            .active(self.overview.idle_open)
+            .displayed_active(self.overview.group_by, self.overview.idle_open)
+            .into_iter()
             .filter(|row| self.overview.selection.contains(&row.pick()))
             .cloned()
             .collect()
@@ -55,6 +57,9 @@ impl SheprdWindow {
         }
         let theme = look.theme;
         let rows = self.overview_selected(sections);
+        if rows.is_empty() {
+            return None;
+        }
         let targets: Vec<(Key, State)> = rows
             .iter()
             .map(|row| (row.key.clone(), row.state))
@@ -73,10 +78,12 @@ impl SheprdWindow {
             .border_b_1()
             .border_color(rgb(theme.active))
             .bg(rgb(theme.surface))
-            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(fl!(
-                "overview-selected",
-                count = self.overview.selection.len()
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(fl!("overview-selected", count = rows.len())),
+            )
             .child(
                 pill(
                     "overview-batch-settle".to_owned(),

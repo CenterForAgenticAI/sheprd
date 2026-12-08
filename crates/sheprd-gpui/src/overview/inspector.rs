@@ -38,7 +38,20 @@ impl SheprdWindow {
         self.overview.menu = None;
         self.overview.inspector_menu = false;
         self.overview.host_popover = None;
-        self.overview.inspected = Some(row.pick());
+        let pick = row.pick();
+        let switched = self.overview.inspected.as_ref() != Some(&pick);
+        if switched
+            && matches!(
+                self.overview.inline_reply_owner,
+                Some(super::InlineReplyOwner::Drawer(_))
+            )
+        {
+            self.clear_inline_overview_reply(cx);
+        }
+        self.overview.inspected = Some(pick.clone());
+        if self.overview.inline_reply_owner.is_none() && row.reply_pane().is_some() {
+            self.overview.inline_reply_owner = Some(super::InlineReplyOwner::Drawer(pick));
+        }
         self.overview.inspector.set(true, motion::now(), false);
         self.refresh_overview_output(cx);
         cx.notify();
@@ -50,14 +63,20 @@ impl SheprdWindow {
         }
         self.overview.inspector.set(false, motion::now(), false);
         self.overview.inspector_menu = false;
+        if matches!(
+            self.overview.inline_reply_owner,
+            Some(super::InlineReplyOwner::Drawer(_))
+        ) {
+            self.clear_inline_overview_reply(cx);
+        }
         cx.notify();
     }
 
-    /// Moves the peek drawer to the row below, or above, as the list orders
-    /// them; with none inspected, to the first or last.
+    /// Moves the peek drawer to the row below, or above, in the exact order
+    /// the list draws them; with none inspected, to the first or last.
     fn step_overview_inspector(&mut self, down: bool, cx: &mut Context<Self>) {
         let sections = self.overview_page_sections(cx);
-        let order: Vec<&Row> = sections.active(self.overview.idle_open).collect();
+        let order = sections.displayed_active(self.overview.group_by, self.overview.idle_open);
         let Some(last) = order.len().checked_sub(1) else {
             return;
         };
@@ -103,21 +122,19 @@ impl SheprdWindow {
                 match event.keystroke.key.as_str() {
                     "enter" => {
                         let sections = self.overview_page_sections(cx);
-                        let target = self
-                            .overview
-                            .inline_reply_row
-                            .as_ref()
-                            .and_then(|key| {
-                                sections.active(true).find(|row| &row.key == key).cloned()
-                            })
-                            .or_else(|| self.inspected_row(&sections).map(|(row, _)| row.clone()));
+                        let target = self.overview.inline_reply_owner.as_ref().and_then(|owner| {
+                            sections
+                                .active(true)
+                                .find(|row| row.pick() == *owner.pick())
+                                .cloned()
+                        });
                         if let Some(row) = target {
                             self.submit_inline_overview_reply(&row, window, cx);
                         }
                         cx.stop_propagation();
                     }
                     "escape" => {
-                        self.overview.inline_reply_row = None;
+                        self.clear_inline_overview_reply(cx);
                         self.focus_activity_section(window, cx);
                         cx.notify();
                         cx.stop_propagation();
@@ -492,7 +509,9 @@ impl SheprdWindow {
         if row.reply_pane().is_some() {
             let reply_inline_row = row.clone();
             let reply_modal_row = row.clone();
-            let using_drawer_input = self.overview.inline_reply_row.is_none();
+            let drawer_owner = super::InlineReplyOwner::Drawer(row.pick());
+            let using_drawer_input =
+                self.overview.inline_reply_owner.as_ref() == Some(&drawer_owner);
             if using_drawer_input {
                 self.overview.inline_reply.update(cx, |input, cx| {
                     input.set_appearance(look.ui.clone(), theme.clone(), cx);
@@ -502,6 +521,8 @@ impl SheprdWindow {
                 using_drawer_input && self.overview.inline_reply.read(cx).focus.is_focused(window);
             let has_text =
                 using_drawer_input && !self.overview.inline_reply.read(cx).text().trim().is_empty();
+            let click_owner = drawer_owner.clone();
+            let submit_owner = drawer_owner;
 
             foot = foot
                 .child(
@@ -524,17 +545,9 @@ impl SheprdWindow {
                         .bg(rgb(theme.background))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|this, _, window, cx| {
+                            cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                if this.overview.inline_reply_row.is_some() {
-                                    this.overview.inline_reply_row = None;
-                                    this.overview
-                                        .inline_reply
-                                        .update(cx, |input, cx| input.clear(cx));
-                                }
-                                let focus = this.overview.inline_reply.read(cx).focus.clone();
-                                window.focus(&focus, cx);
-                                cx.notify();
+                                this.focus_inline_overview_reply(click_owner.clone(), window, cx);
                             }),
                         )
                         .when(using_drawer_input, |field| {
@@ -567,7 +580,7 @@ impl SheprdWindow {
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        if this.overview.inline_reply_row.is_none()
+                        if this.overview.inline_reply_owner.as_ref() == Some(&submit_owner)
                             && !this.overview.inline_reply.read(cx).text().trim().is_empty()
                         {
                             this.submit_inline_overview_reply(&reply_inline_row, window, cx);

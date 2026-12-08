@@ -237,11 +237,12 @@ impl SheprdWindow {
         let theme = look.theme;
         let blocked = look.status(AgentStatus::Blocked);
         let selector = format!("overview-excerpt-{}", row.key.selector());
-        let key_selector = row.key.selector();
+        let pick = row.pick();
+        let pick_selector = pick.selector();
         let can_reply = row.reply_pane().is_some();
-        let editing = can_reply && self.overview.inline_reply_row.as_ref() == Some(&row.key);
+        let owner = super::InlineReplyOwner::Row(pick);
+        let editing = can_reply && self.overview.inline_reply_owner.as_ref() == Some(&owner);
         let reply_row = row.clone();
-        let trigger_key = row.key.clone();
 
         if editing {
             self.overview.inline_reply.update(cx, |input, cx| {
@@ -270,12 +271,12 @@ impl SheprdWindow {
                 )
                 .when(editing, |bar| {
                     let send_row = reply_row.clone();
-                    let send_id = format!("overview-inline-send-{key_selector}");
+                    let send_id = format!("overview-inline-send-{pick_selector}");
                     let send_sel = send_id.clone();
                     bar.child(
                         div()
                             .id(SharedString::from(format!(
-                                "overview-inline-field-{key_selector}"
+                                "overview-inline-field-{pick_selector}"
                             )))
                             .w(px(210.))
                             .h(px(22.))
@@ -331,8 +332,9 @@ impl SheprdWindow {
                     )
                 })
                 .when(can_reply && !editing, |bar| {
-                    let trigger_id = format!("overview-inline-trigger-{key_selector}");
+                    let trigger_id = format!("overview-inline-trigger-{pick_selector}");
                     let trigger_sel = trigger_id.clone();
+                    let trigger_owner = owner.clone();
                     bar.child(
                         div()
                             .id(SharedString::from(trigger_id))
@@ -357,7 +359,7 @@ impl SheprdWindow {
                             .child(fl!("overview-inline-reply-placeholder"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.begin_inline_overview_reply(trigger_key.clone(), window, cx);
+                                this.focus_inline_overview_reply(trigger_owner.clone(), window, cx);
                             })),
                     )
                 }),
