@@ -182,6 +182,46 @@ fn refresh_host_targets_local_without_disturbing_selected_remote_host() {
     );
 }
 
+#[test]
+fn queued_refresh_is_cleared_and_not_dispatched_when_usage_is_disabled() {
+    let now = Instant::now();
+    let remote = Host::Ssh("me@box".into());
+    let (req_tx, req_rx) = std::sync::mpsc::sync_channel(4);
+    let (res_tx, res_rx) = std::sync::mpsc::channel();
+    let mut usage = Usage {
+        worker: Some(super::super::Worker {
+            requests: req_tx,
+            results: res_rx,
+        }),
+        ..Usage::default()
+    };
+
+    // Another host is currently being read when a local refresh is queued.
+    begin(&mut usage, &remote, now);
+    usage.refresh_host(Host::Local, now);
+    assert!(usage.busy_host(&Host::Local));
+
+    // User turns `[usage] show` off while the remote read is still in flight.
+    let disabled = UsageConfig {
+        show: false,
+        ..UsageConfig::default()
+    };
+    usage.poll(None, &disabled, &HashSet::new(), 1, true, now);
+    assert!(
+        !usage.busy_host(&Host::Local),
+        "disabling usage must clear queued refreshes immediately"
+    );
+
+    // Once the in-flight remote read finishes, the cancelled local refresh must not start.
+    res_tx.send(Message::Done(remote, Ok(()))).unwrap();
+    usage.poll(None, &disabled, &HashSet::new(), 1, true, now);
+    assert!(
+        req_rx.try_recv().is_err(),
+        "disabled usage must not dispatch a queued local refresh"
+    );
+    assert!(!usage.busy_host(&Host::Local));
+}
+
 /// Reads this machine's real sign-ins and prints what each provider found:
 /// `cargo test -p sheprd-usage live_local_usage -- --ignored --nocapture`.
 /// Prints windows, balances, and typed errors only, never credentials.

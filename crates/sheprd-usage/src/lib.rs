@@ -356,7 +356,10 @@ impl Usage {
                 .current()
                 .is_some_and(|entry| !entry.readings.is_empty());
         }
-        if self.busy.is_none() {
+        if !config.show {
+            self.queued = None;
+        }
+        if self.busy.is_none() && config.show {
             if let Some(queued) = self.queued.take() {
                 if self.dispatch_host(queued.clone(), config, granted, now) {
                     changed = true;
