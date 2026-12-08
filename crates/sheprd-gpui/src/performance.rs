@@ -13,6 +13,9 @@ mod native;
 #[cfg(windows)]
 #[path = "performance_native_windows.rs"]
 mod native;
+#[cfg(target_os = "linux")]
+#[path = "performance_native_linux.rs"]
+mod native;
 
 #[derive(Default, Debug, Clone, Copy)]
 pub(crate) struct Counts {
@@ -131,11 +134,18 @@ pub fn start(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
         let mut cache_cold = vec![];
         let mut hover = vec![];
         let mut scroll = vec![];
+        #[cfg(target_os = "linux")]
+        let mut linux_target: Option<native::Target> = None;
         for frame in 0..141 {
             timer.timer(Duration::from_millis(20)).await;
             let prepared = AnyWindowHandle::from(handle).update(cx, |root, window, cx| {
                 #[cfg(windows)]
                 let target = native::Target::acquire(window)?;
+                #[cfg(target_os = "linux")]
+                match &mut linux_target {
+                    Some(target) => target.set_scale(f64::from(window.scale_factor())),
+                    slot @ None => *slot = Some(native::Target::acquire(window)?),
+                }
                 if (1..=10).contains(&frame) {
                     root.downcast::<SheprdWindow>()
                         .map_err(|_| anyhow!("unexpected root"))?
@@ -161,7 +171,7 @@ pub fn start(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
             #[cfg(windows)]
             let (y, target) = y;
             let start = Instant::now();
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
             if frame > 0 {
                 let scroll = (frame > 80).then_some(if frame % 20 < 10 { -32 } else { 32 });
                 #[cfg(target_os = "macos")]
@@ -171,6 +181,11 @@ pub fn start(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
                 // that found the window.
                 #[cfg(windows)]
                 let dispatched = target.dispatch(y, scroll);
+                #[cfg(target_os = "linux")]
+                let dispatched = match &linux_target {
+                    Some(target) => target.dispatch(AnyWindowHandle::from(handle), y, scroll, cx),
+                    None => Err(anyhow!("missing Linux fixture target")),
+                };
                 if let Err(error) = dispatched {
                     eprintln!("PERF FAIL: {error:#}");
                     std::process::exit(1);

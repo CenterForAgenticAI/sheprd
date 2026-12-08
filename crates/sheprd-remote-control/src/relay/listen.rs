@@ -129,9 +129,14 @@ async fn session(
     let mut changed = relays.changed.subscribe();
     let mut pairing = relays.pairing_changed.subscribe();
     let mut revoked = state.auth().watch_revocations();
-    listener.set_dial_keys(dial_keys(relays, state)).await?;
+    let keys = dial_keys(relays, state);
+    listener.set_dial_keys(keys.clone()).await?;
     add_pairing(relays, &mut listener).await;
-    relays.set_install_links(endpoint, Some(info.install_links));
+    if info.install_links {
+        relays.set_install_keys(endpoint, keys);
+    } else {
+        relays.set_install_links(endpoint, Some(false));
+    }
     // The round trip first, so whoever sees `Listening` sees it too.
     relays.set_rtt(endpoint, Some(listener.rtt()));
     relays.set_status(endpoint, Status::Listening { rtt_ms: None });
@@ -156,9 +161,21 @@ async fn session(
                     }
                 });
             }
-            _ = changed.changed() => listener.set_dial_keys(dial_keys(relays, state)).await?,
+            _ = changed.changed() => {
+                let keys = dial_keys(relays, state);
+                listener.set_dial_keys(keys.clone()).await?;
+                if info.install_links {
+                    relays.set_install_keys(endpoint, keys);
+                }
+            }
             _ = pairing.changed() => add_pairing(relays, &mut listener).await,
-            _ = revoked.changed() => listener.set_dial_keys(dial_keys(relays, state)).await?,
+            _ = revoked.changed() => {
+                let keys = dial_keys(relays, state);
+                listener.set_dial_keys(keys.clone()).await?;
+                if info.install_links {
+                    relays.set_install_keys(endpoint, keys);
+                }
+            }
             _ = measure.tick() => relays.set_rtt(endpoint, Some(listener.rtt())),
             error = listener.closed() => return Err(Error::Client(error)),
         }

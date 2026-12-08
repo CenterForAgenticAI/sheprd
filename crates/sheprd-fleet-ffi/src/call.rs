@@ -105,6 +105,10 @@ pub enum Draft {
     },
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 /// The log after `apply` or `seal`, and what it tells this phone.
 #[derive(Debug, Serialize)]
 struct Replica {
@@ -114,6 +118,11 @@ struct Replica {
     applied: usize,
     pending: usize,
     refused: usize,
+    /// Subset of `refused` whose signatures verified and that were refused
+    /// solely by log capacity (`Error::Full`), so sync can advance past them
+    /// to receive later removals.
+    #[serde(skip_serializing_if = "is_zero")]
+    full: usize,
     status: Status,
 }
 
@@ -216,7 +225,8 @@ fn handle(call: Call) -> Result<Value> {
                 Some(log) => open(&fleet, &log, now_ms)?,
                 None => found(&fleet, &mut ops)?,
             };
-            let counts = Counts::of(&log.insert_all(ops, now_ms));
+            let (results, full) = log.insert_all_checked(ops, now_ms);
+            let counts = Counts::of(&results, full);
             serde_json::to_value(replica(&log, &me, counts, now_ms)?)?
         }
         Call::Missing {
@@ -297,7 +307,7 @@ fn handle(call: Call) -> Result<Value> {
                     Err(error) => return Err(error.clone().into()),
                 }
             }
-            serde_json::to_value(replica(&log, &me, Counts::of(&results), now_ms)?)?
+            serde_json::to_value(replica(&log, &me, Counts::of(&results, 0), now_ms)?)?
         }
     };
     Ok(value)
@@ -418,11 +428,12 @@ struct Counts {
     applied: usize,
     pending: usize,
     refused: usize,
+    full: usize,
 }
 
 impl Counts {
-    fn of(results: &[(OpId, fleet::Result<Inserted>)]) -> Self {
-        results
+    fn of(results: &[(OpId, fleet::Result<Inserted>)], full: usize) -> Self {
+        let mut counts = results
             .iter()
             .fold(Self::default(), |mut counts, (_, result)| {
                 match result {
@@ -432,7 +443,9 @@ impl Counts {
                     Err(_) => counts.refused += 1,
                 }
                 counts
-            })
+            });
+        counts.full = full.min(counts.refused);
+        counts
     }
 }
 
@@ -444,6 +457,7 @@ fn replica(log: &Log, me: &MemberId, counts: Counts, now_ms: u64) -> Result<Repl
         applied: counts.applied,
         pending: counts.pending,
         refused: counts.refused,
+        full: counts.full,
         status: Status {
             view: View::of(log, me, &[]),
             heads: log.heads().iter().map(ToString::to_string).collect(),

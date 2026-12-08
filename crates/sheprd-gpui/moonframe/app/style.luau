@@ -10,6 +10,7 @@ return style {
 		[".worktree-tile:selected"] = { background = "muted" },
 		[".worktree-row:hover"] = { background = "secondary" },
 		[".agent-row:hover"] = { background = "secondary" },
+		[".details-agent:hover"] = { background = "secondary" },
 		[".activity-tile:hover"] = { background = "secondary" },
 		[".details-file-row"] = { radius = 4 },
 		[".details-file-row:hover"] = { background = "secondary" },

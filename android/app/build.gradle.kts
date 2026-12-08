@@ -167,6 +167,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.okhttp)
     implementation(libs.bouncycastle.prov)
     implementation(libs.kotlinx.coroutines.android)

@@ -9,11 +9,13 @@ use super::{Location, Store};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::machine::Name;
 use crate::{SheprdWindow, i18n::fl, window::Flash};
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, div, rgb};
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    rgb,
+};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use gpui::{
-    App, InteractiveElement, Stateful, StatefulInteractiveElement, WeakEntity,
-    prelude::FluentBuilder as _, px, svg,
+    App, Stateful, StatefulInteractiveElement, WeakEntity, prelude::FluentBuilder as _, px, svg,
 };
 
 impl SheprdWindow {
@@ -96,12 +98,12 @@ impl SheprdWindow {
             Ok(display) => display,
             Err(notice) => notice,
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(Location::Machine { name }) = &tab.location
             && tab.scope.is_local()
             && let Some(guide) = self.render_machine_guide(name, cx)
         {
-            // The display shrinks to make room, and Apple's view follows it.
+            // The display shrinks to make room beside the docked setup guide.
             return div()
                 .size_full()
                 .flex()
@@ -115,6 +117,7 @@ impl SheprdWindow {
 
     fn machine_notice(&self, message: String) -> Div {
         div()
+            .debug_selector(|| "machine-notice".into())
             .size_full()
             .flex()
             .flex_col()

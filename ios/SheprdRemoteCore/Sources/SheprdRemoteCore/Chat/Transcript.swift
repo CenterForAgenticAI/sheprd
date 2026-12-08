@@ -52,6 +52,8 @@ public struct Transcript: Codable, Hashable, Sendable {
     /// oldest first.
     public var activities: [AgentActivity] = []
     public var agent: String
+    /// Agent sign-in state when authentication is required or in progress.
+    public var auth: AuthPrompt?
     public var autoAccept = false
     /// Prompts another agent wrote, oldest first.
     public var briefs: [Brief] = []
@@ -84,7 +86,7 @@ public struct Transcript: Codable, Hashable, Sendable {
     public init(agent: String) { self.agent = agent }
 
     enum CodingKeys: String, CodingKey {
-        case activities, agent, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, service, session, status
+        case activities, agent, auth, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, service, session, status
         case truncated, turn, usage, briefs
         case autoAccept = "auto_accept"
         case pullRequests = "pull_requests"
@@ -95,6 +97,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         activities = try c.decodeIfPresent([AgentActivity].self, forKey: .activities) ?? []
         agent = try c.decode(String.self, forKey: .agent)
+        auth = try c.decodeIfPresent(AuthPrompt.self, forKey: .auth)
         autoAccept = try c.decodeIfPresent(Bool.self, forKey: .autoAccept) ?? false
         briefs = try c.decodeIfPresent([Brief].self, forKey: .briefs) ?? []
         clients = try c.decodeIfPresent(UInt32.self, forKey: .clients) ?? 0

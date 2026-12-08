@@ -61,8 +61,10 @@ impl SheprdWindow {
     }
 }
 
-/// Whether a tab at `location` shows a native page: a web page, or on macOS
-/// a machine's display, which a restored tab needs as much as a web page.
+/// Whether a tab at `location` needs a native `Page` in `self.browser.pages`:
+/// a web page, or on macOS a machine's Apple `VZVirtualMachineView`, which a
+/// restored tab needs as much as a web page. Linux KVM machine tabs render
+/// directly in GPUI via `machine_display.rs` and never allocate a `Page`.
 fn has_page(location: &Location) -> bool {
     location.is_page()
         || (cfg!(target_os = "macos") && matches!(location, Location::Machine { .. }))

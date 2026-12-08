@@ -286,8 +286,8 @@ internal fun NotificationsSettingsPage(
                 checked = settings.backgroundSync,
                 position = SettingsItemPosition.SINGLE,
                 onCheckedChange = { on ->
-                    onUpdate { it.copy(backgroundSync = on) }
-                    LiveSyncService.setRunning(context, on)
+                    val applied = LiveSyncService.setRunning(context, on)
+                    onUpdate { it.copy(backgroundSync = if (on) applied else false) }
                 },
             )
         }

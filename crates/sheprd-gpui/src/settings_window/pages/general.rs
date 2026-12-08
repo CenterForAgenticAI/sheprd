@@ -300,11 +300,11 @@ impl SettingsWindow {
             .child(updates_card)
     }
 
-    /// Windows' **Launch at login**; other platforms have no such setting yet.
+    /// **Launch at login** on Windows and Linux; macOS has no such setting yet.
     fn startup_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         return self.launch_at_login_rows(cx);
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "linux")))]
         {
             let _ = cx;
             Vec::new()

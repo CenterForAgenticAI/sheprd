@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
 import org.sheprd.model.ChatLink
 import org.sheprd.model.PaneKey
+import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.ui.PendingDeepLink
 import org.sheprd.remote.ui.RootScreen
 import org.sheprd.remote.ui.theme.SheprdTheme
@@ -55,9 +56,13 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
-        SheprdApp.from(this).fleet.onForeground()
+        val app = SheprdApp.from(this)
+        app.fleet.onForeground()
+        if (app.fleet.settings.value.backgroundSync && !LiveSyncService.isRunning) {
+            LiveSyncService.setRunning(this, true)
+        }
+        app.serverDeploy.onActivityResumed()
     }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
@@ -67,6 +72,9 @@ class MainActivity : FragmentActivity() {
         val data = intent?.data?.toString() ?: return
         val app = SheprdApp.from(this)
         when {
+            data.startsWith("herdr-remote://oauth/digitalocean") || data.startsWith("sheprd://oauth/digitalocean") -> {
+                app.serverDeploy.handleOAuthCallback(data)
+            }
             data.startsWith("herdr-remote://voice") || data.startsWith("sheprd://voice") -> {
                 pendingLink.value = PendingDeepLink(openVoice = true)
             }

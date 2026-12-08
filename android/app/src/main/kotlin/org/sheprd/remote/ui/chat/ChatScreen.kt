@@ -252,6 +252,7 @@ private data class ChatScreenMeta(
     val item: ChatItem? = null,
     val terminal: TerminalItem? = null,
     val workspace: Home.Workspace? = null,
+    val activeMachine: Home.Machine? = null,
     val title: String = "",
 )
 
@@ -274,8 +275,12 @@ fun ChatScreen(
             val foundItem = st.chatItems.firstOrNull { it.key == key }
             val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
             val ws = foundItem?.workspace ?: foundTerm?.workspace
+            val machine = st.machines
+                .firstOrNull { it.computer.device == key.device }
+                ?.home
+                ?.machineFor(key.pane, ws?.id)
             val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
-            ChatScreenMeta(foundItem, foundTerm, ws, resolvedTitle)
+            ChatScreenMeta(foundItem, foundTerm, ws, machine, resolvedTitle)
         }.distinctUntilChanged()
     }
     val meta by metaFlow.collectAsState(initial = ChatScreenMeta(title = fallbackTitle))
@@ -293,6 +298,7 @@ fun ChatScreen(
     val item = meta.item
     val terminal = meta.terminal
     val workspace = meta.workspace
+    val activeMachine = meta.activeMachine
     val title = meta.title
     val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
     val isFavorite = item?.favorite ?: terminal?.favorite ?: false
@@ -302,6 +308,12 @@ fun ChatScreen(
     var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     var showActivityPanel by remember { mutableStateOf(false) }
+    var showLiveMachine by remember { mutableStateOf(false) }
+    var expandLiveMachine by remember { mutableStateOf(false) }
+    val liveMachineState = remember(key) { LiveMachineViewerState() }
+    LaunchedEffect(key.device, activeMachine?.name, activeMachine?.hostId) {
+        liveMachineState.syncTarget(key.device, activeMachine)
+    }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     var draft by remember { mutableStateOf("") }
@@ -435,6 +447,13 @@ fun ChatScreen(
                             Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
                         }
                     }
+                    if (activeMachine != null) {
+                        LiveMachineToolbarAction(
+                            machine = activeMachine,
+                            active = showLiveMachine,
+                            onClick = { showLiveMachine = !showLiveMachine },
+                        )
+                    }
                     if (flatItems.isNotEmpty()) {
                         IconButton(onClick = { promptsOnly = !promptsOnly }) {
                             Icon(
@@ -500,6 +519,31 @@ fun ChatScreen(
                         }
                     }
                 }
+            }
+
+            // Live VM session preview card (zero frames fetched while collapsed)
+            if (showLiveMachine && activeMachine != null) {
+                LiveMachineCard(
+                    fleet = fleet,
+                    device = key.device,
+                    machine = activeMachine,
+                    state = liveMachineState,
+                    expanded = expandLiveMachine,
+                    onExpand = { expandLiveMachine = true },
+                    onClose = {
+                        expandLiveMachine = false
+                        showLiveMachine = false
+                    },
+                )
+            }
+            if (expandLiveMachine && activeMachine != null) {
+                LiveMachineFullScreenDialog(
+                    fleet = fleet,
+                    device = key.device,
+                    machine = activeMachine,
+                    state = liveMachineState,
+                    onDismiss = { expandLiveMachine = false },
+                )
             }
 
             // Transcript document body
@@ -670,6 +714,15 @@ fun ChatScreen(
 
             if (sendError != null) {
                 Text(sendError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+
+            transcript?.auth?.let { authPrompt ->
+                AgentAuthCard(
+                    auth = authPrompt,
+                    onCommand = { cmd ->
+                        scope.launch { fleet.sendChatCommand(key, cmd) }
+                    },
+                )
             }
 
             // Composer bar (Material 3 expressive)

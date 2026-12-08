@@ -30,6 +30,14 @@ pub(crate) enum Run<'a> {
     /// One kitty graphics command: its control data and payload, between
     /// `ESC _ G` and `ESC \`.
     Graphics(&'a [u8]),
+    /// One intercepted OSC extension payload (after `ESC ]`, before the
+    /// terminator). `wire_len` is the full sequence length including introducer
+    /// and terminator.
+    Osc {
+        payload: &'a [u8],
+        bel: bool,
+        wire_len: usize,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -101,7 +109,23 @@ impl Scanner {
                 State::Escape => self.escape(byte, bytes, &mut run, index, &mut forward),
                 State::Csi(mut csi) => self.state = csi_byte(&mut csi, byte, &mut self.win32_input),
                 State::Osc => match byte {
-                    BEL | CAN | SUB => {
+                    BEL => {
+                        if crate::osc::is_handled(&self.osc) {
+                            // vte holds the ESC that began this string; `\`
+                            // closes it as a harmless ST.
+                            forward(Run::Bytes(b"\\"));
+                            forward(Run::Osc {
+                                payload: &self.osc[1..],
+                                bel: true,
+                                wire_len: 1 + self.osc.len() + 1,
+                            });
+                        } else {
+                            self.osc.push(byte);
+                            forward(Run::Bytes(&self.osc));
+                        }
+                        self.end_osc(&mut run, index + 1);
+                    }
+                    CAN | SUB => {
                         self.osc.push(byte);
                         forward(Run::Bytes(&self.osc));
                         self.end_osc(&mut run, index + 1);
@@ -117,14 +141,24 @@ impl Scanner {
                     _ => self.osc.push(byte),
                 },
                 State::OscEscape => {
-                    self.osc.push(ESC);
                     if byte == b'\\' {
-                        self.osc.push(byte);
-                        forward(Run::Bytes(&self.osc));
+                        if crate::osc::is_handled(&self.osc) {
+                            forward(Run::Bytes(b"\\"));
+                            forward(Run::Osc {
+                                payload: &self.osc[1..],
+                                bel: false,
+                                wire_len: 1 + self.osc.len() + 2,
+                            });
+                        } else {
+                            self.osc.push(ESC);
+                            self.osc.push(byte);
+                            forward(Run::Bytes(&self.osc));
+                        }
                         self.end_osc(&mut run, index + 1);
                     } else {
                         // ESC ends the string and begins another sequence
                         // with this byte, which is read again as such.
+                        self.osc.push(ESC);
                         forward(Run::Bytes(&self.osc));
                         self.end_osc(&mut run, index);
                         self.state = State::Escape;

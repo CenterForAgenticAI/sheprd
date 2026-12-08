@@ -95,3 +95,28 @@ fn multithreaded_process_is_counted_once_without_tasks() {
         "without_tasks() must not include Linux userland threads as separate processes"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_vm_process_names_match_qemu_system_and_kvm_binaries() {
+    for name in ["qemu-system-x86_64", "qemu-system-aarch64", "qemu-kvm"] {
+        assert!(is_vm_process_name(OsStr::new(name)), "{name}");
+    }
+    for other in [
+        "qemu-img",
+        "swtpm",
+        "bash",
+        "com.apple.Virtualization.VirtualMachine",
+    ] {
+        assert!(!is_vm_process_name(OsStr::new(other)), "{other}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_vm_process_name_matches_virtualization_service() {
+    assert!(is_vm_process_name(OsStr::new(
+        "com.apple.Virtualization.VirtualMachine"
+    )));
+    assert!(!is_vm_process_name(OsStr::new("qemu-system-aarch64")));
+}

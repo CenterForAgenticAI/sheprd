@@ -1,0 +1,53 @@
+# Google Play Store listing for Sheprd (org.sheprd.remote), entered in Play Console.
+# Google Play's character limits are verified by android/tools/test_play_store.py.
+# Keep third-party marks (Claude, Codex, Herdr, OpenAI, Anthropic, Gemini) out of
+# the title and short description.
+
+package_name = "org.sheprd.remote"
+name = "Sheprd"
+short_description = "Follow your coding agents and terminals from anywhere."
+category = "Tools"
+tags = ["Developer tools", "Productivity"]
+price = "Free"
+contains_ads = false
+in_app_purchases = false
+copyright = "2026 Fabien Penso"
+
+website_url = "https://sheprd.org/"
+support_url = "https://sheprd.org/support/"
+privacy_policy_url = "https://sheprd.org/privacy/"
+contact_email = "sheprd@pen.so"
+
+full_description = """
+Sheprd for Android connects directly to Sheprd on your Mac, Linux, or Windows computers so you can follow your coding agents, answer permission prompts, review diffs, and use terminals when you step away from your desk.
+
+SEE WHAT NEEDS YOU
+One unified list across every paired computer, sorted with the agents waiting on you first. Permission requests and questions render right in the list and on your home screen widget so most answers take a single tap.
+
+ANSWER FROM THE LOCK SCREEN
+End-to-end encrypted push notifications and optional ongoing Live Progress notifications show what each agent is doing and let you allow, deny, or reply directly from the notification shade.
+
+READ, REPLY, AND SPEAK
+Open any chat to read the full conversation, inspect sub-agents and plans, attach photos, and send the next prompt. Use voice dictation or spoken commands, or switch between clean system typefaces and bundled coding fonts like Fira Code and Monaspace.
+
+TERMINALS IN YOUR POCKET
+Open an always-dark ANSI terminal tab with pinch-to-zoom, swipe history scroll, and a customizable two-row key bar for Control, Alt, Escape, Tab, and arrows.
+
+WORKSPACES, DIFFS, AND PULL REQUESTS
+Browse each computer's repositories and worktrees, inspect uncommitted and branch diffs, follow pull requests and issues, and check CI logs from your phone or tablet.
+
+PRIVATE BY DESIGN
+Sheprd talks directly to your own computers over your local network, Tailscale, or an end-to-end encrypted Noise + ML-KEM-768 relay tunnel. Nothing runs on your phone, there is no Sheprd account, there are no ads or analytics, and Android Keystore-backed keys (where supported) protect your paired connections.
+
+Requires Sheprd on a Mac, Linux, or Windows computer (free at sheprd.org). No computer handy? Tap Explore the Demo on the first screen to try chats, diffs, pull requests, and terminals with sample data.
+"""
+
+[review]
+# Play Console > App content > App access. No login is required.
+all_functionality_without_special_access = true
+notes_file = "permissions-and-review.md"
+
+[content_rating]
+# IARC / Google Play Content Rating: Everyone (no objectionable content, no UGC sharing, no ads).
+expected_rating = "Everyone"
+target_audience = "18+"

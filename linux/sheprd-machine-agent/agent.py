@@ -23,6 +23,7 @@ import threading
 import time
 from typing import Any
 
+from stream import run_stream
 from wayland import MAX_REPLY_BYTES, Refusal, WaylandBackend
 
 AGENT_PORT = 7470
@@ -217,10 +218,12 @@ class AgentServer:
         self._stopping = False
         self._drained = threading.Event()
         self._drained.set()
+        self._stream_wake = threading.Event()
 
     def request_stop(self) -> None:
         with self._state_lock:
             self._stopping = True
+        self._stream_wake.set()
 
     def wait_drained(self, timeout: float = 5.0) -> bool:
         return self._drained.wait(timeout)
@@ -247,26 +250,39 @@ class AgentServer:
         finally:
             self._input_lock.release()
 
-    def handle(self, request: dict[str, Any]) -> dict[str, Any]:
+    def _check_auth(self, request: dict[str, Any]) -> None:
         if self._auth_token is not None:
             supplied = request.get("auth")
             if not isinstance(supplied, str) or not hmac.compare_digest(
                 supplied, self._auth_token
             ):
                 raise Refusal("invalid", "authentication required")
+
+    def handle(self, request: dict[str, Any]) -> dict[str, Any]:
+        self._check_auth(request)
         op = request.get("op")
         if op == "hello":
             return self.backend.hello(AGENT_VERSION)
         if op == "exec":
-            return run_exec(request, self.backend.session_env())
+            reply = run_exec(request, self.backend.session_env())
+            self._stream_wake.set()
+            return reply
         if op == "screenshot":
             return self.backend.screenshot()
+        if op == "frame":
+            return self.backend.frame(request)
         if op == "click":
-            return self._posting(lambda: self.backend.click(request))
+            reply = self._posting(lambda: self.backend.click(request))
+            self._stream_wake.set()
+            return reply
         if op == "type":
-            return self._posting(lambda: self.backend.type_text(request))
+            reply = self._posting(lambda: self.backend.type_text(request))
+            self._stream_wake.set()
+            return reply
         if op == "key":
-            return self._posting(lambda: self.backend.key(request))
+            reply = self._posting(lambda: self.backend.key(request))
+            self._stream_wake.set()
+            return reply
         raise Refusal("invalid", "unknown op")
 
     def serve_connection(
@@ -301,6 +317,20 @@ class AgentServer:
                     raise Refusal("invalid", f"invalid JSON request: {exc}") from exc
                 if not isinstance(decoded, dict):
                     raise Refusal("invalid", "a request is a JSON object")
+                if decoded.get("op") == "stream":
+                    self._check_auth(decoded)
+                    try:
+                        run_stream(
+                            conn,
+                            self.backend,
+                            decoded,
+                            lambda payload: send_frame(conn, payload),
+                            self._stream_wake,
+                            lambda: self._stopping,
+                        )
+                    finally:
+                        self._end()
+                    return
                 reply = self.handle(decoded)
                 reply["ok"] = True
             except Refusal as refusal:

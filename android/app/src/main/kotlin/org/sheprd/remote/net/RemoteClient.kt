@@ -42,6 +42,7 @@ import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.InstallLink
+import org.sheprd.model.MachineFrameResult
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
@@ -73,8 +74,8 @@ class RemoteClient(
     private val isLoopback = origin.startsWith("https://127.0.0.1:")
     private val client: OkHttpClient = PinnedTrustManager.buildClient(fingerprint, isLoopbackRelay = isLoopback)
 
-    suspend fun pingFingerprint(): String {
-        @Serializable data class Ping(val fingerprint: String)
+    suspend fun pingFingerprint(): Fingerprint {
+        @Serializable data class Ping(val fingerprint: Fingerprint)
         return send<Ping>("GET", "/api/ping", timeoutSec = 3).fingerprint
     }
 
@@ -126,6 +127,43 @@ class RemoteClient(
 
     suspend fun getChat(pane: String, bearer: String): ChatSnapshot =
         send("GET", "/api/v2/chat/${seg(pane)}", bearer = bearer)
+
+    suspend fun getMachineFrame(
+        name: String,
+        hostId: String?,
+        width: Int,
+        quality: Int,
+        since: String?,
+        bearer: String,
+    ): MachineFrameResult = withContext(Dispatchers.IO) {
+        val qs = buildString {
+            append("width=").append(width).append("&quality=").append(quality)
+            if (!hostId.isNullOrEmpty()) append("&host=").append(q(hostId))
+            if (!since.isNullOrEmpty()) append("&since=").append(seg(since))
+        }
+        val req = Request.Builder()
+            .url("$origin/api/v2/machines/${seg(name)}/frame?$qs")
+            .get()
+            .header("Authorization", "Bearer $bearer")
+            .apply { if (!since.isNullOrEmpty()) header("If-None-Match", "\"$since\"") }
+            .build()
+        val callClient = client.newBuilder().readTimeout(15, TimeUnit.SECONDS).build()
+        callClient.newCall(req).execute().use { resp ->
+            val etag = (resp.header("ETag") ?: since.orEmpty()).trim().trim('"')
+            val screenW = resp.header("X-Sheprd-Screen-Width")?.toIntOrNull() ?: 0
+            val screenH = resp.header("X-Sheprd-Screen-Height")?.toIntOrNull() ?: 0
+            when (resp.code) {
+                304 -> MachineFrameResult.Unchanged(etag, screenW, screenH)
+                200 -> {
+                    val bytes = resp.body?.bytes() ?: ByteArray(0)
+                    if (bytes.isEmpty()) throw RemoteStatusException(502, "Empty virtual machine frame")
+                    MachineFrameResult.Image(bytes, etag, screenW, screenH)
+                }
+                401, 403 -> throw UnauthorizedDeviceException()
+                else -> throw RemoteStatusException(resp.code, "Couldn't load virtual machine frame (HTTP ${resp.code})")
+            }
+        }
+    }
 
     suspend fun sendCommand(command: ChatCommand, pane: String, bearer: String): String? {
         @Serializable data class Answer(val rejected: String? = null)
