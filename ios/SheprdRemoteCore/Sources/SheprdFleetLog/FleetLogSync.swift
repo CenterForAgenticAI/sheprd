@@ -28,6 +28,70 @@ public enum FleetLogSync {
         public let undelivered: Bool
     }
 
+    /// Heads one sync request may name (`web/fleet.rs::MAX_HEADS`).
+    private static let maxHeads = 64
+    /// Distinct operation ids tracked per sync exchange.
+    private static let maxSeen = 4096
+
+    /// Tracks the minimal DAG frontier of verified operations seen during a
+    /// paginated sync so the computer's `missing_for` advances past each page
+    /// even when the phone and computer diverged beyond 256 KiB.
+    private struct Frontier {
+        var heads: Set<String> = []
+        var seen: Set<String> = []
+
+        mutating func merge(_ newHeads: [String]) {
+            for head in newHeads {
+                guard heads.count < FleetLogSync.maxHeads else { break }
+                let id = head.lowercased()
+                if !seen.contains(id) {
+                    heads.insert(id)
+                }
+            }
+        }
+
+        mutating func advance(_ ops: [String]) -> Bool {
+            var progressed = false
+            for text in ops {
+                guard let data = Base64URL.decode(text),
+                      let op = try? Fleet.Op.decode(data),
+                      let id = try? op.id().hexString.lowercased()
+                else { continue }
+                guard !seen.contains(id) else { continue }
+                guard seen.count < FleetLogSync.maxSeen else { break }
+                seen.insert(id)
+                progressed = true
+                for parent in op.parents {
+                    heads.remove(parent.hexString.lowercased())
+                }
+                heads.insert(id)
+                trim()
+            }
+            return progressed
+        }
+
+        func bounded(limit: Int = FleetLogSync.maxHeads) -> [String] {
+            let observed = heads.filter { seen.contains($0) }.sorted()
+            if observed.count >= limit {
+                return Array(observed.prefix(limit))
+            }
+            let remaining = heads.filter { !seen.contains($0) }.sorted()
+            return observed + remaining.prefix(limit - observed.count)
+        }
+
+        private mutating func trim() {
+            while heads.count > FleetLogSync.maxHeads {
+                if let initial = heads.first(where: { !seen.contains($0) }) {
+                    heads.remove(initial)
+                } else if let oldest = heads.sorted().first {
+                    heads.remove(oldest)
+                } else {
+                    break
+                }
+            }
+        }
+    }
+
     /// Syncs `replica` (nil: no copy yet, which then starts from the
     /// computer's history, from the operation that founded `fleet` only)
     /// with the computer `client` reaches. Nothing a computer answers can
@@ -40,17 +104,20 @@ public enum FleetLogSync {
         var heads = try await pull(fleet: fleet, me: me, into: &replica, from: client, now: now, rounds: 1)
         guard var replica else { throw FleetLogError.unfounded }
         var refused = 0
+        var pushFrontier = Frontier()
+        pushFrontier.merge(heads)
         for _ in 0..<maxRounds {
-            let (ops, _) = try replica.missing(for: heads, at: now())
+            let (ops, more) = try replica.missing(for: pushFrontier.bounded(), at: now())
             guard !ops.isEmpty else { break }
+            let progressed = pushFrontier.advance(ops)
             let answer = try await client.sync(ops, heads: replica.known, fleet: fleet)
             try check(answer, fleet: fleet)
             refused += answer.refused
             replica = try replica.applying(answer.ops, at: now())
-            // Nothing it took moved its heads: it refused them, or holds
-            // them waiting. Sending them again changes nothing.
-            if answer.heads == heads { break }
+            let moved = answer.heads != heads
             heads = answer.heads
+            pushFrontier.merge(heads)
+            if !progressed || (!more && !moved) { break }
         }
         var pulled: FleetReplica? = replica
         heads = try await pull(fleet: fleet, me: me, into: &pulled, from: client, now: now, rounds: maxRounds)
@@ -63,22 +130,32 @@ public enum FleetLogSync {
     }
 
     /// Takes what the computer has, `rounds` answers at most, stopping once
-    /// it has no more or an answer brings nothing new. Answers its heads.
+    /// it has no more or an answer repeats only operations already seen in
+    /// this pull. Answers its heads.
     private static func pull(
         fleet: String, me: String, into replica: inout FleetReplica?, from client: FleetClient,
         now: () -> Date, rounds: Int
     ) async throws -> [String] {
         var heads: [String] = []
+        var frontier = Frontier()
+        if let replica { frontier.merge(replica.known) }
         for _ in 0..<rounds {
-            let answer = try await client.sync([], heads: replica.map(\.known) ?? [], fleet: fleet)
+            let answer = try await client.sync([], heads: frontier.bounded(), fleet: fleet)
             try check(answer, fleet: fleet)
             heads = answer.heads
             let next = try replica.map { try $0.applying(answer.ops, at: now()) }
                 ?? FleetReplica.apply(fleet: fleet, me: me, log: nil, ops: answer.ops, at: now())
             replica = next
-            // A computer that does not know this phone's heads answers from
-            // the start; what it sends again is no progress.
-            guard answer.more, next.applied > 0 else { break }
+            // Only advance the frontier when every refusal was a verified
+            // capacity refusal (`full`): forged or invalid operations must
+            // never count as progress, while a full log still advances past
+            // ordinary operations to receive later removals.
+            guard next.refused <= next.full else { break }
+            let progressed = frontier.advance(answer.ops)
+            frontier.merge(next.known)
+            // Stop once the computer has no more pages or repeats operations
+            // already seen in this exchange.
+            guard answer.more, progressed else { break }
         }
         return heads
     }

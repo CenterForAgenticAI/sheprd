@@ -571,6 +571,17 @@ impl SheprdWindow {
         self.reset_selected(cx);
     }
 
+    /// The user says the check they were asked to answer in a browser is done.
+    /// Its address is retired first: the retry below reads back the sentence this
+    /// endpoint still holds, and a spent address coming back is a prompt nobody
+    /// can close. Dialling now, rather than at the end of the delay a refusal only
+    /// the user can answer waits for, is the other half.
+    pub(super) fn finish_tailscale(&mut self, cx: &mut Context<Self>) {
+        let endpoint = &mut self.endpoints[self.selected_endpoint];
+        endpoint.tailscale.retire(&endpoint.live);
+        self.reconnect(cx);
+    }
+
     pub(super) fn detach_endpoint(&mut self, cx: &mut Context<Self>) {
         let endpoint = &mut self.endpoints[self.selected_endpoint];
         endpoint.stop();

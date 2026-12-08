@@ -46,6 +46,8 @@ mod themes;
 mod ui;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
 pub(crate) use native::{verify_native, verify_native_close};
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use themes::refresh_system_accent;
 pub(crate) use themes::{
     apply_loaded_theme, apply_theme_draft, theme_load_revision, theme_pending,
 };

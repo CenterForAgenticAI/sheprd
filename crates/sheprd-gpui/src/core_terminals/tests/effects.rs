@@ -34,21 +34,25 @@ fn newer_effects_add_bells_and_replace_the_clipboard() {
     let mut effects = Effects {
         bells: u32::MAX - 1,
         clipboard: Some("old".into()),
+        notification: None,
     };
     effects.merge(Effects {
         bells: 3,
         clipboard: None,
+        notification: None,
     });
     assert_eq!(
         effects,
         Effects {
             bells: u32::MAX,
             clipboard: Some("old".into()),
+            notification: None,
         }
     );
     effects.merge(Effects {
         bells: 0,
         clipboard: Some(String::new()),
+        notification: None,
     });
     assert_eq!(
         effects.clipboard.as_deref(),
@@ -108,6 +112,7 @@ fn a_driving_view_hands_its_effects_over_once(cx: &mut gpui::TestAppContext) {
         Effects {
             bells: 1,
             clipboard: Some("copied".into()),
+            notification: None,
         }
     );
     assert_eq!(second, Effects::default());

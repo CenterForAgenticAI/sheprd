@@ -39,7 +39,7 @@ pub(super) const MAX_SYNC_OPS: usize = 64;
 /// Their bytes, decoded.
 pub(super) const MAX_SYNC_BYTES: usize = sync::MAX_ANSWER_BYTES;
 /// Heads one sync may name.
-pub(super) const MAX_HEADS: usize = sync::MAX_SYNC_HEADS;
+pub(super) const MAX_HEADS: usize = sync::MAX_HEADS;
 /// The largest sync body: its operations in base64url, and JSON around
 /// them.
 pub(super) const MAX_SYNC_BODY: usize = MAX_SYNC_BYTES * 4 / 3 + 32 * 1024;
