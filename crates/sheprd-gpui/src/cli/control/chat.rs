@@ -50,6 +50,8 @@ pub enum ChatCommand {
     /// The pull requests the caller's chat lists in its rail, as the agent
     /// of that chat.
     PullRequests(ChatPrCommand),
+    /// Agent-authored panels in the caller's chat right sidebar.
+    Rail(ChatRailCommand),
     /// Open voice mode over a pane's chat (`On`), or end it (`Off`).
     Voice {
         switch: Switch,
@@ -103,6 +105,19 @@ pub enum ChatPrCommand {
     },
 }
 
+/// `chat rail`: list, upsert, or remove agent-authored right-sidebar panels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatRailCommand {
+    List,
+    Upsert {
+        /// JSON string, `-` for stdin, or `@path` for a JSON file.
+        source: String,
+    },
+    Remove {
+        id: String,
+    },
+}
+
 pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
     let Some(verb) = args.verb() else {
         return Ok(ChatCommand::Status);
@@ -111,6 +126,7 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
         Some("status" | "list") => return Ok(ChatCommand::Status),
         Some("shortcuts") => return Ok(ChatCommand::Shortcuts),
         Some("pr") => return pull_requests(args).map(ChatCommand::PullRequests),
+        Some("rail") => return rail_panels(args).map(ChatCommand::Rail),
         Some("new") => {
             let pane = args.text_option("--pane")?;
             let brief = brief(args)?;
@@ -215,5 +231,26 @@ fn pull_requests(args: &mut Args) -> Result<ChatPrCommand, CliError> {
             Ok(ChatPrCommand::Add { url })
         }
         _ => Err(unknown("chat pr", verb)),
+    }
+}
+
+fn rail_panels(args: &mut Args) -> Result<ChatRailCommand, CliError> {
+    let Some(verb) = args.verb() else {
+        return Ok(ChatRailCommand::List);
+    };
+    match verb.to_str() {
+        Some("list") => Ok(ChatRailCommand::List),
+        Some("upsert" | "set" | "add") => {
+            let source = args.required_text("panel JSON, `-` for stdin, or `@FILE`")?;
+            Ok(ChatRailCommand::Upsert { source })
+        }
+        Some("remove" | "rm" | "delete") => {
+            let id = args.required_text("a panel id")?;
+            if !sheprd_chat_protocol::rail::valid_id(&id) {
+                return Err(CliError::InvalidValue("ID"));
+            }
+            Ok(ChatRailCommand::Remove { id })
+        }
+        _ => Err(unknown("chat rail", verb)),
     }
 }

@@ -303,7 +303,9 @@ pub fn dispatch(
         Command::SetAutoAccept { .. }
         | Command::SetAgent { .. }
         | Command::SwitchAgent { .. }
-        | Command::AddPullRequest { .. } => {
+        | Command::AddPullRequest { .. }
+        | Command::UpsertRailPanel { .. }
+        | Command::RemoveRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
         Command::LoadHistory { .. } => return Err(Rejection::Unsupported),
