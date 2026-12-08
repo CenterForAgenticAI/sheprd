@@ -35,6 +35,7 @@ fn destination_inventory_reconciles_selection_and_ignores_other_hosts(cx: &mut T
                 kind: Some(AgentKind::Claude),
                 branch: field.clone(),
                 extra: field.clone(),
+                shortcuts: super::shortcuts::ShortcutsState::detached(cx),
                 model: field,
                 picks: Some(Vec::new()),
                 offers: Vec::new(),
@@ -85,6 +86,7 @@ fn an_empty_model_field_starts_the_agent_with_the_model_last_picked_here(cx: &mu
             kind: Some(AgentKind::Pi),
             branch: field.clone(),
             extra: field.clone(),
+            shortcuts: super::shortcuts::ShortcutsState::detached(cx),
             model: field,
             picks: Some(vec![(
                 AgentKind::Pi,
@@ -155,6 +157,7 @@ fn a_chat_is_offered_only_for_this_machines_herdr_1(cx: &mut TestAppContext) {
                 kind: Some(AgentKind::Pi),
                 branch: field.clone(),
                 extra: field.clone(),
+                shortcuts: super::shortcuts::ShortcutsState::detached(cx),
                 model: field,
                 picks: Some(Vec::new()),
                 offers: Vec::new(),
@@ -211,5 +214,255 @@ fn a_chat_is_offered_only_for_this_machines_herdr_1(cx: &mut TestAppContext) {
             );
             assert!(view.offers_agent(view.dialog.as_ref().unwrap(), AgentKind::Pi));
         })
+    });
+}
+
+#[gpui::test]
+fn antigravity_is_offered_and_dispatches_as_a_chat(cx: &mut TestAppContext) {
+    use super::Chats;
+    use sheprd_chat_protocol::Agent;
+    let dir = tempfile::tempdir().unwrap();
+    let request = Request {
+        target: sheprd_client::ConnectTarget::Local,
+        checkout: dir.path().to_string_lossy().into_owned(),
+        workspace_id: "w1".into(),
+        token: None,
+        data_root: Some(dir.path().join("data")),
+        azure_store: Default::default(),
+        gitlab_store: Default::default(),
+        timing: Timing::default(),
+    };
+    let config = crate::config::Config::default();
+    let look = Look {
+        theme: crate::config::Theme::default(),
+        ui: config.ui,
+        mono: config.terminal,
+    };
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let field = cx.new(SearchInput::new);
+            view.repo_mut().snapshot.installed = Some(Arc::new(vec![AgentKind::Antigravity]));
+            view.dialog = Some(Dialog {
+                item: "pr".into(),
+                profile: None,
+                kind: Some(AgentKind::Antigravity),
+                branch: field.clone(),
+                extra: field.clone(),
+                shortcuts: super::shortcuts::ShortcutsState::detached(cx),
+                model: field,
+                picks: Some(Vec::new()),
+                offers: Vec::new(),
+                mode: None,
+                submit_on_picks: false,
+                host: None,
+                problem: None,
+                review: true,
+                chat: true,
+            });
+            view.set_chats(
+                Some(Chats {
+                    program: "/app/herdr-acp".into(),
+                    choice: Default::default(),
+                    env: Default::default(),
+                    agents: vec![Agent::Antigravity],
+                }),
+                cx,
+            );
+            let dialog = view.dialog.as_ref().unwrap();
+            assert!(view.offers_agent(dialog, AgentKind::Antigravity));
+            assert_eq!(
+                view.dialog_chat(dialog, cx).unwrap().unwrap().argv,
+                ["/app/herdr-acp", "antigravity"]
+            );
+        })
+    });
+}
+
+#[gpui::test]
+fn set_repos_updates_stale_workspace_id_for_kept_repositories(cx: &mut TestAppContext) {
+    use crate::orchestrator::RepoSpec;
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().to_string_lossy().into_owned();
+    let make_spec = |workspace_id: &str| RepoSpec {
+        key: "local\u{1f}/repo/.git".into(),
+        host: "Local".into(),
+        request: Request {
+            target: sheprd_client::ConnectTarget::Local,
+            checkout: checkout.clone(),
+            workspace_id: workspace_id.into(),
+            token: None,
+            data_root: Some(dir.path().join("data")),
+            azure_store: Default::default(),
+            gitlab_store: Default::default(),
+            timing: Timing::default(),
+        },
+    };
+    let config = crate::config::Config::default();
+    let look = Look {
+        theme: crate::config::Theme::default(),
+        ui: config.ui,
+        mono: config.terminal,
+    };
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::new(look, cx));
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_repos(vec![make_spec("space-89dcbdd8b82f2ad0")], cx);
+            assert_eq!(view.workspace_id(), Some("space-89dcbdd8b82f2ad0"));
+            view.set_repos(vec![make_spec("w1")], cx);
+            assert_eq!(view.workspace_id(), Some("w1"));
+        });
+    });
+}
+
+#[gpui::test]
+fn pr_review_dialog_supports_text_shortcuts_chips_picker_and_slash_completion(
+    cx: &mut TestAppContext,
+) {
+    use crate::orchestrator::{Item, ItemKey, Provider, PullRequest, SourceKey};
+    use crate::text_shortcuts::Store;
+    use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
+
+    let dir = tempfile::tempdir().unwrap();
+    let request = Request {
+        target: sheprd_client::ConnectTarget::Local,
+        checkout: dir.path().to_string_lossy().into_owned(),
+        workspace_id: "w1".into(),
+        token: None,
+        data_root: Some(dir.path().join("data")),
+        azure_store: Default::default(),
+        gitlab_store: Default::default(),
+        timing: Timing::default(),
+    };
+    let config = crate::config::Config::default();
+    let look = Look {
+        theme: crate::config::Theme::default(),
+        ui: config.ui,
+        mono: config.terminal,
+    };
+    let pr = Item {
+        key: ItemKey {
+            source: SourceKey {
+                provider: Provider::Github,
+                host: "github.com".into(),
+                repository: "sheprd-labs/sheprd".into(),
+            },
+            native_id: "2029".into(),
+        },
+        identifier: "#2029".into(),
+        title: "Collapse live chat tools".into(),
+        state: "open".into(),
+        description: None,
+        acceptance: None,
+        author: Some("yusuf".into()),
+        assignee: None,
+        url: None,
+        labels: Vec::new(),
+        priority: None,
+        parent_id: None,
+        blocked_by: Vec::new(),
+        pull_request: Some(PullRequest {
+            number: 2029,
+            base_ref: "main".into(),
+            base_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            head_ref: "fix/toggle-live-tools".into(),
+            head_sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            head_repository: Some("yusuf/sheprd".into()),
+            additions: Some(10),
+            deletions: Some(2),
+        }),
+        activity: None,
+        created_at: None,
+        updated_at: None,
+    };
+    let key = pr.key.canonical();
+    cx.update(|cx| {
+        Store::hold(
+            cx,
+            TextShortcuts::new(
+                vec![
+                    TextShortcut {
+                        id: "S1".into(),
+                        title: "Security review".into(),
+                        text: "Focus on security regressions and input bounds.".into(),
+                        uses: 0,
+                        pinned: true,
+                    },
+                    TextShortcut {
+                        id: "S2".into(),
+                        title: "Check tests".into(),
+                        text: "Verify unit tests cover every edge case.".into(),
+                        uses: 0,
+                        pinned: false,
+                    },
+                ],
+                1,
+            ),
+        );
+    });
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.repo_mut().snapshot.items = Arc::new(vec![pr]);
+            view.refresh_rows();
+            view.open_review(key, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("orchestrator-shortcuts-chips").is_some());
+    assert!(cx.debug_bounds("orchestrator-shortcuts-toggle").is_some());
+
+    // Slash completion: typing `/test` then Enter replaces `/test` with the
+    // matching shortcut and keeps the dialog open.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let extra = view.dialog.as_ref().unwrap().extra.clone();
+            extra.update(cx, |input, cx| input.set_text_at("/test", 5, cx));
+            assert!(view.dialog_key("enter", window, cx));
+            assert!(view.dialog.is_some(), "picking a shortcut must not submit");
+            assert_eq!(
+                extra.read(cx).text(),
+                "Verify unit tests cover every edge case."
+            );
+        });
+    });
+
+    // Picker: toggle open, filter to "security", Enter appends with a space,
+    // records use, and keeps the dialog open.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_dialog_shortcuts(window, cx);
+            assert!(view.dialog.as_ref().unwrap().shortcuts.open);
+            let search = view.dialog.as_ref().unwrap().shortcuts.search.clone();
+            search.update(cx, |input, cx| input.set_text_at("security", 8, cx));
+            assert!(view.dialog_key("enter", window, cx));
+            assert!(view.dialog.is_some());
+            assert!(!view.dialog.as_ref().unwrap().shortcuts.open);
+            let extra = view.dialog.as_ref().unwrap().extra.read(cx).text();
+            assert_eq!(
+                extra,
+                "Verify unit tests cover every edge case. Focus on security regressions and input bounds."
+            );
+        });
+        let shortcuts = Store::current(cx);
+        assert_eq!(
+            shortcuts.shortcuts.iter().find(|s| s.id == "S1").unwrap().uses,
+            1
+        );
+        assert_eq!(
+            shortcuts.shortcuts.iter().find(|s| s.id == "S2").unwrap().uses,
+            1
+        );
+    });
+
+    // Escape closes an open shortcuts picker without closing the dialog.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.toggle_dialog_shortcuts(window, cx);
+            assert!(view.dialog.as_ref().unwrap().shortcuts.open);
+            assert!(view.dialog_key("escape", window, cx));
+            assert!(view.dialog.is_some());
+            assert!(!view.dialog.as_ref().unwrap().shortcuts.open);
+        });
     });
 }

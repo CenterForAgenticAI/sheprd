@@ -107,6 +107,8 @@ pub(crate) enum Event {
     /// Sign in to the provider the view needs to list a repository: the
     /// account menu's GitHub or GitLab page.
     SignIn(Provider),
+    /// Open Settings at the Text Shortcuts page.
+    OpenTextShortcuts,
     /// Start `request` on the host `endpoint`, which the window sets it up
     /// for, then hands back through [`OrchestratorView::dispatch_elsewhere`].
     Dispatch {
@@ -263,6 +265,8 @@ pub(crate) struct OrchestratorView {
     confirm: Option<dispatch::Confirm>,
     /// The newest action's outcome, until dismissed or replaced.
     notice: Option<Notice>,
+    /// True while an agent dispatch is running in the background.
+    dispatching: bool,
     /// What to type to the open item's newest run.
     message: Entity<SearchInput>,
     /// The open pull request's conversation, comment, and merge.
@@ -305,6 +309,7 @@ impl OrchestratorView {
             this.refresh_rows();
             cx.notify();
         });
+        let shortcuts = cx.observe_global::<crate::text_shortcuts::Store>(|_, cx| cx.notify());
         let message = cx.new(|cx| {
             let mut input = SearchInput::new(cx);
             input.set_placeholder_with(|| fl!("orchestrator-message-placeholder"), cx);
@@ -358,6 +363,7 @@ impl OrchestratorView {
             dialog: None,
             confirm: None,
             notice: None,
+            dispatching: false,
             message,
             pr: crate::pr_actions::Actions::default(),
             comment,
@@ -372,7 +378,7 @@ impl OrchestratorView {
             core_removals: Vec::new(),
             pending_core_open: None,
             adoption_pending: false,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, shortcuts],
         }
     }
 
@@ -433,6 +439,7 @@ impl OrchestratorView {
                 continue;
             };
             if let Some(notice) = service.notices().pop() {
+                self.dispatching = false;
                 self.notice = Some(notice);
                 changed = true;
             }
@@ -561,6 +568,7 @@ impl OrchestratorView {
 
     /// Shows `error` in the banner, for a request the host could not carry out.
     pub(crate) fn report(&mut self, error: super::Error, cx: &mut Context<Self>) {
+        self.dispatching = false;
         self.notice = Some(Notice {
             outcome: Err(Arc::new(error)),
         });

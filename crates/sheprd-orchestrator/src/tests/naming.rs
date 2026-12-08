@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
     model::LiveAgent,
-    naming::{LiveBranch, branch, found_runs, hash_of, review_branch},
+    naming::{
+        LiveBranch, branch, found_runs, hash_of, item_for_branch, review_branch, unique_branch,
+    },
 };
 use sheprd_client::protocol::AgentStatus;
 
@@ -165,4 +167,25 @@ fn a_branch_read_that_fails_says_so() {
     let missing = dir.path().join("missing").to_string_lossy().into_owned();
     let never = std::sync::atomic::AtomicBool::new(false);
     assert!(crate::naming::local_branches(&host, &missing, &never).is_err());
+}
+
+#[test]
+fn unique_branch_avoids_collisions_while_keeping_item_hash() {
+    let source = github();
+    let pr = item(&source, "pr/2029", "Let users collapse tools");
+    let first = review_branch(&pr);
+    assert_eq!(unique_branch(first.clone(), |_| false), first);
+    let second = unique_branch(first.clone(), |name| name == first);
+    assert_ne!(second, first);
+    assert!(second.contains("-2-"), "{second}");
+    assert_eq!(
+        item_for_branch(&[pr.clone()], &second).map(|item| &item.key),
+        Some(&pr.key)
+    );
+    let third = unique_branch(first.clone(), |name| name == first || name == second);
+    assert!(third.contains("-3-"), "{third}");
+    assert_eq!(
+        item_for_branch(&[pr.clone()], &third).map(|item| &item.key),
+        Some(&pr.key)
+    );
 }

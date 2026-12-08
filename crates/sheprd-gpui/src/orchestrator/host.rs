@@ -458,6 +458,9 @@ impl SheprdWindow {
                 }
                 cx.notify();
             }
+            Event::OpenTextShortcuts => {
+                crate::settings_window::open_text_shortcuts(cx.entity().downgrade(), cx);
+            }
         }
     }
 
