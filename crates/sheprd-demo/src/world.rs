@@ -2,23 +2,24 @@
 //! clients opened on them. Every request is answered from here, and every
 //! effect it would have had goes to the journal instead.
 
+mod stream;
+
+pub(crate) use stream::{Outbox, send};
+
 use crate::{
     journal::{Effect, Journal},
     script::{self, Agent, Changed, Line, Shell},
 };
 use serde_json::{Value, json};
-use sheprd_core_client::frame::{self, Kind};
-use std::{
-    collections::BTreeMap,
-    sync::mpsc::{SyncSender, TrySendError},
+use sheprd_core_client::frame::Kind;
+use std::collections::BTreeMap;
+use stream::{
+    FlushOutcome, MAX_CREDIT, RECOVERY_CHUNK, SendStatus, Sink, flush_pending_notice, try_send,
 };
 
 /// The pid a chat's made-up `sheprd-acp` reports: above every system's
 /// largest (Linux allows at most 2^22, macOS 99,999), so it names no process.
 const NO_PROCESS: i32 = 1_999_999_999;
-
-/// Bytes queued for one connection's writer.
-pub(crate) type Outbox = SyncSender<Vec<u8>>;
 
 /// What a terminal pretends to run.
 #[derive(Clone, Debug)]
@@ -129,15 +130,6 @@ fn short(path: &str) -> &str {
     cuts.nth(1).map_or(path, |at| &path[at + 1..])
 }
 
-/// A stream a client opened: the events, or one terminal's screen.
-struct Sink {
-    conn: u64,
-    channel: u32,
-    out: Outbox,
-    /// The terminal it shows; `None` for the event stream.
-    terminal: Option<String>,
-}
-
 /// Why a request was refused, as herdr-core words it.
 #[derive(Debug)]
 pub(crate) struct Refusal {
@@ -194,6 +186,9 @@ pub(crate) struct World {
     terms: Vec<Term>,
     next_terminal: u32,
     seq: u64,
+    ticks: u64,
+    events_sent: u64,
+    events_missed: u64,
     docs: BTreeMap<String, (Value, u64)>,
     sinks: Vec<Sink>,
     pub(crate) journal: Journal,
@@ -207,6 +202,9 @@ impl World {
             terms: Vec::new(),
             next_terminal: 1,
             seq: 0,
+            ticks: 0,
+            events_sent: 0,
+            events_missed: 0,
             docs: BTreeMap::new(),
             sinks: Vec::new(),
             journal,
@@ -257,12 +255,8 @@ impl World {
             }
             "events.subscribe" => {
                 let channel = caller.open();
-                self.sinks.push(Sink {
-                    conn: caller.conn,
-                    channel,
-                    out: caller.out.clone(),
-                    terminal: None,
-                });
+                self.sinks
+                    .push(Sink::new(caller.conn, channel, caller.out.clone(), None));
                 let terminals: Vec<Value> = self.terms.iter().map(Term::record).collect();
                 Ok(json!({"channel": channel, "seq": self.seq, "terminals": terminals}))
             }
@@ -326,12 +320,12 @@ impl World {
         let record = term.record();
         let address = term.address.clone();
         let channel = caller.open();
-        self.sinks.push(Sink {
-            conn: caller.conn,
+        self.sinks.push(Sink::new(
+            caller.conn,
             channel,
-            out: caller.out.clone(),
-            terminal: Some(address),
-        });
+            caller.out.clone(),
+            Some(address),
+        ));
         Ok(json!({"channel": channel, "terminal": record}))
     }
 
@@ -495,7 +489,7 @@ impl World {
         self.seq += 1;
         let line = json!({"jsonrpc": "2.0", "method": "event", "params": {
             "type": "doc", "seq": self.seq, "data": {"name": name, "version": version}}});
-        self.broadcast(&line);
+        self.broadcast(&line, None);
         Ok(json!({"version": version}))
     }
 
@@ -581,6 +575,7 @@ impl World {
 
     /// One clock tick: every program moves along.
     pub(crate) fn tick(&mut self) {
+        self.ticks = self.ticks.saturating_add(1);
         let mut changes = Vec::new();
         for term in &mut self.terms {
             if term.finished.is_some() {
@@ -597,6 +592,163 @@ impl World {
         }
         for (address, changed) in changes {
             self.changed(&address, changed);
+        }
+    }
+
+    /// Applies `words_per_tick` to every chat in this world.
+    pub(crate) fn set_words_per_tick(&mut self, words: usize) {
+        for term in &self.terms {
+            if let Program::Chat(chat) = &term.program {
+                crate::chat::lock(chat).set_words_per_tick(words);
+            }
+        }
+    }
+
+    /// Forces agents matching `target` (terminal address, app name, or `"all"`)
+    /// into `state`, returning how many matched.
+    pub(crate) fn set_agent_state(
+        &mut self,
+        target: &str,
+        state: crate::spec::AgentState,
+    ) -> usize {
+        let mut matched = Vec::new();
+        for term in &mut self.terms {
+            if term.finished.is_some() {
+                continue;
+            }
+            let app_match = match &term.program {
+                Program::Agent(agent) => agent.app.eq_ignore_ascii_case(target),
+                Program::Chat(chat) => crate::chat::lock(chat).app().eq_ignore_ascii_case(target),
+                Program::Shell(_) => false,
+            };
+            let is_match = target == "all"
+                || term.address.eq_ignore_ascii_case(target)
+                || term
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(target))
+                || term
+                    .argv
+                    .first()
+                    .is_some_and(|cmd| cmd.eq_ignore_ascii_case(target))
+                || app_match;
+            if !is_match {
+                continue;
+            }
+            match &mut term.program {
+                Program::Agent(agent) => {
+                    agent.set_state(state);
+                    matched.push(term.address.clone());
+                }
+                Program::Chat(chat) => {
+                    crate::chat::lock(chat).set_state(state);
+                    matched.push(term.address.clone());
+                }
+                Program::Shell(_) => {}
+            }
+        }
+        let count = matched.len();
+        for address in matched {
+            self.changed(&address, Changed::Status);
+        }
+        count
+    }
+
+    /// Replenishes byte credit on one stream and flushes any deferred repaint
+    /// or `missed` notice.
+    pub(crate) fn credit(&mut self, conn: u64, channel: u32, bytes: u32) {
+        let mut repaint_terminal = None;
+        let mut flush_missed = false;
+        let mut needs_snapshot = false;
+        for sink in &mut self.sinks {
+            if sink.conn == conn && sink.channel == channel {
+                sink.credit = (sink.credit + i64::from(bytes)).min(MAX_CREDIT);
+                if sink.pending_repaint && sink.credit > 0 {
+                    sink.pending_repaint = false;
+                    repaint_terminal = sink.terminal.clone();
+                }
+                if sink.terminal.is_none()
+                    && (sink.has_pending_notice() || !sink.missed_terminals.is_empty())
+                    && sink.credit > 0
+                {
+                    flush_missed = true;
+                    needs_snapshot = !sink.missed_terminals.is_empty();
+                }
+                break;
+            }
+        }
+        if flush_missed {
+            let notice_bytes = needs_snapshot.then(|| self.missed_notice_bytes());
+            self.sinks.retain_mut(|sink| {
+                if sink.conn != conn || sink.channel != channel {
+                    return true;
+                }
+                loop {
+                    if !sink.has_pending_notice() {
+                        if sink.missed_terminals.is_empty() {
+                            return true;
+                        }
+                        let Some(bytes) = &notice_bytes else {
+                            return true;
+                        };
+                        sink.pending_notice.clone_from(bytes);
+                        sink.pending_offset = 0;
+                        sink.missed_terminals.clear();
+                    }
+                    match flush_pending_notice(sink) {
+                        FlushOutcome::Complete => continue,
+                        FlushOutcome::Pending => return true,
+                        FlushOutcome::Disconnected => return false,
+                    }
+                }
+            });
+        }
+        if let Some(address) = repaint_terminal
+            && let Some(paint) = self
+                .terms
+                .iter()
+                .find(|t| t.address == address)
+                .map(Term::paint)
+        {
+            self.deliver(conn, channel, &paint);
+        }
+    }
+
+    fn missed_notice_bytes(&self) -> Vec<u8> {
+        let terminals: Vec<Value> = self.terms.iter().map(Term::record).collect();
+        let notice = json!({
+            "jsonrpc": "2.0",
+            "method": "missed",
+            "params": { "seq": self.seq, "terminals": terminals }
+        });
+        let mut bytes = notice.to_string().into_bytes();
+        bytes.push(b'\n');
+        bytes
+    }
+
+    /// Snapshot of server runtime metrics for `sheprd demo stats`.
+    pub(crate) fn stats(&self) -> crate::spec::ServerStats {
+        let mut agents = 0;
+        let mut chats = 0;
+        for term in &self.terms {
+            match &term.program {
+                Program::Agent(_) => agents += 1,
+                Program::Chat(_) => {
+                    agents += 1;
+                    chats += 1;
+                }
+                Program::Shell(_) => {}
+            }
+        }
+        crate::spec::ServerStats {
+            host: self.host.clone(),
+            terminals: self.terms.len(),
+            agents,
+            chats,
+            streams_in_flight: self.sinks.len(),
+            ticks: self.ticks,
+            events_sent: self.events_sent,
+            events_missed: self.events_missed,
         }
     }
 
@@ -642,40 +794,125 @@ impl World {
         self.seq += 1;
         let line = json!({"jsonrpc": "2.0", "method": "event", "params": {
             "type": kind, "terminal": address, "seq": self.seq, "data": data}});
-        self.broadcast(&line);
+        self.broadcast(&line, Some(address));
     }
 
     /// Keeps idle subscriptions alive.
     pub(crate) fn heartbeat(&mut self) {
         let line = json!({"jsonrpc": "2.0", "method": "heartbeat", "params": {"seq": self.seq}});
-        self.broadcast(&line);
+        self.broadcast(&line, None);
     }
 
-    fn broadcast(&mut self, line: &Value) {
+    fn broadcast(&mut self, line: &Value, terminal: Option<&str>) {
         let mut bytes = line.to_string().into_bytes();
         bytes.push(b'\n');
-        self.sinks.retain(|sink| {
-            sink.terminal.is_some() || send(&sink.out, sink.channel, Kind::Data, &bytes)
+        let any_missed = self
+            .sinks
+            .iter()
+            .any(|sink| sink.terminal.is_none() && !sink.missed_terminals.is_empty());
+        let notice_bytes = any_missed.then(|| self.missed_notice_bytes());
+        let mut sent = 0u64;
+        let mut missed = 0u64;
+        self.sinks.retain_mut(|sink| {
+            if sink.terminal.is_some() {
+                return true;
+            }
+            loop {
+                if !sink.has_pending_notice() {
+                    if sink.missed_terminals.is_empty() {
+                        break;
+                    }
+                    let Some(notice_bytes) = &notice_bytes else {
+                        break;
+                    };
+                    sink.pending_notice.clone_from(notice_bytes);
+                    sink.pending_offset = 0;
+                    sink.missed_terminals.clear();
+                }
+                match flush_pending_notice(sink) {
+                    FlushOutcome::Complete => continue,
+                    FlushOutcome::Pending => {
+                        if let Some(addr) = terminal {
+                            sink.missed_terminals.insert(addr.to_owned());
+                        }
+                        missed += 1;
+                        return true;
+                    }
+                    FlushOutcome::Disconnected => return false,
+                }
+            }
+            if sink.credit <= 0 {
+                if let Some(addr) = terminal {
+                    sink.missed_terminals.insert(addr.to_owned());
+                }
+                missed += 1;
+                return true;
+            }
+            if bytes.len() as i64 > sink.credit || bytes.len() > RECOVERY_CHUNK {
+                sink.pending_notice.clone_from(&bytes);
+                sink.pending_offset = 0;
+                match flush_pending_notice(sink) {
+                    FlushOutcome::Complete => {
+                        sent += 1;
+                        return true;
+                    }
+                    FlushOutcome::Pending if sink.pending_offset > 0 => {
+                        sent += 1;
+                        return true;
+                    }
+                    FlushOutcome::Pending => {
+                        sink.pending_notice.clear();
+                        sink.pending_offset = 0;
+                        if let Some(addr) = terminal {
+                            sink.missed_terminals.insert(addr.to_owned());
+                        }
+                        missed += 1;
+                        return true;
+                    }
+                    FlushOutcome::Disconnected => return false,
+                }
+            }
+            match try_send(&sink.out, sink.channel, Kind::Data, &bytes) {
+                SendStatus::Sent => {
+                    sink.credit -= bytes.len() as i64;
+                    sent += 1;
+                    true
+                }
+                SendStatus::Full => {
+                    if let Some(addr) = terminal {
+                        sink.missed_terminals.insert(addr.to_owned());
+                    }
+                    missed += 1;
+                    true
+                }
+                SendStatus::Disconnected => false,
+            }
         });
+        self.events_sent = self.events_sent.saturating_add(sent);
+        self.events_missed = self.events_missed.saturating_add(missed);
     }
 
     fn deliver(&mut self, conn: u64, channel: u32, bytes: &[u8]) {
-        self.sinks.retain(|sink| {
-            sink.conn != conn
-                || sink.channel != channel
-                || send(&sink.out, channel, Kind::Data, bytes)
+        self.sinks.retain_mut(|sink| {
+            if sink.conn != conn || sink.channel != channel {
+                return true;
+            }
+            if sink.credit < bytes.len() as i64 {
+                sink.pending_repaint = true;
+                return true;
+            }
+            match try_send(&sink.out, channel, Kind::Data, bytes) {
+                SendStatus::Sent => {
+                    sink.credit -= bytes.len() as i64;
+                    sink.pending_repaint = false;
+                    true
+                }
+                SendStatus::Full => {
+                    sink.pending_repaint = true;
+                    true
+                }
+                SendStatus::Disconnected => false,
+            }
         });
-    }
-}
-
-/// Queues a frame; false once the connection is gone. A full queue drops a
-/// frame: the next repaint is whole again.
-pub(crate) fn send(out: &Outbox, channel: u32, kind: Kind, payload: &[u8]) -> bool {
-    let Ok(frame) = frame::encode(channel, kind, payload) else {
-        return true;
-    };
-    match out.try_send(frame) {
-        Ok(()) | Err(TrySendError::Full(_)) => true,
-        Err(TrySendError::Disconnected(_)) => false,
     }
 }

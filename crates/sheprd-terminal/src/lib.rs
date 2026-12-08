@@ -9,6 +9,7 @@ mod graphics;
 pub mod input;
 mod listener;
 mod modes;
+mod osc;
 mod scan;
 mod surface;
 pub use surface::Surface;
@@ -17,7 +18,11 @@ pub use damage::Damage;
 pub use emulator::{Emulator, Event, Scroll};
 pub use error::{Error, Result};
 pub use modes::{Modes, MouseEncoding, MouseReporting};
-pub use sheprd_backend::{MAX_CELLS, MAX_SIDE, ScrollMetrics, Size};
+pub use sheprd_backend::{
+    BlockedKind, MAX_CELLS, MAX_SIDE, ProgramState, ProgramStatus, ProgressState, PromptMark,
+    ResumeCommand, ResumeReport, ScrollMetrics, Size, TerminalNotification, TerminalProgress,
+    WorkingDirectory,
+};
 
 // The `CellData::modifier` bits, as the app's painter reads them.
 // keep-sorted start

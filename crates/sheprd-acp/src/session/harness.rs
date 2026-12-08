@@ -92,6 +92,10 @@ impl<R: FnMut(Update)> Session<R> {
         self.switch(agent, available, true);
     }
 
+    pub(super) fn switch_after_auth(&mut self, agent: Agent) {
+        self.switch(agent, vec![agent], true);
+    }
+
     /// Hands the conversation to `agent`; `restart` when it is the one
     /// that held it, started again after it exited.
     fn switch(&mut self, agent: Agent, available: Vec<Agent>, restart: bool) {
@@ -128,6 +132,10 @@ impl<R: FnMut(Update)> Session<R> {
         self.asked.clear();
         self.auth_attempted = false;
         self.auth_methods.clear();
+        if let Some(mut runner) = self.auth_runner.take() {
+            runner.stop();
+        }
+        self.set_auth_prompt(None);
         self.can_load_session = false;
         self.can_steer = false;
         self.hook_steer.reset(false);

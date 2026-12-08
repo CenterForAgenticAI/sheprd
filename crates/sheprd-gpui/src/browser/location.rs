@@ -78,6 +78,8 @@ pub(crate) enum Location {
     },
     /// Every device this window connects to, drawn by the app, never a page.
     Devices,
+    /// The live Demo Journal inside the demo app, drawn by the app, never a page.
+    DemoJournal,
     /// herdr-core (Herdr 2) terminals, emulated and drawn by the app, split
     /// into panes. Tabs saved before splits named one `terminal`.
     CoreTerminal {
@@ -258,6 +260,7 @@ impl Location {
             | Self::Code { .. }
             | Self::Orchestrator { .. }
             | Self::Devices
+            | Self::DemoJournal
             | Self::CoreTerminal { .. }
             | Self::Machine { .. }
             | Self::RemoteMachine { .. } => "about:blank".to_owned(),
@@ -272,6 +275,7 @@ impl Location {
                 | Self::Code { .. }
                 | Self::Orchestrator { .. }
                 | Self::Devices
+                | Self::DemoJournal
                 | Self::CoreTerminal { .. }
                 | Self::Machine { .. }
                 | Self::RemoteMachine { .. }
@@ -289,6 +293,7 @@ impl Location {
             // i18n: data
             Self::Orchestrator { repo } => format!("Orchestrator of {}", repo.name()),
             Self::Devices => "Devices overview".to_owned(), // i18n: data
+            Self::DemoJournal => "Demo journal".to_owned(), // i18n: data
             Self::CoreTerminal { panes, .. } => {
                 let terminals: Vec<String> =
                     panes.terminals().iter().map(ToString::to_string).collect();
@@ -314,6 +319,7 @@ impl Location {
             // i18n: data
             Self::Orchestrator { repo } => format!("Orchestrator \u{00b7} {}", repo.name()),
             Self::Devices => "Devices".to_owned(), // i18n: data
+            Self::DemoJournal => "Demo Journal".to_owned(), // i18n: data
             Self::CoreTerminal { .. } => "Terminal".to_owned(), // i18n: data
             Self::Machine { name } | Self::RemoteMachine { name, .. } => name.to_string(),
         }
@@ -330,6 +336,7 @@ impl Location {
                 Some(fl!("browser-tab-orchestrator", repo = repo.name()))
             }
             Self::Devices => Some(fl!("browser-tab-devices")),
+            Self::DemoJournal => Some(fl!("browser-tab-demo-journal")),
             Self::CoreTerminal { .. } => Some(fl!("browser-tab-terminal")),
             Self::Machine { name } | Self::RemoteMachine { name, .. } => {
                 Some(fl!("browser-tab-machine", name = name.as_str()))

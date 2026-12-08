@@ -3,6 +3,7 @@
 
 mod agents;
 pub mod assist;
+pub mod auth;
 pub mod brief;
 mod change;
 pub mod display;
@@ -31,6 +32,7 @@ pub mod thread;
 mod wire;
 
 pub use agents::{Agent, UnknownAgent};
+pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
 pub use draft::{Draft, DraftSync, EditorId};

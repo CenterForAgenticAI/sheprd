@@ -45,6 +45,9 @@ pub struct Transcript {
     pub activities: Vec<Activity>,
     /// The agent's display name, such as `Claude`.
     pub agent: String,
+    /// Agent sign-in state when authentication is required or in progress (revision 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<crate::AuthPrompt>,
     /// Permission requests are answered with their allow option as they
     /// come, without asking.
     #[serde(default)]
@@ -90,7 +93,7 @@ pub struct Transcript {
     /// Pull requests the agent worked on in this chat, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<PullRequest>,
-    /// Agent-authored panels shown in the chat right sidebar (revision 9).
+    /// Agent-authored panels shown in the chat right sidebar (revision 10).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rail_panels: Vec<crate::RailPanel>,
     /// Prompts waiting for the current turn to end, oldest first.

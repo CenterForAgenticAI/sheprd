@@ -102,7 +102,7 @@ impl SettingsWindow {
             catalog::Availability::FollowingSystemTheme => {
                 ThemeName::follows_system(self.drafted_theme())
             }
-            catalog::Availability::Windows => cfg!(windows),
+            catalog::Availability::LaunchAtLogin => cfg!(any(windows, target_os = "linux")),
             catalog::Availability::MessageEffects => self.config.chat.message_effects,
             #[cfg(feature = "cloud")]
             catalog::Availability::CloudProviders => !crate::cloud::enabled().is_empty(),

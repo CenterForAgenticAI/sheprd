@@ -46,6 +46,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         updater: crate::updater::Updater::default(),
         update_preview: None,
         daemon_text: Default::default(),
+        demo_journal: Default::default(),
         app_update_notes: Default::default(),
         app_update_notes_scroll: gpui::ScrollHandle::new(),
         removal: None,

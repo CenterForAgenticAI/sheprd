@@ -9,6 +9,7 @@ mod graphics_replies;
 mod history;
 mod line_rows;
 mod links;
+mod osc;
 mod scroll;
 mod size;
 mod style;

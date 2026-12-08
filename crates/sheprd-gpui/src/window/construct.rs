@@ -219,6 +219,7 @@ impl SheprdWindow {
             creations: Default::default(),
             daemon_text: Default::default(),
             deliveries: Default::default(),
+            demo_journal: Default::default(),
             details_position: Default::default(),
             device_drag: None,
             device_filter: Default::default(),

@@ -95,6 +95,9 @@ public enum AgentCommand: Hashable, Sendable {
     case snapshot
     /// Put `text` on the clipboard for the person to paste, as it is.
     case paste(text: String, from: AgentScreen? = nil)
+    /// Add the relay at `endpoint`; with a private relay's listen token,
+    /// share both with every paired computer.
+    case addRelay(endpoint: String, token: String?, from: AgentScreen? = nil)
     /// How this app reaches every paired computer, or `computer` alone in
     /// full (`AgentLink`).
     case links(computer: String?)
@@ -103,7 +106,7 @@ public enum AgentCommand: Hashable, Sendable {
     /// A command, or a screen, this app does not know: refused as `other`.
     case unknown
 
-    enum CodingKeys: String, CodingKey { case command, to, text, highlight, target, from, screen, files, computer }
+    enum CodingKeys: String, CodingKey { case command, to, text, highlight, target, from, screen, files, endpoint, token, computer }
 
     /// The most a paste may hold, in UTF-8 bytes, as the computer bounds
     /// it (`MAX_PASTE_BYTES`).
@@ -139,6 +142,12 @@ public enum AgentCommand: Hashable, Sendable {
             )
         case "snapshot": self = .snapshot
         case "paste": self = .paste(text: try c.decode(String.self, forKey: .text), from: from)
+        case "request_relay", "add_relay":
+            self = .addRelay(
+                endpoint: try c.decode(String.self, forKey: .endpoint),
+                token: try c.decodeIfPresent(String.self, forKey: .token),
+                from: from
+            )
         case "links": self = .links(computer: try c.decodeIfPresent(String.self, forKey: .computer))
         case "retry": self = .retry(computer: try c.decodeIfPresent(String.self, forKey: .computer))
         case "highlight":

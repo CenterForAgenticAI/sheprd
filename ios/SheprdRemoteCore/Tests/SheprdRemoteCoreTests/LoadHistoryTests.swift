@@ -37,4 +37,67 @@ struct LoadHistoryTests {
         }
         #expect(DemoData.loadHistory(of: "elsewhere", range: .day) == nil)
     }
+
+    @Test func combineWeightsByCoresAndMemoryWhenKnown() throws {
+        let stepMs: Int64 = 30 * 60_000
+        let endMs = 100 * stepMs
+        let studio = LoadHistory(stepMinutes: 30, endMs: endMs, cpu: [60, 80, nil], memory: [50, 70, nil])
+        let laptop = LoadHistory(stepMinutes: 30, endMs: endMs, cpu: [10, 30, nil], memory: [40, 20, nil])
+
+        let combined = try #require(LoadHistory.combine([
+            .init(history: studio, cores: 12, memoryBytes: 64),
+            .init(history: laptop, cores: 8, memoryBytes: 16),
+        ]))
+
+        #expect(combined.stepMinutes == 30)
+        #expect(combined.endMs == endMs)
+        // CPU: (60*12 + 10*8)/20 = 40, (80*12 + 30*8)/20 = 60, nil
+        #expect(combined.cpu == [40, 60, nil])
+        // Memory: (50*64 + 40*16)/80 = 48, (70*64 + 20*16)/80 = 60, nil
+        #expect(combined.memory == [48, 60, nil])
+    }
+
+    @Test func combineFallsBackToUnweightedPerMetricWhenAnyCapacityMissing() throws {
+        let stepMs: Int64 = 30 * 60_000
+        let endMs = 100 * stepMs
+        let a = LoadHistory(stepMinutes: 30, endMs: endMs, cpu: [60, nil], memory: [80, 40])
+        let b = LoadHistory(stepMinutes: 30, endMs: endMs, cpu: [20, 40], memory: [20, 40])
+
+        let combined = try #require(LoadHistory.combine([
+            .init(history: a, cores: 16, memoryBytes: 128),
+            .init(history: b, cores: nil, memoryBytes: 32),
+        ]))
+
+        // CPU missing cores on b -> unweighted average: (60+20)/2 = 40, only b -> 40.
+        #expect(combined.cpu == [40, 40])
+        // Memory has bytes on both -> weighted: (80*128 + 20*32)/160 = 68, (40*128 + 40*32)/160 = 40.
+        #expect(combined.memory == [68, 40])
+    }
+
+    @Test func combineAlignsShiftedStepBoundaries() throws {
+        let stepMs: Int64 = 30 * 60_000
+        // newer covers buckets 98, 99, 100; older covers buckets 97, 98, 99.
+        let newer = LoadHistory(stepMinutes: 30, endMs: 101 * stepMs, cpu: [20, 40, 80], memory: [30, 50, 70])
+        let older = LoadHistory(stepMinutes: 30, endMs: 100 * stepMs, cpu: [99, 60, 80], memory: [99, 50, 90])
+
+        let combined = try #require(LoadHistory.combine([
+            .init(history: newer),
+            .init(history: older),
+        ]))
+
+        #expect(combined.endMs == 101 * stepMs)
+        // Bucket 98: (20+60)/2=40; Bucket 99: (40+80)/2=60; Bucket 100: newer only=80.
+        #expect(combined.cpu == [40, 60, 80])
+        // Bucket 98: (30+50)/2=40; Bucket 99: (50+90)/2=70; Bucket 100: newer only=70.
+        #expect(combined.memory == [40, 70, 70])
+    }
+
+    @Test func combineHandlesEmptyInvalidAndSingleSource() throws {
+        #expect(LoadHistory.combine([]) == nil)
+        let empty = LoadHistory(stepMinutes: 30, endMs: 1_800_000, cpu: [], memory: [])
+        #expect(LoadHistory.combine([.init(history: empty)]) == nil)
+
+        let single = LoadHistory(stepMinutes: 30, endMs: 1_800_000, cpu: [20, nil, 85, 30], memory: [55, nil, 60, 62])
+        #expect(LoadHistory.combine([.init(history: single, cores: 12, memoryBytes: 64)]) == single)
+    }
 }

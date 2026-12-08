@@ -92,6 +92,9 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SetAgent { agent } => self.set_agent(agent),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
+            Command::StartAuth { method_id } => self.start_auth(method_id),
+            Command::SubmitAuthCode { value } => self.submit_auth_code(value),
+            Command::CancelAuth => self.cancel_auth(),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             // Taken by `LoadHistory` or `guest_command` above.

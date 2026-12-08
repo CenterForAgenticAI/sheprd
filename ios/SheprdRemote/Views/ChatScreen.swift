@@ -15,6 +15,9 @@ struct ChatScreen: View {
     @State private var observer: ChatScreenObserver
     @State private var showingSession = false
     @State private var showingPanel = false
+    @State private var showingMachine = false
+    @State private var expandedMachine = false
+    @State private var machineStream = LiveMachineStream()
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
     @State private var nearby = OpenNearbyModel()
@@ -34,6 +37,14 @@ struct ChatScreen: View {
     /// agent pane).
     private var terminalRoute: Route? {
         observer.terminal.map { .term(key, title: $0.terminal.label) }
+    }
+
+    /// The active Sheprd VM bound to this chat (or its workspace), if any.
+    private var activeMachine: Home.Machine? {
+        model.fleet.machines
+            .first { $0.id == key.device }?
+            .home?
+            .machine(forPane: key.pane, workspace: observer.workspacePill?.id)
     }
 
     /// The phone's stay near the chat's computer (presence); `nil` away.
@@ -60,7 +71,11 @@ struct ChatScreen: View {
                     canOpenSession: observer.terminal == nil,
                     openSession: { showingSession = true },
                     filter: $filter,
-                    nearby: nearby
+                    nearby: nearby,
+                    activeMachine: activeMachine,
+                    showingMachine: $showingMachine,
+                    expandedMachine: $expandedMachine,
+                    machineStream: machineStream
                 )
                 // Installed outside `ChatDocument` so its `@Environment(\.openURL)`
                 // routes UIKit text/heading/quote links through screen/file
@@ -112,6 +127,13 @@ struct ChatScreen: View {
                         .accessibilityLabel("Open the terminal")
                 }
             }
+            if let machine = activeMachine {
+                ToolbarItem(placement: .topBarTrailing) {
+                    LiveMachineButton(machine: machine, active: showingMachine) {
+                        withAnimation(.snappy) { showingMachine.toggle() }
+                    }
+                }
+            }
             if observer.promptCount > 0 {
                 ToolbarItem(placement: .topBarTrailing) {
                     PromptsFilterButton(active: filter.promptsOnly, count: observer.promptCount) {
@@ -151,6 +173,15 @@ struct ChatScreen: View {
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
             }
+        }
+        .fullScreenCover(isPresented: $expandedMachine) {
+            if let machine = activeMachine {
+                LiveMachineSheet(device: key.device, machine: machine, stream: machineStream)
+                    .environment(model)
+            }
+        }
+        .onChange(of: activeMachine.map { "\($0.name)|\($0.hostId ?? "")" }, initial: true) {
+            machineStream.syncTarget(device: key.device, machine: activeMachine)
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
             if scenePhase == .active {
@@ -304,6 +335,10 @@ private struct ChatDocument: View {
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
     let nearby: OpenNearbyModel
+    let activeMachine: Home.Machine?
+    @Binding var showingMachine: Bool
+    @Binding var expandedMachine: Bool
+    let machineStream: LiveMachineStream
     @State private var problem: String?
     /// How many of the latest turns show; earlier ones load on request.
     @State private var shownTurns = 5
@@ -364,7 +399,12 @@ private struct ChatDocument: View {
                 openSession: openSession,
                 toggleFavorite: {
                     if let target = observer.favoriteTarget { model.toggleFavorite(target) }
-                }
+                },
+                device: key.device,
+                activeMachine: activeMachine,
+                showingMachine: $showingMachine,
+                expandedMachine: $expandedMachine,
+                machineStream: machineStream
             )
         }
         .overlay(alignment: .bottomTrailing) {
@@ -386,6 +426,7 @@ private struct ChatDocument: View {
                     RunningCapsule(startedMs: observer.turnStartedMs, tools: observer.workingTools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                authOverlay
                 Composer(
                     key: key,
                     store: store,
@@ -448,6 +489,17 @@ private struct ChatDocument: View {
 
     private func unqueue(_ queued: Queued) {
         Task { problem = await model.fleet.send(.unqueue(queued.id), to: key) }
+    }
+
+    @ViewBuilder
+    private var authOverlay: some View {
+        if let auth = observer.auth {
+            AgentAuthCard(auth: auth) { command in
+                Task { problem = await model.fleet.send(command, to: key) }
+            }
+            .frame(maxWidth: Self.readableWidth + 40)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func sendNow(_ queued: Queued) {
@@ -593,6 +645,11 @@ private struct ChatTopChromeOverlay: View {
     let promptsOnly: Bool
     let openSession: () -> Void
     let toggleFavorite: () -> Void
+    let device: String
+    let activeMachine: Home.Machine?
+    @Binding var showingMachine: Bool
+    @Binding var expandedMachine: Bool
+    let machineStream: LiveMachineStream
 
     var body: some View {
         let barsVisible = !chrome.topBarsHidden
@@ -607,6 +664,18 @@ private struct ChatTopChromeOverlay: View {
                     openSession: openSession,
                     toggleFavorite: toggleFavorite
                 )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            if showingMachine, !expandedMachine, let machine = activeMachine {
+                LiveMachineBanner(
+                    device: device,
+                    machine: machine,
+                    stream: machineStream,
+                    onExpand: { expandedMachine = true },
+                    onClose: { withAnimation(.snappy) { showingMachine = false } }
+                )
+                .frame(maxWidth: ChatDocument.readableWidth)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 

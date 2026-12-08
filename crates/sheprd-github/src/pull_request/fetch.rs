@@ -477,6 +477,9 @@ pub(super) fn git(
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> crate::Result<String> {
+    if crate::transport::installed() {
+        return crate::transport::local_git(checkout, args);
+    }
     let mut command = sheprd_client::new_command("git");
     command
         .args(["-c", "core.fsmonitor=false", "-C", checkout])

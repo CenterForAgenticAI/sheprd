@@ -100,11 +100,15 @@ pub enum Change {
     Draft {
         draft: crate::Draft,
     },
-    /// An agent added or updated a panel in the chat right sidebar (revision 9).
+    /// Agent authentication state changed (revision 9).
+    Auth {
+        auth: Option<crate::AuthPrompt>,
+    },
+    /// An agent added or updated a panel in the chat right sidebar (revision 10).
     RailPanelUpsert {
         panel: crate::RailPanel,
     },
-    /// An agent removed a panel from the chat right sidebar (revision 9).
+    /// An agent removed a panel from the chat right sidebar (revision 10).
     RailPanelRemove {
         id: String,
     },
@@ -202,6 +206,7 @@ impl Transcript {
                 self.thread = Some(thread.clone());
             }
             Change::Draft { draft } => self.draft = Some(draft.clone()),
+            Change::Auth { auth } => self.auth.clone_from(auth),
             Change::RailPanelUpsert { panel } => self.upsert_rail_panel(panel)?,
             Change::RailPanelRemove { id } => {
                 self.rail_panels.retain(|panel| panel.id != *id);

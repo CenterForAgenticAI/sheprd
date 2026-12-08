@@ -8,6 +8,7 @@
 pub(crate) mod activity;
 mod chrome;
 mod components;
+mod controls;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;

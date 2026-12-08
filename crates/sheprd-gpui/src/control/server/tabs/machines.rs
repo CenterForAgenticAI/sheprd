@@ -217,8 +217,12 @@ pub(super) fn start(caller: &Caller, name: String, incoming: socket::Incoming, c
             if let Some(refusal) = machine_claims::not_lending(&caller, survey, cx) {
                 return refusal;
             }
+            let pane =
+                crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
+                    .map(std::borrow::Cow::into_owned);
             match machine::status(&name) {
                 Status::Running | Status::Starting => {
+                    machine::live::note_pane_use(pane, name.to_string(), None, false, cx);
                     return Response::done(format!("{name} is running")); // i18n: data
                 }
                 Status::Saving => {
@@ -236,7 +240,10 @@ pub(super) fn start(caller: &Caller, name: String, incoming: socket::Incoming, c
             machine::start(&name, cx);
             match machine::status(&name) {
                 Status::Failed(reason) => Response::error(ErrorCode::Failed, reason),
-                _ => Response::done(format!("Starting {name}")), // i18n: data
+                _ => {
+                    machine::live::note_pane_use(pane, name.to_string(), None, false, cx);
+                    Response::done(format!("Starting {name}")) // i18n: data
+                }
             }
         });
         incoming.respond(response);

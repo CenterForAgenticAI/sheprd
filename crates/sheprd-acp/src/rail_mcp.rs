@@ -207,6 +207,7 @@ fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
         .map_err(|error| format!("Cannot set timeout: {error}"))?;
     let mut writer = BufWriter::new(writer);
     let hello = ClientMessage::Hello {
+        auth: false,
         client: ClientKind::Cli,
         drafts: false,
         revision: REVISION,

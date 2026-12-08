@@ -95,6 +95,8 @@ struct WorkspacesTab: View {
         }
     }
 
+    @State private var deployingServer = false
+
     private var list: some View {
         WorkspacesTable(
             model: model,
@@ -111,9 +113,22 @@ struct WorkspacesTab: View {
         .nearbyBanner()
         .overlay {
             if summary.isEmpty {
-                ContentUnavailableView("No computers yet", systemImage: "desktopcomputer",
-                                       description: Text("Install Sheprd on your computer from [sheprd.org](https://sheprd.org), then pair it from Home to see its workspaces here."))
+                ContentUnavailableView {
+                    Label("No computers yet", systemImage: "desktopcomputer")
+                } description: {
+                    Text("Deploy a Sheprd server on DigitalOcean right from your phone, or pair an existing computer from Home.")
+                } actions: {
+                    Button {
+                        deployingServer = true
+                    } label: {
+                        Label("Deploy a Sheprd Server", systemImage: "bolt.horizontal.circle.fill")
+                    }
+                    .buttonStyle(.glassProminent)
+                }
             }
+        }
+        .sheet(isPresented: $deployingServer) {
+            ServerDeployView()
         }
     }
 }

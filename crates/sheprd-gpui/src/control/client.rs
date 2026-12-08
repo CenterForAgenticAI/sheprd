@@ -276,8 +276,9 @@ fn send(request: &Request) -> crate::Result<Response> {
     Ok(socket::call(&path, &relayed)?)
 }
 
-/// Hands a `herdr-gpui://` link to the running app; what it did, for a
-/// person. [`crate::control::Error::Unavailable`] means no app is running.
+/// Hands a `sheprd://` (or legacy `herdr-gpui://`) link to the running app;
+/// what it did, for a person. [`crate::control::Error::Unavailable`] means no
+/// app is running.
 pub(crate) fn send_link(link: &crate::link::Link) -> crate::Result<String> {
     hand_off(&Request::Link(Call {
         caller: Caller::default(),
@@ -288,13 +289,13 @@ pub(crate) fn send_link(link: &crate::link::Link) -> crate::Result<String> {
 /// Brings the running app's window forward, for a plain launch while it
 /// runs; what it did, for a person. [`crate::control::Error::Unavailable`]
 /// means no app is running.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn send_focus() -> crate::Result<String> {
     hand_off(&focus_request())
 }
 
 /// `app focus` for no workspace in particular: the frontmost window.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn focus_request() -> Request {
     Request::App(Call {
         caller: Caller::default(),

@@ -255,6 +255,21 @@ impl SheprdWindow {
         }
     }
 
+    /// Resolves the listed agent target for `id` on `endpoint`: either a Herdr 1
+    /// pane or a herdr-core terminal in its tab.
+    fn listed_agent_target(&self, endpoint: &str, id: &str) -> Option<crate::sidebar::AgentTarget> {
+        self.panel_agents()
+            .into_iter()
+            .find(|(index, agent)| {
+                agent.id() == id
+                    && self
+                        .endpoints
+                        .get(*index)
+                        .is_some_and(|listed| listed.id == endpoint)
+            })
+            .map(|(_, agent)| agent.target())
+    }
+
     /// Shows the agent the agents list lists as `id` on `endpoint`, as a click
     /// on its row does: a Herdr 1 pane, or a herdr-core terminal in its tab.
     /// An id no longer listed is still tried as a Herdr 1 pane.
@@ -265,18 +280,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = self
-            .panel_agents()
-            .into_iter()
-            .find(|(index, agent)| {
-                agent.id() == id
-                    && self
-                        .endpoints
-                        .get(*index)
-                        .is_some_and(|listed| listed.id == endpoint)
-            })
-            .map(|(_, agent)| agent.target());
-        match target {
+        match self.listed_agent_target(endpoint, id) {
             Some(target) => self.open_listed_agent(endpoint, &target, window, cx),
             None => {
                 self.navigate_endpoint(endpoint, NavigationTarget::Pane(id), cx);
@@ -297,7 +301,14 @@ impl SheprdWindow {
         match menu {
             Menu::Agent { endpoint, pane } => {
                 if let Some(endpoint) = self.hosted_endpoint(endpoint) {
-                    self.open_agent_menu(&endpoint, &pane, anchor, window, cx);
+                    match self.listed_agent_target(&endpoint, &pane) {
+                        Some(target @ crate::sidebar::AgentTarget::Core { .. }) => {
+                            self.open_core_agent_menu(&endpoint, &target, anchor, window, cx);
+                            self.menu.opening_right_click =
+                                self.menu.page == Some(crate::menu::Page::CoreMenu);
+                        }
+                        _ => self.open_agent_menu(&endpoint, &pane, anchor, window, cx),
+                    }
                 }
             }
             Menu::Device(id) => self.open_host_menu(&id, anchor, window, cx),
