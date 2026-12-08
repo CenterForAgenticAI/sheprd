@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -59,7 +60,26 @@ internal data class LauncherAgents(val recent: AgentChoice?, val others: List<Ag
             val recent = agents.firstOrNull { !recentAgent.isNullOrBlank() && it.id == recentAgent } ?: agents.firstOrNull()
             return LauncherAgents(recent, agents.filter { it.id != recent?.id })
         }
+
+        /** Badges the folded row previews before counting the rest, so the label keeps its line. */
+        const val PREVIEWED = 4
     }
+
+    /** The folded row's badges, and how many more agents it counts after them. */
+    val preview: List<AgentChoice> get() = others.take(if (others.size > PREVIEWED) PREVIEWED - 1 else PREVIEWED)
+    val unpreviewed: Int get() = others.size - preview.size
+}
+
+/** Deleting a linked worktree, with its [changes] uncommitted files discarded when there are any. */
+internal data class WorktreeDeletion(val changes: Int) {
+    val discards: Boolean get() = changes > 0
+    val question: String get() = if (discards) "Delete this worktree and its changes?" else "Delete this worktree?"
+    val action: String get() = if (discards) "Discard Changes and Delete" else "Delete"
+    val consequence: String get() = when {
+        changes == 1 -> "Its uncommitted change is lost and cannot be recovered. "
+        changes > 1 -> "Its $changes uncommitted changes are lost and cannot be recovered. "
+        else -> ""
+    } + "Its checkout is removed from the computer and the workspace closes, ending its tabs. Its branch stays."
 }
 
 private val GroupShape = RoundedCornerShape(20.dp)
@@ -102,16 +122,23 @@ internal fun WorkspaceLauncher(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { showsOthers = !showsOthers }
+                    .clickable(role = Role.Button) { showsOthers = !showsOthers }
                     .heightIn(min = 56.dp)
                     .padding(horizontal = 16.dp)
                     .semantics { stateDescription = if (showsOthers) "Shown" else "Hidden" },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Other agents", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Text("Other agents", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 AnimatedVisibility(!showsOthers) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        choice.others.forEach { AgentBadgeIcon(agent = it.id, status = Home.AgentStatus.IDLE, size = 22.dp) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        choice.preview.forEach { AgentBadgeIcon(agent = it.id, status = Home.AgentStatus.IDLE, size = 22.dp) }
+                        if (choice.unpreviewed > 0) {
+                            Text(
+                                "+${choice.unpreviewed}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.size(8.dp))
@@ -192,7 +219,7 @@ private fun BigTile(
         modifier
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "New $name tab" }
             .padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -218,7 +245,7 @@ private fun ListRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .let { m -> if (description != null) m.semantics { contentDescription = description } else m }
             .heightIn(min = 56.dp)
             .padding(horizontal = 16.dp),

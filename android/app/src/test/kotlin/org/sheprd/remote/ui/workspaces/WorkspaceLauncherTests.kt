@@ -1,6 +1,8 @@
 package org.sheprd.remote.ui.workspaces
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.sheprd.model.AgentChoice
@@ -23,9 +25,36 @@ class WorkspaceLauncherTests {
     }
 
     @Test
+    fun previewsBadgesThatFitAndCountTheRest() {
+        val four = LauncherAgents.of(agents + AgentChoice(id = "gemini", name = "gemini"), "agy")
+        assertEquals(4, four.preview.size)
+        assertEquals(0, four.unpreviewed)
+
+        val many = LauncherAgents.of((1..9).map { AgentChoice(id = "a$it", name = "a$it") }, "a1")
+        assertEquals(listOf("a2", "a3", "a4"), many.preview.map { it.id })
+        assertEquals(5, many.unpreviewed)
+    }
+
+    @Test
     fun showsOnlyTheTerminalWithoutAgents() {
         val choice = LauncherAgents.of(emptyList(), "claude")
         assertNull(choice.recent)
         assertEquals(emptyList<AgentChoice>(), choice.others)
+    }
+}
+
+class WorktreeDeletionTests {
+    @Test
+    fun discardsOnlyWhenThereAreChanges() {
+        val clean = WorktreeDeletion(0)
+        assertFalse(clean.discards)
+        assertEquals("Delete", clean.action)
+        assertEquals("Delete this worktree?", clean.question)
+
+        val dirty = WorktreeDeletion(3)
+        assertTrue(dirty.discards)
+        assertEquals("Discard Changes and Delete", dirty.action)
+        assertTrue(dirty.consequence.startsWith("Its 3 uncommitted changes are lost"))
+        assertTrue(WorktreeDeletion(1).consequence.startsWith("Its uncommitted change is lost"))
     }
 }

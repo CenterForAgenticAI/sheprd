@@ -399,15 +399,20 @@ fun WorkspaceDetailScreen(
     }
 
     if (confirmingDelete) {
+        val deletion = WorktreeDeletion(changedCount ?: 0)
         AlertDialog(
             onDismissRequest = { confirmingDelete = false },
-            title = { Text("Delete linked worktree?") },
-            text = { Text("Removes this Git worktree directory and closes its tabs.") },
+            title = { Text(deletion.question) },
+            text = { Text(deletion.consequence) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingDelete = false
-                    scope.launch { fleet.removeWorktree(key.device, key.workspace, discard = false).onSuccess { onBack() }.onFailure { error = it.message } }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    scope.launch {
+                        fleet.removeWorktree(key.device, key.workspace, discard = deletion.discards)
+                            .onSuccess { onBack() }
+                            .onFailure { error = it.message }
+                    }
+                }) { Text(deletion.action, color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Cancel") } },
         )
