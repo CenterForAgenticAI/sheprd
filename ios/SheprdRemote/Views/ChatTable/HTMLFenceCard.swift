@@ -100,7 +100,7 @@ private struct HTMLFenceViewer: View {
         }
         .task(id: shown) { if shown == .page { open() } }
         // A fence still streaming grows while open: show the page as it is now.
-        .onChange(of: code) { if let page { load(page) } }
+        .onChange(of: code) { if previewable, let page { load(page) } }
     }
 
     /// The page with scripts but no network or storage. Only a link the
