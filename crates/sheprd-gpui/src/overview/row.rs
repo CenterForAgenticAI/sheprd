@@ -1,11 +1,11 @@
-//! One row of the Overview's list: the agent's state and kind in a disc,
-//! then three lines. The first is what it works on, with its pull request
-//! and how long it has been so; the second is where it runs (host,
-//! repository, checkout, branch); the third is what it is doing, or what it
-//! asks when blocked. Hovering offers Reply, Snooze, Settle, Pin, and Open,
-//! or on a closed agent Reopen and Forget. A click shows it in the
-//! inspector, a double click opens it, and Shift or Cmd/Ctrl click selects
-//! it for the batch bar.
+//! One row of the Overview's compact triage table: a 31px single-line row
+//! showing the agent's state/kind disc, task title and live status, repository
+//! and worktree/branch, pull request with CI status, host, and elapsed time.
+//! Blocked rows expand a slim inline prompt strip underneath with direct
+//! quick-reply (no modal required). Hovering reveals Reply, Snooze, Settle,
+//! Pin, and Open (or Reopen and Forget on a closed agent). Clicking inspects
+//! the row in the bottom peek drawer, double-clicking opens it, and Shift or
+//! Cmd/Ctrl click selects it for the batch bar.
 
 use super::{
     Key, Marks, Row, State,
@@ -13,13 +13,21 @@ use super::{
     presets,
     view::{Frame, muted_mark, pill, pr_chip, tag},
 };
-use crate::{SheprdWindow, config::corners, devices_overview::Look, i18n::fl, icons::AgentIcon};
+use crate::{
+    SheprdWindow,
+    config::{corners, mix},
+    devices_overview::Look,
+    i18n::fl,
+    icons::AgentIcon,
+};
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
 use std::time::SystemTime;
 
 /// How wide a row's state disc is.
-pub(super) const DISC: f32 = 26.;
+pub(super) const DISC: f32 = 20.;
+/// Minimum height of a single-line triage row.
+const ROW_HEIGHT: f32 = 31.;
 /// The least a title keeps when the window is narrow.
 const TITLE_MIN: f32 = 140.;
 
@@ -39,11 +47,11 @@ impl SheprdWindow {
         frame: &Frame,
         row: &Row,
         shelf: Shelf,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let look = &frame.look;
         let theme = look.theme;
-        // A closed agent may share its key with others, closed or running.
         let selector = match shelf {
             Shelf::Closed(id, _) => format!("overview-closed-{id}"),
             _ => format!("overview-row-{}", row.key.selector()),
@@ -55,6 +63,7 @@ impl SheprdWindow {
         let menu_open = self.overview.menu.as_ref() == Some(&row.key);
         let selected = shelf == Shelf::Active && self.overview.selection.contains(&row.pick());
         let inspected = !matches!(shelf, Shelf::Closed(..)) && self.overview_inspects(row);
+        let blocked = shelf == Shelf::Active && row.state.needs_you();
         let actions = self.overview_actions(row, shelf, pinned, &group, menu_open, look, cx);
         let clicked = row.clone();
         let title_selector = match shelf {
@@ -65,70 +74,135 @@ impl SheprdWindow {
             Shelf::Closed(_, closed) => Some(closed),
             _ => row.since,
         };
-        let what = match shelf {
-            Shelf::Snoozed(until) => div().truncate().text_color(rgb(theme.muted)).child(fl!(
-                "overview-wakes",
-                time = presets::wakes(until, &frame.local)
-            )),
-            _ => self.overview_what(look, row, shelf == Shelf::Active),
+        let wide = self.viewport_width >= 960.;
+        let medium = self.viewport_width >= 760.;
+        let status_hint = match shelf {
+            Shelf::Snoozed(until) => Some(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(look.small())
+                    .text_color(rgb(theme.muted))
+                    .child(fl!(
+                        "overview-wakes",
+                        time = presets::wakes(until, &frame.local)
+                    )),
+            ),
+            _ if medium => Some(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(look.small())
+                    .text_color(rgb(if row.state == State::Failed {
+                        look.status(AgentStatus::Blocked)
+                    } else {
+                        theme.muted
+                    }))
+                    .child(doing(row)),
+            ),
+            _ => None,
         };
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .group(group)
+
+        let inline_prompt = (shelf == Shelf::Active && row.state == State::Blocked)
+            .then(|| self.overview_inline_prompt(look, row, window, cx))
+            .flatten();
+
+        let blocked_color = look.status(AgentStatus::Blocked);
+        let base_bg = if inspected {
+            Some(theme.primary_wash())
+        } else if selected {
+            Some(theme.active)
+        } else if blocked {
+            Some(mix(theme.background, blocked_color, 7))
+        } else {
+            None
+        };
+
+        let main_line = div()
             .relative()
-            .flex_none()
-            .px_2()
-            .py(px(7.))
+            .min_h(px(ROW_HEIGHT))
+            .px_3()
+            .py(px(3.))
             .flex()
-            .items_start()
-            .gap_3()
-            .rounded(px(corners::CONTROL))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme.active)))
-            .when(selected, |row| row.bg(rgb(theme.active)))
-            .when(inspected, |row| row.bg(rgb(theme.primary_wash())))
-            .when(shelf != Shelf::Active, |row| row.opacity(0.7))
+            .items_center()
+            .gap_2()
             .child(disc(look, row))
             .child(
                 div()
                     .debug_selector(move || title_selector.clone())
                     .flex_1()
                     .min_w(px(TITLE_MIN))
+                    .overflow_hidden()
                     .flex()
-                    .flex_col()
-                    .gap(px(1.))
+                    .items_center()
+                    .gap_2()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(row.title.clone()),
-                            )
-                            .when(woke, |title| title.child(tag(look, fl!("overview-woke"))))
-                            .when(row.muted, |title| {
-                                title.child(muted_mark(row.key.selector(), theme))
-                            })
-                            .child(div().flex_1())
-                            .when_some(row.pr, |line, pr| line.child(pr_chip(look, pr)))
-                            .child(
-                                look.mono(
-                                    since
-                                        .map(|since| presets::elapsed(since, frame.now))
-                                        .unwrap_or_default(),
-                                )
-                                .flex_none(),
-                            ),
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(row.title.clone()),
                     )
-                    .child(place_line(look, row).text_size(look.small()))
-                    .child(what.text_size(look.small())),
+                    .when(woke, |title| title.child(tag(look, fl!("overview-woke"))))
+                    .when(row.muted, |title| {
+                        title.child(muted_mark(row.key.selector(), theme))
+                    })
+                    .children(status_hint),
             )
-            .child(actions)
+            .when(medium, |line| {
+                line.child(
+                    div()
+                        .w(px(if wide { 210. } else { 150. }))
+                        .flex_none()
+                        .overflow_hidden()
+                        .text_size(look.small())
+                        .child(place_parts(look, row, false)),
+                )
+            })
+            .when_some(row.pr, |line, pr| line.child(pr_chip(look, pr)))
+            .when(wide && !row.host.is_empty(), |line| {
+                line.child(
+                    div()
+                        .w(px(76.))
+                        .flex_none()
+                        .truncate()
+                        .text_right()
+                        .text_size(look.small())
+                        .text_color(rgb(theme.muted))
+                        .child(row.host.clone()),
+                )
+            })
+            .child(
+                look.mono(
+                    since
+                        .map(|since| presets::elapsed(since, frame.now))
+                        .unwrap_or_default(),
+                )
+                .w(px(30.))
+                .flex_none()
+                .text_right(),
+            )
+            .child(actions);
+
+        div()
+            .id(SharedString::from(selector.clone()))
+            .debug_selector(move || selector.clone())
+            .group(group)
+            .flex_none()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(rgb(if blocked {
+                mix(theme.background, blocked_color, 26)
+            } else {
+                mix(theme.background, theme.active, 65)
+            }))
+            .when_some(base_bg, |row, bg| row.bg(rgb(bg)))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme.active)))
+            .when(shelf != Shelf::Active, |row| row.opacity(0.7))
+            .child(main_line)
+            .children(inline_prompt)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 let modifiers = event.modifiers();
                 if shelf == Shelf::Active && (modifiers.shift || modifiers.secondary(cx)) {
@@ -144,8 +218,146 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    /// A row's third line: what a blocked agent's pane asks, a failed run's
-    /// reason, else the words its integration chose for its state.
+    /// Compact prompt + inline quick-reply strip directly under a blocked row.
+    fn overview_inline_prompt(
+        &self,
+        look: &Look,
+        row: &Row,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let line = self.overview_excerpt(row)?.last()?.clone();
+        let theme = look.theme;
+        let blocked = look.status(AgentStatus::Blocked);
+        let selector = format!("overview-excerpt-{}", row.key.selector());
+        let key_selector = row.key.selector();
+        let can_reply = row.reply_pane().is_some();
+        let editing = can_reply && self.overview.inline_reply_row.as_ref() == Some(&row.key);
+        let reply_row = row.clone();
+        let trigger_key = row.key.clone();
+
+        if editing {
+            self.overview.inline_reply.update(cx, |input, cx| {
+                input.set_appearance(look.ui.clone(), theme.clone(), cx);
+            });
+        }
+        let focused = editing && self.overview.inline_reply.read(cx).focus.is_focused(window);
+        let has_text = editing && !self.overview.inline_reply.read(cx).text().trim().is_empty();
+
+        Some(
+            div()
+                .pl(px(40.))
+                .pr_3()
+                .pb(px(5.))
+                .pt(px(1.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .debug_selector(move || selector.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(look.mono(line).text_color(rgb(blocked)).truncate()),
+                )
+                .when(editing, |bar| {
+                    let send_row = reply_row.clone();
+                    let send_id = format!("overview-inline-send-{key_selector}");
+                    let send_sel = send_id.clone();
+                    bar.child(
+                        div()
+                            .id(SharedString::from(format!(
+                                "overview-inline-field-{key_selector}"
+                            )))
+                            .w(px(210.))
+                            .h(px(22.))
+                            .px(px(6.))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .rounded(px(corners::SMALL))
+                            .border_1()
+                            .border_color(rgb(if focused {
+                                theme.primary()
+                            } else {
+                                mix(theme.background, blocked, 35)
+                            }))
+                            .bg(rgb(theme.background))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(|_, _, cx| cx.stop_propagation())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.overview.inline_reply.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(send_id))
+                            .debug_selector(move || send_sel.clone())
+                            .h(px(22.))
+                            .px_2()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .rounded(px(corners::SMALL))
+                            .cursor_pointer()
+                            .bg(rgb(if has_text {
+                                theme.primary()
+                            } else {
+                                theme.active
+                            }))
+                            .text_color(rgb(if has_text {
+                                theme.text_on(theme.primary())
+                            } else {
+                                theme.muted
+                            }))
+                            .text_size(look.small())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(fl!("overview-inline-reply-send"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.submit_inline_overview_reply(&send_row, window, cx);
+                            })),
+                    )
+                })
+                .when(can_reply && !editing, |bar| {
+                    let trigger_id = format!("overview-inline-trigger-{key_selector}");
+                    let trigger_sel = trigger_id.clone();
+                    bar.child(
+                        div()
+                            .id(SharedString::from(trigger_id))
+                            .debug_selector(move || trigger_sel.clone())
+                            .h(px(22.))
+                            .px_2()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .rounded(px(corners::SMALL))
+                            .border_1()
+                            .border_color(rgb(mix(theme.background, blocked, 32)))
+                            .bg(rgb(theme.background))
+                            .text_size(look.small())
+                            .text_color(rgb(theme.muted))
+                            .cursor_pointer()
+                            .hover(|style| {
+                                style
+                                    .border_color(rgb(theme.primary()))
+                                    .text_color(rgb(theme.foreground))
+                            })
+                            .child(fl!("overview-inline-reply-placeholder"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.begin_inline_overview_reply(trigger_key.clone(), window, cx);
+                            })),
+                    )
+                }),
+        )
+    }
+
+    /// A card's status line (also used by Board mode).
     pub(super) fn overview_what(&self, look: &Look, row: &Row, active: bool) -> Div {
         let theme = look.theme;
         let asks = self
@@ -209,9 +421,9 @@ impl SheprdWindow {
         );
         let mut actions = div()
             .absolute()
-            .right(px(6.))
-            .top(px(4.))
-            .p(px(4.))
+            .right(px(8.))
+            .top(px(3.))
+            .p(px(2.))
             .flex()
             .gap_1()
             .rounded(px(corners::CONTROL))
@@ -317,7 +529,7 @@ impl SheprdWindow {
                 deferred(
                     div()
                         .absolute()
-                        .top(px(30.))
+                        .top(px(28.))
                         .right_0()
                         .child(crate::motion::pop_in(
                             self.snooze_menu(vec![(row.key.clone(), row.state)], look, cx),
@@ -384,13 +596,13 @@ pub(super) fn disc(look: &Look, row: &Row) -> Div {
     let theme = look.theme;
     let color = look.status(row.state.status());
     let icon = match row.state {
-        State::Failed => crate::icons::icon("icons/error.svg", 13., color),
+        State::Failed => crate::icons::icon("icons/error.svg", 11., color),
         _ if row.identity.is_none() && matches!(row.open, super::Open::Run(_)) => {
-            crate::icons::icon("icons/fan-out.svg", 13., theme.foreground)
+            crate::icons::icon("icons/fan-out.svg", 11., theme.foreground)
         }
         _ => crate::icons::icon(
             AgentIcon::from_identity(row.identity.as_deref()).path(),
-            13.,
+            11.,
             theme.foreground,
         ),
     };
@@ -403,18 +615,12 @@ pub(super) fn disc(look: &Look, row: &Row) -> Div {
         .justify_center()
         .rounded_full()
         .border_1()
-        .border_color(rgb(crate::config::mix(theme.background, color, 55)))
-        .bg(rgb(crate::config::mix(theme.background, color, fill)))
+        .border_color(rgb(mix(theme.background, color, 55)))
+        .bg(rgb(mix(theme.background, color, fill)))
         .child(icon)
 }
 
-/// Where `row`'s agent runs, on one line: host › repository (else
-/// workspace) › checkout › branch.
-pub(super) fn place_line(look: &Look, row: &Row) -> Div {
-    place_parts(look, row, true)
-}
-
-/// [`place_line`] without the host, where something else names it.
+/// Where `row`'s agent runs, with or without the host prefix.
 pub(super) fn place_parts(look: &Look, row: &Row, host: bool) -> Div {
     let theme = look.theme;
     let separator = || div().flex_none().text_color(rgb(theme.muted)).child("›");
@@ -424,7 +630,7 @@ pub(super) fn place_parts(look: &Look, row: &Row, host: bool) -> Div {
         .whitespace_nowrap()
         .flex()
         .items_center()
-        .gap(px(5.))
+        .gap(px(4.))
         .text_color(rgb(theme.subtext()));
     if host && !row.host.is_empty() {
         line = line.child(
@@ -443,7 +649,7 @@ pub(super) fn place_parts(look: &Look, row: &Row, host: bool) -> Div {
         .clone()
         .unwrap_or_else(|| row.workspace.clone());
     if !project.is_empty() {
-        if host {
+        if host && !row.host.is_empty() {
             line = line.child(separator());
         }
         line = line.child(

@@ -408,4 +408,65 @@ impl SheprdWindow {
         self.poll_overview_replies(cx);
         cx.notify();
     }
+
+    /// Focuses the inline reply field for `row`, clearing any draft for a
+    /// different row first.
+    pub(super) fn begin_inline_overview_reply(
+        &mut self,
+        key: super::Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.overview.inline_reply_row.as_ref() != Some(&key) {
+            self.overview
+                .inline_reply
+                .update(cx, |input, cx| input.clear(cx));
+            self.overview.inline_reply_row = Some(key);
+        }
+        let focus = self.overview.inline_reply.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Queues the inline reply text directly for `row`, without opening the
+    /// modal reply dialog.
+    pub(super) fn submit_inline_overview_reply(
+        &mut self,
+        row: &Row,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.overview.inline_reply.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        if text.len() > MAX_TEXT {
+            self.show_flash(Flash::warning(fl!("overview-reply-too-long")), cx);
+            return;
+        }
+        let Some(target) = self.overview_reply_target(row) else {
+            self.show_flash(Flash::warning(fl!("overview-reply-unsupported")), cx);
+            return;
+        };
+        let pane = (target.endpoint.as_str(), target.pane.as_str());
+        let queued = self.reply_presence(pane, &target.boot, &target.agent) != Presence::Gone
+            && self
+                .overview
+                .replies
+                .push(pane, &target.boot, &target.agent, &text);
+        if !queued {
+            self.show_flash(
+                Flash::warning(fl!("overview-reply-not-queued", count = 1)),
+                cx,
+            );
+            return;
+        }
+        self.overview
+            .inline_reply
+            .update(cx, |input, cx| input.clear(cx));
+        self.overview.inline_reply_row = None;
+        self.poll_overview_replies(cx);
+        self.focus_activity_section(window, cx);
+        cx.notify();
+    }
 }

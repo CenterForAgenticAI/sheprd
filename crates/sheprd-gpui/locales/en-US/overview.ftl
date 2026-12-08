@@ -34,6 +34,19 @@ overview-board-idle = { $count ->
     }
 # The chip that shows every host's agents, before a chip per host.
 overview-all-hosts = All hosts
+# Compact command bar filter pills, search, grouping, and inline reply.
+overview-filter-all = All
+overview-search-placeholder = Filter task, repo, branch…
+overview-search-clear = Clear filter
+overview-group-status = Status
+overview-group-repo = Repo
+overview-group-host = Host
+overview-peek-show = Peek
+overview-peek-hide = Hide peek
+overview-inline-reply-placeholder = Reply or queue follow-up…
+overview-inline-reply-send = Send
+overview-host-details = Host details
+overview-no-matches = No agents match this filter
 # A snoozed row's second line; $time is when it wakes, such as 18:00 or Mon 09:00.
 overview-wakes = Wakes { $time }
 # A tag on a row whose snooze ended.

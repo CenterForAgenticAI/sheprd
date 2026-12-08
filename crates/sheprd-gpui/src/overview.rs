@@ -61,10 +61,6 @@ use std::{
     time::SystemTime,
 };
 
-/// Below this window width the host column starts folded, leaving the
-/// list room for its titles, and the inspector is narrower.
-const NARROW: f32 = 1000.;
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("Invalid saved overview marks")]
@@ -92,11 +88,22 @@ pub enum Error {
 pub(crate) struct Page {
     /// When each agent entered its state.
     since: model::Since,
-    /// Hosts folded to one line in the host column, by endpoint id.
-    folded: HashSet<String>,
-    /// Whether the host column was folded to a strip of load dots, or None
-    /// to fold it only while the window is narrow.
-    hosts_closed: Option<bool>,
+    /// Host whose detail popover is open from the top Fleet Strip.
+    host_popover: Option<String>,
+    /// Filter search field in the command bar.
+    search: Entity<crate::search_input::SearchInput>,
+    /// Lowercased filter words from `search`; every word must match.
+    search_words: Vec<String>,
+    _search_changed: Subscription,
+    /// Which status pill narrows the list.
+    status_filter: filter::StatusFilter,
+    /// How active rows are grouped in List mode.
+    group_by: filter::GroupBy,
+    /// Inline quick-reply input shared by blocked row strips and the bottom peek drawer.
+    inline_reply: Entity<crate::search_input::SearchInput>,
+    /// The row currently targeted by an inline blocked reply strip (when not using the drawer).
+    inline_reply_row: Option<Key>,
+    _inline_reply_changed: Subscription,
     /// The row whose snooze menu is open.
     menu: Option<Key>,
     snoozed_open: bool,
@@ -132,10 +139,10 @@ pub(crate) struct Page {
     board: bool,
     /// The host whose rows alone the page shows, by endpoint id.
     host_filter: Option<String>,
-    /// The row the inspector shows, kept while it slides away.
+    /// The row the bottom peek drawer shows, kept while it slides away.
     inspected: Option<selection::Pick>,
     inspector: crate::motion::Toggle,
-    /// Whether the inspector's snooze menu is open.
+    /// Whether the peek drawer's snooze menu is open.
     inspector_menu: bool,
     /// The end of the inspected agent's pane.
     output: Option<excerpt::Excerpt>,
@@ -143,12 +150,44 @@ pub(crate) struct Page {
     output_read: u64,
 }
 
-impl Default for Page {
-    fn default() -> Self {
+impl Page {
+    pub(crate) fn new(cx: &mut Context<SheprdWindow>) -> Self {
+        let search = cx.new(|cx| {
+            let mut input = crate::search_input::SearchInput::new(cx);
+            input.set_placeholder_with(|| fl!("overview-search-placeholder"), cx);
+            input.set_frameless(cx);
+            input
+        });
+        let search_changed = cx.subscribe(
+            &search,
+            |this, input, _: &crate::search_input::Changed, cx| {
+                this.overview.search_words = filter::words(input.read(cx).text());
+                cx.notify();
+            },
+        );
+        let inline_reply = cx.new(|cx| {
+            let mut input = crate::search_input::SearchInput::new(cx);
+            input.set_placeholder_with(|| fl!("overview-inline-reply-placeholder"), cx);
+            input.set_frameless(cx);
+            input
+        });
+        let inline_reply_changed = cx.subscribe(
+            &inline_reply,
+            |_, _, _: &crate::search_input::Changed, cx| {
+                cx.notify();
+            },
+        );
         Self {
             since: Default::default(),
-            folded: Default::default(),
-            hosts_closed: None,
+            host_popover: None,
+            search,
+            search_words: Vec::new(),
+            _search_changed: search_changed,
+            status_filter: filter::StatusFilter::All,
+            group_by: filter::GroupBy::Status,
+            inline_reply,
+            inline_reply_row: None,
+            _inline_reply_changed: inline_reply_changed,
             menu: None,
             snoozed_open: false,
             settled_open: false,
@@ -499,18 +538,10 @@ impl SheprdWindow {
         self.overview.drawn.3
     }
 
-    /// Whether the page is shown, so every host's load is sampled for its
-    /// host column.
+    /// Whether the page is shown, so every host's load is sampled for the
+    /// top Fleet Strip.
     pub(crate) fn overview_shown(&self) -> bool {
-        self.activity_section() == Some(ActivityPanel::Overview) && !self.overview_hosts_closed()
-    }
-
-    /// Whether the host column shows as a strip: as the user left it, else
-    /// while the window is too narrow for it beside the list.
-    pub(crate) fn overview_hosts_closed(&self) -> bool {
-        self.overview
-            .hosts_closed
-            .unwrap_or(self.viewport_width < NARROW)
+        self.activity_section() == Some(ActivityPanel::Overview)
     }
 
     /// Shows what a row stands for: an agent's pane among the terminals, or

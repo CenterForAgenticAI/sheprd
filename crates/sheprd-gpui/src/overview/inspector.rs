@@ -1,35 +1,35 @@
-//! The inspector beside the Overview's list: what a clicked row stands for,
-//! without opening it. It says where the agent runs (host, repository,
-//! folder, checkout, branch, pull request), what it is doing, what a blocked
-//! one asks, and the last lines of its pane, and offers Open, Reply, Snooze,
-//! and Settle. While it shows, the host column steps aside.
+//! The bottom Peek Drawer under the Overview's list: shows the clicked row's
+//! one-line breadcrumb, blocked prompt or live pane output, queued replies,
+//! and an inline reply composer alongside Snooze, Settle, and Open — without
+//! stealing horizontal space from the table or hiding the top Fleet Strip.
 //!
-//! The arrow keys move it through the list, Return opens its row, and
-//! Escape closes it. It slides in and out ([`crate::motion::Toggle`]).
+//! Arrow keys step through the list, Return opens the inspected row, `/`
+//! focuses the filter field, and Escape closes the host popover or drawer.
 
 use super::{
     Row, Sections, State, excerpt, presets,
-    row::{Shelf, disc, restore_action},
+    row::{Shelf, disc, place_parts, restore_action},
     selection::Pick,
     view::{Frame, pill, pr_chip},
 };
 use crate::{
-    SheprdWindow, config::corners, devices_overview::Look, i18n::fl, motion, pull_request::Outcome,
+    SheprdWindow,
+    config::{corners, mix},
+    devices_overview::Look,
+    i18n::fl,
+    motion,
     sidebar::ActivityPanel,
 };
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
 
-/// How wide the inspector is, and in a narrow window.
-const WIDTH: f32 = 380.;
-const NARROW_WIDTH: f32 = 320.;
-/// The pane lines it shows.
+/// Full height of the bottom peek drawer.
+const HEIGHT: f32 = 172.;
+/// Pane lines shown in the drawer.
 const OUTPUT_LINES: usize = 8;
-/// How wide the Where block's labels are.
-const LABEL_WIDTH: f32 = 96.;
 
 impl SheprdWindow {
-    /// Whether the inspector shows `row`.
+    /// Whether the peek drawer shows `row`.
     pub(super) fn overview_inspects(&self, row: &Row) -> bool {
         self.overview.inspector.is_open() && self.overview.inspected.as_ref() == Some(&row.pick())
     }
@@ -37,6 +37,7 @@ impl SheprdWindow {
     pub(super) fn inspect_overview_row(&mut self, row: &Row, cx: &mut Context<Self>) {
         self.overview.menu = None;
         self.overview.inspector_menu = false;
+        self.overview.host_popover = None;
         self.overview.inspected = Some(row.pick());
         self.overview.inspector.set(true, motion::now(), false);
         self.refresh_overview_output(cx);
@@ -52,7 +53,7 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Moves the inspector to the row below, or above, as the list orders
+    /// Moves the peek drawer to the row below, or above, as the list orders
     /// them; with none inspected, to the first or last.
     fn step_overview_inspector(&mut self, down: bool, cx: &mut Context<Self>) {
         let sections = self.overview_page_sections(cx);
@@ -84,10 +85,60 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.overview.reply_to.is_empty() || event.keystroke.modifiers.modified() {
+        if !self.overview.reply_to.is_empty() {
+            return;
+        }
+        if self.overview.search.read(cx).focus.is_focused(window) {
+            if !event.keystroke.modifiers.modified() && event.keystroke.key == "escape" {
+                if !self.overview.search_words.is_empty() {
+                    self.overview.search.update(cx, |input, cx| input.clear(cx));
+                }
+                self.focus_activity_section(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if self.overview.inline_reply.read(cx).focus.is_focused(window) {
+            if !event.keystroke.modifiers.modified() {
+                match event.keystroke.key.as_str() {
+                    "enter" => {
+                        let sections = self.overview_page_sections(cx);
+                        let target = self
+                            .overview
+                            .inline_reply_row
+                            .as_ref()
+                            .and_then(|key| {
+                                sections.active(true).find(|row| &row.key == key).cloned()
+                            })
+                            .or_else(|| self.inspected_row(&sections).map(|(row, _)| row.clone()));
+                        if let Some(row) = target {
+                            self.submit_inline_overview_reply(&row, window, cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                    "escape" => {
+                        self.overview.inline_reply_row = None;
+                        self.focus_activity_section(window, cx);
+                        cx.notify();
+                        cx.stop_propagation();
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if event.keystroke.modifiers.modified() {
             return;
         }
         match event.keystroke.key.as_str() {
+            "/" => {
+                let focus = self.overview.search.read(cx).focus.clone();
+                window.focus(&focus, cx);
+            }
+            "escape" if self.overview.host_popover.is_some() => {
+                self.overview.host_popover = None;
+                cx.notify();
+            }
             "escape" if self.overview.inspector.is_open() => self.close_overview_inspector(cx),
             "down" => self.step_overview_inspector(true, cx),
             "up" => self.step_overview_inspector(false, cx),
@@ -103,7 +154,7 @@ impl SheprdWindow {
         cx.stop_propagation();
     }
 
-    /// The row the inspector shows, and where it is listed.
+    /// The row the peek drawer shows, and where it is listed.
     pub(super) fn inspected_row<'a>(&self, sections: &'a Sections) -> Option<(&'a Row, Shelf)> {
         let pick = self.overview.inspected.as_ref()?;
         sections
@@ -165,7 +216,7 @@ impl SheprdWindow {
         })
     }
 
-    /// The inspector, while a row is inspected or it is sliding away.
+    /// The slim bottom peek drawer, while a row is inspected or sliding away.
     pub(super) fn render_overview_inspector(
         &self,
         frame: &Frame,
@@ -184,45 +235,46 @@ impl SheprdWindow {
             window.request_animation_frame();
         }
         let shown = if cfg!(test) { 1. } else { toggle.shown(now) };
-        let width = if self.viewport_width < super::NARROW {
-            NARROW_WIDTH
-        } else {
-            WIDTH
-        };
         let look = &frame.look;
         let theme = look.theme;
+
         let body = div()
             .id("overview-inspector-body")
-            .w(px(width))
-            .h_full()
+            .flex_1()
+            .min_h_0()
+            .px_3()
+            .py(px(6.))
             .flex()
             .flex_col()
+            .gap(px(6.))
             .overflow_y_scroll()
             .opacity(shown)
-            .child(self.inspector_head(frame, row, shelf, cx))
             .children(self.inspector_asks(look, row))
-            .children(self.inspector_replies(look, row, cx))
-            .child(inspector_where(look, row))
             .child(self.inspector_doing(frame, row, shelf))
-            .children(self.inspector_output(look, row));
+            .children(self.inspector_output(look, row))
+            .children(self.inspector_replies(look, row, cx));
+
         Some(
             div()
                 .debug_selector(|| "overview-inspector".into())
                 .flex_none()
-                .h_full()
-                .w(px(width * shown))
+                .w_full()
+                .h(px(HEIGHT * shown))
                 .overflow_hidden()
                 .flex()
                 .flex_col()
-                .border_l_1()
+                .border_t_1()
                 .border_color(rgb(theme.active))
                 .bg(rgb(theme.surface))
-                .child(div().flex_1().min_h_0().child(body))
-                .child(self.inspector_foot(look, row, shelf, width, cx))
+                .child(self.inspector_head(frame, row, shelf, cx))
+                .child(body)
+                .child(self.inspector_foot(look, row, shelf, window, cx))
                 .into_any_element(),
         )
     }
 
+    /// Compact 30px drawer header: state disc, title, 1-line breadcrumb
+    /// (`overview-inspector-where`), PR chip, elapsed time, and close button.
     fn inspector_head(
         &self,
         frame: &Frame,
@@ -232,69 +284,90 @@ impl SheprdWindow {
     ) -> Div {
         let look = &frame.look;
         let theme = look.theme;
-        let state = match row.state {
-            State::Blocked | State::Failed => fl!("overview-needs-you"),
-            State::Working => fl!("overview-working"),
-            State::Done => fl!("overview-ready-for-review"),
-            State::Idle => fl!("overview-idle"),
-        };
-        let state = match shelf {
-            Shelf::Snoozed(_) => fl!("overview-snoozed"),
-            Shelf::Settled => fl!("overview-settled"),
-            _ => state,
-        };
+        let drift = row
+            .place
+            .ahead_behind
+            .filter(|(ahead, behind)| *ahead > 0 || *behind > 0)
+            .map(|(ahead, behind)| fl!("overview-inspector-drift", ahead = ahead, behind = behind));
         let since = row
             .since
             .map(|since| presets::elapsed(since, frame.now))
-            .map(|since| format!(" · {since}"))
             .unwrap_or_default();
+        let state_label = match shelf {
+            Shelf::Snoozed(_) => fl!("overview-snoozed"),
+            Shelf::Settled => fl!("overview-settled"),
+            _ => match row.state {
+                State::Blocked | State::Failed => fl!("overview-needs-you"),
+                State::Working => fl!("overview-working"),
+                State::Done => fl!("overview-ready-for-review"),
+                State::Idle => fl!("overview-idle"),
+            },
+        };
+
         div()
-            .px_4()
-            .pt_3()
-            .pb_3()
+            .flex_none()
+            .h(px(30.))
+            .px_3()
             .flex()
-            .flex_col()
+            .items_center()
             .gap_2()
+            .border_b_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(theme.background))
+            .child(disc(look, row))
             .child(
                 div()
+                    .debug_selector(|| "overview-inspector-title".into())
+                    .flex_none()
+                    .max_w(px(300.))
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(row.title.clone()),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "overview-inspector-where".into())
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap_2()
                     .text_size(look.small())
-                    .text_color(rgb(theme.subtext()))
-                    .child(disc(look, row))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(format!("{state}{since}")),
-                    )
-                    .child(
-                        div()
-                            .id("overview-inspector-close")
-                            .debug_selector(|| "overview-inspector-close".into())
-                            .size(px(24.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(corners::CONTROL))
-                            .cursor_pointer()
-                            .hover(|style| style.bg(rgb(theme.active)))
-                            .child(crate::icons::icon("icons/close.svg", 12., theme.muted))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.close_overview_inspector(cx);
-                            })),
-                    ),
+                    .child(place_parts(look, row, true))
+                    .when_some(drift, |where_bar, drift| {
+                        where_bar.child(look.mono(drift).flex_none())
+                    }),
+            )
+            .when_some(row.pr, |head, pr| head.child(pr_chip(look, pr)))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(look.small())
+                    .text_color(rgb(theme.muted))
+                    .child(if since.is_empty() {
+                        state_label
+                    } else {
+                        format!("{state_label} · {since}")
+                    }),
             )
             .child(
                 div()
-                    .debug_selector(|| "overview-inspector-title".into())
-                    .text_size(px(look.ui.size + 3.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(row.title.clone()),
+                    .id("overview-inspector-close")
+                    .debug_selector(|| "overview-inspector-close".into())
+                    .size(px(22.))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(corners::SMALL))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme.active)))
+                    .child(crate::icons::icon("icons/close.svg", 11., theme.muted))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_overview_inspector(cx);
+                    })),
             )
     }
 
@@ -308,50 +381,50 @@ impl SheprdWindow {
         };
         let blocked = look.status(AgentStatus::Blocked);
         Some(
-            div().px_4().pb_3().child(
-                div()
-                    .debug_selector(|| "overview-inspector-asks".into())
-                    .p_3()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .rounded(px(corners::PANEL))
-                    .border_1()
-                    .border_color(rgb(crate::config::mix(theme.background, blocked, 35)))
-                    .bg(rgb(crate::config::mix(theme.background, blocked, 8)))
-                    .children(lines.into_iter().map(|line| {
-                        look.mono(line)
-                            .whitespace_normal()
-                            .text_color(rgb(theme.foreground))
-                    })),
-            ),
+            div()
+                .debug_selector(|| "overview-inspector-asks".into())
+                .px(px(8.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .rounded(px(corners::SMALL))
+                .border_1()
+                .border_color(rgb(mix(theme.background, blocked, 35)))
+                .bg(rgb(mix(theme.background, blocked, 8)))
+                .children(lines.into_iter().map(|line| {
+                    look.mono(line)
+                        .whitespace_normal()
+                        .text_color(rgb(theme.foreground))
+                })),
         )
     }
 
     /// The replies queued for the agent, which can be cancelled here too.
     fn inspector_replies(&self, look: &Look, row: &Row, cx: &mut Context<Self>) -> Option<Div> {
         let notes = self.overview_reply_notes(look, row, cx)?;
-        Some(block(look, fl!("overview-inspector-replies")).child(notes))
+        Some(div().flex().flex_col().gap_1().child(notes))
     }
 
     fn inspector_doing(&self, frame: &Frame, row: &Row, shelf: Shelf) -> Div {
         let look = &frame.look;
+        let theme = look.theme;
         let text = match shelf {
             Shelf::Snoozed(until) => {
                 fl!("overview-wakes", time = presets::wakes(until, &frame.local))
             }
             _ => super::row::doing(row),
         };
-        block(look, fl!("overview-inspector-doing")).child(
-            div()
-                .debug_selector(|| "overview-inspector-doing".into())
-                .child(text),
-        )
+        div()
+            .debug_selector(|| "overview-inspector-doing".into())
+            .text_size(look.small())
+            .text_color(rgb(theme.subtext()))
+            .truncate()
+            .child(text)
     }
 
     fn inspector_output(&self, look: &Look, row: &Row) -> Option<Div> {
         let theme = look.theme;
-        // A blocked agent's pane is what it asks, shown above already.
         if row.state == State::Blocked && self.overview_excerpt(row).is_some() {
             return None;
         }
@@ -362,253 +435,224 @@ impl SheprdWindow {
             .as_ref()
             .filter(|output| output.endpoint == endpoint && output.pane == pane)?;
         Some(
-            block(look, fl!("overview-inspector-output")).child(
-                div()
-                    .debug_selector(|| "overview-inspector-output".into())
-                    .p_2()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(corners::SMALL))
-                    .bg(rgb(theme.active))
-                    .children(output.lines.iter().map(|line| {
-                        look.mono(line.clone())
-                            .text_color(rgb(theme.subtext()))
-                            .truncate()
-                    })),
-            ),
+            div()
+                .debug_selector(|| "overview-inspector-output".into())
+                .px(px(8.))
+                .py(px(6.))
+                .flex()
+                .flex_col()
+                .rounded(px(corners::SMALL))
+                .border_1()
+                .border_color(rgb(theme.active))
+                .bg(rgb(theme.background))
+                .children(output.lines.iter().map(|line| {
+                    look.mono(line.clone())
+                        .text_color(rgb(theme.subtext()))
+                        .truncate()
+                })),
         )
     }
 
+    /// Compact drawer footer: inline quick-reply field + Reply/Send, Snooze,
+    /// Settle, and primary Open button.
     fn inspector_foot(
         &self,
         look: &Look,
         row: &Row,
         shelf: Shelf,
-        width: f32,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = look.theme;
         let (open, snooze, settle) = (row.clone(), row.clone(), (row.key.clone(), row.state));
         let mut foot = div()
-            .w(px(width))
+            .w_full()
             .flex_none()
-            .px_4()
-            .py_3()
+            .px_3()
+            .py(px(6.))
             .flex()
             .items_center()
             .gap_2()
             .border_t_1()
-            .border_color(rgb(theme.active))
-            .child(
-                div()
-                    .id("overview-inspector-open")
-                    .debug_selector(|| "overview-inspector-open".into())
-                    .flex_1()
-                    .h(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(corners::CONTROL))
-                    .cursor_pointer()
-                    .bg(rgb(theme.primary()))
-                    .text_color(rgb(theme.text_on(theme.primary())))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(fl!("overview-open"))
+            .border_color(rgb(theme.active));
+
+        if shelf != Shelf::Active {
+            return foot
+                .child(div().flex_1())
+                .child(restore_action(
+                    "inspector",
+                    shelf,
+                    row.key.clone(),
+                    look,
+                    cx,
+                ))
+                .child(open_button(look, open, cx));
+        }
+
+        if row.reply_pane().is_some() {
+            let reply_inline_row = row.clone();
+            let reply_modal_row = row.clone();
+            let using_drawer_input = self.overview.inline_reply_row.is_none();
+            if using_drawer_input {
+                self.overview.inline_reply.update(cx, |input, cx| {
+                    input.set_appearance(look.ui.clone(), theme.clone(), cx);
+                });
+            }
+            let focused =
+                using_drawer_input && self.overview.inline_reply.read(cx).focus.is_focused(window);
+            let has_text =
+                using_drawer_input && !self.overview.inline_reply.read(cx).text().trim().is_empty();
+
+            foot = foot
+                .child(
+                    div()
+                        .id("overview-inspector-inline-input")
+                        .debug_selector(|| "overview-inspector-inline-input".into())
+                        .flex_1()
+                        .min_w(px(140.))
+                        .h(px(24.))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .rounded(px(corners::SMALL))
+                        .border_1()
+                        .border_color(rgb(if focused {
+                            theme.primary()
+                        } else {
+                            theme.active
+                        }))
+                        .bg(rgb(theme.background))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                if this.overview.inline_reply_row.is_some() {
+                                    this.overview.inline_reply_row = None;
+                                    this.overview
+                                        .inline_reply
+                                        .update(cx, |input, cx| input.clear(cx));
+                                }
+                                let focus = this.overview.inline_reply.read(cx).focus.clone();
+                                window.focus(&focus, cx);
+                                cx.notify();
+                            }),
+                        )
+                        .when(using_drawer_input, |field| {
+                            field.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.overview.inline_reply.clone()),
+                            )
+                        })
+                        .when(!using_drawer_input, |field| {
+                            field.child(
+                                div()
+                                    .text_size(look.small())
+                                    .text_color(rgb(theme.muted))
+                                    .child(fl!("overview-inline-reply-placeholder")),
+                            )
+                        }),
+                )
+                .child(
+                    pill(
+                        "overview-inspector-reply".into(),
+                        "icons/pencil.svg",
+                        if has_text {
+                            fl!("overview-inline-reply-send")
+                        } else {
+                            fl!("overview-reply")
+                        },
+                        look,
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.open_overview_row(&open, window, cx);
+                        if this.overview.inline_reply_row.is_none()
+                            && !this.overview.inline_reply.read(cx).text().trim().is_empty()
+                        {
+                            this.submit_inline_overview_reply(&reply_inline_row, window, cx);
+                        } else {
+                            this.open_overview_reply(vec![reply_modal_row.clone()], window, cx);
+                        }
                     })),
-            );
-        if shelf != Shelf::Active {
-            return foot.child(restore_action(
-                "inspector",
-                shelf,
-                row.key.clone(),
-                look,
-                cx,
-            ));
+                );
+        } else {
+            foot = foot.child(div().flex_1());
         }
-        if row.reply_pane().is_some() {
-            let reply = row.clone();
-            foot = foot.child(
-                pill(
-                    "overview-inspector-reply".into(),
-                    "icons/pencil.svg",
-                    fl!("overview-reply"),
-                    look,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.open_overview_reply(vec![reply.clone()], window, cx);
-                })),
-            );
-        }
-        foot = foot
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        pill(
-                            "overview-inspector-snooze".into(),
-                            "icons/coffee.svg",
-                            fl!("overview-snooze"),
-                            look,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.overview.inspector_menu = !this.overview.inspector_menu;
-                            cx.notify();
-                        })),
+
+        foot.child(
+            div()
+                .relative()
+                .child(
+                    pill(
+                        "overview-inspector-snooze".into(),
+                        "icons/coffee.svg",
+                        fl!("overview-snooze"),
+                        look,
                     )
-                    .when(self.overview.inspector_menu, |button| {
-                        button.child(
-                            deferred(div().absolute().bottom(px(28.)).right_0().child(
-                                motion::pop_in(
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.overview.inspector_menu = !this.overview.inspector_menu;
+                        cx.notify();
+                    })),
+                )
+                .when(self.overview.inspector_menu, |button| {
+                    button.child(
+                        deferred(
+                            div()
+                                .absolute()
+                                .bottom(px(28.))
+                                .right_0()
+                                .child(motion::pop_in(
                                     self.snooze_menu(
                                         vec![(snooze.key.clone(), snooze.state)],
                                         look,
                                         cx,
                                     ),
                                     "overview-inspector-snooze-menu",
-                                ),
-                            ))
-                            .with_priority(1),
+                                )),
                         )
-                    }),
+                        .with_priority(1),
+                    )
+                }),
+        )
+        .child(
+            pill(
+                "overview-inspector-settle".into(),
+                "icons/check.svg",
+                fl!("overview-settle"),
+                look,
             )
-            .child(
-                pill(
-                    "overview-inspector-settle".into(),
-                    "icons/check.svg",
-                    fl!("overview-settle"),
-                    look,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    let (key, state) = &settle;
-                    this.mark_overview_row(cx, |marks| marks.settle(key, *state));
-                })),
-            );
-        foot
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                let (key, state) = &settle;
+                this.mark_overview_row(cx, |marks| marks.settle(key, *state));
+            })),
+        )
+        .child(open_button(look, open, cx))
     }
 }
 
-/// A titled block of the inspector.
-fn block(look: &Look, title: String) -> Div {
+fn open_button(look: &Look, open: Row, cx: &mut Context<SheprdWindow>) -> Stateful<Div> {
     let theme = look.theme;
     div()
-        .px_4()
-        .py_3()
+        .id("overview-inspector-open")
+        .debug_selector(|| "overview-inspector-open".into())
+        .flex_none()
+        .h(px(24.))
+        .px_3()
         .flex()
-        .flex_col()
-        .gap_2()
-        .border_t_1()
-        .border_color(rgb(theme.active))
-        .child(
-            div()
-                .text_size(look.small())
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme.muted))
-                .child(title),
-        )
-}
-
-/// Where the agent runs, a line per fact it has.
-fn inspector_where(look: &Look, row: &Row) -> Div {
-    let theme = look.theme;
-    let line = |label: String, value: AnyElement| {
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .w(px(LABEL_WIDTH))
-                    .flex_none()
-                    .text_color(rgb(theme.muted))
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(value),
-            )
-    };
-    let text = |text: String| div().min_w_0().truncate().child(text).into_any_element();
-    let mono = |text: String| look.mono(text).min_w_0().truncate().into_any_element();
-    let place = &row.place;
-    let mut block = block(look, fl!("overview-inspector-where"))
-        .debug_selector(|| "overview-inspector-where".into());
-    if !row.host.is_empty() {
-        block = block.child(line(fl!("overview-inspector-host"), text(row.host.clone())));
-    }
-    match &place.repository {
-        Some(repository) => {
-            block = block.child(line(
-                fl!("overview-inspector-repository"),
-                text(repository.clone()),
-            ));
-        }
-        None if !row.workspace.is_empty() => {
-            block = block.child(line(
-                fl!("overview-inspector-workspace"),
-                text(row.workspace.clone()),
-            ));
-        }
-        None => {}
-    }
-    if let Some(folder) = &place.folder {
-        block = block.child(line(fl!("overview-inspector-folder"), mono(folder.clone())));
-    }
-    if let Some(checkout) = &place.checkout {
-        let value = match checkout {
-            super::place::Checkout::Main => text(fl!("overview-main-checkout")),
-            super::place::Checkout::Linked(name) => mono(name.clone()),
-        };
-        block = block.child(line(fl!("overview-inspector-checkout"), value));
-    }
-    if let Some(branch) = row.branch.as_deref().filter(|branch| !branch.is_empty()) {
-        let drift = place
-            .ahead_behind
-            .filter(|(ahead, behind)| *ahead > 0 || *behind > 0)
-            .map(|(ahead, behind)| fl!("overview-inspector-drift", ahead = ahead, behind = behind));
-        block = block.child(line(
-            fl!("overview-inspector-branch"),
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(look.mono(branch.to_owned()).min_w_0().truncate())
-                .when_some(drift, |value, drift| {
-                    value.child(look.mono(drift).flex_none())
-                })
-                .into_any_element(),
-        ));
-    }
-    if let Some(pr) = row.pr {
-        let checks = match pr.checks {
-            Some(Outcome::Passed) => Some(fl!("overview-checks-passed")),
-            Some(Outcome::Failed) => Some(fl!("overview-checks-failed")),
-            Some(Outcome::Pending) => Some(fl!("overview-checks-pending")),
-            Some(Outcome::Skipped) | None => None,
-        };
-        block = block.child(line(
-            fl!("overview-inspector-pull-request"),
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(pr_chip(look, pr))
-                .when_some(checks, |value, checks| {
-                    value.child(div().text_color(rgb(theme.subtext())).child(checks))
-                })
-                .into_any_element(),
-        ));
-    }
-    block
+        .items_center()
+        .justify_center()
+        .rounded(px(corners::CONTROL))
+        .cursor_pointer()
+        .bg(rgb(theme.primary()))
+        .text_color(rgb(theme.text_on(theme.primary())))
+        .text_size(look.small())
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(fl!("overview-open"))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            this.open_overview_row(&open, window, cx);
+        }))
 }

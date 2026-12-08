@@ -1,142 +1,180 @@
-//! Showing one host's agents: a chip per host whose agents the page lists,
-//! above the list, that narrows the list, the board, and the summary to that
-//! host. The activity bar's counts stay those of every host.
+//! Narrowing and grouping the Overview's rows: by host (from the top Fleet
+//! Strip), by status pill, by free-text search, and grouping active rows by
+//! status, repository, or host. The activity bar's counts always reflect every
+//! host.
 
 use super::{Row, Sections, State};
-use crate::{SheprdWindow, devices_overview::Look, i18n::fl};
-use gpui::{prelude::*, *};
+use crate::SheprdWindow;
+use gpui::*;
 
-/// How tall a host chip is.
-const CHIP_HEIGHT: f32 = 24.;
+/// Which status pill narrows the Overview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum StatusFilter {
+    #[default]
+    All,
+    Needs,
+    Ready,
+    Working,
+    Idle,
+}
+
+impl StatusFilter {
+    pub(super) fn matches(self, state: State) -> bool {
+        match self {
+            Self::All => true,
+            Self::Needs => state.needs_you(),
+            Self::Ready => state == State::Done,
+            Self::Working => state == State::Working,
+            Self::Idle => state == State::Idle,
+        }
+    }
+}
+
+/// How active rows are grouped in List mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum GroupBy {
+    #[default]
+    Status,
+    Repo,
+    Host,
+}
+
+/// Lowercased words from the search field; every word must match a row.
+pub(super) fn words(text: &str) -> Vec<String> {
+    text.split_whitespace().map(str::to_lowercase).collect()
+}
+
+fn row_matches(row: &Row, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
+    let fields = [
+        row.title.as_str(),
+        row.detail.as_str(),
+        row.doing.as_deref().unwrap_or_default(),
+        row.host.as_str(),
+        row.workspace.as_str(),
+        row.branch.as_deref().unwrap_or_default(),
+        row.place.repository.as_deref().unwrap_or_default(),
+        row.place.worktree().unwrap_or_default(),
+    ];
+    words.iter().all(|word| {
+        fields
+            .iter()
+            .any(|field| field.to_lowercase().contains(word.as_str()))
+    })
+}
 
 impl Sections {
     /// Keeps only the rows of the host `endpoint`.
     pub(crate) fn only_host(&mut self, endpoint: &str) {
-        let keep = |row: &Row| row.endpoint == endpoint;
-        self.pinned.retain(keep);
-        self.needs.retain(keep);
-        self.working.retain(keep);
-        self.ready.retain(keep);
-        self.idle.retain(keep);
-        self.long_idle.retain(keep);
-        self.snoozed.retain(|(row, _)| keep(row));
-        self.settled.retain(keep);
+        self.retain(|row| row.endpoint == endpoint);
     }
 
-    /// Each host with rows, in the order rows arrived, with how many of its
-    /// agents are not idle.
-    fn hosts(&self) -> Vec<(String, String, usize)> {
-        let mut hosts: Vec<(String, String, usize)> = Vec::new();
-        let rows = self
-            .active(true)
-            .chain(self.snoozed.iter().map(|(row, _)| row))
-            .chain(&self.settled);
-        for row in rows {
-            let busy = usize::from(row.state != State::Idle);
-            match hosts
-                .iter_mut()
-                .find(|(endpoint, ..)| *endpoint == row.endpoint)
-            {
-                Some(host) => host.2 += busy,
-                None => hosts.push((row.endpoint.clone(), row.host.clone(), busy)),
-            }
+    /// Keeps only the rows matching `status`.
+    pub(super) fn only_status(&mut self, status: StatusFilter) {
+        if status == StatusFilter::All {
+            return;
         }
-        hosts
+        self.retain(|row| status.matches(row.state));
+    }
+
+    /// Keeps only the rows whose fields contain every word in `words`.
+    pub(super) fn only_matching(&mut self, words: &[String]) {
+        if words.is_empty() {
+            return;
+        }
+        self.retain(|row| row_matches(row, words));
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&Row) -> bool) {
+        self.pinned.retain(&mut keep);
+        self.needs.retain(&mut keep);
+        self.working.retain(&mut keep);
+        self.ready.retain(&mut keep);
+        self.idle.retain(&mut keep);
+        self.long_idle.retain(&mut keep);
+        self.snoozed.retain(|(row, _)| keep(row));
+        self.settled.retain(&mut keep);
+    }
+
+    /// Total active rows across every status (pinned included).
+    pub(super) fn active_count(&self) -> usize {
+        self.pinned.len()
+            + self.needs.len()
+            + self.ready.len()
+            + self.working.len()
+            + self.idle.len()
+            + self.long_idle.len()
+    }
+
+    /// Active rows matching `status`, counting pinned rows in their state too.
+    pub(super) fn count_status(&self, status: StatusFilter) -> usize {
+        self.active(true)
+            .filter(|row| status.matches(row.state))
+            .count()
     }
 }
 
 impl SheprdWindow {
-    /// The page's sections as it shows them: only the chosen host's rows.
-    pub(super) fn overview_page_sections(&self, cx: &App) -> Sections {
+    /// Sections narrowed by host and search, before the status pill, so the
+    /// command bar's status pill counts stay meaningful while one is active.
+    pub(super) fn overview_base_sections(&self, cx: &App) -> Sections {
         let mut sections = self.overview_sections(cx);
         if let Some(endpoint) = &self.overview.host_filter {
             sections.only_host(endpoint);
         }
+        sections.only_matching(&self.overview.search_words);
         sections
     }
 
-    /// The chips over the list, when agents run on more than one host or
-    /// one is chosen.
-    pub(super) fn overview_host_filter(
-        &self,
-        look: &Look,
-        every: &Sections,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        let hosts = every.hosts();
-        let chosen = self.overview.host_filter.as_deref();
-        if hosts.len() < 2 && chosen.is_none() {
-            return None;
-        }
-        let theme = look.theme;
-        let chip = |id: String, on: bool| {
-            let selector = id.clone();
-            div()
-                .id(SharedString::from(id))
-                .debug_selector(move || selector.clone())
-                .h(px(CHIP_HEIGHT))
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded_full()
-                .border_1()
-                .border_color(rgb(if on { theme.foreground } else { theme.active }))
-                .text_color(rgb(if on {
-                    theme.foreground
-                } else {
-                    theme.subtext()
-                }))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme.active)))
-        };
-        let mut bar = div()
-            .debug_selector(|| "overview-host-filter".into())
-            .flex_none()
-            .px_5()
-            .py_2()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(rgb(theme.active))
-            .text_size(look.small())
-            .child(
-                chip("overview-host-filter-all".into(), chosen.is_none())
-                    .child(fl!("overview-all-hosts"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.choose_overview_host(None, cx);
-                    })),
-            );
-        for (endpoint, label, busy) in hosts {
-            let on = chosen == Some(endpoint.as_str());
-            let id = format!("overview-host-filter-{endpoint}");
-            bar = bar.child(
-                chip(id, on)
-                    .child(crate::icons::icon("icons/computer.svg", 11., theme.muted))
-                    .child(label)
-                    .when(busy > 0, |chip| {
-                        chip.child(div().text_color(rgb(theme.muted)).child(busy.to_string()))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let choice = (!on).then(|| endpoint.clone());
-                        this.choose_overview_host(choice, cx);
-                    })),
-            );
-        }
-        Some(bar)
+    /// The page's sections as it shows them: host, search, and status applied.
+    pub(super) fn overview_page_sections(&self, cx: &App) -> Sections {
+        let mut sections = self.overview_base_sections(cx);
+        sections.only_status(self.overview.status_filter);
+        sections
     }
 
-    fn choose_overview_host(&mut self, endpoint: Option<String>, cx: &mut Context<Self>) {
+    /// Whether any filter pill or search query currently hides rows.
+    pub(super) fn overview_narrowed(&self) -> bool {
+        self.overview.host_filter.is_some()
+            || self.overview.status_filter != StatusFilter::All
+            || !self.overview.search_words.is_empty()
+    }
+
+    pub(super) fn choose_overview_host(
+        &mut self,
+        endpoint: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.overview.host_filter = endpoint;
-        // A selection or inspected row of another host is out of sight now.
+        self.overview.host_popover = None;
+        self.prune_overview_focus(cx);
+        cx.notify();
+    }
+
+    pub(super) fn choose_overview_status(&mut self, status: StatusFilter, cx: &mut Context<Self>) {
+        self.overview.status_filter = if self.overview.status_filter == status {
+            StatusFilter::All
+        } else {
+            status
+        };
+        self.prune_overview_focus(cx);
+        cx.notify();
+    }
+
+    pub(super) fn choose_overview_group(&mut self, group: GroupBy, cx: &mut Context<Self>) {
+        self.overview.group_by = group;
+        cx.notify();
+    }
+
+    /// Drops selection or an open peek drawer if the active filters hid it.
+    fn prune_overview_focus(&mut self, cx: &mut Context<Self>) {
         self.overview.selection.clear();
         self.overview.batch_menu = false;
         let sections = self.overview_page_sections(cx);
         if self.inspected_row(&sections).is_none() {
             self.close_overview_inspector(cx);
         }
-        cx.notify();
     }
 }
