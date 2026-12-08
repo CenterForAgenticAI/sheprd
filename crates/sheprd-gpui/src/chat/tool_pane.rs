@@ -292,14 +292,17 @@ impl super::chats::ChatPane {
     }
 
     pub(super) fn sync_tool_pane(&mut self, history: bool) {
-        let epoch = self.session.since().map(|cursor| cursor.epoch);
-        if self.tool_pane.epoch != epoch {
+        let old = self.tool_pane.inspected;
+        // A desynced reconnect clears the cursor until the next snapshot arrives;
+        // keep the pane state until a different session epoch is confirmed.
+        if let Some(epoch) = self.session.since().map(|cursor| cursor.epoch)
+            && self.tool_pane.epoch != Some(epoch)
+        {
             self.tool_pane = ToolPane {
-                epoch,
+                epoch: Some(epoch),
                 ..Default::default()
             };
         }
-        let old = self.tool_pane.inspected;
         let redraw = self.tool_pane.sync(self.session.transcript());
         if let Some(id) = old.filter(|id| Some(*id) != self.tool_pane.inspected) {
             self.expanded.remove(&id);
