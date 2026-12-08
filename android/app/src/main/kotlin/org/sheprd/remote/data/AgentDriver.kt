@@ -87,9 +87,15 @@ class AgentDriver {
     /** The settings row a guide points at. */
     val highlight: StateFlow<AgentHighlight?> = _highlight.asStateFlow()
 
-    @Volatile private var guiding: String? = null
+    /**
+     * Which computer's guide shows. It, the guide, the highlight, and the
+     * note change together under this object's lock, as each computer's
+     * socket answers its drives on its own thread.
+     */
+    private var guiding: String? = null
 
     /** Dismisses [item], the guide included when it is one. */
+    @Synchronized
     fun dismiss(item: Banner) {
         _banner.compareAndSet(item, null)
         if (_guide.value?.id == item.id) clearGuide()
@@ -102,6 +108,7 @@ class AgentDriver {
     }
 
     /** Ends [device]'s guide, once its agents are turned off or it is forgotten. */
+    @Synchronized
     fun stopGuiding(device: String) {
         if (guiding == device) clearGuide()
     }
@@ -111,6 +118,7 @@ class AgentDriver {
      * terminal is, when it named one [machines] still lists and its
      * computer's agents are still allowed.
      */
+    @Synchronized
     fun tapped(item: Banner, machines: List<MachineState>): Navigation? {
         dismiss(item)
         val from = item.from ?: return null
@@ -148,6 +156,7 @@ class AgentDriver {
      * The outcome for [drive] from computer [asking], and the computers
      * whose links to retry once it is sent.
      */
+    @Synchronized
     fun outcome(
         asking: String,
         drive: LiveEvent.Drive,

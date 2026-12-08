@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +75,7 @@ import org.sheprd.model.TextShortcut
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.system.BiometricGuard
+import org.sheprd.remote.ui.components.AgentHighlightScroll
 import org.sheprd.remote.ui.components.AgentHighlighted
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -91,7 +93,15 @@ internal fun ChatsSettingsPage(
     var trigger by remember { mutableStateOf("") }
     var expansion by remember { mutableStateOf("") }
 
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.CHAT_ROWS -> "density"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .imePadding(),
@@ -144,53 +154,53 @@ internal fun ChatsSettingsPage(
                             }
                         }
                     }
-            }
 
-                SettingsCardItem(position = SettingsItemPosition.MIDDLE) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "Title Lines",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            RowLines.choices.forEachIndexed { idx, count ->
-                                SegmentedButton(
-                                    selected = settings.titleLines == count,
-                                    onClick = { onUpdate { it.copy(titleLines = count) } },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
-                                    label = { Text("$count") },
-                                )
+                    SettingsCardItem(position = SettingsItemPosition.MIDDLE) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Title Lines",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                RowLines.choices.forEachIndexed { idx, count ->
+                                    SegmentedButton(
+                                        selected = settings.titleLines == count,
+                                        onClick = { onUpdate { it.copy(titleLines = count) } },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
+                                        label = { Text("$count") },
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                SettingsCardItem(position = SettingsItemPosition.LAST) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "Detail Lines per Row",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            RowLines.choices.forEachIndexed { idx, count ->
-                                SegmentedButton(
-                                    selected = settings.detailLines == count,
-                                    onClick = { onUpdate { it.copy(detailLines = count) } },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
-                                    label = { Text("$count") },
-                                )
+                    SettingsCardItem(position = SettingsItemPosition.LAST) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Detail Lines per Row",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                RowLines.choices.forEachIndexed { idx, count ->
+                                    SegmentedButton(
+                                        selected = settings.detailLines == count,
+                                        onClick = { onUpdate { it.copy(detailLines = count) } },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
+                                        label = { Text("$count") },
+                                    )
+                                }
                             }
                         }
                     }
@@ -407,7 +417,15 @@ internal fun VoiceSettingsPage(
     settings: UserSettings,
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.SPEAK_RESULTS, AgentHighlight.VOICE_CONFIRMATION, AgentHighlight.VOICE_LANGUAGE -> "behavior"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -637,7 +655,15 @@ internal fun SoundsSettingsPage(
     settings: UserSettings,
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.SOUNDS, AgentHighlight.HAPTICS -> "feedback"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -686,7 +712,16 @@ internal fun PrivacySettingsPage(
     var authError by remember { mutableStateOf<String?>(null) }
     var clearedJustNow by remember { mutableStateOf(false) }
 
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.FACE_ID -> "lock"
+            AgentHighlight.STORAGE -> "storage"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),

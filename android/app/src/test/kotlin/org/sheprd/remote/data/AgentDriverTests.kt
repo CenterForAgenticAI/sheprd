@@ -156,4 +156,27 @@ class AgentDriverTests {
     fun anUnknownHighlightIsRefused() {
         assertEquals("other", unlocked().answer("dev-a", drive("highlight", ""","target":"nope"""")).reason())
     }
+
+    @Test
+    fun guidesFromTwoComputersAtOnceAlwaysKeepTheirOwner() {
+        repeat(200) {
+            val driver = unlocked()
+            val threads = listOf("dev-a", "dev-b").map { device ->
+                Thread {
+                    repeat(20) {
+                        driver.answer(device, drive("guide", ""","text":"From $device","highlight":"storage""""))
+                        driver.answer(device, drive("clear_guide"))
+                    }
+                    driver.answer(device, drive("guide", ""","text":"From $device","highlight":"storage""""))
+                }
+            }
+            threads.forEach(Thread::start)
+            threads.forEach(Thread::join)
+            val guide = driver.guide.value!!
+            assertEquals(AgentHighlight.STORAGE, driver.highlight.value)
+            // Its own computer turning agents off still ends it.
+            driver.stopGuiding(guide.device!!)
+            assertNull(driver.guide.value)
+        }
+    }
 }

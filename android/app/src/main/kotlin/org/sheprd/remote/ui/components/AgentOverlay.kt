@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
@@ -85,6 +87,33 @@ fun AgentHighlighted(target: AgentHighlight, content: @Composable () -> Unit) {
             },
     ) { content() }
 }
+
+/**
+ * Scrolls [listState] until the item [keyOf] names for the highlighted row
+ * is laid out, so [AgentHighlighted] can bring the row itself into view: a
+ * lazy list composes only the items on screen, and one further down could
+ * not ask to be shown. Starts from the top, as the item may be above.
+ */
+@Composable
+fun AgentHighlightScroll(listState: LazyListState, keyOf: (AgentHighlight) -> Any?) {
+    val target = LocalAgentHighlight.current
+    val key = target?.let(keyOf)
+    LaunchedEffect(target, key) {
+        key ?: return@LaunchedEffect
+        fun laidOut() = listState.layoutInfo.visibleItemsInfo.any { it.key == key }
+        if (laidOut()) return@LaunchedEffect
+        listState.scrollToItem(0)
+        // Bounded, in case the list changes while scrolling.
+        repeat(MAX_SCROLL_STEPS) {
+            if (laidOut() || !listState.canScrollForward) return@LaunchedEffect
+            val info = listState.layoutInfo
+            val step = (info.viewportEndOffset - info.viewportStartOffset) * 0.8f
+            listState.scrollBy(step.coerceAtLeast(1f))
+        }
+    }
+}
+
+private const val MAX_SCROLL_STEPS = 40
 
 /**
  * A passing card along the top saying what an agent showed or opened. It

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +49,7 @@ import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.push.PushUiState
 import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.system.SheprdNotifications
+import org.sheprd.remote.ui.components.AgentHighlightScroll
 import org.sheprd.remote.ui.components.AgentHighlighted
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -87,7 +89,17 @@ internal fun NotificationsSettingsPage(
         )
     }
 
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.PUSH_RELAY -> "push_hdr"
+            AgentHighlight.TEST_PUSH -> state.machines.firstOrNull()?.takeIf { !state.demoMode }?.let { "push_dev:${it.computer.device}" } ?: "test_hdr"
+            AgentHighlight.LIVE_ACTIVITIES -> "bg_sync"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
