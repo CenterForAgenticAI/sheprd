@@ -560,27 +560,30 @@ impl SheprdWindow {
                 if row.mono {
                     val = val.text_font(&self.config.terminal);
                 }
-                let val_el: AnyElement = if let Some(url) = &row.url {
-                    let url_clone = url.clone();
-                    div()
-                        .id(SharedString::from(format!(
-                            "rail-kv-url-{panel_id}-{comp_idx}-{i}"
-                        )))
-                        .min_w_0()
-                        .truncate()
-                        .text_size(small)
-                        .text_color(rgb(hues.blue))
-                        .cursor_pointer()
-                        .child(format!("{} ↗", safe_text(&row.value, 120)))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            cx.open_url(&url_clone);
-                        })
-                        .into_any_element()
-                } else {
-                    val.child(safe_text(&row.value, 160)).into_any_element()
-                };
+                let val_el: AnyElement =
+                    if let Some(url) = row.url.as_deref().filter(|u| u.starts_with("https://")) {
+                        let url_clone = url.to_owned();
+                        div()
+                            .id(SharedString::from(format!(
+                                "rail-kv-url-{panel_id}-{comp_idx}-{i}"
+                            )))
+                            .min_w_0()
+                            .truncate()
+                            .text_size(small)
+                            .text_color(rgb(hues.blue))
+                            .cursor_pointer()
+                            .child(format!("{} ↗", safe_text(&row.value, 120)))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(move |_: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                if url_clone.starts_with("https://") {
+                                    cx.open_url(&url_clone);
+                                }
+                            })
+                            .into_any_element()
+                    } else {
+                        val.child(safe_text(&row.value, 160)).into_any_element()
+                    };
                 let copy_btn = row.copy.then(|| {
                     let copy_text = row.value.clone();
                     let hover_bg = theme.active;
