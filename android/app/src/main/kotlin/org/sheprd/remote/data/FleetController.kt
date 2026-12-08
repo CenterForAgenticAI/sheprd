@@ -409,6 +409,7 @@ class FleetController(
     /** Lets [device]'s agents drive this app (`sheprd phone`), or stops them. */
     fun setAgentsAllowed(device: String, allowed: Boolean) {
         updateComputer(device) { it.copy(agentsOff = !allowed) }
+        if (!allowed) driver.stopGuiding(device)
         activeLinks[device]?.send(LiveRequest.AgentControl(allowed))
     }
 

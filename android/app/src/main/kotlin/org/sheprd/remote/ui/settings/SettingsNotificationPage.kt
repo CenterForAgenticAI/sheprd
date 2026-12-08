@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.sheprd.model.ActivityGrouping
+import org.sheprd.model.AgentHighlight
 import org.sheprd.model.LiveActivityStyle
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
@@ -47,6 +48,7 @@ import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.push.PushUiState
 import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.system.SheprdNotifications
+import org.sheprd.remote.ui.components.AgentHighlighted
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @Composable
@@ -107,15 +109,17 @@ internal fun NotificationsSettingsPage(
         item(key = "push_hdr") {
             SettingsSectionHeader(title = "Sealed Push Relay")
             SettingsExpressiveGroup {
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Shield,
-                    tint = SettingsAccents.Notifications,
-                    title = "Push Relay (Sealed FCM)",
-                    subtitle = "Delivers encrypted alerts when Sheprd is closed. Neither ${pushUi.environment.host} nor Google FCM can read message contents.",
-                    checked = settings.pushRelayEnabled,
-                    position = SettingsItemPosition.FIRST,
-                    onCheckedChange = { on -> fleet.setPushRelayEnabled(on) },
-                )
+                AgentHighlighted(AgentHighlight.PUSH_RELAY) {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Shield,
+                        tint = SettingsAccents.Notifications,
+                        title = "Push Relay (Sealed FCM)",
+                        subtitle = "Delivers encrypted alerts when Sheprd is closed. Neither ${pushUi.environment.host} nor Google FCM can read message contents.",
+                        checked = settings.pushRelayEnabled,
+                        position = SettingsItemPosition.FIRST,
+                        onCheckedChange = { on -> fleet.setPushRelayEnabled(on) },
+                    )
+                }
                 SettingsCardItem(position = SettingsItemPosition.LAST) {
                     Row(
                         modifier = Modifier
@@ -162,40 +166,42 @@ internal fun NotificationsSettingsPage(
             itemsIndexed(state.machines, key = { _, m -> "push_dev:${m.computer.device}" }) { index, machine ->
                 val delivery = pushUi.perComputerDelivery[machine.computer.device] ?: "not synced"
                 val online = machine.status == MachineLinkState.ONLINE
-                SettingsCardItem(position = settingsPositionFor(index, state.machines.size)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SettingsIconBadge(
-                            icon = Icons.Rounded.Computer,
-                            tint = if (online) SheprdColors.StatusIdle else MaterialTheme.colorScheme.onSurfaceVariant,
-                            size = 36.dp,
-                            iconSize = 18.dp,
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = machine.computer.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Delivery: $delivery",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        FilledTonalButton(
-                            enabled = settings.pushRelayEnabled && online,
-                            onClick = { fleet.sendComputerTestPush(machine.computer.device) },
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                AgentHighlighted(AgentHighlight.TEST_PUSH) {
+                    SettingsCardItem(position = settingsPositionFor(index, state.machines.size)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text("Test")
+                            SettingsIconBadge(
+                                icon = Icons.Rounded.Computer,
+                                tint = if (online) SheprdColors.StatusIdle else MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = machine.computer.name,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Delivery: $delivery",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilledTonalButton(
+                                enabled = settings.pushRelayEnabled && online,
+                                onClick = { fleet.sendComputerTestPush(machine.computer.device) },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text("Test")
+                            }
                         }
                     }
                 }
@@ -278,18 +284,20 @@ internal fun NotificationsSettingsPage(
 
         item(key = "bg_sync") {
             SettingsSectionHeader(title = "Live Progress")
-            SettingsSwitchRow(
-                icon = Icons.Rounded.Sync,
-                tint = SettingsAccents.Relays,
-                title = "Background Live Sync",
-                subtitle = "Keeps an ongoing notification for real-time agent progress & instant question replies.",
-                checked = settings.backgroundSync,
-                position = SettingsItemPosition.SINGLE,
-                onCheckedChange = { on ->
-                    val applied = LiveSyncService.setRunning(context, on)
-                    onUpdate { it.copy(backgroundSync = if (on) applied else false) }
-                },
-            )
+            AgentHighlighted(AgentHighlight.LIVE_ACTIVITIES) {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Sync,
+                    tint = SettingsAccents.Relays,
+                    title = "Background Live Sync",
+                    subtitle = "Keeps an ongoing notification for real-time agent progress & instant question replies.",
+                    checked = settings.backgroundSync,
+                    position = SettingsItemPosition.SINGLE,
+                    onCheckedChange = { on ->
+                        val applied = LiveSyncService.setRunning(context, on)
+                        onUpdate { it.copy(backgroundSync = if (on) applied else false) }
+                    },
+                )
+            }
         }
 
         item(key = "style_hdr") {

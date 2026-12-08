@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -38,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,6 +64,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentRoute
+import org.sheprd.model.AgentScreen
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.R
@@ -68,7 +73,10 @@ import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.chat.ChatScreen
+import org.sheprd.remote.ui.components.AgentBannerCard
+import org.sheprd.remote.ui.components.AgentGuideBar
 import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.components.LocalAgentHighlight
 import org.sheprd.remote.ui.github.GitHubScreen
 import org.sheprd.remote.ui.home.HomeScreen
 import org.sheprd.remote.SheprdApp
@@ -180,13 +188,44 @@ fun RootScreen(
         if (detailStack.isNotEmpty()) detailStack = detailStack.dropLast(1)
     }
 
-    // What agents driving this app (`sheprd phone`) may know of, and the computer pages they open.
-    LaunchedEffect(unlocked) { fleet.driver.unlocked = unlocked }
-    LaunchedEffect(tab, detailStack) { fleet.driver.front = agentFront(tab, detailStack.lastOrNull()) }
-    LaunchedEffect(fleet) {
-        fleet.driver.opens.collect { device ->
-            if (detailStack.lastOrNull() != DetailRoute.Computer(device)) push(DetailRoute.Computer(device))
+    // What agents driving this app (`sheprd phone`) may know of, and the screens they open.
+    val agentBanner by fleet.driver.banner.collectAsState()
+    val agentGuide by fleet.driver.guide.collectAsState()
+    val agentHighlight by fleet.driver.highlight.collectAsState()
+
+    fun showAgent(navigation: AgentDriver.Navigation) {
+        // A tab at its root: an agent asking for a tab means the tab, not
+        // the page last open over it.
+        fun showTab(target: RootTab) {
+            detailStack = emptyList()
+            tab = target
         }
+        when (val route = navigation.route) {
+            is AgentRoute.Chat -> detailStack = listOf(DetailRoute.Chat(route.key, route.title))
+            is AgentRoute.Term -> detailStack = listOf(DetailRoute.Term(route.key, route.title))
+            is AgentRoute.Workspace -> detailStack = listOf(DetailRoute.Workspace(route.key))
+            is AgentRoute.Changes -> detailStack = listOf(DetailRoute.Changes(route.key))
+            null -> when (val screen = navigation.screen) {
+                AgentScreen.Home -> showTab(RootTab.HOME)
+                AgentScreen.Workspaces -> showTab(RootTab.WORKSPACES)
+                AgentScreen.PullRequests -> showTab(RootTab.GITHUB)
+                AgentScreen.Settings -> { showTab(RootTab.SETTINGS); settingsPage = SettingsPage.HUB }
+                is AgentScreen.SettingsPage -> { showTab(RootTab.SETTINGS); settingsPage = SettingsPage.of(screen.page) }
+                AgentScreen.NewWorkspace -> newWorkspaceTarget = navigation.device to null
+                is AgentScreen.Computer ->
+                    if (detailStack.lastOrNull() != DetailRoute.Computer(screen.computer)) push(DetailRoute.Computer(screen.computer))
+                else -> Unit
+            }
+        }
+    }
+
+    LaunchedEffect(unlocked) { fleet.driver.unlocked = unlocked }
+    LaunchedEffect(tab, detailStack, settingsPage, newWorkspaceTarget, showVoice) {
+        fleet.driver.front = agentFront(tab, settingsPage, detailStack.lastOrNull(), newWorkspaceTarget, showVoice)
+    }
+    LaunchedEffect(fleet) { fleet.driver.navigations.collect(::showAgent) }
+    fun tappedAgent(item: AgentDriver.Banner) {
+        fleet.driver.tapped(item, state.machines)?.let(::showAgent)
     }
 
     LaunchedEffect(state.notice) {
@@ -255,7 +294,18 @@ fun RootScreen(
 
     BackHandler(enabled = detailStack.isNotEmpty()) { pop() }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalAgentHighlight provides agentHighlight) {
+    Column(modifier = Modifier.fillMaxSize()) {
+    agentGuide?.let { guide ->
+        AgentGuideBar(guide, onOpen = { tappedAgent(guide) }, onDismiss = { fleet.driver.dismiss(guide) })
+    }
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            // The guide's bar takes the status bar's room above the app.
+            .then(if (agentGuide != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
+    ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp && state.hasComputers
 
@@ -302,6 +352,7 @@ fun RootScreen(
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
                             onOpenGitHubSettings = { tab = RootTab.SETTINGS; settingsPage = SettingsPage.GITHUB },
+                            onSettingsPageChange = { settingsPage = it },
                         )
                     }
                     VerticalDivider()
@@ -385,11 +436,23 @@ fun RootScreen(
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
                             onOpenGitHubSettings = { tab = RootTab.SETTINGS; settingsPage = SettingsPage.GITHUB },
+                            onSettingsPageChange = { settingsPage = it },
                         )
                     }
                 }
             }
         }
+        // A passing note shows unless a guide holds the top.
+        agentBanner?.takeIf { agentGuide == null }?.let { banner ->
+            AgentBannerCard(
+                banner,
+                onOpen = { tappedAgent(banner) },
+                onDismiss = { fleet.driver.dismiss(banner) },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+    }
+    }
     }
 
     if (showPair) {
@@ -433,24 +496,36 @@ fun RootScreen(
     }
 }
 
-/** The screen in front, as an agent driving this app reads it. */
-private fun agentFront(tab: RootTab, detail: DetailRoute?): AgentDriver.Front = when (detail) {
-    null -> AgentDriver.Front(
-        AgentDriver.tabScreen(
-            when (tab) {
-                RootTab.HOME -> "home"
-                RootTab.WORKSPACES -> "workspaces"
-                RootTab.GITHUB -> "github"
-                RootTab.SETTINGS -> "settings"
-            },
-        ),
-    )
-    // Another computer hears nothing of which computer's page is open.
-    is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device), detail.device)
-    is DetailRoute.Chat -> AgentDriver.paneScreen("chat", "pane", detail.key.pane, detail.key.device)
-    is DetailRoute.Term -> AgentDriver.paneScreen("term", "pane", detail.key.pane, detail.key.device)
-    is DetailRoute.Workspace -> AgentDriver.paneScreen("workspace", "workspace", detail.key.workspace, detail.key.device)
-    is DetailRoute.Changes -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
+/**
+ * The screen in front, as an agent driving this app reads it: null for one
+ * no `control::phone::Screen` names, such as the voice sheet.
+ */
+private fun agentFront(
+    tab: RootTab,
+    settingsPage: SettingsPage,
+    detail: DetailRoute?,
+    newWorkspace: Pair<String?, String?>?,
+    voice: Boolean,
+): AgentDriver.Front? = when {
+    newWorkspace != null -> AgentDriver.Front(AgentScreen.NewWorkspace.toJson(), newWorkspace.first)
+    voice -> null
+    else -> when (detail) {
+        null -> when (tab) {
+            RootTab.HOME -> AgentDriver.Front(AgentScreen.Home.toJson())
+            RootTab.WORKSPACES -> AgentDriver.Front(AgentScreen.Workspaces.toJson())
+            RootTab.GITHUB -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
+            RootTab.SETTINGS -> when {
+                settingsPage == SettingsPage.HUB -> AgentDriver.Front(AgentScreen.Settings.toJson())
+                else -> settingsPage.agentPage?.let { AgentDriver.Front(AgentScreen.SettingsPage(it).toJson()) }
+            }
+        }
+        // Another computer hears nothing of which computer's page is open.
+        is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device), detail.device)
+        is DetailRoute.Chat -> AgentDriver.paneScreen("chat", "pane", detail.key.pane, detail.key.device)
+        is DetailRoute.Term -> AgentDriver.paneScreen("term", "pane", detail.key.pane, detail.key.device)
+        is DetailRoute.Workspace -> AgentDriver.paneScreen("workspace", "workspace", detail.key.workspace, detail.key.device)
+        is DetailRoute.Changes -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
+    }
 }
 
 @Composable
@@ -470,6 +545,7 @@ private fun TabRootContent(
     onNewWorkspace: (String?, String?) -> Unit,
     onNewProject: (String) -> Unit,
     onOpenGitHubSettings: () -> Unit,
+    onSettingsPageChange: (SettingsPage) -> Unit,
 ) {
     when (tab) {
         RootTab.HOME -> HomeScreen(
@@ -507,6 +583,7 @@ private fun TabRootContent(
             fleet = fleet,
             activity = activity,
             initialPage = settingsPage,
+            onPageChange = onSettingsPageChange,
             scrollToTopTrigger = scrollToTopTrigger,
             onOpenPair = onOpenPair,
             onOpenDeployServer = onOpenDeployServer,
