@@ -41,7 +41,11 @@ fn a_dropped_remote_stays_selected_with_its_last_picture_dimmed(cx: &mut gpui::T
     view.update(cx, |view, cx| {
         project_until(view, cx, "the drop", |view| {
             view.endpoints[1].connection.handle.is_none()
+                && !view.endpoints[1].live.status.is_connected()
         });
+        // The drop reset `retry_at` to the initial retry delay; hold it off
+        // while the test checks the dropped state below.
+        view.endpoints[1].retry_at = Instant::now() + Duration::from_secs(120);
         // An expired activation budget is renewed while there is no snapshot.
         view.activation_deadline = Some(Instant::now());
         view.poll_endpoints(cx);
@@ -208,9 +212,16 @@ fn a_check_the_user_finished_is_forgotten_and_dialled_at_once(cx: &mut gpui::Tes
     });
     server.stream.shutdown(std::net::Shutdown::Both).unwrap();
     view.update(cx, |view, cx| {
+        // Wait for the worker's own Disconnected state to land before
+        // injecting the Tailscale refusal, so the worker cannot overwrite it
+        // or hold the inbox lock during `poll_endpoints`.
         project_until(view, cx, "the drop", |view| {
             view.endpoints[1].connection.handle.is_none()
+                && !view.endpoints[1].live.status.is_connected()
         });
+        // The drop reset `retry_at` to the initial retry delay; hold off
+        // automatic retries while the test checks the pending refusal below.
+        view.endpoints[1].retry_at = Instant::now() + Duration::from_secs(120);
         // The attempt that follows is held for a check whose sentence names the
         // address, which is how the transport reports one.
         let refused = SshFailure::Tailscale(

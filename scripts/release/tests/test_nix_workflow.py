@@ -71,3 +71,12 @@ class NixWorkflowTests(unittest.TestCase):
         self.assertIn("persist-credentials: false", JOBS["build"])
         for forbidden in ("secrets.", "secrets[", "secrets:", "environment:", "id-token:"):
             self.assertNotIn(forbidden, JOBS["build"])
+
+    def test_flake_fileset_includes_embedded_linux_guest_agent_files(self):
+        seed = (ROOT / "crates/sheprd-gpui/src/machine/install/seed.rs").read_text()
+        flake = (ROOT / "flake.nix").read_text()
+        embedded = re.findall(r'include_(?:bytes|str)!\("[^"]*(linux/sheprd-machine-agent/[^"]+)"\)', seed)
+        self.assertTrue(embedded)
+        for path in embedded:
+            with self.subTest(path=path):
+                self.assertIn(f"./{path}", flake)
