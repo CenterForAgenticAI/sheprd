@@ -303,7 +303,7 @@ impl SheprdWindow {
             orchestrator_live: Default::default(),
             orchestrator_sampling: false,
             orchestrators: Default::default(),
-            overview: Default::default(),
+            overview: crate::overview::Page::new(cx),
             painter: Default::default(),
             pane_carry: None,
             pending_images: Vec::new(),
