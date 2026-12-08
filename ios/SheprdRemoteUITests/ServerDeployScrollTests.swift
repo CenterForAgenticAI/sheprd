@@ -82,4 +82,41 @@ final class ServerDeployScrollTests: XCTestCase {
         signOutShot.lifetime = .keepAlways
         add(signOutShot)
     }
+
+    /// Hiding a running deploy lands on Workspaces, which lists the new server
+    /// before it has installed anything or paired.
+    @MainActor
+    func testHiddenDeployShowsInWorkspaces() {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-demo", "YES",
+            "-openPair", "YES",
+            "-openServerDeploy", "YES",
+            "-demoServerDeploy", "YES",
+            "-provisionalAlerts", "YES",
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.navigationBars["Deploy Server"].waitForExistence(timeout: 10))
+        let deployButton = app.buttons["server-deploy-button"]
+        for _ in 0..<6 where !deployButton.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(deployButton.isHittable)
+        deployButton.tap()
+        XCTAssertTrue(app.buttons["Cancel Deploy"].waitForExistence(timeout: 5))
+
+        app.navigationBars["Deploy Server"].buttons["Hide"].tap()
+
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Creating DigitalOcean droplet"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Workspaces must list the server being deployed")
+        XCTAssertTrue(row.isHittable)
+
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Deploying server in Workspaces"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

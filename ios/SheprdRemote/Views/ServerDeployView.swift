@@ -16,15 +16,19 @@ struct ServerDeployView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var deploy: ServerDeployModel
+    private let overrideDeploy: ServerDeployModel?
     @State private var showAllSizes = false
     @State private var showOptions = false
     @State private var showTokenFallback = false
     @State private var confirmingDestroy: DropletSummary?
     @State private var scrollTask: Task<Void, Never>?
 
-    init(deploy: ServerDeployModel = ServerDeployModel()) {
-        _deploy = State(initialValue: deploy)
+    init(deploy: ServerDeployModel? = nil) {
+        self.overrideDeploy = deploy
+    }
+
+    private var deploy: ServerDeployModel {
+        overrideDeploy ?? appModel.serverDeploy
     }
 
     var body: some View {
@@ -81,14 +85,19 @@ struct ServerDeployView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(deploy.isDeploying ? "Hide" : "Close") { dismiss() }
+                    Button(deploy.isDeploying ? "Hide" : "Close") {
+                        if deploy.isDeploying {
+                            appModel.pendingTab = .workspaces
+                        }
+                        dismiss()
+                    }
                 }
             }
             .task { await deploy.loadSavedTokenAndCatalog() }
             .sheet(isPresented: $showAllSizes) {
                 AllSizesSheet(
                     sizes: deploy.availableSizes,
-                    selectedSlug: $deploy.selectedSizeSlug
+                    selectedSlug: Bindable(deploy).selectedSizeSlug
                 )
             }
             .alert(
@@ -162,7 +171,10 @@ struct ServerDeployView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Button("Done — Open Home") { dismiss() }
+                Button("Done — Open Workspaces") {
+                    appModel.pendingTab = .workspaces
+                    dismiss()
+                }
                     .buttonStyle(.borderedProminent)
             }
             .padding(.vertical, 4)
@@ -296,7 +308,7 @@ struct ServerDeployView: View {
             }
 
             DisclosureGroup("Or use an API token", isExpanded: $showTokenFallback) {
-                SecureField("dop_v1_…", text: $deploy.token)
+                SecureField("dop_v1_…", text: Bindable(deploy).token)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .disabled(deploy.isDeploying)
@@ -415,16 +427,16 @@ struct ServerDeployView: View {
     private var optionsSection: some View {
         Section {
             DisclosureGroup("Options (name, coding agents, domain)", isExpanded: $showOptions) {
-                TextField("Server name", text: $deploy.serverName)
+                TextField("Server name", text: Bindable(deploy).serverName)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .disabled(deploy.isDeploying)
-                TextField("Custom domain (optional)", text: $deploy.customDomain, prompt: Text(verbatim: "box.example.org"))
+                TextField("Custom domain (optional)", text: Bindable(deploy).customDomain, prompt: Text(verbatim: "box.example.org"))
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .disabled(deploy.isDeploying)
-                Toggle("Add server's relay to Saved Relays", isOn: $deploy.addRelayToPhone)
+                Toggle("Add server's relay to Saved Relays", isOn: Bindable(deploy).addRelayToPhone)
                     .disabled(deploy.isDeploying)
                 ForEach(CodingAgentChoice.allCases) { agent in
                     Toggle("Install \(agent.label)", isOn: Binding(

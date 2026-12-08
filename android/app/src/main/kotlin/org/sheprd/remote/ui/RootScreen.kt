@@ -80,6 +80,7 @@ import org.sheprd.remote.ui.terminal.TerminalScreen
 import org.sheprd.remote.ui.voice.VoiceCommandSheet
 import org.sheprd.remote.ui.workspaces.ChangesScreen
 import org.sheprd.remote.ui.workspaces.ComputerDetailScreen
+import org.sheprd.remote.ui.workspaces.DeployingServerRow
 import org.sheprd.remote.ui.workspaces.NewProjectSheet
 import org.sheprd.remote.ui.workspaces.NewWorkspaceSheet
 import org.sheprd.remote.ui.workspaces.WorkspaceDetailScreen
@@ -135,6 +136,10 @@ fun RootScreen(
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
+    val deployController = SheprdApp.from(LocalContext.current).serverDeploy
+    val deployUi by deployController.ui.collectAsState()
+    // A server being deployed is listed in Workspaces, so the tabs show for it too.
+    val showsTabs = state.hasComputers || deployUi.showsInWorkspaces
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
@@ -257,7 +262,7 @@ fun RootScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 600.dp && state.hasComputers
+        val isWide = maxWidth >= 600.dp && showsTabs
 
         if (isWide) {
             // Foldable / Tablet Adaptive Split View: NavigationRail + List Pane + Detail Pane
@@ -298,6 +303,8 @@ fun RootScreen(
                             onOpenComputer = { d -> detailStack = listOf(DetailRoute.Computer(d)) },
                             onOpenPair = { showPair = true },
                             onOpenDeployServer = { showDeployServer = true },
+                            deploying = DeployingServerRow.from(deployUi),
+                            onDismissFailedDeploy = deployController::dismissFailedDeploy,
                             onOpenVoice = { showVoice = true },
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
@@ -336,7 +343,7 @@ fun RootScreen(
                 snackbarHost = { SnackbarHost(snackbar) },
                 contentWindowInsets = WindowInsets.navigationBars,
                 bottomBar = {
-                    if (currentDetail == null && state.hasComputers) {
+                    if (currentDetail == null && showsTabs) {
                         NavigationBar {
                             RootTab.entries.forEach { t ->
                                 NavigationBarItem(
@@ -381,6 +388,8 @@ fun RootScreen(
                             onOpenComputer = { d -> push(DetailRoute.Computer(d)) },
                             onOpenPair = { showPair = true },
                             onOpenDeployServer = { showDeployServer = true },
+                            deploying = DeployingServerRow.from(deployUi),
+                            onDismissFailedDeploy = deployController::dismissFailedDeploy,
                             onOpenVoice = { showVoice = true },
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
@@ -401,11 +410,14 @@ fun RootScreen(
     }
 
     if (showDeployServer) {
-        val context = LocalContext.current
-        val deployController = remember(context) { SheprdApp.from(context).serverDeploy }
         ServerDeploySheet(
             controller = deployController,
             onDismiss = { showDeployServer = false },
+            onOpenWorkspaces = {
+                showDeployServer = false
+                showPair = false
+                selectTab(RootTab.WORKSPACES)
+            },
         )
     }
 
@@ -466,6 +478,8 @@ private fun TabRootContent(
     onOpenComputer: (String) -> Unit,
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit,
+    deploying: DeployingServerRow?,
+    onDismissFailedDeploy: () -> Unit,
     onOpenVoice: () -> Unit,
     onNewWorkspace: (String?, String?) -> Unit,
     onNewProject: (String) -> Unit,
@@ -488,6 +502,9 @@ private fun TabRootContent(
         RootTab.WORKSPACES -> WorkspacesScreen(
             fleet = fleet,
             scrollToTopTrigger = scrollToTopTrigger,
+            deploying = deploying,
+            onOpenDeployServer = onOpenDeployServer,
+            onDismissFailedDeploy = onDismissFailedDeploy,
             onOpenWorkspace = onOpenWorkspace,
             onOpenComputer = onOpenComputer,
             onNewProject = onNewProject,

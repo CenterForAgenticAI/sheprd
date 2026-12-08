@@ -180,6 +180,9 @@ private sealed class WorkspaceListItem {
 fun WorkspacesScreen(
     fleet: FleetController,
     scrollToTopTrigger: Int = 0,
+    deploying: DeployingServerRow? = null,
+    onOpenDeployServer: () -> Unit = {},
+    onDismissFailedDeploy: () -> Unit = {},
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
     onNewProject: (String) -> Unit,
@@ -416,7 +419,19 @@ fun WorkspacesScreen(
                     }
                 }
 
-                if (flatItems.isEmpty()) {
+                val shownDeploy = deploying.takeIf { query.isEmpty() }
+                if (shownDeploy != null) {
+                    item(key = "ws-deploying", contentType = "deploying_server") {
+                        DeployingServerCard(
+                            row = shownDeploy,
+                            onOpen = onOpenDeployServer,
+                            onDismiss = onDismissFailedDeploy,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
+                }
+
+                if (flatItems.isEmpty() && shownDeploy == null) {
                     item(key = "ws-empty-all", contentType = "empty_all") {
                         EmptyStateView(
                             title = if (selectedTag != null) "No computers with \"$selectedTag\"" else "No workspaces yet",
