@@ -182,6 +182,23 @@ impl X11Parent {
         Self::from_raw(raw)
     }
 
+    pub(super) fn from_xid(xid: u32) -> Option<Self> {
+        let window = std::num::NonZeroU32::new(xid)?;
+        Some(Self(RawWindowHandle::Xlib(XlibWindowHandle::new(
+            window.get().into(),
+        ))))
+    }
+
+    pub(super) fn xid(&self) -> Option<u32> {
+        match self.0 {
+            RawWindowHandle::Xlib(xlib) => {
+                let id = u32::try_from(xlib.window).ok()?;
+                (id != 0).then_some(id)
+            }
+            _ => None,
+        }
+    }
+
     fn from_raw(raw: RawWindowHandle) -> Result<Self, HandleError> {
         match raw {
             RawWindowHandle::Xlib(_) => Ok(Self(raw)),
@@ -259,6 +276,17 @@ mod tests {
 
         let wayland = WaylandWindowHandle::new(std::ptr::NonNull::dangling());
         assert!(X11Parent::from_raw(RawWindowHandle::Wayland(wayland)).is_err());
+    }
+
+    #[test]
+    fn x11_parent_round_trips_nonzero_xid_and_rejects_zero() {
+        assert!(X11Parent::from_xid(0).is_none());
+        let parent = X11Parent::from_xid(0x0040_0007).unwrap();
+        assert_eq!(parent.xid(), Some(0x0040_0007));
+        match parent.window_handle().unwrap().as_raw() {
+            RawWindowHandle::Xlib(handle) => assert_eq!(handle.window, 0x0040_0007),
+            other => panic!("expected Xlib handle, got {other:?}"),
+        }
     }
 
     #[test]

@@ -38,6 +38,7 @@ fn view(admitted: usize) -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: Vec::new(),
+        locators: Vec::new(),
         hosted: None,
     }
 }

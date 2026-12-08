@@ -8,6 +8,7 @@ use std::sync::{
 
 mod activity_bar_windows;
 mod appearance_messages;
+mod auto_pull;
 mod chat_agents;
 #[cfg(feature = "cloud")]
 mod cloud_switches;
@@ -26,7 +27,7 @@ mod gpu_settings;
 mod guidance;
 mod language_picker;
 mod language_reload;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod layout_drafts;
 mod load_save;

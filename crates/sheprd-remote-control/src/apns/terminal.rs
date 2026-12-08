@@ -102,7 +102,7 @@ fn start(agent: &SeenAgent<'_>, alert: Alert, computer: &str, fingerprint: &str)
             computer: excerpt(computer),
             computer_id: computer_id(fingerprint),
             pane: chat.pane.to_owned(),
-            terminal: true,
+            terminal: !agent.observable,
             workspace: excerpt(chat.workspace),
         },
     }

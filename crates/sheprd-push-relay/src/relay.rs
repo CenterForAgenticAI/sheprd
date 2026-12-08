@@ -40,10 +40,12 @@ pub trait Gateway: Send + Sync + 'static {
         now_s: u64,
     ) -> impl Future<Output = sheprd_apns::Result<Outcome>> + Send;
 
-    /// Sends a push to an Android FCM token. Gateways that only serve APNs
-    /// return a 503 `FcmDisabled` rejection by default.
+    /// Sends a push to an Android FCM token of `app`, with that app's Firebase
+    /// service account. Gateways that only serve APNs return a 503
+    /// `FcmDisabled` rejection by default.
     fn post_fcm(
         &self,
+        _app: AppId,
         _token: &FcmToken,
         _push: &Push,
         _now_s: u64,
@@ -57,29 +59,42 @@ pub trait Gateway: Send + Sync + 'static {
     }
 }
 
-/// Routes APNs handles to Apple, each with its app's sender, and FCM handles
-/// to Google, allowing a relay to serve iOS only, Android only, or both
-/// simultaneously.
+/// Routes APNs handles to Apple and FCM handles to Google, each with its app's
+/// sender, allowing a relay to serve iOS only, Android only, or both
+/// simultaneously across one or more apps per platform.
 pub struct DualGateway {
-    /// One sender per app, each with that app's topic and key.
+    /// One sender per APNs app, each with that app's topic and key.
     apns: Vec<(AppId, Sender)>,
-    fcm: Option<FcmSender>,
+    /// One sender per FCM app, each with that app's Firebase service account.
+    fcm: Vec<(AppId, FcmSender)>,
 }
 
 impl DualGateway {
     #[must_use]
-    pub fn new(apns: impl IntoIterator<Item = Sender>, fcm: Option<FcmSender>) -> Self {
+    pub fn new(
+        apns: impl IntoIterator<Item = Sender>,
+        fcm: impl IntoIterator<Item = (AppId, FcmSender)>,
+    ) -> Self {
         let apns = apns
             .into_iter()
             .map(|sender| (AppId::of(&apps::name(sender.config())), sender))
             .collect();
+        let fcm = fcm.into_iter().collect();
         Self { apns, fcm }
     }
 
-    /// The sender for `app`'s pushes, if this relay serves it.
+    /// The sender for APNs `app`'s pushes, if this relay serves it.
     #[must_use]
     pub fn apns_sender(&self, app: AppId) -> Option<&Sender> {
         self.apns
+            .iter()
+            .find_map(|(id, sender)| (*id == app).then_some(sender))
+    }
+
+    /// The sender for FCM `app`'s pushes, if this relay serves it.
+    #[must_use]
+    pub fn fcm_sender(&self, app: AppId) -> Option<&FcmSender> {
+        self.fcm
             .iter()
             .find_map(|(id, sender)| (*id == app).then_some(sender))
     }
@@ -104,11 +119,12 @@ impl Gateway for DualGateway {
 
     async fn post_fcm(
         &self,
+        app: AppId,
         token: &FcmToken,
         push: &Push,
         now_s: u64,
     ) -> crate::fcm::Result<Outcome> {
-        match &self.fcm {
+        match self.fcm_sender(app) {
             Some(sender) => sender.post(token, push, now_s).await,
             None => Ok(Outcome::Rejected {
                 reason: Some("FcmDisabled".to_owned()),
@@ -152,13 +168,16 @@ pub struct AttestRequest {
 /// `POST /v1/attest/android`, as Android Keystore Key Attestation gives its
 /// parts: the X.509 certificate chain in standard base64 (leaf first), the
 /// challenge as the relay sent it (whose SHA-256 is `attestationChallenge`),
-/// and the key id (`SHA-256(uncompressed P-256 public key)` in standard base64).
+/// the key id (`SHA-256(uncompressed P-256 public key)` in standard base64),
+/// and an optional `package_name` to disambiguate shared-UID apps.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AndroidAttestRequest {
     pub certificates: Vec<String>,
     pub challenge: String,
     pub key_id: String,
+    #[serde(default)]
+    pub package_name: Option<String>,
 }
 
 /// What an attested phone gets: a credential for its handles, and the key
@@ -209,7 +228,7 @@ struct Limits {
 }
 
 /// One relay instance serves one push environment (production or sandbox)
-/// for APNs, FCM, or both, and on APNs one or more apps.
+/// for APNs, FCM, or both, and one or more apps on each platform.
 pub struct Relay<G, S = Memory> {
     android: Option<AndroidVerifier>,
     /// The APNs apps the verifier takes, in order: a credential naming no app
@@ -217,6 +236,9 @@ pub struct Relay<G, S = Memory> {
     apps: Vec<AppId>,
     attestations: Option<Verifier>,
     environment: Host,
+    /// The FCM apps the Android verifier takes, in order: a credential naming
+    /// no app is the first's.
+    fcm_apps: Vec<AppId>,
     gateway: G,
     issuer: Issuer,
     keys: Keyring,
@@ -265,11 +287,16 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             .as_ref()
             .map(|verifier| verifier.apps().collect())
             .unwrap_or_default();
+        let fcm_apps = android
+            .as_ref()
+            .map(|verifier| verifier.apps().collect())
+            .unwrap_or_default();
         Self {
             android,
             apps,
             attestations,
             environment,
+            fcm_apps,
             gateway,
             issuer,
             keys,
@@ -290,8 +317,20 @@ impl<G: Gateway, S: Store> Relay<G, S> {
     /// Attaches an Android Key Attestation verifier to this relay.
     #[must_use]
     pub fn with_android(mut self, android: AndroidVerifier) -> Self {
+        self.fcm_apps = android.apps().collect();
         self.android = Some(android);
         self
+    }
+
+    /// Which upstream push platforms this relay serves.
+    #[must_use]
+    pub fn platforms(&self) -> &'static str {
+        match (!self.apps.is_empty(), !self.fcm_apps.is_empty()) {
+            (true, true) => "apns+fcm",
+            (true, false) => "apns",
+            (false, true) => "fcm",
+            (false, false) => "none",
+        }
     }
 
     fn limits(&self) -> std::sync::MutexGuard<'_, Limits> {
@@ -486,12 +525,21 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             return Err(Reply::Refused);
         }
         let client_data_hash: [u8; 32] = Sha256::digest(&request.challenge).into();
-        let _attested = verifier
-            .verify(&chain, &key_id, &client_data_hash, now_s)
+        let attested = verifier
+            .verify_package(
+                &chain,
+                &key_id,
+                &client_data_hash,
+                now_s,
+                request.package_name.as_deref(),
+            )
             .map_err(|error: attest::Error| {
                 tracing::info!(%error, "refused an Android attestation");
                 Reply::Refused
             })?;
+        if !self.fcm_apps.contains(&attested.app) {
+            return Err(Reply::Refused);
+        }
         if !self.limits().spent.spend(&request.challenge, now_s) {
             return Err(Reply::Refused);
         }
@@ -499,19 +547,23 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         let device = self.issuer.device_for(Platform::Fcm, &key_id);
         self.metrics.attested(&device);
         Ok(Issued {
-            credential: self
-                .issuer
-                .issue_for(device, Platform::Fcm, self.environment, now_s),
+            credential: self.issuer.issue_for_app(
+                device,
+                Platform::Fcm,
+                attested.app,
+                self.environment,
+                now_s,
+            ),
             expires_s: now_s + crate::credential::LIFETIME_S,
             relay_key_id,
             relay_key,
         })
     }
 
-    /// The opened handle, its credential, and the APNs app it pushes to
-    /// (`None` for FCM), or the reply that ends the request. A revoked handle
-    /// is checked by [`Self::push`] alone: revoking one twice should not fail.
-    fn opened(&self, text: &str) -> Result<(Handle, Credential, Option<AppId>), Reply> {
+    /// The opened handle, its credential, and the app it pushes to, or the
+    /// reply that ends the request. A revoked handle is checked by
+    /// [`Self::push`] alone: revoking one twice should not fail.
+    fn opened(&self, text: &str) -> Result<(Handle, Credential, AppId), Reply> {
         let handle = self.keys.open(text).ok_or(Reply::Refused)?;
         let credential = self
             .issuer
@@ -521,12 +573,13 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             })
             .ok_or(Reply::Refused)?;
         let app = match (handle.platform, credential.app) {
-            (Platform::Fcm, None) => None,
-            (Platform::Fcm, Some(_)) => return Err(Reply::Refused),
-            // Issued before relays served several apps: the first app's.
-            (Platform::Apns, None) => Some(*self.apps.first().ok_or(Reply::Refused)?),
-            (Platform::Apns, Some(app)) if self.apps.contains(&app) => Some(app),
+            // Issued before relays served several apps on this platform: the first app's.
+            (Platform::Apns, None) => *self.apps.first().ok_or(Reply::Refused)?,
+            (Platform::Apns, Some(app)) if self.apps.contains(&app) => app,
             (Platform::Apns, Some(_)) => return Err(Reply::Refused),
+            (Platform::Fcm, None) => *self.fcm_apps.first().ok_or(Reply::Refused)?,
+            (Platform::Fcm, Some(app)) if self.fcm_apps.contains(&app) => app,
+            (Platform::Fcm, Some(_)) => return Err(Reply::Refused),
         };
         Ok((handle, credential, app))
     }
@@ -595,22 +648,11 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         self.deliver(app, &handle.token, &push, now_s).await
     }
 
-    /// Sends `push` to `token`, an APNs one with `app`'s topic and key.
-    async fn deliver(
-        &self,
-        app: Option<AppId>,
-        token: &PushToken,
-        push: &Push,
-        now_s: u64,
-    ) -> Reply {
+    /// Sends `push` to `token`, using `app`'s APNs topic/key or FCM service account.
+    async fn deliver(&self, app: AppId, token: &PushToken, push: &Push, now_s: u64) -> Reply {
         match token {
-            PushToken::Apns(token) => {
-                let Some(app) = app else {
-                    return Reply::Refused;
-                };
-                self.deliver_apns(app, token, push, now_s).await
-            }
-            PushToken::Fcm(token) => match self.gateway.post_fcm(token, push, now_s).await {
+            PushToken::Apns(token) => self.deliver_apns(app, token, push, now_s).await,
+            PushToken::Fcm(token) => match self.gateway.post_fcm(app, token, push, now_s).await {
                 Ok(Outcome::RateLimited) => {
                     self.metrics.limited(Limit::Fcm);
                     Reply::Limited
@@ -646,7 +688,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
 
     async fn shared_push(
         &self,
-        app: Option<AppId>,
+        app: AppId,
         group: &str,
         slot: &str,
         handle: &Handle,
@@ -655,7 +697,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
     ) -> Reply {
         // Each app's cards apart, with a budget of their own, so no handle
         // reaches another app's card and no app's users can fill another's.
-        let Some(entry) = self.shared.entry(app, group, now) else {
+        let Some(entry) = self.shared.entry((handle.platform, app), group, now) else {
             return Reply::Limited;
         };
         let mut card = entry.lock().await;
@@ -679,6 +721,9 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             let Ok((opened, credential, bound_app)) = self.opened(text.expose_secret()) else {
                 return Reply::Refused;
             };
+            if opened.platform != handle.platform || bound_app != app {
+                return Reply::Refused;
+            }
             if credential.expires_s <= now {
                 return Reply::Expired;
             }

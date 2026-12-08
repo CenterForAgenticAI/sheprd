@@ -19,6 +19,7 @@ mod attention;
 mod browser_pages;
 mod changes;
 mod convert;
+mod demo;
 #[cfg(unix)]
 mod echo;
 mod empty_core;
@@ -35,6 +36,7 @@ mod indicators;
 mod layout;
 mod lend;
 mod load_history;
+mod machines;
 mod nearby;
 mod new_terminal;
 mod origins;
@@ -105,6 +107,7 @@ pub(crate) fn state_lending(
         creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
+        demo: false,
         drivers: Default::default(),
         labels: labels::Labels::load(dir),
         favorites: Favorites::load(crate::app::favorites::file(dir)),
@@ -127,6 +130,8 @@ pub(crate) fn state_lending(
         privacy: Privacy::Generic,
         pull_requests,
         browser_tabs,
+        machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        machine_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),

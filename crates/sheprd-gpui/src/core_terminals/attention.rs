@@ -120,7 +120,7 @@ impl SheprdWindow {
     /// One the Overview lists is left out while the user's mark holds its
     /// row; the stand-in shell's, which it does not list, never is. A window
     /// that lost the core counts none.
-    #[cfg(any(target_os = "macos", windows, test))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
     pub(crate) fn count_core_agents(&self, window: WindowId, connected: bool, cx: &mut App) {
         let agents = self
             .agent_terminals(cx)
@@ -161,7 +161,7 @@ impl SheprdWindow {
     pub(super) fn tell_core_agents(&mut self, window: &Window, cx: &mut Context<Self>) {
         let id = window.window_handle().window_id();
         let connected = self.core_terminals.hub.backend().is_some();
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         self.count_core_agents(id, connected, cx);
         // What the active window shows: the tab of its active group, a
         // chat's included, whatever holds the keyboard, or the stand-in

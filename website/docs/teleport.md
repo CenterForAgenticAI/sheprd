@@ -38,9 +38,11 @@ Right-click a linked worktree and choose **Teleport...** to move it to another c
 - the programs running in them, started again with their arguments,
 - agent sessions, resumed with their full history.
 
-Herdr 2 tabs in the worktree's workspace move too, after its Herdr tabs and with their splits. They run in the destination's Herdr 2 when it has `herdr-core`, and in its Herdr otherwise. With **Settings > Tabs > New terminals use Herdr 2** turned on, the Herdr tabs move into the destination's Herdr 2 as well, without their labels, and the workspace there keeps one Herdr shell tab. The review marks each tab that will run in Herdr 2. A tab of more than 16 panes stays in Herdr. Herdr 2 reports no agent session, so Sheprd reads Claude Code's own record of the running process (`~/.claude/sessions/<pid>.json`, checked against the process's start time) and resumes that session on the destination. Other agents in Herdr 2 write a handoff note and start again with it, rather than resuming.
+Herdr 2 and tmux tabs in the worktree's workspace move too, after its Herdr tabs and with their splits. Each keeps its own backend where the destination runs it: a Herdr 2 tab runs in the destination's Herdr 2 when it has `herdr-core`, and a tmux tab in its tmux when it has `tmux`. Otherwise a tab runs in the backend chosen in **Settings > Tabs** for new terminals, when that is Herdr 2 or tmux and the destination has it, and in the destination's Herdr after that. With Herdr 2 or tmux chosen, the Herdr tabs move into it as well, without their labels, and the workspace there keeps one Herdr shell tab. The review marks each tab that will run in Herdr 2 or tmux. A tab of more than 16 panes stays in Herdr.
 
-A Herdr 2 workspace on this computer, one Sheprd keeps with no Herdr workspace behind it, teleports the same way. Work coming to this computer lands in such a workspace when new workspaces here use Herdr 2 (that setting is on, or Herdr is not installed): Sheprd adds the worktree with Git under `~/.herdr/worktrees/<repository>/<branch>`, where Herdr would, and opens every tab in Herdr 2. A tab of more than 16 panes cannot open there, and the review says so. Herdr 2 workspaces on SSH hosts and cloud devices are not offered yet.
+Herdr 2 reports an agent's session through Sheprd's session reporter for that agent, installed on that host with `sheprd-acp session-install AGENT`; Claude Code needs none, since Sheprd reads its own record of the running process (`~/.claude/sessions/<pid>.json`, checked against the process's start time). tmux reports no agent state, so in a tmux tab only Claude Code's record can say which session runs and that it is idle. Other agents in a tmux tab write a handoff note and start again with it, and a session coming from elsewhere resumes in a destination tmux tab only for Claude Code: the others start with a handoff note there, since nothing could confirm their resume.
+
+A workspace Sheprd keeps for Herdr 2 or tmux, with no Herdr workspace behind it, teleports the same way, on this computer or on an SSH host or cloud device. Work lands in such a workspace on a host where new workspaces use Herdr 2 or tmux (that setting is on, or Herdr is not installed there): Sheprd adds the worktree with Git under `~/.herdr/worktrees/<repository>/<branch>`, where Herdr would, and opens every tab in Herdr 2 or tmux. A tab of more than 16 panes cannot open there, and the review says so.
 
 Ignored files such as `.env` and build output stay behind, and so do submodule contents, environment variables, shell history, background jobs, and unsaved editor buffers.
 
@@ -56,10 +58,13 @@ From the command line, `sheprd teleport --to HOST` opens the dialog for your lin
 
 ### Agent sessions
 
-The table below describes Herdr 1's session-transfer support. For a Herdr 2
-source, only Claude's process-bound record is currently discovered; the other
-agents use handoff and restart. A handoff is not conversation continuity, and
-queueing a destination launch does not prove that its session resumed.
+The table below lists the agents whose sessions move. Herdr reports each
+session itself; Herdr 2 needs the agent's session reporter on that host, except
+for Claude Code; tmux reports only Claude Code's (see above). An agent whose
+session is not reported hands off instead. A handoff is not conversation
+continuity: the source keeps running until the destination shows the very
+session resumed, and a session that does not resume there fails the move and
+leaves the source as it was, rather than starting the agent afresh.
 
 | Agent | Resumed with |
 | --- | --- |
@@ -78,7 +83,7 @@ When `origin` is on GitHub and the destination cannot reach it by itself, the re
 
 ### After the move, and back
 
-Once the destination is ready, the source workspace's programs stop: its tabs are replaced by one idle `teleported` shell tab, its Herdr 2 terminals end and their tabs close, and the checkout stays. The row gets a teleport icon, and its menu offers **Go to teleported copy** and **Clear teleported mark**. The copy on the destination offers **Teleport back**. Before work returns, the original checkout's current state is saved to `refs/herdr-teleport/backup/...`.
+Once the destination is ready, the source workspace's programs stop: its tabs are replaced by one idle `teleported` shell tab, its Herdr 2 and tmux terminals end and their tabs close, and the checkout stays. The row gets a teleport icon, and its menu offers **Go to teleported copy** and **Clear teleported mark**. The copy on the destination offers **Teleport back**. Before work returns, the original checkout's current state is saved to `refs/herdr-teleport/backup/...`.
 
 ## Smart Dispatch
 
@@ -88,7 +93,7 @@ Hosts rank by spare cores: cores less the 5 minute load average. Each agent work
 
 Choosing another host creates the checkout there through the same steps as Teleport: the repository is found, opened, or cloned, and the base commit is sent only when that host lacks it. The window switches to the new workspace when it is ready, and the repository's setup script asks for trust as a local creation does.
 
-This computer takes new work while its new workspaces use Herdr 2 (with **Settings > Tabs > New terminals use Herdr 2**, or with no Herdr 1 installed), even when no Herdr 1 runs here. Git creates the checkout, in the folder Herdr 1 would use, and the window opens it as a Herdr 2 workspace. A worktree left unnamed gets a generated branch name. A Herdr 2 workspace's **New worktree** dialog offers other hosts too, and sends the checkout to their Herdr. Another host counts only when Herdr 1 runs there: Smart Dispatch does not yet create work in another host's Herdr 2. A checkout it sends to this computer's Herdr 2 runs the repository's setup script in a new tab, as a local creation does.
+A host takes new work in Herdr 2 or tmux while Sheprd keeps its workspaces: this computer when its new workspaces use Herdr 2 or tmux (**Settings > Tabs**, or no Herdr 1 installed), even when no Herdr 1 runs here, and an SSH, cloud or WSL host whose `herdr-core` the window is connected to, with Herdr 1 unavailable there or new terminals set to Herdr 2 or tmux. Git creates the checkout, in the folder Herdr 1 would use, and the window opens it as a workspace it keeps on that host, with the backend chosen in the dialog. A worktree left unnamed gets a generated branch name. Such a host is ranked with the others, by its own Herdr 2 agents, and a checkout sent to it runs the repository's setup script in a new tab, as a local creation does. There is no silent fallback: a host that takes work this way never gets it in Herdr 1.
 
 ### New machines from the dialog
 
@@ -104,4 +109,6 @@ Fan-outs survive a quit or crash. The next launch shows an unfinished fan-out ag
 
 New containers are not offered to fan-out lanes yet, because a new container has no signed-in agent to start.
 
-A workspace Sheprd keeps for Herdr 2 terminals offers **Fan out** too, when its folder is a Git checkout. Git creates each lane's worktree, in the folder Herdr 1 would use, and each agent starts in a Herdr 2 shell there and gets the prompt once it is ready; each lane opens as a Herdr 2 workspace behind the one you are in. Compare, **Keep** and resuming after a quit work as on Herdr 1, and keeping a lane closes the other lanes' workspaces. These lanes stay on this computer: spreading across hosts needs a Herdr 1 workspace of the repository, and another host's Herdr 2 takes no lanes yet.
+A workspace Sheprd keeps for Herdr 2 or tmux terminals offers **Fan out** too, when its folder is a Git checkout, on this computer or on an SSH, cloud or WSL host. Git creates each lane's worktree, in the folder Herdr 1 would use, and each agent starts in a Herdr 2 terminal there, labelled with its lane so a restart or a lost reply can find it again, and gets the prompt once it reports it is ready; each lane opens as a workspace behind the one you are in. Spreading sends lanes to other hosts as Smart Dispatch ranks them. Compare, **Keep** and resuming after a quit work as on Herdr 1, keeping a lane closes the other lanes' workspaces, and only terminals and checkouts the fan-out itself labelled are ended or removed.
+
+With tmux as the terminal backend, fan-out lanes still run their agents in Herdr 2 (`herdr-core`) on their host. tmux reports nothing about a program but its name, so it cannot say when an agent's own command line is ready for its prompt, and typing into one that is not could answer a question it asks first. Only Sheprd chats publish their status in tmux.

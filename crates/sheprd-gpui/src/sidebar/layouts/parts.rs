@@ -398,12 +398,11 @@ pub(super) fn dirty(key: &str, size: f32, theme: &Theme) -> Div {
     crate::icons::uncommitted(theme, size).debug_selector(|| format!("dirty-{key}"))
 }
 
-/// The row's `+additions -deletions`, colored or muted, and the width it
-/// needs at `glyph`.
+/// The row's `+additions -deletions` and the width it needs at `glyph`.
 pub(super) fn counts(key: &str, counts: &Counts, glyph: f32, colors: (u32, u32)) -> (f32, Div) {
     let glyphs = counts.glyphs();
     let element = div()
-        .debug_selector(|| format!("pr-{key}"))
+        .debug_selector(|| format!("counts-{key}"))
         .flex()
         .gap(px(glyph))
         .child(

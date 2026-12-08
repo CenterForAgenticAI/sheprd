@@ -88,11 +88,13 @@ pub enum MachineCommand {
     Delete {
         name: String,
     },
-    /// From an image, or without one from Apple's macOS, which the user
-    /// confirms in Settings.
+    /// From an image, from a guest OS/ISO (`--os linux|windows|custom`), or
+    /// without options opens Settings > Virtual Machines.
     New {
         name: Option<String>,
         image: Option<String>,
+        os: Option<sheprd_control_protocol::protocol::tabs::GuestOs>,
+        iso: Option<String>,
     },
     ImageList,
     ImageSave {
@@ -310,13 +312,26 @@ fn machine_here(args: &mut Args) -> Result<MachineCommand, CliError> {
         Some("delete") => MachineCommand::Delete {
             name: args.required_text("NAME")?,
         },
-        Some("new") => {
+        Some("new" | "create") => {
             let image = args.text_option("--from")?;
-            let name = match image {
-                Some(_) => Some(args.required_text("NAME")?),
-                None => args.optional_text()?,
+            let os = match args.text_option("--os")? {
+                Some(raw) => Some(
+                    sheprd_control_protocol::protocol::tabs::GuestOs::parse(&raw)
+                        .ok_or(CliError::InvalidValue("--os"))?,
+                ),
+                None => None,
             };
-            MachineCommand::New { name, image }
+            let iso = args.text_option("--iso")?;
+            let name = match (&image, &os) {
+                (Some(_), _) | (_, Some(_)) => Some(args.required_text("NAME")?),
+                (None, None) => args.optional_text()?,
+            };
+            MachineCommand::New {
+                name,
+                image,
+                os,
+                iso,
+            }
         }
         Some("image") => machine_image(args)?,
         Some(verb @ ("agent" | "exec" | "screenshot" | "click" | "type" | "key")) => {

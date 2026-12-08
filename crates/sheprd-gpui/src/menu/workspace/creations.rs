@@ -32,6 +32,26 @@ pub(crate) struct Creations {
     /// A creation went to the background from a path with no window, so the
     /// dialog it came from closes on the next poll.
     dismiss: bool,
+    /// Active Herdr 1 `sheprd space create` waits sharing the connection's
+    /// creation slot, released automatically when their guard drops.
+    space_waits: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+}
+
+/// RAII claim on a host's Herdr 1 creation slot for an in-flight `space create`.
+pub(crate) struct SpaceCreationClaim {
+    waits: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    endpoint_id: String,
+    request_id: String,
+}
+
+impl Drop for SpaceCreationClaim {
+    fn drop(&mut self) {
+        if let Ok(mut waits) = self.waits.lock() {
+            waits.retain(|(endpoint, id)| {
+                !(endpoint == &self.endpoint_id && id == &self.request_id)
+            });
+        }
+    }
 }
 
 pub(crate) struct Creation {
@@ -140,11 +160,31 @@ impl Creations {
     /// Whether a creation still runs on `endpoint_id`. The connection's
     /// creation slot holds one answer at a time, and a reuse between its
     /// requests (while it pulls) still needs it for the opening.
-    fn waiting_on(&self, endpoint_id: &str) -> bool {
+    pub(crate) fn waiting_on(&self, endpoint_id: &str) -> bool {
         self.items.iter().any(|item| {
             item.endpoint_id == endpoint_id
                 && matches!(item.phase, Phase::Creating | Phase::Reusing)
-        })
+        }) || self
+            .space_waits
+            .lock()
+            .is_ok_and(|waits| waits.iter().any(|(endpoint, _)| endpoint == endpoint_id))
+    }
+
+    /// Claims `endpoint_id`'s Herdr 1 creation slot for an in-flight space
+    /// creation until the returned guard drops.
+    pub(crate) fn claim_space(
+        &self,
+        endpoint_id: String,
+        request_id: String,
+    ) -> SpaceCreationClaim {
+        if let Ok(mut waits) = self.space_waits.lock() {
+            waits.push((endpoint_id.clone(), request_id.clone()));
+        }
+        SpaceCreationClaim {
+            waits: std::sync::Arc::clone(&self.space_waits),
+            endpoint_id,
+            request_id,
+        }
     }
 
     fn get_mut(&mut self, key: u64) -> Option<&mut Creation> {

@@ -23,6 +23,7 @@ fn agents() -> State {
         workspace: "w1".to_owned(),
         name: "claude".to_owned(),
         status,
+        backend: Backend::Herdr,
     };
     State {
         agents: vec![

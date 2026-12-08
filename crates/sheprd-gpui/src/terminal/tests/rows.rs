@@ -1,5 +1,5 @@
 use super::*;
-use crate::terminal::rows::{bottom_aligned, whole_rows};
+use crate::terminal::rows::{GridOverlay, bottom_aligned, whole_rows};
 
 /// On whole device pixels at every scale tested, as GPUI lays boxes out.
 fn within(height: f32) -> Bounds<Pixels> {
@@ -104,4 +104,27 @@ fn the_rows_fitted_are_the_rows_asked_for() {
             }
         }
     }
+}
+
+#[test]
+fn flush_top_overlays_absorb_only_the_top_remainder() {
+    let outer = within(519.);
+    let grid = bottom_aligned(outer, 20., 1.);
+    assert_eq!(grid.top() - outer.top(), px(19.));
+
+    // A top-edge pane extends upward into the 19px remainder while keeping its
+    // bottom edge aligned to row 12 in the cell grid.
+    let top_rect = Bounds::new(point(px(0.), px(0.)), size(px(400.), px(240.)));
+    let top = GridOverlay::placed(outer, grid, top_rect, true);
+    assert_eq!(top.left(), outer.left());
+    assert_eq!(top.top(), outer.top());
+    assert_eq!(top.size.width, px(400.));
+    assert_eq!(top.bottom(), grid.top() + px(240.));
+
+    // A bottom pane in a vertical split stays anchored to its grid row.
+    let bottom_rect = Bounds::new(point(px(0.), px(260.)), size(px(400.), px(240.)));
+    let bottom = GridOverlay::placed(outer, grid, bottom_rect, false);
+    assert_eq!(bottom.left(), grid.left());
+    assert_eq!(bottom.top(), grid.top() + px(260.));
+    assert_eq!(bottom.size, bottom_rect.size);
 }

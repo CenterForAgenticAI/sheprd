@@ -31,8 +31,28 @@ data class Home(
     val tags: Tags? = null,
     @SerialName("shortcuts_ms") val shortcutsMs: Long? = null,
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
+    val machines: List<Machine> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
+
+    fun machineFor(pane: String, workspaceId: String?): Machine? =
+        machines.firstOrNull { pane in it.panes }
+            ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
+
+    @Serializable
+    data class Machine(
+        val name: String,
+        val os: String,
+        val state: String,
+        val host: String? = null,
+        @SerialName("host_id") val hostId: String? = null,
+        val panes: List<String> = emptyList(),
+        val workspaces: List<String> = emptyList(),
+        @SerialName("action_seq") val actionSeq: Long = 0L,
+        @SerialName("last_action") val lastAction: String? = null,
+    ) {
+        val isRunning: Boolean get() = state == "running"
+    }
 
     @Serializable
     data class Tags(
@@ -58,8 +78,10 @@ data class Home(
     data class GitHubRepository(
         val host: String = "github.com",
         val owner: String,
-        val name: String,
+        @SerialName("repo") val name: String,
         val branch: String? = null,
+        val head: String? = null,
+        @SerialName("head_owner") val headOwner: String? = null,
     ) {
         val fullName: String get() = "$owner/$name"
     }
@@ -315,8 +337,17 @@ data class NewOptions(
     /** Project root directories offered for `POST /api/v2/projects`. */
     val rootPaths: List<String> get() = roots.map { it.path }
 
-    fun agent(preferring: String): AgentChoice? =
-        agents.firstOrNull { it.id == preferring } ?: agents.firstOrNull()
+    fun agent(preferring: String): AgentChoice? = agent(listOf(preferring))
+
+    /** Keeps the first offered agent named in [preferring], skipping blank/null entries, else the first available one. */
+    fun agent(preferring: List<String?>): AgentChoice? {
+        for (id in preferring) {
+            if (!id.isNullOrBlank()) {
+                agents.firstOrNull { it.id == id }?.let { return it }
+            }
+        }
+        return agents.firstOrNull()
+    }
 }
 
 @Serializable

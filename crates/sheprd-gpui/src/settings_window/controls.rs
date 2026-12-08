@@ -242,6 +242,7 @@ impl SettingsWindow {
         self.sync_px0_field(cx);
         self.sync_chat_env_field(cx);
         self.sync_remote_fields(cx);
+        self.refresh_server_deploy_appearance(cx);
         #[cfg(feature = "cloud")]
         self.sync_cloud_fields(cx);
         if let Some(edit) = &self.number_edit {
@@ -353,9 +354,9 @@ impl SettingsWindow {
             Section::Theme | Section::Integrations | Section::Plugins | Section::Code => div(),
             #[cfg(feature = "cloud")]
             Section::CloudDevices => div(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Section::Machines => div(),
-            Section::RemoteControl | Section::Fleet => div(),
+            Section::RemoteControl | Section::ServerDeploy | Section::Fleet => div(),
         };
         div().flex().flex_col().min_w_0().child(content)
     }

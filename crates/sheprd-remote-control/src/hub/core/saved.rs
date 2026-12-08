@@ -61,6 +61,13 @@ impl Source {
         Some((id, address))
     }
 
+    /// Sheprd's saved tabs file, and the scope its tabs on this computer's
+    /// primary session are saved under.
+    #[cfg(feature = "tmux")]
+    pub(in crate::hub) fn saved_tabs(&self) -> Option<(&std::path::Path, Option<&str>)> {
+        Some((self.tabs.as_deref()?, self.scope.as_deref()))
+    }
+
     /// Whether Sheprd keeps workspace `id` for this core.
     pub(in crate::hub) fn keeps_workspace(&self, id: &str) -> bool {
         lock(&self.poller).keeps(self.scope.as_deref(), id)
@@ -97,11 +104,17 @@ impl Hub {
             .is_some_and(|core| core.keeps_workspace(workspace))
     }
 
-    /// The pane of the core terminal at `address`, such as a split Sheprd
+    /// The pane of the core or tmux terminal at `address`, such as a split Sheprd
     /// made for a phone, once listed so the phone can open it; after a short
     /// wait it is answered anyway, and the phone finds it on reload.
     pub(crate) async fn core_pane_listed(&self, address: &str) -> Option<String> {
-        let pane = self.core.as_ref()?.pane_of(address)?;
+        // A tmux tab's split is a tmux terminal, in tmux's namespace.
+        let tmux = sheprd_backend::TerminalId::new(address).is_ok_and(|id| id.is_tmux());
+        let pane = if tmux {
+            crate::control::favorites::tmux_pane(address)
+        } else {
+            self.core.as_ref()?.pane_of(address)?
+        };
         let mut layout = self.layout.clone();
         let listed = layout.wait_for(|layout| layout.terminal(&pane).is_some());
         let _ = tokio::time::timeout(crate::hub::CORE_LISTING, listed).await;

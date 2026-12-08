@@ -21,6 +21,45 @@ enum PullRequestsBench {
         return PullRequestLists(mine: (0..<50).map { pull($0, mine: true) }, reviewRequested: (0..<50).map { pull($0, mine: false) })
     }
 
+    /// The bench's issues list (100 issues), when asked for.
+    nonisolated static var issues: IssueLists? {
+        guard UserDefaults.standard.string(forKey: "gitHubDemo") == "bench" else { return nil }
+        return IssueLists(items: (0..<100).map(issue), states: Set(IssueFilter.State.allCases))
+    }
+
+    private nonisolated static func issue(_ index: Int) -> GitHubSearchIssue {
+        let repos = ["sheprd", "sheprd-apns", "herdr-site", "infra"]
+        let titles = [
+            "Add GitHub issues tab and worktree creation on iOS",
+            "Search field loses focus when computer reconnects",
+            "Relay reconnect drops queued terminal resize on wake",
+            "Document private relay token rotation",
+            "Surface VM reservation owner in machine list",
+            "Keep pull request filter selection across restarts and long lists",
+        ]
+        let labelPool: [[(String, String)]] = [
+            [("ios", "0a84ff"), ("enhancement", "a371f7")],
+            [("bug", "d73a4a"), ("ios", "0a84ff")],
+            [("bug", "d73a4a"), ("relay", "fbca04")],
+            [("docs", "0075ca")],
+            [("ops", "e99695"), ("performance", "2da44e")],
+        ]
+        let authors = ["octocat", "hubot", "monalisa", "dependabot"]
+        return GitHubSearchIssue(
+            host: GitHubHost("github.com")!, owner: "sheprd-labs", repo: repos[index % repos.count],
+            number: UInt64(1500 + index), title: titles[index % titles.count],
+            state: index % 11 == 10 ? .closed : .open,
+            stateReason: index % 11 == 10 ? .completed : .none,
+            author: authors[index % authors.count],
+            assignees: index % 3 == 0 ? ["octocat"] : [],
+            labels: labelPool[index % labelPool.count].map { GitHubIssueLabel(name: $0.0, color: $0.1) },
+            commentCount: index % 9,
+            updatedAt: .now.addingTimeInterval(-Double(index) * 1800),
+            isAssignedToMe: index % 3 == 0,
+            isCreatedByMe: index % 2 == 0
+        )
+    }
+
     private nonisolated static func pull(_ index: Int, mine: Bool) -> GitHubSearchPull {
         let repos = ["sheprd", "sheprd-apns", "herdr-site", "infra"]
         let titles = [
@@ -49,7 +88,7 @@ enum PullRequestsBench {
         let opened = CACurrentMediaTime()
         model.pendingTab = .pullRequests
         let frames = FrameClock()
-        let firstFrame = await frames.first { list()?.visibleCells.count ?? 0 >= 3 }
+        let firstFrame = await frames.first { visibleRows(in: list()) >= 3 }
         try? await Task.sleep(for: .seconds(1))
         let shown = footprint()
         guard let list = list() else { return report(["engine": engine, "error": "no list"]) }
@@ -57,22 +96,29 @@ enum PullRequestsBench {
         let after = footprint()
         report([
             "engine": engine,
+            "list": String(describing: type(of: list)),
             "firstFrameMs": (firstFrame - opened) * 1000,
             "footprintBeforeMB": before, "footprintShownMB": shown, "footprintAfterScrollMB": after,
-            "maxFramesPerSecond": Double(UIScreen.main.maximumFramesPerSecond),
+            "maxFramesPerSecond": Double(list.window?.windowScene?.screen.maximumFramesPerSecond ?? 0),
             "frames": Double(scroll.frames), "hitches": Double(scroll.hitches),
             "hitchMsPerS": scroll.hitchRatio, "worstFrameMs": scroll.worst * 1000,
             "medianFrameMs": scroll.median * 1000, "seconds": scroll.seconds,
         ])
     }
 
-    /// The tab's list: the largest collection view on screen.
-    private static func list() -> UICollectionView? {
+    private static func visibleRows(in view: UIScrollView?) -> Int {
+        if let table = view as? UITableView { return table.visibleCells.count }
+        if let collection = view as? UICollectionView { return collection.visibleCells.count }
+        return 0
+    }
+
+    /// The tab's list: the largest table or collection view on screen.
+    private static func list() -> UIScrollView? {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        var found: [UICollectionView] = []
+        var found: [UIScrollView] = []
         func walk(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0 else { return }
-            if let list = view as? UICollectionView { found.append(list) }
+            if view is UITableView || view is UICollectionView, let list = view as? UIScrollView { found.append(list) }
             view.subviews.forEach(walk)
         }
         window.map(walk)
@@ -99,7 +145,7 @@ enum PullRequestsBench {
 
 /// A display link asking for the screen's full rate, timing each frame.
 @MainActor
-private final class FrameClock: NSObject {
+final class FrameClock: NSObject {
     struct Scroll {
         var frames = 0, hitches = 0
         var hitchTime: CFTimeInterval = 0, worst: CFTimeInterval = 0, median: CFTimeInterval = 0, seconds: CFTimeInterval = 0
@@ -122,7 +168,7 @@ private final class FrameClock: NSObject {
     }
 
     /// Scrolls `list` to its end and back `passes` times at a steady speed.
-    func scroll(_ list: UICollectionView, passes: Int, pointsPerSecond: CGFloat) async -> Scroll {
+    func scroll(_ list: UIScrollView, passes: Int, pointsPerSecond: CGFloat) async -> Scroll {
         var result = Scroll()
         var intervals: [CFTimeInterval] = []
         var last: CFTimeInterval?

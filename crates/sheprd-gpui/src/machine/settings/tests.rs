@@ -60,3 +60,25 @@ fn settings_beyond_the_limits_are_refused_by_what_is_wrong() {
         Err(Error::Memory { min: 4, max: 28 })
     ));
 }
+
+#[test]
+fn kvm_slot_limit_respects_configured_cap_and_memory_budget_prevents_overcommit() {
+    // 16 GiB host => 12 GiB usable => 3 default 4 GiB slots.
+    assert_eq!(Limits::kvm_slot_limit(16 << 30, None), 3);
+    assert_eq!(Limits::kvm_slot_limit(16 << 30, Some(2)), 2);
+    assert_eq!(Limits::kvm_slot_limit(16 << 30, Some(1)), 1);
+
+    // Starting an 8 GiB guest succeeds on 16 GiB host (12 GiB usable).
+    assert!(Limits::check_memory_budget(16 << 30, 0, 8).is_ok());
+    // A second 8 GiB guest exceeds the 12 GiB usable budget.
+    assert!(matches!(
+        Limits::check_memory_budget(16 << 30, 8, 8),
+        Err(Error::MemoryBudget {
+            allocated_gib: 8,
+            requested_gib: 8,
+            budget_gib: 12,
+        })
+    ));
+    // A second 4 GiB guest still fits within 12 GiB usable.
+    assert!(Limits::check_memory_budget(16 << 30, 8, 4).is_ok());
+}

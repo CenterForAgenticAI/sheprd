@@ -131,6 +131,7 @@ async fn a_login_opens_the_stats() {
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["environment"], "production");
+    assert_eq!(json["platforms"], "apns");
     assert_eq!(json["totals"]["devices"]["active_day"], 0);
     assert_eq!(json["totals"]["logins_failed"], 0);
 }

@@ -329,9 +329,13 @@ impl Hub {
         .await
     }
 
-    /// Who changes the layout of the Herdr 2 tab `tab` holding `pane`;
-    /// `None` when the pane is not Herdr 2's.
-    pub(crate) fn core_keeper(&self, tab: &str, pane: &str) -> Result<Option<Keeper>> {
+    /// Who changes the layout of the Herdr 2 or tmux tab `tab` holding
+    /// `pane`; `None` when the pane is Herdr 1's.
+    pub(crate) fn keeper(&self, tab: &str, pane: &str) -> Result<Option<Keeper>> {
+        #[cfg(feature = "tmux")]
+        if pane.starts_with("tmux:") {
+            return self.tmux_keeper(tab, pane);
+        }
         if !super::owns(&serde_json::json!({ "pane_id": pane })) {
             return Ok(None);
         }
@@ -353,6 +357,12 @@ impl Hub {
     /// Makes `op` where `keeper` says, Sheprd aside. Answers a split's new
     /// terminal, by its address.
     pub(crate) async fn arrange(&self, keeper: Keeper, op: Op) -> Result<Option<String>> {
+        #[cfg(feature = "tmux")]
+        if let Keeper::Saved { tab, terminal } = &keeper
+            && TerminalId::new(terminal.as_str()).is_ok_and(|id| id.is_tmux())
+        {
+            return self.arrange_tmux(tab.clone(), terminal.clone(), op).await;
+        }
         let core = self.core.clone().ok_or(super::Error::Disconnected)?;
         super::super::on_core(move || match keeper {
             Keeper::Saved { tab, terminal } => core.arrange_saved(&tab, &terminal, &op),
@@ -401,6 +411,47 @@ fn edit_file(
     let _editing = lock(&EDITING);
     let _owner = file_owner(path)?;
     edit_owned_file(path, change)
+}
+
+/// Sheprd's saved tabs, held for one phone's change while Sheprd is closed:
+/// another phone's edits wait, and a Sheprd starting meanwhile waits too.
+#[cfg(feature = "tmux")]
+pub(in crate::hub) struct SavedTabs<'a> {
+    _editing: std::sync::MutexGuard<'static, ()>,
+    _owner: std::fs::File,
+    path: &'a Path,
+}
+
+#[cfg(feature = "tmux")]
+impl<'a> SavedTabs<'a> {
+    /// The saved tabs at `path`; [`Error::SheprdOpen`] while Sheprd runs,
+    /// which then makes the change itself.
+    pub(in crate::hub) fn hold(path: &'a Path) -> std::result::Result<Self, Error> {
+        let editing = lock(&EDITING);
+        let owner = file_owner(path)?;
+        Ok(Self {
+            _editing: editing,
+            _owner: owner,
+            path,
+        })
+    }
+
+    /// What the file holds now, bounded as Sheprd bounds it.
+    pub(in crate::hub) fn read(&self) -> std::result::Result<Vec<u8>, Error> {
+        let mut bytes = Vec::new();
+        std::fs::File::open(self.path)?
+            .take(sheprd_session::MAX_SAVED_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Changes the file by `change`, unless it changed meanwhile.
+    pub(in crate::hub) fn edit(
+        &self,
+        change: impl FnOnce(&[u8]) -> std::result::Result<Vec<u8>, edit::Error>,
+    ) -> std::result::Result<(), Error> {
+        edit_owned_file(self.path, change)
+    }
 }
 
 fn file_owner(path: &Path) -> std::result::Result<std::fs::File, Error> {

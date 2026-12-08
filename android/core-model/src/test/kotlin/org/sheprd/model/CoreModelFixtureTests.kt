@@ -101,6 +101,11 @@ class CoreModelFixtureTests {
         assertThrows(PairingLink.ParseError.NotThePairingPage::class.java) {
             PairingLink.parse("https://192.168.1.42:7543/other#t=abc&fp=$fp")
         }
+
+        // `/api/ping` formats fingerprints with colons; Fingerprint deserialization must match compact hex.
+        val colonSeparated = fp.chunked(2).joinToString(":")
+        val decoded = SheprdJson.decodeFromString(Fingerprint.serializer(), "\"$colonSeparated\"")
+        assertEquals(link.fingerprint, decoded)
     }
 
     @Test

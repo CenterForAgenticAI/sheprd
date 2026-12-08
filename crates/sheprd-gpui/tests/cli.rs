@@ -6,6 +6,7 @@
 mod clipboard;
 
 use std::{
+    io::Read,
     process::{Child, Command, Output, Stdio},
     sync::Once,
     thread,
@@ -61,18 +62,43 @@ fn warm_up() {
     });
 }
 
+fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
+}
+
 fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
+    // Drain stdout and stderr while waiting: output larger than the OS pipe
+    // buffer (such as `browser skill` with a long Nix store binary path)
+    // blocks the child on write and deadlocks a `try_wait` loop.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
-    loop {
-        if child.try_wait().unwrap().is_some() {
-            return child.wait_with_output().unwrap();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
-            let output = child.wait_with_output().unwrap();
+            let status = child.wait().unwrap();
+            let output = Output {
+                status,
+                stdout: stdout.join().unwrap(),
+                stderr: stderr.join().unwrap(),
+            };
             panic!("CLI {args:?} did not exit before timeout: {output:?}");
         }
         thread::sleep(Duration::from_millis(10));
+    };
+    Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
     }
 }
 

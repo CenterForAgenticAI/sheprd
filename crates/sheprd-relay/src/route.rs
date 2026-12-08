@@ -140,3 +140,32 @@ pub fn pairing_dial_key(secret: &[u8; 32]) -> p256::ecdsa::SigningKey {
         counter = counter.wrapping_add(1);
     }
 }
+
+/// What an install dial key's derivation hashes ahead of the secret.
+const INSTALL_DIAL_CONTEXT: &[u8] = b"sheprd-relay/install-dial/v1\0";
+
+/// What the relay signs, ahead of the route, when it dials for an install
+/// link: it holds the key, from the link's secret, so the proof only shows
+/// the key is well formed.
+pub const INSTALL_DIAL_SIGNED: &[u8] = b"sheprd-relay/install-dial/signed/v1\0";
+
+/// The dial key an install link stands for, from the 32-byte secret in
+/// the link (`/install/{route}/{secret}`): derived as [`pairing_dial_key`]
+/// is, under its own context. The computer names its public half among
+/// its dial keys while the link should work; the relay derives the same
+/// key from the link to dial for whoever fetches the app.
+#[must_use]
+pub fn install_dial_key(secret: &[u8; 32]) -> p256::ecdsa::SigningKey {
+    let mut counter: u8 = 0;
+    loop {
+        let digest = Sha256::new()
+            .chain_update(INSTALL_DIAL_CONTEXT)
+            .chain_update(secret)
+            .chain_update([counter])
+            .finalize();
+        if let Ok(key) = p256::ecdsa::SigningKey::from_slice(&digest) {
+            return key;
+        }
+        counter = counter.wrapping_add(1);
+    }
+}

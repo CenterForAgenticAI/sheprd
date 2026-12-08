@@ -90,7 +90,12 @@ fn card(theme: &Theme, id: &'static str, title: String, note: String) -> Div {
 impl SettingsWindow {
     /// The empty state: deploy a relay, or add the one you run. `field` is
     /// the address field and `add` its button, as the Add row shows them.
-    pub(super) fn relay_start(&self, field: Div, add: Stateful<Div>) -> Div {
+    pub(super) fn relay_start(
+        &self,
+        field: Div,
+        add: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = &self.theme;
         let existing_note = if self.remote.relay_invalid {
             fl!(
@@ -112,7 +117,29 @@ impl SettingsWindow {
                     fl!("relay-deploy-title"),
                     fl!("relay-deploy-note"),
                 )
-                .child(div().row().child(deploy_button(theme, true))),
+                .child(
+                    div()
+                        .row()
+                        .gap(px(6.))
+                        .child(
+                            ui::button(
+                                theme,
+                                "remote-relay-deploy-server",
+                                fl!("server-deploy-open-button"),
+                                true,
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    this.select_section(
+                                        crate::settings_window::Section::ServerDeploy,
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            )),
+                        )
+                        .child(deploy_button(theme, true)),
+                ),
             )
             .child(
                 card(

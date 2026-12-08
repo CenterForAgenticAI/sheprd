@@ -6,6 +6,7 @@ mod app;
 mod batch;
 mod browser;
 mod chat;
+mod demo;
 mod exec;
 mod fleet;
 mod hosts;
@@ -33,6 +34,9 @@ pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
 pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
+pub use demo::DemoCommand;
+#[cfg(test)]
+pub use demo::DemoResetOverrides;
 pub use exec::ExecCommand;
 pub use fleet::FleetCommand;
 pub use hosts::{
@@ -96,6 +100,7 @@ pub enum ControlCommand {
     Lock(LockCommand),
     Notes(NotesCommand),
     Memory(MemoryCommand),
+    Demo(DemoCommand),
     /// `sheprd notifications [status]`: the daemon that posts while Sheprd
     /// is closed.
     Notifications,
@@ -218,7 +223,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ("devices", "Open the Devices overview"),
     (
         "machine",
-        "Virtual Macs: show, list, set up, suspend, or delete one",
+        "Virtual machines: show, list, set up, suspend, or delete one",
     ),
     (
         "orchestrator",
@@ -243,6 +248,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "memory",
         "What agents learned about a repository, shared by its worktrees",
     ),
+    (
+        "demo",
+        "A demo of made-up projects and agents: start, stop, status, journal",
+    ),
     #[cfg(feature = "mcp")]
     (
         "mcp",
@@ -254,7 +263,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "space",
-        "Closed spaces the sidebar keeps: list them, or forget them",
+        "Create a space on your last- or most-used backend, or manage closed spaces",
     ),
     (
         "progress",
@@ -465,6 +474,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "lock" => ControlCommand::Lock(locks::command(args)?),
         "notes" => ControlCommand::Notes(work::notes(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
+        "demo" => ControlCommand::Demo(demo::demo(args)?),
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),

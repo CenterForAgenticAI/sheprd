@@ -12,6 +12,7 @@ struct ComputersSettingsView: View {
     @State private var forgetting: Computer?
     @State private var editMode = EditMode.inactive
     @State private var loadHistory = FleetLoadHistory()
+    @State private var deployingServer = false
 
     private var listedComputers: [Computer] {
         model.shownComputers
@@ -62,6 +63,7 @@ struct ComputersSettingsView: View {
                     forgetting = offsets.first.map { model.computers[$0] }
                 })
                 Button("Pair a Computer", systemImage: "plus") { window?.pairing = true }
+                Button("Deploy a Sheprd Server", systemImage: "bolt.horizontal.circle") { deployingServer = true }
             } footer: {
                 if !model.computers.isEmpty {
                     Text("Forgetting a computer removes its chats from this \(UIDevice.current.model). It does not stop Sheprd there.")
@@ -89,6 +91,7 @@ struct ComputersSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if !model.computers.isEmpty { EditButton() } }
         .forgetConfirmation($forgetting)
+        .sheet(isPresented: $deployingServer) { ServerDeployView() }
         .environment(\.editMode, $editMode)
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "editComputers") { editMode = .active } }
