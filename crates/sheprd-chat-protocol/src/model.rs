@@ -756,6 +756,31 @@ impl ConfigOption {
             _ => false,
         }
     }
+
+    /// Finds a choice in a select option matching `query`: exact id first,
+    /// then case-insensitive id, then case-insensitive display name.
+    pub fn find_choice(&self, query: &str) -> Option<&Choice> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let OptionKind::Select { choices, .. } = &self.kind else {
+            return None;
+        };
+        choices
+            .iter()
+            .find(|choice| choice.id == query)
+            .or_else(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.id.eq_ignore_ascii_case(query))
+            })
+            .or_else(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.name.eq_ignore_ascii_case(query))
+            })
+    }
 }
 
 /// What a setting is about, so clients can place it.

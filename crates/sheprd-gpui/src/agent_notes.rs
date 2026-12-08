@@ -500,7 +500,7 @@ impl SheprdWindow {
             origin,
             text: text.to_owned(),
         }) {
-            Ok(()) => true,
+            Ok(_) => true,
             Err(error) => {
                 tracing::warn!(%error, "Could not send notes to the chat");
                 false
