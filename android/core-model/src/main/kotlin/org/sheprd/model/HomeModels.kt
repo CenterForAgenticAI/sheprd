@@ -127,6 +127,32 @@ data class Home(
             val seen = HashSet<String>()
             return ((agent.orEmpty()) + (labels.orEmpty())).filter { seen.add(it.lowercase()) }
         }
+
+        /**
+         * Multi-token search matcher for choosing an existing worktree in the
+         * Share Sheet. Searches worktree name, branch, repository name, path,
+         * labels, and PR numbers (e.g. `2048`, `#2048`, `pr#2048`, `pr 2048`).
+         */
+        fun matchesShareQuery(query: String): Boolean {
+            val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return true
+            val haystack = buildList {
+                add(label.lowercase())
+                add(cwd.lowercase())
+                branch?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                worktree?.label?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                labels.orEmpty().filter { it.isNotEmpty() }.forEach { add(it.lowercase()) }
+                pullRequest?.number?.let { num ->
+                    val digits = num.toString()
+                    add(digits)
+                    add("#$digits")
+                    add("pr$digits")
+                    add("pr#$digits")
+                    add("pr")
+                }
+            }
+            return tokens.all { token -> haystack.any { it.contains(token) } }
+        }
     }
 
     @Serializable
