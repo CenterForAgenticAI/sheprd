@@ -2,10 +2,14 @@
 //! adoption across peers.
 
 use super::{
-    Body, Error, HostKind, Kind, Log, MAX_MEMBERSHIP_OPS, MAX_OPS, MAX_PARENTS, MAX_SKEW_MS,
-    MemberId, Op, OpId, Result, State, Unsigned, fold::fold, graph::Bits,
+    Body, Error, FleetId, HostId, HostKind, Kind, Log, MAX_MEMBERSHIP_OPS, MAX_OPS, MAX_PARENTS,
+    MAX_SKEW_MS, MemberId, Op, OpId, Result, State, Unsigned,
+    fold::fold,
+    graph::Bits,
+    sync::{MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS},
 };
 use p256::ecdsa::VerifyingKey;
+use std::collections::BTreeMap;
 
 /// Non-removal, non-checkpoint operations at which proactive checkpointing
 /// begins (75% of [`MAX_OPS`]).
@@ -133,6 +137,74 @@ impl Log {
         Ok(unsigned)
     }
 
+    /// Like [`Log::from_checkpoint`], also retaining verified `Body::Link` and
+    /// `Body::Rotate` proofs matching the checkpoint's committed state so
+    /// peers and phones can forward the checkpoint without losing them.
+    pub fn from_checkpoint_with_proofs(
+        checkpoint: Op,
+        state: &[u8],
+        link_proofs: &[Op],
+        rotation_proofs: &[Op],
+    ) -> Result<Self> {
+        let mut log = Self::from_checkpoint(checkpoint, state)?;
+        log.merge_root_proofs(link_proofs, rotation_proofs);
+        Ok(log)
+    }
+
+    /// Verified phone-signed `Body::Link` proofs retained for [`Self::root`]'s
+    /// committed state (unchanged by post-root operations until the root is
+    /// replaced).
+    pub fn root_link_proofs(&self) -> impl Iterator<Item = &Op> {
+        self.root_links.values()
+    }
+
+    /// Verified member-signed `Body::Rotate` proofs retained for
+    /// [`Self::root`]'s committed state (unchanged by post-root operations
+    /// until the root is replaced).
+    pub fn root_rotation_proofs(&self) -> impl Iterator<Item = &Op> {
+        self.root_rotations.values()
+    }
+
+    /// Merges verified `Body::Link` and `Body::Rotate` proofs matching
+    /// [`Self::root`]'s committed state. Returns whether any proof was added
+    /// or updated.
+    pub fn merge_root_proofs(&mut self, link_proofs: &[Op], rotation_proofs: &[Op]) -> bool {
+        let Some(root) = self.root.as_ref() else {
+            return false;
+        };
+        let Ok(root_state) = self.state_at(&root.id()) else {
+            return false;
+        };
+        let (links, rotations) = collect_root_proofs(
+            self.fleet,
+            &root_state,
+            self.root_links
+                .values()
+                .chain(self.root_rotations.values())
+                .chain(link_proofs.iter())
+                .chain(rotation_proofs.iter()),
+        );
+        let changed = links != self.root_links || rotations != self.root_rotations;
+        self.root_links = links;
+        self.root_rotations = rotations;
+        changed
+    }
+
+    pub(super) fn collect_pruned_proofs(
+        &self,
+        pre_root: &State,
+        dropped: &[OpId],
+    ) -> (BTreeMap<(MemberId, HostId), Op>, BTreeMap<MemberId, Op>) {
+        collect_root_proofs(
+            self.fleet,
+            pre_root,
+            self.root_links
+                .values()
+                .chain(self.root_rotations.values())
+                .chain(dropped.iter().filter_map(|id| self.ops.get(id))),
+        )
+    }
+
     /// The pruned checkpoint operation and the canonical bytes of the state
     /// it commits to, if this log has been pruned to a checkpoint.
     pub fn checkpoint_snapshot(&self) -> Result<Option<(Op, Vec<u8>)>> {
@@ -179,11 +251,15 @@ impl Log {
     ) -> Result<bool> {
         let id = checkpoint.id();
         if self.root.as_ref().is_some_and(|root| root.id() == id) {
+            self.merge_root_proofs(link_proofs, rotation_proofs);
             return Ok(false);
         }
         if self.ops.contains_key(&id) {
             return match self.prune(&id) {
-                Ok(()) => Ok(true),
+                Ok(()) => {
+                    self.merge_root_proofs(link_proofs, rotation_proofs);
+                    Ok(true)
+                }
                 Err(Error::Checkpoint) => Ok(false),
                 Err(error) => Err(error),
             };
@@ -251,13 +327,14 @@ impl Log {
         if checkpoint.unsigned().issued_ms > now_ms.saturating_add(MAX_SKEW_MS) {
             return Err(Error::Future);
         }
-        let next = Self::from_checkpoint(checkpoint, state)?;
+        let mut next = Self::from_checkpoint(checkpoint, state)?;
         if next.fleet != self.fleet {
             return Err(Error::Fleet);
         }
         let Some(root) = next.root.as_ref() else {
             return Err(Error::Checkpoint);
         };
+        let next_pre = next.state_at(&root.id())?;
         let our_signer = self
             .state
             .members
@@ -277,7 +354,6 @@ impl Log {
         let our_pre_root = match self.root.as_ref() {
             Some(current_root) => {
                 let pre = self.state_at(&current_root.id())?;
-                let next_pre = next.state_at(&root.id())?;
                 if pre == next_pre && root.id() <= current_root.id() {
                     return Ok(None);
                 }
@@ -411,6 +487,18 @@ impl Log {
                 own_unseen.push(op.clone());
             }
         }
+        let (root_links, root_rotations) = collect_root_proofs(
+            next.fleet,
+            &next_pre,
+            self.root_links
+                .values()
+                .chain(self.root_rotations.values())
+                .chain(self.ops.values())
+                .chain(link_proofs.iter())
+                .chain(rotation_proofs.iter()),
+        );
+        next.root_links = root_links;
+        next.root_rotations = root_rotations;
         Ok(Some((next, own_unseen)))
     }
 
@@ -473,13 +561,17 @@ impl Log {
                         return Err(Error::Checkpoint);
                     }
                     let key = old.bundle.verifying_key()?;
-                    let backed = rotation_proofs.iter().chain(self.ops.values()).any(|op| {
-                        op.unsigned().fleet == self.fleet
-                            && op.signer() == *id
-                            && op.unsigned().seq == member.rotated
-                            && matches!(op.body(), Body::Rotate(b) if *b == member.bundle)
-                            && op.verify(&key).is_ok()
-                    });
+                    let backed = rotation_proofs
+                        .iter()
+                        .chain(self.root_rotations.values())
+                        .chain(self.ops.values())
+                        .any(|op| {
+                            op.unsigned().fleet == self.fleet
+                                && op.signer() == *id
+                                && op.unsigned().seq == member.rotated
+                                && matches!(op.body(), Body::Rotate(b) if *b == member.bundle)
+                                && op.verify(&key).is_ok()
+                        });
                     if !backed {
                         return Err(Error::Checkpoint);
                     }
@@ -542,25 +634,26 @@ impl Log {
             if host.intro.kind == HostKind::Agent {
                 return Err(Error::Checkpoint);
             }
-            if device_key.len() != 65
-                || device_key[0] != 0x04
-                || VerifyingKey::from_sec1_bytes(device_key).is_err()
-            {
+            if device_key.len() > 65 || VerifyingKey::from_sec1_bytes(device_key).is_err() {
                 return Err(Error::Checkpoint);
             }
             if self.state.links.get(&(*phone_id, *host_id)) != Some(device_key) {
                 let phone_key = phone.bundle.verifying_key()?;
-                let backed = link_proofs.iter().chain(self.ops.values()).any(|op| {
-                    op.unsigned().fleet == self.fleet
-                        && op.signer() == *phone_id
-                        && op.unsigned().seq <= phone.seq
-                        && matches!(
-                            op.body(),
-                            Body::Link(link)
-                                if link.host == *host_id && link.device_key == *device_key
-                        )
-                        && op.verify(&phone_key).is_ok()
-                });
+                let backed = link_proofs
+                    .iter()
+                    .chain(self.root_links.values())
+                    .chain(self.ops.values())
+                    .any(|op| {
+                        op.unsigned().fleet == self.fleet
+                            && op.signer() == *phone_id
+                            && op.unsigned().seq <= phone.seq
+                            && matches!(
+                                op.body(),
+                                Body::Link(link)
+                                    if link.host == *host_id && link.device_key == *device_key
+                            )
+                            && op.verify(&phone_key).is_ok()
+                    });
                 if !backed {
                     return Err(Error::Checkpoint);
                 }
@@ -617,4 +710,70 @@ impl Log {
         }
         Ok(())
     }
+}
+
+/// Collects verified `Body::Link` and `Body::Rotate` proofs from `sources`
+/// matching `root_state`'s exact `links` and rotated `members`.
+fn collect_root_proofs<'a>(
+    fleet: FleetId,
+    root_state: &State,
+    sources: impl Iterator<Item = &'a Op>,
+) -> (BTreeMap<(MemberId, HostId), Op>, BTreeMap<MemberId, Op>) {
+    let mut links: BTreeMap<(MemberId, HostId), Op> = BTreeMap::new();
+    let mut rotations: BTreeMap<MemberId, Op> = BTreeMap::new();
+    for op in sources {
+        if op.unsigned().fleet != fleet {
+            continue;
+        }
+        match op.body() {
+            Body::Link(link) => {
+                let key = (op.signer(), link.host);
+                if root_state.links.get(&key) != Some(&link.device_key) {
+                    continue;
+                }
+                let Some(phone) = root_state
+                    .members
+                    .get(&op.signer())
+                    .filter(|m| m.bundle.kind == Kind::Phone && op.unsigned().seq <= m.seq)
+                else {
+                    continue;
+                };
+                if phone
+                    .bundle
+                    .verifying_key()
+                    .and_then(|vk| op.verify(&vk))
+                    .is_err()
+                {
+                    continue;
+                }
+                let replace = links
+                    .get(&key)
+                    .is_none_or(|prev| op.unsigned().seq >= prev.unsigned().seq);
+                if replace && (links.contains_key(&key) || links.len() < MAX_CHECKPOINT_LINKS) {
+                    links.insert(key, op.clone());
+                }
+            }
+            Body::Rotate(bundle) => {
+                let id = op.signer();
+                let Some(member) = root_state.members.get(&id).filter(|m| {
+                    m.rotated > 0 && m.rotated == op.unsigned().seq && m.bundle == *bundle
+                }) else {
+                    continue;
+                };
+                if member
+                    .bundle
+                    .verifying_key()
+                    .and_then(|vk| op.verify(&vk))
+                    .is_err()
+                {
+                    continue;
+                }
+                if rotations.contains_key(&id) || rotations.len() < MAX_CHECKPOINT_ROTATIONS {
+                    rotations.insert(id, op.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    (links, rotations)
 }

@@ -581,6 +581,105 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
 }
 
 #[test]
+fn root_proofs_survive_post_root_updates_compressed_keys_and_disk_roundtrip() {
+    assert_eq!(
+        sync::MAX_CHECKPOINT_LINKS,
+        (MAX_HOSTS + MAX_COMPUTERS) * MAX_PHONES
+    );
+
+    let (mut log_a, a, b) = with_history();
+    let p = phone(6);
+    admit(&mut log_a, &a, &p);
+    let log_c = log_a.clone();
+    let host_id = a.bundle.host.as_ref().unwrap().id().unwrap();
+
+    // Phone signs link L1 with a valid 33-byte COMPRESSED P-256 key, and `b`
+    // signs rotation R1; `a` checkpoints & prunes them into the root.
+    let compressed_l1 = signing_key(81)
+        .verifying_key()
+        .to_sec1_point(true)
+        .as_bytes()
+        .to_vec();
+    assert_eq!(compressed_l1.len(), 33);
+    act(
+        &mut log_a,
+        &p,
+        Body::Link(Link {
+            host: host_id,
+            device_key: compressed_l1.clone(),
+        }),
+    );
+    let mut r1_bundle = b.bundle.clone();
+    r1_bundle.ssh = Some("ssh-ed25519 AAAArot1".into());
+    act(&mut log_a, &b, Body::Rotate(r1_bundle));
+    let cp1 = log_a
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut log_a, cp1.clone());
+    log_a.prune(&cp1.id()).unwrap();
+
+    // After the checkpoint root is fixed at (L1, R1), phone signs L2 and `b`
+    // signs R2 as post-root ops. The root snapshot STILL commits to (L1, R1),
+    // so `log_a`'s retained root proofs MUST stay at (L1, R1) until a newer
+    // checkpoint replaces the root!
+    let l2_key = uncompressed(&signing_key(82)).to_vec();
+    act(
+        &mut log_a,
+        &p,
+        Body::Link(Link {
+            host: host_id,
+            device_key: l2_key.clone(),
+        }),
+    );
+    let mut r2_bundle = b.bundle.clone();
+    r2_bundle.ssh = Some("ssh-ed25519 AAAArot2".into());
+    let expected_r2_ssh = r2_bundle.ssh.clone();
+    act(&mut log_a, &b, Body::Rotate(r2_bundle));
+
+    // Saved log round-trips the root proofs cleanly and refuses tampered proofs.
+    let encoded_log = saved::encode(&log_a).unwrap();
+    let reloaded = saved::decode(&encoded_log, NOW).unwrap();
+    assert_eq!(reloaded.root_link_proofs().count(), 1);
+    assert_eq!(reloaded.root_rotation_proofs().count(), 1);
+    let mut tampered = encoded_log;
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+    assert!(saved::decode(&tampered, NOW).is_err());
+
+    // `c` (which missed L1 and R1) receives `sync::answer` from `reloaded`:
+    // the checkpoint carries L1 (33-byte compressed key) + R1 proofs so `c`
+    // adopts the checkpoint, and then applies post-root L2 + R2 cleanly!
+    let answer = sync::answer(&reloaded, &[], 0);
+    let decoded = answer.checkpoint.as_ref().unwrap().decode_full().unwrap();
+    assert_eq!(decoded.links.len(), 1);
+    assert_eq!(decoded.rotations.len(), 1);
+
+    let mut peer_c = log_c;
+    assert_eq!(
+        peer_c.adopt_checkpoint_with_proofs(
+            decoded.op,
+            &decoded.state,
+            &decoded.links,
+            &decoded.rotations,
+            NOW,
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        peer_c.state().links.get(&(p.id(), host_id)),
+        Some(&compressed_l1)
+    );
+    let post_ops = sync::decode_ops(&answer.ops).unwrap();
+    for (_, res) in peer_c.insert_all(post_ops, NOW) {
+        assert_eq!(res, Ok(Inserted::Applied));
+    }
+    assert_eq!(peer_c.state().links.get(&(p.id(), host_id)), Some(&l2_key));
+    assert_eq!(peer_c.state().members[&b.id()].bundle.ssh, expected_r2_ssh);
+}
+
+#[test]
 fn admits_with_evidence_verifies_retained_admit_proof_across_checkpoints() {
     let (mut log, a, _b) = with_history();
     let joiner = computer(5);

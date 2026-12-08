@@ -134,66 +134,20 @@ pub(super) fn retain_before_prune(inner: &mut Inner, before: &Log, after: &Log, 
                         .or_insert_with(|| op.clone());
                 }
             }
-            Body::Link(link) => {
-                let key = (op.signer(), link.host);
-                if after.state().links.get(&key) == Some(&link.device_key) {
-                    let replace = inner
-                        .retained_links
-                        .get(&key)
-                        .is_none_or(|prev| op.unsigned().seq >= prev.unsigned().seq);
-                    if replace
-                        && (inner.retained_links.contains_key(&key)
-                            || inner.retained_links.len() < sync::MAX_CHECKPOINT_LINKS)
-                    {
-                        inner.retained_links.insert(key, op.clone());
-                    }
-                }
-            }
-            Body::Rotate(bundle) => {
-                let id = op.signer();
-                if after
-                    .state()
-                    .members
-                    .get(&id)
-                    .is_some_and(|m| m.rotated == op.unsigned().seq && m.bundle == *bundle)
-                    && (inner.retained_rotations.contains_key(&id)
-                        || inner.retained_rotations.len() < sync::MAX_CHECKPOINT_ROTATIONS)
-                {
-                    inner.retained_rotations.insert(id, op.clone());
-                }
-            }
             _ => {}
         }
     }
     gc_retained(inner, after, me);
 }
 
-/// Drops retained admission, link, and rotation proofs no longer matching live
-/// state, and retained removal proofs that every live computer member and
-/// plain host has acknowledged.
+/// Drops retained admission proofs whose member is no longer live or has
+/// already signed, and retained removal proofs that every live computer member
+/// and plain host has acknowledged.
 pub(super) fn gc_retained(inner: &mut Inner, log: &Log, me: MemberId) {
     let state = log.state();
     inner
         .retained_admissions
         .retain(|id, _| state.members.get(id).is_some_and(|member| member.seq == 0));
-    inner.retained_links.retain(|(phone, host), op| {
-        matches!(
-            op.body(),
-            Body::Link(link)
-                if link.host == *host
-                    && state.links.get(&(*phone, *host)) == Some(&link.device_key)
-        )
-    });
-    inner.retained_rotations.retain(|id, op| {
-        matches!(
-            op.body(),
-            Body::Rotate(bundle)
-                if state
-                    .members
-                    .get(id)
-                    .is_some_and(|m| m.rotated == op.unsigned().seq && m.bundle == *bundle)
-        )
-    });
     let live_members: Vec<Holder> = state
         .members
         .iter()
@@ -235,65 +189,24 @@ pub(super) fn gc_retained(inner: &mut Inner, log: &Log, me: MemberId) {
     });
 }
 
-/// Verified retained `Body::Admit`, `Body::Link`, and `Body::Rotate`
-/// operations to attach when sending a pruned checkpoint snapshot.
-pub(super) fn encoded_proofs(inner: &Inner, log: &Log) -> (Vec<String>, Vec<String>, Vec<String>) {
+/// Verified retained `Body::Admit` operations to attach when sending a pruned
+/// checkpoint snapshot.
+pub(super) fn encoded_admissions(inner: &Inner, log: &Log) -> Vec<String> {
     let state = log.state();
-    let admissions: Vec<&Op> = inner
+    let ops: Vec<&Op> = inner
         .retained_admissions
         .iter()
         .filter(|(id, _)| state.members.get(*id).is_some_and(|m| m.seq == 0))
         .take(sync::MAX_CHECKPOINT_ADMISSIONS)
         .map(|(_, op)| op)
         .collect();
-    let links: Vec<&Op> = inner
-        .retained_links
-        .iter()
-        .filter(|((phone, host), op)| {
-            matches!(
-                op.body(),
-                Body::Link(link)
-                    if link.host == *host
-                        && state.links.get(&(*phone, *host)) == Some(&link.device_key)
-            )
-        })
-        .take(sync::MAX_CHECKPOINT_LINKS)
-        .map(|(_, op)| op)
-        .collect();
-    let rotations: Vec<&Op> = inner
-        .retained_rotations
-        .iter()
-        .filter(|(id, op)| {
-            matches!(
-                op.body(),
-                Body::Rotate(bundle)
-                    if state
-                        .members
-                        .get(*id)
-                        .is_some_and(|m| m.rotated == op.unsigned().seq && m.bundle == *bundle)
-            )
-        })
-        .take(sync::MAX_CHECKPOINT_ROTATIONS)
-        .map(|(_, op)| op)
-        .collect();
-    (
-        sync::encode_ops(admissions),
-        sync::encode_ops(links),
-        sync::encode_ops(rotations),
-    )
+    sync::encode_ops(ops)
 }
 
-/// Merges verified retained `Body::Admit`, `Body::Link`, and `Body::Rotate`
-/// proofs carried alongside a checkpoint snapshot into `inner`.
-pub(super) fn merge_proofs(
-    inner: &mut Inner,
-    log: &Log,
-    admissions: Vec<Op>,
-    links: Vec<Op>,
-    rotations: Vec<Op>,
-) {
+/// Merges verified retained `Body::Admit` proofs carried alongside a checkpoint
+/// snapshot into `inner.retained_admissions`.
+pub(super) fn merge_admissions(inner: &mut Inner, log: &Log, admissions: Vec<Op>) {
     let state = log.state();
-    let fleet = log.fleet();
     for op in admissions {
         let Body::Admit(admit) = op.body() else {
             continue;
@@ -305,58 +218,6 @@ pub(super) fn merge_proofs(
                 || inner.retained_admissions.len() < sync::MAX_CHECKPOINT_ADMISSIONS)
         {
             inner.retained_admissions.entry(id).or_insert(op);
-        }
-    }
-    for op in links {
-        let Body::Link(link) = op.body() else {
-            continue;
-        };
-        let key = (op.signer(), link.host);
-        if op.unsigned().fleet != fleet || state.links.get(&key) != Some(&link.device_key) {
-            continue;
-        }
-        let Some(phone) = state
-            .members
-            .get(&op.signer())
-            .filter(|m| m.bundle.kind == Kind::Phone && op.unsigned().seq <= m.seq)
-        else {
-            continue;
-        };
-        if phone
-            .bundle
-            .verifying_key()
-            .and_then(|vk| op.verify(&vk))
-            .is_ok()
-            && (inner.retained_links.contains_key(&key)
-                || inner.retained_links.len() < sync::MAX_CHECKPOINT_LINKS)
-        {
-            inner.retained_links.insert(key, op);
-        }
-    }
-    for op in rotations {
-        let Body::Rotate(bundle) = op.body() else {
-            continue;
-        };
-        let id = op.signer();
-        if op.unsigned().fleet != fleet {
-            continue;
-        }
-        let Some(member) = state
-            .members
-            .get(&id)
-            .filter(|m| m.rotated == op.unsigned().seq && m.bundle == *bundle)
-        else {
-            continue;
-        };
-        if member
-            .bundle
-            .verifying_key()
-            .and_then(|vk| op.verify(&vk))
-            .is_ok()
-            && (inner.retained_rotations.contains_key(&id)
-                || inner.retained_rotations.len() < sync::MAX_CHECKPOINT_ROTATIONS)
-        {
-            inner.retained_rotations.insert(id, op);
         }
     }
 }
@@ -438,14 +299,10 @@ fn highest_seq(log: &Log, me: MemberId) -> u64 {
 }
 
 impl Fleet {
-    /// Encoded retained `Body::Admit`, `Body::Link`, and `Body::Rotate` proofs
-    /// to attach alongside a pruned checkpoint snapshot.
-    pub(crate) fn retained_proofs_encoded(
-        &self,
-        inner: &Inner,
-        log: &Log,
-    ) -> (Vec<String>, Vec<String>, Vec<String>) {
-        encoded_proofs(inner, log)
+    /// Encoded retained `Body::Admit` proofs to attach alongside a pruned
+    /// checkpoint snapshot.
+    pub(crate) fn retained_admissions_encoded(&self, inner: &Inner, log: &Log) -> Vec<String> {
+        encoded_admissions(inner, log)
     }
 
     /// Signs a checkpoint covering the current log, prunes superseded history,
@@ -464,8 +321,6 @@ impl Fleet {
         }
         let kept_removals = inner.retained_removals.clone();
         let kept_admissions = inner.retained_admissions.clone();
-        let kept_links = inner.retained_links.clone();
-        let kept_rotations = inner.retained_rotations.clone();
         let kept_log = inner.log.replace(draft);
         let kept_seq = std::mem::replace(&mut inner.last_seq, next_seq);
         if let (Some(before), Some(after)) = (kept_log.as_ref(), inner.log.as_ref()) {
@@ -477,8 +332,6 @@ impl Fleet {
             inner.last_seq = kept_seq;
             inner.retained_removals = kept_removals;
             inner.retained_admissions = kept_admissions;
-            inner.retained_links = kept_links;
-            inner.retained_rotations = kept_rotations;
             return Err(error);
         }
         drop(inner);
@@ -556,16 +409,21 @@ impl Fleet {
         // If we already hold this checkpoint in our DAG, prune locally if
         // possible without touching concurrent operations.
         if log.root().is_some_and(|root| root.id() == cp.id()) {
-            let log_clone = log.clone();
-            merge_proofs(inner, &log_clone, admissions, links, rotations);
+            if let Some(log_mut) = inner.log.as_mut() {
+                log_mut.merge_root_proofs(&links, &rotations);
+            }
+            if let Some(log_clone) = inner.log.clone() {
+                merge_admissions(inner, &log_clone, admissions);
+            }
             return 0;
         }
         if log.get(&cp.id()).is_some() {
             let before = log.clone();
             let mut draft = log.clone();
             if draft.prune(&cp.id()).is_ok() {
+                draft.merge_root_proofs(&links, &rotations);
                 retain_before_prune(inner, &before, &draft, self.me);
-                merge_proofs(inner, &draft, admissions, links, rotations);
+                merge_admissions(inner, &draft, admissions);
                 inner.log = Some(draft);
             }
             return 0;
@@ -609,7 +467,7 @@ impl Fleet {
         }
         let before = log.clone();
         retain_before_prune(inner, &before, &next, self.me);
-        merge_proofs(inner, &next, admissions, links, rotations);
+        merge_admissions(inner, &next, admissions);
         inner.last_seq = next_seq;
         inner.log = Some(next);
         0

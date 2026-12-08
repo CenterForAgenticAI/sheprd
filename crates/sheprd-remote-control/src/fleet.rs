@@ -235,14 +235,6 @@ pub(crate) struct Inner {
     /// (`seq == 0`), so delayed joins still verify their join signature across
     /// checkpoints.
     pub(crate) retained_admissions: BTreeMap<MemberId, Op>,
-    /// Retained phone-signed `Body::Link` proofs for live `state.links` entries
-    /// so peers adopting a checkpoint can verify each link against the phone's
-    /// key.
-    pub(crate) retained_links: BTreeMap<(MemberId, HostId), Op>,
-    /// Retained member-signed `Body::Rotate` proofs for live rotated bundles so
-    /// peers adopting a checkpoint can verify each rotation against the
-    /// member's key.
-    pub(crate) retained_rotations: BTreeMap<MemberId, Op>,
 }
 
 impl Fleet {
@@ -448,8 +440,6 @@ impl Fleet {
         }
         let kept_removals = inner.retained_removals.clone();
         let kept_admissions = inner.retained_admissions.clone();
-        let kept_links = inner.retained_links.clone();
-        let kept_rotations = inner.retained_rotations.clone();
         if pruned {
             checkpoint::retain_before_prune(&mut inner, &before, &draft, self.me);
         } else {
@@ -463,8 +453,6 @@ impl Fleet {
             inner.last_seq = kept_seq;
             inner.retained_removals = kept_removals;
             inner.retained_admissions = kept_admissions;
-            inner.retained_links = kept_links;
-            inner.retained_rotations = kept_rotations;
             return Err(error);
         }
         drop(inner);
@@ -583,6 +571,12 @@ impl Fleet {
         self.release_if_left(&mut inner)?;
         let before = inner.log.as_ref().map(|log| log.heads().to_vec());
         let before_root = inner.log.as_ref().and_then(|log| log.root().map(Op::id));
+        let before_proofs = inner.log.as_ref().map(|log| {
+            (
+                log.root_link_proofs().count(),
+                log.root_rotation_proofs().count(),
+            )
+        });
         let kept = Suspensions::of(&inner);
         // The removals waiting now, to tell which this batch's history
         // refuses.
@@ -623,9 +617,17 @@ impl Fleet {
         suspensions::settle(&mut inner, now_ms, gone);
         let after = inner.log.as_ref().map(|log| log.heads().to_vec());
         let after_root = inner.log.as_ref().and_then(|log| log.root().map(Op::id));
-        // A suspension lifted or checkpoint adopted is a change too.
-        let changed =
-            after != before || after_root != before_root || kept != Suspensions::of(&inner);
+        let after_proofs = inner.log.as_ref().map(|log| {
+            (
+                log.root_link_proofs().count(),
+                log.root_rotation_proofs().count(),
+            )
+        });
+        // A suspension lifted, checkpoint adopted, or root proof merged is a change too.
+        let changed = after != before
+            || after_root != before_root
+            || after_proofs != before_proofs
+            || kept != Suspensions::of(&inner);
         if changed || !inner.unconfirmed.is_empty() || !inner.folded.is_empty() || self.is_unsaved()
         {
             // What changed takes effect even if the write fails, which the
@@ -719,8 +721,9 @@ impl Fleet {
         };
         let mut applied = sync::answer(log, &heads, refused).with_full(full);
         if let Some(cp) = applied.checkpoint.take() {
-            let (admissions, links, rotations) = checkpoint::encoded_proofs(&inner, log);
-            applied.checkpoint = Some(Box::new(cp.with_proofs(admissions, links, rotations)));
+            applied.checkpoint = Some(Box::new(
+                cp.with_admissions(checkpoint::encoded_admissions(&inner, log)),
+            ));
         }
         Ok(applied)
     }

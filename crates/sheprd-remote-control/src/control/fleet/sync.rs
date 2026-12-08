@@ -12,14 +12,14 @@ use serde::{Deserialize, Serialize};
 
 pub use super::sync_checkpoint::{
     Checkpoint, DecodedCheckpoint, MAX_CHECKPOINT_ADMISSIONS, MAX_CHECKPOINT_LINKS,
-    MAX_CHECKPOINT_ROTATIONS, admits_with_evidence,
+    MAX_CHECKPOINT_ROTATIONS, MAX_LINK_OP_BYTES, admits_with_evidence,
 };
 
 /// The most operation bytes one answer carries before saying `more`.
 pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
 /// Base64url headroom for a single pruned checkpoint snapshot (`op` + `state`
 /// + retained admission/link/rotation proofs; stays inside `MAX_FRAME_SIZE`).
-const MAX_CHECKPOINT_WIRE_BYTES: usize = super::MAX_STATE / 3 * 4 + 2 * 1024 * 1024;
+const MAX_CHECKPOINT_WIRE_BYTES: usize = super::MAX_STATE / 3 * 4 + 4 * 1024 * 1024;
 /// The largest `fleet apply` request or answer read, including a checkpoint
 /// snapshot when a peer catches up from a pruned log.
 pub const MAX_REQUEST_BYTES: usize = MAX_CHECKPOINT_WIRE_BYTES + 2 * MAX_ANSWER_BYTES + 64 * 1024;
@@ -227,11 +227,9 @@ pub fn answer(log: &Log, caller_heads: &[OpId], refused: usize) -> Applied {
     let mut bytes = 0usize;
     let mut more = false;
     let checkpoint = if log.needs_checkpoint_for(caller_heads) {
-        if let Ok(Some((root, state))) = log.checkpoint_snapshot() {
-            bytes = bytes
-                .saturating_add(root.encode().len())
-                .saturating_add(state.len());
-            Some(Box::new(Checkpoint::encode(&root, &state)))
+        if let Ok(Some((cp, raw_bytes))) = Checkpoint::encode_from_log(log) {
+            bytes = bytes.saturating_add(raw_bytes);
+            Some(Box::new(cp))
         } else {
             None
         }

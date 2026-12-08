@@ -8,8 +8,13 @@ use serde::{Deserialize, Serialize};
 /// Maximum retained `Body::Admit` operations attached to a checkpoint snapshot
 /// (at most one per live member).
 pub const MAX_CHECKPOINT_ADMISSIONS: usize = super::MAX_COMPUTERS + super::MAX_PHONES;
-/// Maximum retained `Body::Link` operations attached to a checkpoint snapshot.
-pub const MAX_CHECKPOINT_LINKS: usize = 256;
+/// Maximum retained `Body::Link` operations attached to a checkpoint snapshot
+/// (one per phone × live host, matching `state.rs::MAX_ALL_HOSTS * MAX_PHONES`).
+pub const MAX_CHECKPOINT_LINKS: usize =
+    (super::MAX_HOSTS + super::MAX_COMPUTERS) * super::MAX_PHONES;
+/// Maximum raw byte length of a single `Body::Link` operation (max 773 bytes
+/// with `MAX_PARENTS = 16` and 65-byte SEC1 key, plus headroom).
+pub const MAX_LINK_OP_BYTES: usize = 1024;
 /// Maximum retained `Body::Rotate` operations attached to a checkpoint snapshot
 /// (at most one per live member).
 pub const MAX_CHECKPOINT_ROTATIONS: usize = super::MAX_COMPUTERS + super::MAX_PHONES;
@@ -61,18 +66,44 @@ impl Checkpoint {
         }
     }
 
-    /// Attaches retained `Body::Admit`, `Body::Link`, and `Body::Rotate`
-    /// proofs (base64url) to this snapshot.
+    /// Encodes `log`'s pruned checkpoint root, its committed state bytes, and
+    /// its retained root `Body::Link` and `Body::Rotate` proofs, along with
+    /// the total raw byte size of the encoded snapshot and proofs.
+    pub fn encode_from_log(log: &Log) -> Result<Option<(Self, usize)>> {
+        let Some((root, state)) = log.checkpoint_snapshot()? else {
+            return Ok(None);
+        };
+        let root_bytes = root.encode();
+        let mut raw_bytes = root_bytes.len().saturating_add(state.len());
+        let mut links = Vec::new();
+        for op in log.root_link_proofs().take(MAX_CHECKPOINT_LINKS) {
+            let encoded = op.encode();
+            raw_bytes = raw_bytes.saturating_add(encoded.len());
+            links.push(URL_SAFE_NO_PAD.encode(encoded));
+        }
+        let mut rotations = Vec::new();
+        for op in log.root_rotation_proofs().take(MAX_CHECKPOINT_ROTATIONS) {
+            let encoded = op.encode();
+            raw_bytes = raw_bytes.saturating_add(encoded.len());
+            rotations.push(URL_SAFE_NO_PAD.encode(encoded));
+        }
+        Ok(Some((
+            Self {
+                op: URL_SAFE_NO_PAD.encode(root_bytes),
+                state: URL_SAFE_NO_PAD.encode(state),
+                admissions: Vec::new(),
+                links,
+                rotations,
+            },
+            raw_bytes,
+        )))
+    }
+
+    /// Attaches retained `Body::Admit` proofs (base64url) to this snapshot
+    /// without clearing any `links` or `rotations` proofs already attached.
     #[must_use]
-    pub fn with_proofs(
-        mut self,
-        admissions: Vec<String>,
-        links: Vec<String>,
-        rotations: Vec<String>,
-    ) -> Self {
+    pub fn with_admissions(mut self, admissions: Vec<String>) -> Self {
         self.admissions = admissions;
-        self.links = links;
-        self.rotations = rotations;
         self
     }
 
@@ -101,9 +132,10 @@ impl Checkpoint {
     /// enforcing every count and byte bound before allocation.
     pub fn decode_full(&self) -> Result<DecodedCheckpoint> {
         let (op, state) = self.decode()?;
-        let admissions = decode_bounded(&self.admissions, MAX_CHECKPOINT_ADMISSIONS)?;
-        let links = decode_bounded(&self.links, MAX_CHECKPOINT_LINKS)?;
-        let rotations = decode_bounded(&self.rotations, MAX_CHECKPOINT_ROTATIONS)?;
+        let admissions =
+            decode_bounded(&self.admissions, MAX_CHECKPOINT_ADMISSIONS, super::MAX_OP)?;
+        let links = decode_bounded(&self.links, MAX_CHECKPOINT_LINKS, MAX_LINK_OP_BYTES)?;
+        let rotations = decode_bounded(&self.rotations, MAX_CHECKPOINT_ROTATIONS, super::MAX_OP)?;
         Ok(DecodedCheckpoint {
             op,
             state,
@@ -114,12 +146,13 @@ impl Checkpoint {
     }
 }
 
-fn decode_bounded(encoded: &[String], max_count: usize) -> Result<Vec<Op>> {
+fn decode_bounded(encoded: &[String], max_count: usize, max_op_bytes: usize) -> Result<Vec<Op>> {
     if encoded.len() > max_count {
         return Err(Error::Bounds);
     }
+    let max_text = max_op_bytes / 3 * 4 + 4;
     for text in encoded {
-        if text.len() > super::MAX_OP / 3 * 4 + 4 {
+        if text.len() > max_text {
             return Err(Error::Bounds);
         }
     }

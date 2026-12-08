@@ -246,11 +246,7 @@ fn handle(call: Call) -> Result<Value> {
                     }
                     log
                 }
-                None => found_or_checkpoint(
-                    &fleet,
-                    &mut ops,
-                    checkpoint.map(|decoded| (decoded.op, decoded.state)),
-                )?,
+                None => found_or_checkpoint(&fleet, &mut ops, checkpoint)?,
             };
             let (results, full) = log.insert_all_checked(ops, now_ms);
             let mut counts = Counts::of(&results, full);
@@ -385,11 +381,12 @@ fn known(log: &Log) -> Vec<String> {
 }
 
 /// A new log, from the operation in `ops` that founded `fleet`, or from a
-/// pruned checkpoint belonging to `fleet`.
+/// pruned checkpoint belonging to `fleet` (preserving its verified root link
+/// and rotation proofs).
 fn found_or_checkpoint(
     fleet: &str,
     ops: &mut Vec<Op>,
-    checkpoint: Option<(Op, Vec<u8>)>,
+    checkpoint: Option<sync::DecodedCheckpoint>,
 ) -> Result<Log> {
     let fleet = sync::fleet(fleet)?;
     if let Some(position) = ops
@@ -398,10 +395,15 @@ fn found_or_checkpoint(
     {
         return Ok(Log::found(ops.swap_remove(position))?);
     }
-    let Some((cp, state)) = checkpoint else {
+    let Some(decoded) = checkpoint else {
         return Err(Error::Unfounded);
     };
-    let log = Log::from_checkpoint(cp, &state)?;
+    let log = Log::from_checkpoint_with_proofs(
+        decoded.op,
+        &decoded.state,
+        &decoded.links,
+        &decoded.rotations,
+    )?;
     if log.fleet() != fleet {
         return Err(Error::OtherFleet);
     }
@@ -423,11 +425,9 @@ fn missing(log: &Log, heads: &[OpId]) -> Value {
     let mut bytes = 0usize;
     let mut more = false;
     let checkpoint = if log.needs_checkpoint_for(heads) {
-        if let Ok(Some((root, state))) = log.checkpoint_snapshot() {
-            bytes = bytes
-                .saturating_add(root.encode().len())
-                .saturating_add(state.len());
-            Some(sync::Checkpoint::encode(&root, &state))
+        if let Ok(Some((cp, raw_bytes))) = sync::Checkpoint::encode_from_log(log) {
+            bytes = bytes.saturating_add(raw_bytes);
+            Some(cp)
         } else {
             None
         }

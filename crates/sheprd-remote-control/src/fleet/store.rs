@@ -290,8 +290,6 @@ pub(super) fn load(state_dir: &Path, now_ms: u64) -> Result<Inner> {
         last_seq: peers.last_seq,
         retained_removals: retained.removals,
         retained_admissions: retained.admissions,
-        retained_links: retained.links,
-        retained_rotations: retained.rotations,
     })
 }
 
@@ -799,8 +797,6 @@ fn load_joining(state_dir: &Path, now_ms: u64) -> Result<BTreeMap<FleetId, Joini
                     log,
                     touched_ms: now_ms,
                     admissions: Vec::new(),
-                    links: Vec::new(),
-                    rotations: Vec::new(),
                 },
             );
         }

@@ -1,8 +1,8 @@
-//! Persistence helpers for checkpoint-retained proofs (`Body::Remove`,
-//! `Body::Admit`, `Body::Link`, and `Body::Rotate`) stored inside `peers.json`.
+//! Persistence helpers for checkpoint-retained proofs (`Body::Remove` and
+//! `Body::Admit`) stored inside `peers.json`.
 
 use super::{Inner, MAX_HELD_PER_PEER, RetainedRemoval};
-use crate::control::fleet::{HostId, MemberId, Op, OpId, sync};
+use crate::control::fleet::{MemberId, Op, OpId, sync};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,23 +25,12 @@ pub(super) struct RetainedKept {
     /// admission op.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) retained_admissions: BTreeMap<String, String>,
-    /// Retained phone-signed `Body::Link` proofs (`"<phone_hex>:<host_hex>" ->
-    /// base64url op`) so peers adopting a checkpoint can verify `state.links`.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) retained_links: BTreeMap<String, String>,
-    /// Retained member-signed `Body::Rotate` proofs (`"<member_hex>" ->
-    /// base64url op`) so peers adopting a checkpoint can verify rotated
-    /// member bundles.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) retained_rotations: BTreeMap<String, String>,
 }
 
 /// Decoded checkpoint-retained proof maps loaded from `peers.json`.
 pub(super) struct DecodedRetained {
     pub(super) removals: BTreeMap<OpId, RetainedRemoval>,
     pub(super) admissions: BTreeMap<MemberId, Op>,
-    pub(super) links: BTreeMap<(MemberId, HostId), Op>,
-    pub(super) rotations: BTreeMap<MemberId, Op>,
 }
 
 pub(super) fn decode(kept: &RetainedKept) -> DecodedRetained {
@@ -73,33 +62,9 @@ pub(super) fn decode(kept: &RetainedKept) -> DecodedRetained {
             Some((member, op))
         })
         .collect();
-    let links = kept
-        .retained_links
-        .iter()
-        .take(sync::MAX_CHECKPOINT_LINKS)
-        .filter_map(|(pair, text)| {
-            let (phone, host) = pair.split_once(':')?;
-            let phone = MemberId::from_hex(phone)?;
-            let host = HostId::from_hex(host)?;
-            let op = Op::decode(&sync::bytes(text).ok()?).ok()?;
-            Some(((phone, host), op))
-        })
-        .collect();
-    let rotations = kept
-        .retained_rotations
-        .iter()
-        .take(sync::MAX_CHECKPOINT_ROTATIONS)
-        .filter_map(|(member, text)| {
-            let member = MemberId::from_hex(member)?;
-            let op = Op::decode(&sync::bytes(text).ok()?).ok()?;
-            Some((member, op))
-        })
-        .collect();
     DecodedRetained {
         removals,
         admissions,
-        links,
-        rotations,
     }
 }
 
@@ -120,16 +85,6 @@ pub(super) fn encode(inner: &Inner) -> RetainedKept {
             .collect(),
         retained_admissions: inner
             .retained_admissions
-            .iter()
-            .map(|(member, op)| (member.to_string(), sync::text(&op.encode())))
-            .collect(),
-        retained_links: inner
-            .retained_links
-            .iter()
-            .map(|((phone, host), op)| (format!("{phone}:{host}"), sync::text(&op.encode())))
-            .collect(),
-        retained_rotations: inner
-            .retained_rotations
             .iter()
             .map(|(member, op)| (member.to_string(), sync::text(&op.encode())))
             .collect(),

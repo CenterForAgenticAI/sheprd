@@ -145,8 +145,9 @@ pub(super) async fn sync(
         let log = inner.log.as_ref().ok_or(crate::fleet::Error::NoFleet)?;
         let mut applied = sync::answer(log, &heads, refused);
         if let Some(cp) = applied.checkpoint.take() {
-            let (admissions, links, rotations) = fleet.retained_proofs_encoded(&inner, log);
-            applied.checkpoint = Some(Box::new(cp.with_proofs(admissions, links, rotations)));
+            applied.checkpoint = Some(Box::new(
+                cp.with_admissions(fleet.retained_admissions_encoded(&inner, log)),
+            ));
         }
         Ok(applied)
     })

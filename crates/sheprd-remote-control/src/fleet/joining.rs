@@ -24,10 +24,6 @@ pub(crate) struct Joining {
     /// checkpoint snapshot while joining, so delayed joins still verify the
     /// joiner's own signature.
     pub(crate) admissions: Vec<Op>,
-    /// Retained `Body::Link` proofs received alongside a checkpoint snapshot.
-    pub(crate) links: Vec<Op>,
-    /// Retained `Body::Rotate` proofs received alongside a checkpoint snapshot.
-    pub(crate) rotations: Vec<Op>,
 }
 
 /// The fleet `op` belongs to: the one it founds, or the one it names.
@@ -114,11 +110,6 @@ impl Fleet {
                 .as_ref()
                 .map(|j| j.admissions.clone())
                 .unwrap_or_default();
-            let mut kept_links = prev.as_ref().map(|j| j.links.clone()).unwrap_or_default();
-            let mut kept_rotations = prev
-                .as_ref()
-                .map(|j| j.rotations.clone())
-                .unwrap_or_default();
             let kept = prev.map(|joining| joining.log);
             match join(kept, checkpoint, &links, &rotations, ops, now_ms) {
                 Ok((log, failed)) => {
@@ -131,20 +122,12 @@ impl Fleet {
                         admissions,
                         sync::MAX_CHECKPOINT_ADMISSIONS,
                     );
-                    extend_unique(&mut kept_links, links, sync::MAX_CHECKPOINT_LINKS);
-                    extend_unique(
-                        &mut kept_rotations,
-                        rotations,
-                        sync::MAX_CHECKPOINT_ROTATIONS,
-                    );
                     inner.joining.insert(
                         fleet,
                         Joining {
                             log,
                             touched_ms: now_ms,
                             admissions: kept_admissions,
-                            links: kept_links,
-                            rotations: kept_rotations,
                         },
                     );
                 }
@@ -218,13 +201,7 @@ impl Fleet {
             store::save_hosted(&self.state_dir, &fleet.to_string())?;
             self.hosted.store(true, Ordering::SeqCst);
         }
-        checkpoint::merge_proofs(
-            inner,
-            &joining.log,
-            joining.admissions,
-            joining.links,
-            joining.rotations,
-        );
+        checkpoint::merge_admissions(inner, &joining.log, joining.admissions);
         Ok(Some((
             joining.log,
             refused.get(&fleet).copied().unwrap_or(0),
@@ -271,7 +248,9 @@ fn join(
             }
             log
         }
-        (None, None, Some((cp, state))) => Log::from_checkpoint(cp, &state)?,
+        (None, None, Some((cp, state))) => {
+            Log::from_checkpoint_with_proofs(cp, &state, link_proofs, rotation_proofs)?
+        }
         (Some(log), None, None) => log,
         (None, None, None) => return Err(Error::NotAdmitted),
     };

@@ -21,8 +21,11 @@ public enum FleetLogSync {
     public static let maxCheckpointStateText = 8 * 1024 * 1024 / 3 * 4 + 4
     /// Maximum retained admission proofs carried beside a checkpoint snapshot.
     public static let maxCheckpointAdmissions = 32
-    /// Maximum retained phone link proofs carried beside a checkpoint snapshot.
-    public static let maxCheckpointLinks = 256
+    /// Maximum retained phone link proofs carried beside a checkpoint snapshot
+    /// (`(MAX_HOSTS + MAX_COMPUTERS) * MAX_PHONES = 4352`).
+    public static let maxCheckpointLinks = 4352
+    /// Maximum base64url length of a retained `Body::Link` proof op (`1024` bytes raw).
+    public static let maxCheckpointLinkOpText = 1024 / 3 * 4 + 4
     /// Maximum retained member rotation proofs carried beside a checkpoint snapshot.
     public static let maxCheckpointRotations = 32
 
@@ -210,7 +213,7 @@ public enum FleetLogSync {
                   admissions.count <= maxCheckpointAdmissions,
                   admissions.allSatisfy({ $0.utf8.count <= maxCheckpointOpText }),
                   links.count <= maxCheckpointLinks,
-                  links.allSatisfy({ $0.utf8.count <= maxCheckpointOpText }),
+                  links.allSatisfy({ $0.utf8.count <= maxCheckpointLinkOpText }),
                   rotations.count <= maxCheckpointRotations,
                   rotations.allSatisfy({ $0.utf8.count <= maxCheckpointOpText })
             else { throw FleetLogSyncError.bounds }

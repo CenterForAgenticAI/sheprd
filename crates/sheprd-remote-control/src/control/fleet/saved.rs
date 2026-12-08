@@ -6,10 +6,14 @@
 use super::{
     Body, Error, Log, MAX_CHECKPOINTS_PER_SIGNER, MAX_COMPUTERS, MAX_MEMBERSHIP_OPS, MAX_OPS,
     MAX_PENDING, MAX_PHONES, MAX_REMOVALS_PER_SIGNER, MAX_STATE, Op, OpId, Result,
+    sync::{MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS, MAX_LINK_OP_BYTES},
 };
 use std::collections::HashMap;
 
 const MAGIC: &[u8] = b"sheprd-fleet-log-v1";
+/// Optional trailing section tag carrying verified root `Body::Link` and
+/// `Body::Rotate` proofs when a log is pruned to a checkpoint.
+const PROOFS_TAG: &[u8] = b"proofs1";
 /// Members whose operations a log can hold between checkpoints: the live
 /// members the checkpoint carries, and every one admitted since, each by
 /// one of the membership operations the log bounds.
@@ -20,8 +24,13 @@ const SIGNERS: usize = MAX_COMPUTERS + MAX_PHONES + MAX_MEMBERSHIP_OPS;
 /// back never refuses what the log took.
 pub const MAX_HELD: usize =
     MAX_OPS + SIGNERS * (MAX_REMOVALS_PER_SIGNER + MAX_CHECKPOINTS_PER_SIGNER);
-/// The largest file read: a full log, a full state, and their lengths.
-pub const MAX_SAVED: usize = MAX_STATE + MAX_HELD * (super::MAX_OP + 4) + 1024;
+/// The largest file read: a full log, a full state, optional root proofs, and
+/// their lengths.
+pub const MAX_SAVED: usize = MAX_STATE
+    + MAX_HELD * (super::MAX_OP + 4)
+    + MAX_CHECKPOINT_LINKS * (MAX_LINK_OP_BYTES + 4)
+    + MAX_CHECKPOINT_ROTATIONS * (super::MAX_OP + 4)
+    + 1024;
 
 /// The bytes that keep `log`.
 pub fn encode(log: &Log) -> Result<Vec<u8>> {
@@ -44,6 +53,29 @@ pub fn encode(log: &Log) -> Result<Vec<u8>> {
     );
     for op in &ops {
         push(&mut bytes, op)?;
+    }
+    if log.root().is_some() {
+        let link_proofs: Vec<Vec<u8>> = log.root_link_proofs().map(Op::encode).collect();
+        let rotation_proofs: Vec<Vec<u8>> = log.root_rotation_proofs().map(Op::encode).collect();
+        if !link_proofs.is_empty() || !rotation_proofs.is_empty() {
+            bytes.extend_from_slice(PROOFS_TAG);
+            bytes.extend_from_slice(
+                &u32::try_from(link_proofs.len())
+                    .map_err(|_| Error::Bounds)?
+                    .to_be_bytes(),
+            );
+            for op in &link_proofs {
+                push(&mut bytes, op)?;
+            }
+            bytes.extend_from_slice(
+                &u32::try_from(rotation_proofs.len())
+                    .map_err(|_| Error::Bounds)?
+                    .to_be_bytes(),
+            );
+            for op in &rotation_proofs {
+                push(&mut bytes, op)?;
+            }
+        }
     }
     Ok(bytes)
 }
@@ -75,11 +107,47 @@ pub fn decode(bytes: &[u8], now_ms: u64) -> Result<Log> {
     let mut ops = (0..count)
         .map(|_| Op::decode(take(&mut rest, super::MAX_OP)?))
         .collect::<Result<Vec<_>>>()?;
-    if !rest.is_empty() {
+    let (link_proofs, rotation_proofs) = if rest.is_empty() {
+        (Vec::new(), Vec::new())
+    } else if root.is_some() {
+        let mut tail = rest.strip_prefix(PROOFS_TAG).ok_or(Error::Encoding)?;
+        let link_count =
+            usize::try_from(u32::from_be_bytes(array(&mut tail)?)).map_err(|_| Error::Bounds)?;
+        if link_count > MAX_CHECKPOINT_LINKS {
+            return Err(Error::Bounds);
+        }
+        let link_proofs = (0..link_count)
+            .map(|_| Op::decode(take(&mut tail, MAX_LINK_OP_BYTES)?))
+            .collect::<Result<Vec<_>>>()?;
+        let rot_count =
+            usize::try_from(u32::from_be_bytes(array(&mut tail)?)).map_err(|_| Error::Bounds)?;
+        if rot_count > MAX_CHECKPOINT_ROTATIONS {
+            return Err(Error::Bounds);
+        }
+        let rotation_proofs = (0..rot_count)
+            .map(|_| Op::decode(take(&mut tail, super::MAX_OP)?))
+            .collect::<Result<Vec<_>>>()?;
+        if !tail.is_empty() {
+            return Err(Error::Encoding);
+        }
+        (link_proofs, rotation_proofs)
+    } else {
         return Err(Error::Encoding);
-    }
+    };
     let mut log = match root {
-        Some((root, state)) => Log::from_checkpoint(root, &state)?,
+        Some((root, state)) => {
+            let log =
+                Log::from_checkpoint_with_proofs(root, &state, &link_proofs, &rotation_proofs)?;
+            // Every stored proof must verify and match the root state; any
+            // tampered or extraneous proof fails decode rather than silently
+            // being dropped.
+            if log.root_link_proofs().count() != link_proofs.len()
+                || log.root_rotation_proofs().count() != rotation_proofs.len()
+            {
+                return Err(Error::Invalid);
+            }
+            log
+        }
         None => {
             let found = ops
                 .iter()
