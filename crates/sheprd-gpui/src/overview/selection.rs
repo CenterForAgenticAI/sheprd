@@ -57,6 +57,7 @@ impl<T: Clone + PartialEq> Selection<T> {
         self.keys.contains(key)
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.keys.len()
     }

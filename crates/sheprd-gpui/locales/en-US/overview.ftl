@@ -2,10 +2,6 @@
 # Agent, workspace, branch, and host names are shown as they are.
 
 overview-title = Overview
-# The summary beside the title, each left out at zero.
-overview-stat-needs = { $count } need you
-overview-stat-working = { $count } working
-overview-stat-ready = { $count } ready
 overview-pinned = Pinned
 overview-needs-you = Needs you
 overview-ready-for-review = Ready for review
@@ -32,20 +28,14 @@ overview-board-idle = { $count ->
         [one] { $count } idle agent · show in the list
        *[other] { $count } idle agents · show in the list
     }
-# The chip that shows every host's agents, before a chip per host.
-overview-all-hosts = All hosts
 # Compact command bar filter pills, search, grouping, and inline reply.
 overview-filter-all = All
 overview-search-placeholder = Filter task, repo, branch…
-overview-search-clear = Clear filter
 overview-group-status = Status
 overview-group-repo = Repo
 overview-group-host = Host
-overview-peek-show = Peek
-overview-peek-hide = Hide peek
 overview-inline-reply-placeholder = Reply or queue follow-up…
 overview-inline-reply-send = Send
-overview-host-details = Host details
 overview-no-matches = No agents match this filter
 # A snoozed row's second line; $time is when it wakes, such as 18:00 or Mon 09:00.
 overview-wakes = Wakes { $time }
@@ -54,24 +44,8 @@ overview-woke = Woke
 # A failed orchestrator run; $title is its issue or pull request.
 overview-run-failed = Run failed: { $title }
 
-# The inspector beside the list, which shows the row last clicked.
-overview-inspector-where = Where
-overview-inspector-host = Runs on
-overview-inspector-repository = Repository
-overview-inspector-workspace = Workspace
-overview-inspector-folder = Folder
-overview-inspector-checkout = Checkout
-overview-inspector-branch = Branch
 # Commits the branch is ahead of and behind its upstream.
 overview-inspector-drift = ↑{ $ahead } ↓{ $behind }
-overview-inspector-pull-request = Pull request
-overview-checks-passed = Checks passed
-overview-checks-failed = Checks failed
-overview-checks-pending = Checks running
-overview-inspector-doing = What it is doing
-overview-inspector-output = Last output
-# The replies queued for the inspected agent.
-overview-inspector-replies = Replies
 
 # Row actions.
 overview-reopen = Reopen

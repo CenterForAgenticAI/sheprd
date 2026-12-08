@@ -127,7 +127,7 @@ async fn capture(handle: WindowHandle<SheprdWindow>, label: &str, cx: &mut Async
 fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) {
     view.endpoints.truncate(1);
     view.endpoints[0].id = "local".into();
-    view.endpoints[0].label = "Local".into();
+    view.endpoints[0].label = "Local".into(); // i18n: data
     view.endpoints[0].connection.target = ConnectTarget::Local;
     view.endpoints[0].enabled = true;
 
@@ -137,7 +137,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w1",
                 "sheprd",
-                "/Users/dev/wt/worktree-green-river-41a2",
+                "/Users/dev/wt/worktree-green-river-41a2", // i18n: data
                 "feat/allowlist-agents",
                 true,
                 Some((3, 0)),
@@ -146,7 +146,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w2",
                 "sheprd",
-                "/Users/dev/wt/worktree-quiet-pine-0c1e",
+                "/Users/dev/wt/worktree-quiet-pine-0c1e", // i18n: data
                 "fix/relay-connect-race",
                 true,
                 Some((2, 0)),
@@ -155,7 +155,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w3",
                 "sheprd",
-                "/Users/dev/code/sheprd",
+                "/Users/dev/code/sheprd", // i18n: data
                 "feat/shared-main-checkout",
                 false,
                 Some((1, 0)),
@@ -164,7 +164,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w4",
                 "notes",
-                "/Users/dev/notes",
+                "/Users/dev/notes", // i18n: data
                 "main",
                 false,
                 None,
@@ -176,32 +176,32 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
                 "p1",
                 "w1",
                 "pi",
-                "Allowlist agents per workspace",
-                "Waiting for permission to push branch",
+                "Allowlist agents per workspace", // i18n: data
+                "Waiting for permission to push branch", // i18n: data
                 AgentStatus::Blocked,
             ),
             agent(
                 "p2",
                 "w2",
                 "claude",
-                "Fix relay reconnect race on wake",
-                "Tests pass (38/38); ready for review",
+                "Fix relay reconnect race on wake", // i18n: data
+                "Tests pass (38/38); ready for review", // i18n: data
                 AgentStatus::Done,
             ),
             agent(
                 "p3",
                 "w3",
                 "pi",
-                "Unlinked spaces nest under main checkout",
-                "cargo test -p sheprd-gpui shared_checkout",
+                "Unlinked spaces nest under main checkout", // i18n: data
+                "cargo test -p sheprd-gpui shared_checkout", // i18n: data
                 AgentStatus::Working,
             ),
             agent(
                 "p4",
                 "w4",
                 "pi",
-                "Which repos have stale branches?",
-                "Idle at prompt",
+                "Which repos have stale branches?", // i18n: data
+                "Idle at prompt",                   // i18n: data
                 AgentStatus::Idle,
             ),
         ],
@@ -225,7 +225,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w10",
                 "ms-hub",
-                "/Users/dev/wt/worktree-port-finish-assistant",
+                "/Users/dev/wt/worktree-port-finish-assistant", // i18n: data
                 "port/model-failure-recovery",
                 true,
                 Some((5, 1)),
@@ -234,7 +234,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w11",
                 "sheprd",
-                "/Users/dev/wt/worktree-calm-forest-d1a0",
+                "/Users/dev/wt/worktree-calm-forest-d1a0", // i18n: data
                 "feat/tool-card",
                 true,
                 None,
@@ -246,16 +246,16 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
                 "p10",
                 "w10",
                 "opencode",
-                "Port finish assistant for MS-HUB tasks",
-                "Done — 1 lint check failed on CI",
+                "Port finish assistant for MS-HUB tasks", // i18n: data
+                "Done — 1 lint check failed on CI",       // i18n: data
                 AgentStatus::Done,
             ),
             agent(
                 "p11",
                 "w11",
                 "claude",
-                "Improved tool card collapse animation",
-                "Fixing clippy: needless borrow in tool_card.rs",
+                "Improved tool card collapse animation", // i18n: data
+                "Fixing clippy: needless borrow in tool_card.rs", // i18n: data
                 AgentStatus::Working,
             ),
         ],
@@ -277,7 +277,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w20",
                 "ms-hub",
-                "/Users/dev/wt/worktree-parity-news",
+                "/Users/dev/wt/worktree-parity-news", // i18n: data
                 "port/sharepoint-project-news",
                 true,
                 None,
@@ -286,7 +286,7 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
             ws(
                 "w21",
                 "moonframe",
-                "/Users/dev/code/moonframe",
+                "/Users/dev/code/moonframe", // i18n: data
                 "release/commonplace",
                 false,
                 None,
@@ -298,16 +298,16 @@ fn seed_overview(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
                 "p20",
                 "w20",
                 "opencode",
-                "Parity: SharePoint news feed",
-                "Mapping SharePoint news API onto feed model",
+                "Parity: SharePoint news feed", // i18n: data
+                "Mapping SharePoint news API onto feed model", // i18n: data
                 AgentStatus::Working,
             ),
             agent(
                 "p21",
                 "w21",
                 "codex",
-                "Release commonplace 0.9.0",
-                "git cliff --tag v0.9.0 && cargo publish --dry-run",
+                "Release commonplace 0.9.0", // i18n: data
+                "git cliff --tag v0.9.0 && cargo publish --dry-run", // i18n: data
                 AgentStatus::Working,
             ),
         ],
@@ -382,8 +382,8 @@ fn seed_excerpts(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) 
         endpoint: "local".into(),
         pane: "p1".into(),
         lines: vec![
-            "test result: ok. 214 passed; 0 failed".into(),
-            "Allow bash: git push --force-with-lease origin feat/allowlist-agents? [y/n]".into(),
+            "test result: ok. 214 passed; 0 failed".into(), // i18n: data
+            "Allow bash: git push --force-with-lease origin feat/allowlist-agents? [y/n]".into(), // i18n: data
         ],
     }];
     let first = view.overview_rows(cx).into_iter().next();
