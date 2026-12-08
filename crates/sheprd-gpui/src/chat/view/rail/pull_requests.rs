@@ -36,7 +36,7 @@ pub(super) fn state_tone(state: &str) -> Option<Tone> {
     }
 }
 
-fn github_stats(pr: &CachedPr) -> Vec<RailStat> {
+pub(super) fn github_stats(pr: &CachedPr) -> Vec<RailStat> {
     let mut stats = Vec::new();
     if pr.commits_count > 0 {
         let noun = if pr.commits_count == 1 {
@@ -51,18 +51,23 @@ fn github_stats(pr: &CachedPr) -> Vec<RailStat> {
         });
     }
     let total_comments = pr.comments_count.saturating_add(pr.review_threads_total);
-    if total_comments > 0 || pr.review_threads_unresolved > 0 {
-        let label = if pr.review_threads_unresolved > 0 {
-            format!("{} ({} open)", total_comments, pr.review_threads_unresolved)
+    if total_comments > 0 || pr.review_threads_unresolved > 0 || pr.review_threads_truncated {
+        let (label, tone) = if pr.review_threads_truncated {
+            let label = if pr.review_threads_unresolved > 0 {
+                format!("{total_comments} ({}+ open)", pr.review_threads_unresolved)
+            } else {
+                format!("{total_comments} (100+ threads)")
+            };
+            (label, RailTone::Warning)
+        } else if pr.review_threads_unresolved > 0 {
+            (
+                format!("{total_comments} ({} open)", pr.review_threads_unresolved),
+                RailTone::Warning,
+            )
         } else if total_comments == 1 {
-            "1 comment".to_owned()
+            ("1 comment".to_owned(), RailTone::Muted)
         } else {
-            format!("{total_comments} comments")
-        };
-        let tone = if pr.review_threads_unresolved > 0 {
-            RailTone::Warning
-        } else {
-            RailTone::Muted
+            (format!("{total_comments} comments"), RailTone::Muted)
         };
         stats.push(RailStat {
             icon: Some("💬".to_owned()),

@@ -54,6 +54,10 @@ pub struct PullRequest {
     /// Unresolved review threads on the pull request (up to the first 100).
     #[serde(default)]
     pub review_threads_unresolved: u64,
+    /// True when GitHub reported more review threads than the first-100 sample,
+    /// so `review_threads_unresolved` is a lower bound rather than the full count.
+    #[serde(default)]
+    pub review_threads_truncated: bool,
     pub updated_at: String,
     pub merge_state_status: MergeState,
     #[serde(default)]
@@ -239,6 +243,7 @@ impl SavedPullRequest {
             comments_count: 0,
             review_threads_total: 0,
             review_threads_unresolved: 0,
+            review_threads_truncated: false,
             updated_at: String::new(),
             merge_state_status: MergeState::Unknown,
             review_decision: ReviewDecision::None,

@@ -106,7 +106,7 @@ pub enum Change {
     },
     /// An agent added or updated a panel in the chat right sidebar (revision 10).
     RailPanelUpsert {
-        panel: crate::RailPanel,
+        panel: Box<crate::RailPanel>,
     },
     /// An agent removed a panel from the chat right sidebar (revision 10).
     RailPanelRemove {

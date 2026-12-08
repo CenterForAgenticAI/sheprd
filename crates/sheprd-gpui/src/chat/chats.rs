@@ -446,8 +446,10 @@ impl ChatPane {
             self.sync_view();
         }
         if changed {
-            let busy = self.session.transcript().running().total() > 0;
-            self.rail_folds.follow(busy, crate::motion::now());
+            let transcript = self.session.transcript();
+            self.rail_state.retain_panels(&transcript.rail_panels);
+            self.rail_folds
+                .follow(transcript.running().total() > 0, crate::motion::now());
         }
         if shown && self.should_auto_load_history() {
             changed |= self.load_earlier_history();

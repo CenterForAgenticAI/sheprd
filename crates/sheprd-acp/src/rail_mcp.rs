@@ -18,6 +18,10 @@ use sheprd_chat_protocol::{
 use sheprd_client::private_endpoint::Connection;
 use sheprd_mcp::{Annotations, Call, Handler, ServerInfo, Tool, ToolResult, UnknownTool};
 
+mod schema;
+#[cfg(test)]
+mod tests;
+
 /// The name agents know the server by.
 pub(crate) const NAME: &str = "sheprd-rail";
 /// The subcommand that serves it.
@@ -83,33 +87,14 @@ impl Handler for RailHandler {
                 title: Some("Add or update a right-sidebar panel".to_owned()),
                 description: format!(
                     "Create or replace a panel in this chat's right sidebar by stable `id` \
-                     (up to {MAX_RAIL_PANELS} panels). Body components support: `progress`, \
-                     `score`, `stat_strip`, `checklist` (read-only or `interactive: true` \
-                     checkboxes), `list`, `grid` (2-3 cols of metrics), `metric`, `kv`, \
-                     `callout`, `group`, `choice`, `toggle`, `actions` (`draft`/`send`/\
-                     `open_url`/`copy`), `table`, `log`, `text`, and `divider`. Tones: \
-                     `normal`, `muted`, `accent`, `success`, `warning`, `danger`, `purple`."
+                     (up to {MAX_RAIL_PANELS} panels). Each item in `body` is tagged with `type` \
+                     (see `$defs.component` in the input schema). Example: \
+                     `{{\"id\":\"build\",\"title\":\"Build\",\"body\":[\
+                     {{\"type\":\"progress\",\"label\":\"Tests\",\"value\":3,\"max\":4,\"tone\":\"accent\"}},\
+                     {{\"type\":\"checklist\",\"items\":[{{\"id\":\"lint\",\"label\":\"Clippy\",\"checked\":true,\"interactive\":true}}]}},\
+                     {{\"type\":\"actions\",\"buttons\":[{{\"label\":\"Re-run\",\"tone\":\"accent\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Re-run tests\"}}}}]}}]}}`."
                 ),
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
-                        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
-                        "icon": { "type": "string" },
-                        "pinned": { "type": "boolean" },
-                        "badge": {
-                            "type": "object",
-                            "properties": {
-                                "text": { "type": "string" },
-                                "tone": { "type": "string" }
-                            },
-                            "required": ["text"]
-                        },
-                        "below_header": { "type": "object" },
-                        "body": { "type": "array", "items": { "type": "object" } }
-                    },
-                    "required": ["id", "title", "body"]
-                }),
+                input_schema: schema::upsert_input_schema(),
                 annotations: write,
             },
             Tool {
@@ -162,7 +147,12 @@ impl RailHandler {
         }
         let id = panel.id.clone();
         let title = panel.title.clone();
-        match send_command(&self.address, Command::UpsertRailPanel { panel }) {
+        match send_command(
+            &self.address,
+            Command::UpsertRailPanel {
+                panel: Box::new(panel),
+            },
+        ) {
             Ok(()) => ToolResult::text(format!("Updated right-sidebar panel `{id}` ({title}).")),
             Err(error) => ToolResult::error(error),
         }

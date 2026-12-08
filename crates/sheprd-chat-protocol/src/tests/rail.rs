@@ -51,7 +51,7 @@ fn rail_panel_upserts_updates_in_place_and_removes() {
     let first = sample_panel("qa", "Release QA");
     transcript
         .apply(&Change::RailPanelUpsert {
-            panel: first.clone(),
+            panel: Box::new(first.clone()),
         })
         .unwrap();
     assert_eq!(transcript.rail_panels.len(), 1);
@@ -61,7 +61,7 @@ fn rail_panel_upserts_updates_in_place_and_removes() {
     updated.title = "Release QA (done)".to_owned();
     transcript
         .apply(&Change::RailPanelUpsert {
-            panel: updated.clone(),
+            panel: Box::new(updated.clone()),
         })
         .unwrap();
     assert_eq!(transcript.rail_panels.len(), 1);
@@ -96,12 +96,12 @@ fn rail_panel_rejects_bad_ids_urls_and_over_limit() {
     for idx in 0..MAX_RAIL_PANELS {
         transcript
             .apply(&Change::RailPanelUpsert {
-                panel: sample_panel(&format!("p-{idx}"), "Panel"),
+                panel: Box::new(sample_panel(&format!("p-{idx}"), "Panel")),
             })
             .unwrap();
     }
     let extra = transcript.apply(&Change::RailPanelUpsert {
-        panel: sample_panel("p-extra", "Overflow"),
+        panel: Box::new(sample_panel("p-extra", "Overflow")),
     });
     assert!(matches!(extra, Err(Error::RailPanelLimit)));
 }
@@ -110,7 +110,7 @@ fn rail_panel_rejects_bad_ids_urls_and_over_limit() {
 fn rail_panel_round_trips_json_and_command() {
     let panel = sample_panel("bench", "Benchmarks");
     let cmd = Command::UpsertRailPanel {
-        panel: panel.clone(),
+        panel: Box::new(panel.clone()),
     };
     let encoded = serde_json::to_string(&cmd).unwrap();
     let decoded: Command = serde_json::from_str(&encoded).unwrap();

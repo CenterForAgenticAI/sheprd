@@ -206,7 +206,7 @@ pub enum Command {
     CancelAuth,
     /// Adds or replaces an agent-authored panel in the chat right sidebar (revision 10).
     UpsertRailPanel {
-        panel: crate::RailPanel,
+        panel: Box<crate::RailPanel>,
     },
     /// Removes an agent-authored panel from the chat right sidebar by id (revision 10).
     RemoveRailPanel {

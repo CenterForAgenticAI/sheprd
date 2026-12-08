@@ -39,7 +39,7 @@ pub(crate) fn upsert(chat: &Path, panel: RailPanel) -> Result<RailPanel> {
     let id = CommandId::random();
     let command = ClientMessage::Command {
         command: Command::UpsertRailPanel {
-            panel: panel.clone(),
+            panel: Box::new(panel.clone()),
         },
         id,
     };
