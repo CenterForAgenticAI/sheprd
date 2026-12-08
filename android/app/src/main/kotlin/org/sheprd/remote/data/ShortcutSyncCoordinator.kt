@@ -60,7 +60,17 @@ class ShortcutSyncCoordinator(
     private suspend fun run() {
         // Start from the saved list, never the empty default, so a computer cannot replace it unseen.
         val sync = ShortcutSync(repository.settingsFlow.first().shortcuts)
+        // Lists this coordinator saved, oldest first: their echoes from the settings flow are not edits.
+        val written = ArrayDeque<TextShortcuts>()
         for (event in events) {
+            if (event is Event.Edited) {
+                val echo = written.indexOfFirst { it == event.shortcuts }
+                if (echo >= 0) {
+                    // The flow may skip intermediate values, so earlier saves are settled too.
+                    repeat(echo + 1) { written.removeFirst() }
+                    continue
+                }
+            }
             val before = sync.local
             val now = System.currentTimeMillis()
             val actions = when (event) {
@@ -72,13 +82,31 @@ class ShortcutSyncCoordinator(
                 is Event.Answered -> sync.answered(event.copy, event.offered, event.device, now)
             }
             val after = sync.local
-            if (event !is Event.Edited && after != before) {
+            if (event is Event.Edited) {
+                // Save what the edit became within bounds (at most 64, tidied), so the phone shows
+                // what computers keep, unless the person edited the list again since.
+                if (!after.sameContent(event.shortcuts)) save(written, after) { it == event.shortcuts }
+            } else if (after != before) {
                 // Keep a copy from a computer, unless the person edited the list since.
-                repository.updateSettings { s ->
-                    if (s.shortcuts.sameContent(before) || s.shortcuts.sameContent(after)) s.copy(shortcuts = after) else s
-                }
+                save(written, after) { it.sameContent(before) || it.sameContent(after) }
             }
             actions.forEach(::perform)
+        }
+    }
+
+    private suspend fun save(written: ArrayDeque<TextShortcuts>, next: TextShortcuts, unchanged: (TextShortcuts) -> Boolean) {
+        var saved = false
+        repository.updateSettings { s ->
+            if (unchanged(s.shortcuts) && s.shortcuts != next) {
+                saved = true
+                s.copy(shortcuts = next)
+            } else {
+                s
+            }
+        }
+        if (saved) {
+            written.addLast(next)
+            while (written.size > MAX_PENDING_ECHOES) written.removeFirst()
         }
     }
 
@@ -106,5 +134,6 @@ class ShortcutSyncCoordinator(
 
     private companion object {
         const val TAG = "ShortcutSync"
+        const val MAX_PENDING_ECHOES = 16
     }
 }
