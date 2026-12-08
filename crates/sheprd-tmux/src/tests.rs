@@ -380,3 +380,5 @@ mod sandbox;
 
 #[cfg(all(unix, feature = "integration-test"))]
 mod lifecycle;
+
+mod osc;

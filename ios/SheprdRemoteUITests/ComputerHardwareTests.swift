@@ -59,4 +59,63 @@ final class ComputerHardwareTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    /// Settings > Computers shows a compact Total Usage row at the top beside
+    /// the computer rows (each with historical CPU/MEM strips); tapping Total
+    /// Usage pushes the full combined usage screen onto the navigation stack.
+    @MainActor
+    func testComputersListingShowsCombinedAndPerComputerUsage() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Opens Settings > Computers on iPhone.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-tab", "settings",
+                               "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let computersRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Computers'")).firstMatch
+        XCTAssertTrue(computersRow.waitForExistence(timeout: 10))
+        computersRow.tap()
+
+        let totalUsageRow = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS 'Total Usage' AND label CONTAINS 'CPU history, busiest' AND label CONTAINS 'MEM history, busiest'"
+        )).firstMatch
+        XCTAssertTrue(totalUsageRow.waitForExistence(timeout: 5))
+
+        let studioRow = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS 'Studio' AND label CONTAINS 'CPU history, busiest' AND label CONTAINS 'MEM history, busiest'"
+        )).firstMatch
+        let laptopRow = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS 'MacBook Air' AND label CONTAINS 'CPU history, busiest' AND label CONTAINS 'MEM history, busiest'"
+        )).firstMatch
+        XCTAssertTrue(studioRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(laptopRow.waitForExistence(timeout: 5))
+
+        let listingShot = XCTAttachment(screenshot: app.screenshot())
+        listingShot.name = "Computers listing compact total usage"
+        listingShot.lifetime = .keepAlways
+        add(listingShot)
+
+        totalUsageRow.tap()
+        XCTAssertTrue(app.staticTexts["A bar per 30 minutes, combined across 2 computers."].waitForExistence(timeout: 5))
+        let combinedCPU = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'CPU, busiest'")).firstMatch
+        let combinedMem = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH 'Memory, busiest'")).firstMatch
+        XCTAssertTrue(combinedCPU.waitForExistence(timeout: 5))
+        XCTAssertTrue(combinedMem.waitForExistence(timeout: 5))
+
+        let detailShot = XCTAttachment(screenshot: app.screenshot())
+        detailShot.name = "Total Usage pushed screen 24h"
+        detailShot.lifetime = .keepAlways
+        add(detailShot)
+
+        let week = app.buttons["7d"]
+        XCTAssertTrue(week.waitForExistence(timeout: 5))
+        week.tap()
+        XCTAssertTrue(app.staticTexts["A bar per 4 hours, combined across 2 computers."].waitForExistence(timeout: 5))
+
+        let weekShot = XCTAttachment(screenshot: app.screenshot())
+        weekShot.name = "Total Usage pushed screen 7d"
+        weekShot.lifetime = .keepAlways
+        add(weekShot)
+    }
 }

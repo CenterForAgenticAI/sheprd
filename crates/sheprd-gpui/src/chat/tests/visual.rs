@@ -118,6 +118,7 @@ fn forgotten_streamed_work_keeps_its_background_slot() {
             Source::Math {
                 source: source.into(),
                 mode: rich::MathMode::Inline,
+                scale: rich::Scale::ONE,
             },
         );
     }
@@ -129,6 +130,7 @@ fn forgotten_streamed_work_keeps_its_background_slot() {
         Source::Math {
             source: "z".into(),
             mode: rich::MathMode::Inline,
+            scale: rich::Scale::ONE,
         },
     );
     assert!(visuals.jobs(&styled(0xffffff)).is_empty());
@@ -239,7 +241,7 @@ fn replacing_a_full_rich_transcript_admits_new_math_without_losing_worker_slots(
 
     transcript.entries = vec![agent(1, "$y$")];
     prepared.update(&transcript, &[(EntryId(1), 2)]);
-    let replacement = VisualId::of(("math", rich::MathMode::Inline, "y"));
+    let replacement = VisualId::of(("math", rich::MathMode::Inline, rich::Scale::ONE, "y"));
     assert!(prepared.visuals.wants(replacement));
     assert_eq!(prepared.visuals.rich_budget().0, 1);
     assert!(prepared.visuals.jobs(&styled(0xffffff)).is_empty());
@@ -298,6 +300,7 @@ fn rich_cache_admission_and_retained_math_bytes_are_bounded() {
             Source::Math {
                 source: "x".into(),
                 mode: rich::MathMode::Inline,
+                scale: rich::Scale::ONE,
             },
         );
     }
@@ -341,6 +344,7 @@ fn rich_cache_admission_and_retained_math_bytes_are_bounded() {
         Source::Math {
             source: "y".into(),
             mode: rich::MathMode::Inline,
+            scale: rich::Scale::ONE,
         },
     );
     assert!(
