@@ -389,6 +389,7 @@ impl SheprdWindow {
             updater: updater::Updater::default(),
             usage: Default::default(),
             version_notice_shown: false,
+            viewer: Default::default(),
             viewport_width: 0.,
             wake: endpoint::WakeClock::now(),
             wheel: WheelAccumulator::default(),

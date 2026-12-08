@@ -39,6 +39,7 @@ pub(crate) mod moves;
 pub(crate) mod mutes;
 mod names;
 mod phone;
+mod presence;
 mod processes;
 mod programs;
 mod provider;
@@ -467,6 +468,9 @@ pub(crate) struct CoreTerminals {
     #[cfg(feature = "tmux")]
     tmux_kill_retry:
         std::sync::Arc<std::sync::Mutex<HashMap<crate::browser::Ending, std::time::Instant>>>,
+    /// When windows elsewhere were seen in use on this computer's core's
+    /// terminals (`remote_browser::presence`).
+    viewers: crate::remote_browser::presence::Seen,
     views: HashMap<(TabId, TerminalId), Entity<CoreTerminalView>>,
     /// Terminals to start, one after another, once the hub of each one's
     /// host connects: a shell, or the program its spawn names. Several

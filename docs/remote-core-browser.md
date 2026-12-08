@@ -50,8 +50,9 @@ validate its operations and preserve the app's confirmation requirements.
 
 ## Scope and remaining validation
 
-- Supported: remote open, background open, reload, and annotation feedback,
-  including bounded wait and returned notes, without Herdr 1.
+- Supported: remote open of addresses and files, background open, reload,
+  and annotation feedback, including bounded wait and returned notes, without
+  Herdr 1.
 - Annotation screenshots use the file-images host transfer adapter (#1288).
   The batch is limited to 16 MiB before saving/uploading; the original caller,
   backend connection, host configuration and page are revalidated before
@@ -63,8 +64,51 @@ validate its operations and preserve the app's confirmation requirements.
   Windows supports the WSL path and reports unsupported SSH/cloud transfers.
 - SSH loopback pages use the existing SSH forward; WSL uses localhost
   integration. Cloud endpoints without an SSH forward require reachable URLs.
-- Remote file URLs, beside placement, arbitrary local control commands, and
-  selecting another caller/window are refused by the shim.
+- Files: `browser open FILE` sends the file's absolute path (links resolved,
+  `%` and spaces escaped) as the address. The window opens a `host_file` tab
+  whose page and sibling files load through the preview scheme, each fetched
+  on demand by a small script over the endpoint's own connection
+  (`teleport::Host::stream`: the shared SSH channel, the cloud connector, or
+  `wsl.exe`). The host confines reads to the page's folder: it resolves the
+  folder and each file's folder with `cd -P`, refuses a folder that is `/`
+  or holds the home directory, a file whose folder resolves outside, a
+  symbolic link, and anything but a readable regular file; names with `..`,
+  hidden components, or control characters never leave the window. A file
+  is at most 16 MiB and one load of a page (from its document on) at most
+  128 MiB; four fetches run at once, 64 more may wait, and the rest are
+  answered 503. Responses carry `no-store`, so `browser reload` refetches,
+  and web origins are refused as for local pages. SSH and cloud hosts need a
+  Linux or macOS desktop; a Windows desktop fetches from WSL only.
+- Beside placement, arbitrary local control commands, and selecting another
+  caller/window are refused by the shim.
+
+## Where the person is
+
+A page an agent asks for opens in the window the person used last among
+those showing its terminal (`remote_browser::presence`).
+
+- A window showing another host's Herdr 2 terminals labels the terminals of
+  the workspace it shows with `sheprd-viewer-ID` (its random ID) set to the
+  Unix time, when the person pressed a key or clicked in it, at most every
+  15 seconds and only while it is the active window; at most 16 terminals.
+- A shim request names no window. Each window showing the terminal opens it
+  only when its own label is the freshest of those under ten minutes old (the
+  smallest name settles a tie); with none that fresh, every window opens it,
+  as before. A window that loses leaves the labels for the winner.
+- The full `sheprd` on a computer whose own core runs the caller's terminal
+  (the person drives this computer's Herdr 2 from another one) compares,
+  by its own clock, when it saw another window's label change with when the
+  person last used one of its windows showing the terminal. When the other
+  window was used later, or no window here shows the terminal and one
+  elsewhere has labelled it, `browser open` writes the request as the shim
+  would (a file as its absolute path) on a worker and replies
+  `opened_in: elsewhere`; `browser reload` reloads here and also labels a
+  reload when any window elsewhere labelled the terminal. A forwarded request
+  no window takes is removed after two minutes. `--window ID` keeps the page
+  in that window.
+- Label values are only compared between windows electing among themselves;
+  the forwarding decision never compares clocks of two computers. Input
+  inside a page (a web view) does not count as using the window.
 - `scripts/tests/test_remote_browser_feedback.py` exercises the actual shim
   against a deterministic core CLI peer: multiline Unicode notes, exact ack,
   empty replies, cancellation/disconnect cleanup, and invalid wait bounds.

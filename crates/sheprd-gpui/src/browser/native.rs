@@ -6,7 +6,7 @@ use super::{
     Location, Tab, TabId, WebUrl, Zoom,
     location::PREVIEW_SCHEME,
     page::{Drawn, Page, PageElement},
-    preview::Preview,
+    preview::{Folder, HostSource, Preview},
 };
 use crate::SheprdWindow;
 use gpui::{Context, Window};
@@ -496,6 +496,16 @@ impl Pages {
         else {
             return Ok(());
         };
+        // A host's page waits for a window to connect to its endpoint, which
+        // it reads through, rather than load with nothing to read.
+        if let Location::HostFile { file } = location
+            && cx
+                .try_global::<super::host_file::Hosts>()
+                .and_then(|hosts| hosts.get(file.endpoint()))
+                .is_none()
+        {
+            return Ok(());
+        }
         let id = tab.id;
         let preview = match &self.preview {
             Some(preview) => preview.clone(),
@@ -509,7 +519,13 @@ impl Pages {
         // The folder this page may read. A web page gets none, and a page
         // keeps the folder it was created with wherever it navigates.
         let root = match location {
-            Location::Local { file } => Some(file.root().to_owned()),
+            Location::Local { file } => Some(Folder::Local(file.root().to_owned())),
+            // A host's page reads through the connection of the endpoint
+            // it came from.
+            Location::HostFile { file } => cx
+                .try_global::<super::host_file::Hosts>()
+                .and_then(|hosts| hosts.get(file.endpoint()))
+                .map(|target| Folder::Host(HostSource::new(target.clone(), file))),
             Location::Web { .. }
             | Location::Review { .. }
             | Location::Code { .. }
@@ -549,7 +565,7 @@ impl Pages {
         .with_asynchronous_custom_protocol(
             PREVIEW_SCHEME.into(),
             move |_, request, responder| {
-                preview.handle(root.as_deref(), csp, &request, responder);
+                preview.handle(root.as_ref(), csp, &request, responder);
             },
         );
         #[cfg(target_os = "macos")]

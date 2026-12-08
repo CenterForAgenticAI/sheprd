@@ -23,6 +23,9 @@ pub(crate) struct LabelRequests {
     pub terminal: TerminalId,
     /// Name and value, as a workspace's tokens are.
     pub tokens: Vec<(String, String)>,
+    /// The terminal's presence labels, which elect the window that serves
+    /// an open (`remote_browser::presence`).
+    pub presence: BTreeMap<String, String>,
 }
 
 impl CoreTerminals {
@@ -164,6 +167,12 @@ impl CoreTerminals {
                         tab: *tab,
                         terminal: info.id.clone(),
                         tokens,
+                        presence: info
+                            .labels
+                            .iter()
+                            .filter(|(name, _)| crate::remote_browser::presence::is_label(name))
+                            .map(|(name, value)| (name.clone(), value.clone()))
+                            .collect(),
                     });
                 }
             }

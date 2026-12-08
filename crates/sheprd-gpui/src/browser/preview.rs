@@ -1,19 +1,31 @@
-//! Serves a local page's folder through the private preview scheme, with
-//! markdown files rendered as pages. The platform asks on the UI thread, so
-//! each request is queued for a worker that reads the file; nothing here
-//! touches the disk on the UI thread.
-use super::local_files::read;
+//! Serves a page's folder through the private preview scheme, with
+//! markdown files rendered as pages: a local folder, or one on another host
+//! (`host_file`). The platform asks on the UI thread, so each request is
+//! queued for a worker that reads or fetches the file; nothing here touches
+//! the disk or a connection on the UI thread.
+use super::host_file::{self, HostFile, MAX_FILE_BYTES, MAX_PAGE_BYTES};
+use super::local_files::{ServedFile, read};
+use sheprd_client::ConnectTarget;
 use std::{
     borrow::Cow,
-    cell::RefCell,
-    path::{Path, PathBuf},
-    sync::mpsc::{self, SyncSender, TrySendError},
+    cell::{OnceCell, RefCell},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender, TrySendError},
+    },
     thread,
 };
 use wry::{RequestAsyncResponder, http};
 
 /// Requests waiting for the worker; more are answered 503.
 const QUEUE: usize = 256;
+/// Requests waiting for a host's files, across a window's pages; more are
+/// answered 503.
+const HOST_QUEUE: usize = 64;
+/// Files fetched from hosts at once, each over its host's shared channel.
+const HOST_WORKERS: usize = 4;
 /// Origins that belong to the preview scheme itself.
 const PREVIEW_ORIGINS: [&str; 3] = [
     "herdr-preview://localhost",
@@ -56,8 +68,120 @@ struct Job {
     responder: RequestAsyncResponder,
 }
 
+/// The folder a page may read.
+pub(crate) enum Folder {
+    Local(PathBuf),
+    Host(HostSource),
+}
+
+/// A page's folder on another host, with what its current load fetched.
+/// Dropped with the page, which stops its fetches still running.
+pub(crate) struct HostSource(Arc<HostPage>);
+
+struct HostPage {
+    target: ConnectTarget,
+    root: String,
+    /// The page's own address path, whose request starts a new load.
+    document: String,
+    spent: AtomicU64,
+    closed: AtomicBool,
+}
+
+impl HostSource {
+    pub(crate) fn new(target: ConnectTarget, file: &HostFile) -> Self {
+        let page = file.page_url();
+        let document = page
+            .strip_prefix(super::location::PREVIEW_ORIGINS[0])
+            .map(|entry| format!("/{entry}"))
+            .unwrap_or_default();
+        Self(Arc::new(HostPage {
+            target,
+            root: file.served().0.to_owned(),
+            document,
+            spent: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+        }))
+    }
+}
+
+impl Drop for HostSource {
+    fn drop(&mut self) {
+        self.0.closed.store(true, Ordering::Release);
+    }
+}
+
+impl HostPage {
+    /// Fetches `path` within what is left of this load's budget, and counts
+    /// what it fetched against it.
+    fn fetch(&self, path: &str) -> Result<ServedFile, u16> {
+        if path == self.document {
+            self.spent.store(0, Ordering::Release);
+        }
+        let left = MAX_PAGE_BYTES.saturating_sub(self.spent.load(Ordering::Acquire));
+        if left == 0 {
+            return Err(413);
+        }
+        let served = host_file::fetch(
+            &self.target,
+            &self.root,
+            path,
+            left.min(MAX_FILE_BYTES),
+            &self.closed,
+        )?;
+        self.spent
+            .fetch_add(served.bytes.len() as u64, Ordering::AcqRel);
+        Ok(served)
+    }
+}
+
+struct HostJob {
+    page: Arc<HostPage>,
+    path: String,
+    csp: Option<&'static str>,
+    responder: RequestAsyncResponder,
+}
+
+/// Starts the workers that fetch hosts' files, sharing one bounded queue.
+fn start_host_workers() -> std::io::Result<SyncSender<HostJob>> {
+    let (jobs, queue) = mpsc::sync_channel::<HostJob>(HOST_QUEUE);
+    let queue = Arc::new(Mutex::new(queue));
+    for index in 0..HOST_WORKERS {
+        let queue = queue.clone();
+        thread::Builder::new()
+            .name(format!("browser-host-page-{index}"))
+            .spawn(move || serve_host_jobs(&queue))?;
+    }
+    Ok(jobs)
+}
+
+/// Ends when the window's pages, and with them the sender, are gone.
+fn serve_host_jobs(queue: &Mutex<Receiver<HostJob>>) {
+    loop {
+        let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        let Ok(job) = job else {
+            return;
+        };
+        if job.page.closed.load(Ordering::Acquire) {
+            respond(job.responder, 503, "text/plain", job.csp, Vec::new());
+            continue;
+        }
+        match job.page.fetch(&job.path) {
+            Ok(served) => respond(
+                job.responder,
+                200,
+                served.content_type,
+                job.csp,
+                served.bytes,
+            ),
+            Err(status) => respond(job.responder, status, "text/plain", job.csp, Vec::new()),
+        }
+    }
+}
+
 pub(crate) struct Preview {
     jobs: SyncSender<Job>,
+    /// Started with the first page from another host.
+    host_jobs: OnceCell<SyncSender<HostJob>>,
     /// The kit's `theme.css`, following the window's theme.
     theme: RefCell<String>,
 }
@@ -134,6 +258,7 @@ impl Preview {
             })?;
         Ok(Self {
             jobs,
+            host_jobs: OnceCell::new(),
             theme: RefCell::default(),
         })
     }
@@ -142,17 +267,17 @@ impl Preview {
         *self.theme.borrow_mut() = css;
     }
 
-    /// Answers one request for a page. `root` is the page's folder, or
+    /// Answers one request for a page. `folder` is the page's folder, or
     /// `None` for a web page, which the scheme serves nothing to. When `csp`
     /// is set, every response carries that `Content-Security-Policy` header.
     pub(crate) fn handle(
         &self,
-        root: Option<&Path>,
+        folder: Option<&Folder>,
         csp: Option<&'static str>,
         request: &http::Request<Vec<u8>>,
         responder: RequestAsyncResponder,
     ) {
-        let Some(root) = root.filter(|_| !from_the_web(request)) else {
+        let Some(folder) = folder.filter(|_| !from_the_web(request)) else {
             respond(responder, 403, "text/plain", csp, Vec::new());
             return;
         };
@@ -161,16 +286,45 @@ impl Preview {
             respond(responder, 200, kind, csp, body);
             return;
         }
-        let job = Job {
-            root: root.to_owned(),
-            path: request.uri().path().to_owned(),
-            csp,
-            responder,
-        };
-        if let Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) =
-            self.jobs.try_send(job)
-        {
-            respond(job.responder, 503, "text/plain", job.csp, Vec::new());
+        let path = request.uri().path().to_owned();
+        match folder {
+            Folder::Local(root) => {
+                let job = Job {
+                    root: root.clone(),
+                    path,
+                    csp,
+                    responder,
+                };
+                if let Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) =
+                    self.jobs.try_send(job)
+                {
+                    respond(job.responder, 503, "text/plain", job.csp, Vec::new());
+                }
+            }
+            Folder::Host(page) => {
+                let jobs = match self.host_jobs.get() {
+                    Some(jobs) => jobs,
+                    None => match start_host_workers() {
+                        Ok(jobs) => self.host_jobs.get_or_init(|| jobs),
+                        Err(error) => {
+                            tracing::warn!(%error, "Could not start the host page workers");
+                            respond(responder, 503, "text/plain", csp, Vec::new());
+                            return;
+                        }
+                    },
+                };
+                let job = HostJob {
+                    page: page.0.clone(),
+                    path,
+                    csp,
+                    responder,
+                };
+                if let Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) =
+                    jobs.try_send(job)
+                {
+                    respond(job.responder, 503, "text/plain", job.csp, Vec::new());
+                }
+            }
         }
     }
 }

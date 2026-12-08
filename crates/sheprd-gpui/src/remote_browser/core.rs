@@ -4,9 +4,13 @@
 //! Caller identity comes from the terminal carrying the labels, never from
 //! a pane identifier supplied by the requesting process.
 
-use super::{PART, PREFIX, Request, Seen, SeenKey};
-use crate::{SheprdWindow, browser::Store};
+use super::{PART, PREFIX, Request, Seen, SeenKey, presence};
+use crate::{
+    SheprdWindow,
+    browser::{Shown, Store},
+};
 use gpui::{Context, Window};
+use std::time::Instant;
 
 impl SheprdWindow {
     pub(super) fn poll_core_browser_requests(
@@ -15,6 +19,9 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         self.poll_remote_feedback(window, cx);
+        self.track_presence(window, cx);
+        let own = self.viewer.label();
+        let now = presence::unix_now();
         for found in self.core_terminals.label_requests() {
             let Some(index) = self
                 .endpoints
@@ -41,6 +48,13 @@ impl SheprdWindow {
                         window,
                         cx,
                     );
+                    continue;
+                }
+                // Of several windows showing the terminal, the one the
+                // person used last opens the page; the others leave it.
+                if matches!(request.action, super::Action::Open { .. })
+                    && !presence::elected(&own, &found.presence, now)
+                {
                     continue;
                 }
                 let name = format!("{PREFIX}{}", request.id);
@@ -76,5 +90,39 @@ impl SheprdWindow {
                     .clear_labels(&found.scope, &found.terminal, served);
             }
         }
+    }
+
+    /// Labels other hosts' terminals in the workspace this window shows,
+    /// while the person uses it, and notes the labels windows elsewhere put
+    /// on this computer's core.
+    fn track_presence(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.core_terminals.observe_viewers();
+        let now = Instant::now();
+        if !self.viewer.due(window.is_window_active(), now) {
+            return;
+        }
+        self.viewer.announced(now);
+        let Some(group) = self.active_group() else {
+            return;
+        };
+        let Shown::Page(tab) = self.group_shown(group, cx) else {
+            return;
+        };
+        let Some(store) = cx.try_global::<Store>() else {
+            return;
+        };
+        let Some(front) = store.get(tab) else {
+            return;
+        };
+        let targets = self.core_terminals.presence_targets(|id| {
+            store.get(id).is_some_and(|tab| {
+                tab.workspace_id == front.workspace_id && tab.scope == front.scope
+            })
+        });
+        self.core_terminals.announce(
+            targets,
+            self.viewer.label(),
+            presence::unix_now().to_string(),
+        );
     }
 }
