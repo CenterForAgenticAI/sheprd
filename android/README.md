@@ -39,7 +39,7 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 
 ## Build & Test
 
-Requires JDK 21 and Android SDK 35 (`ANDROID_HOME` or `android/local.properties`).
+Requires JDK 21 and Android SDK 36 (`ANDROID_HOME` or `android/local.properties`).
 
 ```sh
 # Run all pure-JVM unit tests (verifies against Rust fixtures, no emulator needed)
