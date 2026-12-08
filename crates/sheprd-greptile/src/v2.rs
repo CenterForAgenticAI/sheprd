@@ -66,8 +66,14 @@ impl V2Transport {
         let mut req = self
             .agent
             .get(&url)
-            .header("Authorization", &format!("Bearer {}", self.api_key.expose_secret()))
-            .header("User-Agent", &format!("sheprd/{}", sheprd_updater::APP_VERSION));
+            .header(
+                "Authorization",
+                &format!("Bearer {}", self.api_key.expose_secret()),
+            )
+            .header(
+                "User-Agent",
+                &format!("sheprd/{}", sheprd_updater::APP_VERSION),
+            );
         if let Some(git_token) = git_token {
             req = req.header("X-GitHub-Token", git_token.expose_secret());
         }
@@ -157,18 +163,19 @@ impl V2Transport {
         Ok(QueryAnswer { message, sources })
     }
 
-    fn post(
-        &self,
-        url: &str,
-        payload: &Value,
-        git_token: Option<&SecretString>,
-    ) -> Result<Value> {
+    fn post(&self, url: &str, payload: &Value, git_token: Option<&SecretString>) -> Result<Value> {
         let mut req = self
             .agent
             .post(url)
-            .header("Authorization", &format!("Bearer {}", self.api_key.expose_secret()))
+            .header(
+                "Authorization",
+                &format!("Bearer {}", self.api_key.expose_secret()),
+            )
             .header("Content-Type", "application/json")
-            .header("User-Agent", &format!("sheprd/{}", sheprd_updater::APP_VERSION));
+            .header(
+                "User-Agent",
+                &format!("sheprd/{}", sheprd_updater::APP_VERSION),
+            );
         if let Some(git_token) = git_token {
             req = req.header("X-GitHub-Token", git_token.expose_secret());
         }

@@ -103,6 +103,8 @@ pub struct ChatGreptile {
     pub pr_number: Option<u64>,
     /// True while a `trigger_code_review` request is currently in flight.
     pub triggering: bool,
+    /// Some finding reads failed: an empty list is not a clean review.
+    pub incomplete: bool,
     /// Unified severity-sorted feed (P0..P2/Info, security prioritized per tier).
     pub findings: Vec<ChatGreptileFinding>,
     pub review_findings: Vec<ChatGreptileFinding>,
@@ -417,6 +419,7 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
         g.raw_set("confidence_score", greptile.confidence_score)?;
         g.raw_set("pr_number", greptile.pr_number)?;
         g.raw_set("triggering", greptile.triggering)?;
+        g.raw_set("incomplete", greptile.incomplete)?;
         g.raw_set(
             "findings",
             list(lua, &greptile.findings, chat_greptile_finding)?,

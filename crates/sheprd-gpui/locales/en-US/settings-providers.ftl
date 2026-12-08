@@ -23,6 +23,7 @@ settings-providers-github-not-signed-in = No GitHub account signed in.
 settings-providers-github-accounts-extra = { $count } additional or Enterprise accounts configured.
 settings-providers-github-sign-in-browser = Sign in in browser
 settings-providers-github-open-manager = Manage all GitHub accounts
+settings-providers-github-open-device = Open GitHub
 settings-providers-github-token-label = Personal access token
 settings-providers-github-token-description = Paste a GitHub personal access token with repo read access to sign in without browser OAuth.
 settings-providers-github-token-placeholder = ghp_… or github_pat_…

@@ -9,6 +9,7 @@ use super::{
 use crate::{
     config::{Config, Theme},
     direction::Logical,
+    fonts::StyledFont,
     i18n::fl,
     search_input::SearchInput,
     settings_window::{SettingsWindow, ui},
@@ -50,7 +51,7 @@ impl SettingsWindow {
 
     pub(super) fn render_github_provider(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let (connected, login, can_sign_out, busy, extra_count, env_source) = self
+        let (connected, login, can_sign_out, busy, extra_count, env_source, device) = self
             .source
             .upgrade()
             .map(|source| {
@@ -60,6 +61,7 @@ impl SettingsWindow {
                 let login = profile.map(|p| p.login.clone());
                 let env_source = auth.connected() && !auth.can_sign_out();
                 let extra = win.menu.github_accounts.len();
+                let device = auth.code().map(|code| (code.to_owned(), auth.copied()));
                 (
                     auth.connected(),
                     login,
@@ -67,16 +69,29 @@ impl SettingsWindow {
                     auth.busy(),
                     extra,
                     env_source,
+                    device,
                 )
             })
-            .unwrap_or((false, None, false, false, 0, false));
+            .unwrap_or((false, None, false, false, 0, false, None));
 
         let pill = if busy {
-            status_pill(theme, fl!("settings-providers-status-signing-in"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-signing-in"),
+                theme.palette[3],
+            )
         } else if connected {
-            status_pill(theme, fl!("settings-providers-status-connected"), theme.palette[2])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-connected"),
+                theme.palette[2],
+            )
         } else {
-            status_pill(theme, fl!("settings-providers-status-not-connected"), theme.muted)
+            status_pill(
+                theme,
+                fl!("settings-providers-status-not-connected"),
+                theme.muted,
+            )
         };
 
         let summary = match login {
@@ -136,8 +151,10 @@ impl SettingsWindow {
                     cx.listener(|this, _, _, cx| {
                         this.providers.github.error = None;
                         if let Some(source) = this.source.upgrade() {
+                            // The account this card shows, whose code it then shows.
                             source.update(cx, |win, cx| {
-                                win.start_github();
+                                let config = win.config.github.clone();
+                                win.menu.github.start(&config);
                                 cx.notify();
                             });
                         }
@@ -188,6 +205,10 @@ impl SettingsWindow {
         }
         card = card.child(action_row(buttons));
 
+        if let Some((code, copied)) = device {
+            card = card.child(self.render_github_device_code(code, copied, cx));
+        }
+
         if let Some(input) = &self.providers.github.token_input {
             card = card
                 .child(labeled_input(
@@ -219,6 +240,63 @@ impl SettingsWindow {
         }
 
         div().flex().flex_col().child(card)
+    }
+
+    /// The one-time code a browser sign-in waits on, with Copy and a link to
+    /// GitHub's device page, as the account menu shows it.
+    fn render_github_device_code(&self, code: String, copied: bool, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .text_size(px(11.))
+            .text_color(rgb(theme.subtext()))
+            .child(fl!("github-menu-copy-code-step"))
+            .child(
+                div()
+                    .debug_selector(|| "settings-providers-github-device-code".into())
+                    .text_font(&self.config.terminal)
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme.foreground))
+                    .child(crate::sidebar::label_text(&code)),
+            )
+            .child(fl!("github-menu-paste-code-step"))
+            .child(action_row(vec![
+                clickable_button(
+                    theme,
+                    "providers-github-copy-code",
+                    if copied {
+                        fl!("github-menu-copied")
+                    } else {
+                        fl!("github-menu-copy-code")
+                    },
+                    true,
+                    cx.listener(|this, _, _, cx| {
+                        let Some(source) = this.source.upgrade() else {
+                            return;
+                        };
+                        let code = source.update(cx, |win, cx| {
+                            cx.notify();
+                            win.menu.github.copy_code().map(str::to_owned)
+                        });
+                        if let Some(code) = code {
+                            cx.write_to_clipboard(ClipboardItem::new_string(code));
+                        }
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+                clickable_button(
+                    theme,
+                    "providers-github-open-device",
+                    fl!("settings-providers-github-open-device"),
+                    true,
+                    cx.listener(|_, _, _, cx| cx.open_url(crate::github::VERIFY_URL)),
+                )
+                .into_any_element(),
+            ]))
     }
 
     fn save_github_token(&mut self, cx: &mut Context<Self>) {

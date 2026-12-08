@@ -212,7 +212,9 @@ impl SettingsWindow {
         let (config, theme) = (&self.config, &self.theme);
         self.providers.github.sync_appearance(config, theme, cx);
         self.providers.gitlab.sync_appearance(config, theme, cx);
-        self.providers.azure_devops.sync_appearance(config, theme, cx);
+        self.providers
+            .azure_devops
+            .sync_appearance(config, theme, cx);
         #[cfg(feature = "greptile")]
         self.providers.greptile.sync_appearance(config, theme, cx);
     }
@@ -250,12 +252,7 @@ impl SettingsWindow {
                         .row()
                         .items_center()
                         .gap(px(6.))
-                        .child(
-                            svg()
-                                .path(icon_path)
-                                .size(px(13.))
-                                .text_color(rgb(color)),
-                        )
+                        .child(svg().path(icon_path).size(px(13.)).text_color(rgb(color)))
                         .child(label),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -304,8 +301,11 @@ impl SettingsWindow {
         (count > 0).then(|| fl!("settings-badge-on", count = count))
     }
 
-    /// Notifies the main window when credentials change so cached queries refresh.
+    /// After a saved token changed: every main window's GitLab and Azure
+    /// DevOps views sync again, dropping the token their workers cached, as
+    /// the account menu does. Deferred so it runs outside this update.
     pub(super) fn notify_provider_credentials_changed(&self, cx: &mut Context<Self>) {
+        cx.defer(crate::SheprdWindow::refresh_all_orchestrators);
         if let Some(source) = self.source.upgrade() {
             source.update(cx, |_win, cx| {
                 cx.notify();

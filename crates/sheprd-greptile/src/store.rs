@@ -166,8 +166,9 @@ impl SavedCredential {
     pub fn needs_refresh(&self, now: DateTime<Utc>) -> bool {
         match self {
             Self::ApiKey { .. } => false,
-            Self::OAuth { expires_at, .. } => expires_at
-                .is_some_and(|exp| exp <= now + chrono::Duration::seconds(60)),
+            Self::OAuth { expires_at, .. } => {
+                expires_at.is_some_and(|exp| exp <= now + chrono::Duration::seconds(60))
+            }
         }
     }
 }
@@ -210,18 +211,15 @@ fn validate_record(secret: &SecretString) -> Result<()> {
     if raw.len() > sheprd_credentials::LIMIT {
         return Err(Error::InvalidCredential);
     }
-    let parsed: SavedCredential = serde_json::from_str(raw).map_err(|_| Error::InvalidCredential)?;
+    let parsed: SavedCredential =
+        serde_json::from_str(raw).map_err(|_| Error::InvalidCredential)?;
     validate_token(parsed.bearer().expose_secret())?;
     Ok(())
 }
 
 /// Serializes and saves `credential` (or removes it when `None`) in `store`.
 /// Blocks on the OS keyring or disk; call from a background worker.
-pub fn save(
-    store: Store,
-    directory: &Path,
-    credential: Option<&SavedCredential>,
-) -> Result<()> {
+pub fn save(store: Store, directory: &Path, credential: Option<&SavedCredential>) -> Result<()> {
     let encoded = match credential {
         Some(cred) => {
             validate_token(cred.bearer().expose_secret())?;
@@ -248,6 +246,32 @@ pub fn read_saved(store: Store, directory: &Path) -> Result<Option<SavedCredenti
 /// then the saved credential in `store`.
 pub fn resolve(store: Store, directory: &Path) -> Result<Option<ResolvedCredential>> {
     resolve_with_env(store, directory, std::env::var(ENV_API_KEY).ok().as_deref())
+}
+
+/// [`resolve`], then renews an expiring OAuth access token and saves the
+/// renewed credential. A failed renewal keeps the old token, so the caller's
+/// request reports the server's answer rather than a refresh error.
+pub fn resolve_fresh(
+    store: Store,
+    directory: &Path,
+    custom_server: bool,
+) -> Result<Option<ResolvedCredential>> {
+    let Some(mut resolved) = resolve(store, directory)? else {
+        return Ok(None);
+    };
+    if resolved.credential.needs_refresh(Utc::now())
+        && let Ok(refreshed) = crate::oauth::refresh(&resolved.credential, custom_server)
+    {
+        if let Err(error) = save(store, directory, Some(&refreshed)) {
+            tracing::debug!(
+                category = "greptile",
+                %error,
+                "Renewed Greptile token could not be saved"
+            );
+        }
+        resolved.credential = refreshed;
+    }
+    Ok(Some(resolved))
 }
 
 /// Testable variant of [`resolve`] taking an explicit environment value.

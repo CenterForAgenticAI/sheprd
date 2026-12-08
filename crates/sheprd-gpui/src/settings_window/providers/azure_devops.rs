@@ -99,24 +99,34 @@ impl SettingsWindow {
         let theme = &self.theme;
         let state = &self.providers.azure_devops;
         let pill = if state.saving {
-            status_pill(theme, fl!("settings-providers-status-saving"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-saving"),
+                theme.palette[3],
+            )
         } else if state.loading {
-            status_pill(theme, fl!("settings-providers-status-checking"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-checking"),
+                theme.palette[3],
+            )
         } else if !state.organizations.is_empty() {
-            status_pill(theme, fl!("settings-providers-status-connected"), theme.palette[2])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-connected"),
+                theme.palette[2],
+            )
         } else {
-            status_pill(theme, fl!("settings-providers-status-not-connected"), theme.muted)
+            status_pill(
+                theme,
+                fl!("settings-providers-status-not-connected"),
+                theme.muted,
+            )
         };
 
         let mut card = ui::SectionCard::new(theme, &fl!("settings-providers-azure-section"))
             .debug_selector(|| "settings-providers-azure-card".into())
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .justify_end()
-                    .child(pill),
-            );
+            .child(div().row().items_center().justify_end().child(pill));
 
         if state.organizations.is_empty() {
             card = card.child(
@@ -185,11 +195,9 @@ impl SettingsWindow {
                 ]));
         }
 
-        if let Some(banner) = feedback_banner(
-            theme,
-            state.message.as_deref(),
-            state.error.as_deref(),
-        ) {
+        if let Some(banner) =
+            feedback_banner(theme, state.message.as_deref(), state.error.as_deref())
+        {
             card = card.child(banner);
         }
 
@@ -237,10 +245,8 @@ impl SettingsWindow {
                 match result {
                     Ok(orgs) => {
                         this.providers.azure_devops.organizations = orgs;
-                        this.providers.azure_devops.message = Some(fl!(
-                            "settings-providers-azure-saved",
-                            org = org_label
-                        ));
+                        this.providers.azure_devops.message =
+                            Some(fl!("settings-providers-azure-saved", org = org_label));
                         if let Some(input) = &this.providers.azure_devops.token_input {
                             input.update(cx, |input, cx| input.clear(cx));
                         }
@@ -285,10 +291,8 @@ impl SettingsWindow {
                 match result {
                     Ok(orgs) => {
                         this.providers.azure_devops.organizations = orgs;
-                        this.providers.azure_devops.message = Some(fl!(
-                            "settings-providers-azure-removed",
-                            org = org_label
-                        ));
+                        this.providers.azure_devops.message =
+                            Some(fl!("settings-providers-azure-removed", org = org_label));
                         this.notify_provider_credentials_changed(cx);
                     }
                     Err(error) => {

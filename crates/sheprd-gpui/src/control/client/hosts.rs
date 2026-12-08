@@ -81,7 +81,9 @@ fn pr_greptile(
     branch: Option<String>,
     context: &Context,
 ) -> crate::Result<Output> {
-    let config = crate::config::Config::load().unwrap_or_default();
+    // A config that does not load must not silently send the saved token to
+    // the default server under the default organization.
+    let config = crate::config::Config::load()?;
     if !config.features.greptile {
         return Err(crate::control::Error::Rejected {
             code: ErrorCode::Unsupported,
@@ -100,32 +102,20 @@ fn pr_greptile(
             } => {
                 let pr_url = pr.url;
                 let pr_base = pr.base;
-                let default_branch = branch.or_else(|| (!pr_base.trim().is_empty()).then_some(pr_base));
+                let default_branch =
+                    branch.or_else(|| (!pr_base.trim().is_empty()).then_some(pr_base));
                 (pr_url, default_branch)
             }
             response => return Err(unexpected(response)),
         },
     };
-    let target =
-        sheprd_greptile::PullRequestTarget::from_url(&pr_url, default_branch.as_deref()).map_err(
-            |err| crate::control::Error::Rejected {
-                code: ErrorCode::InvalidRequest,
-                message: err.to_string(),
-            },
-        )?;
+    let target = sheprd_greptile::PullRequestTarget::from_url(&pr_url, default_branch.as_deref())
+        .map_err(|err| crate::control::Error::Rejected {
+        code: ErrorCode::InvalidRequest,
+        message: err.to_string(),
+    })?;
     let store = sheprd_greptile::select_store(config.greptile.allow_plaintext_credentials);
-    let dir = crate::greptile::credential_dir().ok_or(sheprd_greptile::Error::NotSignedIn)?;
-    let resolved =
-        sheprd_greptile::resolve(store, &dir)?.ok_or(sheprd_greptile::Error::NotSignedIn)?;
-    let mut cred = resolved.credential;
-    if cred.needs_refresh(chrono::Utc::now())
-        && let Ok(refreshed) =
-            sheprd_greptile::oauth::refresh(&cred, config.greptile.is_custom_server())
-    {
-        let _ = sheprd_greptile::save(store, &dir, Some(&refreshed));
-        cred = refreshed;
-    }
-    let mut client = sheprd_greptile::Client::from_credential(&config.greptile, &cred)?;
+    let mut client = crate::greptile::fresh_client(&config.greptile, store)?;
     let queued = client.trigger_code_review(&target)?;
     Output::data(queued.message.clone(), &queued)
 }

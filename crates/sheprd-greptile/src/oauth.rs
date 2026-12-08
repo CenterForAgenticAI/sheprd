@@ -113,7 +113,10 @@ pub fn start(
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
     let metadata = discover(api_url, custom_server)?;
 
-    let client_id = match configured_client_id.map(str::trim).filter(|s| !s.is_empty()) {
+    let client_id = match configured_client_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(id) => id.to_owned(),
         None => register_client(&metadata, &redirect_uri, custom_server)?,
     };
@@ -340,18 +343,30 @@ fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Optio
         }
     }
     if let Some(err) = error {
-        respond_html(stream, "Greptile sign-in was cancelled. You can close this tab.");
+        respond_html(
+            stream,
+            "Greptile sign-in was cancelled. You can close this tab.",
+        );
         return Err(Error::OAuth(err));
     }
     if state.as_deref() != Some(expected_state) {
-        respond_html(stream, "Invalid OAuth state. Please retry sign-in from Sheprd.");
+        respond_html(
+            stream,
+            "Invalid OAuth state. Please retry sign-in from Sheprd.",
+        );
         return Err(Error::OAuth("state mismatch".into()));
     }
     let Some(code) = code.filter(|s| !s.is_empty()) else {
-        respond_html(stream, "Missing authorization code. Please retry from Sheprd.");
+        respond_html(
+            stream,
+            "Missing authorization code. Please retry from Sheprd.",
+        );
         return Err(Error::OAuth("missing authorization code".into()));
     };
-    respond_html(stream, "Signed in to Greptile. You can close this tab and return to Sheprd.");
+    respond_html(
+        stream,
+        "Signed in to Greptile. You can close this tab and return to Sheprd.",
+    );
     Ok(Some(code))
 }
 
@@ -372,7 +387,10 @@ fn fetch_json(agent: &ureq::Agent, url: &str) -> Result<Value> {
     let response = agent
         .get(url)
         .header("Accept", "application/json")
-        .header("User-Agent", &format!("sheprd/{}", sheprd_updater::APP_VERSION))
+        .header(
+            "User-Agent",
+            &format!("sheprd/{}", sheprd_updater::APP_VERSION),
+        )
         .call()?;
     let status = response.status().as_u16();
     if !(200..=299).contains(&status) {

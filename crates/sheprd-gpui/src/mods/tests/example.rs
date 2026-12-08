@@ -296,6 +296,7 @@ fn the_shipped_chat_rail_renders_greptile_and_security_sections() {
                 confidence_score: Some(4),
                 pr_number: Some(17),
                 triggering: false,
+                incomplete: false,
                 findings: vec![sec.clone(), rev.clone()],
                 security_findings: vec![sec],
                 review_findings: vec![rev],
@@ -313,7 +314,11 @@ fn the_shipped_chat_rail_renders_greptile_and_security_sections() {
     let Node::Column(issues_col) = &root.children[0] else {
         panic!("expected unified Greptile Issues section");
     };
-    assert_eq!(issues_col.children.len(), 2, "header + dense severity feed body");
+    assert_eq!(
+        issues_col.children.len(),
+        2,
+        "header + dense severity feed body"
+    );
     let Node::Column(body) = &issues_col.children[1] else {
         panic!("expected body column");
     };

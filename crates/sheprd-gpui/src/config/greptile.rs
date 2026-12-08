@@ -58,11 +58,7 @@ impl Config {
 }
 
 #[cfg(feature = "greptile")]
-fn set_optional_str(
-    table: &mut dyn toml_edit::TableLike,
-    key: &'static str,
-    value: Option<&str>,
-) {
+fn set_optional_str(table: &mut dyn toml_edit::TableLike, key: &'static str, value: Option<&str>) {
     let trimmed = value.map(str::trim).filter(|s| !s.is_empty());
     match trimmed {
         Some(val) => {

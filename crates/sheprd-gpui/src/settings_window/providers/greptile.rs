@@ -17,7 +17,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_greptile::{
     API_KEYS_URL, Client, DEFAULT_API_URL, Organization, SavedCredential, Source, oauth, resolve,
-    save, select_store, validate_token,
+    resolve_fresh, save, select_store, validate_token,
 };
 use std::{
     path::PathBuf,
@@ -39,11 +39,38 @@ pub(super) struct GreptileProvider {
     checking: bool,
     saving: bool,
     oauth_cancel: Option<Arc<AtomicBool>>,
+    /// Counts sign-ins started, so one cancelled and still winding down does
+    /// not clear the state of the sign-in that replaced it.
+    oauth_flow: u64,
     message: Option<String>,
     error: Option<String>,
 }
 
 impl GreptileProvider {
+    /// Starts a sign-in: its flow number and the flag that cancels it.
+    fn begin_oauth(&mut self) -> (u64, Arc<AtomicBool>) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.oauth_cancel = Some(Arc::clone(&cancel));
+        self.oauth_flow = self.oauth_flow.wrapping_add(1);
+        (self.oauth_flow, cancel)
+    }
+
+    fn cancel_oauth(&mut self) {
+        if let Some(cancel) = self.oauth_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Ends sign-in `flow`, returning whether it is still the page's current
+    /// one; a replaced sign-in leaves the newer one's Cancel in place.
+    fn finish_oauth(&mut self, flow: u64) -> bool {
+        let current = self.oauth_flow == flow;
+        if current {
+            self.oauth_cancel = None;
+        }
+        current
+    }
+
     pub(super) fn sync_appearance(&self, config: &Config, theme: &Theme, cx: &mut App) {
         for input in [&self.api_key_input, &self.api_url_input, &self.tenant_input]
             .into_iter()
@@ -143,10 +170,8 @@ impl SettingsWindow {
                 match result {
                     Ok(Some(resolved)) => {
                         this.providers.greptile.source = Some(resolved.source);
-                        this.providers.greptile.identity = resolved
-                            .credential
-                            .display_identity()
-                            .map(str::to_owned);
+                        this.providers.greptile.identity =
+                            resolved.credential.display_identity().map(str::to_owned);
                     }
                     Ok(None) => {
                         this.providers.greptile.source = None;
@@ -181,15 +206,35 @@ impl SettingsWindow {
         let connected = state.source.is_some();
 
         let pill = if oauth_busy {
-            status_pill(theme, fl!("settings-providers-status-signing-in"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-signing-in"),
+                theme.palette[3],
+            )
         } else if state.saving {
-            status_pill(theme, fl!("settings-providers-status-saving"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-saving"),
+                theme.palette[3],
+            )
         } else if state.checking {
-            status_pill(theme, fl!("settings-providers-status-checking"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-checking"),
+                theme.palette[3],
+            )
         } else if connected {
-            status_pill(theme, fl!("settings-providers-status-connected"), theme.palette[2])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-connected"),
+                theme.palette[2],
+            )
         } else {
-            status_pill(theme, fl!("settings-providers-status-not-connected"), theme.muted)
+            status_pill(
+                theme,
+                fl!("settings-providers-status-not-connected"),
+                theme.muted,
+            )
         };
 
         let source_label = match state.source {
@@ -208,25 +253,26 @@ impl SettingsWindow {
             _ => fl!("settings-providers-greptile-not-signed-in"),
         };
 
-        let mut auth_card = ui::SectionCard::new(theme, &fl!("settings-providers-greptile-section"))
-            .debug_selector(|| "settings-providers-greptile-card".into())
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(theme.foreground))
-                            .child(summary),
-                    )
-                    .child(pill),
-            );
+        let mut auth_card =
+            ui::SectionCard::new(theme, &fl!("settings-providers-greptile-section"))
+                .debug_selector(|| "settings-providers-greptile-card".into())
+                .child(
+                    div()
+                        .row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(theme.foreground))
+                                .child(summary),
+                        )
+                        .child(pill),
+                );
 
         let mut auth_buttons: Vec<AnyElement> = Vec::new();
         if oauth_busy {
@@ -308,11 +354,9 @@ impl SettingsWindow {
                 ]));
         }
 
-        if let Some(banner) = feedback_banner(
-            theme,
-            state.message.as_deref(),
-            state.error.as_deref(),
-        ) {
+        if let Some(banner) =
+            feedback_banner(theme, state.message.as_deref(), state.error.as_deref())
+        {
             auth_card = auth_card.child(banner);
         }
 
@@ -425,19 +469,14 @@ impl SettingsWindow {
             .into_any_element(),
         ]));
 
-        div()
-            .flex()
-            .flex_col()
-            .child(auth_card)
-            .child(options_card)
+        div().flex().flex_col().child(auth_card).child(options_card)
     }
 
     fn start_greptile_oauth(&mut self, cx: &mut Context<Self>) {
         if self.providers.greptile.oauth_cancel.is_some() {
             return;
         }
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.providers.greptile.oauth_cancel = Some(Arc::clone(&cancel));
+        let (flow, cancel) = self.providers.greptile.begin_oauth();
         self.providers.greptile.error = None;
         self.providers.greptile.message = None;
         cx.notify();
@@ -449,8 +488,9 @@ impl SettingsWindow {
                 Ok(url) => url,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.providers.greptile.oauth_cancel = None;
-                        this.providers.greptile.error = Some(error.to_string());
+                        if this.providers.greptile.finish_oauth(flow) {
+                            this.providers.greptile.error = Some(error.to_string());
+                        }
                         cx.notify();
                     });
                     return;
@@ -466,15 +506,16 @@ impl SettingsWindow {
                 Ok(pending) => pending,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.providers.greptile.oauth_cancel = None;
-                        this.providers.greptile.error = Some(error.to_string());
+                        if this.providers.greptile.finish_oauth(flow) {
+                            this.providers.greptile.error = Some(error.to_string());
+                        }
                         cx.notify();
                     });
                     return;
                 }
             };
             let authorize_url = pending.authorize_url.clone();
-            let _ = cx.update(|cx| cx.open_url(&authorize_url));
+            cx.update(|cx| cx.open_url(&authorize_url));
 
             let done = cx
                 .background_executor()
@@ -494,15 +535,17 @@ impl SettingsWindow {
                         }
                         orgs = me.organizations;
                     }
-                    let dir = greptile_credential_dir()
-                        .map_err(sheprd_greptile::Error::OAuth)?;
+                    let dir = greptile_credential_dir().map_err(sheprd_greptile::Error::OAuth)?;
                     save(store, &dir, Some(&cred))?;
                     Ok::<_, sheprd_greptile::Error>((cred, orgs))
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.providers.greptile.oauth_cancel = None;
+                let current = this.providers.greptile.finish_oauth(flow);
                 match done {
+                    // A replaced sign-in that still saved a credential only
+                    // refreshes the windows; the page belongs to the new one.
+                    Ok(_) if !current => this.refresh_main_greptile(cx),
                     Ok((cred, orgs)) => {
                         this.providers.greptile.source = Some(Source::OAuth);
                         this.providers.greptile.identity =
@@ -516,7 +559,9 @@ impl SettingsWindow {
                     }
                     Err(sheprd_greptile::Error::Cancelled) => {}
                     Err(error) => {
-                        this.providers.greptile.error = Some(error.to_string());
+                        if current {
+                            this.providers.greptile.error = Some(error.to_string());
+                        }
                     }
                 }
                 cx.notify();
@@ -526,9 +571,7 @@ impl SettingsWindow {
     }
 
     fn cancel_greptile_oauth(&mut self, cx: &mut Context<Self>) {
-        if let Some(cancel) = self.providers.greptile.oauth_cancel.take() {
-            cancel.store(true, Ordering::Relaxed);
-        }
+        self.providers.greptile.cancel_oauth();
         cx.notify();
     }
 
@@ -582,8 +625,7 @@ impl SettingsWindow {
                         }
                         orgs = me.organizations;
                     }
-                    let dir = greptile_credential_dir()
-                        .map_err(sheprd_greptile::Error::OAuth)?;
+                    let dir = greptile_credential_dir().map_err(sheprd_greptile::Error::OAuth)?;
                     save(store, &dir, Some(&cred))?;
                     Ok::<_, sheprd_greptile::Error>((cred, orgs))
                 })
@@ -630,9 +672,9 @@ impl SettingsWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let dir = greptile_credential_dir()
-                        .map_err(sheprd_greptile::Error::OAuth)?;
-                    let resolved = resolve(store, &dir)?
+                    let dir = greptile_credential_dir().map_err(sheprd_greptile::Error::OAuth)?;
+                    // Renew an expiring OAuth token first, as the chat rail does.
+                    let resolved = resolve_fresh(store, &dir, greptile_cfg.is_custom_server())?
                         .ok_or(sheprd_greptile::Error::NotSignedIn)?;
                     let mut client = Client::from_credential(&greptile_cfg, &resolved.credential)?;
                     let info = client.get_me()?;
@@ -650,10 +692,8 @@ impl SettingsWindow {
                             .or_else(|| info.organizations.first().map(|o| o.name.clone()));
                         let org_count = info.organizations.len();
                         this.providers.greptile.organizations = info.organizations;
-                        this.providers.greptile.message = Some(fl!(
-                            "settings-providers-greptile-test-ok",
-                            orgs = org_count
-                        ));
+                        this.providers.greptile.message =
+                            Some(fl!("settings-providers-greptile-test-ok", orgs = org_count));
                         this.refresh_main_greptile(cx);
                     }
                     Err(error) => {
@@ -679,8 +719,7 @@ impl SettingsWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let dir = greptile_credential_dir()
-                        .map_err(sheprd_greptile::Error::OAuth)?;
+                    let dir = greptile_credential_dir().map_err(sheprd_greptile::Error::OAuth)?;
                     save(store, &dir, None)
                 })
                 .await;
@@ -734,11 +773,7 @@ impl SettingsWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    Config::save_greptile(
-                        api_url.as_deref(),
-                        tenant.as_deref(),
-                        security_findings,
-                    )
+                    Config::save_greptile(api_url.as_deref(), tenant.as_deref(), security_findings)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -767,5 +802,29 @@ impl SettingsWindow {
                 cx.notify();
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GreptileProvider;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn cancelled_sign_in_finishing_late_keeps_the_new_sign_in() {
+        let mut provider = GreptileProvider::default();
+        let (old, old_cancel) = provider.begin_oauth();
+        provider.cancel_oauth();
+        assert!(old_cancel.load(Ordering::Relaxed));
+        assert!(provider.oauth_cancel.is_none());
+
+        let (new, _) = provider.begin_oauth();
+        assert!(!provider.finish_oauth(old));
+        assert!(
+            provider.oauth_cancel.is_some(),
+            "the new sign-in keeps Cancel"
+        );
+        assert!(provider.finish_oauth(new));
+        assert!(provider.oauth_cancel.is_none());
     }
 }

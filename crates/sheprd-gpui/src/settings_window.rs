@@ -17,11 +17,11 @@ mod navigation;
 mod open;
 mod pages;
 mod providers;
+pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
 pub(crate) use open::open;
-use open::{SettingsWindowHandle, open_now};
 #[cfg(test)]
 use open::open_with;
-pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
+use open::{SettingsWindowHandle, open_now};
 pub(crate) use pages::fleet::{Pending as FleetPending, open as open_fleet};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use pages::machines::{

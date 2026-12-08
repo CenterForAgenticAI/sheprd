@@ -31,6 +31,7 @@ fn greptile_store_seeds_reads_and_invalidates_insights() {
         review_findings: Vec::new(),
         security_findings: vec![finding.clone()],
         fetched_at: None,
+        incomplete: false,
     };
 
     assert!(!store.is_signed_in());
@@ -86,11 +87,65 @@ fn unified_findings_sorts_by_severity_then_security_first() {
             make("sec-p0", Severity::P0, FindingKind::Security),
         ],
         fetched_at: None,
+        incomplete: false,
     };
 
     let ordered: Vec<&str> = unified_findings(&insights)
         .into_iter()
         .map(|f| f.id.as_str())
         .collect();
-    assert_eq!(ordered, vec!["sec-p0", "rev-p0", "sec-p1", "rev-p1", "rev-p2"]);
+    assert_eq!(
+        ordered,
+        vec!["sec-p0", "rev-p0", "sec-p1", "rev-p1", "rev-p2"]
+    );
+}
+
+#[test]
+fn fetch_started_before_sign_out_does_not_refill_the_cache() {
+    let mut store = GreptileStore::default();
+    let key = InsightsKey {
+        repository: "acme/app".into(),
+        pr_numbers: vec![17],
+    };
+    let insights = ChatInsights {
+        repository: "acme/app".into(),
+        ..ChatInsights::default()
+    };
+    let started = store.generation;
+    store.in_flight.insert(key.clone());
+    store.invalidate();
+
+    assert!(!store.finish_fetch(started, key.clone(), Ok(insights.clone())));
+    assert!(store.get(&key).is_none());
+
+    let current = store.generation;
+    assert!(store.finish_fetch(current, key.clone(), Ok(insights)));
+    assert!(store.get(&key).is_some());
+}
+
+#[test]
+fn incomplete_insights_retry_on_the_error_cadence() {
+    let mut store = GreptileStore::default();
+    let key = InsightsKey {
+        repository: "acme/app".into(),
+        pr_numbers: vec![17],
+    };
+    let partial = ChatInsights {
+        repository: "acme/app".into(),
+        incomplete: true,
+        ..ChatInsights::default()
+    };
+    store.insert(key.clone(), partial);
+    let now = Instant::now();
+    assert!(!store.needs_fetch(&key, now));
+    assert!(store.needs_fetch(&key, now + ERROR_BACKOFF));
+
+    store.insert(
+        key.clone(),
+        ChatInsights {
+            repository: "acme/app".into(),
+            ..ChatInsights::default()
+        },
+    );
+    assert!(!store.needs_fetch(&key, now + ERROR_BACKOFF));
 }

@@ -7,10 +7,9 @@
 // i18n: migrated
 
 use crate::{SheprdWindow, chat::chats::ChatPane, i18n::fl, window::Flash};
-use chrono::Utc;
 use gpui::{App, Context};
 use sheprd_greptile::{
-    ChatInsights, Client, Finding, PullRequestTarget, oauth, resolve, save, select_store,
+    ChatInsights, Client, Finding, PullRequestTarget, resolve, resolve_fresh, select_store,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -48,6 +47,10 @@ pub(crate) struct GreptileStore {
     signed_in: Option<bool>,
     probing_auth: bool,
     revision: u64,
+    /// Bumped by [`Self::invalidate`]; background work started under an
+    /// older generation drops its result, so a sign-out or tenant change is
+    /// never undone by a request that was already running.
+    generation: u64,
 }
 
 impl GreptileStore {
@@ -79,7 +82,14 @@ impl GreptileStore {
         self.triggering.clear();
         self.failed_at.clear();
         self.signed_in = None;
+        self.probing_auth = false;
         self.revision = self.revision.wrapping_add(1);
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Whether work started at `generation` may still change the store.
+    fn is_current(&self, generation: u64) -> bool {
+        self.generation == generation
     }
 
     /// Seeds insights deterministically for headless tests and fixtures.
@@ -106,8 +116,47 @@ impl GreptileStore {
             return false;
         }
         match self.entries.get(key) {
+            // A partial read retries on the error cadence, not the fresh one.
+            Some(entry) if entry.insights.incomplete => {
+                now.duration_since(entry.fetched_at) >= ERROR_BACKOFF
+            }
             Some(entry) => now.duration_since(entry.fetched_at) >= REFRESH_INTERVAL,
             None => true,
+        }
+    }
+
+    /// Applies a fetch started at `generation`, returning whether the rail
+    /// changed. A fetch from before the last invalidation is dropped.
+    fn finish_fetch(
+        &mut self,
+        generation: u64,
+        key: InsightsKey,
+        result: sheprd_greptile::Result<ChatInsights>,
+    ) -> bool {
+        if !self.is_current(generation) {
+            return false;
+        }
+        self.in_flight.remove(&key);
+        match result {
+            Ok(insights) => {
+                self.failed_at.remove(&key);
+                self.insert(key, insights);
+                true
+            }
+            Err(sheprd_greptile::Error::NotSignedIn) => {
+                self.signed_in = Some(false);
+                false
+            }
+            Err(error) => {
+                tracing::debug!(
+                    category = "greptile",
+                    repo = %key.repository,
+                    %error,
+                    "Greptile chat insights fetch failed"
+                );
+                self.failed_at.insert(key, Instant::now());
+                false
+            }
         }
     }
 
@@ -167,6 +216,18 @@ pub(crate) fn credential_dir() -> Option<PathBuf> {
     sheprd_client::config_migration::prepare_credential_dir(Some("greptile-credentials")).ok()
 }
 
+/// A client for the saved or environment credential, its OAuth token renewed
+/// first when it is about to expire. Blocks; run it off the UI thread.
+pub(crate) fn fresh_client(
+    config: &crate::config::GreptileConfig,
+    store: sheprd_credentials::Store,
+) -> sheprd_greptile::Result<Client> {
+    let dir = credential_dir().ok_or(sheprd_greptile::Error::NotSignedIn)?;
+    let resolved = resolve_fresh(store, &dir, config.is_custom_server())?
+        .ok_or(sheprd_greptile::Error::NotSignedIn)?;
+    Client::from_credential(config, &resolved.credential)
+}
+
 fn infer_remote(url: &str) -> (&'static str, Option<String>) {
     let Ok(parsed) = url::Url::parse(url) else {
         return ("github", None);
@@ -177,15 +238,9 @@ fn infer_remote(url: &str) -> (&'static str, Option<String>) {
     } else if host.eq_ignore_ascii_case("gitlab.com") {
         ("gitlab", None)
     } else if host.to_ascii_lowercase().contains("gitlab") {
-        (
-            "gitlab",
-            Some(format!("{}://{}", parsed.scheme(), host)),
-        )
+        ("gitlab", Some(format!("{}://{}", parsed.scheme(), host)))
     } else if !host.is_empty() {
-        (
-            "github",
-            Some(format!("{}://{}", parsed.scheme(), host)),
-        )
+        ("github", Some(format!("{}://{}", parsed.scheme(), host)))
     } else {
         ("github", None)
     }
@@ -205,60 +260,38 @@ impl SheprdWindow {
         if !self.config.features.greptile {
             return None;
         }
+        // Only the chat's own pull requests: the Git menu's PR belongs to
+        // whichever workspace that menu last opened on, not to this chat.
         let pulls = &chat.session.transcript().pull_requests;
-        if !pulls.is_empty() {
-            let primary_repo = pulls.last()?.repo.clone();
-            let mut pr_numbers = Vec::new();
-            let mut targets = Vec::new();
-            for pull in pulls.iter().rev().take(4) {
-                let (remote, remote_url) = infer_remote(&pull.url);
-                let default_branch = self
-                    .menu
-                    .pr_cache
-                    .by_url(&pull.url)
-                    .map(|pr| pr.base_ref_name.clone())
-                    .filter(|b| !b.is_empty())
-                    .unwrap_or_else(|| "main".to_owned());
-                pr_numbers.push(pull.number);
-                targets.push(PullRequestTarget {
-                    repository: pull.repo.clone(),
-                    remote: remote.to_owned(),
-                    default_branch,
-                    pr_number: pull.number,
-                    remote_url,
-                });
-            }
-            pr_numbers.sort_unstable();
-            pr_numbers.dedup();
-            return Some((
-                InsightsKey {
-                    repository: primary_repo,
-                    pr_numbers,
-                },
-                targets,
-            ));
+        let primary_repo = pulls.last()?.repo.clone();
+        let mut pr_numbers = Vec::new();
+        let mut targets = Vec::new();
+        for pull in pulls.iter().rev().take(4) {
+            let (remote, remote_url) = infer_remote(&pull.url);
+            let default_branch = self
+                .menu
+                .pr_cache
+                .by_url(&pull.url)
+                .map(|pr| pr.base_ref_name.clone())
+                .filter(|b| !b.is_empty())
+                .unwrap_or_else(|| "main".to_owned());
+            pr_numbers.push(pull.number);
+            targets.push(PullRequestTarget {
+                repository: pull.repo.clone(),
+                remote: remote.to_owned(),
+                default_branch,
+                pr_number: pull.number,
+                remote_url,
+            });
         }
-        // Fallback: if the current checkout has a looked-up PR in `self.menu.pr`, use its repo.
-        let pr = self.menu.pr.value.as_ref()?;
-        let parsed = sheprd_chat_protocol::PullRequest::parse(&pr.url)?;
-        let (remote, remote_url) = infer_remote(&pr.url);
-        let target = PullRequestTarget {
-            repository: parsed.repo.clone(),
-            remote: remote.to_owned(),
-            default_branch: if pr.base_ref_name.is_empty() {
-                "main".to_owned()
-            } else {
-                pr.base_ref_name.clone()
-            },
-            pr_number: pr.number,
-            remote_url,
-        };
+        pr_numbers.sort_unstable();
+        pr_numbers.dedup();
         Some((
             InsightsKey {
-                repository: parsed.repo,
-                pr_numbers: vec![pr.number],
+                repository: primary_repo,
+                pr_numbers,
             },
-            vec![target],
+            targets,
         ))
     }
 
@@ -275,6 +308,7 @@ impl SheprdWindow {
         }
         if self.greptile.signed_in.is_none() && !self.greptile.probing_auth {
             let store = select_store(self.config.greptile.allow_plaintext_credentials);
+            let generation = self.greptile.generation;
             self.greptile.probing_auth = true;
             cx.spawn(async move |this, cx| {
                 let signed_in = cx
@@ -287,6 +321,9 @@ impl SheprdWindow {
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
+                    if !this.greptile.is_current(generation) {
+                        return;
+                    }
                     this.greptile.probing_auth = false;
                     this.greptile.signed_in = Some(signed_in);
                     if signed_in {
@@ -310,6 +347,7 @@ impl SheprdWindow {
             return;
         }
         self.greptile.in_flight.insert(key.clone());
+        let generation = self.greptile.generation;
         let config = self.config.greptile.clone();
         let store = select_store(config.allow_plaintext_credentials);
         let include_security = config.security_findings;
@@ -319,40 +357,13 @@ impl SheprdWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let dir = credential_dir().ok_or(sheprd_greptile::Error::NotSignedIn)?;
-                    let resolved =
-                        resolve(store, &dir)?.ok_or(sheprd_greptile::Error::NotSignedIn)?;
-                    let mut cred = resolved.credential;
-                    if cred.needs_refresh(Utc::now())
-                        && let Ok(refreshed) = oauth::refresh(&cred, config.is_custom_server())
-                    {
-                        let _ = save(store, &dir, Some(&refreshed));
-                        cred = refreshed;
-                    }
-                    let mut client = Client::from_credential(&config, &cred)?;
+                    let mut client = fresh_client(&config, store)?;
                     client.fetch_chat_insights(&repo, &targets, include_security)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                this.greptile.in_flight.remove(&fetch_key);
-                match result {
-                    Ok(insights) => {
-                        this.greptile.failed_at.remove(&fetch_key);
-                        this.greptile.insert(fetch_key, insights);
-                        cx.notify();
-                    }
-                    Err(sheprd_greptile::Error::NotSignedIn) => {
-                        this.greptile.signed_in = Some(false);
-                    }
-                    Err(error) => {
-                        tracing::debug!(
-                            category = "greptile",
-                            repo = %fetch_key.repository,
-                            %error,
-                            "Greptile chat insights fetch failed"
-                        );
-                        this.greptile.failed_at.insert(fetch_key, Instant::now());
-                    }
+                if this.greptile.finish_fetch(generation, fetch_key, result) {
+                    cx.notify();
                 }
             });
         })
@@ -430,6 +441,7 @@ impl SheprdWindow {
             return;
         }
         self.greptile.revision = self.greptile.revision.wrapping_add(1);
+        let generation = self.greptile.generation;
         self.show_flash(
             Flash::hint(fl!("greptile-trigger-queuing", number = target.pr_number)),
             cx,
@@ -443,28 +455,25 @@ impl SheprdWindow {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let dir = credential_dir().ok_or(sheprd_greptile::Error::NotSignedIn)?;
-                    let resolved =
-                        resolve(store, &dir)?.ok_or(sheprd_greptile::Error::NotSignedIn)?;
-                    let mut cred = resolved.credential;
-                    if cred.needs_refresh(Utc::now())
-                        && let Ok(refreshed) = oauth::refresh(&cred, config.is_custom_server())
-                    {
-                        let _ = save(store, &dir, Some(&refreshed));
-                        cred = refreshed;
-                    }
-                    let mut client = Client::from_credential(&config, &cred)?;
+                    let mut client = fresh_client(&config, store)?;
                     client.trigger_code_review(&target)
                 })
                 .await;
             let queued_ok = result.is_ok();
             let _ = this.update(cx, |this, cx| {
-                this.greptile.triggering.remove(&key);
-                this.greptile.revision = this.greptile.revision.wrapping_add(1);
+                // The flash still reports what Greptile answered; only the
+                // store ignores a request from before the last invalidation.
+                let current = this.greptile.is_current(generation);
+                if current {
+                    this.greptile.triggering.remove(&key);
+                    this.greptile.revision = this.greptile.revision.wrapping_add(1);
+                }
                 match result {
                     Ok(queued) => {
-                        this.greptile.entries.remove(&key);
-                        this.greptile.failed_at.remove(&key);
+                        if current {
+                            this.greptile.entries.remove(&key);
+                            this.greptile.failed_at.remove(&key);
+                        }
                         this.show_flash(
                             Flash::success(fl!(
                                 "greptile-trigger-queued",
@@ -474,7 +483,7 @@ impl SheprdWindow {
                         );
                     }
                     Err(error) => {
-                        if matches!(error, sheprd_greptile::Error::NotSignedIn) {
+                        if current && matches!(error, sheprd_greptile::Error::NotSignedIn) {
                             this.greptile.signed_in = Some(false);
                         }
                         this.show_flash(

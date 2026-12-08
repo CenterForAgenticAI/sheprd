@@ -319,7 +319,11 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
         });
         // Exercise SSE framing on analytics calls and JSON on others.
         if tool == "list_analytics_findings" {
-            (200, "text/event-stream", format!("event: message\ndata: {payload}\n\n"))
+            (
+                200,
+                "text/event-stream",
+                format!("event: message\ndata: {payload}\n\n"),
+            )
         } else {
             (200, "application/json", payload.to_string())
         }
@@ -359,55 +363,114 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
     assert_eq!(insights.security_findings.len(), 1);
     assert_eq!(insights.security_findings[0].kind, FindingKind::Security);
     assert_eq!(insights.security_findings[0].severity, Severity::P0);
-    assert_eq!(insights.security_findings[0].rule.as_deref(), Some("CWE-89"));
+    assert_eq!(
+        insights.security_findings[0].rule.as_deref(),
+        Some("CWE-89")
+    );
+    assert!(!insights.incomplete);
+}
+
+#[test]
+fn chat_insights_flag_failed_finding_reads_as_incomplete() {
+    let base = spawn_mock_server(|_method, _path, body| {
+        let req: Value = serde_json::from_str(body).unwrap();
+        let method = req["method"].as_str().unwrap_or("");
+        let id = req.get("id").cloned().unwrap_or(json!(1));
+        if method == "initialize" {
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "result": { "capabilities": {} } });
+            return (200, "application/json", reply.to_string());
+        }
+        if method == "notifications/initialized" {
+            return (202, "application/json", "{}".to_owned());
+        }
+        let tool = req["params"]["name"].as_str().unwrap_or("");
+        let reply = match tool {
+            "get_merge_request" => {
+                let review = json!({
+                    "mergeRequest": { "title": "Add cache", "state": "open" },
+                    "reviewAnalysis": { "confidenceScore": 5, "unaddressedCount": 2 }
+                });
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": { "content": [{ "type": "text", "text": review.to_string() }] }
+                })
+            }
+            _ => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": { "code": -32603, "message": "upstream unavailable" }
+            }),
+        };
+        (200, "application/json", reply.to_string())
+    });
+    let config = Config {
+        api_url: Some(base),
+        ..Config::default()
+    };
+    let cred = SavedCredential::ApiKey {
+        token: SecretString::from("grp_test_token".to_owned()),
+        organization: None,
+        label: None,
+    };
+    let mut client = Client::from_credential(&config, &cred).unwrap();
+    let pr = PullRequestTarget {
+        repository: "acme/app".into(),
+        remote: "github".into(),
+        default_branch: "main".into(),
+        pr_number: 9,
+        remote_url: None,
+    };
+    let insights = client.fetch_chat_insights("acme/app", &[pr], true).unwrap();
+    assert_eq!(insights.best_confidence(), Some(5));
+    assert_eq!(insights.total_open(), 0);
+    assert!(insights.incomplete);
 }
 
 #[test]
 fn v2_rest_endpoints_work_over_http() {
-    let base = spawn_mock_server(|method, path, _body| {
-        match (method, path) {
-            ("GET", p) if p.starts_with("/v2/repositories/") => (
-                200,
-                "application/json",
-                json!({
-                    "repository": "acme/app",
-                    "remote": "github",
-                    "branch": "main",
-                    "status": "COMPLETED",
-                    "filesProcessed": 120,
-                    "numFiles": 120
-                })
-                .to_string(),
-            ),
-            ("POST", "/v2/search") => (
-                200,
-                "application/json",
-                json!([{
+    let base = spawn_mock_server(|method, path, _body| match (method, path) {
+        ("GET", p) if p.starts_with("/v2/repositories/") => (
+            200,
+            "application/json",
+            json!({
+                "repository": "acme/app",
+                "remote": "github",
+                "branch": "main",
+                "status": "COMPLETED",
+                "filesProcessed": 120,
+                "numFiles": 120
+            })
+            .to_string(),
+        ),
+        ("POST", "/v2/search") => (
+            200,
+            "application/json",
+            json!([{
+                "repository": "acme/app",
+                "filepath": "src/auth.rs",
+                "linestart": 10,
+                "lineend": 30,
+                "summary": "JWT verification"
+            }])
+            .to_string(),
+        ),
+        ("POST", "/v2/query") => (
+            200,
+            "application/json",
+            json!({
+                "message": "Authentication uses RS256 JWT tokens.",
+                "sources": [{
                     "repository": "acme/app",
                     "filepath": "src/auth.rs",
                     "linestart": 10,
                     "lineend": 30,
                     "summary": "JWT verification"
-                }])
-                .to_string(),
-            ),
-            ("POST", "/v2/query") => (
-                200,
-                "application/json",
-                json!({
-                    "message": "Authentication uses RS256 JWT tokens.",
-                    "sources": [{
-                        "repository": "acme/app",
-                        "filepath": "src/auth.rs",
-                        "linestart": 10,
-                        "lineend": 30,
-                        "summary": "JWT verification"
-                    }]
-                })
-                .to_string(),
-            ),
-            _ => (404, "application/json", "{}".to_owned()),
-        }
+                }]
+            })
+            .to_string(),
+        ),
+        _ => (404, "application/json", "{}".to_owned()),
     });
     let client = Client::new(
         base,
@@ -424,25 +487,31 @@ fn v2_rest_endpoints_work_over_http() {
     };
     let status = client.repository_status(&repo, None).unwrap();
     assert_eq!(status.status, "COMPLETED");
-    let hits = client.search("jwt", std::slice::from_ref(&repo), None).unwrap();
+    let hits = client
+        .search("jwt", std::slice::from_ref(&repo), None)
+        .unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].filepath, "src/auth.rs");
-    let answer = client.query("How does auth work?", &[repo], false, None).unwrap();
+    let answer = client
+        .query("How does auth work?", &[repo], false, None)
+        .unwrap();
     assert!(answer.message.contains("RS256"));
     assert_eq!(answer.sources.len(), 1);
 }
 
 #[test]
 fn pull_request_target_from_url_parses_github_and_gitlab() {
-    let gh = PullRequestTarget::from_url("https://github.com/acme/app/pull/42/files", Some("develop"))
-        .unwrap();
+    let gh =
+        PullRequestTarget::from_url("https://github.com/acme/app/pull/42/files", Some("develop"))
+            .unwrap();
     assert_eq!(gh.repository, "acme/app");
     assert_eq!(gh.remote, "github");
     assert_eq!(gh.default_branch, "develop");
     assert_eq!(gh.pr_number, 42);
     assert_eq!(gh.remote_url, None);
 
-    let ghe = PullRequestTarget::from_url("https://ghe.acme.internal/team/svc/pull/9", None).unwrap();
+    let ghe =
+        PullRequestTarget::from_url("https://ghe.acme.internal/team/svc/pull/9", None).unwrap();
     assert_eq!(ghe.repository, "team/svc");
     assert_eq!(ghe.remote, "github");
     assert_eq!(ghe.default_branch, "main");
@@ -460,13 +529,14 @@ fn pull_request_target_from_url_parses_github_and_gitlab() {
     assert_eq!(gl.pr_number, 108);
     assert_eq!(gl.remote_url, None);
 
-    let gl_self = PullRequestTarget::from_url(
-        "https://git.corp.example/org/app/-/merge_requests/7",
-        None,
-    )
-    .unwrap();
+    let gl_self =
+        PullRequestTarget::from_url("https://git.corp.example/org/app/-/merge_requests/7", None)
+            .unwrap();
     assert_eq!(gl_self.remote, "gitlab");
-    assert_eq!(gl_self.remote_url.as_deref(), Some("https://git.corp.example"));
+    assert_eq!(
+        gl_self.remote_url.as_deref(),
+        Some("https://git.corp.example")
+    );
 
     assert!(PullRequestTarget::from_url("http://github.com/acme/app/pull/1", None).is_err());
     assert!(PullRequestTarget::from_url("https://github.com/acme/app/issues/1", None).is_err());

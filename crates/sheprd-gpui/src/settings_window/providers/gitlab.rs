@@ -108,13 +108,29 @@ impl SettingsWindow {
         let theme = &self.theme;
         let state = &self.providers.gitlab;
         let pill = if state.saving {
-            status_pill(theme, fl!("settings-providers-status-saving"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-saving"),
+                theme.palette[3],
+            )
         } else if state.loading {
-            status_pill(theme, fl!("settings-providers-status-checking"), theme.palette[3])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-checking"),
+                theme.palette[3],
+            )
         } else if !state.hosts.is_empty() {
-            status_pill(theme, fl!("settings-providers-status-connected"), theme.palette[2])
+            status_pill(
+                theme,
+                fl!("settings-providers-status-connected"),
+                theme.palette[2],
+            )
         } else {
-            status_pill(theme, fl!("settings-providers-status-not-connected"), theme.muted)
+            status_pill(
+                theme,
+                fl!("settings-providers-status-not-connected"),
+                theme.muted,
+            )
         };
 
         let mut card = ui::SectionCard::new(theme, &fl!("settings-providers-gitlab-section"))
@@ -224,11 +240,9 @@ impl SettingsWindow {
                 ]));
         }
 
-        if let Some(banner) = feedback_banner(
-            theme,
-            state.message.as_deref(),
-            state.error.as_deref(),
-        ) {
+        if let Some(banner) =
+            feedback_banner(theme, state.message.as_deref(), state.error.as_deref())
+        {
             card = card.child(banner);
         }
 
@@ -279,10 +293,8 @@ impl SettingsWindow {
                 match result {
                     Ok(hosts) => {
                         this.providers.gitlab.hosts = hosts;
-                        this.providers.gitlab.message = Some(fl!(
-                            "settings-providers-gitlab-saved",
-                            host = host_label
-                        ));
+                        this.providers.gitlab.message =
+                            Some(fl!("settings-providers-gitlab-saved", host = host_label));
                         if let Some(input) = &this.providers.gitlab.token_input {
                             input.update(cx, |input, cx| input.clear(cx));
                         }
@@ -330,10 +342,8 @@ impl SettingsWindow {
                 match result {
                     Ok(hosts) => {
                         this.providers.gitlab.hosts = hosts;
-                        this.providers.gitlab.message = Some(fl!(
-                            "settings-providers-gitlab-removed",
-                            host = host_label
-                        ));
+                        this.providers.gitlab.message =
+                            Some(fl!("settings-providers-gitlab-removed", host = host_label));
                         this.notify_provider_credentials_changed(cx);
                     }
                     Err(error) => {

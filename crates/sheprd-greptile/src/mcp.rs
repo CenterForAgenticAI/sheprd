@@ -127,8 +127,14 @@ impl McpTransport {
             .post(&self.endpoint)
             .header("Accept", "application/json, text/event-stream")
             .header("Content-Type", "application/json")
-            .header("User-Agent", &format!("sheprd/{}", sheprd_updater::APP_VERSION))
-            .header("Authorization", &format!("Bearer {}", self.token.expose_secret()));
+            .header(
+                "User-Agent",
+                &format!("sheprd/{}", sheprd_updater::APP_VERSION),
+            )
+            .header(
+                "Authorization",
+                &format!("Bearer {}", self.token.expose_secret()),
+            );
         if let Some(tenant) = &self.tenant {
             req = req.header("X-Greptile-Tenant", tenant);
         }
@@ -146,8 +152,14 @@ impl McpTransport {
             .post(&self.endpoint)
             .header("Accept", "application/json, text/event-stream")
             .header("Content-Type", "application/json")
-            .header("User-Agent", &format!("sheprd/{}", sheprd_updater::APP_VERSION))
-            .header("Authorization", &format!("Bearer {}", self.token.expose_secret()));
+            .header(
+                "User-Agent",
+                &format!("sheprd/{}", sheprd_updater::APP_VERSION),
+            )
+            .header(
+                "Authorization",
+                &format!("Bearer {}", self.token.expose_secret()),
+            );
         if let Some(tenant) = &self.tenant {
             req = req.header("X-Greptile-Tenant", tenant);
         }
@@ -204,7 +216,9 @@ impl McpTransport {
 }
 
 /// Reads an HTTP response body up to [`RESPONSE_LIMIT`] bytes into a zeroizing buffer.
-pub(crate) fn read_bounded(mut response: ureq::http::Response<ureq::Body>) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn read_bounded(
+    mut response: ureq::http::Response<ureq::Body>,
+) -> Result<Zeroizing<Vec<u8>>> {
     let mut bytes = Zeroizing::new(Vec::new());
     response
         .body_mut()
@@ -220,8 +234,12 @@ pub(crate) fn read_bounded(mut response: ureq::http::Response<ureq::Body>) -> Re
 
 /// Extracts the JSON-RPC response object from a `text/event-stream` response.
 pub(crate) fn parse_sse_json(bytes: &[u8]) -> Result<Value> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| Error::Read(std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid UTF-8 SSE")))?;
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        Error::Read(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "invalid UTF-8 SSE",
+        ))
+    })?;
     let mut last_json: Option<Value> = None;
     let mut event_data = String::new();
     for line in text.lines().chain(std::iter::once("")) {
@@ -254,7 +272,10 @@ pub(crate) fn parse_sse_json(bytes: &[u8]) -> Result<Value> {
 /// Decodes an MCP `tools/call` `result` object: handles `isError`,
 /// `structuredContent`, and JSON embedded in `content[..].text`.
 pub(crate) fn decode_tool_result(result: &Value) -> Result<Value> {
-    let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    let is_error = result
+        .get("isError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     if is_error {
         let text = first_content_text(result).unwrap_or("tool call failed");
         if text.contains("tenant_required") {

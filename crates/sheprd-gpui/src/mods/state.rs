@@ -24,13 +24,13 @@ use gpui::{App, Window};
 use sheprd_backend::TerminalId;
 use sheprd_chat_protocol::{Activity, ActivityState, PlanStatus};
 use sheprd_client::protocol::AgentStatus as WireStatus;
-#[cfg(feature = "greptile")]
-use sheprd_mods::{ChatGreptile, ChatGreptileFinding};
 use sheprd_mods::{
     Agent, AgentStatus, Backend, Chat, ChatActivity, ChatActivityState, ChatChangedFile,
     ChatLabels, ChatPlanItem, ChatPlanStatus, ChatPullRequest, Focus, Host, Keeper, State, Tab,
     Workspace,
 };
+#[cfg(feature = "greptile")]
+use sheprd_mods::{ChatGreptile, ChatGreptileFinding};
 use sheprd_session::Keeper as SessionKeeper;
 
 const RAIL_ROWS: usize = 24;
@@ -289,6 +289,9 @@ impl SheprdWindow {
             return String::new();
         };
         let total = insights.total_open();
+        if total == 0 && insights.incomplete {
+            return fl!("greptile-rail-incomplete");
+        }
         if total == 0
             && let Some(score) = insights.best_confidence()
         {
@@ -391,6 +394,7 @@ impl SheprdWindow {
             confidence_score: insights.and_then(|i| i.best_confidence()),
             pr_number: primary_pr,
             triggering,
+            incomplete: insights.is_some_and(|i| i.incomplete),
             findings,
             review_findings: insights
                 .map(|i| {

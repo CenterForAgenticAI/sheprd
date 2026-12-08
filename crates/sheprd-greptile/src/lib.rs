@@ -29,7 +29,7 @@ pub use model::{
     QueryAnswer, Repository, SearchHit, Severity, TriggeredReview,
 };
 pub use store::{
-    ENV_API_KEY, ResolvedCredential, SavedCredential, Source, read_saved, resolve,
+    ENV_API_KEY, ResolvedCredential, SavedCredential, Source, read_saved, resolve, resolve_fresh,
     resolve_with_env, save, select_store, validate_token,
 };
 pub use v2::RepoRef;

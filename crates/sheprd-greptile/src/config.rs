@@ -77,7 +77,11 @@ impl Config {
 pub fn validate_api_url(raw: &str) -> Result<String> {
     let trimmed = raw.trim().trim_end_matches('/');
     let url = Url::parse(trimmed).map_err(|_| Error::InvalidApiUrl)?;
-    if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err(Error::InvalidApiUrl);
     }
     let host = url.host_str().ok_or(Error::InvalidApiUrl)?;

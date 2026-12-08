@@ -418,7 +418,7 @@ local function greptile_issues_section(state, chat)
 			badge_tone = "warning"
 		end
 	end
-	if total == 0 and g.confidence_score ~= nil then
+	if total == 0 and g.confidence_score ~= nil and not g.incomplete then
 		badge_tone = "success"
 	end
 

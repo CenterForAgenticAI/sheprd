@@ -58,16 +58,20 @@ impl SheprdWindow {
             .iter()
             .any(|f| f.severity == Severity::P0 || f.is_security());
         let has_p1 = findings.iter().any(|f| f.severity == Severity::P1);
+        // Failed reads must not pass for a clean review.
+        let incomplete = insights.is_some_and(|i| i.incomplete);
         let badge_color = if has_p0_or_sec {
             rgb(hues.red)
         } else if has_p1 {
             rgb(hues.yellow)
-        } else if findings.is_empty() && has_content {
+        } else if findings.is_empty() && has_content && !incomplete {
             rgb(hues.green)
         } else {
             rgb(theme.muted)
         };
-        let summary = if findings.is_empty() {
+        let summary = if findings.is_empty() && incomplete {
+            fl!("greptile-rail-incomplete")
+        } else if findings.is_empty() {
             insights
                 .and_then(|i| i.best_confidence())
                 .map(|score| fl!("greptile-rail-confidence", score = score))
@@ -117,13 +121,7 @@ impl SheprdWindow {
                     .gap(px(6.))
                     .text_size(small)
                     .text_color(rgb(theme.subtext()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(footer_text),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().child(footer_text))
                     .child(
                         div()
                             .flex()

@@ -219,6 +219,10 @@ pub struct ChatInsights {
     /// Open Greptile Security findings (sorted by severity).
     pub security_findings: Vec<Finding>,
     pub fetched_at: Option<DateTime<Utc>>,
+    /// Some finding reads failed, so the lists may be missing open findings
+    /// and an empty list must not read as a clean review.
+    #[serde(default)]
+    pub incomplete: bool,
 }
 
 impl ChatInsights {
@@ -374,7 +378,10 @@ pub(crate) fn title_from_body(body: &str) -> String {
 
 /// Parses `get_me` JSON payload into [`AccountInfo`].
 pub(crate) fn parse_account_info(value: &Value) -> AccountInfo {
-    let user = value.get("user").or_else(|| value.get("principal")).unwrap_or(value);
+    let user = value
+        .get("user")
+        .or_else(|| value.get("principal"))
+        .unwrap_or(value);
     let email = str_field(user, &["email"]).map(|s| clean_line(s, MAX_TITLE));
     let name = str_field(user, &["name", "login", "username"]).map(|s| clean_line(s, MAX_TITLE));
     let organizations = value
@@ -447,7 +454,10 @@ pub(crate) fn parse_merge_request(
     pr_number: u64,
     value: &Value,
 ) -> (PullRequestReview, Vec<Finding>) {
-    let mr = value.get("mergeRequest").or_else(|| value.get("pullRequest")).unwrap_or(value);
+    let mr = value
+        .get("mergeRequest")
+        .or_else(|| value.get("pullRequest"))
+        .unwrap_or(value);
     let analysis = value
         .get("reviewAnalysis")
         .or_else(|| mr.get("reviewAnalysis"))
@@ -547,10 +557,7 @@ fn parse_comment_list(
 }
 
 /// Parses `list_analytics_findings` JSON payload into [`AnalyticsFindings`].
-pub(crate) fn parse_analytics_findings(
-    value: &Value,
-    force_security: bool,
-) -> AnalyticsFindings {
+pub(crate) fn parse_analytics_findings(value: &Value, force_security: bool) -> AnalyticsFindings {
     let list = value
         .as_array()
         .or_else(|| value.get("findings").and_then(Value::as_array))
@@ -620,7 +627,14 @@ fn parse_single_finding(
     }
     let body_raw = str_field(
         item,
-        &["body", "content", "description", "comment", "message", "summary"],
+        &[
+            "body",
+            "content",
+            "description",
+            "comment",
+            "message",
+            "summary",
+        ],
     )
     .unwrap_or("");
     let title_raw = str_field(item, &["title", "summary", "headline"]);
@@ -636,8 +650,14 @@ fn parse_single_finding(
         .unwrap_or_else(|| format!("finding-{idx}"));
 
     let is_security = force_security
-        || item.get("isSecurity").and_then(Value::as_bool).unwrap_or(false)
-        || item.get("security").and_then(Value::as_bool).unwrap_or(false)
+        || item
+            .get("isSecurity")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        || item
+            .get("security")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
         || str_field(item, &["category", "type", "kind"])
             .is_some_and(|c| c.to_ascii_lowercase().contains("security"));
     let kind = if is_security {
@@ -654,9 +674,16 @@ fn parse_single_finding(
             Severity::Info
         });
 
-    let addressed = item.get("addressed").and_then(Value::as_bool).unwrap_or(false)
-        || str_field(item, &["status", "state"])
-            .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "addressed" | "resolved" | "fixed"));
+    let addressed = item
+        .get("addressed")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || str_field(item, &["status", "state"]).is_some_and(|s| {
+            matches!(
+                s.to_ascii_lowercase().as_str(),
+                "addressed" | "resolved" | "fixed"
+            )
+        });
     let status = if addressed {
         FindingStatus::Addressed
     } else {
@@ -748,7 +775,10 @@ pub(crate) fn parse_triggered_review(
             },
         };
     }
-    let root = value.get("review").or_else(|| value.get("data")).unwrap_or(value);
+    let root = value
+        .get("review")
+        .or_else(|| value.get("data"))
+        .unwrap_or(value);
     let status = str_field(root, &["status", "state"])
         .or_else(|| str_field(value, &["status", "state"]))
         .map(|s| clean_line(s, 64))

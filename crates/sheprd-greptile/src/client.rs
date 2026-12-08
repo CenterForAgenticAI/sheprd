@@ -72,8 +72,8 @@ impl PullRequestTarget {
             && dash_idx >= 2
         {
             let repository = segments[..dash_idx].join("/");
-            let remote_url = (!host.eq_ignore_ascii_case("gitlab.com"))
-                .then(|| origin_string(&parsed, host));
+            let remote_url =
+                (!host.eq_ignore_ascii_case("gitlab.com")).then(|| origin_string(&parsed, host));
             return Ok(Self {
                 repository,
                 remote: "gitlab".to_owned(),
@@ -90,8 +90,8 @@ impl PullRequestTarget {
             && pr_number > 0
         {
             let repository = format!("{}/{}", segments[0], segments[1]);
-            let remote_url = (!host.eq_ignore_ascii_case("github.com"))
-                .then(|| origin_string(&parsed, host));
+            let remote_url =
+                (!host.eq_ignore_ascii_case("github.com")).then(|| origin_string(&parsed, host));
             return Ok(Self {
                 repository,
                 remote: "github".to_owned(),
@@ -184,7 +184,13 @@ impl Client {
         timeout: Duration,
     ) -> Result<Self> {
         let api_url = crate::config::validate_api_url(&api_url)?;
-        let mcp = McpTransport::new(&api_url, custom_server, token.clone(), tenant.clone(), timeout);
+        let mcp = McpTransport::new(
+            &api_url,
+            custom_server,
+            token.clone(),
+            tenant.clone(),
+            timeout,
+        );
         Ok(Self {
             api_url,
             custom_server,
@@ -225,8 +231,14 @@ impl Client {
         if let Some(url) = &target.remote_url {
             args.insert("remoteUrl".into(), json!(url));
         }
-        let value = self.mcp.call_tool("get_merge_request", Value::Object(args))?;
-        Ok(parse_merge_request(&target.repository, target.pr_number, &value))
+        let value = self
+            .mcp
+            .call_tool("get_merge_request", Value::Object(args))?;
+        Ok(parse_merge_request(
+            &target.repository,
+            target.pr_number,
+            &value,
+        ))
     }
 
     /// Triggers a new asynchronous Greptile code review on an existing GitHub
@@ -331,7 +343,11 @@ impl Client {
         let value = self
             .mcp
             .call_tool("list_merge_request_comments", Value::Object(args))?;
-        Ok(parse_comments(&value, Some(&target.repository), Some(target.pr_number)))
+        Ok(parse_comments(
+            &value,
+            Some(&target.repository),
+            Some(target.pr_number),
+        ))
     }
 
     /// Searches Greptile review comments across repositories.
@@ -361,7 +377,10 @@ impl Client {
     ) -> Result<AnalyticsFindings> {
         let args = build_analytics_filter_args(filter);
         let value = self.mcp.call_tool("list_analytics_findings", args)?;
-        Ok(parse_analytics_findings(&value, filter.security == Some(true)))
+        Ok(parse_analytics_findings(
+            &value,
+            filter.security == Some(true),
+        ))
     }
 
     /// Convenience helper for **Greptile Security** open findings on `repositories`.
@@ -387,14 +406,25 @@ impl Client {
         let mut review_findings = Vec::new();
         let mut security_findings = Vec::new();
         let mut seen_ids: HashSet<String> = HashSet::new();
+        let mut incomplete = false;
 
         for pr in pull_requests {
             match self.get_merge_request(pr, true) {
                 Ok((review, mut findings)) => {
-                    if findings.is_empty() && review.unaddressed_count > 0
-                        && let Ok(comments) = self.list_merge_request_comments(pr, Some(false), 50)
-                    {
-                        findings = comments;
+                    if findings.is_empty() && review.unaddressed_count > 0 {
+                        match self.list_merge_request_comments(pr, Some(false), 50) {
+                            Ok(comments) => findings = comments,
+                            Err(error) => {
+                                incomplete = true;
+                                tracing::debug!(
+                                    category = "greptile",
+                                    repo = %pr.repository,
+                                    pr = pr.pr_number,
+                                    %error,
+                                    "Greptile unaddressed comments lookup failed"
+                                );
+                            }
+                        }
                     }
                     reviews.push(review);
                     for finding in findings {
@@ -434,20 +464,34 @@ impl Client {
             repository_names: repo_list.clone(),
             ..FindingsFilter::default()
         };
-        if let Ok(analytics) = self.list_analytics_findings(&all_filter) {
-            for finding in analytics.findings {
-                if finding.status != FindingStatus::Open {
-                    continue;
-                }
-                if seen_ids.insert(finding.id.clone()) {
-                    if finding.is_security() {
-                        if include_security {
-                            security_findings.push(finding);
+        match self.list_analytics_findings(&all_filter) {
+            Ok(analytics) => {
+                for finding in analytics.findings {
+                    if finding.status != FindingStatus::Open {
+                        continue;
+                    }
+                    if seen_ids.insert(finding.id.clone()) {
+                        if finding.is_security() {
+                            if include_security {
+                                security_findings.push(finding);
+                            }
+                        } else {
+                            review_findings.push(finding);
                         }
-                    } else {
-                        review_findings.push(finding);
                     }
                 }
+            }
+            Err(Error::Authentication | Error::Forbidden | Error::TenantRequired) => {
+                return Err(Error::Authentication);
+            }
+            Err(error) => {
+                incomplete = true;
+                tracing::debug!(
+                    category = "greptile",
+                    repo = %repository,
+                    %error,
+                    "Greptile analytics findings lookup failed"
+                );
             }
         }
 
@@ -470,11 +514,12 @@ impl Client {
                     return Err(Error::Authentication);
                 }
                 Err(error) => {
+                    incomplete = true;
                     tracing::debug!(
                         category = "greptile",
                         repo = %repository,
                         %error,
-                        "Greptile security findings lookup skipped"
+                        "Greptile security findings lookup failed"
                     );
                 }
             }
@@ -488,6 +533,7 @@ impl Client {
             review_findings,
             security_findings,
             fetched_at: Some(Utc::now()),
+            incomplete,
         })
     }
 
@@ -579,7 +625,12 @@ pub(crate) fn build_analytics_filter_args(filter: &FindingsFilter) -> Value {
     if !authors.is_empty() {
         args.insert("authorLogins".into(), json!(authors));
     }
-    if let Some(search) = filter.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(search) = filter
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         args.insert("search".into(), json!(search));
     }
     if let (Some(start), Some(end)) = (filter.start_time, filter.end_time) {
