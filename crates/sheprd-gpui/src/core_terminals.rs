@@ -831,7 +831,8 @@ impl SheprdWindow {
         {
             // Focus the user gave something else while the pane waited, such
             // as a picker's search field, is newer than the wish: keep it.
-            if keyboard_free(window.focused(cx).as_ref(), &self.focus) {
+            let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
+            if !menu_open && keyboard_free(window.focused(cx).as_ref(), &self.focus) {
                 self.focus_core_terminal(tab, window, cx);
             } else {
                 self.core_terminals.focus_wanted = None;

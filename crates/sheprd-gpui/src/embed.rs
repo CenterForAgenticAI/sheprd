@@ -232,6 +232,20 @@ impl Host {
         self.window.read(cx).focus.clone()
     }
 
+    /// What takes the keyboard when focus rests on nothing or the host window:
+    /// an open native menu or dialog keeps it, otherwise the terminal.
+    #[cfg(feature = "moonframe")]
+    pub(crate) fn idle_focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        let view = self.window.read(cx);
+        if (view.menu.page.is_some() && !view.hosted_picker_open())
+            || view.menu.application.is_some()
+        {
+            view.menu.focus.clone()
+        } else {
+            view.focus.clone()
+        }
+    }
+
     pub fn region(&self, region: Region, cx: &mut App) -> AnyView {
         let window = self.window.clone();
         if region.cached() {

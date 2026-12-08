@@ -851,6 +851,7 @@ impl SheprdWindow {
             ));
             self.menu.error = result.err().map(|error| error.to_string());
         }
+        window.focus(&self.menu.focus, cx);
         cx.notify();
     }
 
