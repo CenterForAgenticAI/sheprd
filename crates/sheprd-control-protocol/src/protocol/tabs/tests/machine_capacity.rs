@@ -34,3 +34,22 @@ fn other_programs_vms_fill_slots() {
     assert!(Lending::Lends.reason().is_none());
     assert!(Lending::Tart.reason().is_some());
 }
+
+#[test]
+fn linux_kvm_capacity_supports_limits_above_two() {
+    let capacity = MachineCapacity::with_limit(3, 1, 8);
+    assert_eq!(
+        (
+            capacity.in_use,
+            capacity.limit,
+            capacity.available,
+            capacity.others
+        ),
+        (4, 8, 4, 1)
+    );
+    let json = serde_json::to_string(&capacity).unwrap();
+    assert_eq!(
+        serde_json::from_str::<MachineCapacity>(&json).unwrap(),
+        capacity
+    );
+}

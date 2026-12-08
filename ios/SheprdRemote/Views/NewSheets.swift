@@ -43,7 +43,7 @@ struct NewChatSheet: View {
         self.device = device
         self.workspace = workspace
         self.label = label
-        _agent = State(initialValue: agent ?? "claude")
+        _agent = State(initialValue: agent ?? "")
     }
 
     var body: some View {
@@ -77,7 +77,7 @@ struct NewChatSheet: View {
                     let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
                     guard !Task.isCancelled else { return }
                     agents = loaded.agents
-                    agent = loaded.agent(preferring: agent)?.id ?? ""
+                    agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
                 } catch {
                     problem = error.localizedDescription
                 }

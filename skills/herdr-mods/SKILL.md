@@ -112,8 +112,8 @@ icon = "icon.svg"
 | Topic | Value |
 | --- | --- |
 | `hosts` | `{ id, name, connected }` list |
-| `workspaces` | `{ id, host, name, focused, tabs = { { id, name, focused } } }` list |
-| `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status }` |
+| `workspaces` | `{ id, host, name, focused, keeper, tabs = { { id, name, focused, backend } } }` list |
+| `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status, backend }` |
 | `focus` | `{ host, workspace, tab, name, path }` of the focused workspace |
 
 | Element | Keys |

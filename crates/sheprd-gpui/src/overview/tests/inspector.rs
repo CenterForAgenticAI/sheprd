@@ -11,23 +11,27 @@ use sheprd_client::protocol::AgentStatus;
 use std::sync::Arc;
 
 #[gpui::test]
-fn a_clicked_row_shows_in_the_inspector_in_place_of_the_host_column(cx: &mut gpui::TestAppContext) {
+fn a_clicked_row_shows_in_the_bottom_peek_drawer_while_hosts_stay_visible(
+    cx: &mut gpui::TestAppContext,
+) {
     let (view, cx) = fixture(cx);
     assert!(cx.debug_bounds("overview-hosts").is_some());
     assert!(cx.debug_bounds("overview-inspector").is_none());
     let working = row(&view, cx, State::Working);
     click(cx, format!("overview-row-{working}"));
     let inspector = cx.debug_bounds("overview-inspector").unwrap();
-    assert!(cx.debug_bounds("overview-hosts").is_none());
-    assert!(inspector.left() >= cx.debug_bounds("overview-list").unwrap().right());
+    // The top Fleet Strip stays visible while the bottom peek drawer sits below the list.
+    assert!(cx.debug_bounds("overview-hosts").is_some());
+    assert!(inspector.top() >= cx.debug_bounds("overview-list").unwrap().bottom());
     // It names the row and says where it runs, and offers its actions.
     assert!(cx.debug_bounds("overview-inspector-title").is_some());
     assert!(cx.debug_bounds("overview-inspector-where").is_some());
     assert!(cx.debug_bounds("overview-inspector-doing").is_some());
     assert!(cx.debug_bounds("overview-inspector-snooze").is_some());
-    // A working agent asks nothing, and takes a reply all the same.
+    // A working agent asks nothing, and takes an inline or modal reply.
     assert!(cx.debug_bounds("overview-inspector-asks").is_none());
     assert!(cx.debug_bounds("overview-inspector-reply").is_some());
+    assert!(cx.debug_bounds("overview-inspector-inline-input").is_some());
 
     click(cx, "overview-inspector-close");
     assert!(cx.debug_bounds("overview-inspector").is_none());
@@ -131,16 +135,17 @@ fn the_board_lists_cards_by_state_and_a_card_opens_the_inspector(cx: &mut gpui::
 }
 
 #[gpui::test]
-fn a_narrow_window_keeps_the_inspector_beside_a_readable_list(cx: &mut gpui::TestAppContext) {
+fn a_narrow_window_keeps_the_bottom_peek_under_a_readable_list(cx: &mut gpui::TestAppContext) {
     let (view, cx) = fixture(cx);
     cx.simulate_resize(size(px(760.), px(700.)));
     draw(cx);
     let blocked = row(&view, cx, State::Blocked);
     click(cx, format!("overview-row-{blocked}"));
     let inspector = cx.debug_bounds("overview-inspector").unwrap();
+    let list = cx.debug_bounds("overview-list").unwrap();
     let title = bounds(cx, format!("overview-title-{blocked}")).unwrap();
     assert!(title.size.width >= px(140.), "{title:?}");
-    assert!(title.right() <= inspector.left());
+    assert!(inspector.top() >= list.bottom());
 }
 
 #[gpui::test]

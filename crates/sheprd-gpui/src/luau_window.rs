@@ -485,6 +485,7 @@ impl SheprdRegion {
             Some("devices") => Some(Region::Devices),
             Some("full_header") => Some(Region::FullHeader),
             Some("header") => Some(Region::Header),
+            Some("menu_bar") => Some(Region::MenuBar),
             Some("sidebar") => Some(Region::Sidebar),
             Some("sidebar_title") => Some(Region::SidebarTitle),
             Some("status") => Some(Region::StatusBar),
@@ -511,9 +512,11 @@ impl SheprdRegion {
                         ("devices", f64::from(sizes.devices).into()),
                         ("full_header", sizes.full_header.into()),
                         ("header", f64::from(sizes.header).into()),
+                        ("header_right", f64::from(sizes.header_right).into()),
                         ("header_top", f64::from(sizes.header_top).into()),
                         ("height", f64::from(sizes.height).into()),
                         ("left", f64::from(sizes.left).into()),
+                        ("menu_bar", f64::from(sizes.menu_bar).into()),
                         ("sidebar_region", sizes.sidebar_region.into()),
                         ("zen", sizes.zen.into()),
                         ("sidebar_title", f64::from(sizes.sidebar_title).into()),
@@ -709,8 +712,8 @@ impl HostView for SheprdRegion {}
 /// On Linux compositors without server-side decorations (such as GNOME
 /// Wayland), Moonframe's `WindowBorder` pads untiled edges with a transparent
 /// shadow band. Anchoring the window overlay to this frame keeps Edge Light,
-/// toasts, and backdrops flush with the visible window instead of floating in
-/// the shadow margin.
+/// toasts, menus, and backdrops flush with the visible window instead of
+/// floating in the shadow margin.
 fn overlay_bounds(window: &Window) -> Bounds<Pixels> {
     overlay_bounds_for(window.viewport_size(), window_paddings(window))
 }
@@ -734,7 +737,6 @@ fn anchored_overlay(bounds: Bounds<Pixels>, overlay: impl IntoElement) -> Deferr
             ),
     )
 }
-
 impl Render for SheprdRegion {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // Menus and toasts use window coordinates and cover every region. They

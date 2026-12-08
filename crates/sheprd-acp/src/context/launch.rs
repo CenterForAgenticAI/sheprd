@@ -68,6 +68,10 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          agent's terminal command there instead. For delegated work, pass --prompt or \
          --prompt-file with a short, distinct task name on the first line. This groups those \
          agents on your turn's iOS Live Activity. Give native sub-agents distinct task names \
-         too, so the person can tell which one finished.\n"
+         too, so the person can tell which one finished.\n\
+         To inspect the ACP agents and models this chat can switch to, run `{sheprd} chat switch`. \
+         To switch this chat's agent/provider or model (for example `{sheprd} chat switch claude` \
+         or `{sheprd} chat switch --model MODEL`), run `{sheprd} chat switch [AGENT] [--model MODEL]` \
+         (switching to another agent takes effect when this turn finishes).\n"
     )
 }

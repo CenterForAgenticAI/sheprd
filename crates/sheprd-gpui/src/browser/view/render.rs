@@ -53,6 +53,7 @@ impl SheprdWindow {
                     (_, Some(Location::Code { .. })) => "icons/code.svg",
                     (_, Some(Location::Orchestrator { .. })) => "icons/pulse.svg",
                     (_, Some(Location::Devices)) => "icons/devices.svg",
+                    (_, Some(Location::DemoJournal)) => "icons/pulse.svg",
                     (_, Some(Location::CoreTerminal { .. })) => "icons/terminal.svg",
                     (_, Some(Location::Machine { .. })) => "icons/computer.svg",
                     _ => GLOBE,

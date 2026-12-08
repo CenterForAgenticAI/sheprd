@@ -2,7 +2,7 @@
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
-    cli::control::{ChatCommand, ChatPrCommand},
+    cli::control::{ChatCommand, ChatPrCommand, ChatRailCommand},
     control::protocol::{
         Request, Response,
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
@@ -60,12 +60,28 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             all,
         },
         ChatCommand::View { switch, pane } => ChatOp::View { switch, pane },
+        ChatCommand::Switch { agent, model, pane } => {
+            if pane.is_none()
+                && context.window.is_none()
+                && let Some(env) = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV)
+                    .filter(|value| !value.is_empty())
+            {
+                let reply = crate::chat::switch::run(Some(env.as_os_str()), agent, model)?;
+                return format_switch_reply(reply);
+            }
+            ChatOp::Switch {
+                agent: agent.map(|agent| agent.name().to_owned()),
+                model,
+                pane,
+            }
+        }
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
         ChatCommand::Unread { switch, pane } => ChatOp::Unread { switch, pane },
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
+        ChatCommand::Rail(command) => return chat_rail_panels(command),
     };
     match context.call(Request::Chat, op)? {
         Response::Chat {
@@ -174,6 +190,9 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             }
             Output::data(describe_shortcuts(&shortcuts, complete), &json)
         }
+        Response::Chat {
+            reply: reply @ (Reply::SwitchOptions(_) | Reply::Switched { .. }),
+        } => format_switch_reply(reply),
         response => Err(unexpected(response)),
     }
 }
@@ -233,6 +252,102 @@ pub(super) fn describe_shortcuts(shortcuts: &[ShortcutInfo], complete: bool) -> 
     text.trim_end().to_owned()
 }
 
+/// Formats a `SwitchOptions` or `Switched` reply for both direct chat-socket
+/// and control-server callers.
+fn format_switch_reply(reply: Reply) -> crate::Result<Output> {
+    match reply {
+        Reply::SwitchOptions(info) => {
+            let crate::control::protocol::chat::SwitchOptionsInfo {
+                pane_id,
+                agent,
+                current_agent,
+                model,
+                model_id,
+                available_agents,
+                models,
+            } = *info;
+            let mut text = String::new();
+            match &current_agent {
+                Some(name) => {
+                    let _ = writeln!(text, "Agent: {agent} ({name})");
+                }
+                None => {
+                    let _ = writeln!(text, "Agent: {agent}");
+                }
+            }
+            if let Some(model_name) = &model {
+                match &model_id {
+                    Some(id) if id != model_name => {
+                        let _ = writeln!(text, "Model: {model_name} ({id})");
+                    }
+                    _ => {
+                        let _ = writeln!(text, "Model: {model_name}");
+                    }
+                }
+            }
+            if available_agents.is_empty() {
+                let _ = writeln!(text, "Available agents: (fixed)");
+            } else {
+                let names: Vec<&str> = available_agents
+                    .iter()
+                    .map(|info| info.name.as_str())
+                    .collect();
+                let _ = writeln!(text, "Available agents: {}", names.join(", "));
+            }
+            if !models.is_empty() {
+                let _ = writeln!(text, "Models:");
+                for choice in &models {
+                    let mark = if choice.current { "*" } else { " " };
+                    let _ = write!(text, "  {mark} {}", choice.id);
+                    if choice.name != choice.id {
+                        let _ = write!(text, "  {}", choice.name);
+                    }
+                    if let Some(group) = &choice.group {
+                        let _ = write!(text, "  [{group}]");
+                    }
+                    text.push('\n');
+                }
+            }
+            let json = serde_json::json!({
+                "pane_id": pane_id,
+                "agent": agent,
+                "current_agent": current_agent,
+                "model": model,
+                "model_id": model_id,
+                "available_agents": available_agents,
+                "models": models,
+            });
+            Output::data(text.trim_end().to_owned(), &json)
+        }
+        Reply::Switched {
+            pane_id,
+            agent,
+            model,
+            scheduled,
+        } => {
+            let target = match &model {
+                Some(model) => format!("{agent} ({model})"),
+                None => agent.clone(),
+            };
+            let line = if scheduled {
+                format!("Scheduled switch of {pane_id} to {target} when the current turn finishes")
+            } else {
+                format!("Switched {pane_id} to {target}")
+            };
+            Output::data(
+                line,
+                &serde_json::json!({
+                    "pane_id": pane_id,
+                    "agent": agent,
+                    "model": model,
+                    "scheduled": scheduled,
+                }),
+            )
+        }
+        other => Err(unexpected(Response::Chat { reply: other })),
+    }
+}
+
 /// `chat pr`, against the chat the caller is the agent of.
 fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
     let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
@@ -251,6 +366,59 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
             Output::data(
                 format!("{} shows in this chat's rail", pull.url),
                 &serde_json::json!({ "added": true, "pull_request": pull }),
+            )
+        }
+    }
+}
+
+/// `chat rail`, against the chat the caller is the agent of.
+fn chat_rail_panels(command: ChatRailCommand) -> crate::Result<Output> {
+    use std::io::Read;
+    let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    let chat = pull_requests::address(env.as_deref())?;
+    match command {
+        ChatRailCommand::List => {
+            let panels = crate::chat::rail_cli::list(&chat)?;
+            let json = serde_json::json!({ "panels": panels });
+            if panels.is_empty() {
+                return Ok(Output::data("No agent rail panels in this chat", &json)?.nothing());
+            }
+            let lines = panels
+                .iter()
+                .map(|panel| format!("{}  {}", panel.id, panel.title))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Output::data(lines, &json)
+        }
+        ChatRailCommand::Upsert { source } => {
+            let raw = if source == "-" {
+                let mut buf = String::new();
+                std::io::stdin()
+                    .take((sheprd_chat_protocol::rail::MAX_PANEL_BYTES + 1) as u64)
+                    .read_to_string(&mut buf)?;
+                buf
+            } else if let Some(path) = source.strip_prefix('@') {
+                std::fs::read_to_string(path)?
+            } else {
+                source
+            };
+            let panel: sheprd_chat_protocol::RailPanel =
+                serde_json::from_str(&raw).map_err(|_| {
+                    pull_requests::Error::Rejected(
+                        sheprd_chat_protocol::Rejection::InvalidRailPanel,
+                    )
+                })?;
+            let panel = crate::chat::rail_cli::upsert(&chat, panel)?;
+            Output::data(
+                format!("{} shows in this chat's right sidebar", panel.title),
+                &serde_json::json!({ "upserted": true, "panel": panel }),
+            )
+        }
+        ChatRailCommand::Remove { id } => {
+            crate::chat::rail_cli::remove(&chat, &id)?;
+            Output::data(
+                format!("Removed rail panel `{id}`"),
+                &serde_json::json!({ "removed": true, "id": id }),
             )
         }
     }

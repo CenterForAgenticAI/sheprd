@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -24,6 +26,15 @@
 
     <uses-feature
         android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.bluetooth_le"
@@ -51,13 +62,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Deep links compatible with iOS & desktop `herdr-remote://` and `sheprd://` -->
+            <!-- Primary `sheprd://` deep links, plus legacy `herdr-remote://` compatibility -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="herdr-remote" />
                 <data android:scheme="sheprd" />
+                <data android:scheme="herdr-remote" />
             </intent-filter>
 
             <meta-data
@@ -65,12 +76,13 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- Android Share Target: receive text, URLs, or up to 4 images into any chat -->
+        <!-- Android Share Target: receive text, URLs, or up to 4 images into a new worktree or chat -->
         <activity
             android:name=".system.ShareTargetActivity"
             android:exported="true"
             android:label="@string/share_label"
-            android:theme="@style/Theme.Sheprd">
+            android:theme="@style/Theme.Sheprd"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />

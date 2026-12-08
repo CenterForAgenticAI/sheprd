@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/embed-resource", "crates/sheprd-*"]
-# Plain workspace builds omit the opt-in tmux adapter.
-default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-launcher", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
+# Plain workspace builds omit opt-in adapters (tmux, rex).
+default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-launcher", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
 resolver = "2"
 
 [workspace.package]
@@ -42,9 +42,9 @@ pulldown-cmark       = { default-features = false, features = ["html"], version 
 # The remote control pairing QR, drawn as quads; no image or SVG renderer.
 qrcode               = { default-features = false, version = "0.14.1" }
 # Native chat math: the engine exposes baseline metrics and bounds before rasterization.
-ratex-layout         = "=0.1.15"
+ratex-layout         = "=0.1.16"
 ratex-parser         = "=0.1.16"
-ratex-render         = { features = ["embed-fonts"], version = "=0.1.15" }
+ratex-render         = { features = ["embed-fonts"], version = "=0.1.16" }
 ratex-types          = "=0.1.16"
 # User-written link-handler patterns; already in the lockfile through other crates.
 regex                = "1.13"
@@ -102,10 +102,11 @@ gpui-component       = { default-features = false, version = "=0.9.1" }
 gix                  = { default-features = false, features = ["sha1"], version = "0.90" }
 # The web views behind browser tabs; `browser::page` lays them out in the window.
 wry                  = { package = "lb-wry", version = "=0.53.3" }
-# Linux X11 embedded WebKitGTK lifecycle (forced to X11 backend and pumped from
-# GPUI's foreground loop); exact versions `lb-wry` already locks.
+# Linux X11 embedded WebKitGTK lifecycle and snapshots (forced to X11 backend and
+# pumped from GPUI's foreground loop); exact versions `lb-wry` already locks.
 gdk                  = "=0.18.2"
 gtk                  = "=0.18.2"
+webkit2gtk           = "=2.0.1"
 # Reports only by default; the daemon turns on the Luau engine.
 sheprd-automation     = { default-features = false, path = "crates/sheprd-automation" }
 sheprd-backend        = { path = "crates/sheprd-backend" }
@@ -116,6 +117,7 @@ sheprd-commands       = { path = "crates/sheprd-commands" }
 sheprd-control-protocol = { path = "crates/sheprd-control-protocol" }
 sheprd-core-client    = { path = "crates/sheprd-core-client" }
 sheprd-credentials    = { path = "crates/sheprd-credentials" }
+sheprd-demo           = { path = "crates/sheprd-demo" }
 sheprd-diagnostics    = { path = "crates/sheprd-diagnostics" }
 sheprd-github         = { path = "crates/sheprd-github" }
 sheprd-i18n           = { path = "crates/sheprd-i18n" }
@@ -132,6 +134,7 @@ sheprd-relay          = { default-features = false, path = "crates/sheprd-relay"
 sheprd-relay-agent    = { default-features = false, path = "crates/sheprd-relay-agent" }
 sheprd-relay-directory = { path = "crates/sheprd-relay-directory" }
 sheprd-remote-control         = { default-features = false, path = "crates/sheprd-remote-control" }
+sheprd-rex            = { path = "crates/sheprd-rex" }
 sheprd-session        = { path = "crates/sheprd-session" }
 sheprd-t3             = { path = "crates/sheprd-t3" }
 sheprd-terminal       = { path = "crates/sheprd-terminal" }
@@ -298,6 +301,9 @@ windows-sys          = { features = ["Win32_Foundation", "Win32_System_Pipes"], 
 # dependency, so it runs on the host.
 winresource          = "0.1.34"
 zbus                 = { default-features = false, version = "5.19" }
+# EWMH hints for the Linux floating HUD on X11/XWayland; the version GPUI's
+# Linux backend already links.
+x11rb                = { default-features = false, version = "=0.13.2" }
 x25519-dalek         = { default-features = false, features = ["static_secrets", "zeroize"], version = "3" }
 zeroize              = "=1.9.2"
 

@@ -1,7 +1,8 @@
-//! General > Startup's **Launch at login** row, on Windows. The registry is
-//! the setting (`crate::launch_at_login`), read when the window opens, each
-//! time it comes to the front (Task Manager may have changed it meanwhile),
-//! and after each change, so the row shows what Windows will do.
+//! General > Startup's **Launch at login** row, on Windows and Linux. The OS
+//! startup entry is the setting (`crate::launch_at_login`), read when the
+//! window opens, each time it comes to the front (Task Manager or a desktop
+//! autostart tool may have changed it meanwhile), and after each change, so
+//! the row shows what the system will do.
 // i18n: migrated
 use super::{SettingsWindow, ui};
 use crate::i18n::{Localize, fl};
@@ -84,6 +85,7 @@ impl SettingsWindow {
         )
         .description(fl!("settings-general-launch-at-login-description"));
         // Windows' own switch wins; the app never clears its mark.
+        #[cfg(windows)]
         let row = if state == Some(State::DisabledByWindows) {
             row.disabled(fl!("settings-general-launch-at-login-disabled"))
         } else {

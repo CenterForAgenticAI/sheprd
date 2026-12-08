@@ -12,7 +12,7 @@ use std::{path::Path, sync::OnceLock};
 const LOGS_LIMIT: usize = 1024;
 
 /// The platform description, gathered once: it does not change while the app
-/// runs, and on macOS it waits on `ioreg` and `sysctl`.
+/// runs, and on macOS/Linux it reads system hardware information off the UI thread.
 static PLATFORM: OnceLock<String> = OnceLock::new();
 
 impl SheprdWindow {
@@ -103,7 +103,7 @@ fn report_issue_os() -> String {
     sys.refresh_cpu_all();
     sys.refresh_memory();
     let chip = sys.cpus().first().map(|cpu| cpu.brand().to_owned());
-    let model = mac_hardware_model();
+    let model = hardware_model();
     let arch = sysinfo::System::cpu_arch();
     let hardware = Hardware {
         chip: chip.as_deref(),
@@ -179,7 +179,7 @@ pub(super) fn clean_cpu_brand(brand: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn mac_hardware_model() -> Option<String> {
+fn hardware_model() -> Option<String> {
     if let Ok(output) = sheprd_client::new_command("ioreg")
         .args(["-rd1", "-c", "IOPlatformDevice", "-n", "product"])
         .output()
@@ -207,9 +207,97 @@ fn mac_hardware_model() -> Option<String> {
     None
 }
 
-#[cfg(not(target_os = "macos"))]
-fn mac_hardware_model() -> Option<String> {
+#[cfg(target_os = "linux")]
+fn hardware_model() -> Option<String> {
+    let vendor = read_dmi_file(Path::new("/sys/devices/virtual/dmi/id/sys_vendor"));
+    let product = read_dmi_file(Path::new("/sys/devices/virtual/dmi/id/product_name"));
+    format_linux_model(vendor.as_deref(), product.as_deref())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn hardware_model() -> Option<String> {
     None
+}
+
+/// Upper bound on bytes read from a single Linux DMI sysfs attribute.
+#[cfg(any(test, target_os = "linux"))]
+const MAX_DMI_BYTES: usize = 256;
+
+/// Placeholder strings motherboard firmware commonly leaves in DMI fields.
+#[cfg(any(test, target_os = "linux"))]
+const DMI_PLACEHOLDERS: &[&str] = &[
+    "to be filled by o.e.m.", // i18n: data
+    "to be filled by oem",    // i18n: data
+    "default string",         // i18n: data
+    "system product name",    // i18n: data
+    "system manufacturer",    // i18n: data
+    "system version",         // i18n: data
+    "not specified",          // i18n: data
+    "not available",          // i18n: data
+    "none",                   // i18n: data
+    "unknown",                // i18n: data
+    "n/a",                    // i18n: data
+    "o.e.m.",                 // i18n: data
+    "oem",                    // i18n: data
+    "invalid",                // i18n: data
+    "empty",                  // i18n: data
+    "chassis manufacture",    // i18n: data
+];
+
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn read_dmi_file(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_DMI_BYTES as u64)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Cleans a Linux DMI sysfs value, rejecting empty strings and common OEM
+/// placeholders.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn sanitize_dmi_field(raw: &str) -> Option<String> {
+    let cleaned = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        return None;
+    }
+    let lowered = cleaned.to_ascii_lowercase();
+    if DMI_PLACEHOLDERS.contains(&lowered.as_str()) {
+        return None;
+    }
+    Some(cleaned)
+}
+
+/// Formats Linux DMI `sys_vendor` and `product_name` into a single machine
+/// model string, skipping placeholder fields and avoiding duplicate vendor
+/// prefixes.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn format_linux_model(vendor: Option<&str>, product: Option<&str>) -> Option<String> {
+    let product = product.and_then(sanitize_dmi_field)?;
+    let Some(vendor) = vendor.and_then(sanitize_dmi_field) else {
+        return Some(product);
+    };
+    let product_lower = product.to_ascii_lowercase();
+    let vendor_lower = vendor.to_ascii_lowercase();
+    let shares_prefix = product_lower.starts_with(&vendor_lower)
+        || vendor_lower
+            .split_whitespace()
+            .next()
+            .zip(product_lower.split_whitespace().next())
+            .is_some_and(|(v, p)| v == p);
+    if shares_prefix {
+        Some(product)
+    } else {
+        Some(format!("{vendor} {product}"))
+    }
 }
 
 #[cfg(any(test, target_os = "macos"))]

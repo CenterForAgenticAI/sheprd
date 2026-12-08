@@ -34,6 +34,7 @@ sealed class Change {
     @Serializable data class HarnessesChange(val harnesses: Harnesses? = null) : Change()
     @Serializable data class PullRequest(@SerialName("pull_request") val pullRequest: ChatPullRequest) : Change()
     @Serializable data class BriefChange(val brief: Brief) : Change()
+    @Serializable data class AuthChange(val auth: AuthPrompt? = null) : Change()
 
     object Serializer : JsonContentPolymorphicSerializer<Change>(Change::class) {
         override fun selectDeserializer(element: JsonElement) =
@@ -60,6 +61,7 @@ sealed class Change {
                 "harnesses" -> HarnessesChange.serializer()
                 "pull_request" -> PullRequest.serializer()
                 "brief" -> BriefChange.serializer()
+                "auth" -> AuthChange.serializer()
                 else -> throw IllegalArgumentException("Unknown change type: $kind")
             }
     }
@@ -161,6 +163,7 @@ fun Transcript.applyChange(change: Change): Transcript {
         is Change.HarnessesChange -> copy(harnesses = change.harnesses)
         is Change.PullRequest -> recordPullRequest(change.pullRequest)
         is Change.BriefChange -> recordBrief(change.brief)
+        is Change.AuthChange -> copy(auth = change.auth)
     }
 }
 

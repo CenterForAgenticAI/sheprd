@@ -93,3 +93,52 @@ fn full_capacity_allows_renewal_and_release_but_not_new_or_expired_claims() {
     done(reservations.change(&caller("a"), "one", false, now + IDLE, Ok(())));
     busy(reservations.change(&caller("a"), "one", false, now + IDLE * 2, full()));
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[gpui::test]
+fn remote_lending_admission_checks_setting_and_other_vms(cx: &mut gpui::TestAppContext) {
+    use crate::{
+        control::protocol::Via, machine::lend::Survey, sidebar::layout_tests::fixture_window,
+    };
+
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let lent = Caller {
+        via: Some(Via::Lend {
+            borrower: "workstation".to_owned(),
+            owner: "pane:1".to_owned(),
+        }),
+        ..Caller::default()
+    };
+    let quiet = Survey {
+        vms: 0,
+        tart: false,
+    };
+    let busy_host = Survey {
+        vms: 1,
+        tart: false,
+    };
+
+    cx.cx.update(|cx| {
+        assert!(not_lending(&Caller::default(), busy_host, cx).is_none());
+        assert!(not_lending(&lent, quiet, cx).is_none());
+        assert!(matches!(
+            not_lending(&lent, busy_host, cx),
+            Some(Response::Error {
+                code: ErrorCode::Unsupported,
+                ..
+            })
+        ));
+    });
+
+    view.update(cx, |view, _| view.config.machine.lend = false);
+    cx.cx.update(|cx| {
+        assert!(not_lending(&Caller::default(), quiet, cx).is_none());
+        assert!(matches!(
+            not_lending(&lent, quiet, cx),
+            Some(Response::Error {
+                code: ErrorCode::Unsupported,
+                ..
+            })
+        ));
+    });
+}

@@ -13,6 +13,8 @@
 //!   the browser guest only.
 //! - `GET /share/{id}` and `GET /v1/card/{id}`: the landing page for a link
 //!   with a link-preview card, naming the card to previewers, and the card.
+//! - `GET /install/{route}/{secret}…`: install links, when turned on
+//!   ([`crate::install`]).
 //! - `GET /healthz`: for uptime checks.
 //!
 //! The dashboard is merged in from [`crate::dashboard`].
@@ -81,6 +83,8 @@ pub struct Shared {
     pub public_host: Option<Arc<str>>,
     /// Serves the browser guest and holds shared sessions' invitations.
     pub share_viewer: bool,
+    /// Serves install links ([`crate::install`]); only with a public name.
+    pub install_links: bool,
     /// What `/v1/info` says about QUIC, when it runs.
     pub quic: Option<crate::endpoint::QuicInfo>,
     pub source: Source,
@@ -123,6 +127,9 @@ pub fn router(shared: Shared) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/info", get(info))
         .merge(sockets);
+    if shared.install_links && shared.public_host.is_some() {
+        router = router.merge(crate::install::routes());
+    }
     if shared.share_viewer {
         router = router.route(
             "/v1/invitation/{id}",
@@ -254,6 +261,7 @@ async fn refuse_cross_site(request: Request, next: Next) -> Response {
 async fn info(State(shared): State<Shared>) -> Json<Info> {
     Json(Info {
         cards: shared.share_viewer && shared.public_host.is_some(),
+        install_links: shared.install_links && shared.public_host.is_some(),
         invitations: shared.share_viewer,
         share_viewer: shared.share_viewer,
         listen_token: shared.hub.access.requires_token(),

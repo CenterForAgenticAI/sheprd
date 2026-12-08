@@ -34,6 +34,8 @@ pub enum Error {
     NameTaken,
     #[error("the tmux pane is missing")]
     MissingPane,
+    #[error("the tmux server stopped")]
+    ServerStopped,
     #[error(transparent)]
     Convert(#[from] sheprd_client::herdr::convert::Error),
     #[error("the agent's own session record: {0}")]
@@ -112,7 +114,17 @@ impl Tmux {
         let metadata = URL_SAFE_NO_PAD
             .encode(serde_json::to_vec(&(&spawn.name, &spawn.labels)).map_err(|_| Error::Invalid)?);
         let mut cmd = self.command();
-        cmd.args(["start-server", ";"]);
+        // Keep the server when its last session ends, so a client that
+        // finds no server knows it was stopped rather than emptied.
+        cmd.args([
+            "start-server",
+            ";",
+            "set-option",
+            "-s",
+            "exit-empty",
+            "off",
+            ";",
+        ]);
         if self.scrollback > 0 {
             cmd.args([
                 "set-option",
@@ -214,14 +226,25 @@ exec /usr/bin/env --",
 
 fn missing(error: &Error) -> bool {
     no_server(error)
+        || no_session(error)
         || matches!(error, Error::MissingPane)
         || matches!(error, Error::Command(sheprd_client::Error::ScriptExit {stderr, ..})
-        if stderr.contains("can't find session:") || stderr.contains("can't find pane:"))
+        if stderr.contains("can't find pane:"))
+}
+
+/// A running server answered that it has no such session. One left with no
+/// session at all, which `exit-empty off` keeps, has no target to name.
+fn no_session(error: &Error) -> bool {
+    matches!(error, Error::Command(sheprd_client::Error::ScriptExit {stderr, ..})
+        if stderr.contains("can't find session:") || stderr.contains("no current target"))
 }
 
 fn no_server(error: &Error) -> bool {
     matches!(error, Error::Command(sheprd_client::Error::ScriptExit {stderr, ..})
-        if stderr.contains("no server running") || stderr.contains("No such file or directory") && stderr.contains("connecting to"))
+        if stderr.contains("no server running")
+            // A server that is still stopping drops the command.
+            || stderr.contains("server exited unexpectedly")
+            || stderr.contains("No such file or directory") && stderr.contains("connecting to"))
 }
 
 type Metadata = (Option<String>, BTreeMap<String, String>);
@@ -259,7 +282,7 @@ fn record(row: &str) -> Option<TerminalInfo> {
     let title = report.as_ref().and_then(|r| r.title.clone());
     let foreground = report
         .as_ref()
-        .filter(|r| r.pid > 0 && matches!(program, "sheprd-acp" | "herdr-acp"))
+        .filter(|r| r.pid > 0 && agent::is_acp_program(program))
         .map(|r| sheprd_backend::Process {
             pid: r.pid,
             name: program.to_owned(),
@@ -332,12 +355,7 @@ impl Backend for Tmux {
         // Fence a recovery that read its recipe but has not started its pane.
         self.forget(id)?;
         match self.run(cmd) {
-            Err(error) if no_server(&error) => Ok(()),
-            Err(Error::Command(sheprd_client::Error::ScriptExit { stderr, .. }))
-                if stderr.contains("can't find session:") =>
-            {
-                Ok(())
-            }
+            Err(error) if no_server(&error) || no_session(&error) => Ok(()),
             other => other.map(drop),
         }?;
         self.forget(id)

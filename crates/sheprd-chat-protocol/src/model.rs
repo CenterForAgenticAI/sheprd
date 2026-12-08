@@ -45,6 +45,9 @@ pub struct Transcript {
     pub activities: Vec<Activity>,
     /// The agent's display name, such as `Claude`.
     pub agent: String,
+    /// Agent sign-in state when authentication is required or in progress (revision 9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<crate::AuthPrompt>,
     /// Permission requests are answered with their allow option as they
     /// come, without asking.
     #[serde(default)]
@@ -90,6 +93,9 @@ pub struct Transcript {
     /// Pull requests the agent worked on in this chat, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<PullRequest>,
+    /// Agent-authored panels shown in the chat right sidebar (revision 10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rail_panels: Vec<crate::RailPanel>,
     /// Prompts waiting for the current turn to end, oldest first.
     #[serde(default)]
     pub queued: Vec<Queued>,
@@ -749,6 +755,31 @@ impl ConfigOption {
             (OptionKind::Toggle { .. }, OptionValue::Toggle { .. }) => true,
             _ => false,
         }
+    }
+
+    /// Finds a choice in a select option matching `query`: exact id first,
+    /// then case-insensitive id, then case-insensitive display name.
+    pub fn find_choice(&self, query: &str) -> Option<&Choice> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let OptionKind::Select { choices, .. } = &self.kind else {
+            return None;
+        };
+        choices
+            .iter()
+            .find(|choice| choice.id == query)
+            .or_else(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.id.eq_ignore_ascii_case(query))
+            })
+            .or_else(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.name.eq_ignore_ascii_case(query))
+            })
     }
 }
 

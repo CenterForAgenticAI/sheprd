@@ -4,7 +4,7 @@
 use moonframe::{Data, Handle, Native};
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
@@ -120,25 +120,24 @@ fn reveal_target(root: &Path, supplied: &str) -> Option<PathBuf> {
 }
 
 fn reveal(path: &Path) {
-    #[cfg(target_os = "macos")]
-    let result = sheprd_client::new_command("open")
-        .arg("-R")
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "windows")]
-    let result = sheprd_client::new_command("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn();
     #[cfg(target_os = "linux")]
-    let result = sheprd_client::new_command("xdg-open")
-        .arg(if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        })
-        .spawn();
-    if let Err(error) = result {
-        tracing::warn!(category = "details", %error, "could not reveal the Details path");
+    {
+        crate::file_manager::reveal_in_background(path.to_path_buf());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[cfg(target_os = "macos")]
+        let result = sheprd_client::new_command("open")
+            .arg("-R")
+            .arg(path)
+            .spawn();
+        #[cfg(target_os = "windows")]
+        let result = sheprd_client::new_command("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+        if let Err(error) = result {
+            tracing::warn!(category = "details", %error, "could not reveal the Details path");
+        }
     }
 }
 
@@ -238,15 +237,218 @@ fn parse_counts(diff: &str) -> HashMap<String, (String, String)> {
         .collect()
 }
 
-fn checkout_details(repo: &Path, deadline: Instant) -> Value {
-    let read = |args: &[&str]| git(repo, args, deadline);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileStatus {
+    Untracked,
+    Added,
+    Renamed,
+    Deleted,
+    Modified,
+    Conflict,
+}
+
+impl FileStatus {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Untracked => "?",
+            Self::Added => "A",
+            Self::Renamed => "R",
+            Self::Deleted => "D",
+            Self::Modified => "M",
+            Self::Conflict => "U",
+        }
+    }
+
+    /// Status propagated to ancestor directories in the file listing.
+    /// Deleting or renaming a child modifies its parent directory rather than
+    /// deleting or renaming the directory itself.
+    fn rollup(self) -> Self {
+        match self {
+            Self::Conflict => Self::Conflict,
+            Self::Modified | Self::Deleted | Self::Renamed => Self::Modified,
+            Self::Added => Self::Added,
+            Self::Untracked => Self::Untracked,
+        }
+    }
+
+    fn rank(self) -> u8 {
+        match self {
+            Self::Untracked => 1,
+            Self::Added => 2,
+            Self::Renamed => 3,
+            Self::Deleted => 4,
+            Self::Modified => 5,
+            Self::Conflict => 6,
+        }
+    }
+
+    fn merge(current: Option<Self>, next: Self) -> Self {
+        match current {
+            Some(existing) if existing.rank() >= next.rank() => existing,
+            _ => next,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RepoStatus {
+    /// Exact repo-relative paths (without trailing `/`) reported by Git status.
+    entries: HashMap<String, FileStatus>,
+    /// Rolled-up statuses for ancestor directories of dirty/untracked paths.
+    dirs: HashMap<String, FileStatus>,
+    /// Untracked directory prefixes (`?? dir/`), so children inside them also
+    /// show as untracked when browsed.
+    untracked_dirs: HashSet<String>,
+    /// Exact ignored paths (`!! path` or `!! dir/`).
+    ignored: HashSet<String>,
+    /// Ignored directory prefixes (`!! dir/`), so descendants also show as ignored.
+    ignored_dirs: HashSet<String>,
+}
+
+impl RepoStatus {
+    fn has_ancestor(set: &HashSet<String>, rel: &str) -> bool {
+        let mut prefix = rel;
+        while let Some((parent, _)) = prefix.rsplit_once('/') {
+            if set.contains(parent) {
+                return true;
+            }
+            prefix = parent;
+        }
+        false
+    }
+
+    fn is_ignored(&self, rel: &str) -> bool {
+        if self.entries.contains_key(rel) {
+            return false;
+        }
+        self.ignored.contains(rel) || Self::has_ancestor(&self.ignored_dirs, rel)
+    }
+
+    fn status_of(&self, rel: &str, is_dir: bool) -> Option<FileStatus> {
+        let mut status = self.entries.get(rel).copied();
+        if is_dir && let Some(&rolled) = self.dirs.get(rel) {
+            status = Some(FileStatus::merge(status, rolled));
+        }
+        if status.is_none() && Self::has_ancestor(&self.untracked_dirs, rel) {
+            status = Some(FileStatus::Untracked);
+        }
+        status
+    }
+}
+
+struct CheckoutData {
+    counts: HashMap<String, (String, String)>,
+    changes: Option<Vec<Value>>,
+    status: RepoStatus,
+}
+
+fn classify_porcelain(x: u8, y: u8) -> FileStatus {
+    match (x, y) {
+        (b'?', b'?') => FileStatus::Untracked,
+        (b'U', _) | (_, b'U') | (b'A', b'A') | (b'D', b'D') => FileStatus::Conflict,
+        (b'D', _) | (_, b'D') => FileStatus::Deleted,
+        (b'R', _) | (_, b'R') | (b'C', _) | (_, b'C') => FileStatus::Renamed,
+        (b'A', _) | (_, b'A') => FileStatus::Added,
+        _ => FileStatus::Modified,
+    }
+}
+
+fn parse_status(raw: &str, counts: &HashMap<String, (String, String)>) -> (Vec<Value>, RepoStatus) {
+    let mut changes = Vec::new();
+    let mut repo_status = RepoStatus::default();
+    for row in raw.split_terminator('\0') {
+        let bytes = row.as_bytes();
+        let (Some(&x), Some(&y), Some(&sep)) = (bytes.first(), bytes.get(1), bytes.get(2)) else {
+            continue;
+        };
+        if sep != b' ' {
+            continue;
+        }
+        let Some(path) = row.get(3..) else {
+            continue;
+        };
+        if path.is_empty() {
+            continue;
+        }
+        let is_dir_marker = path.ends_with('/');
+        let normalized = path.trim_end_matches('/');
+        if normalized.is_empty() {
+            continue;
+        }
+        if (x, y) == (b'!', b'!') {
+            repo_status.ignored.insert(normalized.to_owned());
+            if is_dir_marker {
+                repo_status.ignored_dirs.insert(normalized.to_owned());
+            }
+            continue;
+        }
+        if changes.len() < 200 {
+            let xy = row.get(..2).map_or("", str::trim);
+            changes.push(json!({
+                "path": path,
+                "status": xy,
+                "counts": counts.get(path),
+            }));
+        }
+        let kind = classify_porcelain(x, y);
+        repo_status
+            .entries
+            .entry(normalized.to_owned())
+            .and_modify(|existing| *existing = FileStatus::merge(Some(*existing), kind))
+            .or_insert(kind);
+        if kind == FileStatus::Untracked && is_dir_marker {
+            repo_status.untracked_dirs.insert(normalized.to_owned());
+        }
+        let rolled = kind.rollup();
+        let mut prefix = normalized;
+        while let Some((parent, _)) = prefix.rsplit_once('/') {
+            repo_status
+                .dirs
+                .entry(parent.to_owned())
+                .and_modify(|existing| *existing = FileStatus::merge(Some(*existing), rolled))
+                .or_insert(rolled);
+            prefix = parent;
+        }
+    }
+    (changes, repo_status)
+}
+
+fn checkout_data(repo: &Path, deadline: Instant) -> CheckoutData {
     let counts = checkout_counts(repo, deadline);
-    let changes = read(&["status", "--porcelain=v1", "--no-renames", "-z"]).map(|status| {
-        status.split_terminator('\0').take(200).filter_map(|row| {
-            let path = row.get(3..)?;
-            Some(json!({ "path": path, "status": row.get(..2)?.trim(), "counts": counts.get(path) }))
-        }).collect::<Vec<_>>()
+    let raw_status = git(
+        repo,
+        &[
+            "status",
+            "--porcelain=v1",
+            "--no-renames",
+            "-z",
+            "--ignored=matching",
+        ],
+        deadline,
+    )
+    .or_else(|| {
+        git(
+            repo,
+            &["status", "--porcelain=v1", "--no-renames", "-z"],
+            deadline,
+        )
     });
+    let (changes, status) = match raw_status {
+        Some(raw) => {
+            let (changes, status) = parse_status(&raw, &counts);
+            (Some(changes), status)
+        }
+        None => (None, RepoStatus::default()),
+    };
+    CheckoutData {
+        counts,
+        changes,
+        status,
+    }
+}
+
+fn checkout_details(repo: &Path, data: &CheckoutData, deadline: Instant) -> Value {
+    let read = |args: &[&str]| git(repo, args, deadline);
     let log = read(&["log", "-60", "--format=%H%x1f%h%x1f%P%x1f%an%x1f%s%x1e"]).map(|log| {
         log.split('\x1e')
             .map(|record| record.trim_start_matches('\n'))
@@ -270,22 +472,32 @@ fn checkout_details(repo: &Path, deadline: Instant) -> Value {
     });
     let branch = read(&["symbolic-ref", "--quiet", "--short", "HEAD"])
         .or_else(|| read(&["rev-parse", "--short", "HEAD"]));
-    json!({ "path": repo, "branch": branch.as_deref().map(str::trim_end), "changes": changes, "log": log })
+    json!({
+        "path": repo,
+        "branch": branch.as_deref().map(str::trim_end),
+        "changes": data.changes,
+        "log": log,
+    })
 }
 
 fn files(
     root: &Path,
     directory: &str,
     repository: Option<&Path>,
-    counts: &HashMap<String, (String, String)>,
+    data: Option<&CheckoutData>,
 ) -> Option<Vec<Value>> {
     let root = root.canonicalize().ok()?;
     let dir = root.join(directory).canonicalize().ok()?;
     if !dir.starts_with(&root) {
         return None;
     }
-    let repository = repository.and_then(|path| path.canonicalize().ok());
-    let mut entries: Vec<_> = fs::read_dir(dir)
+    let dir_in_repo = repository
+        .and_then(|path| path.canonicalize().ok())
+        .and_then(|repo| {
+            let rel = dir.strip_prefix(&repo).ok()?;
+            Some(rel.to_string_lossy().replace('\\', "/"))
+        });
+    let mut entries: Vec<_> = fs::read_dir(&dir)
         .ok()?
         .take(256)
         .flatten()
@@ -301,12 +513,23 @@ fn files(
             .into_iter()
             .map(|(file, name)| {
                 let relative = Path::new(directory).join(&name);
+                let repo_rel = dir_in_repo.as_deref().map(|prefix| {
+                    if prefix.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{prefix}/{name}")
+                    }
+                });
                 let change = file
+                    .then(|| data?.counts.get(repo_rel.as_deref()?))
+                    .flatten();
+                let ignored = repo_rel
+                    .as_deref()
+                    .is_some_and(|rel| data.is_some_and(|d| d.status.is_ignored(rel)));
+                let git_status = (!ignored)
                     .then(|| {
-                        let repository = repository.as_ref()?;
-                        let path = root.join(&relative).canonicalize().ok()?;
-                        let relative = path.strip_prefix(repository).ok()?;
-                        counts.get(&relative.to_string_lossy().replace('\\', "/"))
+                        let rel = repo_rel.as_deref()?;
+                        data?.status.status_of(rel, !file).map(FileStatus::code)
                     })
                     .flatten();
                 json!({
@@ -315,6 +538,8 @@ fn files(
                     "relative": relative,
                     "added": change.map(|counts| counts.0.as_str()),
                     "removed": change.map(|counts| counts.1.as_str()),
+                    "git_status": git_status,
+                    "ignored": ignored.then_some(true),
                 })
             })
             .collect(),
@@ -329,7 +554,10 @@ fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
         .iter()
         .find(|repo| repo.as_path() == Path::new(wanted))
         .or_else(|| repos.first());
-    let git = selected.map(|repo| checkout_details(repo, deadline));
+    let selected_data = selected.map(|repo| checkout_data(repo, deadline));
+    let git = selected
+        .zip(selected_data.as_ref())
+        .map(|(repo, data)| checkout_details(repo, data, deadline));
     let browsed = root.join(directory).canonicalize().ok();
     let files_repo = browsed.as_ref().and_then(|dir| {
         repos
@@ -337,10 +565,21 @@ fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
             .filter(|repo| repo.canonicalize().is_ok_and(|repo| dir.starts_with(repo)))
             .max_by_key(|repo| repo.components().count())
     });
-    let counts = files_repo
-        .map(|repo| checkout_counts(repo, deadline))
-        .unwrap_or_default();
-    let files = files(root, directory, files_repo.map(PathBuf::as_path), &counts);
+    let owned_files_data;
+    let files_data = match (files_repo, selected, selected_data.as_ref()) {
+        (Some(repo), Some(sel), Some(data)) if repo == sel => Some(data),
+        (Some(repo), _, _) => {
+            owned_files_data = checkout_data(repo, deadline);
+            Some(&owned_files_data)
+        }
+        (None, _, _) => None,
+    };
+    let files = files(
+        root,
+        directory,
+        files_repo.map(PathBuf::as_path),
+        files_data,
+    );
     json!({ "scope": scope, "repos": repos, "git": git, "files": files,
         "directory": directory, "parent": Path::new(directory).parent() })
 }

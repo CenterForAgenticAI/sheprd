@@ -91,6 +91,12 @@ for name in ["Sheprd", "Sheprd-worktree"] {
   for appearance in ["NSAppearanceNameAqua", "NSAppearanceNameDarkAqua"] {
     precondition(entries.contains { $0["Name"] as? String == "Sheprd" && $0["Appearance"] as? String == appearance },
                  "Missing \(appearance) catalog variant")
+    let group = entries.first { $0["AssetType"] as? String == "IconGroup" && $0["Appearance"] as? String == appearance }
+    let layers = group?["Layers"] as? [[String: Any]]
+    let isEmber = name == "Sheprd" && appearance == "NSAppearanceNameDarkAqua"
+    let vector = isEmber ? "Sheprd_Assets/ember" : "Sheprd_Assets/paw"
+    precondition(layers?.contains { $0["Name"] as? String == vector } == true,
+                 "\(name) must use \(vector) for \(appearance)")
   }
 }
 print("PASS: both compiled catalogs contain Sheprd paw vectors and light/dark variants")

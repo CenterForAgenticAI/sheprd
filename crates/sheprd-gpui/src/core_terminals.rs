@@ -45,6 +45,8 @@ mod provider;
 pub(crate) mod recent;
 mod recovery;
 mod requests;
+#[cfg(feature = "rex")]
+mod rex;
 mod screen;
 mod selection;
 mod session;
@@ -70,11 +72,13 @@ pub(crate) use checkouts::CachedCheckouts;
 pub(crate) use commands::acts_on_panes;
 pub(crate) use error::Error;
 pub(crate) use fallback::Holder;
-pub(crate) use hosts::Host;
+pub(crate) use hosts::{Host, target_supports_tmux};
 pub(crate) use hub::{Hub, Start, State, restart_local};
+pub(crate) use infos::TmuxState;
 pub(crate) use sheprd_session::panes;
 #[cfg(test)]
 pub(crate) use spaces::edits_for_test as spaces_edits_for_test;
+pub(crate) use start::StartReply;
 pub(crate) use view::{CoreTerminalView, LinkClick, Look};
 pub(crate) use workspaces::kept_label;
 
@@ -145,6 +149,7 @@ struct Wanted {
     spawn: Spawn,
     file: Option<start::Handoff>,
     backend: TerminalBackend,
+    notify: Option<std::sync::mpsc::SyncSender<StartReply>>,
 }
 
 /// One tab's panes as the window holds them. The tab's saved location
@@ -446,6 +451,8 @@ pub(crate) struct CoreTerminals {
     remote: HashMap<Scope, hosts::Remote>,
     /// A shell starting, and what for.
     starting: Option<start::Starting>,
+    /// One-shot reply channel handed to the next queued `Wanted` start.
+    next_start_reply: Option<std::sync::mpsc::SyncSender<StartReply>>,
     /// Keeps queued spawns in `wanted` during unit tests so providers such as
     /// local tmux do not launch real child processes.
     #[cfg(test)]
@@ -493,26 +500,6 @@ impl CoreTerminals {
             .filter(|shown| shown.holds_chats() && shown.host == Host::Local)
             .flat_map(|shown| shown.panes.terminals())
             .filter_map(|terminal| self.infos.get(terminal))
-    }
-
-    /// What `host`'s core last reported of `terminal`, while it answers. A
-    /// lost core's last list may name agents that have since stopped, so
-    /// none is reported until it answers again.
-    pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        if terminal.is_tmux() {
-            self.infos_of(host)?.tmux_available().then_some(())?;
-        } else {
-            self.backend_of(host)?;
-        }
-        self.listed(host, terminal)
-    }
-
-    /// `host`'s last list of `terminal`, found by its address or by its name.
-    /// A restart that finds the stand-in shell still live reuses it under the
-    /// name it was spawned with, so the window holds a name no address key
-    /// answers to; every other pane is held by the address the core gave it.
-    fn listed(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        self.infos_of(host)?.named(terminal)
     }
 
     /// The session over the core whose workspaces `scope` names, while the
@@ -575,10 +562,16 @@ impl CoreTerminals {
     /// The tab whose panes hold `terminal` of this computer's core, among
     /// tabs that hold chats. Another host's `t1` is another terminal.
     pub(crate) fn tab_of(&self, terminal: &TerminalId) -> Option<TabId> {
+        self.tab_of_on(&Host::Local, terminal)
+    }
+
+    /// The tab whose panes hold `terminal` on `host`'s core, among tabs that
+    /// hold chats.
+    pub(crate) fn tab_of_on(&self, host: &Host, terminal: &TerminalId) -> Option<TabId> {
         self.tabs
             .iter()
             .find(|(_, shown)| {
-                shown.host == Host::Local && shown.holds_chats() && shown.panes.contains(terminal)
+                shown.host == *host && shown.holds_chats() && shown.panes.contains(terminal)
             })
             .map(|(id, _)| *id)
     }
@@ -773,12 +766,14 @@ impl SheprdWindow {
                 .take()
                 .map(|brief| start::Handoff::Brief(crate::chat::brief::Unread::new(brief)))
         });
+        let notify = self.core_terminals.next_start_reply.take();
         self.core_terminals.wanted.push_back(Wanted {
             purpose,
             host,
             spawn,
             file,
             backend,
+            notify,
         });
         self.start_core_shell();
         true
@@ -839,6 +834,7 @@ impl SheprdWindow {
             }
         }
         self.poll_core_fallback(cx);
+        self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
         // The stand-in shell rings only while its workspace is shown, as a
         // tab does; its clipboard writes land either way.
@@ -853,6 +849,8 @@ impl SheprdWindow {
         self.poll_core_edits(cx);
         self.sync_shared_spaces(cx);
         self.sync_herdr_app(cx);
+        #[cfg(feature = "rex")]
+        self.sync_rex(cx);
         self.flash_herdr_app_refused(cx);
         // While a phone may start work here, this computer's core is joined
         // (never started) to see it, with or without a tab of its own.
@@ -936,51 +934,6 @@ impl SheprdWindow {
     pub(crate) fn core_pane_view(&self, tab: TabId) -> Option<&Entity<CoreTerminalView>> {
         let active = &self.core_terminals.tabs.get(&tab)?.active;
         self.core_terminals.views.get(&(tab, active.clone()))
-    }
-
-    /// How the window draws terminals, for its herdr-core views.
-    pub(crate) fn core_look(&self) -> Look {
-        let shared = self.settings.shared.as_ref();
-        Look {
-            background: self.fill().base(self.terminal_theme().background),
-            cell_height: self.config.terminal.line_height(),
-            cell_width: self.cell_width,
-            chrome: std::rc::Rc::new(view::Chrome {
-                theme: self.theme.clone(),
-                ui: self.config.ui.clone(),
-            }),
-            copy_on_select: shared.is_none_or(|shared| shared.copy_on_select),
-            font: self.config.terminal.font(),
-            ground: self.ground(),
-            keep_selection: self.config.keep_selection_after_copy,
-            option_as_alt: self.config.option_as_alt,
-            padding: self.config.terminal_padding,
-            right_click_passthrough: shared
-                .map(|shared| shared.right_click_passthrough)
-                .unwrap_or_default(),
-            scroll_lines: shared.map_or(
-                crate::herdr_settings::DEFAULT_MOUSE_SCROLL_LINES,
-                |shared| shared.mouse_scroll_lines,
-            ),
-            smooth_scroll: self.config.smooth_scroll,
-        }
-    }
-
-    /// Keeps every view drawing as the window does after a font, theme, or
-    /// option change.
-    fn refresh_core_looks(&mut self, cx: &mut Context<Self>) {
-        if self.core_terminals.shown().next().is_none() {
-            return;
-        }
-        let look = self.core_look();
-        if self.core_terminals.look.as_ref() == Some(&look) {
-            return;
-        }
-        let views: Vec<Entity<CoreTerminalView>> = self.core_terminals.shown().cloned().collect();
-        for view in views {
-            view.update(cx, |view, cx| view.set_look(look.clone(), cx));
-        }
-        self.core_terminals.look = Some(look);
     }
 }
 

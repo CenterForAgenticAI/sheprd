@@ -23,13 +23,42 @@ func run(_ executable: String, _ arguments: [String], quiet: Bool = false) throw
 }
 
 func artwork(_ name: String, worktree: Bool) throws -> String {
+  try artwork(name, gradient: worktree ? ("#df4b62", "#991f43") : nil)
+}
+
+/// `name` with its orange gradient replaced by `gradient`, when given.
+func artwork(_ name: String, gradient: (String, String)?) throws -> String {
   let source = try String(contentsOf: assets.appendingPathComponent(name), encoding: .utf8)
   // Preserve the cream paw and its antialiasing. A luminance mapping also
   // recolors the foreground and loses the mark's contrast.
-  return worktree
-    ? source.replacingOccurrences(of: "#f39a5a", with: "#df4b62")
-      .replacingOccurrences(of: "#d65f2a", with: "#991f43")
-    : source
+  guard let (light, dark) = gradient else { return source }
+  return source.replacingOccurrences(of: "#f39a5a", with: light)
+    .replacingOccurrences(of: "#d65f2a", with: dark)
+}
+
+/// The demo app's Dock icon and About image: the same paw on violet, the
+/// demo banner's color, so the demo is never mistaken for the real app.
+func renderDemo() throws {
+  let source = try artwork("sheprd-icon.svg", gradient: ("#8b7bff", "#4b3bc4"))
+  try render(source, pixels: 1024, macOS: true)
+    .write(to: assets.appendingPathComponent("sheprd-demo-1024.png"))
+  let iconset = temporary.appendingPathComponent("Sheprd-demo.iconset")
+  try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+  for size in [16, 32, 128, 256, 512] {
+    for scale in [1, 2] {
+      let suffix = scale == 2 ? "@2x" : ""
+      try render(source, pixels: size * scale, macOS: true)
+        .write(to: iconset.appendingPathComponent("icon_\(size)x\(size)\(suffix).png"))
+    }
+  }
+  try run("/usr/bin/iconutil", ["-c", "icns", iconset.path, "-o", assets.appendingPathComponent("Sheprd-demo.icns").path])
+  print("Generated assets/icons/Sheprd-demo.icns")
+}
+
+// `swift scripts/generate-icons.swift demo` renders only the demo icon.
+if CommandLine.arguments.dropFirst().first == "demo" {
+  try renderDemo()
+  exit(0)
 }
 
 func render(_ source: String, pixels: Int, macOS: Bool) throws -> Data {
@@ -50,17 +79,28 @@ func render(_ source: String, pixels: Int, macOS: Bool) throws -> Data {
   return png
 }
 
-// Icon Composer keeps the original gradient and cream mark as a full-bleed
-// vector layer. The system supplies its mask; no extra glass/shadow treatment.
+// Icon Composer selects the full-bleed vector for the system's icon appearance.
+// macOS supplies the mask; no extra glass/shadow treatment.
 func compileAssetCatalog(name: String, worktree: Bool) throws {
   let document = temporary.appendingPathComponent("\(name)/Sheprd.icon")
   try FileManager.default.createDirectory(at: document.appendingPathComponent("Assets"), withIntermediateDirectories: true)
   try artwork("sheprd-avatar.svg", worktree: worktree)
     .write(to: document.appendingPathComponent("Assets/paw.svg"), atomically: true, encoding: .utf8)
+  var layer: [String: Any] = ["glass": false, "name": "Sheprd paw"]
+  if worktree {
+    layer["image-name"] = "paw.svg"
+  } else {
+    try FileManager.default.copyItem(at: assets.appendingPathComponent("sheprd-ember.svg"),
+                                     to: document.appendingPathComponent("Assets/ember.svg"))
+    layer["image-name-specializations"] = [
+      ["value": "paw.svg"],
+      ["appearance": "dark", "value": "ember.svg"],
+    ]
+  }
   let manifest: [String: Any] = [
     "fill": ["solid": worktree ? "srgb:0.60000,0.12157,0.26275,1.00000" : "srgb:0.83922,0.37255,0.16471,1.00000"],
     "groups": [[
-      "layers": [["glass": false, "image-name": "paw.svg", "name": "Sheprd paw"]],
+      "layers": [layer],
       "shadow": ["kind": "none", "opacity": 0.0],
       "specular": false,
       "translucency": ["enabled": false, "value": 0.0],
@@ -104,6 +144,8 @@ for worktree in [false, true] {
   print("Generated assets/icons/\(name).icns")
   try compileAssetCatalog(name: name, worktree: worktree)
 }
+
+try renderDemo()
 
 for name in ["sheprd-avatar", "sheprd-icon-badge", "sheprd-github-app", "sheprd-github-app-transparent"] {
   try render(artwork("\(name).svg", worktree: false), pixels: 1024, macOS: false)

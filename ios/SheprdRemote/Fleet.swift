@@ -36,7 +36,12 @@ final class Fleet {
         var needsUpdate: Bool { !stale && home?.needsUpdate == true }
     }
 
-    private(set) var machines: [Machine] = []
+    private(set) var machines: [Machine] = [] {
+        didSet { signals.update(from: machines) }
+    }
+    /// Low-frequency, value-deduplicated signals derived from `machines`
+    /// so root/toolbar SwiftUI views never invalidate on routine status ticks.
+    @ObservationIgnored let signals = FleetSignals()
     /// How each computer's addresses fared in its link's latest race, apart
     /// from `machines` so a retry redraws only the computer's page.
     private(set) var attempts: [String: AddressAttempts] = [:]
@@ -45,6 +50,8 @@ final class Fleet {
     /// The demo's computers are shown (`DemoFleet`), as none is paired.
     private(set) var demo = false
     private var drafts = DraftMarks<PaneKey>()
+    var pendingFavorites = PendingFavorites<PaneKey>()
+    @ObservationIgnored var favoriteWaiters: [PaneKey: [(UInt64, CheckedContinuation<Void, Error>)]] = [:]
     private var links: [String: ComputerLink] = [:]
     private var readers: [String: Task<Void, Never>] = [:]
     private var chats: [PaneKey: ChatStore] = [:]
@@ -139,6 +146,7 @@ final class Fleet {
             cache.clear(machine.id)
             unreported[machine.id] = nil
             drafts.forget { $0.device == machine.id }
+            forgetFavorites(for: machine.id)
             seededQuestions = seededQuestions.filter { $0.key.device != machine.id }
         }
         machines = computers.map { computer in
@@ -274,6 +282,8 @@ final class Fleet {
             (machine.home?.workspaces ?? []).flatMap { workspace in
                 workspace.chats.map { chat in
                     let key = PaneKey(device: machine.computer.device, pane: chat.pane)
+                    var chat = chat
+                    chat.favorite = pendingFavorites.favorite(for: key, server: chat.favorite == true)
                     let answered = chat.summary?.question.map { pending.answered(key, permission: $0.id) } ?? false
                     let ended = chat.summary?.lastTurnEndedMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
                     return ChatItem(
@@ -292,9 +302,21 @@ final class Fleet {
     var terminalItems: [TerminalItem] {
         machines.flatMap { machine in
             (machine.home?.workspaces ?? []).flatMap { workspace in
-                workspace.terminals.map { TerminalItem(computer: machine.computer, workspace: workspace, terminal: $0) }
+                workspace.terminals.map { terminal in
+                    var terminal = terminal
+                    if let pane = terminal.agent?.pane {
+                        let key = PaneKey(device: machine.computer.device, pane: pane)
+                        let favorite = pendingFavorites.favorite(for: key, server: terminal.agent?.favorite == true)
+                        terminal.agent?.favorite = favorite
+                    }
+                    return TerminalItem(computer: machine.computer, workspace: workspace, terminal: terminal)
+                }
             }
         }
+    }
+
+    func setDemoFavorite(_ favorite: Bool, for key: PaneKey) {
+        DemoFleet.setFavorite(favorite, for: key, in: &machines)
     }
 
     /// Terminal tabs with an agent in them, listed beside the chats.
@@ -894,6 +916,7 @@ final class Fleet {
             if machines[index].watching, machines[index].home?.sameApartFromLoad(home) == true {
                 let now = Date.now
                 machines[index].home = home
+                settleFavorites(for: device, home: home)
                 machines[index].updated = now
                 if FleetHealth.shouldPersistLastSeen(lastSaved: machines[index].lastSeenSaved, now: now) {
                     machines[index].lastSeenSaved = now
@@ -909,6 +932,7 @@ final class Fleet {
                 if machines[index].answers != before { cache.save(answers: machines[index].answers, device: device) }
             }
             machines[index].home = home
+            settleFavorites(for: device, home: home)
             machines[index].stale = false
             machines[index].watching = true
             machines[index].updated = now

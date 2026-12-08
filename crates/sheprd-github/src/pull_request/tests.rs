@@ -34,6 +34,7 @@ mod moved_repository;
 mod remote_paths;
 mod responses;
 mod reused_branch;
+mod review_threads;
 mod routing;
 mod unopened;
 mod upstream;

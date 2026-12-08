@@ -228,7 +228,7 @@ pub(crate) fn follow_settings(
         return;
     }
     sync_service(cx);
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     if after.system && !before.system {
         crate::app_badge::ask_permission();
     }
@@ -271,6 +271,12 @@ pub(crate) fn open_waiting_click(cx: &mut App) {
     if open_in_a_window(&terminal, cx) {
         cx.global_mut::<Background>().click = None;
     }
+}
+
+#[cfg(test)]
+pub(crate) fn waiting_click_for_test(cx: &App) -> Option<TerminalId> {
+    cx.try_global::<Background>()
+        .and_then(|background| background.click.as_ref().map(|(id, _)| id.clone()))
 }
 
 fn open_in_a_window(terminal: &TerminalId, cx: &mut App) -> bool {

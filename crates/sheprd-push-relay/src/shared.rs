@@ -1,6 +1,6 @@
 //! One ephemeral coordinator per opted-in phone generation. Serialize APNs
 //! delivery per card, including start acknowledgement and late token binding.
-use crate::{apps::AppId, relay::Reply};
+use crate::{apps::AppId, handle::Platform, relay::Reply};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::json;
@@ -13,13 +13,13 @@ use std::{
 use tokio::sync::Mutex as AsyncMutex;
 
 const LIFETIME: u64 = 8 * 3600;
-/// The most cards one app keeps at once. Each app (and FCM) has its own
-/// budget, so one app's users cannot fill another's: with at most
-/// `MAX_APPS` apps, the relay keeps at most that many budgets.
+/// The most cards one app keeps at once. Each app on each platform has its own
+/// budget, so one app's users cannot fill another's: with at most `MAX_APPS`
+/// apps per platform, the relay keeps at most that many budgets.
 pub(crate) const MAX_CARDS: usize = 1024;
 type Entry = Arc<AsyncMutex<Card>>;
-/// Whose cards: an APNs app, or `None` for FCM.
-type Scope = Option<AppId>;
+/// Whose cards: an app on its push platform.
+type Scope = (Platform, AppId);
 /// One scope's cards by group, each with when it was last used.
 type Cards = HashMap<String, (u64, Entry)>;
 

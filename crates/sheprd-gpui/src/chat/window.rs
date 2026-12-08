@@ -17,6 +17,7 @@ use std::time::Instant;
 
 mod attachments;
 mod menu_keys;
+pub(super) mod space_title;
 pub(super) mod visuals;
 
 impl SheprdWindow {
@@ -159,6 +160,7 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
         self.poll_chat_components(window, cx);
@@ -473,15 +475,15 @@ impl SheprdWindow {
     }
 
     /// Sends `command` to `pane_id` only if its attached chat still matches
-    /// `target`, returning the submission result so callers such as the Command
-    /// Deck do not mark failed sends as answered.
-    pub(crate) fn chat_send_checked(
+    /// `target`, returning the command id so callers such as `chat switch`
+    /// can wait for the matching `Ack`.
+    pub(crate) fn chat_send_tracked(
         &mut self,
         pane_id: &str,
         target: &super::Target,
         command: Command,
         cx: &mut Context<Self>,
-    ) -> super::Result<()> {
+    ) -> super::Result<sheprd_chat_protocol::CommandId> {
         self.remember_chat_mode(pane_id, &command, cx);
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return Err(super::Error::NotAttached);
@@ -493,6 +495,20 @@ impl SheprdWindow {
         pane.error = result.as_ref().err().map(|error| error.localize());
         cx.notify();
         result
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the submission result so callers such as the Command
+    /// Deck do not mark failed sends as answered.
+    pub(crate) fn chat_send_checked(
+        &mut self,
+        pane_id: &str,
+        target: &super::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> super::Result<()> {
+        self.chat_send_tracked(pane_id, target, command, cx)
+            .map(|_| ())
     }
 
     /// Enter sends the draft, Shift-Enter starts a new line of it, and
@@ -909,7 +925,7 @@ impl SheprdWindow {
             origin,
             text,
         }) {
-            Ok(()) => {
+            Ok(_) => {
                 pane.error = None;
                 pane.attachments.clear();
                 input.update(cx, |input, cx| input.clear(cx));

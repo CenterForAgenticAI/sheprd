@@ -442,14 +442,19 @@ impl CoreTerminalView {
                 .flatten();
             let touched_frame = pending.touches_frame();
             let (bells, clipboard) = self.screen.apply_pending(pending);
+            let notification = self.screen.notification.take();
             if touched_frame {
                 self.frame_generation = self.frame_generation.wrapping_add(1);
                 self.sleeping = None;
             }
-            // A mirror only watches; the tab driving the terminal rings and
-            // copies.
+            // A mirror only watches; the tab driving the terminal rings,
+            // notifies, and copies.
             if !self.observe {
-                self.effects.merge(Effects { bells, clipboard });
+                self.effects.merge(Effects {
+                    bells,
+                    clipboard,
+                    notification,
+                });
             }
             if self.screen.failure.is_some() && self.terminal().is_tmux() {
                 self.stale = true;

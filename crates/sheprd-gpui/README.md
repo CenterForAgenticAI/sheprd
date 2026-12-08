@@ -391,16 +391,18 @@ edits only the local catalog: the host's own Herdr keeps running. When the
 device has its own GitHub sign-in, the confirmation also offers to delete it,
 since its account panel goes away with the device. Local's menu offers neither.
 
-**Pause device**, in the same menu of an SSH or cloud device, keeps the device
+The power switch in the header of an SSH or cloud device's menu (**Pause device** / **Resume device**) keeps the device
 listed but stops connecting to it: its header turns grey and says *paused*,
-its workspaces leave the sidebar, and nothing on it notifies. Choosing it
-again resumes the connection. It is the catalog's `enabled` flag, so an SSH
+its workspaces leave the sidebar, and nothing on it notifies. Switching it
+back on resumes the connection. It is the catalog's `enabled` flag, so an SSH
 device's pause is `herdr machine disable` (resume, `enable`); the host's own
 Herdr and its terminals keep running either way. When devices are grouped by
 tag, each section heading also offers a pause/resume button that pauses or
-resumes every saved SSH and cloud device in that group at once.
-`sheprd host pause|resume HOST` and `sheprd host pause|resume --tag TAG` do
-the same from a pane.
+resumes every saved SSH and cloud device in that group at once. The sidebar
+heading and Local's context menu also offer **Pause all but local** to pause or
+resume every saved remote device at once while leaving Local connected.
+`sheprd host pause|resume HOST`, `sheprd host pause|resume --tag TAG`, and
+`sheprd host pause|resume --all` do the same from a pane.
 
 A cloud device's header (Azure, Boat, boxd, Coder, Container, Daytona,
 OpenSandbox, Railway, or Sprites) has a menu too: **Rename…** changes the name the sidebar
@@ -1242,6 +1244,16 @@ commit, and has no agent working or waiting on a prompt. A repository with an
 archive script is left for the delete dialog. The focused workspace opens that
 dialog instead of being removed. The branch is not deleted, and a checkout
 the daemon finds dirty is never force removed.
+Set `auto_pull = true` (**Settings > General > Automatically pull remote Git
+changes**) to periodically fetch configured remotes and fast-forward the main
+branch and all other local branches with a configured upstream in open local
+repositories. Checked-out branches (in the main checkout or linked worktrees)
+fast-forward only when their working tree has no tracked changes, no Git
+operation is in progress, and no agent is working or waiting in that workspace;
+non-checked-out local branches update atomically when strictly behind their
+upstream. Diverged branches and branches with local commits are never
+rewritten. Because commits pushed by anyone with write access to those remotes
+are applied without asking, this setting is off by default.
 To clean up once without turning that on, click the sparkles button beside the
 sidebar's Spaces heading, shown while the selected device has merged
 worktrees, or run **Remove Merged Worktrees** (`remove_merged_worktrees`) from
@@ -1544,11 +1556,13 @@ graphics) to 4.5:1 (the level for text), lifts dim labels to it too, and makes
 selected rows stand further off the surface. Terminal output is never
 adjusted; programs keep the colors they asked for.
 
-On Windows, top-level `accent = "system"` takes the app's own accent (the
-current tab, selected rows, focus marks) from **Settings > Personalization >
-Colors** instead of the theme. It is read whenever a theme loads, so a new
-accent shows at the next theme or appearance change, or the next start. Other
-platforms keep the theme's accent.
+On Windows and Linux, top-level `accent = "system"` takes the app's own accent
+(the current tab, selected rows, focus marks) from the desktop instead of the
+theme: **Settings > Personalization > Colors** on Windows (read whenever a theme
+loads), and the Freedesktop Settings portal (`org.freedesktop.appearance` →
+`accent-color`, read off the UI thread and updated live on `SettingChanged`) on
+Linux. Other platforms, and Linux desktops without a portal accent color, keep
+the theme's accent.
 
 **Settings > Theme > Window** offers three backdrop tiles: **Solid** (the
 default), **Translucent**, and **Picture**, each showing only its own controls.
@@ -5643,8 +5657,11 @@ Apps > Startup** can switch the entry off without removing it (a mark under
 `Explorer\StartupApproved\Run`). The app never overrides that: the row then
 says where to turn it back on. The installer's uninstaller removes both values;
 an `install.ps1` copy has no uninstaller, so turn the setting off before
-deleting its folder. macOS and Linux have no launch-at-login setting yet
-(`src/launch_at_login.rs`).
+deleting its folder. On Linux, the same setting writes and removes an XDG
+Autostart desktop entry at `$XDG_CONFIG_HOME/autostart/org.sheprd.Sheprd.desktop`
+(falling back to `~/.config/autostart/org.sheprd.Sheprd.desktop`), treating
+`Hidden=true` or `X-GNOME-Autostart-enabled=false` as off. macOS has no
+launch-at-login setting yet (`src/launch_at_login.rs`).
 
 The app runs once per user. A plain second launch, such as the Start menu
 entry or the launcher with no link, sends `app focus` over the control pipe,

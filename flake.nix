@@ -110,6 +110,7 @@
               ./scripts/release/herdr-core.json
               # The Linux guest agent a virtual machine seed installs is compiled in.
               ./linux/sheprd-machine-agent/agent.py
+              ./linux/sheprd-machine-agent/stream.py
               ./linux/sheprd-machine-agent/wayland.py
             ];
           };

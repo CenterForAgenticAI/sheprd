@@ -11,9 +11,10 @@ if (file("google-services.json").exists()) {
 
 android {
     namespace = "org.sheprd.remote"
-    compileSdk = 35
+    compileSdk = 36
 
     val ciVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+    val ciPlayVersionCode = System.getenv("ANDROID_PLAY_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: ciVersionCode
     val ciVersionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
     val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -28,7 +29,7 @@ android {
     defaultConfig {
         applicationId = "org.sheprd.remote"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = ciVersionCode
         versionName = ciVersionName
 
@@ -53,6 +54,20 @@ android {
         }
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            versionCode = ciPlayVersionCode
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "false")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -68,6 +83,16 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+        }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-perf"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
         }
     }
 
@@ -96,6 +121,10 @@ android {
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
 dependencies {
@@ -140,6 +169,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.okhttp)
     implementation(libs.bouncycastle.prov)
     implementation(libs.kotlinx.coroutines.android)

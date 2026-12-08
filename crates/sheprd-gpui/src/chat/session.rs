@@ -8,13 +8,16 @@ use sheprd_chat_protocol::{
     Change, ClientMessage, Command, CommandId, Cursor, EntryId, Rejection, ServerMessage,
     Transcript, VERSION,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// Connections a command reaches before it is given up: a program that
 /// drops the connection on a command it cannot read would otherwise get it
 /// again on every reconnect and never come back. Only connections the
 /// program greeted count, so an outage alone never drops a prompt.
 const SENDS: u8 = 2;
+/// Recent command acknowledgements kept for callers waiting on a specific
+/// `CommandId` (such as `sheprd chat switch`).
+const MAX_ACKS: usize = 64;
 
 /// A command sent and not yet acknowledged, resent on a new connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +44,8 @@ pub(crate) enum HistoryState {
 
 #[derive(Debug, Default)]
 pub(crate) struct Session {
+    /// Recent command acknowledgements, bounded by [`MAX_ACKS`].
+    acks: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent the program greeted with, until a transcript names one.
     agent: String,
     /// The last change applied, or `None` when the next connection must
@@ -63,6 +68,9 @@ pub(crate) struct Session {
     revision: u64,
     /// Snapshots applied, so the view starts its list over after one.
     snapshots: u64,
+    /// Bumped only when the agent's visible title or live activity summary may
+    /// have changed (not on streaming token appends or unrelated metadata).
+    summary_revision: u64,
     /// Whether a snapshot brought a different last entry than the session
     /// held, until the view takes it.
     tail_changed: bool,
@@ -152,6 +160,7 @@ impl Session {
             return false;
         }
         self.transcript.status = status;
+        self.summary_revision += 1;
         true
     }
 
@@ -167,6 +176,20 @@ impl Session {
         self.rejection
     }
 
+    /// Takes the acknowledgement recorded for `id`, once the program answered
+    /// (or after a resend gave up on it).
+    pub(crate) fn take_ack(&mut self, id: CommandId) -> Option<Option<Rejection>> {
+        let index = self.acks.iter().position(|(acked, _)| *acked == id)?;
+        self.acks.remove(index).map(|(_, rejected)| rejected)
+    }
+
+    fn record_ack(&mut self, id: CommandId, rejected: Option<Rejection>) {
+        if self.acks.len() >= MAX_ACKS {
+            self.acks.pop_front();
+        }
+        self.acks.push_back((id, rejected));
+    }
+
     pub(crate) fn snapshots(&self) -> u64 {
         self.snapshots
     }
@@ -175,6 +198,12 @@ impl Session {
     /// changes applied.
     pub(crate) fn changes(&self) -> (u64, u64) {
         (self.snapshots, self.revision)
+    }
+
+    /// Cheap fingerprint of fields that affect an agent's hosted title or live
+    /// activity summary, staying stable across streaming reply chunks.
+    pub(crate) fn summary_revision(&self) -> u64 {
+        self.summary_revision
     }
 
     /// Whether a snapshot changed the last entry since this was last asked.
@@ -218,10 +247,20 @@ impl Session {
     /// One that reached [`SENDS`] greeted connections, each of which ended
     /// without an answer, is given up and shown as refused.
     pub(crate) fn resend(&mut self) -> Vec<ClientMessage> {
-        let before = self.pending.len();
-        self.pending.retain(|pending| pending.sends < SENDS);
-        if self.pending.len() < before {
+        let mut dropped = Vec::new();
+        self.pending.retain(|pending| {
+            if pending.sends < SENDS {
+                true
+            } else {
+                dropped.push(pending.id);
+                false
+            }
+        });
+        if !dropped.is_empty() {
             self.rejection = Some(Rejection::Unsupported);
+            for id in dropped {
+                self.record_ack(id, Some(Rejection::Unsupported));
+            }
         }
         self.pending
             .iter()
@@ -281,6 +320,7 @@ impl Session {
                 self.cursor = Some(cursor);
                 self.revisions.clear();
                 self.snapshots += 1;
+                self.summary_revision += 1;
                 if preserved {
                     if matches!(self.history_state, HistoryState::Loading(_)) {
                         self.history_state = HistoryState::Available;
@@ -343,6 +383,7 @@ impl Session {
                     return Ok(true);
                 }
                 self.pending.retain(|pending| pending.id != id);
+                self.record_ack(id, rejected);
                 // Another client answering first is how a race ends, not
                 // a failure worth showing.
                 let shown = rejected.filter(|rejection| *rejection != Rejection::UnknownPermission);
@@ -454,6 +495,9 @@ impl Session {
 
     fn touch(&mut self, change: &Change) {
         self.revision += 1;
+        if self.affects_summary(change) {
+            self.summary_revision += 1;
+        }
         let id = match change {
             Change::Push { entry } | Change::Replace { entry } => entry.id,
             Change::Append { id, .. } => *id,
@@ -466,5 +510,24 @@ impl Session {
             _ => return,
         };
         self.revisions.insert(id, self.revision);
+    }
+
+    fn affects_summary(&self, change: &Change) -> bool {
+        match change {
+            Change::Push { entry } | Change::Replace { entry } => {
+                !matches!(entry.kind, sheprd_chat_protocol::EntryKind::Notice { .. })
+            }
+            Change::Append { id, .. } => self.transcript.entry(*id).is_some_and(|entry| {
+                matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. })
+            }),
+            Change::Status { .. }
+            | Change::PermissionAsked { .. }
+            | Change::PermissionResolved { .. }
+            | Change::Plan { .. }
+            | Change::Turn { .. }
+            | Change::Session { .. }
+            | Change::Activity { .. } => true,
+            _ => false,
+        }
     }
 }

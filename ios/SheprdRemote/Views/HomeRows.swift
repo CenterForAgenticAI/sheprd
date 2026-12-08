@@ -2,7 +2,7 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// A row of an agent list: a chat, or an agent in a terminal tab.
-enum HomeRow: Identifiable {
+enum HomeRow: Identifiable, Equatable {
     case chat(ChatItem)
     case agent(TerminalItem)
 

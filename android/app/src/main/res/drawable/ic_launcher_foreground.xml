@@ -1,10 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Official Sheprd cream paw derived from assets/icons/sheprd-icon-square.svg -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M34,36h40c3.31,0 6,2.69 6,6v24c0,3.31 -2.69,6 -6,6H34c-3.31,0 -6,-2.69 -6,-6V42c0,-3.31 2.69,-6 6,-6zM42,49l6,5 -6,5 2.5,2.5L53,54l-8.5,-7.5L42,49zM54,60h14v-3.5H54V60z" />
+    <group
+        android:scaleX="0.76"
+        android:scaleY="0.76"
+        android:translateX="16"
+        android:translateY="16">
+        <path
+            android:fillColor="#FFF8F0"
+            android:pathData="M50,50 C60,50 70,60 72,68 C74,76 68,80 61,79 C56,78 54,76 50,76 C46,76 44,78 39,79 C32,80 26,76 28,68 C30,60 40,50 50,50 Z" />
+        <group
+            android:pivotX="27"
+            android:pivotY="45"
+            android:rotation="-25">
+            <path
+                android:fillColor="#FFF8F0"
+                android:pathData="M20,45 A7,9 0 1,0 34,45 A7,9 0 1,0 20,45 Z" />
+        </group>
+        <group
+            android:pivotX="41"
+            android:pivotY="31"
+            android:rotation="-8">
+            <path
+                android:fillColor="#FFF8F0"
+                android:pathData="M34,31 A7,10 0 1,0 48,31 A7,10 0 1,0 34,31 Z" />
+        </group>
+        <group
+            android:pivotX="59"
+            android:pivotY="31"
+            android:rotation="8">
+            <path
+                android:fillColor="#FFF8F0"
+                android:pathData="M52,31 A7,10 0 1,0 66,31 A7,10 0 1,0 52,31 Z" />
+        </group>
+        <group
+            android:pivotX="73"
+            android:pivotY="45"
+            android:rotation="25">
+            <path
+                android:fillColor="#FFF8F0"
+                android:pathData="M66,45 A7,9 0 1,0 80,45 A7,9 0 1,0 66,45 Z" />
+        </group>
+    </group>
 </vector>

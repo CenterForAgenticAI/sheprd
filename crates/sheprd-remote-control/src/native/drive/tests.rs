@@ -154,6 +154,88 @@ fn a_note_names_the_asking_agents_chat_or_terminal_when_listed() {
 }
 
 #[test]
+fn a_paste_goes_verbatim_within_bounds_with_its_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let paste = |text: &str, from: Option<&str>| {
+        resolve(
+            &state,
+            Command::Paste {
+                text: text.into(),
+                from: from.map(Into::into),
+            },
+        )
+    };
+    // Whitespace and lines stay as given: it is pasted, not read.
+    assert_eq!(
+        paste("  token\nline 2 ", Some("p1")),
+        Ok(Drive::Paste {
+            text: "  token\nline 2 ".into(),
+            from: Some(Screen::Chat { pane: "p1".into() }),
+        })
+    );
+    assert_eq!(paste("", None), Err(Answer::Invalid));
+    assert_eq!(paste("a\0b", None), Err(Answer::Invalid));
+    assert_eq!(
+        paste(&"x".repeat(phone::MAX_PASTE_BYTES + 1), None),
+        Err(Answer::Invalid)
+    );
+    assert!(paste(&"x".repeat(phone::MAX_PASTE_BYTES), None).is_ok());
+    assert_eq!(
+        serde_json::to_value(Drive::Paste {
+            text: "abc".into(),
+            from: None,
+        })
+        .unwrap(),
+        json!({"command": "paste", "text": "abc"})
+    );
+}
+
+#[test]
+fn a_relay_goes_to_the_phone_with_a_token_only_over_tls() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let token = crate::control::relays::ListenToken::parse("0123456789abcdef-private").unwrap();
+    let add = |endpoint: &str, token: Option<&crate::control::relays::ListenToken>| {
+        resolve(
+            &state,
+            Command::AddRelay {
+                endpoint: endpoint.into(),
+                token: token.cloned(),
+                from: None,
+            },
+        )
+    };
+    assert_eq!(
+        add("relay.example.org", Some(&token)),
+        Ok(Drive::RequestRelay {
+            endpoint: "https://relay.example.org".into(),
+            token: Some(token.clone()),
+            from: None,
+        })
+    );
+    // No token given and none here: an open relay.
+    assert!(matches!(
+        add("https://open.example.org", None),
+        Ok(Drive::RequestRelay { token: None, .. })
+    ));
+    assert_eq!(
+        add("http://relay.example.org", Some(&token)),
+        Err(Answer::Invalid)
+    );
+    assert_eq!(add("not a relay", None), Err(Answer::Invalid));
+    assert_eq!(
+        serde_json::to_value(Drive::RequestRelay {
+            endpoint: "https://relay.example.org".into(),
+            token: Some(token),
+            from: None,
+        })
+        .unwrap(),
+        json!({"command": "request_relay", "endpoint": "https://relay.example.org", "token": "0123456789abcdef-private"})
+    );
+}
+
+#[test]
 fn the_phone_used_last_is_picked_unless_one_is_named() {
     let phones = vec![
         (2, phone("d2", "iPad", 20)),

@@ -79,7 +79,7 @@ struct LooseChatSheet: View {
         problem = nil
         do {
             let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
-            agent = loaded.agent(preferring: model.recentAgent ?? "claude")?.id ?? ""
+            agent = loaded.agent(preferring: [model.recentAgent, "claude"])?.id ?? ""
             options = loaded
         } catch where !Task.isCancelled { problem = error.localizedDescription } catch {}
     }

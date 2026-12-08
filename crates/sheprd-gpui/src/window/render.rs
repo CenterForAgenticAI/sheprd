@@ -563,22 +563,25 @@ impl Render for SheprdWindow {
                         )
                         .size_full(),
                     );
+                let overlays = div()
+                    .relative()
+                    .size_full()
+                    .children(self.render_reconnecting(cx))
+                    .when_some(find_bar, |terminal, bar| terminal.child(bar))
+                    .when_some(terminal_note, |terminal, note| terminal.child(note))
+                    .when_some(copy_badge, |terminal, badge| terminal.child(badge))
+                    .children(
+                        terminal_slot
+                            .filter(|slot| self.flash_in_slot(*slot))
+                            .and_then(|_| self.render_flash()),
+                    );
                 // The sub-row remainder of the box falls above the first row,
-                // so the last row sits on the terminal's bottom edge.
-                bottom_rows(
-                    cell_height,
-                    cells
-                        .children(chats)
-                        .children(self.render_reconnecting(cx))
-                        .when_some(find_bar, |terminal, bar| terminal.child(bar))
-                        .when_some(terminal_note, |terminal, note| terminal.child(note))
-                        .when_some(copy_badge, |terminal, badge| terminal.child(badge))
-                        .children(
-                            terminal_slot
-                                .filter(|slot| self.flash_in_slot(*slot))
-                                .and_then(|_| self.render_flash()),
-                        ),
-                )
+                // so the last row sits on the terminal's bottom edge. Top-edge
+                // chat overlays extend into that remainder to sit flush below
+                // the tab strip while splits and terminal rows stay aligned.
+                bottom_rows(cell_height, cells)
+                    .with_overlays(chats)
+                    .with_above(overlays)
             });
         // A focus handle belongs to one element: the terminal when drawn,
         // otherwise the group in use.
@@ -709,9 +712,9 @@ impl Render for SheprdWindow {
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shift_taps.cancel()))
             .child({
                 let entity = cx.weak_entity();
-                let menu_bounds = self.menu.application_bar.content.clone();
+                let menu_bounds = (!self.hosted).then(|| self.menu.application_bar.content.clone());
                 canvas(
-                    move |bounds, _, _| menu_bounds.set(bounds),
+                    move |bounds, _, _| menu_bounds.iter().for_each(|cell| cell.set(bounds)),
                     move |_, _, window, _| {
                         // Native page clicks bypass GPUI. Every click reaching
                         // it must return the keyboard before a child handles
@@ -811,7 +814,7 @@ impl Render for SheprdWindow {
             // Text sets from the side it starts, the right in Hebrew; the
             // terminal paints its own cells and never follows.
             .text_start()
-            .when(crate::menus::IN_WINDOW && !zen, |root| {
+            .when(self.show_body_menu_bar(zen), |root| {
                 root.child(self.render_application_bar(window, cx))
             })
             .when(
@@ -840,8 +843,8 @@ impl Render for SheprdWindow {
             }
             self.append_overlays(&mut root, window, cx);
         } else {
-            // After every chat, which record where they are as they paint.
-            root.extend([self.chat_turns_sweep(cx).into_any_element()]);
+            // After every chat and mounted region, reconcile hosted state.
+            root.extend(self.hosted_frame_sweeps(cx));
         }
         root.extend(
             crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)

@@ -222,6 +222,36 @@ impl SheprdWindow {
             .is_some_and(|picker| picker.saving)
     }
 
+    /// Re-applies the desktop accent color to this window, including any saved
+    /// theme-picker baseline and search input while the picker is open.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn refresh_system_accent(&mut self, accent: Option<u32>, cx: &mut Context<Self>) {
+        if self.config.accent != crate::config::Accent::System {
+            return;
+        }
+        let mut changed = false;
+        if self.theme.system_accent != accent {
+            self.theme = self.theme.clone().with_accent(accent);
+            changed = true;
+        }
+        if let Some(picker) = &mut self.menu.themes {
+            if let Some(baseline) = &mut picker.baseline
+                && baseline.system_accent != accent
+            {
+                baseline.system_accent = accent;
+                changed = true;
+            }
+            if changed {
+                picker.search.update(cx, |input, cx| {
+                    input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+                });
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
     pub(super) fn cancel_theme_preview(&mut self, cx: &mut Context<Self>) -> bool {
         // Starting the disk write is the commit boundary. Its result must be
         // reconciled before another modal, cancellation, or reload can proceed.

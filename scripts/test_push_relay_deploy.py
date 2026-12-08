@@ -58,6 +58,24 @@ def write_secrets(directory: str, sandbox: bool, marker: str = "") -> None:
                 file.write(marker)
 
 
+def write_fcm_secrets(
+    directory: str,
+    sandbox: bool,
+    apps: dict | None = None,
+    service_accounts: tuple[str, ...] = ("service-account.json",),
+    with_roots: bool = True,
+) -> None:
+    os.makedirs(os.path.join(directory, "fcm"), exist_ok=True)
+    with open(os.path.join(directory, "fcm", "config.json"), "w", encoding="utf-8") as file:
+        json.dump(apps if apps is not None else {"sandbox": sandbox}, file)
+    for account in service_accounts:
+        with open(os.path.join(directory, "fcm", account), "w", encoding="utf-8") as file:
+            file.write("{}")
+    if with_roots:
+        with open(os.path.join(directory, "fcm", "attestation-roots.pem"), "w", encoding="utf-8") as file:
+            file.write("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n")
+
+
 def shell(directory: str, script: str, environment: str = "production",
           stdin: bytes = b"") -> subprocess.CompletedProcess:
     """Runs SCRIPT after start.sh's secrets functions, in DIRECTORY, as the
@@ -101,7 +119,7 @@ class SecretsTest(unittest.TestCase):
             result = shell(d, "check_secrets secrets", "sandbox")
             self.assertEqual(result.returncode, 0, result.stderr)
             result = shell(d, "check_secrets secrets", "production")
-            self.assertIn(b"for the other APNs environment", result.stderr)
+            self.assertIn(b"for the other push environment", result.stderr)
 
     def test_a_list_of_apps_for_both_environments_is_refused(self) -> None:
         apps = {"apps": [{"topic": "com.example.notes"},
@@ -114,14 +132,54 @@ class SecretsTest(unittest.TestCase):
                     json.dump(apps, file)
                 result = shell(d, "check_secrets secrets", environment)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(b"for the other APNs environment", result.stderr)
+                self.assertIn(b"for the other push environment", result.stderr)
 
     def test_a_key_for_the_other_environment_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             write_secrets(os.path.join(d, "secrets"), sandbox=True)
             result = shell(d, "check_secrets secrets")
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b"for the other APNs environment", result.stderr)
+            self.assertIn(b"for the other push environment", result.stderr)
+
+    def test_fcm_only_and_dual_apns_fcm_secrets_pass_and_enforce_environment(self) -> None:
+        # FCM-only (multi-app) passes for matching environment and refuses mismatched/mixed.
+        apps = {"apps": [{"package_name": "org.sheprd.remote", "sandbox": True},
+                         {"package_name": "com.example.notes", "sandbox": True}]}
+        with tempfile.TemporaryDirectory() as d:
+            secrets_dir = os.path.join(d, "secrets")
+            os.makedirs(secrets_dir)
+            for name in ("relay-key.pem", "credential-secret"):
+                with open(os.path.join(secrets_dir, name), "w", encoding="utf-8") as file:
+                    file.write("x")
+            write_fcm_secrets(secrets_dir, sandbox=True, apps=apps)
+            result = shell(d, "check_secrets secrets", "sandbox")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = shell(d, "check_secrets secrets", "production")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"for the other push environment", result.stderr)
+
+        # Dual APNs + FCM refuses mismatched FCM environment and missing attestation-roots.pem.
+        with tempfile.TemporaryDirectory() as d:
+            secrets_dir = os.path.join(d, "secrets")
+            write_secrets(secrets_dir, sandbox=False)
+            write_fcm_secrets(secrets_dir, sandbox=False)
+            result = shell(d, "check_secrets secrets", "production")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            os.remove(os.path.join(secrets_dir, "fcm", "attestation-roots.pem"))
+            result = shell(d, "check_secrets secrets", "production")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"attestation-roots.pem", result.stderr)
+
+        # Neither APNs nor FCM is refused.
+        with tempfile.TemporaryDirectory() as d:
+            secrets_dir = os.path.join(d, "secrets")
+            os.makedirs(secrets_dir)
+            for name in ("relay-key.pem", "credential-secret"):
+                with open(os.path.join(secrets_dir, name), "w", encoding="utf-8") as file:
+                    file.write("x")
+            result = shell(d, "check_secrets secrets", "production")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"apns/config.json or", result.stderr)
 
     def test_a_missing_secret_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as d:
@@ -307,6 +365,82 @@ class MakeSecretsTest(unittest.TestCase):
             result = self.make(d, "production", "abc", "XYZ9876543", os.path.join(d, "out"))
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(os.path.exists(os.path.join(d, "out")))
+
+
+class InstallSecretsTest(unittest.TestCase):
+    def run_install(self, secrets_dir: str) -> tuple[subprocess.CompletedProcess, list[str]]:
+        with tempfile.TemporaryDirectory() as bin_dir:
+            captured = os.path.join(bin_dir, "captured.tar")
+            fake_ssh = os.path.join(bin_dir, "ssh")
+            with open(fake_ssh, "w", encoding="utf-8") as file:
+                file.write(f"#!/bin/sh\ncat > '{captured}'\n")
+            os.chmod(fake_ssh, 0o755)
+            env = {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+            result = subprocess.run(
+                [os.path.join(DEPLOY, "install-secrets.sh"), secrets_dir, "root@example.invalid"],
+                capture_output=True, text=True, env=env,
+            )
+            members: list[str] = []
+            if result.returncode == 0 and os.path.exists(captured):
+                listing = subprocess.run(
+                    ["tar", "-tf", captured], check=True, capture_output=True, text=True
+                )
+                members = sorted(line.lstrip("./") for line in listing.stdout.splitlines() if line)
+            return result, members
+
+    def test_packs_dual_apns_and_multi_app_fcm_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            write_secrets(d, sandbox=False)
+            write_fcm_secrets(
+                d,
+                sandbox=False,
+                service_accounts=("service-account.json", "notes-sa.json"),
+            )
+            result, members = self.run_install(d)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                members,
+                [
+                    "apns/AuthKey.p8",
+                    "apns/config.json",
+                    "credential-secret",
+                    "fcm/attestation-roots.pem",
+                    "fcm/config.json",
+                    "fcm/notes-sa.json",
+                    "fcm/service-account.json",
+                    "relay-key.pem",
+                ],
+            )
+
+    def test_packs_fcm_only_and_refuses_missing_fcm_files(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("relay-key.pem", "credential-secret"):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as file:
+                    file.write("x")
+            write_fcm_secrets(d, sandbox=True)
+            result, members = self.run_install(d)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(
+                members,
+                [
+                    "credential-secret",
+                    "fcm/attestation-roots.pem",
+                    "fcm/config.json",
+                    "fcm/service-account.json",
+                    "relay-key.pem",
+                ],
+            )
+
+            os.remove(os.path.join(d, "fcm", "service-account.json"))
+            result, _ = self.run_install(d)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("no FCM service account", result.stderr)
+
+            write_fcm_secrets(d, sandbox=True, with_roots=False)
+            os.remove(os.path.join(d, "fcm", "attestation-roots.pem"))
+            result, _ = self.run_install(d)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("attestation-roots.pem", result.stderr)
 
 
 if __name__ == "__main__":

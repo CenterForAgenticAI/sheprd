@@ -248,9 +248,9 @@ fn checkout(
 }
 
 /// The key the user's marks remember a host's agent by: the host's
-/// endpoint id, the checkout it works in, and its name. The Dock badge
+/// endpoint id, the checkout it works in, and its name. The app badge
 /// finds an agent's row by it.
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 pub(crate) fn agent_key(
     endpoint: &str,
     snapshot: &ClientShellSnapshot,
@@ -352,7 +352,7 @@ pub(crate) fn agent_rows(
 }
 
 /// The page's sections, each in the order rows arrived.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Sections {
     pub pinned: Vec<Row>,
     pub needs: Vec<Row>,

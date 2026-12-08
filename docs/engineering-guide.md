@@ -257,12 +257,14 @@ just test-core /absolute/path/to/herdr-core
 just test-gui /absolute/path/to/herdr
 just test-sidebar
 just test-perf
+just test-demo
 ```
 
 - Live tests require an explicitly selected `HERDR_TEST_BINARY`; never fall back to discovering a user's daemon.
 - Reuse the shared sandbox: private unique short directory, cleared environment, isolated HOME/XDG/config/socket paths, and explicit desktop-variable allowlist for GUI children only.
 - Kill and wait only for exact children created by the test, before removing their sandbox. Never use `server stop`, process-name matching, or process-group kills. The one exception is herdr-core: its terminals live in holder processes the core starts, so `just test-core` ends them with `herdr-core server stop` against the sandbox's private `HC_SOCKET`, then reaps its own `serve` child.
 - `HERDR_TEST_TMPDIR`, when set, must point to an existing parent short enough for Unix socket paths.
+- `just test-demo` opens a demo (`docs/demo-mode-plan.md`) in a private state folder, shows every activity bar panel and tab, and fails if the demo started a process or opened a network socket. A new activity bar panel or background worker must keep it passing.
 - Native/sidebar/performance tests open windows and need an active desktop. State explicitly when these checks were not run; do not describe headless tests as native end-to-end verification.
 
 ## Git And Handoff

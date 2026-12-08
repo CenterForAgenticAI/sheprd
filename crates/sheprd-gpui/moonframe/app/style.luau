@@ -10,7 +10,12 @@ return style {
 		[".worktree-tile:selected"] = { background = "muted" },
 		[".worktree-row:hover"] = { background = "secondary" },
 		[".agent-row:hover"] = { background = "secondary" },
+		[".details-agent:hover"] = { background = "secondary" },
 		[".activity-tile:hover"] = { background = "secondary" },
+		[".details-file-row"] = { radius = 4 },
+		[".details-file-row:hover"] = { background = "secondary" },
+		[".details-reveal"] = { radius = 4 },
+		[".details-reveal:hover"] = { background = "secondary" },
 		-- The sparkles' button (the feedback mod's) as an activity tile.
 		[".feedback-button"] = { width = 32, height = 32, padding = 0, radius = 8, size = "title" },
 		-- The window the sparkles open ("Make it yours"). Its mod paints it

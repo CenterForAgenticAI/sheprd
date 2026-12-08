@@ -34,9 +34,41 @@ enum Route: Codable, Hashable {
         }
     }
 
+    /// Whether this and `other` show the same pane (as chat or terminal),
+    /// under whatever title.
+    func showsSamePane(as other: Route) -> Bool {
+        switch (self, other) {
+        case let (.chat(one, _), .chat(two, _)),
+             let (.term(one, _), .term(two, _)),
+             let (.chat(one, _), .term(two, _)),
+             let (.term(one, _), .chat(two, _)):
+            one == two
+        default:
+            false
+        }
+    }
+
     /// Whether this shows the terminal of `pane`, under whatever title.
     func showsTerminal(_ pane: PaneKey) -> Bool {
         if case let .term(key, _) = self { key == pane } else { false }
+    }
+
+    /// Applies an incoming `pendingRoute` to a compact navigation stack:
+    /// drops a replaced terminal, pops back if the same tab is already in
+    /// the stack, replaces the top when switching a pane between its chat
+    /// and terminal views, and otherwise pushes.
+    static func navigate(_ route: Route, in path: inout [Route], replacing replaced: PaneKey? = nil) {
+        if let replaced { path.removeAll { $0.showsTerminal(replaced) } }
+        if path.last?.opensSameTab(as: route) == true { return }
+        if let index = path.lastIndex(where: { $0.opensSameTab(as: route) }) {
+            path.removeSubrange((index + 1)...)
+            return
+        }
+        if path.last?.showsSamePane(as: route) == true {
+            path[path.count - 1] = route
+            return
+        }
+        path.append(route)
     }
 }
 
@@ -256,6 +288,7 @@ final class AppModel {
     }
     let sessions: Sessions
     let tokens: ActivityTokens
+    let privateRelays: PrivateRelays
     /// Settings' "Send test push", per computer.
     let pushTests: PushTests
     /// Settings' "Start Test Activity".
@@ -291,6 +324,7 @@ final class AppModel {
         let sessions = Sessions()
         self.sessions = sessions
         tokens = ActivityTokens(sessions: sessions)
+        privateRelays = PrivateRelays(sessions: sessions)
         pushTests = PushTests(sessions: sessions, tokens: tokens)
         activityTest = ActivityTest(tokens: tokens)
         fleet = Fleet(sessions: sessions)
@@ -337,8 +371,11 @@ final class AppModel {
         fleetMembership.links = fleet
         fleetMembership.onLinked = { [weak self] in self?.add($0) ?? false }
         tokens.relayOrigin = { [weak fleet] device in fleet?.relayOrigin(device) }
+        privateRelays.computers = { [weak self] in self?.computers ?? [] }
+        privateRelays.relayOrigin = { [weak fleet] device in fleet?.relayOrigin(device) }
         fleet.onOnline = { [weak self] computer in
             self?.tokens.online(computer)
+            self?.privateRelays.online(computer)
             self?.hostLinks.check(computer)
             self?.fleetMembership.online(computer)
         }
@@ -360,10 +397,21 @@ final class AppModel {
         fleet.onShortcuts = { [shortcuts] in shortcuts.received($0, offered: $1, from: $2) }
         fleet.onShortcutsFetchFailed = { [shortcuts] in shortcuts.fetchFailed($0) }
         fleet.onOffline = { [shortcuts] in shortcuts.offline($0) }
-        fleet.onSummary = { [spotlight] in
+        fleet.onSummary = { [weak self, spotlight] in
             let summary = WidgetSummary.load()
             spotlight.update(summary)
             WatchLink.shared.publish(summary)
+            if let self {
+                var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
+                for machine in self.fleet.machines {
+                    if let home = machine.home {
+                        snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
+                            ShareOptionsCache.CachedWorkspace.init(workspace:)
+                        )
+                    }
+                }
+                ShareOptionsCache.recordWorkspaces(snapshots)
+            }
         }
         // At launch too: Spotlight may hold chats from before the lock.
         spotlight.update(WidgetSummary.load())
@@ -491,10 +539,26 @@ final class AppModel {
         return added
     }
 
+    /// Commit the address only once its private token has been saved.
+    func addRelay(_ text: String, token: String) throws -> SavedRelays.Added {
+        var relays = savedRelays
+        let added = relays.add(text)
+        switch added {
+        case .invalid, .full: return added
+        case .added, .known:
+            guard let relay = RelayEndpoint(text) else { return .invalid }
+            try privateRelays.set(token, for: relay)
+        }
+        keep(relays)
+        return added
+    }
+
     /// Forgets a relay. One a paired computer names is remembered as
     /// removed, so it is neither learned again nor dialed for that
     /// computer until the user types it back.
-    func removeRelay(_ relay: RelayEndpoint) {
+    func removeRelay(_ relay: RelayEndpoint) throws {
+        // Its computers stop listening there for this phone too.
+        try privateRelays.remove(relay)
         var relays = savedRelays
         if computers(naming: relay).isEmpty {
             relays.remove(relay)
@@ -570,23 +634,34 @@ final class AppModel {
             message = "\(link.computer.isEmpty ? "That computer" : link.computer) is not paired with this phone."
             return
         }
-        let key = PaneKey(device: computer.device, pane: link.pane)
         // An agent in a plain terminal alerts too, and opens its terminal,
-        // even before this phone has heard of a new one.
+        // even before this phone has heard of a new one. When the computer
+        // shows its conversation as a chat, links open the chat view even if
+        // an older daemon's alert or Live Activity carried `terminal: true`.
         let terminal = fleet.terminalItems.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
-        // Its conversation, when the computer shows the agent's as a chat.
-        if !link.terminal, let terminal, terminal.agent?.pane == link.pane, case let .chat(key, title)? = terminal.route {
-            if let question { fleet.seedQuestion(question, for: key) }
-            pendingRoute = .chat(key, title: title)
-            return
+        let chat = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }
+        let route = Self.route(for: link, device: computer.device, terminal: terminal, chat: chat)
+        if case let .chat(key, _) = route, let question {
+            fleet.seedQuestion(question, for: key)
         }
-        if link.terminal || terminal != nil {
-            pendingRoute = .term(key, title: terminal?.terminal.label ?? "Terminal")
-            return
+        pendingRoute = route
+    }
+
+    static func route(for link: ChatLink, device: String, terminal: TerminalItem?, chat: ChatItem?) -> Route {
+        let key = PaneKey(device: device, pane: link.pane)
+        if let terminal {
+            if terminal.terminal.opensAsChat(pane: link.pane) || !link.terminal {
+                let title = terminal.agent?.pane == link.pane
+                    ? terminal.title
+                    : terminal.terminal.panes.first { $0.pane == link.pane }?.label ?? terminal.terminal.label
+                return .chat(key, title: title)
+            }
+            return .term(key, title: terminal.terminal.label)
         }
-        if let question { fleet.seedQuestion(question, for: key) }
-        let title = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }?.chat.title
-        pendingRoute = .chat(key, title: title ?? "Chat")
+        if link.terminal {
+            return .term(key, title: "Terminal")
+        }
+        return .chat(key, title: chat?.chat.title ?? "Chat")
     }
 
     /// The computers nearby whose pairing dialog is open now, by

@@ -3,6 +3,8 @@
 use super::*;
 
 mod branding;
+#[cfg(not(windows))]
+mod posix;
 mod relay;
 
 #[cfg(windows)]

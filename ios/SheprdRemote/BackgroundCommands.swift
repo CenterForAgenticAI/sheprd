@@ -72,6 +72,116 @@ enum BackgroundCommands {
         return try await session.client.createWorkspace(build(options), bearer: session.token)
     }
 
+    /// Fetches `GET /api/v2/new` for a paired computer while the app is not in front
+    /// (used by the Share Extension to list projects, providers, models, and modes).
+    static func newOptions(computer fingerprint: String) async throws -> NewOptions {
+        let session = try await signIn(fingerprint)
+        return try await session.client.newOptions(bearer: session.token)
+    }
+
+    /// Fetches `GET /api/v2/home` for a paired computer while the app is not in front
+    /// (used by the Share Extension to list existing worktrees and PR numbers).
+    static func home(computer fingerprint: String) async throws -> Home {
+        let session = try await signIn(fingerprint)
+        return try await session.client.home(bearer: session.token)
+    }
+
+    /// Uploads shared screenshots via `POST /api/v2/uploads` and starts a new
+    /// ACP chat inside an existing worktree (`POST /api/v2/workspaces/{id}/chats`).
+    static func startChatInWorktreeFromShare(
+        _ request: NewChatRequest,
+        workspace: String,
+        pictures: [Data],
+        computer fingerprint: String
+    ) async throws {
+        let session = try await signIn(fingerprint)
+        var uploadIds: [String] = []
+        for picture in pictures {
+            uploadIds.append(try await session.client.uploadImage(picture, bearer: session.token))
+        }
+        var built = request
+        if !uploadIds.isEmpty {
+            built.attachments = uploadIds
+        }
+        let expectsPrompt = !built.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploadIds.isEmpty
+        let created = try await session.client.startChat(built, workspace: workspace, bearer: session.token)
+        if expectsPrompt && !created.prompted {
+            throw Failure.rejected(
+                "Chat opened in the worktree, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+            )
+        }
+    }
+
+    /// Uploads shared screenshots via `POST /api/v2/uploads`, starts a new
+    /// worktree + ACP chat (`POST /api/v2/creations`, falling back to
+    /// `POST /api/v2/workspaces` on older computers), and waits until creation
+    /// finishes and the initial prompt/attachments are actually delivered.
+    static func startWorktreeFromShare(
+        _ request: NewWorkspaceRequest,
+        pictures: [Data],
+        computer fingerprint: String,
+        onStep: (@Sendable (CreationStep) -> Void)? = nil
+    ) async throws {
+        let session = try await signIn(fingerprint)
+        var uploadIds: [String] = []
+        for picture in pictures {
+            uploadIds.append(try await session.client.uploadImage(picture, bearer: session.token))
+        }
+        var built = request
+        if !uploadIds.isEmpty {
+            built.attachments = uploadIds
+        }
+        let expectsPrompt = !built.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploadIds.isEmpty
+        let created: Created
+        do {
+            let accepted = try await session.client.startCreation(built, bearer: session.token)
+            onStep?(accepted.step)
+            created = try await awaitCreation(
+                id: accepted.id,
+                client: session.client,
+                bearer: session.token,
+                onStep: onStep
+            )
+        } catch RemoteError.status(404, _) {
+            created = try await session.client.createWorkspace(built, bearer: session.token)
+        }
+        if expectsPrompt && !created.prompted {
+            throw Failure.rejected(
+                "Worktree was created, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+            )
+        }
+    }
+
+    private static func awaitCreation(
+        id: String,
+        client: RemoteClient,
+        bearer: String,
+        onStep: (@Sendable (CreationStep) -> Void)?
+    ) async throws -> Created {
+        let deadline = ContinuousClock.now + .seconds(90)
+        var lastStep: CreationStep?
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            let status = try await client.creation(id, bearer: bearer)
+            if status.step != lastStep {
+                lastStep = status.step
+                onStep?(status.step)
+            }
+            switch status.step {
+            case .done:
+                guard let created = status.created else {
+                    throw Failure.rejected("Worktree creation finished without returning workspace details.")
+                }
+                return created
+            case .failed:
+                throw Failure.rejected(status.error ?? "Worktree creation failed.")
+            case .fetching, .checkingOut, .opening, .startingChat, .working:
+                try await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        throw Failure.rejected("Timed out waiting for the worktree and agent to start.")
+    }
+
     private static func signIn(_ fingerprint: String) async throws -> (client: RemoteClient, token: String) {
         let computers = try ComputerStore.load()
         guard let wanted = Fingerprint(fingerprint),
