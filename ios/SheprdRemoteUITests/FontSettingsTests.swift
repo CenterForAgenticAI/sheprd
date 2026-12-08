@@ -34,6 +34,7 @@ final class FontSettingsTests: XCTestCase {
         let preview = app.staticTexts["The quick brown fox jumps over 0123456789 -> != []"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         let standardHeight = preview.frame.height
+        attachScreenshot(app, "font-settings-standard")
         XCTAssertTrue(extraLarge.waitForExistence(timeout: 5))
 
         extraLarge.tap()
@@ -41,6 +42,7 @@ final class FontSettingsTests: XCTestCase {
         XCTAssertTrue(extraLarge.isSelected)
         let extraLargePreviewHeight = preview.frame.height
         XCTAssertGreaterThan(extraLargePreviewHeight, standardHeight, "Extra Large preview should grow")
+        attachScreenshot(app, "font-settings-extra-large")
 
         // Verify Home's UIKit list also rescaled to Extra Large.
         let homeTab = app.tabBars.buttons["Home"]
@@ -49,6 +51,7 @@ final class FontSettingsTests: XCTestCase {
         let firstCell = app.tables.cells.firstMatch
         XCTAssertTrue(firstCell.waitForExistence(timeout: 5))
         let extraLargeCellHeight = firstCell.frame.height
+        attachScreenshot(app, "home-agents-extra-large")
 
         // Return to Settings (still on Font & Text Size) and switch to Compact.
         app.tabBars.buttons["Settings"].tap()
@@ -58,11 +61,13 @@ final class FontSettingsTests: XCTestCase {
         XCTAssertTrue(compact.isSelected)
         let compactPreviewHeight = preview.frame.height
         XCTAssertLessThan(compactPreviewHeight, extraLargePreviewHeight, "Compact preview should shrink")
+        attachScreenshot(app, "font-settings-compact")
 
         homeTab.tap()
         XCTAssertTrue(firstCell.waitForExistence(timeout: 5))
         let compactCellHeight = firstCell.frame.height
         XCTAssertLessThan(compactCellHeight, extraLargeCellHeight, "Home list rows should shrink in Compact text size")
+        attachScreenshot(app, "home-agents-compact")
 
         // Restore Standard so we leave defaults clean.
         app.tabBars.buttons["Settings"].tap()
@@ -70,5 +75,13 @@ final class FontSettingsTests: XCTestCase {
         standard.tap()
         XCTAssertTrue(navTitle.waitForExistence(timeout: 2), "Tapping Standard must not pop back to Home")
         XCTAssertTrue(standard.isSelected)
+    }
+
+    @MainActor
+    private func attachScreenshot(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 }
