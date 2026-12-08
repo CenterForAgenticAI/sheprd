@@ -76,7 +76,7 @@ impl SheprdWindow {
         div()
             .debug_selector(|| "chat-file-card".into())
             .min_w_0()
-            .w(px(440.))
+            .w(px(500.))
             .max_w_full()
             .self_start()
             .p(px(12.))
