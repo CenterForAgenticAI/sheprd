@@ -295,11 +295,25 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
                     i = end + 1
                 } else { append('*'); i++ }
             }
-            // A Markdown picture shows as its caption, as on iOS; the picture itself
-            // follows the message as its own entry.
-            text.startsWith("![", i) && PictureDecoding.imageLinkEnd(text, i) > 0 -> {
-                append(text.substring(i + 2, text.indexOf("](", i + 2)))
-                i = PictureDecoding.imageLinkEnd(text, i) + 1
+            // A Markdown picture of a local file shows as its caption, as on iOS: the
+            // daemon adds the picture itself after the message. A web picture stays
+            // a link the person can open.
+            text.startsWith("![", i) && PictureLink.at(text, i) != null -> {
+                val link = PictureLink.at(text, i)!!
+                if (link.isLocal) {
+                    append(link.caption)
+                } else {
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = link.target,
+                            styles = linkStyles,
+                            linkInteractionListener = { onOpenLink(link.target) },
+                        ),
+                    ) {
+                        append(link.caption.ifBlank { link.target })
+                    }
+                }
+                i = link.end + 1
             }
             text[i] == '[' -> {
                 val mid = text.indexOf("](", i + 1)

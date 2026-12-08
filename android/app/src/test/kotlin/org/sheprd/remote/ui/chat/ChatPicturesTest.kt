@@ -132,10 +132,41 @@ class ChatPicturesTest {
     @Test
     fun markdownPictureLinksAreFound() {
         val text = "see ![Chart](/tmp/chart.png) here"
-        assertEquals(text.indexOf(')'), PictureDecoding.imageLinkEnd(text, 4))
-        assertEquals(-1, PictureDecoding.imageLinkEnd(text, 0))
-        assertEquals(-1, PictureDecoding.imageLinkEnd("![no target]()", 0))
-        assertEquals(-1, PictureDecoding.imageLinkEnd("![unclosed](/a.png", 0))
-        assertEquals(-1, PictureDecoding.imageLinkEnd("![just brackets]", 0))
+        val link = PictureLink.at(text, 4)!!
+        assertEquals(text.indexOf(')'), link.end)
+        assertEquals("Chart", link.caption)
+        assertEquals("/tmp/chart.png", link.target)
+        assertNull(PictureLink.at(text, 0))
+        assertNull(PictureLink.at("![no target]()", 0))
+        assertNull(PictureLink.at("![unclosed](/a.png", 0))
+        assertNull(PictureLink.at("![just brackets]", 0))
+        assertNull(PictureLink.at("![two\nlines](/a.png)", 0))
+    }
+
+    @Test
+    fun pictureLinkTargetsKeepParenthesesTitlesAndAngles() {
+        val parens = "![Shot](shot(1).png) after"
+        assertEquals("shot(1).png", PictureLink.at(parens, 0)!!.target)
+        assertEquals(parens.indexOf(") after"), PictureLink.at(parens, 0)!!.end)
+        val titled = "![Revenue](/r.png \"Revenue (USD)\")"
+        assertEquals(titled.lastIndex, PictureLink.at(titled, 0)!!.end)
+        assertEquals("/r.png", PictureLink.at(titled, 0)!!.target)
+        assertEquals("/a b.png", PictureLink.at("![A](</a b.png>)", 0)!!.target)
+    }
+
+    @Test
+    fun onlyLocalPictureLinksAreLocal() {
+        for (target in listOf("/tmp/a.png", "shots/a.png", "file:///tmp/a.png", "C:\\shots\\a.png")) {
+            assertTrue(target, PictureLink.at("![a]($target)", 0)!!.isLocal)
+        }
+        for (target in listOf("https://example.com/a.png", "http://x/a.png", "data:image/png;base64,AAAA")) {
+            assertFalse(target, PictureLink.at("![a]($target)", 0)!!.isLocal)
+        }
+    }
+
+    @Test
+    fun oversizedPictureDataIsRejected() {
+        val huge = ChatImage("A".repeat(ChatImage.MAX_DATA + 4), "image/png")
+        assertNull(PictureDecoding.bytes(huge))
     }
 }

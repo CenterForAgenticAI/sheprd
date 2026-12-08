@@ -57,11 +57,15 @@ internal object PictureDecoding {
     /** The picture's bytes, or null when its type cannot be shown or its base64 is malformed. */
     fun bytes(image: ChatImage): ByteArray? {
         if (!isDecodable(image.mimeType)) return null
+        // The bytes are untrusted: past the protocol's bound, show the failure row.
+        if (image.data.length > ChatImage.MAX_DATA) return null
         return try {
             // Strict, but without the line breaks some encoders insert.
             val data = if (image.data.any { it.isWhitespace() }) image.data.filterNot { it.isWhitespace() } else image.data
             Base64.getDecoder().decode(data).takeIf { it.isNotEmpty() }
         } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: OutOfMemoryError) {
             null
         }
     }
@@ -86,16 +90,75 @@ internal object PictureDecoding {
         val scale = maxSide.toDouble() / longest
         return maxOf(1, (width * scale).toInt()) to maxOf(1, (height * scale).toInt())
     }
+}
 
+/** A Markdown picture, `![caption](target "title")`, found in a message's text. */
+internal data class PictureLink(
+    /** The index of the `)` that closes it. */
+    val end: Int,
+    val caption: String,
+    val target: String,
+) {
     /**
-     * The index of the `)` closing a Markdown picture, `![caption](target)`,
-     * that starts at [start], or -1 when none starts there.
+     * Whether the target is a local file, which the daemon reads and adds
+     * as a picture entry after the message: an absolute or relative path,
+     * or a `file:` URL. A web address is left for the person to open.
      */
-    fun imageLinkEnd(text: String, start: Int): Int {
-        if (!text.startsWith("![", start)) return -1
-        val mid = text.indexOf("](", start + 2)
-        if (mid < 0) return -1
-        val end = text.indexOf(')', mid + 2)
-        return if (end > mid + 2 && text.substring(mid + 2, end).isNotBlank()) end else -1
+    val isLocal: Boolean
+        get() {
+            val scheme = SCHEME.find(target)?.groupValues?.get(1)?.lowercase() ?: return true
+            // `C:\shots\a.png` is a Windows path, not a one-letter scheme.
+            return scheme.length == 1 || scheme == "file"
+        }
+
+    companion object {
+        private val SCHEME = Regex("^([A-Za-z][A-Za-z0-9+.-]*):")
+
+        /**
+         * The picture link starting at [start] in [text], or null when none
+         * does. Matches the daemon's `pictures::linked`: the caption is on
+         * one line, and the target may hold balanced parentheses, `<…>`,
+         * backslash escapes, and a quoted title.
+         */
+        fun at(text: String, start: Int): PictureLink? {
+            if (!text.startsWith("![", start)) return null
+            val mid = text.indexOf("](", start + 2)
+            if (mid < 0) return null
+            val caption = text.substring(start + 2, mid)
+            if ('\n' in caption) return null
+            val end = targetEnd(text, mid + 2)
+            if (end < 0) return null
+            var target = text.substring(mid + 2, end).trim()
+            target = if (target.startsWith('<') && '>' in target) {
+                target.substring(1, target.indexOf('>'))
+            } else {
+                target.split(Regex("\\s+"), limit = 2).first()
+            }
+            if (target.isBlank()) return null
+            return PictureLink(end, caption, target)
+        }
+
+        /** Where the `)` closing a link target that starts at [from] is, or -1. */
+        private fun targetEnd(text: String, from: Int): Int {
+            var depth = 0
+            var angle = false
+            var quote: Char? = null
+            var i = from
+            while (i < text.length) {
+                val c = text[i]
+                when {
+                    c == '\n' -> return -1
+                    c == '\\' -> i++
+                    quote != null -> if (c == quote) quote = null
+                    angle -> if (c == '>') angle = false
+                    c == '<' -> angle = true
+                    c == '"' || c == '\'' -> quote = c
+                    c == '(' -> depth++
+                    c == ')' -> if (depth == 0) return i else depth--
+                }
+                i++
+            }
+            return -1
+        }
     }
 }

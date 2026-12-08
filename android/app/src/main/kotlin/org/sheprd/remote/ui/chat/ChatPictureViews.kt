@@ -90,10 +90,12 @@ private sealed interface PictureState {
 /**
  * Chat-row bitmaps, bounded by bytes, so scrolling back up shows a picture
  * at once instead of decoding it again. Keyed by the image itself: its
- * base64 string caches its hash, and equal pictures share one bitmap.
+ * base64 string caches its hash, and equal pictures share one bitmap. The
+ * key keeps that string alive too, so it counts toward the bound: one byte
+ * per character, as base64 is ASCII and the JVM stores it compactly.
  */
 private val rowBitmaps = object : LruCache<ChatImage, Bitmap>(32 * 1024 * 1024) {
-    override fun sizeOf(key: ChatImage, value: Bitmap): Int = value.allocationByteCount
+    override fun sizeOf(key: ChatImage, value: Bitmap): Int = value.allocationByteCount + key.data.length
 }
 
 /** Decodes `image` no larger than `maxSide` pixels on its longest side; call off the main thread. */
@@ -381,6 +383,8 @@ private fun ZoomablePicture(picture: ChatPicture, onTap: () -> Unit, onPulledDow
                         val event = awaitPointerEvent()
                         val fingers = event.changes.count { it.pressed }
                         if (event.changes.any { it.isConsumed }) break
+                        // The last finger lifted: no centroid to zoom around, and nothing to move.
+                        if (fingers == 0) continue
                         if (fingers > 1 || scale > 1.01f) {
                             val zoom = event.calculateZoom()
                             val pan = event.calculatePan()
