@@ -18,6 +18,9 @@ pub enum Error {
     /// A remote core was asked of a target on this computer.
     #[error("This host is on this computer")]
     NotRemote,
+    #[cfg(feature = "rex")]
+    #[error(transparent)]
+    Rex(#[from] sheprd_rex::Error),
     /// The core's executable was replaced while it ran, so it starts no
     /// terminals; the app restarts only this computer's.
     #[error(
