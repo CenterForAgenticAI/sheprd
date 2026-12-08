@@ -53,6 +53,7 @@ mod leaving;
 mod link_intents;
 #[cfg(unix)]
 mod link_recovery;
+mod moved;
 #[cfg(unix)]
 mod no_fleet;
 #[cfg(unix)]
