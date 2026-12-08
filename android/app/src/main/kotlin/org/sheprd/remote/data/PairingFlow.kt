@@ -91,7 +91,7 @@ internal class PairingFlow(
         for (origin in candidateOrigins) {
             val client = RemoteClient(origin, result.fingerprint)
             val pinged = runCatching { client.pingFingerprint() }.getOrNull() ?: continue
-            if (!pinged.equals(result.fingerprint.hex, ignoreCase = true)) continue
+            if (Fingerprint.parse(pinged) != result.fingerprint) continue
             claimAndPoll(
                 client = client,
                 token = result.offer.token,
@@ -140,6 +140,7 @@ internal class PairingFlow(
             listenerIdentity = identity,
             dialKey = pairingDialKey,
             tunnelLocalKey = relayKeys.tunnel,
+            pairingSecret = tokenSecret,
         )
         var pollProxy: RelayProxy? = null
         try {

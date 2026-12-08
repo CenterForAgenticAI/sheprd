@@ -15,7 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -54,11 +54,11 @@ object NearbyPairingClient {
         context: Context,
         address: String,
         sas: NearbySas,
-    ): NearbySas.Result = withTimeout(25_000L) {
+    ): NearbySas.Result = withTimeoutOrNull(25_000L) {
         var lastError: Throwable? = null
         for (attempt in 1..2) {
             try {
-                return@withTimeout exchangeOverBluetoothOnce(context, address, sas)
+                return@withTimeoutOrNull exchangeOverBluetoothOnce(context, address, sas)
             } catch (e: MissingPairingServiceException) {
                 lastError = e
                 if (attempt == 1) {
@@ -68,7 +68,7 @@ object NearbyPairingClient {
             }
         }
         throw lastError ?: MissingPairingServiceException()
-    }
+    } ?: error("Timed out connecting to the computer over Bluetooth.")
 
     @SuppressLint("MissingPermission")
     private suspend fun exchangeOverBluetoothOnce(

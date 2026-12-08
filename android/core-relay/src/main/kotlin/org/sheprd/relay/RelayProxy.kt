@@ -39,6 +39,7 @@ class RelayProxy(
     private val dialKey: RelayProof.P256KeyPair,
     private val tunnelLocalKey: Tunnel.X25519KeyPair,
     private val httpClient: OkHttpClient = sharedRelayHttpClient,
+    private val pairingSecret: ByteArray? = null,
 ) : Closeable {
     private val serverSocket = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
     private val scope = CoroutineScope(Dispatchers.IO + Job())
@@ -83,11 +84,21 @@ class RelayProxy(
                                 webSocket.send(RelayProof.Hello.sign(dialKey, signed).toJsonString())
                             }
                             msg.status == "ready" -> {
-                                val (init, first) = Tunnel.Initiator.session(
-                                    local = tunnelLocalKey,
-                                    listener = listenerIdentity,
-                                    route = routeBytes,
-                                )
+                                val (init, first) = if (pairingSecret != null) {
+                                    Tunnel.Initiator.pairing(
+                                        local = tunnelLocalKey,
+                                        listenerX25519 = listenerIdentity.x25519,
+                                        listenerFingerprint = listenerIdentity.fingerprint,
+                                        route = routeBytes,
+                                        secret = pairingSecret,
+                                    )
+                                } else {
+                                    Tunnel.Initiator.session(
+                                        local = tunnelLocalKey,
+                                        listener = listenerIdentity,
+                                        route = routeBytes,
+                                    )
+                                }
                                 initiator = init
                                 webSocket.send(Tunnel.Frame.encode(first).toByteString())
                             }

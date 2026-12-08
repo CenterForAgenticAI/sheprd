@@ -54,11 +54,17 @@ class NearbyDiscovery(private val context: Context) {
     private val legacyResolveQueue = ArrayDeque<NsdServiceInfo>()
     private var legacyResolving = false
 
+    private data class ActiveGatt(
+        val gatt: BluetoothGatt,
+        val startedMs: Long,
+    )
+
     private var bleCallback: ScanCallback? = null
     private var bleExpiryTask: ScheduledFuture<*>? = null
-    private val bleLastSeenMs = HashMap<String, Long>()
-    private val lastBleProbeMs = HashMap<String, Long>()
-    private val activeGatts = LinkedHashMap<String, BluetoothGatt>()
+    private val bleLastSeenMs = LinkedHashMap<String, Long>()
+    private val lastBleProbeMs = LinkedHashMap<String, Long>()
+    private val bleProbeTimestamps = ArrayDeque<Long>()
+    private val activeGatts = LinkedHashMap<String, ActiveGatt>()
     private val discovered = LinkedHashMap<String, NearbyComputer>()
 
     fun hasBluetoothPermissions(): Boolean {
@@ -146,6 +152,10 @@ class NearbyDiscovery(private val context: Context) {
                 override fun onServiceInfoCallbackUnregistered() {}
             }
             val previous = synchronized(serviceInfoCallbacks) {
+                if (serviceName !in serviceInfoCallbacks && serviceInfoCallbacks.size >= MAX_MDNS_SERVICES) {
+                    Log.w(TAG, "mDNS service callback limit ($MAX_MDNS_SERVICES) reached; ignoring $serviceName")
+                    return
+                }
                 serviceInfoCallbacks.put(serviceName, cb)
             }
             if (previous != null) {
@@ -159,6 +169,10 @@ class NearbyDiscovery(private val context: Context) {
             }
         } else {
             synchronized(legacyResolveQueue) {
+                if (legacyResolveQueue.size >= MAX_MDNS_SERVICES) {
+                    Log.w(TAG, "mDNS resolve queue limit ($MAX_MDNS_SERVICES) reached; ignoring ${serviceInfo.serviceName}")
+                    return
+                }
                 legacyResolveQueue.addLast(serviceInfo)
                 if (!legacyResolving) {
                     legacyResolving = true
@@ -224,6 +238,9 @@ class NearbyDiscovery(private val context: Context) {
                     it.route is NearbyComputer.Route.Bluetooth && it.fingerprintPrefix == pc.fingerprintPrefix
                 }
             }
+            if (discovered.size >= MAX_TRACKED_PEERS && pc.id !in discovered) {
+                discovered.keys.firstOrNull()?.let { discovered.remove(it) }
+            }
             discovered[pc.id] = pc
             publishLocked()
         }
@@ -280,19 +297,37 @@ class NearbyDiscovery(private val context: Context) {
                 val device = result.device ?: return
                 val addr = device.address ?: return
                 val now = System.currentTimeMillis()
-                synchronized(bleLastSeenMs) { bleLastSeenMs[addr] = now }
+                synchronized(bleLastSeenMs) {
+                    if (addr !in bleLastSeenMs && bleLastSeenMs.size >= MAX_TRACKED_PEERS) {
+                        bleLastSeenMs.keys.firstOrNull()?.let { bleLastSeenMs.remove(it) }
+                    }
+                    bleLastSeenMs[addr] = now
+                }
                 val alreadyPairing = synchronized(discovered) {
                     discovered.values.any { it.route == NearbyComputer.Route.Bluetooth(addr) && it.pairing }
                 }
                 val cooldown = if (alreadyPairing) BLE_RESOLVED_COOLDOWN_MS else BLE_PROBE_COOLDOWN_MS
                 val shouldProbe = synchronized(lastBleProbeMs) {
-                    val inFlight = synchronized(activeGatts) { addr in activeGatts }
-                    val last = lastBleProbeMs[addr] ?: 0L
-                    if (inFlight || now - last < cooldown) {
+                    val activeCheck = synchronized(activeGatts) {
+                        addr in activeGatts || activeGatts.size >= MAX_CONCURRENT_BLE_PROBES
+                    }
+                    if (activeCheck) {
                         false
                     } else {
-                        lastBleProbeMs[addr] = now
-                        true
+                        while (bleProbeTimestamps.isNotEmpty() && now - bleProbeTimestamps.first() >= BLE_PROBE_WINDOW_MS) {
+                            bleProbeTimestamps.removeFirst()
+                        }
+                        val last = lastBleProbeMs[addr] ?: 0L
+                        if (now - last < cooldown || bleProbeTimestamps.size >= MAX_BLE_PROBES_PER_WINDOW) {
+                            false
+                        } else {
+                            if (addr !in lastBleProbeMs && lastBleProbeMs.size >= MAX_TRACKED_PEERS) {
+                                lastBleProbeMs.keys.firstOrNull()?.let { lastBleProbeMs.remove(it) }
+                            }
+                            lastBleProbeMs[addr] = now
+                            bleProbeTimestamps.addLast(now)
+                            true
+                        }
                     }
                 }
                 if (!shouldProbe) return
@@ -327,6 +362,7 @@ class NearbyDiscovery(private val context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun expireSilentBluetooth() {
         val now = System.currentTimeMillis()
         val staleAddresses = synchronized(bleLastSeenMs) {
@@ -335,6 +371,27 @@ class NearbyDiscovery(private val context: Context) {
                 .map { it.key }
             expired.forEach { bleLastSeenMs.remove(it) }
             expired.toSet()
+        }
+        synchronized(lastBleProbeMs) {
+            val cutoff = now - BLE_RESOLVED_COOLDOWN_MS
+            val staleProbes = lastBleProbeMs.entries
+                .filter { (addr, probedAt) -> probedAt < cutoff || addr in staleAddresses }
+                .map { it.key }
+            staleProbes.forEach { lastBleProbeMs.remove(it) }
+            while (bleProbeTimestamps.isNotEmpty() && now - bleProbeTimestamps.first() >= BLE_PROBE_WINDOW_MS) {
+                bleProbeTimestamps.removeFirst()
+            }
+        }
+        val timedOutGatts = synchronized(activeGatts) {
+            val timedOut = activeGatts.entries
+                .filter { (_, active) -> now - active.startedMs >= BLE_PROBE_TIMEOUT_MS }
+                .map { it.key to it.value.gatt }
+            timedOut.forEach { (addr, _) -> activeGatts.remove(addr) }
+            timedOut
+        }
+        timedOutGatts.forEach { (_, gatt) ->
+            runCatching { gatt.disconnect() }
+            runCatching { gatt.close() }
         }
         if (staleAddresses.isEmpty()) return
         synchronized(discovered) {
@@ -400,7 +457,7 @@ class NearbyDiscovery(private val context: Context) {
         try {
             val gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             if (gatt != null) {
-                synchronized(activeGatts) { activeGatts[address] = gatt }
+                synchronized(activeGatts) { activeGatts[address] = ActiveGatt(gatt, System.currentTimeMillis()) }
             }
         } catch (e: SecurityException) {
             Log.w(TAG, "BLE connectGatt SecurityException for $address", e)
@@ -435,6 +492,9 @@ class NearbyDiscovery(private val context: Context) {
                 discovered.values.removeAll { it.route == NearbyComputer.Route.Bluetooth(address) }
                 if (parsed != null) {
                     Log.d(TAG, "BLE pairing computer resolved: ${parsed.name} fp=${parsed.fingerprintPrefix} ($address)")
+                    if (discovered.size >= MAX_TRACKED_PEERS && parsed.id !in discovered) {
+                        discovered.keys.firstOrNull()?.let { discovered.remove(it) }
+                    }
                     discovered[parsed.id] = parsed
                 }
                 publishLocked()
@@ -446,7 +506,7 @@ class NearbyDiscovery(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun closeGatt(address: String, gatt: BluetoothGatt) {
         synchronized(activeGatts) {
-            if (activeGatts[address] === gatt) activeGatts.remove(address)
+            if (activeGatts[address]?.gatt === gatt) activeGatts.remove(address)
         }
         runCatching { gatt.disconnect() }
         runCatching { gatt.close() }
@@ -465,13 +525,16 @@ class NearbyDiscovery(private val context: Context) {
             }
         }
         val gatts = synchronized(activeGatts) {
-            activeGatts.values.toList().also { activeGatts.clear() }
+            activeGatts.values.map { it.gatt }.also { activeGatts.clear() }
         }
         gatts.forEach { gatt ->
             runCatching { gatt.disconnect() }
             runCatching { gatt.close() }
         }
-        synchronized(lastBleProbeMs) { lastBleProbeMs.clear() }
+        synchronized(lastBleProbeMs) {
+            lastBleProbeMs.clear()
+            bleProbeTimestamps.clear()
+        }
         synchronized(bleLastSeenMs) { bleLastSeenMs.clear() }
         return gatts.isNotEmpty()
     }
@@ -508,6 +571,12 @@ class NearbyDiscovery(private val context: Context) {
         private const val TAG = "SheprdNearby"
         private const val BLE_PROBE_COOLDOWN_MS = 3_000L
         private const val BLE_RESOLVED_COOLDOWN_MS = 10_000L
+        private const val BLE_PROBE_TIMEOUT_MS = 6_000L
+        private const val BLE_PROBE_WINDOW_MS = 3_000L
+        private const val MAX_CONCURRENT_BLE_PROBES = 3
+        private const val MAX_BLE_PROBES_PER_WINDOW = 8
+        private const val MAX_TRACKED_PEERS = 64
+        private const val MAX_MDNS_SERVICES = 32
         private const val BLE_EXPIRY_MS = 6_000L
         private const val BLE_EXPIRY_CHECK_MS = 2_000L
 
