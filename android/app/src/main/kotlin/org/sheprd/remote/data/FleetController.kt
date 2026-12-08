@@ -835,6 +835,31 @@ class FleetController(
         if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
     }
 
+    suspend fun loadComputerAgents(device: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.computerAgents(bearer)
+    }
+
+    suspend fun installComputerAgent(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.installComputerAgent(agentId, bearer)
+    }
+
+    suspend fun startComputerAgentAuth(device: String, agentId: String, methodId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.startComputerAgentAuth(agentId, methodId, bearer)
+    }
+
+    suspend fun submitComputerAgentAuth(device: String, agentId: String, code: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.submitComputerAgentAuth(agentId, code, bearer)
+    }
+
+    suspend fun cancelComputerAgentAuth(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.cancelComputerAgentAuth(agentId, bearer)
+    }
+
     fun refreshIssues(
         states: Set<IssueFilter.State> = IssueFilter.openStates,
         contributedOnly: Boolean = true,

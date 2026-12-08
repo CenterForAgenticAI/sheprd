@@ -224,7 +224,7 @@ pub(crate) async fn new_options(
 
 /// What `sheprd-acp agents` lists, the same search that starts a chat, or
 /// `None` when it could not say.
-async fn installed_agents(program: Option<&std::path::Path>) -> Option<Vec<Agent>> {
+pub(crate) async fn installed_agents(program: Option<&std::path::Path>) -> Option<Vec<Agent>> {
     let program = program?.to_owned();
     tokio::task::spawn_blocking(move || list_agents(&program, INSTALLED_WAIT))
         .await

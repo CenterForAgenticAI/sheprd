@@ -411,6 +411,39 @@ class RemoteClient(
     suspend fun computerUpdate(bearer: String): ComputerUpdate = send("GET", "/api/v2/update", bearer = bearer)
     suspend fun askToUpdate(bearer: String): ComputerUpdate = send("POST", "/api/v2/update", bodyJson = "{}", bearer = bearer)
 
+    suspend fun computerAgents(bearer: String): org.sheprd.model.ManagedAgentsStatus =
+        send("GET", "/api/v2/agents", bearer = bearer, timeoutSec = 15)
+
+    suspend fun installComputerAgent(agentId: String, bearer: String): org.sheprd.model.ManagedAgentsStatus =
+        send("POST", "/api/v2/agents/${seg(agentId)}/install", bodyJson = "{}", bearer = bearer, timeoutSec = 15)
+
+    suspend fun startComputerAgentAuth(agentId: String, methodId: String, bearer: String): org.sheprd.model.ManagedAgentsStatus =
+        send(
+            "POST",
+            "/api/v2/agents/${seg(agentId)}/auth/start",
+            bodyJson = SheprdJson.encodeToString(
+                org.sheprd.model.StartAgentAuthRequest.serializer(),
+                org.sheprd.model.StartAgentAuthRequest(methodId),
+            ),
+            bearer = bearer,
+            timeoutSec = 15,
+        )
+
+    suspend fun submitComputerAgentAuth(agentId: String, code: String, bearer: String): org.sheprd.model.ManagedAgentsStatus =
+        send(
+            "POST",
+            "/api/v2/agents/${seg(agentId)}/auth/submit",
+            bodyJson = SheprdJson.encodeToString(
+                org.sheprd.model.SubmitAgentAuthRequest.serializer(),
+                org.sheprd.model.SubmitAgentAuthRequest(code),
+            ),
+            bearer = bearer,
+            timeoutSec = 15,
+        )
+
+    suspend fun cancelComputerAgentAuth(agentId: String, bearer: String): org.sheprd.model.ManagedAgentsStatus =
+        send("POST", "/api/v2/agents/${seg(agentId)}/auth/cancel", bodyJson = "{}", bearer = bearer, timeoutSec = 15)
+
     suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
     suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
 
