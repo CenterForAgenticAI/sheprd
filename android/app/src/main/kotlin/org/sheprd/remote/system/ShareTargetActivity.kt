@@ -62,7 +62,6 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.sheprd.model.ChatStart
@@ -172,55 +171,58 @@ class ShareTargetActivity : FragmentActivity() {
                 loadingOptions = true
                 loadingWorkspaces = true
                 error = null
-                val (optionsResult, homeResult) = coroutineScope {
-                    val optionsDeferred = async { app.fleet.newOptions(targetDevice) }
-                    val homeDeferred = async { app.fleet.fetchHome(targetDevice) }
-                    optionsDeferred.await() to homeDeferred.await()
-                }
-                optionsResult.onSuccess { loaded ->
-                    optionsByDevice = optionsByDevice + (targetDevice to loaded)
-                    if (selectedDevice != targetDevice) return@onSuccess
-                    if (projectPath.isEmpty() || projectPath !in loaded.folders) {
-                        projectPath = loaded.recent.firstOrNull() ?: loaded.folders.firstOrNull().orEmpty()
-                    }
-                    val agent = loaded.agent(selectedAgent)
-                    if (agent != null) {
-                        selectedAgent = agent.id
-                        if (!userPickedModel && agent.models.none { it.id == selectedModel }) {
-                            selectedModel = agent.defaultModel ?: agent.models.firstOrNull()?.id.orEmpty()
-                        } else if (selectedModel.isNotEmpty() && agent.models.none { it.id == selectedModel }) {
-                            selectedModel = ""
+                coroutineScope {
+                    launch {
+                        app.fleet.newOptions(targetDevice).onSuccess { loaded ->
+                            optionsByDevice = optionsByDevice + (targetDevice to loaded)
+                            if (selectedDevice != targetDevice) return@onSuccess
+                            if (projectPath.isEmpty() || projectPath !in loaded.folders) {
+                                projectPath = loaded.recent.firstOrNull() ?: loaded.folders.firstOrNull().orEmpty()
+                            }
+                            val agent = loaded.agent(selectedAgent)
+                            if (agent != null) {
+                                selectedAgent = agent.id
+                                if (!userPickedModel && agent.models.none { it.id == selectedModel }) {
+                                    selectedModel = agent.defaultModel ?: agent.models.firstOrNull()?.id.orEmpty()
+                                } else if (selectedModel.isNotEmpty() && agent.models.none { it.id == selectedModel }) {
+                                    selectedModel = ""
+                                }
+                                if (!userPickedThought && agent.thoughtLevels.none { it.id == selectedThought }) {
+                                    selectedThought = agent.defaultThought ?: agent.thoughtLevels.firstOrNull()?.id.orEmpty()
+                                } else if (selectedThought.isNotEmpty() && agent.thoughtLevels.none { it.id == selectedThought }) {
+                                    selectedThought = ""
+                                }
+                                if (!userPickedMode && agent.modes.none { it.id == selectedMode }) {
+                                    selectedMode = agent.defaultMode ?: agent.modes.firstOrNull()?.id.orEmpty()
+                                } else if (selectedMode.isNotEmpty() && agent.modes.none { it.id == selectedMode }) {
+                                    selectedMode = ""
+                                }
+                            }
+                        }.onFailure { err ->
+                            if (selectedDevice == targetDevice && optionsByDevice[targetDevice] == null && worktreeMode == AndroidWorktreeMode.CREATE_NEW) {
+                                error = err.message
+                            }
                         }
-                        if (!userPickedThought && agent.thoughtLevels.none { it.id == selectedThought }) {
-                            selectedThought = agent.defaultThought ?: agent.thoughtLevels.firstOrNull()?.id.orEmpty()
-                        } else if (selectedThought.isNotEmpty() && agent.thoughtLevels.none { it.id == selectedThought }) {
-                            selectedThought = ""
-                        }
-                        if (!userPickedMode && agent.modes.none { it.id == selectedMode }) {
-                            selectedMode = agent.defaultMode ?: agent.modes.firstOrNull()?.id.orEmpty()
-                        } else if (selectedMode.isNotEmpty() && agent.modes.none { it.id == selectedMode }) {
-                            selectedMode = ""
+                        if (selectedDevice == targetDevice) {
+                            loadingOptions = false
                         }
                     }
-                }.onFailure { err ->
-                    if (selectedDevice == targetDevice && optionsByDevice[targetDevice] == null && worktreeMode == AndroidWorktreeMode.CREATE_NEW) {
-                        error = err.message
+                    launch {
+                        app.fleet.fetchHome(targetDevice).onSuccess { home ->
+                            workspacesByDevice = workspacesByDevice + (targetDevice to home.workspaces)
+                            if (selectedDevice == targetDevice && (selectedWorkspaceId.isEmpty() || home.workspaces.none { it.id == selectedWorkspaceId })) {
+                                selectedWorkspaceId = home.workspaces.firstOrNull()?.id.orEmpty()
+                            }
+                        }.onFailure { err ->
+                            val hasFallback = fleetState.machines.firstOrNull { it.computer.device == targetDevice }?.home?.workspaces?.isNotEmpty() == true
+                            if (selectedDevice == targetDevice && workspacesByDevice[targetDevice].isNullOrEmpty() && !hasFallback && worktreeMode == AndroidWorktreeMode.CHOOSE_EXISTING) {
+                                error = err.message
+                            }
+                        }
+                        if (selectedDevice == targetDevice) {
+                            loadingWorkspaces = false
+                        }
                     }
-                }
-                homeResult.onSuccess { home ->
-                    workspacesByDevice = workspacesByDevice + (targetDevice to home.workspaces)
-                    if (selectedDevice == targetDevice && (selectedWorkspaceId.isEmpty() || home.workspaces.none { it.id == selectedWorkspaceId })) {
-                        selectedWorkspaceId = home.workspaces.firstOrNull()?.id.orEmpty()
-                    }
-                }.onFailure { err ->
-                    val hasFallback = fleetState.machines.firstOrNull { it.computer.device == targetDevice }?.home?.workspaces?.isNotEmpty() == true
-                    if (selectedDevice == targetDevice && workspacesByDevice[targetDevice].isNullOrEmpty() && !hasFallback && worktreeMode == AndroidWorktreeMode.CHOOSE_EXISTING) {
-                        error = err.message
-                    }
-                }
-                if (selectedDevice == targetDevice) {
-                    loadingOptions = false
-                    loadingWorkspaces = false
                 }
             }
 

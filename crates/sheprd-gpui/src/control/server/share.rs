@@ -71,6 +71,7 @@ pub(super) struct TickState {
     last_catalog_hash: Option<u64>,
     last_local_scan: Option<Instant>,
     local_scan_running: Arc<AtomicBool>,
+    labels_scan_running: Arc<AtomicBool>,
     last_inbox: Option<Instant>,
     inbox_recovered: bool,
     inbox_running: Arc<AtomicBool>,
@@ -106,6 +107,19 @@ pub(super) fn tick(state: &mut TickState, watches: &mut Watches, cx: &mut App) {
         .is_none_or(|last| now.duration_since(last) >= CATALOG_REFRESH)
     {
         state.last_catalog = Some(now);
+        if state
+            .labels_scan_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            let running = state.labels_scan_running.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    catalog::store_worktree_labels(catalog::load_worktree_labels());
+                    running.store(false, Ordering::Release);
+                })
+                .detach();
+        }
         refresh_cached_catalog(state, cx);
     }
     if state
@@ -134,8 +148,9 @@ fn refresh_cached_catalog(state: &mut TickState, cx: &mut App) {
         return;
     };
     let local_folders = cached_local_folders();
+    let worktree_labels = catalog::cached_worktree_labels();
     let Ok(catalog) = window.update(cx, |view, _, cx| {
-        catalog::build_catalog(view, &local_folders, cx)
+        catalog::build_catalog(view, &local_folders, &worktree_labels, cx)
     }) else {
         return;
     };
@@ -234,17 +249,31 @@ pub(super) fn serve(
     match op {
         ShareOp::Catalog => {
             let local_folders = cached_local_folders();
-            let response = in_window(&caller, cx, |view, _, cx| {
-                let catalog = catalog::build_catalog(view, &local_folders, cx);
-                let persist = catalog.clone();
-                cx.background_executor()
-                    .spawn(async move { catalog::persist_catalog(&persist) })
-                    .detach();
-                Response::Share {
-                    reply: Reply::Catalog { catalog },
-                }
-            });
-            incoming.respond(response);
+            cx.spawn(async move |cx| {
+                let worktree_labels = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let loaded = catalog::load_worktree_labels();
+                        catalog::store_worktree_labels(loaded.clone());
+                        loaded
+                    })
+                    .await;
+                let response = cx.update(|cx| {
+                    in_window(&caller, cx, |view, _, cx| {
+                        let catalog =
+                            catalog::build_catalog(view, &local_folders, &worktree_labels, cx);
+                        let persist = catalog.clone();
+                        cx.background_executor()
+                            .spawn(async move { catalog::persist_catalog(&persist) })
+                            .detach();
+                        Response::Share {
+                            reply: Reply::Catalog { catalog },
+                        }
+                    })
+                });
+                incoming.respond(response);
+            })
+            .detach();
         }
         ShareOp::Dispatch(request) => {
             let _ = start_dispatch(

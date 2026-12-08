@@ -228,7 +228,7 @@ impl SheprdWindow {
             return Err(crate::chat::StartError::NotConnected);
         }
         if focus {
-            let _ = self.focus_kept_workspace(workspace_id, cx);
+            self.go_to_workspace(endpoint_index, workspace_id, cx);
         }
         let cwd_path = (!cwd.trim().is_empty()).then(|| PathBuf::from(&cwd));
         let chat_endpoint = self.start_core_chat_tab_tracked(

@@ -100,6 +100,7 @@ final class ShareModel {
     private let items: [NSExtensionItem]
     private let finish: (Bool) -> Void
     private var optionsTask: Task<Void, Never>?
+    private var workspacesTask: Task<Void, Never>?
     private var userPickedModel = false
     private var userPickedThought = false
     private var userPickedMode = false
@@ -304,50 +305,53 @@ final class ShareModel {
 
     func refreshOptionsForSelectedComputer() {
         optionsTask?.cancel()
-        guard let computer = selectedComputer else { return }
+        workspacesTask?.cancel()
+        guard let computer = selectedComputer else {
+            loadingOptions = false
+            loadingWorkspaces = false
+            return
+        }
         let fp = computer.fingerprint.hex
         loadingOptions = true
         loadingWorkspaces = true
         optionsTask = Task {
-            async let optionsFetch: Result<NewOptions, Error> = {
-                do { return .success(try await BackgroundCommands.newOptions(computer: fp)) }
-                catch { return .failure(error) }
-            }()
-            async let homeFetch: Result<Home, Error> = {
-                do { return .success(try await BackgroundCommands.home(computer: fp)) }
-                catch { return .failure(error) }
-            }()
-            let (optionsResult, homeResult) = await (optionsFetch, homeFetch)
-            guard !Task.isCancelled else { return }
-
-            switch optionsResult {
-            case let .success(loaded):
+            do {
+                let loaded = try await BackgroundCommands.newOptions(computer: fp)
+                guard !Task.isCancelled else { return }
                 optionsByComputer[fp] = loaded
                 ShareOptionsCache.recordOptions(loaded, forComputer: fp)
                 if selectedComputerId == fp {
                     reconcileOptionsDefaults()
                 }
-            case let .failure(error):
-                if optionsByComputer[fp] == nil && worktreeMode == .createNew {
+            } catch {
+                guard !Task.isCancelled else { return }
+                if selectedComputerId == fp && optionsByComputer[fp] == nil && worktreeMode == .createNew {
                     problem = error.localizedDescription
                 }
             }
-            loadingOptions = false
-
-            switch homeResult {
-            case let .success(home):
+            if selectedComputerId == fp {
+                loadingOptions = false
+            }
+        }
+        workspacesTask = Task {
+            do {
+                let home = try await BackgroundCommands.home(computer: fp)
+                guard !Task.isCancelled else { return }
                 let mapped = home.workspaces.map(ShareOptionsCache.CachedWorkspace.init(workspace:))
                 workspacesByComputer[fp] = mapped
                 ShareOptionsCache.recordWorkspaces(from: home, forComputer: fp)
                 if selectedComputerId == fp {
                     reconcileWorkspaceSelection()
                 }
-            case let .failure(error):
-                if (workspacesByComputer[fp] ?? []).isEmpty && worktreeMode == .chooseExisting {
+            } catch {
+                guard !Task.isCancelled else { return }
+                if selectedComputerId == fp && (workspacesByComputer[fp] ?? []).isEmpty && worktreeMode == .chooseExisting {
                     problem = error.localizedDescription
                 }
             }
-            loadingWorkspaces = false
+            if selectedComputerId == fp {
+                loadingWorkspaces = false
+            }
         }
     }
 
@@ -480,6 +484,7 @@ final class ShareModel {
 
     func cancel() {
         optionsTask?.cancel()
+        workspacesTask?.cancel()
         finish(false)
     }
 
