@@ -76,6 +76,9 @@ pub(crate) fn list_on(
 
 fn list(input: &Input, cancelled: &impl Fn() -> bool) -> crate::Result<Bases> {
     let deadline = Instant::now() + TIMEOUT;
+    if crate::demo::active() {
+        return demo_bases(input, deadline, cancelled);
+    }
     // A named checkout reads its own `HEAD`: a linked checkout's differs
     // from the main checkout's, which the common directory holds.
     let place = match &input.checkout {
@@ -110,6 +113,56 @@ fn list(input: &Input, cancelled: &impl Fn() -> bool) -> crate::Result<Bases> {
         bases.head = ok.then(|| Commit::parse(&output)).flatten();
     }
     Ok(bases)
+}
+
+fn demo_bases(
+    input: &Input,
+    deadline: Instant,
+    cancelled: &impl Fn() -> bool,
+) -> crate::Result<Bases> {
+    let key = repository_key(input, deadline, cancelled)?;
+    let git_dir = Path::new(&key);
+    let head_branch = std::fs::read_to_string(git_dir.join("HEAD"))
+        .ok()
+        .and_then(|s| s.trim().strip_prefix("ref: refs/heads/").map(str::to_owned));
+    let mut branches = Vec::new();
+    let mut head = None;
+    collect_demo_tips(&git_dir.join("refs").join("heads"), "", &mut branches);
+    if let Some(name) = &head_branch {
+        head = branches
+            .iter()
+            .find(|tip| &tip.name == name)
+            .map(|tip| tip.commit.clone());
+    }
+    Ok(Bases {
+        head,
+        head_branch,
+        branches,
+    })
+}
+
+fn collect_demo_tips(dir: &Path, prefix: &str, out: &mut Vec<Tip>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let full = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            collect_demo_tips(&path, &full, out);
+        } else if let Ok(text) = std::fs::read_to_string(&path)
+            && let Some(commit) = Commit::parse(&text)
+        {
+            out.push(Tip { name: full, commit });
+        }
+    }
 }
 
 /// The kept workspace's bases on its own host, once the saved common

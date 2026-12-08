@@ -1,7 +1,7 @@
 //! Native rich blocks. No HTML is executed and code-copy buttons only copy.
 use crate::chat::code_block::scroll_sideways;
 use crate::chat::{
-    rich::{Block, Inline, Kind, Size, Style},
+    rich::{Block, Inline, Kind, Scale, Size, Style},
     visual::{Shown, VisualId, Visuals},
 };
 use crate::i18n::fl;
@@ -37,8 +37,11 @@ struct RichContext<'a, 'b, 'c> {
     visuals: &'a Visuals,
     links: Links,
     selection: &'a Scope<'a>,
-    /// The text's size: the chat's, or a layout's for a quieter voice.
+    /// The text's size: the chat's, or a layout's for a quieter voice,
+    /// scaled up within a heading.
     size: f32,
+    /// The message's text size, which a heading does not scale.
+    message: f32,
     cx: &'b mut Context<'c, SheprdWindow>,
 }
 
@@ -68,6 +71,7 @@ impl SheprdWindow {
             links,
             selection,
             size,
+            message: size,
             cx,
         };
         // A reading width the user chose is followed as set; at the default,
@@ -92,7 +96,7 @@ impl SheprdWindow {
                         .rich_paragraph(*kind, *indent, content, index, &mut context)
                         .into_any_element(),
                     Block::Math { id, source } => {
-                        let formula = self.rich_math(*id, source, visuals, false, size, context.cx);
+                        let formula = self.rich_math(*id, source, visuals, None, size, context.cx);
                         let formula = match selection.fragment(Cell::block(index)) {
                             Some(fragment) => fragment.atomic(formula, &self.theme, context.cx),
                             None => formula,
@@ -166,24 +170,24 @@ impl SheprdWindow {
             Kind::Numbered(n) => Some(format!("{n}.")),
             _ => None,
         };
+        // Formulas and sized words in a heading scale from the heading's size.
+        let prose = context.size;
+        if let Some(level) = heading(kind) {
+            context.size = prose * rhythm::heading_scale(level);
+        }
+        let inline = self.rich_inline(
+            content,
+            context.selection.fragment(Cell::block(block)),
+            context,
+        );
+        context.size = prose;
         if let Some(marker) = marker {
             row.flex()
                 .gap(px(8.))
                 .child(div().flex_none().child(marker))
-                .child(
-                    self.rich_inline(
-                        content,
-                        context.selection.fragment(Cell::block(block)),
-                        context,
-                    )
-                    .flex_1(),
-                )
+                .child(inline.flex_1())
         } else {
-            row.child(self.rich_inline(
-                content,
-                context.selection.fragment(Cell::block(block)),
-                context,
-            ))
+            row.child(inline)
         }
     }
 
@@ -306,13 +310,17 @@ impl SheprdWindow {
                         runs.push(Piece::Word { spaced }, item.into_any_element());
                     }
                 }
-                Inline::Math { id, source, .. } => {
+                Inline::Math {
+                    id, source, scale, ..
+                } => {
+                    // The scale already holds the heading's and the span's.
+                    let size = context.message * scale.factor();
                     let formula = self.rich_math(
                         *id,
                         source,
                         context.visuals,
-                        true,
-                        context.size,
+                        Some(*scale),
+                        size,
                         context.cx,
                     );
                     let formula = match &fragment {
@@ -341,14 +349,16 @@ impl SheprdWindow {
             .children(runs.finish())
     }
 
-    /// A formula, drawn for the chat's text and scaled to `size`, the text
-    /// it sits in, so a quieter message keeps its formulas in proportion.
+    /// A formula shown at `size`, the text it sits in, so a quieter message
+    /// keeps its formulas in proportion. An inline formula is drawn at its
+    /// scale of the chat's text, a display formula at the chat's text size.
+    /// Its source, shown until the drawing is ready or when it fails, matches.
     fn rich_math(
         &self,
         id: VisualId,
         source: &str,
         visuals: &Visuals,
-        inline: bool,
+        inline: Option<Scale>,
         size: f32,
         cx: &App,
     ) -> Div {
@@ -365,13 +375,14 @@ impl SheprdWindow {
             let fallback = div()
                 .max_w_full()
                 .text_font(&self.config.terminal)
+                .text_size(px(size))
                 .text_color(rgb(self.theme.subtext()))
-                .child(if inline {
+                .child(if inline.is_some() {
                     format!("${source}$")
                 } else {
                     format!("$${source}$$")
                 });
-            return ground(if !inline && matches!(shown, Shown::Failed(_)) {
+            return ground(if inline.is_none() && matches!(shown, Shown::Failed(_)) {
                 div()
                     .flex()
                     .flex_col()
@@ -388,10 +399,11 @@ impl SheprdWindow {
                 fallback
             });
         };
-        // The texture is drawn for the chat's text size.
-        let scale = size / self.chat_text_size();
+        // The texture is drawn for the chat's text size at its scale.
+        let drawn_at = self.chat_text_size() * inline.unwrap_or(Scale::ONE).factor();
+        let scale = size / drawn_at;
         let (width, height) = (drawn.width * scale, drawn.height * scale);
-        ground(if inline {
+        ground(if inline.is_some() {
             // The prose font's own metrics place its baseline in the line.
             let font = if layout.mono_prose() {
                 &self.config.terminal

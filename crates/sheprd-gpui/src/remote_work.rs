@@ -5,6 +5,7 @@ mod claim;
 use crate::{
     SheprdWindow,
     browser::{Scope, Store, TabId},
+    control::server::{RemoteCreation, RemoteServed},
     core_terminals::Host,
     window::main_window::MainWindow,
 };
@@ -12,7 +13,10 @@ use gpui::{Context, Global, Window};
 use sheprd_backend::TerminalId;
 use sheprd_control_protocol::protocol::{
     ErrorCode, Response,
-    work::remote::{self, Request},
+    work::{
+        self,
+        remote::{self, Request},
+    },
 };
 use std::{
     collections::HashMap,
@@ -21,6 +25,9 @@ use std::{
 
 const LIMIT: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a worktree creation without the dialog may take to answer, as
+/// the remote shim waits for it.
+const CREATE_TIMEOUT: Duration = Duration::from_secs(work::CREATE_WAIT_SECONDS);
 type Key = (Scope, TerminalId, String);
 
 #[derive(Default)]
@@ -44,6 +51,8 @@ struct Pending {
     backend: sheprd_core_client::CoreBackend,
     started: Instant,
     endpoint: sheprd_client::ConnectTarget,
+    /// How long it may take to answer: longer once a creation is under way.
+    timeout: Duration,
     step: Step,
 }
 
@@ -69,11 +78,42 @@ impl Pending {
 
 enum Step {
     Claim(std::sync::mpsc::Receiver<sheprd_core_client::Result<claim::Outcome>>),
+    /// A worktree creation under way, answered once Git is done.
+    Creating(RemoteCreation),
     Reply(std::sync::mpsc::Receiver<sheprd_core_client::Result<()>>),
     Waiting,
 }
 
+/// `response` as the reply label holds it, bounded.
+pub(crate) fn encode(response: &Response) -> String {
+    remote::encode_reply(response).unwrap_or_else(|_| {
+        // Fixed, bounded fallback; no user text or checkout data.
+        r#"{"status":"error","code":"failed","message":"Remote work reply is too large"}"#.into()
+    })
+}
+
+/// Whether a pending request is dropped this tick, unanswered: its host or
+/// core changed, its caller withdrew it, or it ran out of time. A creation
+/// whose caller withdrew while Git runs therefore never replies.
+fn abandoned(current: bool, requested: bool, elapsed: Duration, timeout: Duration) -> bool {
+    !current || !requested || elapsed >= timeout
+}
+
 impl SheprdWindow {
+    /// Writes `response` beside the pending request for its caller to read.
+    fn send_remote_reply(
+        &mut self,
+        pending: &Pending,
+        response: String,
+    ) -> Option<std::sync::mpsc::Receiver<sheprd_core_client::Result<()>>> {
+        self.core_terminals.browser_reply(
+            &pending.scope,
+            &pending.terminal,
+            pending.reply.clone(),
+            response,
+        )
+    }
+
     pub(crate) fn poll_remote_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         let pending = std::mem::take(&mut self.remote_work.pending);
@@ -94,7 +134,12 @@ impl SheprdWindow {
                 &pending.terminal,
                 &pending.key,
             );
-            if !current || value.is_none() || now.duration_since(pending.started) >= TIMEOUT {
+            if abandoned(
+                current,
+                value.is_some(),
+                now.duration_since(pending.started),
+                pending.timeout,
+            ) {
                 if current {
                     self.core_terminals.clear_labels(
                         &pending.scope,
@@ -104,7 +149,7 @@ impl SheprdWindow {
                 }
                 continue;
             }
-            match &pending.step {
+            match std::mem::replace(&mut pending.step, Step::Waiting) {
                 Step::Claim(receiver) => match receiver.try_recv() {
                     Ok(Ok(Some(fresh))) => {
                         let Some(request) = pending.request.take() else {
@@ -119,39 +164,54 @@ impl SheprdWindow {
                             .into_iter()
                             .map(|info| (info.id.clone(), info))
                             .collect();
-                        let response = match request {
-                            Ok(request) => self.serve_remote_work_with_snapshot(
+                        let served = match request {
+                            Ok(request) => self.serve_remote_work_deferred(
                                 pending.target(),
                                 request,
                                 Some(&fresh_map),
                                 window,
                                 cx,
                             ),
-                            Err(response) => response,
+                            Err(response) => RemoteServed::Now(response),
                         };
-                        let response = remote::encode_reply(&response).unwrap_or_else(|_| {
-                            // Fixed, bounded fallback; no user text or checkout data.
-                            r#"{"status":"error","code":"failed","message":"Remote work reply is too large"}"#.into()
-                        });
-                        let Some(reply) = self.core_terminals.browser_reply(
-                            &pending.scope,
-                            &pending.terminal,
-                            pending.reply.clone(),
-                            response,
-                        ) else {
-                            continue;
-                        };
-                        pending.step = Step::Reply(reply);
+                        match served {
+                            RemoteServed::Now(response) => {
+                                let Some(reply) =
+                                    self.send_remote_reply(&pending, encode(&response))
+                                else {
+                                    continue;
+                                };
+                                pending.step = Step::Reply(reply);
+                            }
+                            RemoteServed::Creating(creating) => {
+                                pending.timeout = CREATE_TIMEOUT;
+                                pending.step = Step::Creating(creating);
+                            }
+                        }
                     }
                     Ok(Ok(None) | Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                         continue;
                     }
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        pending.step = Step::Claim(receiver);
+                    }
                 },
+                Step::Creating(mut creating) => {
+                    if let Some(response) = creating.poll_reply(self, cx) {
+                        let Some(reply) = self.send_remote_reply(&pending, response) else {
+                            continue;
+                        };
+                        pending.step = Step::Reply(reply);
+                    } else {
+                        pending.step = Step::Creating(creating);
+                    }
+                }
                 Step::Reply(receiver) => match receiver.try_recv() {
-                    Ok(Ok(())) => pending.step = Step::Waiting,
+                    Ok(Ok(())) => {}
                     Ok(Err(_)) | Err(std::sync::mpsc::TryRecvError::Disconnected) => continue,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        pending.step = Step::Reply(receiver);
+                    }
                 },
                 Step::Waiting => {}
             }
@@ -215,7 +275,10 @@ impl SheprdWindow {
                 let claimed = cx.default_global::<Claims>();
                 claimed
                     .0
-                    .retain(|_, started| now.duration_since(*started) < TIMEOUT * 4);
+                    // Long enough to outlive a worktree creation's answer.
+                    .retain(|_, started| {
+                        now.duration_since(*started) < TIMEOUT * 4 + CREATE_TIMEOUT
+                    });
                 let identity = (found.scope.clone(), found.terminal.clone(), key.clone());
                 if claimed.0.len() >= LIMIT * 8 || claimed.0.contains_key(&identity) {
                     continue;
@@ -251,9 +314,14 @@ impl SheprdWindow {
                     backend,
                     started: now,
                     endpoint,
+                    timeout: TIMEOUT,
                     step: Step::Claim(receiver),
                 });
             }
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

@@ -148,6 +148,8 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (ToggleFullScreen, &["ctrl-cmd-f"]),
         (CycleWindows, &["cmd-`"]),
         (CloseWindow, &["cmd-alt-shift-w"]),
+        (TryDemo, &[]),
+        (DemoJournal, &[]),
     ];
     assert_eq!(COMMANDS.len(), expected.len());
     let shortcuts: std::collections::HashSet<_> = COMMANDS

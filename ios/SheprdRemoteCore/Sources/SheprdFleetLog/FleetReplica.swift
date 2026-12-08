@@ -22,10 +22,11 @@ public struct FleetReplica: Sendable {
     /// This phone was removed: it signs nothing more.
     public let removed: Bool
     /// The last call's operations that applied, wait for their parents, or
-    /// were refused.
+    /// were refused (with `full` being the signature-verified capacity subset).
     public let applied: Int
     public let pending: Int
     public let refused: Int
+    public let full: Int
 
     /// Takes `ops` (base64url) into `log`, or starts a copy from them when
     /// there is none: only from the operation that founded `fleet`.
@@ -127,6 +128,7 @@ public struct FleetReplica: Sendable {
         applied = decoded.applied
         pending = decoded.pending
         refused = decoded.refused
+        full = decoded.full
     }
 
     private struct Answer: Decodable {
@@ -135,10 +137,11 @@ public struct FleetReplica: Sendable {
         let applied: Int
         let pending: Int
         let refused: Int
+        let full: Int
         let status: API.FleetStatus
         let removed: Removed
 
-        enum CodingKeys: String, CodingKey { case log, known, applied, pending, refused, status }
+        enum CodingKeys: String, CodingKey { case log, known, applied, pending, refused, full, status }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -147,6 +150,7 @@ public struct FleetReplica: Sendable {
             applied = try c.decode(Int.self, forKey: .applied)
             pending = try c.decode(Int.self, forKey: .pending)
             refused = try c.decode(Int.self, forKey: .refused)
+            full = try c.decodeIfPresent(Int.self, forKey: .full) ?? 0
             status = try c.decode(API.FleetStatus.self, forKey: .status)
             removed = try c.decode(Removed.self, forKey: .status)
         }

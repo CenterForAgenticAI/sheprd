@@ -52,7 +52,7 @@ sheprd COMMAND --help      # one command
 
 For app-kept work and tab commands from remote Herdr 2 terminals, the managed
 shim supports scoped `tab [list]` and `tab close-finished [ID...] [--dry-run]`,
-notes, mute/status, worktree dialogs/listing, setup/run scripts, checkpoint
+notes, mute/status, worktree dialogs/listing, `worktree create --yes`, setup/run scripts, checkpoint
 restore, Teleport, and fan-out with scoped replies and the same confirmation
 policy. See [the remote work contract](remote-core-work.md) for host/window
 identity, bounds, cancellation, and the full-binary-only Git commands. Remote
@@ -144,20 +144,25 @@ a private `/tmp/sheprd-demo-<uid>` when its socket paths would not fit there
 (`SHEPRD_DEMO_HOME` overrides both, for tests). `app.log` in the profile holds
 what the demo app printed. It
 joins a made-up herdr-core, runs no program, reads none of your sign-ins,
-settings, or ports, and leaves your own sessions alone. The app menu's **Try
-the Demo** submenu and `sheprd --demo [--preset NAME]` open one too; in the demo, the menu and the
-violet strip at the window's foot offer **Start Over** and **Exit Demo**.
+settings, or ports, and leaves your own sessions alone. **Sheprd › Try the
+Demo**, **Help › Try the Demo**, the macOS Dock menu, the Command Palette's
+**Try the Demo**, and `sheprd --demo [--preset NAME]` open one too; in the
+demo, the menus and the violet strip at the window's foot offer **Journal**,
+**Start Over**, and **Exit Demo** (hidden with `--bare`).
 These commands run here, whether or not your own Sheprd runs.
 
 | Command | What it does |
 | --- | --- |
 | `demo [status]` | Every demo profile, newest first: whether a demo runs in it, its process, and how many journal entries it holds |
-| `demo start [--preset starter\|team\|warrior]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents. Profiles no demo runs in are removed after two minutes |
+| `demo start [--preset starter\|team\|warrior\|stress] [OPTIONS]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents; `stress` is twelve hosts and ~300 agents. Options: `--scenario FILE\|tour\|pr-failing-checks`, `--seed N`, `--hosts N`, `--agents N`, `--tps N`, `--clock auto\|manual`, `--bare`, `--profile NAME`. Profiles no demo runs in are removed after two minutes |
 | `demo stop` | Ask every running demo to quit. Exits 4 when none runs |
 | `demo reset [--preset NAME]` | Stop running demos and open a fresh one, of the newest demo's preset unless another is named |
 | `demo start --phone [--lan]` | Also serve the demo to the iOS and Android apps: the demo app runs its own `sheprd-remote-control` for the profile only, named for the demo's computer, with no push relay, listening on this computer only, or with `--lan` on every network interface, never advertised over Bonjour; `--lan` prints a warning that the daemon is reachable on the network until the demo closes. Its log is the profile's `remote.log` |
 | `demo pair [--simulator\|--emulator\|--device]` | Print a pairing link for the newest demo started with `--phone`, for an iOS simulator (`127.0.0.1`, the default), an Android emulator (`10.0.2.2`), or a phone on the network, and approve the phone that claims it within three minutes. For a demo started with `--lan`, any phone is approved only after you confirm in the terminal that it shows the same code On a simulator: `xcrun simctl launch DEVICE so.pen.herdr.remote -pairLink LINK`; on Android, paste the link in Pair |
-| `demo journal [--lines N]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved (default 50 entries). Exits 4 when there is no demo |
+| `demo journal [--lines N] [--follow] [--kind KIND]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved, PR/issue/beads/automation actions (default 50 entries). `--follow` streams new entries; `--kind` filters by effect name (e.g. `run`, `send`, `pr_action`). Exits 4 when there is no demo |
+| `demo tick [N]` | Advance the running demo's fake core servers by `N` ticks (default `1`), useful with `--clock manual` |
+| `demo set AGENT STATE` | Force a named demo agent or chat into `working`, `blocked`, `idle`, `done`, or `failed` |
+| `demo stats` | Print tick count, sent/missed terminal output events, and journal entry count for the running demo |
 
 To drive a running demo, run any other command in its profile's environment:
 `env -i HOME=P/home XDG_STATE_HOME=P/state XDG_CONFIG_HOME=P/config sheprd
@@ -249,7 +254,7 @@ share at least two of its keywords and were not shown yet in that chat.
 | `space closed [list] [--repo PATH] [--gone] [--merged]` | The closed spaces the window's hosts keep: the dotted Spaces rows of folders whose last tab closed, kept so they can reopen. One tab-separated line each: ID, folder state (`exists`, `gone`, or `unknown` off this computer), last pull request (`#328 merged`), branch, label, and folder; JSON has `id`, `host`, `label`, `path`, `exists`, `branch`, `repository` (the Git directory), `linked`, and `pr` (`number`, `state`, `url`); an answer too long for one message keeps the first spaces and counts the rest in `omitted`. A `--repo` naming one space's folder stands for that space's whole repository. `--repo` keeps one repository's spaces (its main checkout, its Git directory, or a space's folder; relative paths are resolved here), `--gone` those whose folder no longer exists, `--merged` those whose pull request was merged; filters narrow together. Folders are checked off the UI thread. Exits 4 when none match |
 | `space closed forget ID... \| --gone \| --merged \| --repo PATH \| --all [--dry-run]` | Forget closed spaces so their rows leave every window's sidebar: those named by ID (all must exist, else exit 5 and nothing goes), those matching every filter given, or with `--all` every one. Only the reopen entry goes: no folder, branch, or terminal is touched, which is why nothing asks to confirm, as the sidebar's Remove Project does not. `--dry-run` prints what would go. Rows of linked worktrees whose checkout was removed also go by themselves while the app runs |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
-| `worktree create [BRANCH] [--backend BACKEND] [--base BRANCH] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer. Host identity follows the caller, including SSH, cloud and WSL devices |
+| `worktree create [BRANCH] [--backend BACKEND] [--base BRANCH] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer and, through the managed shim, from a Herdr 2 terminal on an SSH host, which waits up to 120 seconds for the answer. Host identity follows the caller, including SSH, cloud and WSL devices |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
 | `checkpoint [list]` | Checkpoints of the current directory's checkout, newest first (no app needed) |
 | `checkpoint create [LABEL]` | Take one now (no app needed) |
@@ -600,6 +605,7 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone guide --clear` | Clear this computer's banner and highlight; tapping the banner also dismisses both and opens the caller's chat, and its close button only dismisses |
 | `phone show TEXT` | A note on the phone, from this computer's agent (at most 500 characters); tapping it opens the caller's chat |
 | `phone paste [TEXT]` | Put TEXT, else the text piped in, on the phone's clipboard (up to 16 KiB, kept as it is), with a note saying so that does not repeat it. The iOS app must be active to accept the paste. It stays on that phone only, not on the person's other devices, for 10 minutes. Pipe a secret, such as a token, rather than putting it on the command line; a terminal on standard input is refused |
+| `phone relay add URL [--token-stdin]` | Request approval in the phone's Settings > Relays. Success means the request was presented. The person must approve it before the phone saves or shares anything. A private relay's listen token goes with it: the one piped in with `--token-stdin` (a terminal is refused), else this computer's own for that relay, when it has one. The phone keeps the token in its keychain and shares the relay and token with each of its paired computers (`PUT /api/relay/shared`), which listen there too until the phone withdraws it or is unpaired. A token is sent only for an `https` relay |
 | `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
 | `phone luau DIR --reset` | Back to the bundled Luau of that screen |
 | `phone share FILE` | Publish a private copy on this computer and print its seven-day chat link. With `--json`, read the `url` field. For an iOS (`.ipa`) or Android (`.apk`) app, also open its install link on a relay that serves them and print its page; `--json` adds `install` (`page`, `install`, `title`, `version`), or `install_error` |
@@ -653,6 +659,7 @@ sheprd phone open
 sheprd phone open changes
 sheprd phone show "Tests pass; the PR is ready for review"
 pass show relay/listen-token | sheprd phone paste --device ID
+sheprd phone relay add https://relay.example.org --device ID
 sheprd phone luau ios/Luau/pull-requests --watch
 sheprd phone snapshot --out /tmp/phone.jpg
 sheprd phone state --json
@@ -944,17 +951,19 @@ do them.
 
 ## Links
 
-`sheprd URL`, with a `herdr-gpui://` link as the only argument, hands the
-link to the running app, or starts the app and follows it once it is
-connected. On Windows the installer registers the scheme, so the shell runs
-this for jump list entries, notification clicks, and links in other apps.
+`sheprd URL`, with a `sheprd://` (or legacy `herdr-gpui://`) link as the only
+argument, hands the link to the running app, or starts the app and follows it
+once it is connected. On Windows the installer registers both schemes; on Linux
+`org.sheprd.Sheprd.desktop` registers `x-scheme-handler/sheprd` and
+`x-scheme-handler/herdr-gpui` with `Exec=sheprd %u`, so desktop launchers,
+browsers, and notification clicks invoke this directly.
 
 | Link | What the app does |
 | --- | --- |
-| `herdr-gpui://open?path=PATH` | Focus the workspace showing the Git checkout or worktree at `PATH`, or ask in the window before opening one there |
-| `herdr-gpui://device?id=ID` | Show the device `host list` names `ID` |
-| `herdr-gpui://notification?tag=TAG` | Open the pane of a notification this app posted |
-| `herdr-gpui://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
+| `sheprd://open?path=PATH` | Focus the workspace showing the Git checkout or worktree at `PATH`, or ask in the window before opening one there |
+| `sheprd://device?id=ID` | Show the device `host list` names `ID` |
+| `sheprd://notification?tag=TAG` | Open the pane of a notification this app posted |
+| `sheprd://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
 
 A link is untrusted input, checked by the command and again by the app: only
 those shapes, each parameter once, bounded lengths, no control characters, and

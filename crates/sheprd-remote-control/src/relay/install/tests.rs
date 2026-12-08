@@ -197,3 +197,34 @@ fn android_install_link_points_at_app_apk_and_marks_platform() {
         format!("https://relay.example/install/{route}/{secret}/app.apk")
     );
 }
+
+#[test]
+fn opening_a_second_link_waits_for_its_dial_key_on_the_relay() {
+    let (_dir, relays) = relays();
+    let app = App {
+        bundle: "org.sheprd.remote".into(),
+        version: "20261206.1".into(),
+        title: "Sheprd".into(),
+        platform: Platform::Android,
+    };
+    let relay = Endpoint::parse("https://relay.example").unwrap();
+    let (_, first_secret) = relays.open_install("first-Sheprd.ipa");
+    let first_key =
+        sheprd_relay::client::public(&sheprd_relay::route::install_dial_key(&first_secret));
+    // The relay has acknowledged only the first link's dial key so far.
+    relays.set_install_keys(&relay, vec![first_key]);
+    assert!(matches!(
+        relays.install_link("second-Sheprd.apk", &app, 4, Duration::ZERO),
+        Err(Refusal::NoRelay)
+    ));
+    // Once the relay acknowledges the second link's key too, install_link succeeds.
+    let second_key = sheprd_relay::client::public(&sheprd_relay::route::install_dial_key(
+        &relays.install_secret("second-Sheprd.apk"),
+    ));
+    relays.set_install_keys(&relay, vec![first_key, second_key]);
+    assert!(
+        relays
+            .install_link("second-Sheprd.apk", &app, 4, Duration::ZERO)
+            .is_ok()
+    );
+}

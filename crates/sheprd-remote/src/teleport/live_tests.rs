@@ -293,7 +293,7 @@ fn teleport_between_two_daemons() {
             "server".to_owned(),
         )]),
         core_tabs: Vec::new(),
-        core_preferred: false,
+        terminals: sheprd_backend::TerminalBackend::Herdr,
     };
     let cancelled = AtomicBool::new(false);
     let resolved = job::resolve(
@@ -399,7 +399,7 @@ fn teleport_between_two_daemons() {
         branch: Some("feat".into()),
         tab_labels: HashMap::new(),
         core_tabs: Vec::new(),
-        core_preferred: false,
+        terminals: sheprd_backend::TerminalBackend::Herdr,
     };
     let resolved = job::resolve(
         &back,
@@ -512,7 +512,7 @@ fn teleport_copies_the_repository_where_it_is_missing() {
         branch: Some("feat".into()),
         tab_labels: HashMap::new(),
         core_tabs: Vec::new(),
-        core_preferred: false,
+        terminals: sheprd_backend::TerminalBackend::Herdr,
     };
     let cancelled = AtomicBool::new(false);
     // No GUI snapshot: the host is read through its CLI, as when disconnected.

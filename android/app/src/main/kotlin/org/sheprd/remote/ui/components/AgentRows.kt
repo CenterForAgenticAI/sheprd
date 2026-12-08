@@ -27,9 +27,10 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MarkChatRead
+import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
@@ -54,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -319,6 +321,9 @@ internal fun AgentRowCard(
     asking: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    shape: Shape = MaterialTheme.shapes.medium,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val differentiateWithoutColor = rememberDifferentiateWithoutColor()
@@ -337,9 +342,9 @@ internal fun AgentRowCard(
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(clickModifier),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = modifier.fillMaxWidth().clip(shape).then(clickModifier),
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = containerColor),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             if (railStatus != null) {
@@ -402,11 +407,14 @@ fun ChatAgentRow(
     onClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
     onSummarize: (() -> Unit)? = null,
-    onMarkRead: (() -> Unit)? = null,
+    onToggleRead: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
+    shape: Shape = MaterialTheme.shapes.medium,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val hasMenu = onToggleFavorite != null || onSummarize != null || (item.unread && onMarkRead != null) || (showsWorkspace && onOpenWorkspace != null)
+    val hasMenu = onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
     val detail = RowText.chatDetail(item)
     val detailIcon = when (detail.kind) {
         ChatDetailKind.SUMMARY -> Icons.Default.AutoAwesome
@@ -415,12 +423,14 @@ fun ChatAgentRow(
     }
     val previewColor = if (item.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = modifier.fillMaxWidth()) {
         AgentRowCard(
             status = item.chat.status,
             asking = item.needsYou,
             onClick = onClick,
             onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
+            shape = shape,
+            containerColor = containerColor,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -507,13 +517,18 @@ fun ChatAgentRow(
                         },
                     )
                 }
-                if (item.unread && onMarkRead != null) {
+                if (onToggleRead != null) {
                     DropdownMenuItem(
-                        text = { Text("Mark as read") },
-                        leadingIcon = { Icon(Icons.Default.DoneAll, contentDescription = null) },
+                        text = { Text(if (item.unread) "Mark as Read" else "Mark as Unread") },
+                        leadingIcon = {
+                            Icon(
+                                if (item.unread) Icons.Default.MarkChatRead else Icons.Default.MarkChatUnread,
+                                contentDescription = null,
+                            )
+                        },
                         onClick = {
                             menuOpen = false
-                            onMarkRead()
+                            onToggleRead()
                         },
                     )
                 }
@@ -548,18 +563,23 @@ fun TerminalAgentRow(
     onClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
+    shape: Shape = MaterialTheme.shapes.medium,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val hasMenu = onToggleFavorite != null || (showsWorkspace && onOpenWorkspace != null)
     val preview = RowText.terminalPreview(item, showsWorkspace = showsWorkspace)
     val previewColor = if (item.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
 
-    Box(modifier = Modifier.fillMaxWidth()) {
+    Box(modifier = modifier.fillMaxWidth()) {
         AgentRowCard(
             status = item.agent?.status ?: Home.AgentStatus.UNKNOWN,
             asking = item.needsYou,
             onClick = onClick,
             onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
+            shape = shape,
+            containerColor = containerColor,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

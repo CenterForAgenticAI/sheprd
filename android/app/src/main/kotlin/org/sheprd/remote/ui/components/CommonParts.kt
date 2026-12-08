@@ -21,17 +21,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PriorityHigh
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,25 +54,37 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentMark
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
@@ -73,6 +92,7 @@ import org.sheprd.model.Permission
 import org.sheprd.model.PermissionKind
 import org.sheprd.model.PermissionOption
 import org.sheprd.model.RowText
+import org.sheprd.remote.R
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -94,24 +114,135 @@ fun openWebLink(context: Context, url: String, opening: LinkOpening) {
     }
 }
 
-/** Synchronized 900ms working orbit arc matching Sheprd desktop and iOS. */
+/** Brand-colored agent avatar tile with corner status badge (matching iOS `AgentIcon` + `StatusMark`). */
+@Composable
+fun AgentBadgeIcon(
+    agent: String?,
+    status: Home.AgentStatus,
+    asking: Boolean = false,
+    size: Dp = 36.dp,
+) {
+    val mark = AgentMark.named(agent)
+    val tileColor = when (mark) {
+        "agy" -> SheprdColors.AgentAgy
+        "claude" -> SheprdColors.AgentClaude
+        "codex" -> SheprdColors.AgentCodex
+        "gemini" -> SheprdColors.AgentGemini
+        "copilot" -> SheprdColors.AgentCopilot
+        "cursor" -> SheprdColors.AgentCursor
+        "opencode" -> SheprdColors.AgentOpenCode
+        "pi" -> SheprdColors.AgentPi
+        else -> MaterialTheme.colorScheme.secondaryContainer
+    }
+    val vectorRes = when (mark) {
+        "agy" -> R.drawable.ic_agent_agy
+        "claude" -> R.drawable.ic_agent_claude
+        "codex" -> R.drawable.ic_agent_codex
+        "gemini" -> R.drawable.ic_agent_gemini
+        "copilot" -> R.drawable.ic_agent_copilot
+        "cursor" -> R.drawable.ic_agent_cursor
+        "opencode" -> R.drawable.ic_agent_opencode
+        "pi" -> R.drawable.ic_agent_pi
+        else -> null
+    }
+    val inkColor = if (vectorRes != null) Color.White
+    else MaterialTheme.colorScheme.onSecondaryContainer
+
+    val shownStatus = if (asking) Home.AgentStatus.BLOCKED else status
+
+    Box(modifier = Modifier.size(size)) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(RoundedCornerShape(size * 0.30f))
+                .background(tileColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (vectorRes != null) {
+                Icon(
+                    painter = painterResource(vectorRes),
+                    contentDescription = AgentMark.displayName(agent),
+                    tint = inkColor,
+                    modifier = Modifier.size(size * 0.56f),
+                )
+            } else {
+                Text(
+                    text = mark.first().uppercase(),
+                    color = inkColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (size.value * 0.44f).sp,
+                )
+            }
+        }
+        if (shownStatus == Home.AgentStatus.BLOCKED || shownStatus == Home.AgentStatus.WORKING || shownStatus == Home.AgentStatus.DONE) {
+            val badgeColor = SheprdColors.statusColor(shownStatus)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 3.dp, y = 3.dp)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                val icon = when (shownStatus) {
+                    Home.AgentStatus.BLOCKED -> Icons.Default.PriorityHigh
+                    Home.AgentStatus.WORKING -> Icons.Default.MoreHoriz
+                    else -> Icons.Default.Check
+                }
+                Icon(icon, contentDescription = shownStatus.label, tint = Color.White, modifier = Modifier.size(10.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Synchronized 900ms working orbit arc matching Sheprd desktop and iOS.
+ * Draws the static arc once in `drawWithCache` and animates strictly via a GPU `graphicsLayer`
+ * rotation (`rotationZ`) stepped at ~30 fps (matching iOS `minimumInterval: 1/30`) on a shared
+ * wall-clock phase so every orbit turns in step while halving idle `RenderThread` wakeups.
+ */
 @Composable
 fun WorkingOrbit(
     color: Color = SheprdColors.StatusWorking,
     size: Dp = 12.dp,
 ) {
-    val transition = rememberInfiniteTransition(label = "orbit")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-        label = "angle",
-    )
-    Canvas(modifier = Modifier.size(size)) {
-        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(color = color.copy(alpha = 0.28f), style = stroke)
-        drawArc(color = color, startAngle = -90f + angle, sweepAngle = 90f, useCenter = false, style = stroke)
+    val angleState = remember { mutableFloatStateOf(((System.currentTimeMillis() % 900L) * 0.4f)) }
+    LaunchedEffect(Unit) {
+        var lastUpdateNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                // Step at ~30 fps (33 ms) so tiny 11-12 dp spinners don't wake RenderThread at 60-120 Hz.
+                if (frameNanos - lastUpdateNanos >= 33_000_000L) {
+                    lastUpdateNanos = frameNanos
+                    val phaseMs = (frameNanos / 1_000_000L) % 900L
+                    angleState.floatValue = phaseMs * 0.4f
+                }
+            }
+        }
     }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .graphicsLayer { rotationZ = angleState.floatValue }
+            .drawWithCache {
+                val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                val trackColor = color.copy(alpha = 0.28f)
+                onDrawBehind {
+                    drawCircle(color = trackColor, style = stroke)
+                    drawArc(
+                        color = color,
+                        startAngle = -90f,
+                        sweepAngle = 90f,
+                        useCenter = false,
+                        style = stroke,
+                    )
+                }
+            },
+    )
 }
 
 @Composable
@@ -273,6 +404,67 @@ fun ContextRing(percent: Int, onClick: () -> Unit) {
     }
 }
 
+/**
+ * Styled location metadata (`host · workspace`) shared across agent rows and answer cards:
+ * - Host computer name in muted *italic* so it reads as quiet context.
+ * - Workspace title in crisp Medium weight (or merged purple once its PR has merged).
+ */
+@Composable
+fun PlaceLabel(
+    computerName: String?,
+    workspaceLabel: String?,
+    workspaceMerged: Boolean = false,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.labelMedium,
+) {
+    val hostColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    val sepColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    val workspaceColor = if (workspaceMerged) {
+        SheprdColors.PrMerged
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
+    }
+    val hasHost = !computerName.isNullOrBlank()
+    val hasWorkspace = !workspaceLabel.isNullOrBlank()
+    if (!hasHost && !hasWorkspace) return
+
+    val annotated = buildAnnotatedString {
+        if (hasHost) {
+            withStyle(
+                SpanStyle(
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Normal,
+                    color = hostColor,
+                ),
+            ) {
+                append(computerName)
+            }
+        }
+        if (hasHost && hasWorkspace) {
+            withStyle(SpanStyle(color = sepColor)) {
+                append(" · ")
+            }
+        }
+        if (hasWorkspace) {
+            withStyle(
+                SpanStyle(
+                    fontWeight = FontWeight.Medium,
+                    color = workspaceColor,
+                ),
+            ) {
+                append(workspaceLabel)
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = style,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
 /** Inline permission card on Home & Chat allowing one-tap approval (with BiometricPrompt for `allow_always`). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -299,7 +491,7 @@ fun AnswerCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.30f)),
         border = BorderStroke(1.dp, SheprdColors.StatusBlocked.copy(alpha = 0.40f)),
     ) {

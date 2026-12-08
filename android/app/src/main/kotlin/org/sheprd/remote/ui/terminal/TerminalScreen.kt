@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -68,6 +69,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
@@ -80,11 +82,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.sheprd.model.PaneKey
 import org.sheprd.model.TermAction
 import org.sheprd.model.TermScreen
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.theme.LocalCodeFontFamily
 import org.sheprd.remote.ui.theme.SheprdColors
 import org.sheprd.terminal.TermKeyEncoder
 import org.sheprd.terminal.TermKeySpec
@@ -106,7 +111,15 @@ fun TerminalScreen(
     onOpenConvertedChat: (PaneKey, String) -> Unit,
 ) {
     val settings by fleet.settings.collectAsState()
-    val fleetState by fleet.state.collectAsState()
+    val termItem by remember(key) {
+        fleet.state
+            .map { state ->
+                state.terminalItems.firstOrNull {
+                    it.computer.device == key.device && it.terminal.panes.any { p -> p.pane == key.pane }
+                }
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = null)
     val termFlow = remember(key) { fleet.observeTerm(key) }
     val termState by termFlow.collectAsState()
     val scope = rememberCoroutineScope()
@@ -115,10 +128,6 @@ fun TerminalScreen(
 
     DisposableEffect(key) {
         onDispose { fleet.closeTerm(key) }
-    }
-
-    val termItem = fleetState.terminalItems.firstOrNull {
-        it.computer.device == key.device && it.terminal.panes.any { p -> p.pane == key.pane }
     }
 
     var fontScale by remember { mutableFloatStateOf(1f) }
@@ -253,7 +262,7 @@ fun TerminalScreen(
         }
 
         // ANSI Terminal Canvas Viewport
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -275,12 +284,16 @@ fun TerminalScreen(
                     }
                 }
             } else {
-                val fontSizeSp = (11.5f * fontScale).coerceIn(7f, 24f).sp
+                // Auto-fit monospace font to the pane's column width while keeping text legible.
+                val cols = screen.columns.coerceAtLeast(40)
+                val usableDp = (maxWidth.value - 16f).coerceAtLeast(200f)
+                val fittedSp = (usableDp / (cols * 0.62f)).coerceIn(8.5f, 12.5f)
+                val fontSizeSp = (fittedSp * fontScale).coerceIn(7f, 24f).sp
                 LazyColumn(
                     modifier = Modifier.fillMaxSize().horizontalScroll(rememberScrollState()),
                     contentPadding = PaddingValues(8.dp),
                 ) {
-                    items(screen.rows.size) { rowIdx ->
+                    items(screen.rows.size, contentType = { "term_row" }) { rowIdx ->
                         TerminalAnsiRow(screen.rows[rowIdx], fontSizeSp)
                     }
                 }
@@ -291,61 +304,70 @@ fun TerminalScreen(
         Surface(color = SheprdColors.TerminalSurface, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = inputBuffer,
-                        onValueChange = { next ->
-                            val raw = next.text
-                            if (!raw.startsWith(sentinel)) {
-                                // Software keyboard Backspace deleted the leading sentinel character.
-                                scope.launch {
-                                    val encoded = TermKeyEncoder.applyModifiers("Backspace", ctrlSticky, altSticky)
-                                    ctrlSticky = false
-                                    altSticky = false
-                                    fleet.sendTermKeys(key, listOf(encoded))
-                                }
-                                val remaining = raw.replace(sentinel, "")
-                                if (remaining.isNotEmpty()) {
-                                    scope.launch { fleet.sendTermPaste(key, remaining) }
-                                }
-                            } else {
-                                val added = raw.removePrefix(sentinel)
-                                if (added.isNotEmpty()) {
-                                    scope.launch {
-                                        if (ctrlSticky || altSticky) {
-                                            val keys = added.map { TermKeyEncoder.encodeChar(it, ctrlSticky, altSticky) }
-                                            fleet.sendTermKeys(key, keys)
-                                            ctrlSticky = false
-                                            altSticky = false
-                                        } else {
-                                            fleet.sendTermPaste(key, added)
-                                        }
-                                    }
-                                }
-                            }
-                            inputBuffer = TextFieldValue(text = sentinel, selection = TextRange(1))
-                        },
-                        placeholder = { Text("Type into terminal…", color = Color(0xFF8B949E), fontSize = 13.sp) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = {
-                            scope.launch { fleet.sendTermKeys(key, listOf("Enter")) }
-                        }),
-                        modifier = Modifier
-                            .weight(1f)
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        OutlinedTextField(
+                            value = inputBuffer,
+                            onValueChange = { next ->
+                                val raw = next.text
+                                if (!raw.startsWith(sentinel)) {
+                                    // Software keyboard Backspace deleted the leading sentinel character.
                                     scope.launch {
                                         val encoded = TermKeyEncoder.applyModifiers("Backspace", ctrlSticky, altSticky)
                                         ctrlSticky = false
                                         altSticky = false
                                         fleet.sendTermKeys(key, listOf(encoded))
                                     }
-                                    true
+                                    val remaining = raw.replace(sentinel, "")
+                                    if (remaining.isNotEmpty()) {
+                                        scope.launch { fleet.sendTermPaste(key, remaining) }
+                                    }
                                 } else {
-                                    false
+                                    val added = raw.removePrefix(sentinel)
+                                    if (added.isNotEmpty()) {
+                                        scope.launch {
+                                            if (ctrlSticky || altSticky) {
+                                                val keys = added.map { TermKeyEncoder.encodeChar(it, ctrlSticky, altSticky) }
+                                                fleet.sendTermKeys(key, keys)
+                                                ctrlSticky = false
+                                                altSticky = false
+                                            } else {
+                                                fleet.sendTermPaste(key, added)
+                                            }
+                                        }
+                                    }
                                 }
+                                inputBuffer = TextFieldValue(text = sentinel, selection = TextRange(1))
                             },
-                    )
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = {
+                                scope.launch { fleet.sendTermKeys(key, listOf("Enter")) }
+                            }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Backspace) {
+                                        scope.launch {
+                                            val encoded = TermKeyEncoder.applyModifiers("Backspace", ctrlSticky, altSticky)
+                                            ctrlSticky = false
+                                            altSticky = false
+                                            fleet.sendTermKeys(key, listOf(encoded))
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
+                        )
+                        if (inputBuffer.text == sentinel) {
+                            Text(
+                                text = "Type into terminal…",
+                                color = Color(0xFF8B949E),
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
+                        }
+                    }
                     Button(onClick = { scope.launch { fleet.sendTermKeys(key, listOf("Enter")) } }) {
                         Text("↵")
                     }
@@ -438,34 +460,40 @@ private fun TermKeyRow(
     }
 }
 
+private val BLANK_TERMINAL_LINE = AnnotatedString(" ")
+
 @Composable
 private fun TerminalAnsiRow(runs: List<TermScreen.Run>, fontSize: androidx.compose.ui.unit.TextUnit) {
     val line = remember(runs) {
-        buildAnnotatedString {
-            for (run in runs) {
-                val fgColor = resolveAnsiColor(run.fg) ?: SheprdColors.TerminalForeground
-                val bgColor = resolveAnsiColor(run.bg) ?: Color.Transparent
-                val finalFg = if (run.inverse) (if (bgColor == Color.Transparent) SheprdColors.TerminalBackground else bgColor) else fgColor
-                val finalBg = if (run.inverse) fgColor else bgColor
-                val style = SpanStyle(
-                    color = if (run.hidden) Color.Transparent else finalFg.copy(alpha = if (run.dim) 0.55f else 1f),
-                    background = finalBg,
-                    fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Normal,
-                    fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
-                    textDecoration = when {
-                        run.underline && run.strike -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
-                        run.underline -> TextDecoration.Underline
-                        run.strike -> TextDecoration.LineThrough
-                        else -> TextDecoration.None
-                    },
-                )
-                withStyle(style) { append(run.text) }
+        if (runs.isEmpty()) {
+            BLANK_TERMINAL_LINE
+        } else {
+            buildAnnotatedString {
+                for (run in runs) {
+                    val fgColor = resolveAnsiColor(run.fg) ?: SheprdColors.TerminalForeground
+                    val bgColor = resolveAnsiColor(run.bg) ?: Color.Transparent
+                    val finalFg = if (run.inverse) (if (bgColor == Color.Transparent) SheprdColors.TerminalBackground else bgColor) else fgColor
+                    val finalBg = if (run.inverse) fgColor else bgColor
+                    val style = SpanStyle(
+                        color = if (run.hidden) Color.Transparent else finalFg.copy(alpha = if (run.dim) 0.55f else 1f),
+                        background = finalBg,
+                        fontWeight = if (run.bold) FontWeight.Bold else FontWeight.Normal,
+                        fontStyle = if (run.italic) FontStyle.Italic else FontStyle.Normal,
+                        textDecoration = when {
+                            run.underline && run.strike -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                            run.underline -> TextDecoration.Underline
+                            run.strike -> TextDecoration.LineThrough
+                            else -> TextDecoration.None
+                        },
+                    )
+                    withStyle(style) { append(run.text) }
+                }
             }
         }
     }
     Text(
-        text = if (line.isEmpty()) buildAnnotatedString { append(" ") } else line,
-        fontFamily = FontFamily.Monospace,
+        text = if (line.isEmpty()) BLANK_TERMINAL_LINE else line,
+        fontFamily = LocalCodeFontFamily.current,
         fontSize = fontSize,
         lineHeight = fontSize * 1.28f,
         maxLines = 1,
@@ -475,10 +503,11 @@ private fun TerminalAnsiRow(runs: List<TermScreen.Run>, fontSize: androidx.compo
 
 private fun resolveAnsiColor(name: String?): Color? {
     if (name.isNullOrEmpty()) return null
-    if (name.startsWith("#") && name.length == 7) {
-        return runCatching { Color(android.graphics.Color.parseColor(name)) }.getOrNull()
+    if (name[0] == '#' && name.length == 7) {
+        val rgb = name.substring(1).toIntOrNull(16) ?: return null
+        return Color(0xFF000000L or rgb.toLong())
     }
-    return when (name.lowercase()) {
+    return when (name) {
         "black" -> Color(0xFF24292F)
         "red" -> Color(0xFFFF7B72)
         "green" -> Color(0xFF7EE787)
@@ -495,6 +524,24 @@ private fun resolveAnsiColor(name: String?): Color? {
         "bright_magenta" -> Color(0xFFE2C5FF)
         "bright_cyan" -> Color(0xFF76E3EA)
         "bright_white" -> Color(0xFFFFFFFF)
-        else -> null
+        else -> when (name.lowercase()) {
+            "black" -> Color(0xFF24292F)
+            "red" -> Color(0xFFFF7B72)
+            "green" -> Color(0xFF7EE787)
+            "yellow" -> Color(0xFFE3B341)
+            "blue" -> Color(0xFF79C0FF)
+            "magenta" -> Color(0xFFD2A8FF)
+            "cyan" -> Color(0xFF56D4DD)
+            "white" -> Color(0xFFE6EDF3)
+            "bright_black" -> Color(0xFF6E7681)
+            "bright_red" -> Color(0xFFFFA198)
+            "bright_green" -> Color(0xFF56D364)
+            "bright_yellow" -> Color(0xFFF2CC60)
+            "bright_blue" -> Color(0xFFA5D6FF)
+            "bright_magenta" -> Color(0xFFE2C5FF)
+            "bright_cyan" -> Color(0xFF76E3EA)
+            "bright_white" -> Color(0xFFFFFFFF)
+            else -> null
+        }
     }
 }

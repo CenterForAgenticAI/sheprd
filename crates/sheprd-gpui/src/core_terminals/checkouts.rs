@@ -341,6 +341,20 @@ fn home_on(target: &sheprd_client::ConnectTarget) -> Option<String> {
         .filter(|home| home.starts_with('/') && !home.chars().any(char::is_control))
 }
 
+impl super::CoreTerminals {
+    /// Whether `cwd` on `scope`'s host is known to be a linked Git worktree.
+    pub(crate) fn is_linked_worktree(&self, scope: &crate::browser::Scope, cwd: &str) -> bool {
+        let checkouts = if scope.is_local() {
+            Some(&self.checkouts)
+        } else {
+            self.remote.get(scope).map(|remote| &remote.checkouts)
+        };
+        checkouts
+            .and_then(|checkouts| checkouts.get(cwd))
+            .is_some_and(|checkout| checkout.linked)
+    }
+}
+
 #[cfg(test)]
 impl super::CoreTerminals {
     pub(crate) fn seed_remote_checkout_for_test(

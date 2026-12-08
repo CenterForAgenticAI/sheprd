@@ -7,6 +7,12 @@ impl Localize for Error {
     fn localize(&self) -> String {
         match self {
             // keep-sorted start
+            Self::AlreadyRunning(path) => {
+                fl!(
+                    "error-demo-already-running",
+                    path = path.display().to_string()
+                )
+            }
             Self::Core(error) => fl!("error-demo-core", error = error.to_string()),
             Self::Declined => fl!("error-demo-declined"),
             Self::Exited { status, log } => fl!(
