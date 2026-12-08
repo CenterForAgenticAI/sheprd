@@ -12239,7 +12239,7 @@ dependencies = [
  "base64 0.23.1",
  "flate2",
  "percent-encoding",
- "sha2 0.11.1",
+ "sha2 0.11.3",
  "sheprd-backend",
  "sheprd-protocol",
  "thiserror 2.0.21",
