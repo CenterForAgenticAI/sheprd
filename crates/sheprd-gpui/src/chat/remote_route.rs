@@ -9,7 +9,7 @@ use std::{
 };
 
 /// Runs on a worker. Provider credentials stay alive until `run` finishes.
-pub(super) fn with_command<T>(
+pub(crate) fn with_command<T>(
     target: &ConnectTarget,
     script: &str,
     stop: &AtomicBool,

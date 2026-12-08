@@ -298,6 +298,14 @@ pub(crate) async fn new_options(
     Ok(Json(NewOptions::from_inventory(&inventory, folders)))
 }
 
+/// What `sheprd-acp agents` lists, the same search that starts a chat, or
+/// `None` when it could not say.
+pub(crate) async fn installed_agents(program: Option<&std::path::Path>) -> Option<Vec<Agent>> {
+    inventory::installed_inventory(program)
+        .await
+        .map(|inv| inv.agents.into_iter().map(|info| info.agent).collect())
+}
+
 /// `POST /api/v2/workspaces`: answers once the workspace is made and its
 /// chat has its first prompt. `POST /api/v2/creations` runs the same in the
 /// background.

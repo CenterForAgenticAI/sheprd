@@ -1,11 +1,20 @@
-//! The Overview page as drawn: a summary line with the List and Board
-//! switch, the host chips, then the list (`row`) or the board (`board`)
-//! beside the inspector of the row last clicked (`inspector`), or else the
-//! host column. With nothing to list, the page says what it is for.
+//! The Overview page as drawn: a single 38px command bar (clickable status
+//! filter pills, search field, Status/Repo/Host grouping, List/Board switch,
+//! and Clear all), a 28px top Fleet Strip for hosts, the compact triage table
+//! (`row`) or board (`board`), and the slim bottom Peek Drawer (`inspector`).
 
-use super::{Key, Row, Sections, State, presets, row::Shelf};
+use super::{
+    Key, Row, Sections, State,
+    filter::{GroupBy, StatusFilter},
+    presets,
+    row::Shelf,
+};
 use crate::{
-    SheprdWindow, config::corners, devices_overview::Look, fonts::StyledFont, i18n::fl,
+    SheprdWindow,
+    config::{corners, mix},
+    devices_overview::Look,
+    fonts::StyledFont,
+    i18n::fl,
     pull_request::Outcome,
 };
 use chrono::{DateTime, Local};
@@ -32,6 +41,7 @@ impl SheprdWindow {
             local: Local::now(),
         };
         let every = self.overview_sections(cx);
+        let base = self.overview_base_sections(cx);
         let sections = self.overview_page_sections(cx);
         let theme = frame.look.theme;
         let nothing = every.is_empty()
@@ -42,12 +52,10 @@ impl SheprdWindow {
         } else if self.overview.board {
             self.overview_board(&frame, &sections, cx)
         } else {
-            self.overview_list(&frame, &sections, cx)
+            self.overview_list(&frame, &sections, window, cx)
         };
-        let side = match self.render_overview_inspector(&frame, &sections, window, cx) {
-            Some(inspector) => inspector,
-            None => self.render_overview_hosts(&frame.look, cx),
-        };
+        let peek = self.render_overview_inspector(&frame, &sections, window, cx);
+
         div()
             .id("overview")
             .debug_selector(|| "overview".into())
@@ -61,12 +69,13 @@ impl SheprdWindow {
             .text_color(rgb(theme.foreground))
             .text_font(frame.look.ui)
             .text_size(px(frame.look.ui.size))
-            .child(self.overview_summary(&frame.look, &sections, cx))
-            .children(self.overview_host_filter(&frame.look, &every, cx))
+            .child(self.overview_summary(&frame.look, &base, window, cx))
+            .child(self.render_overview_hosts(&frame.look, &every, cx))
             .children(self.overview_batch(&frame.look, &sections, cx))
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .child(
@@ -75,71 +84,261 @@ impl SheprdWindow {
                             .debug_selector(|| "overview-list".into())
                             .flex_1()
                             .min_w_0()
+                            .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(&self.overview.scroll)
                             .child(list),
                     )
-                    .child(side),
+                    .children(peek),
             )
             .into_any_element()
     }
 
-    fn overview_summary(&self, look: &Look, sections: &Sections, cx: &mut Context<Self>) -> Div {
+    /// Single 38px command bar: title, clickable status filter pills, inline
+    /// search, Group-by segmented switch, List/Board switch, and Clear all.
+    fn overview_summary(
+        &self,
+        look: &Look,
+        base: &Sections,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = look.theme;
-        let stat = |count: usize, text: fn(usize) -> String, status: AgentStatus| {
-            // A zero says nothing the missing stat does not.
-            (count > 0).then(|| {
+        self.overview.search.update(cx, |input, cx| {
+            input.set_appearance(look.ui.clone(), theme.clone(), cx);
+        });
+        let search_focused = self.overview.search.read(cx).focus.is_focused(window);
+        let typed = !self.overview.search_words.is_empty();
+        let active_filter = self.overview.status_filter;
+        let all_count = base.active_count();
+        let needs_count = base.count_status(StatusFilter::Needs);
+        let ready_count = base.count_status(StatusFilter::Ready);
+        let working_count = base.count_status(StatusFilter::Working);
+        let idle_count = base.count_status(StatusFilter::Idle);
+
+        let filter_pill = |id: &'static str,
+                           filter: StatusFilter,
+                           label: String,
+                           count: usize,
+                           dot: Option<AgentStatus>,
+                           urgent: bool| {
+            let on = active_filter == filter;
+            let blocked = look.status(AgentStatus::Blocked);
+            let show = filter == StatusFilter::All || count > 0 || on;
+            show.then(|| {
+                let (bg, border, fg) = if on {
+                    (theme.active, theme.active, theme.foreground)
+                } else if urgent {
+                    (
+                        mix(theme.background, blocked, 10),
+                        mix(theme.background, blocked, 34),
+                        blocked,
+                    )
+                } else {
+                    (theme.background, theme.background, theme.subtext())
+                };
                 div()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .h(px(PILL_HEIGHT))
+                    .px(px(7.))
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap_2()
-                    .child(look.dot(status))
-                    .child(div().text_color(rgb(theme.subtext())).child(stressed_count(
-                        text(count),
-                        count,
-                        theme.foreground,
-                    )))
+                    .gap(px(5.))
+                    .rounded(px(corners::SMALL))
+                    .border_1()
+                    .border_color(rgb(border))
+                    .bg(rgb(bg))
+                    .text_size(look.small())
+                    .text_color(rgb(fg))
+                    .when(on || urgent, |pill| pill.font_weight(FontWeight::SEMIBOLD))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme.active)))
+                    .when_some(dot, |pill, status| pill.child(look.dot(status)))
+                    .child(label)
+                    .child(look.mono(count.to_string()).text_color(rgb(if on {
+                        theme.foreground
+                    } else if urgent {
+                        blocked
+                    } else {
+                        theme.muted
+                    })))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose_overview_status(filter, cx);
+                    }))
             })
         };
+
+        let search_field = div()
+            .id("overview-search")
+            .debug_selector(|| "overview-search".into())
+            .w(px(if self.viewport_width < 920. {
+                130.
+            } else {
+                175.
+            }))
+            .h(px(PILL_HEIGHT))
+            .px(px(7.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(px(corners::SMALL))
+            .border_1()
+            .border_color(rgb(if search_focused {
+                theme.primary()
+            } else {
+                theme.active
+            }))
+            .bg(rgb(if search_focused {
+                theme.background
+            } else {
+                theme.surface
+            }))
+            .child(div().flex_1().min_w_0().child(self.overview.search.clone()))
+            .when(typed, |field| {
+                field.child(
+                    div()
+                        .id("overview-search-clear")
+                        .debug_selector(|| "overview-search-clear".into())
+                        .size(px(16.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(corners::SMALL))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme.active)))
+                        .child(crate::icons::icon("icons/close.svg", 10., theme.muted))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let input = this.overview.search.clone();
+                            input.update(cx, |input, cx| input.clear(cx));
+                            window.focus(&input.read(cx).focus.clone(), cx);
+                        })),
+                )
+            });
+
         div()
             .debug_selector(|| "overview-summary".into())
             .flex_none()
-            .px_5()
-            .py_3()
+            .px_3()
+            .py(px(6.))
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_5()
+            .gap_2()
             .border_b_1()
             .border_color(rgb(theme.active))
             .child(
                 div()
-                    // As tall as Clear all, so the line keeps its height
-                    // when that comes and goes.
                     .min_h(px(PILL_HEIGHT))
+                    .pr_1()
                     .flex()
                     .items_center()
-                    .text_size(px(look.ui.size + 3.))
+                    .text_size(px(look.ui.size + 2.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(fl!("overview-title")),
             )
-            .children(stat(
-                sections.needing(),
-                |count| fl!("overview-stat-needs", count = count),
-                AgentStatus::Blocked,
+            .children(filter_pill(
+                "overview-filter-all",
+                StatusFilter::All,
+                fl!("overview-filter-all"),
+                all_count,
+                None,
+                false,
             ))
-            .children(stat(
-                sections.working.len(),
-                |count| fl!("overview-stat-working", count = count),
-                AgentStatus::Working,
+            .children(filter_pill(
+                "overview-filter-needs",
+                StatusFilter::Needs,
+                fl!("overview-needs-you"),
+                needs_count,
+                Some(AgentStatus::Blocked),
+                needs_count > 0,
             ))
-            .children(stat(
-                sections.ready.len(),
-                |count| fl!("overview-stat-ready", count = count),
-                AgentStatus::Done,
+            .children(filter_pill(
+                "overview-filter-ready",
+                StatusFilter::Ready,
+                fl!("overview-ready-for-review"),
+                ready_count,
+                Some(AgentStatus::Done),
+                false,
             ))
-            .child(div().flex_1())
+            .children(filter_pill(
+                "overview-filter-working",
+                StatusFilter::Working,
+                fl!("overview-working"),
+                working_count,
+                Some(AgentStatus::Working),
+                false,
+            ))
+            .children(filter_pill(
+                "overview-filter-idle",
+                StatusFilter::Idle,
+                fl!("overview-idle"),
+                idle_count,
+                Some(AgentStatus::Idle),
+                false,
+            ))
+            .child(div().flex_1().min_w(px(8.)))
+            .child(search_field)
+            .when(!self.overview.board, |bar| {
+                bar.child(self.overview_group_switch(look, cx))
+            })
             .child(self.overview_mode_switch(look, cx))
             .children(self.overview_clear_all(look, cx))
+    }
+
+    /// Segmented switch between Status, Repo, and Host grouping in List mode.
+    fn overview_group_switch(&self, look: &Look, cx: &mut Context<Self>) -> Div {
+        let theme = look.theme;
+        let option = |id: &'static str, label: String, group: GroupBy| {
+            let on = self.overview.group_by == group;
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .h(px(PILL_HEIGHT))
+                .px_2()
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .text_size(look.small())
+                .child(label)
+                .when(on, |item| {
+                    item.bg(rgb(theme.active))
+                        .text_color(rgb(theme.foreground))
+                        .font_weight(FontWeight::SEMIBOLD)
+                })
+                .when(!on, |item| {
+                    item.text_color(rgb(theme.subtext()))
+                        .hover(|style| style.bg(rgb(theme.active)))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.choose_overview_group(group, cx);
+                }))
+        };
+        div()
+            .flex()
+            .flex_none()
+            .rounded(px(corners::CONTROL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .overflow_hidden()
+            .child(option(
+                "overview-group-status",
+                fl!("overview-group-status"),
+                GroupBy::Status,
+            ))
+            .child(option(
+                "overview-group-repo",
+                fl!("overview-group-repo"),
+                GroupBy::Repo,
+            ))
+            .child(option(
+                "overview-group-host",
+                fl!("overview-group-host"),
+                GroupBy::Host,
+            ))
     }
 
     /// The switch between the list and the board.
@@ -151,7 +350,7 @@ impl SheprdWindow {
                 .id(id)
                 .debug_selector(move || id.into())
                 .h(px(PILL_HEIGHT))
-                .px_3()
+                .px_2()
                 .flex()
                 .items_center()
                 .cursor_pointer()
@@ -168,6 +367,7 @@ impl SheprdWindow {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.overview.board = board;
+                    this.prune_overview_focus(cx);
                     cx.notify();
                 }))
         };
@@ -186,11 +386,17 @@ impl SheprdWindow {
             ))
     }
 
-    fn overview_list(&self, frame: &Frame, sections: &Sections, cx: &mut Context<Self>) -> Div {
+    fn overview_list(
+        &self,
+        frame: &Frame,
+        sections: &Sections,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let look = &frame.look;
         let theme = look.theme;
         let row = |row: &Row, shelf: Shelf, cx: &mut Context<Self>| {
-            let drawn = self.overview_row(frame, row, shelf, cx);
+            let drawn = self.overview_row(frame, row, shelf, window, cx);
             match self.overview_row_notes(look, row, cx) {
                 Some(notes) => div()
                     .flex_none()
@@ -202,85 +408,115 @@ impl SheprdWindow {
                 None => drawn,
             }
         };
-        let mut list = div().px_4().pb_4().flex().flex_col();
-        if !sections.pinned.is_empty() {
-            list = list.child(heading(
-                look,
-                fl!("overview-pinned"),
-                Some(sections.pinned.len()),
-            ));
-            for pinned in &sections.pinned {
-                list = list.child(row(pinned, Shelf::Active, cx));
+        let mut list = div().pb_3().flex().flex_col();
+
+        if sections.active_count() == 0 && self.overview_narrowed() {
+            list = list.child(
+                div()
+                    .debug_selector(|| "overview-no-matches".into())
+                    .py_6()
+                    .px_4()
+                    .text_center()
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("overview-no-matches")),
+            );
+        } else {
+            match self.overview.group_by {
+                GroupBy::Status => {
+                    if !sections.pinned.is_empty() {
+                        list = list.child(heading(
+                            look,
+                            fl!("overview-pinned"),
+                            Some(sections.pinned.len()),
+                        ));
+                        for pinned in &sections.pinned {
+                            list = list.child(row(pinned, Shelf::Active, cx));
+                        }
+                    }
+                    let mut needs = div()
+                        .debug_selector(|| "overview-needs".into())
+                        .flex()
+                        .flex_col()
+                        .child(status_heading(
+                            look,
+                            fl!("overview-needs-you"),
+                            sections.needs.len(),
+                            AgentStatus::Blocked,
+                        ));
+                    for waiting in &sections.needs {
+                        needs = needs.child(row(waiting, Shelf::Active, cx));
+                    }
+                    if !sections.needs.is_empty() {
+                        list = list.child(needs);
+                    }
+                    if !sections.ready.is_empty() {
+                        list = list.child(status_heading(
+                            look,
+                            fl!("overview-ready-for-review"),
+                            sections.ready.len(),
+                            AgentStatus::Done,
+                        ));
+                    }
+                    for ready in &sections.ready {
+                        list = list.child(row(ready, Shelf::Active, cx));
+                    }
+                    if !sections.working.is_empty() {
+                        list = list.child(status_heading(
+                            look,
+                            fl!("overview-working"),
+                            sections.working.len(),
+                            AgentStatus::Working,
+                        ));
+                    }
+                    for working in &sections.working {
+                        list = list.child(row(working, Shelf::Active, cx));
+                    }
+                    if !sections.idle.is_empty() || !sections.long_idle.is_empty() {
+                        list = list.child(status_heading(
+                            look,
+                            fl!("overview-idle"),
+                            sections.idle.len() + sections.long_idle.len(),
+                            AgentStatus::Idle,
+                        ));
+                        for idle in &sections.idle {
+                            list = list.child(row(idle, Shelf::Active, cx));
+                        }
+                    }
+                    if !sections.long_idle.is_empty() {
+                        list = list.child(self.overview_shelf(
+                            look,
+                            ShelfId::LongIdle,
+                            sections.long_idle.len(),
+                            cx,
+                        ));
+                    }
+                    if self.overview.idle_open {
+                        for idle in &sections.long_idle {
+                            list = list.child(row(idle, Shelf::Active, cx));
+                        }
+                    }
+                }
+                GroupBy::Repo | GroupBy::Host => {
+                    for (label, rows) in
+                        sections.grouped_active(self.overview.group_by, self.overview.idle_open)
+                    {
+                        list = list.child(heading(look, label, Some(rows.len())));
+                        for grouped in rows {
+                            list = list.child(row(grouped, Shelf::Active, cx));
+                        }
+                    }
+                    if !sections.long_idle.is_empty() && !self.overview.idle_open {
+                        list = list.child(self.overview_shelf(
+                            look,
+                            ShelfId::LongIdle,
+                            sections.long_idle.len(),
+                            cx,
+                        ));
+                    }
+                }
             }
         }
-        let mut needs = div()
-            .debug_selector(|| "overview-needs".into())
-            .flex()
-            .flex_col()
-            .child(status_heading(
-                look,
-                fl!("overview-needs-you"),
-                sections.needs.len(),
-                AgentStatus::Blocked,
-            ));
-        for waiting in &sections.needs {
-            needs = needs.child(row(waiting, Shelf::Active, cx));
-        }
-        // Only what is there shows: no card when nothing needs the user, no
-        // heading over an empty group.
-        if !sections.needs.is_empty() {
-            list = list.child(needs);
-        }
-        // Finished work waits on the user too; working agents do not.
-        if !sections.ready.is_empty() {
-            list = list.child(status_heading(
-                look,
-                fl!("overview-ready-for-review"),
-                sections.ready.len(),
-                AgentStatus::Done,
-            ));
-        }
-        for ready in &sections.ready {
-            list = list.child(row(ready, Shelf::Active, cx));
-        }
-        if !sections.working.is_empty() {
-            list = list.child(status_heading(
-                look,
-                fl!("overview-working"),
-                sections.working.len(),
-                AgentStatus::Working,
-            ));
-        }
-        // Each row names its host, so they are not grouped by it.
-        for working in &sections.working {
-            list = list.child(row(working, Shelf::Active, cx));
-        }
-        if !sections.idle.is_empty() || !sections.long_idle.is_empty() {
-            list = list.child(status_heading(
-                look,
-                fl!("overview-idle"),
-                sections.idle.len() + sections.long_idle.len(),
-                AgentStatus::Idle,
-            ));
-            for idle in &sections.idle {
-                list = list.child(row(idle, Shelf::Active, cx));
-            }
-        }
-        if !sections.long_idle.is_empty() {
-            list = list.child(self.overview_shelf(
-                look,
-                ShelfId::LongIdle,
-                sections.long_idle.len(),
-                cx,
-            ));
-        }
-        if self.overview.idle_open {
-            for idle in &sections.long_idle {
-                list = list.child(row(idle, Shelf::Active, cx));
-            }
-        }
-        // The shelves of rows held out of the way, each only when it holds
-        // some: an empty one is a click that shows nothing.
+
         let closed = self.overview.closed.len();
         let alerts = self.overview_alerts();
         if sections.snoozed.is_empty()
@@ -290,7 +526,7 @@ impl SheprdWindow {
         {
             return list;
         }
-        list = list.child(div().mt_3().h(px(1.)).bg(rgb(theme.active)));
+        list = list.child(div().mt_2().h(px(1.)).bg(rgb(theme.active)));
         if !sections.snoozed.is_empty() {
             list =
                 list.child(self.overview_shelf(look, ShelfId::Snoozed, sections.snoozed.len(), cx));
@@ -366,14 +602,13 @@ impl SheprdWindow {
         div()
             .id(id)
             .debug_selector(move || id.into())
-            .mt_2()
-            .h(px(28.))
-            .px_2()
+            .mt_1()
+            .h(px(26.))
+            .px_3()
             .flex()
             .items_center()
             .gap_2()
             .cursor_pointer()
-            .rounded(px(corners::CONTROL))
             .hover(|style| style.bg(rgb(theme.active)))
             .text_size(look.small())
             .font_weight(FontWeight::SEMIBOLD)
@@ -389,7 +624,6 @@ impl SheprdWindow {
                     .text_color(rgb(theme.muted)),
             )
             .child(label)
-            // This one says its count in words.
             .when(!matches!(shelf, ShelfId::LongIdle), |row| {
                 row.child(count.to_string())
             })
@@ -459,7 +693,6 @@ impl SheprdWindow {
                     .child(look.mono(preset.when))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        // One row's own menu leaves the selection alone.
                         if this.overview.batch_menu {
                             this.overview.selection.clear();
                         }
@@ -548,39 +781,45 @@ pub(super) fn pill(id: String, icon: &'static str, label: String, look: &Look) -
         .child(label)
 }
 
-/// A section's heading, after the dot of the state its rows share.
+/// Compact 24px section heading with status dot and count.
 fn status_heading(look: &Look, label: String, count: usize, status: AgentStatus) -> Div {
     let theme = look.theme;
     div()
-        .pt_4()
-        .pb_1()
-        .px_2()
+        .h(px(24.))
+        .px_3()
         .flex()
+        .flex_none()
         .items_center()
         .gap_2()
+        .bg(rgb(theme.surface))
+        .border_b_1()
+        .border_color(rgb(theme.active))
         .text_size(look.small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme.subtext()))
         .child(look.dot(status))
         .child(label)
-        .child(div().text_color(rgb(theme.muted)).child(count.to_string()))
+        .child(look.mono(count.to_string()))
 }
 
 fn heading(look: &Look, label: String, count: Option<usize>) -> Div {
     let theme = look.theme;
     div()
-        .pt_4()
-        .pb_1()
-        .px_2()
+        .h(px(24.))
+        .px_3()
         .flex()
+        .flex_none()
         .items_center()
         .gap_2()
+        .bg(rgb(theme.surface))
+        .border_b_1()
+        .border_color(rgb(theme.active))
         .text_size(look.small())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(theme.subtext()))
         .child(label)
         .when_some(count, |heading, count| {
-            heading.child(div().text_color(rgb(theme.muted)).child(count.to_string()))
+            heading.child(look.mono(count.to_string()))
         })
 }
 
@@ -602,30 +841,10 @@ pub(super) fn tag(look: &Look, text: String) -> Div {
         .flex_none()
         .px(px(6.))
         .rounded_full()
-        .bg(rgb(crate::config::mix(theme.background, color, 18)))
+        .bg(rgb(mix(theme.background, color, 18)))
         .text_color(rgb(color))
         .text_size(look.small())
         .child(text)
-}
-
-/// `text` with `count` in it set in `color` and semibold, as the summary
-/// stresses its numbers. Fluent isolates the number, which finds it in any
-/// word order.
-fn stressed_count(text: String, count: usize, color: u32) -> StyledText {
-    let number = format!("\u{2068}{count}\u{2069}");
-    let highlights = text
-        .find(&number)
-        .map(|start| {
-            let style = HighlightStyle {
-                color: Some(rgb(color).into()),
-                font_weight: Some(FontWeight::SEMIBOLD),
-                ..HighlightStyle::default()
-            };
-            (start..start + number.len(), style)
-        })
-        .into_iter()
-        .collect::<Vec<_>>();
-    StyledText::new(text).with_highlights(highlights)
 }
 
 pub(super) fn pr_chip(look: &Look, pr: super::model::Pr) -> Div {

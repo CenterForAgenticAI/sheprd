@@ -186,87 +186,6 @@ final class RemoteClient: Sendable {
         try await send("GET", "/api/v2/chat/\(Self.segment(pane))", bearer: bearer)
     }
 
-    /// Fetches one scaled live VM frame (`GET /api/v2/machines/{name}/frame`),
-    /// returning `.unchanged` (0-byte `304 Not Modified`) when the screen matches `since`.
-    func machineFrame(
-        name: String,
-        hostId: String? = nil,
-        width: Int,
-        quality: Int,
-        since: String?,
-        bearer: String
-    ) async throws -> MachineFrameResult {
-        var params = ["width": "\(width)", "quality": "\(quality)"]
-        if let hostId, !hostId.isEmpty {
-            params["host"] = hostId
-        }
-        if let since, !since.isEmpty {
-            params["since"] = since
-        }
-        return try await fetchFrame(
-            path: "/api/v2/machines/\(Self.segment(name))/frame",
-            params: params,
-            since: since,
-            bearer: bearer
-        )
-    }
-
-    /// Fetches one scaled live remote host or Android display frame (`GET /api/v2/displays/{id}/frame`).
-    func displayFrame(
-        id: String,
-        width: Int,
-        quality: Int,
-        since: String?,
-        bearer: String
-    ) async throws -> MachineFrameResult {
-        var params = ["width": "\(width)", "quality": "\(quality)"]
-        if let since, !since.isEmpty {
-            params["since"] = since
-        }
-        return try await fetchFrame(
-            path: "/api/v2/displays/\(Self.segment(id))/frame",
-            params: params,
-            since: since,
-            bearer: bearer
-        )
-    }
-
-    private func fetchFrame(
-        path: String,
-        params: [String: String],
-        since: String?,
-        bearer: String
-    ) async throws -> MachineFrameResult {
-        guard let url = URL(string: origin + "\(path)?\(Self.query(params))") else {
-            throw RemoteError.unreachable
-        }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-        if let since, !since.isEmpty {
-            request.setValue("\"\(since)\"", forHTTPHeaderField: "If-None-Match")
-        }
-        let (data, response) = try await session.data(for: Self.tagged(request))
-        guard let http = response as? HTTPURLResponse else {
-            throw RemoteError.unreachable
-        }
-        let etag = (http.value(forHTTPHeaderField: "ETag") ?? since ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-        let screenWidth = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Width") ?? "") ?? 0
-        let screenHeight = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Height") ?? "") ?? 0
-        if http.statusCode == 304 {
-            return .unchanged(hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
-        }
-        if http.statusCode == 200, !data.isEmpty {
-            return .image(data: data, hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
-        }
-        if http.statusCode == 401 || http.statusCode == 403 {
-            throw LinkError.unauthorized
-        }
-        let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-            ?? "Couldn't load virtual machine frame (HTTP \(http.statusCode))."
-        throw RemoteError.status(http.statusCode, message)
-    }
-
     /// Download directly to disk through the same pinned session as the chat.
     func download(_ file: SharedFileLink, bearer: String) async throws -> URL {
         guard let url = URL(string: origin + "/api/v2/files/" + file.id) else { throw RemoteError.unreachable }
@@ -352,6 +271,11 @@ final class RemoteClient: Sendable {
         return answer.id
     }
 
+    /// The computer's open workspaces, chats, and pull requests.
+    func home(bearer: String) async throws -> Home {
+        try await send("GET", "/api/v2/home", bearer: bearer)
+    }
+
     /// The agents and folders a new workspace or chat may use.
     func newOptions(bearer: String) async throws -> NewOptions {
         try await send("GET", "/api/v2/new", bearer: bearer)
@@ -405,6 +329,45 @@ final class RemoteClient: Sendable {
     /// Asks Sheprd there to update and restart.
     func askToUpdate(bearer: String) async throws -> ComputerUpdate {
         try await send("POST", "/api/v2/update", bearer: bearer)
+    }
+
+    // MARK: Managed ACP Agents
+
+    /// Installed/missing ACP coding agents and auth status on this computer.
+    func computerAgents(bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("GET", "/api/v2/agents", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts installing a missing ACP agent on this computer.
+    func installComputerAgent(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/install", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts a headless sign-in flow for an installed ACP agent on this computer.
+    func startComputerAgentAuth(_ agentID: String, methodID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/start",
+            body: StartAgentAuthRequest(methodID: methodID),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Submits an authorization code or API key to an active agent sign-in flow.
+    func submitComputerAgentAuth(_ agentID: String, code: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/submit",
+            body: SubmitAgentAuthRequest(code: code),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Cancels an active agent sign-in flow on this computer.
+    func cancelComputerAgentAuth(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/auth/cancel", bearer: bearer, timeout: 15)
     }
 
     // MARK: Load
@@ -675,7 +638,7 @@ final class RemoteClient: Sendable {
         "/api/v2/workspaces/\(segment(workspace))/changes"
     }
 
-    private static func query(_ items: [String: String]) -> String {
+    static func query(_ items: [String: String]) -> String {
         var components = URLComponents()
         components.queryItems = items.sorted { $0.key < $1.key }.map(URLQueryItem.init)
         // A query string reads `+` as a space.
@@ -889,7 +852,7 @@ final class RemoteClient: Sendable {
         return try decode(data, response)
     }
 
-    private static func tagged(_ request: URLRequest) -> URLRequest {
+    static func tagged(_ request: URLRequest) -> URLRequest {
         guard let tags = callTags else { return request }
         var request = request
         request.setValue(tags.next(), forHTTPHeaderField: PathFailure.tagHeader)

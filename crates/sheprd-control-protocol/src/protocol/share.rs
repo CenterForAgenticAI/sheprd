@@ -84,9 +84,35 @@ pub struct NewWorktreeTarget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExistingWorktreeTarget {
+    /// Endpoint / host ID (e.g. `"local"` or an SSH/cloud endpoint ID).
+    pub host_id: String,
+    /// Open workspace / worktree ID on `host_id`.
+    pub workspace_id: String,
+    /// ACP provider name (`"claude"`, `"codex"`, `"gemini"`, ...).
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_option: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_option: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_option: Option<String>,
+    #[serde(default)]
+    pub auto_accept: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DispatchTarget {
     NewWorktree(Box<NewWorktreeTarget>),
+    ExistingWorktree(Box<ExistingWorktreeTarget>),
     ExistingChat { host_id: String, pane_id: String },
 }
 
@@ -131,6 +157,23 @@ pub struct ShareProject {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareWorktree {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_number: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareHost {
     pub id: String,
     pub label: String,
@@ -139,6 +182,8 @@ pub struct ShareHost {
     pub online: bool,
     #[serde(default)]
     pub projects: Vec<ShareProject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktrees: Vec<ShareWorktree>,
     #[serde(default)]
     pub agents: Vec<ShareAgent>,
 }
@@ -238,5 +283,31 @@ mod tests {
         };
         let text = serde_json::to_string(&reply).unwrap();
         assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), reply);
+
+        let existing = Request::Share(Call {
+            caller: Caller::default(),
+            op: ShareOp::Dispatch(Box::new(DispatchRequest {
+                target: DispatchTarget::ExistingWorktree(Box::new(ExistingWorktreeTarget {
+                    host_id: "local".into(),
+                    workspace_id: "w42".into(),
+                    agent: "codex".into(),
+                    model: Some("gpt-5.4".into()),
+                    model_option: Some("model".into()),
+                    thought_level: Some("high".into()),
+                    thought_option: Some("effort".into()),
+                    mode: None,
+                    mode_option: None,
+                    auto_accept: true,
+                })),
+                prompt: "Check PR #2048".into(),
+                attachments: vec![],
+                focus: true,
+            })),
+        });
+        let text = serde_json::to_string(&existing).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["op"]["target"]["kind"], "existing_worktree");
+        assert_eq!(value["op"]["target"]["workspace_id"], "w42");
+        assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), existing);
     }
 }

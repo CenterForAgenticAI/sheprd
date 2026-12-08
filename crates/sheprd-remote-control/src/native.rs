@@ -26,7 +26,8 @@ mod wire;
 pub(crate) use convert::convert;
 pub(crate) use create::creations::{Creations, start as start_creation, status as creation};
 pub(crate) use create::{
-    SourceError, create_workspace, new_options, new_sources, new_terminal, start_chat,
+    SourceError, create_workspace, installed_agents, new_options, new_sources, new_terminal,
+    start_chat,
 };
 pub(crate) use project::create_project;
 pub(crate) use search::search;

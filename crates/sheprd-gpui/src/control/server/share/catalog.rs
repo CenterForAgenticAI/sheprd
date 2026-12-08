@@ -5,16 +5,20 @@
 
 use crate::SheprdWindow;
 use crate::control::protocol::share::{
-    OptionChoice, ShareAgent, ShareCatalog, ShareChat, ShareHost, ShareProject,
+    OptionChoice, ShareAgent, ShareCatalog, ShareChat, ShareHost, ShareProject, ShareWorktree,
 };
 use sheprd_chat_protocol::{
     Agent, AgentInfo, ConfigOption, HostAgents, OptionCategory, OptionKind,
 };
 use sheprd_client::ConnectTarget;
+use sheprd_remote_control::app::labels as saved_labels;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -29,9 +33,37 @@ const MAX_LOCAL_ROOT_PROJECTS: usize = 48;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn worktree_labels_cache() -> &'static Mutex<saved_labels::Snapshot> {
+    static CACHE: OnceLock<Mutex<saved_labels::Snapshot>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(saved_labels::Snapshot::new()))
+}
+
+pub(super) fn cached_worktree_labels() -> saved_labels::Snapshot {
+    worktree_labels_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+pub(super) fn store_worktree_labels(labels: saved_labels::Snapshot) {
+    *worktree_labels_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = labels;
+}
+
+/// Loads saved worktree labels from the remote-control state directory.
+/// Intended to run on a background thread so the UI thread never blocks on I/O.
+pub(super) fn load_worktree_labels() -> saved_labels::Snapshot {
+    crate::remote::state_dir()
+        .ok()
+        .map(|dir| saved_labels::load(&dir))
+        .unwrap_or_default()
+}
+
 pub(super) fn build_catalog(
     view: &mut SheprdWindow,
     local_folders: &[String],
+    worktree_labels: &saved_labels::Snapshot,
     cx: &mut gpui::Context<SheprdWindow>,
 ) -> ShareCatalog {
     let mut hosts = Vec::with_capacity(view.endpoints.len());
@@ -47,6 +79,7 @@ pub(super) fn build_catalog(
         let online = !target.is_remote() || endpoint.live.status.is_connected();
 
         let projects = collect_projects(view, index, &target, local_folders);
+        let worktrees = collect_worktrees(view, index, &target, worktree_labels);
 
         let inventory = view.chats.agents.inventory_for(&host_id, &target).cloned();
         if inventory.is_none() && online {
@@ -72,6 +105,7 @@ pub(super) fn build_catalog(
             kind,
             online,
             projects,
+            worktrees,
             agents,
         });
     }
@@ -142,6 +176,85 @@ fn target_kind(target: &ConnectTarget) -> &'static str {
         ConnectTarget::Wsl { .. } => "wsl",
         ConnectTarget::Demo { .. } => "demo",
     }
+}
+
+fn collect_worktrees(
+    view: &SheprdWindow,
+    index: usize,
+    target: &ConnectTarget,
+    worktree_labels: &saved_labels::Snapshot,
+) -> Vec<ShareWorktree> {
+    let pr_view = view.endpoint_pr_view(index);
+    let mut worktrees = Vec::new();
+    for workspace in view.sessions(index).workspaces() {
+        if crate::browser::is_herdr_app(&workspace.id) {
+            continue;
+        }
+        let (pr_number, pr_state) = pr_view
+            .as_ref()
+            .and_then(|pv| {
+                let primary = crate::pull_request::session_workspace_input(workspace, &pv.origin);
+                let fallback = crate::pull_request::session_workspace_fallback_input(
+                    workspace,
+                    &pv.origin,
+                    primary.as_ref(),
+                );
+                let lookup = |input: &crate::pull_request::Input| {
+                    match crate::pull_request::checkout_status(&view.menu.pr_cache, pv, input, None)
+                    {
+                        Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => Some(pr),
+                        _ => None,
+                    }
+                };
+                primary
+                    .as_ref()
+                    .and_then(lookup)
+                    .or_else(|| fallback.as_ref().and_then(lookup))
+            })
+            .map_or((None, None), |pr| {
+                let state = match pr.state {
+                    crate::pull_request::State::Open => "open",
+                    crate::pull_request::State::Merged => "merged",
+                    crate::pull_request::State::Closed => "closed",
+                    crate::pull_request::State::Unknown => "unknown",
+                };
+                (Some(pr.number), Some(state.to_owned()))
+            });
+        let repo_label = workspace
+            .worktree
+            .as_ref()
+            .map(|tree| tree.label.clone())
+            .filter(|label| !label.is_empty());
+        let labels = labels_for_worktree(target, &workspace.cwd, worktree_labels);
+        worktrees.push(ShareWorktree {
+            id: workspace.id.clone(),
+            label: workspace.label.clone(),
+            branch: workspace.branch.clone(),
+            cwd: workspace.cwd.clone(),
+            repo_label,
+            pr_number,
+            pr_state,
+            labels,
+        });
+    }
+    worktrees
+}
+
+pub(super) fn labels_for_worktree(
+    target: &ConnectTarget,
+    cwd: &str,
+    worktree_labels: &saved_labels::Snapshot,
+) -> Vec<String> {
+    let distro = match target {
+        ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => Some(""),
+        ConnectTarget::Wsl { distro, .. } => Some(distro.as_str()),
+        _ => None,
+    };
+    distro
+        .and_then(|distro| saved_labels::worktree_key(distro, cwd))
+        .and_then(|key| worktree_labels.get(&key))
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn collect_projects(

@@ -32,13 +32,25 @@ final class ShareViewController: UIViewController {
 }
 
 enum ShareDestination: String, CaseIterable, Hashable {
-    case newWorktree
+    case worktree
     case existingChat
 
     var title: String {
         switch self {
-        case .newWorktree: "New Worktree"
+        case .worktree: "Worktree"
         case .existingChat: "Existing Chat"
+        }
+    }
+}
+
+enum ShareWorktreeMode: String, CaseIterable, Hashable {
+    case createNew = "new"
+    case chooseExisting = "existing"
+
+    var title: String {
+        switch self {
+        case .createNew: "Create New"
+        case .chooseExisting: "Choose Existing"
         }
     }
 }
@@ -51,17 +63,21 @@ struct SharedPicture: Identifiable {
 @MainActor
 @Observable
 final class ShareModel {
-    var destination: ShareDestination = .newWorktree
+    var destination: ShareDestination = .worktree
+    var worktreeMode: ShareWorktreeMode = .createNew
     var text = ""
     var pictures: [SharedPicture] = []
 
-    // Paired computers & cached/live options (New Worktree)
+    // Paired computers & cached/live options (Worktree)
     private(set) var computers: [Computer] = []
     var selectedComputerId: String = ""
     var optionsByComputer: [String: NewOptions] = [:]
+    var workspacesByComputer: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
     var loadingOptions = false
+    var loadingWorkspaces = false
     var selectedProjectPath: String = ""
     var customProjectPath: String = ""
+    var selectedWorkspaceId: String = ""
     var branch: String = NewWorkspaceRequest.proposedBranch()
     var title: String = ""
     var selectedAgentId: String = "claude"
@@ -84,6 +100,7 @@ final class ShareModel {
     private let items: [NSExtensionItem]
     private let finish: (Bool) -> Void
     private var optionsTask: Task<Void, Never>?
+    private var workspacesTask: Task<Void, Never>?
     private var userPickedModel = false
     private var userPickedThought = false
     private var userPickedMode = false
@@ -94,6 +111,22 @@ final class ShareModel {
         self.loadingSharedItems = !items.isEmpty
     }
 
+    #if DEBUG
+    func seedForPreview(
+        computers: [Computer],
+        optionsByComputer: [String: NewOptions],
+        workspacesByComputer: [String: [ShareOptionsCache.CachedWorkspace]],
+        pictures: [SharedPicture]
+    ) {
+        self.computers = computers
+        self.optionsByComputer = optionsByComputer
+        self.workspacesByComputer = workspacesByComputer
+        self.pictures = pictures
+        self.unlocked = true
+        self.loadingSharedItems = false
+    }
+    #endif
+
     var selectedComputer: Computer? {
         computers.first { $0.fingerprint.hex == selectedComputerId } ?? computers.first
     }
@@ -101,6 +134,15 @@ final class ShareModel {
     var currentOptions: NewOptions? {
         guard let id = selectedComputer?.fingerprint.hex else { return nil }
         return optionsByComputer[id]
+    }
+
+    var currentWorkspaces: [ShareOptionsCache.CachedWorkspace] {
+        guard let id = selectedComputer?.fingerprint.hex else { return [] }
+        return workspacesByComputer[id] ?? []
+    }
+
+    var selectedWorkspace: ShareOptionsCache.CachedWorkspace? {
+        currentWorkspaces.first { $0.id == selectedWorkspaceId }
     }
 
     var agents: [AgentChoice] {
@@ -121,11 +163,14 @@ final class ShareModel {
         let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty
         guard hasContent else { return false }
         switch destination {
-        case .newWorktree:
-            return selectedComputer != nil
-                && !effectiveProjectPath.isEmpty
-                && !selectedAgentId.isEmpty
-                && Self.plausibleBranch(branch)
+        case .worktree:
+            guard selectedComputer != nil, !selectedAgentId.isEmpty else { return false }
+            switch worktreeMode {
+            case .createNew:
+                return !effectiveProjectPath.isEmpty && Self.plausibleBranch(branch)
+            case .chooseExisting:
+                return selectedWorkspace != nil
+            }
         case .existingChat:
             return chat != nil
         }
@@ -145,8 +190,11 @@ final class ShareModel {
 
         let cache = ShareOptionsCache.load()
         optionsByComputer = cache.byComputer
+        workspacesByComputer = cache.workspacesByComputer
         selectedComputerId = cache.picks.computerId
         selectedProjectPath = cache.picks.projectPath
+        worktreeMode = ShareWorktreeMode(rawValue: cache.picks.worktreeMode) ?? .createNew
+        selectedWorkspaceId = cache.picks.workspaceId
         selectedAgentId = cache.picks.agentId.isEmpty ? "claude" : cache.picks.agentId
         selectedModelId = cache.picks.modelId
         selectedThoughtId = cache.picks.thoughtId
@@ -157,6 +205,7 @@ final class ShareModel {
             selectedComputerId = computers.first?.fingerprint.hex ?? ""
         }
         reconcileOptionsDefaults()
+        reconcileWorkspaceSelection()
         unlocked = true
         return true
     }
@@ -199,7 +248,21 @@ final class ShareModel {
             selectedProjectPath = ""
         }
         reconcileOptionsDefaults()
+        reconcileWorkspaceSelection()
         refreshOptionsForSelectedComputer()
+        persistPicks()
+    }
+
+    func selectWorktreeMode(_ mode: ShareWorktreeMode) {
+        guard worktreeMode != mode else { return }
+        worktreeMode = mode
+        problem = nil
+        reconcileWorkspaceSelection()
+        persistPicks()
+    }
+
+    func selectWorkspace(_ workspaceId: String) {
+        selectedWorkspaceId = workspaceId
         persistPicks()
     }
 
@@ -242,9 +305,15 @@ final class ShareModel {
 
     func refreshOptionsForSelectedComputer() {
         optionsTask?.cancel()
-        guard let computer = selectedComputer else { return }
+        workspacesTask?.cancel()
+        guard let computer = selectedComputer else {
+            loadingOptions = false
+            loadingWorkspaces = false
+            return
+        }
         let fp = computer.fingerprint.hex
         loadingOptions = true
+        loadingWorkspaces = true
         optionsTask = Task {
             do {
                 let loaded = try await BackgroundCommands.newOptions(computer: fp)
@@ -254,13 +323,34 @@ final class ShareModel {
                 if selectedComputerId == fp {
                     reconcileOptionsDefaults()
                 }
-            } catch where !Task.isCancelled {
-                if optionsByComputer[fp] == nil {
+            } catch {
+                guard !Task.isCancelled else { return }
+                if selectedComputerId == fp && optionsByComputer[fp] == nil && worktreeMode == .createNew {
                     problem = error.localizedDescription
                 }
-            } catch {}
-            if !Task.isCancelled {
+            }
+            if selectedComputerId == fp {
                 loadingOptions = false
+            }
+        }
+        workspacesTask = Task {
+            do {
+                let home = try await BackgroundCommands.home(computer: fp)
+                guard !Task.isCancelled else { return }
+                let mapped = home.workspaces.map(ShareOptionsCache.CachedWorkspace.init(workspace:))
+                workspacesByComputer[fp] = mapped
+                ShareOptionsCache.recordWorkspaces(from: home, forComputer: fp)
+                if selectedComputerId == fp {
+                    reconcileWorkspaceSelection()
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if selectedComputerId == fp && (workspacesByComputer[fp] ?? []).isEmpty && worktreeMode == .chooseExisting {
+                    problem = error.localizedDescription
+                }
+            }
+            if selectedComputerId == fp {
+                loadingWorkspaces = false
             }
         }
     }
@@ -276,52 +366,85 @@ final class ShareModel {
         persistPicks()
 
         switch destination {
-        case .newWorktree:
+        case .worktree:
             guard let computer = selectedComputer else {
                 sending = false
                 return
             }
             let agent = selectedAgent
             let start = buildChatStart(for: agent)
-            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let request = NewWorkspaceRequest(
-                cwd: effectiveProjectPath,
-                branch: branch.trimmingCharacters(in: .whitespacesAndNewlines),
-                agent: agent?.id ?? selectedAgentId,
-                prompt: prompt,
-                start: start,
-                title: trimmedTitle.isEmpty ? nil : trimmedTitle
-            )
-            statusText = rawImages.isEmpty ? "Starting worktree & agent…" : "Preparing & uploading screenshots…"
             let computerId = computer.fingerprint.hex
-            Task {
-                do {
-                    let jpegs = await Self.prepareJPEGs(rawImages)
-                    guard !prompt.isEmpty || !jpegs.isEmpty else {
-                        throw BackgroundCommands.Failure.rejected("Could not prepare shared screenshot.")
-                    }
-                    try await BackgroundCommands.startWorktreeFromShare(
-                        request,
-                        pictures: jpegs,
-                        computer: computerId,
-                        onStep: { [weak self] step in
-                            let label: String = switch step {
-                            case .fetching: "Fetching branch…"
-                            case .checkingOut: "Creating Git worktree…"
-                            case .opening: "Opening workspace…"
-                            case .startingChat: "Starting agent & sending prompt…"
-                            case .done: "Sent to agent"
-                            case .failed: "Creation failed"
-                            case .working: "Working…"
-                            }
-                            Task { @MainActor in self?.statusText = label }
+            switch worktreeMode {
+            case .createNew:
+                let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let request = NewWorkspaceRequest(
+                    cwd: effectiveProjectPath,
+                    branch: branch.trimmingCharacters(in: .whitespacesAndNewlines),
+                    agent: agent?.id ?? selectedAgentId,
+                    prompt: prompt,
+                    start: start,
+                    title: trimmedTitle.isEmpty ? nil : trimmedTitle
+                )
+                statusText = rawImages.isEmpty ? "Starting worktree & agent…" : "Preparing & uploading screenshots…"
+                Task { [self] in
+                    do {
+                        let jpegs = await Self.prepareJPEGs(rawImages)
+                        guard !prompt.isEmpty || !jpegs.isEmpty else {
+                            throw BackgroundCommands.Failure.rejected("Could not prepare shared screenshot.")
                         }
-                    )
-                    finish(true)
-                } catch {
-                    problem = error.localizedDescription
-                    statusText = nil
+                        try await BackgroundCommands.startWorktreeFromShare(
+                            request,
+                            pictures: jpegs,
+                            computer: computerId,
+                            onStep: { [weak self] step in
+                                let label: String = switch step {
+                                case .fetching: "Fetching branch…"
+                                case .checkingOut: "Creating Git worktree…"
+                                case .opening: "Opening workspace…"
+                                case .startingChat: "Starting agent & sending prompt…"
+                                case .done: "Sent to agent"
+                                case .failed: "Creation failed"
+                                case .working: "Working…"
+                                }
+                                Task { @MainActor in self?.statusText = label }
+                            }
+                        )
+                        finish(true)
+                    } catch {
+                        problem = error.localizedDescription
+                        statusText = nil
+                        sending = false
+                    }
+                }
+            case .chooseExisting:
+                guard let workspace = selectedWorkspace else {
                     sending = false
+                    return
+                }
+                let request = NewChatRequest(
+                    agent: agent?.id ?? selectedAgentId,
+                    prompt: prompt,
+                    start: start
+                )
+                statusText = rawImages.isEmpty ? "Starting agent in \(workspace.label)…" : "Uploading screenshots & starting agent…"
+                Task {
+                    do {
+                        let jpegs = await Self.prepareJPEGs(rawImages)
+                        guard !prompt.isEmpty || !jpegs.isEmpty else {
+                            throw BackgroundCommands.Failure.rejected("Could not prepare shared screenshot.")
+                        }
+                        try await BackgroundCommands.startChatInWorktreeFromShare(
+                            request,
+                            workspace: workspace.id,
+                            pictures: jpegs,
+                            computer: computerId
+                        )
+                        finish(true)
+                    } catch {
+                        problem = error.localizedDescription
+                        statusText = nil
+                        sending = false
+                    }
                 }
             }
         case .existingChat:
@@ -361,6 +484,7 @@ final class ShareModel {
 
     func cancel() {
         optionsTask?.cancel()
+        workspacesTask?.cancel()
         finish(false)
     }
 
@@ -417,10 +541,19 @@ final class ShareModel {
         }
     }
 
+    private func reconcileWorkspaceSelection() {
+        let available = currentWorkspaces
+        if selectedWorkspaceId.isEmpty || !available.contains(where: { $0.id == selectedWorkspaceId }) {
+            selectedWorkspaceId = available.first?.id ?? ""
+        }
+    }
+
     private func persistPicks() {
         ShareOptionsCache.savePicks(ShareOptionsCache.Picks(
             computerId: selectedComputerId,
             projectPath: selectedProjectPath,
+            worktreeMode: worktreeMode.rawValue,
+            workspaceId: selectedWorkspaceId,
             agentId: selectedAgentId,
             modelId: selectedModelId,
             thoughtId: selectedThoughtId,

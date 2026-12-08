@@ -677,6 +677,18 @@ class FleetController(
         }
     }
 
+    suspend fun fetchHome(device: String): Result<Home> {
+        if (DemoData.owns(device)) {
+            val demoHome = _state.value.machines.firstOrNull { it.computer.device == device }?.home
+            return if (demoHome != null) Result.success(demoHome)
+            else Result.failure(IllegalStateException("Demo home unavailable"))
+        }
+        return runCatching {
+            val (client, bearer) = sessionFor(device)
+            client.getHome(bearer)
+        }
+    }
+
     suspend fun newSources(device: String, cwd: String): NewSources? {
         if (DemoData.owns(device)) return NewSources(branches = listOf("main", "feat/chart-legend"))
         return runCatching {
@@ -724,6 +736,25 @@ class FleetController(
             if (expectsPrompt && !created.prompted) {
                 throw IllegalStateException(
                     "Worktree was created, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+                )
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun startChatInWorktreeFromShare(
+        device: String,
+        workspaceId: String,
+        req: NewChatRequest,
+        images: List<ByteArray>,
+    ): Result<Unit> =
+        if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
+            val (client, bearer) = sessionFor(device)
+            val ids = images.map { client.uploadImage(it, bearer) }
+            val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
+            val expectsPrompt = built.prompt.isNotBlank() || ids.isNotEmpty()
+            val created = client.startChat(built, workspaceId, bearer)
+            if (expectsPrompt && !created.prompted) {
+                throw IllegalStateException(
+                    "Chat opened in the worktree, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
                 )
             }
         }.onFailure { if (it is CancellationException) throw it }
@@ -890,6 +921,31 @@ class FleetController(
         if (_state.value.demoMode) return@runCatching org.sheprd.model.DemoProviderUsage.forDevice(device) ?: ProviderUsage()
         val (client, bearer) = sessionFor(device)
         if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
+    }
+
+    suspend fun loadComputerAgents(device: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.computerAgents(bearer)
+    }
+
+    suspend fun installComputerAgent(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.installComputerAgent(agentId, bearer)
+    }
+
+    suspend fun startComputerAgentAuth(device: String, agentId: String, methodId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.startComputerAgentAuth(agentId, methodId, bearer)
+    }
+
+    suspend fun submitComputerAgentAuth(device: String, agentId: String, code: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.submitComputerAgentAuth(agentId, code, bearer)
+    }
+
+    suspend fun cancelComputerAgentAuth(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.cancelComputerAgentAuth(agentId, bearer)
     }
 
     fun refreshIssues(

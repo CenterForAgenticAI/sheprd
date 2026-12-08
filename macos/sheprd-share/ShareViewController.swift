@@ -34,13 +34,25 @@ final class ShareViewController: NSViewController {
 }
 
 enum ShareDestinationMode: String, CaseIterable, Hashable {
-    case newWorktree
+    case worktree
     case existingChat
 
     var title: String {
         switch self {
-        case .newWorktree: "New Worktree"
+        case .worktree: "Worktree"
         case .existingChat: "Existing Chat"
+        }
+    }
+}
+
+enum WorktreeChoiceMode: String, CaseIterable, Hashable {
+    case createNew = "new"
+    case chooseExisting = "existing"
+
+    var title: String {
+        switch self {
+        case .createNew: "Create New"
+        case .chooseExisting: "Choose Existing"
         }
     }
 }
@@ -54,7 +66,8 @@ struct SharedScreenshot: Identifiable {
 @MainActor
 @Observable
 final class MacShareModel {
-    var mode: ShareDestinationMode = .newWorktree
+    var mode: ShareDestinationMode = .worktree
+    var worktreeMode: WorktreeChoiceMode = .createNew
     var screenshots: [SharedScreenshot] = []
     var prompt: String = ""
     var catalog: ShareCatalog = ShareCatalog()
@@ -62,12 +75,14 @@ final class MacShareModel {
     var loadingSharedItems = false
     var liveConnected = false
 
-    // Target selections (New Worktree)
+    // Target selections (Worktree)
     static let customProjectTag = "__sheprd_custom_project__"
     var selectedHostId: String = ""
     var selectedProjectPath: String = ""
     var customProjectPath: String = ""
     var usingCustomProject: Bool = false
+    var selectedWorktreeId: String = ""
+    var worktreeQuery: String = ""
     var branch: String = BranchProposal.generate()
     var title: String = ""
     var selectedAgentId: String = "claude"
@@ -100,6 +115,8 @@ final class MacShareModel {
         self.loadingSharedItems = !items.isEmpty
         self.selectedHostId = defaults.string(forKey: "sheprd.share.host") ?? ""
         self.selectedProjectPath = defaults.string(forKey: "sheprd.share.project") ?? ""
+        self.worktreeMode = WorktreeChoiceMode(rawValue: defaults.string(forKey: "sheprd.share.worktreeMode") ?? "") ?? .createNew
+        self.selectedWorktreeId = defaults.string(forKey: "sheprd.share.worktree") ?? ""
         self.selectedAgentId = defaults.string(forKey: "sheprd.share.agent") ?? "claude"
         self.selectedModelId = defaults.string(forKey: "sheprd.share.model") ?? ""
         self.selectedThoughtId = defaults.string(forKey: "sheprd.share.thought") ?? ""
@@ -113,6 +130,18 @@ final class MacShareModel {
 
     var projects: [ShareProject] {
         selectedHost?.projects ?? []
+    }
+
+    var worktrees: [ShareWorktree] {
+        selectedHost?.worktrees ?? []
+    }
+
+    var filteredWorktrees: [ShareWorktree] {
+        worktrees.filter { $0.matches(query: worktreeQuery) }
+    }
+
+    var selectedWorktree: ShareWorktree? {
+        worktrees.first { $0.id == selectedWorktreeId }
     }
 
     var agents: [ShareAgent] {
@@ -143,8 +172,14 @@ final class MacShareModel {
         let hasContent = !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !screenshots.isEmpty
         guard hasContent else { return false }
         switch mode {
-        case .newWorktree:
-            return selectedHost != nil && !effectiveProjectPath.isEmpty && !selectedAgentId.isEmpty
+        case .worktree:
+            guard selectedHost != nil, !selectedAgentId.isEmpty else { return false }
+            switch worktreeMode {
+            case .createNew:
+                return !effectiveProjectPath.isEmpty
+            case .chooseExisting:
+                return selectedWorktree != nil
+            }
         case .existingChat:
             return selectedChat != nil
         }
@@ -172,8 +207,21 @@ final class MacShareModel {
         selectedHostId = hostId
         usingCustomProject = false
         customProjectPath = ""
+        worktreeQuery = ""
         defaults.set(hostId, forKey: "sheprd.share.host")
         reconcileHostDefaults()
+    }
+
+    func selectWorktreeMode(_ choice: WorktreeChoiceMode) {
+        guard worktreeMode != choice else { return }
+        worktreeMode = choice
+        defaults.set(choice.rawValue, forKey: "sheprd.share.worktreeMode")
+        reconcileHostDefaults()
+    }
+
+    func selectWorktree(_ worktreeId: String) {
+        selectedWorktreeId = worktreeId
+        defaults.set(worktreeId, forKey: "sheprd.share.worktree")
     }
 
     func selectProject(_ path: String) {
@@ -229,7 +277,12 @@ final class MacShareModel {
         guard canSend else { return }
         sending = true
         problem = nil
-        statusText = mode == .newWorktree ? "Creating worktree & starting agent…" : "Sending to chat…"
+        statusText = switch mode {
+        case .worktree:
+            worktreeMode == .createNew ? "Creating worktree & starting agent…" : "Starting agent in worktree…"
+        case .existingChat:
+            "Sending to chat…"
+        }
         defaults.set(autoAccept, forKey: "sheprd.share.autoAccept")
 
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -237,27 +290,47 @@ final class MacShareModel {
 
         let target: DispatchTarget
         switch mode {
-        case .newWorktree:
+        case .worktree:
             guard let host = selectedHost else {
                 sending = false
                 return
             }
             let agent = selectedAgent
-            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            target = .newWorktree(
-                hostId: host.id,
-                projectPath: effectiveProjectPath,
-                branch: branch.trimmingCharacters(in: .whitespacesAndNewlines),
-                title: trimmedTitle.isEmpty ? nil : trimmedTitle,
-                agent: agent?.id ?? selectedAgentId,
-                model: selectedModelId.isEmpty ? nil : selectedModelId,
-                modelOption: agent?.modelOption,
-                thoughtLevel: selectedThoughtId.isEmpty ? nil : selectedThoughtId,
-                thoughtOption: agent?.thoughtOption,
-                mode: selectedModeId.isEmpty ? nil : selectedModeId,
-                modeOption: agent?.modeOption,
-                autoAccept: autoAccept
-            )
+            switch worktreeMode {
+            case .createNew:
+                let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                target = .newWorktree(
+                    hostId: host.id,
+                    projectPath: effectiveProjectPath,
+                    branch: branch.trimmingCharacters(in: .whitespacesAndNewlines),
+                    title: trimmedTitle.isEmpty ? nil : trimmedTitle,
+                    agent: agent?.id ?? selectedAgentId,
+                    model: selectedModelId.isEmpty ? nil : selectedModelId,
+                    modelOption: agent?.modelOption,
+                    thoughtLevel: selectedThoughtId.isEmpty ? nil : selectedThoughtId,
+                    thoughtOption: agent?.thoughtOption,
+                    mode: selectedModeId.isEmpty ? nil : selectedModeId,
+                    modeOption: agent?.modeOption,
+                    autoAccept: autoAccept
+                )
+            case .chooseExisting:
+                guard let worktree = selectedWorktree else {
+                    sending = false
+                    return
+                }
+                target = .existingWorktree(
+                    hostId: host.id,
+                    workspaceId: worktree.id,
+                    agent: agent?.id ?? selectedAgentId,
+                    model: selectedModelId.isEmpty ? nil : selectedModelId,
+                    modelOption: agent?.modelOption,
+                    thoughtLevel: selectedThoughtId.isEmpty ? nil : selectedThoughtId,
+                    thoughtOption: agent?.thoughtOption,
+                    mode: selectedModeId.isEmpty ? nil : selectedModeId,
+                    modeOption: agent?.modeOption,
+                    autoAccept: autoAccept
+                )
+            }
         case .existingChat:
             guard let chat = selectedChat else {
                 sending = false
@@ -303,6 +376,9 @@ final class MacShareModel {
         guard let host = selectedHost else { return }
         if selectedProjectPath.isEmpty || !host.projects.contains(where: { $0.path == selectedProjectPath }) {
             selectedProjectPath = host.projects.first?.path ?? ""
+        }
+        if selectedWorktreeId.isEmpty || !host.worktrees.contains(where: { $0.id == selectedWorktreeId }) {
+            selectedWorktreeId = host.worktrees.first?.id ?? ""
         }
         if !host.agents.contains(where: { $0.id == selectedAgentId }) {
             selectedAgentId = catalog.defaultAgent.flatMap { preferred in

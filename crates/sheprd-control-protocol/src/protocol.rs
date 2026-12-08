@@ -59,8 +59,9 @@ pub enum Placement {
 /// requested backend).
 /// 29: `demo` (`tick`, `set`, `stats`) and `TabKind::DemoJournal`.
 /// 30: `share` (`catalog` and `dispatch` for the macOS share sheet and CLI).
-/// 31: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
-pub const PROTOCOL_VERSION: u32 = 31;
+/// 31: `share` existing-worktree catalog and dispatch targets.
+/// 32: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

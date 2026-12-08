@@ -323,3 +323,68 @@ fn worktree_backend_routes_the_t3_thread_into_the_created_checkout(cx: &mut Test
         });
     });
 }
+
+#[gpui::test]
+fn a_background_chat_in_an_unfocused_workspace_is_discovered_without_changing_focus(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let scope = scope(&view.endpoints[0]);
+            let shown = view
+                .keep_workspace_in(&scope, Some("shown"), Some(Path::new("/src/shown")), cx)
+                .unwrap();
+            let other = view
+                .keep_workspace_in(&scope, Some("other"), Some(Path::new("/src/other")), cx)
+                .unwrap();
+            assert!(view.focus_kept_workspace(&shown, cx));
+            assert_eq!(view.kept_in_front(), Some(shown.as_str()));
+
+            let endpoint = sheprd_chat_protocol::EndpointId::random();
+            let info = sheprd_backend::TerminalInfo {
+                agent: sheprd_backend::AgentStatus::Unknown,
+                cwd: Some("/src/other".into()),
+                foreground: Some(sheprd_backend::Process {
+                    name: "sheprd-acp".into(),
+                    pid: 42,
+                    argv: vec!["sheprd-acp".into()],
+                }),
+                id: sheprd_backend::TerminalId::new("t-bg-chat").unwrap(),
+                labels: std::collections::BTreeMap::from([(
+                    sheprd_chat_protocol::TOKEN.to_owned(),
+                    endpoint.to_string(),
+                )]),
+                name: None,
+                reporter: None,
+                state: sheprd_backend::RunState::Running,
+                title: None,
+            };
+            let purpose = Purpose::Tab {
+                focus: false,
+                scope: scope.clone(),
+                workspace: other.clone(),
+                group: None,
+            };
+            view.core_terminals
+                .start_with_fallback_for_test(purpose, Host::Local, None, Ok(info));
+            view.place_started_core_terminal(window, cx);
+
+            // Focus must remain on the originally shown workspace.
+            assert_eq!(view.kept_in_front(), Some(shown.as_str()));
+            // Chat discovery must still find the unfocused background chat.
+            let found = view
+                .core_terminals
+                .routed_chat_terminals()
+                .any(|(_, info)| {
+                    info.labels
+                        .get(sheprd_chat_protocol::TOKEN)
+                        .is_some_and(|token| token == &endpoint.to_string())
+                });
+            assert!(
+                found,
+                "expected background chat endpoint {endpoint} to be routed"
+            );
+        });
+    });
+}
