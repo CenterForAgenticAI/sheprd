@@ -3,7 +3,8 @@ use super::{Args, CliError, unknown};
 use crate::{
     cli::args::utf8,
     control::protocol::share::{
-        DispatchRequest, DispatchTarget, MAX_SHARE_ATTACHMENTS, NewWorktreeTarget,
+        DispatchRequest, DispatchTarget, ExistingWorktreeTarget, MAX_SHARE_ATTACHMENTS,
+        NewWorktreeTarget,
     },
 };
 
@@ -36,6 +37,7 @@ fn dispatch(args: &mut Args) -> Result<ShareCommand, CliError> {
         .text_option("--host")?
         .unwrap_or_else(|| crate::endpoint::LOCAL.to_owned());
     let pane_id = args.text_option("--pane")?;
+    let workspace_id = args.text_option("--workspace")?;
     let project_path = args.text_option("--project")?;
     let branch = args.text_option("--branch")?.unwrap_or_default();
     let title = args.text_option("--title")?;
@@ -73,10 +75,26 @@ fn dispatch(args: &mut Args) -> Result<ShareCommand, CliError> {
             what: "--prompt TEXT or --image PATH",
         });
     }
-    let target = match (pane_id, project_path) {
-        (Some(_), Some(_)) => return Err(CliError::Conflicting("--pane", "--project")),
-        (Some(pane_id), None) => DispatchTarget::ExistingChat { host_id, pane_id },
-        (None, Some(project_path)) => {
+    let target = match (pane_id, workspace_id, project_path) {
+        (Some(_), Some(_), _) => return Err(CliError::Conflicting("--pane", "--workspace")),
+        (Some(_), None, Some(_)) => return Err(CliError::Conflicting("--pane", "--project")),
+        (None, Some(_), Some(_)) => return Err(CliError::Conflicting("--workspace", "--project")),
+        (Some(pane_id), None, None) => DispatchTarget::ExistingChat { host_id, pane_id },
+        (None, Some(workspace_id), None) => {
+            DispatchTarget::ExistingWorktree(Box::new(ExistingWorktreeTarget {
+                host_id,
+                workspace_id,
+                agent,
+                model,
+                model_option,
+                thought_level,
+                thought_option,
+                mode,
+                mode_option,
+                auto_accept,
+            }))
+        }
+        (None, None, Some(project_path)) => {
             let project_path = if host_id == crate::endpoint::LOCAL {
                 let abs = std::path::absolute(&project_path)
                     .map_err(|_| CliError::InvalidValue("--project: invalid path"))?;
@@ -99,10 +117,10 @@ fn dispatch(args: &mut Args) -> Result<ShareCommand, CliError> {
                 auto_accept,
             }))
         }
-        (None, None) => {
+        (None, None, None) => {
             return Err(CliError::MissingArgument {
                 command: "share dispatch",
-                what: "--project PATH or --pane ID",
+                what: "--project PATH, --workspace ID, or --pane ID",
             });
         }
     };

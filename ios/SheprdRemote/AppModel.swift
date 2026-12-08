@@ -397,10 +397,21 @@ final class AppModel {
         fleet.onShortcuts = { [shortcuts] in shortcuts.received($0, offered: $1, from: $2) }
         fleet.onShortcutsFetchFailed = { [shortcuts] in shortcuts.fetchFailed($0) }
         fleet.onOffline = { [shortcuts] in shortcuts.offline($0) }
-        fleet.onSummary = { [spotlight] in
+        fleet.onSummary = { [weak self, spotlight] in
             let summary = WidgetSummary.load()
             spotlight.update(summary)
             WatchLink.shared.publish(summary)
+            if let self {
+                var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
+                for machine in self.fleet.machines {
+                    if let home = machine.home {
+                        snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
+                            ShareOptionsCache.CachedWorkspace.init(workspace:)
+                        )
+                    }
+                }
+                ShareOptionsCache.recordWorkspaces(snapshots)
+            }
         }
         // At launch too: Spotlight may hold chats from before the lock.
         spotlight.update(WidgetSummary.load())

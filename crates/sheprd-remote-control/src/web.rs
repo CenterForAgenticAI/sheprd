@@ -9,6 +9,7 @@
 //! this computer's own origins, and the origins of apps its paired devices
 //! use, learned when the desktop approved them.
 
+pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
@@ -86,6 +87,8 @@ const BODY_LIMIT: usize = 320 * 1024;
 
 /// What every request reads.
 pub(crate) struct State {
+    /// Host-side ACP coding agent installer and headless sign-in coordinator.
+    pub(crate) agents: agents::Manager,
     /// How APNs pushes for the iOS companion leave: through the push relay,
     /// or not at all.
     pub(crate) apns: crate::apns::Delivery,
@@ -306,6 +309,23 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/term/{pane}/action", post(terminal::action))
         .route("/api/term/{pane}/rename", post(terminal::rename))
         .route("/api/stream", get(stream::stream))
+        .route("/api/v2/agents", get(agents::list))
+        .route(
+            "/api/v2/agents/{agent}/install",
+            post(agents::start_install),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/start",
+            post(agents::auth_start).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/submit",
+            post(agents::auth_submit).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/cancel",
+            post(agents::auth_cancel),
+        )
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
         .route(
             "/api/v2/chat/{pane}/summarize",
@@ -611,6 +631,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Agent(#[from] crate::hub::row_summary::Error),
     #[error(transparent)]
+    Agents(#[from] agents::Error),
+    #[error(transparent)]
     App(#[from] crate::app::Error),
     #[error(transparent)]
     Auth(#[from] auth::Error),
@@ -656,6 +678,7 @@ impl IntoResponse for ApiError {
         let status = match &self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Agent(error) => error.status(),
+            Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::Project(error) => error.status(),
