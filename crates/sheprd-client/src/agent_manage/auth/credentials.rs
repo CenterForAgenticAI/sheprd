@@ -2,9 +2,12 @@
 //! parsing (ANSI stripping, allowlisted OAuth URL extraction, and device codes)
 //! for built-in ACP coding agents.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Stdio;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sheprd_chat_protocol::{Agent, MAX_AUTH_CODE_BYTES};
 
@@ -90,12 +93,19 @@ pub(crate) fn save_api_key_to(
     agent: Agent,
     cleaned: &str,
 ) -> Result<String> {
-    std::fs::create_dir_all(dir).map_err(Error::CreateEnvDir)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(Error::CreateEnvDir)?;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir).map_err(Error::CreateEnvDir)?;
+
     let key_name = api_key_env_var(agent, cleaned);
     let mut existing = load_env_file(path);
     existing.retain(|(k, _)| k != key_name);
@@ -104,13 +114,53 @@ pub(crate) fn save_api_key_to(
         .iter()
         .map(|(k, v)| format!("{k}={v}\n"))
         .collect::<String>();
-    std::fs::write(path, body).map_err(Error::WriteEnvFile)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
+    write_private_file(dir, path, body.as_bytes()).map_err(Error::WriteEnvFile)?;
     Ok(key_name.to_owned())
+}
+
+#[cfg(unix)]
+fn write_private_file(dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let pid = std::process::id();
+    let (tmp_path, mut file) = loop {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = dir.join(format!(".tmp.{pid}.{seq}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&candidate)
+        {
+            Ok(f) => break (candidate, f),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    };
+    let result = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    result
+}
+
+#[cfg(not(unix))]
+fn write_private_file(_dir: &Path, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 /// Passive, non-interactive check for whether `agent` appears to hold
