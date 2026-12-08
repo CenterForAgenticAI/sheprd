@@ -159,6 +159,16 @@ class ShareTargetActivity : FragmentActivity() {
                 }
             }
 
+            val selectedMachine = fleetState.machines.firstOrNull { it.computer.device == selectedDevice }
+            LaunchedEffect(selectedDevice, selectedMachine?.home) {
+                val live = selectedMachine?.home ?: return@LaunchedEffect
+                if (selectedDevice.isEmpty()) return@LaunchedEffect
+                workspacesByDevice = workspacesByDevice + (selectedDevice to live.workspaces)
+                if (selectedWorkspaceId.isEmpty() || live.workspaces.none { it.id == selectedWorkspaceId }) {
+                    selectedWorkspaceId = live.workspaces.firstOrNull()?.id.orEmpty()
+                }
+            }
+
             LaunchedEffect(fleetState.chatItems) {
                 if (selectedChatId.isEmpty() || fleetState.chatItems.none { it.id == selectedChatId }) {
                     selectedChatId = fleetState.chatItems.firstOrNull()?.id.orEmpty()
@@ -208,13 +218,26 @@ class ShareTargetActivity : FragmentActivity() {
                         }
                     }
                     launch {
+                        val initialLiveHome = app.fleet.state.value.machines
+                            .firstOrNull { it.computer.device == targetDevice }
+                            ?.home
                         app.fleet.fetchHome(targetDevice).onSuccess { home ->
-                            workspacesByDevice = workspacesByDevice + (targetDevice to home.workspaces)
-                            if (selectedDevice == targetDevice && (selectedWorkspaceId.isEmpty() || home.workspaces.none { it.id == selectedWorkspaceId })) {
-                                selectedWorkspaceId = home.workspaces.firstOrNull()?.id.orEmpty()
+                            val currentLiveHome = app.fleet.state.value.machines
+                                .firstOrNull { it.computer.device == targetDevice }
+                                ?.home
+                            // Do not clobber a newer live home snapshot that arrived while fetchHome was in flight.
+                            if (currentLiveHome == initialLiveHome) {
+                                workspacesByDevice = workspacesByDevice + (targetDevice to home.workspaces)
+                                if (selectedDevice == targetDevice && (selectedWorkspaceId.isEmpty() || home.workspaces.none { it.id == selectedWorkspaceId })) {
+                                    selectedWorkspaceId = home.workspaces.firstOrNull()?.id.orEmpty()
+                                }
                             }
                         }.onFailure { err ->
-                            val hasFallback = fleetState.machines.firstOrNull { it.computer.device == targetDevice }?.home?.workspaces?.isNotEmpty() == true
+                            val hasFallback = app.fleet.state.value.machines
+                                .firstOrNull { it.computer.device == targetDevice }
+                                ?.home
+                                ?.workspaces
+                                ?.isNotEmpty() == true
                             if (selectedDevice == targetDevice && workspacesByDevice[targetDevice].isNullOrEmpty() && !hasFallback && worktreeMode == AndroidWorktreeMode.CHOOSE_EXISTING) {
                                 error = err.message
                             }
@@ -294,7 +317,6 @@ class ShareTargetActivity : FragmentActivity() {
                 }
 
                 val hasContent = prompt.isNotBlank() || images.isNotEmpty()
-                val selectedMachine = fleetState.machines.firstOrNull { it.computer.device == selectedDevice }
                 val hostWorkspaces = workspacesByDevice[selectedDevice] ?: selectedMachine?.home?.workspaces.orEmpty()
                 val effectiveWorkspaceId = if (hostWorkspaces.any { it.id == selectedWorkspaceId }) {
                     selectedWorkspaceId
