@@ -75,16 +75,19 @@ final class ComputerHardwareTests: XCTestCase {
         XCTAssertTrue(computersRow.waitForExistence(timeout: 10))
         computersRow.tap()
 
-        let totalUsageRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Total Usage'")).firstMatch
+        let totalUsageRow = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS 'Total Usage' AND label CONTAINS 'CPU history, busiest' AND label CONTAINS 'MEM history, busiest'"
+        )).firstMatch
         XCTAssertTrue(totalUsageRow.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Studio"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["MacBook Air"].waitForExistence(timeout: 5))
-        let rowCPU = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH 'CPU history, busiest'")).firstMatch
-        let rowMem = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH 'MEM history, busiest'")).firstMatch
-        XCTAssertTrue(rowCPU.waitForExistence(timeout: 5))
-        XCTAssertTrue(rowMem.waitForExistence(timeout: 5))
+
+        let studioRow = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS 'Studio' AND label CONTAINS 'CPU history, busiest' AND label CONTAINS 'MEM history, busiest'"
+        )).firstMatch
+        let laptopRow = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS 'MacBook Air' AND label CONTAINS 'CPU history, busiest' AND label CONTAINS 'MEM history, busiest'"
+        )).firstMatch
+        XCTAssertTrue(studioRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(laptopRow.waitForExistence(timeout: 5))
 
         let listingShot = XCTAttachment(screenshot: app.screenshot())
         listingShot.name = "Computers listing compact total usage"

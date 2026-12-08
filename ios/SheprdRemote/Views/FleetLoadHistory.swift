@@ -15,11 +15,27 @@ final class FleetLoadHistory {
     private(set) var tooOld: Set<String> = []
     private(set) var problems: [LoadHistory.Range: [String: String]] = [:]
 
-    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    private struct InFlight {
+        let token: UInt64
+        let task: Task<Void, Never>
+    }
+
+    @ObservationIgnored private var tasks: [String: InFlight] = [:]
+    @ObservationIgnored private var nextToken: UInt64 = 0
     @ObservationIgnored private var fetchedAt: [LoadHistory.Range: [String: Date]] = [:]
     @ObservationIgnored private var viewers = 0
     /// Same 5-minute refresh cadence as `ComputerLoadHistorySection`.
     static let refreshInterval: TimeInterval = 300
+
+    /// Devices among `computers` that are currently online (or demo-owned).
+    static func onlineDevices(for computers: [Computer], machines: [Fleet.Machine]) -> [String] {
+        let machinesById = Dictionary(uniqueKeysWithValues: machines.map { ($0.id, $0) })
+        return computers.compactMap { computer in
+            if DemoFleet.owns(computer.device) { return computer.device }
+            if case .online = machinesById[computer.device]?.status { return computer.device }
+            return nil
+        }
+    }
 
     /// Tracks active screens displaying this loader so pushing `FleetUsageScreen`
     /// does not cancel in-flight fetches started by `ComputersSettingsView`.
@@ -61,8 +77,12 @@ final class FleetLoadHistory {
         return devices.compactMap { map[$0] }.first
     }
 
-    /// Removes cached entries for forgotten computers.
+    /// Removes cached entries and cancels in-flight requests for forgotten computers.
     func prune(keeping devices: Set<String>) {
+        for device in Array(tasks.keys) where !devices.contains(device) {
+            tasks.removeValue(forKey: device)?.task.cancel()
+            loading.remove(device)
+        }
         for key in Array(byRange.keys) {
             byRange[key] = byRange[key]?.filter { devices.contains($0.key) }
         }
@@ -85,12 +105,23 @@ final class FleetLoadHistory {
         sync(onlineDevices: onlineDevices, fleet: fleet)
     }
 
+    /// Keeps `onlineDevices` fresh on the 5-minute cadence while a visible screen's
+    /// `.task` is active.
+    func follow(onlineDevices: [String], fleet: Fleet) async {
+        sync(onlineDevices: onlineDevices, fleet: fleet)
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(Int(Self.refreshInterval)))
+            guard !Task.isCancelled else { break }
+            sync(onlineDevices: onlineDevices, fleet: fleet)
+        }
+    }
+
     /// Ensures every supported online computer has a fresh or in-flight fetch
     /// for the active range, canceling tasks for computers that went offline.
     func sync(onlineDevices: [String], fleet: Fleet, force: Bool = false) {
         let onlineSet = Set(onlineDevices)
         for device in Array(tasks.keys) where !onlineSet.contains(device) {
-            tasks.removeValue(forKey: device)?.cancel()
+            tasks.removeValue(forKey: device)?.task.cancel()
             loading.remove(device)
         }
         let activeRange = range
@@ -122,7 +153,7 @@ final class FleetLoadHistory {
     func refresh(onlineDevices: [String], fleet: Fleet) async {
         cancelAll()
         sync(onlineDevices: onlineDevices, fleet: fleet, force: true)
-        let active = Array(tasks.values)
+        let active = tasks.values.map(\.task)
         for task in active {
             await task.value
         }
@@ -130,42 +161,49 @@ final class FleetLoadHistory {
 
     /// Cancels all in-flight network tasks.
     func cancelAll() {
-        for task in tasks.values { task.cancel() }
+        for inFlight in tasks.values { inFlight.task.cancel() }
         tasks.removeAll()
         loading.removeAll()
     }
 
     private func startFetch(device: String, range requestedRange: LoadHistory.Range, fleet: Fleet) {
-        tasks[device]?.cancel()
+        tasks[device]?.task.cancel()
+        nextToken += 1
+        let token = nextToken
         loading.insert(device)
-        tasks[device] = Task { [weak self] in
+        let task = Task { [weak self] in
             defer {
-                if let self, self.range == requestedRange {
-                    self.loading.remove(device)
+                if let self, self.tasks[device]?.token == token {
                     self.tasks[device] = nil
+                    self.loading.remove(device)
                 }
             }
             do {
-                let result = try await fleet.call(device) { client, token in
-                    try await client.loadHistory(requestedRange, bearer: token)
+                let result = try await fleet.call(device) { client, bearer in
+                    try await client.loadHistory(requestedRange, bearer: bearer)
                 }
-                guard let self, !Task.isCancelled, self.range == requestedRange else { return }
+                guard let self, !Task.isCancelled, self.tasks[device]?.token == token,
+                      self.range == requestedRange
+                else { return }
                 self.byRange[requestedRange, default: [:]][device] = result
                 self.fetchedAt[requestedRange, default: [:]][device] = .now
                 self.problems[requestedRange]?[device] = nil
             } catch RemoteError.status(404, _) {
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.tasks[device]?.token == token else { return }
                 self.tooOld.insert(device)
                 self.problems[requestedRange]?[device] = nil
             } catch is CancellationError {
                 return
             } catch {
-                guard let self, !Task.isCancelled, self.range == requestedRange else { return }
+                guard let self, !Task.isCancelled, self.tasks[device]?.token == token,
+                      self.range == requestedRange
+                else { return }
                 if self.byRange[requestedRange]?[device] == nil {
                     self.problems[requestedRange, default: [:]][device] = error.localizedDescription
                 }
             }
         }
+        tasks[device] = InFlight(token: token, task: task)
     }
 }
 
@@ -257,12 +295,7 @@ struct FleetUsageScreen: View {
     }
 
     private var onlineDevices: [String] {
-        let machinesById = Dictionary(uniqueKeysWithValues: model.fleet.machines.map { ($0.id, $0) })
-        return listedComputers.compactMap { computer in
-            if DemoFleet.owns(computer.device) { return computer.device }
-            if case .online = machinesById[computer.device]?.status { return computer.device }
-            return nil
-        }
+        FleetLoadHistory.onlineDevices(for: listedComputers, machines: model.fleet.machines)
     }
 
     private var supportedOnlineDevices: [String] {
@@ -364,7 +397,11 @@ struct FleetUsageScreen: View {
             await loadHistory.refresh(onlineDevices: onlineDevices, fleet: model.fleet)
         }
         .task(id: onlineDevices) {
-            loadHistory.sync(onlineDevices: onlineDevices, fleet: model.fleet)
+            loadHistory.prune(keeping: Set(listedComputers.map(\.device)))
+            await loadHistory.follow(onlineDevices: onlineDevices, fleet: model.fleet)
+        }
+        .onChange(of: listedComputers.map(\.device)) { _, devices in
+            loadHistory.prune(keeping: Set(devices))
         }
         .onAppear { loadHistory.beginViewing() }
         .onDisappear { loadHistory.endViewing() }

@@ -22,12 +22,7 @@ struct ComputersSettingsView: View {
     }
 
     private var onlineDevices: [String] {
-        let machinesById = Dictionary(uniqueKeysWithValues: model.fleet.machines.map { ($0.id, $0) })
-        return listedComputers.compactMap { computer in
-            if DemoFleet.owns(computer.device) { return computer.device }
-            if case .online = machinesById[computer.device]?.status { return computer.device }
-            return nil
-        }
+        FleetLoadHistory.onlineDevices(for: listedComputers, machines: model.fleet.machines)
     }
 
     var body: some View {
@@ -82,12 +77,7 @@ struct ComputersSettingsView: View {
         }
         .task(id: onlineDevices) {
             loadHistory.prune(keeping: Set(listedComputers.map(\.device)))
-            loadHistory.sync(onlineDevices: onlineDevices, fleet: model.fleet)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Int(FleetLoadHistory.refreshInterval)))
-                guard !Task.isCancelled else { break }
-                loadHistory.sync(onlineDevices: onlineDevices, fleet: model.fleet)
-            }
+            await loadHistory.follow(onlineDevices: onlineDevices, fleet: model.fleet)
         }
         .onChange(of: listedComputers.map(\.device)) { _, devices in
             loadHistory.prune(keeping: Set(devices))
