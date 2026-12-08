@@ -23,6 +23,7 @@ pages! {
     Github => "github",
     Notifications => "notifications",
     Privacy => "privacy",
+    Providers => "providers",
     Relays => "relays",
     Sounds => "sounds",
     TerminalKeys => "terminal-keys",

@@ -30,7 +30,6 @@ mod native;
 mod persistence;
 mod preview;
 mod remote_history;
-mod render;
 mod scrollbar;
 mod search;
 mod search_controls;
@@ -57,6 +56,7 @@ use crate::direction::Logical;
 use crate::{
     SheprdWindow,
     config::{Config, Theme, corners, mix},
+    fonts::StyledFont,
     herdr_settings,
     i18n::{Localize, fl},
 };
@@ -721,132 +721,151 @@ impl SettingsWindow {
             })
             .or_else(|| self.new_window_target.clone())
     }
+}
 
-    pub(super) fn select_section(
-        &mut self,
-        section: Section,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let previous = self.section;
-        if self.switch_section(section, window, cx) && previous != section {
-            self.nav_back.push(previous);
-            self.nav_forward.clear();
+impl Render for SettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.caption.sync(window, &self.theme);
+        let guide = self
+            .source
+            .upgrade()
+            .map(|source| source.read(cx).agent_guidance.clone());
+        if self._guidance.is_none()
+            && let Some(guide) = &guide
+        {
+            self._guidance = Some(cx.observe(guide, |_, _, cx| cx.notify()));
         }
-    }
-
-    pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let from_history = self.nav_back.last().copied();
-        let target = if let Some(prev) = from_history {
-            prev
-        } else if !self.section.is_pane_root() {
-            self.section.pane().root()
+        let searching = self.showing_search();
+        let heading = if searching {
+            fl!("settings-results")
         } else {
-            return;
+            self.section.label()
         };
-        let previous = self.section;
-        if self.switch_section(target, window, cx) {
-            if from_history.is_some() {
-                self.nav_back.pop();
+        let content = if searching {
+            self.render_search_results(cx)
+        } else {
+            match self.section {
+                Section::Theme => self.render_theme(window, cx),
+                Section::Integrations => self.render_integration_controls(cx),
+                Section::Plugins => self.render_plugin_controls(cx),
+                Section::Code => self.render_code_controls(window, cx),
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
+                Section::Machines => self.render_machines(cx),
+                Section::RemoteControl => self.render_remote_control(cx),
+                Section::ServerDeploy => self.render_server_deploy(cx),
+                Section::Fleet => self.render_fleet(cx),
+                #[cfg(feature = "cloud")]
+                Section::CloudDevices => self.render_cloud_devices(cx),
+                _ => self.render_controls(window, cx),
             }
-            if previous != target {
-                self.nav_forward.push(previous);
-            }
-        }
-    }
-
-    pub(super) fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(&next) = self.nav_forward.last() else {
-            return;
         };
-        let previous = self.section;
-        if self.switch_section(next, window, cx) {
-            self.nav_forward.pop();
-            if previous != next {
-                self.nav_back.push(previous);
-            }
-        }
-    }
-
-    fn switch_section(
-        &mut self,
-        section: Section,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.hover_theme(None, cx);
-        self.drop_number_preview(cx);
-        if !self.finish_number_edit(true, cx) {
-            self.finish_number_edit(false, cx);
-        }
-        if !self.finish_hex_edit(true, cx) {
-            if self.busy() {
-                return false;
-            }
-            self.finish_hex_edit(false, cx);
-        }
-        if !self.finish_code_edit(true, cx) {
-            self.finish_code_edit(false, cx);
-        }
-        self.dropdown = None;
-        self.dismiss_control_font_picker(window, cx);
-        self.clear_search(cx);
-        if section == Section::Notifications {
-            crate::window::system_notifications::refresh_service_state(cx);
-        }
-        if self.section == Section::Voice {
-            self.dismiss_voice_sheet(cx);
-        }
-        self.section = section;
-        // A page opened from search or elsewhere shows in a short list too.
-        self.navigation_scroll.scroll_to_item(section.nav_item());
-        if section == Section::Code {
-            self.open_code_page(window, cx);
-            self.open_px0_settings(cx);
-        }
-        if section == Section::Chat {
-            self.open_chat_env_settings(cx);
-            self.open_chat_agents(cx);
-        }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        if section == Section::Machines {
-            self.open_machines(cx);
-        }
-        if section == Section::Voice {
-            self.open_voice(cx);
-        }
-        if section == Section::TextShortcuts {
-            self.open_text_shortcuts_page(cx);
-        }
-        if section == Section::RemoteControl {
-            self.open_remote_control(cx);
-        } else {
-            self.close_remote_control();
-        }
-        if section == Section::ServerDeploy {
-            self.open_server_deploy(cx);
-        }
-        if section == Section::Fleet {
-            self.open_fleet(cx);
-        } else {
-            self.close_fleet();
-        }
-        self.body_scroll.set_offset(Point::default());
-        window.focus(&self.focus, cx);
-        if section == Section::Integrations {
-            let _ = self
-                .source
-                .update(cx, |source, cx| source.load_integrations(cx));
-        }
-        if matches!(section, Section::General | Section::Tabs) {
-            self.sync_remote_history(false, cx);
-        }
-        #[cfg(feature = "cloud")]
-        if section == Section::CloudDevices {
-            self.open_cloud_devices(cx);
-        }
-        cx.notify();
-        true
+        let body_toolbar = self.body_toolbar(cx);
+        let hero = (!searching).then(|| {
+            let title = if self.section.is_pane_root() {
+                self.section.pane().label()
+            } else {
+                self.section.label()
+            };
+            ui::hero(
+                &self.theme,
+                self.section.icon(),
+                self.section.squircle_color(),
+                title,
+                self.section.lead(),
+            )
+        });
+        self.viewport_width = f32::from(window.viewport_size().width);
+        let navigation = self.navigation(cx);
+        let font_picker = self.render_control_font_picker(window, cx);
+        let this = cx.entity().downgrade();
+        let header = crate::titlebar::header(&self.theme, window, move |window, cx| {
+            let _ = this.update(cx, |view, cx| view.close(window, cx));
+        });
+        let theme = &self.theme;
+        let root = div()
+            .key_context("SettingsWindow")
+            .relative()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::settings_key))
+            .on_action(cx.listener(|this, action: &crate::RunCommand, window, cx| {
+                match action.command {
+                    // Its own close path, which saves pending edits first.
+                    crate::controls::Command::CloseWindow => this.close(window, cx),
+                    command if crate::window::run_window_command(command, window, cx) => {}
+                    crate::controls::Command::Settings => window.activate_window(),
+                    crate::controls::Command::NewWindow => {
+                        if let Some(target) = this.additional_window_target(cx) {
+                            crate::app::open_additional_window(target, cx);
+                        }
+                    }
+                    _ => {}
+                }
+                // Session commands never cross from this independent root to
+                // the integration source, even when it is still alive.
+                cx.stop_propagation();
+            }))
+            .on_action(cx.listener(|this, _: &Close, window, cx| {
+                cx.stop_propagation();
+                this.close(window, cx);
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .text_font(&self.config.ui)
+            .text_size(px(12.))
+            .line_height(px(18.))
+            .bg(rgb(theme.background))
+            .text_color(rgb(theme.foreground))
+            .text_start()
+            .children(header)
+            .child(
+                div().flex_none().h(px(guide
+                    .as_ref()
+                    .map_or(0., |guide| 92. * guide.read(cx).shown()))),
+            )
+            .child(
+                div().flex_1().min_h_0().row().child(navigation).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(body_toolbar)
+                        .child(
+                            self.scroll_area(
+                                scrollbar::Pane::Body,
+                                div()
+                                    .id("settings-body")
+                                    .debug_selector(|| "settings-body".into())
+                                    .role(Role::TabPanel)
+                                    .aria_label(heading.clone())
+                                    .flex_1()
+                                    .min_w_0()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.body_scroll)
+                                    .px(px(24.))
+                                    .py(px(18.))
+                                    .children(hero)
+                                    .child(content),
+                                cx,
+                            ),
+                        ),
+                ),
+            )
+            .child(self.footer(cx))
+            .children(font_picker);
+        let root = root.children(self.guidance_highlight(guide.as_ref(), cx));
+        let root = root.children(
+            guide
+                .as_ref()
+                .and_then(|guide| crate::agent_guidance::banner(guide, &self.theme, window, cx)),
+        );
+        let root = root.children(self.voice_sheet(window, cx));
+        let border = self.theme.active;
+        crate::titlebar::frame(window, border, false, root)
     }
 }
 
