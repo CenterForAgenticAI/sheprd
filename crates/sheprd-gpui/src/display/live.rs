@@ -146,7 +146,7 @@ pub(crate) fn retain_existing_panes(cx: &mut App) {
         .filter(|pane_id| {
             !windows.iter().any(|win| {
                 win.read(cx)
-                    .is_ok_and(|view| view.chats.pane(pane_id).is_some())
+                    .is_ok_and(|view| view.has_live_display_pane(pane_id))
             })
         })
         .cloned()

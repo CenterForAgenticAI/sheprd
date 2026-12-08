@@ -960,6 +960,11 @@ impl Chats {
             .find(|pane| pane.target.pane_id == pane_id)
     }
 
+    /// Whether `pane_id` is currently kept resting after being set aside for room.
+    pub(crate) fn has_resting(&self, pane_id: &str) -> bool {
+        self.resting.contains(pane_id)
+    }
+
     pub(crate) fn pane_mut(&mut self, pane_id: &str) -> Option<&mut ChatPane> {
         self.panes
             .iter_mut()

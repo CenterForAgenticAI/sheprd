@@ -71,7 +71,6 @@ impl Resting {
         self.panes.len()
     }
 
-    #[cfg(test)]
     pub(super) fn contains(&self, pane_id: &str) -> bool {
         self.panes
             .iter()

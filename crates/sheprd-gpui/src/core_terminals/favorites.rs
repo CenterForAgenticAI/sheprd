@@ -44,9 +44,65 @@ impl super::CoreTerminals {
         let core = self.backend_of(&host)?.core();
         Some(core_pane(&core.hello().core.id, terminal.as_str()))
     }
+
+    /// Whether `key` refers to a Herdr 2 / tmux pane that still exists in an
+    /// open tab or is still reported running by its backend (even when its
+    /// desktop chat was set aside for room).
+    pub(crate) fn has_live_pane(&self, key: &str) -> bool {
+        if self.terminal_keyed(key).is_some() {
+            return true;
+        }
+        if let Some(rest) = key.strip_prefix("core:") {
+            let Ok(terminal) = TerminalId::new(rest) else {
+                return false;
+            };
+            return self
+                .reported(&Host::Local, &terminal)
+                .is_some_and(|info| info.state == sheprd_backend::RunState::Running);
+        }
+        let Some((scope_str, terminal)) = parse_remote_core_pane_key(key) else {
+            return false;
+        };
+        let Some(scope) = self.remote.keys().find(|s| s.as_str() == scope_str) else {
+            return false;
+        };
+        self.reported(&Host::Remote(scope.clone()), &terminal)
+            .is_some_and(|info| info.state == sheprd_backend::RunState::Running)
+    }
+}
+
+fn parse_remote_core_pane_key(key: &str) -> Option<(&str, TerminalId)> {
+    let rest = key.strip_prefix("core@")?;
+    let (len_str, after_len) = rest.split_once(':')?;
+    let len: usize = len_str.parse().ok()?;
+    let scope_bytes = after_len.as_bytes().get(..len)?;
+    let scope_str = std::str::from_utf8(scope_bytes).ok()?;
+    let tail = after_len.get(len..)?.strip_prefix(':')?;
+    let terminal = TerminalId::new(tail).ok()?;
+    Some((scope_str, terminal))
 }
 
 impl SheprdWindow {
+    /// Whether `pane_id` still exists as an attached chat, a set-aside resting
+    /// chat, a live Herdr 2 / tmux pane, or a running Herdr 1 pane on any
+    /// connected endpoint. Used so background chats keep their mobile display cards.
+    pub(crate) fn has_live_display_pane(&self, pane_id: &str) -> bool {
+        self.chats.pane(pane_id).is_some()
+            || self.chats.has_resting(pane_id)
+            || self.core_terminals.has_live_pane(pane_id)
+            || self
+                .live
+                .snapshot
+                .as_ref()
+                .is_some_and(|snap| snap.panes.iter().any(|pane| pane.pane_id == pane_id))
+            || self.endpoints.iter().any(|endpoint| {
+                endpoint
+                    .live
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snap| snap.panes.iter().any(|pane| pane.pane_id == pane_id))
+            })
+    }
     /// The key of the herdr-core pane holding the keyboard, its chat's or
     /// its terminal's, whether or not a chat view shows it.
     pub(crate) fn focused_core_key(&self, window: &gpui::Window, cx: &gpui::App) -> Option<String> {
