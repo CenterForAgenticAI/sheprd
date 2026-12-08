@@ -24,7 +24,7 @@ pub(super) struct StagedInbox {
 /// Where a share dispatch reports its final [`Response`]: either back over a
 /// live control socket, or into the offline inbox lifecycle + window alert.
 pub(super) enum DispatchSink {
-    Socket(socket::Incoming),
+    Socket(Box<socket::Incoming>),
     Inbox(PathBuf),
 }
 

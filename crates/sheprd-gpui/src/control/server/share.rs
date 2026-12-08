@@ -4,6 +4,7 @@
 mod catalog;
 mod inbox;
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests;
 
 use self::inbox::{DispatchSink, StagedInbox};
@@ -45,6 +46,9 @@ const INBOX_POLL: Duration = Duration::from_secs(1);
 const UPLOAD_PRUNE_INTERVAL: Duration = Duration::from_secs(600);
 /// Maximum lifetime of staged screenshots in `share-uploads/`.
 const UPLOAD_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+type UploadResult = Arc<Mutex<Option<Result<Vec<String>, String>>>>;
+type WorktreeSetupResult = Arc<Mutex<Option<Result<(String, Vec<Attachment>), String>>>>;
 
 fn local_folders_cache() -> &'static Mutex<Vec<String>> {
     static CACHE: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -244,7 +248,7 @@ pub(super) fn serve(
             let _ = start_dispatch(
                 caller,
                 *request,
-                DispatchSink::Socket(incoming),
+                DispatchSink::Socket(Box::new(incoming)),
                 watches,
                 cx,
             );
@@ -538,7 +542,7 @@ fn dispatch_existing_chat(
         return;
     }
 
-    let result: Arc<Mutex<Option<Result<Vec<String>, String>>>> = Arc::new(Mutex::new(None));
+    let result: UploadResult = Arc::new(Mutex::new(None));
     let done = result.clone();
     cx.background_executor()
         .spawn(async move {
@@ -630,7 +634,7 @@ struct NewWorktreeJob {
 
 enum WorktreeStage {
     WaitingGit {
-        git_result: Arc<Mutex<Option<Result<(String, Vec<Attachment>), String>>>>,
+        git_result: WorktreeSetupResult,
     },
     WaitingChat {
         workspace_id: String,
@@ -663,8 +667,7 @@ fn dispatch_new_worktree(
         }
     };
 
-    let git_result: Arc<Mutex<Option<Result<(String, Vec<Attachment>), String>>>> =
-        Arc::new(Mutex::new(None));
+    let git_result: WorktreeSetupResult = Arc::new(Mutex::new(None));
     let done = git_result.clone();
     let bg_target = target.clone();
     let project_path = job.project_path.clone();
@@ -830,7 +833,7 @@ fn drive_async_dispatch(
     match sink {
         DispatchSink::Socket(inc) => {
             watches.add(
-                inc,
+                *inc,
                 Duration::from_secs(DISPATCH_WAIT_SECONDS),
                 step,
                 inbox::timeout_response(timeout_message),
