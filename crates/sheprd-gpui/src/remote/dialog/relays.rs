@@ -69,7 +69,15 @@ impl PairingWindow {
                     .gap(px(8.))
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .child(crate::progress::spinner(
+                                "remote-pair-relays-loader",
+                                14.,
+                                crate::menu::accent(theme),
+                            ))
                             .child(fl!("remote-pair-relays-enabling")),
                     )
                     .child(
