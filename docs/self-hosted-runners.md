@@ -15,16 +15,18 @@ Actions > Variables) holding a JSON list of runner labels:
 ["self-hosted", "macOS", "ARM64", "tart"]
 ```
 
-When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs and
-`build-macos` to runners with every label in it. `CI_LINUX_ARM_RUNNER` does
-the same for the `checks` legs on `ubuntu-24.04-arm`, for example with
+When it is set, `.github/workflows/ci.yml` sends the `checks` macOS legs,
+`relay-agent` on macOS, and `build-macos` to runners with every label in it.
+`CI_LINUX_ARM_RUNNER` does the same for the `checks` and `relay-agent` legs on
+`ubuntu-24.04-arm`, for example with
 `["self-hosted", "Linux", "ARM64", "tart-linux"]`, on Ubuntu 24.04 VMs. The
-x86_64 `ubuntu-24.04` legs stay hosted. The jobs every run waits for
-(`zizmor`, `commits`, `website`, and the `checks-passed` gate) follow
-`CI_LINUX_ARM_RUNNER` too: hosted runners are shared with every repository
-of the account, and a run whose first job waits for one leaves our machines
-idle meanwhile. Both follow one rule, members' code
-only:
+x86_64 `ubuntu-24.04` legs stay hosted. Lightweight metadata and gate jobs
+(`zizmor`, `commits`, `website`, and `checks-passed`) stay on GitHub-hosted
+`ubuntu-24.04` runners: they take ~2–10 seconds, need no warm `target/`
+directory, and previously queued for 6–16 minutes behind 14-minute Rust builds
+on the small self-hosted Linux VM pool (stalling every downstream job on
+`commits` and delaying mergeability on `checks-passed`). Both runner variables
+follow one rule, members' code only:
 
 | Run | macOS runner |
 |---|---|
