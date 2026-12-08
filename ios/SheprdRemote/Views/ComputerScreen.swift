@@ -10,6 +10,7 @@ struct ComputerScreen: View {
     @Environment(\.dismiss) private var dismiss
     let device: String
     @State private var forgetting: Computer?
+    @State private var agentsController = ComputerAgentsController()
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
 
     var body: some View {
@@ -42,7 +43,6 @@ struct ComputerScreen: View {
                 .listRowBackground(Color.clear)
             }
             ComputerTagsSection(computer: computer)
-            ComputerAgentsSection(device: device, name: name)
             // The sizes do not change, so a cached home still tells them
             // while the computer is offline.
             if let load = machine?.home?.load, load.cores != nil || load.memoryTotal != nil {
@@ -55,6 +55,7 @@ struct ComputerScreen: View {
                     }
                 }
             }
+            ComputerAgentsSection(device: device, name: name, controller: agentsController)
             ComputerLoadHistorySection(device: device)
             Section {
                 ForEach(addresses, id: \.origin) { address in
@@ -161,6 +162,7 @@ struct ComputerScreen: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .forgetConfirmation($forgetting) { dismiss() }
+        .computerAgentsAuthSheet(controller: agentsController, device: device, name: name)
     }
 
     /// The addresses a phone can use, labelled, in the order its link
