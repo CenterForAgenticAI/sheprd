@@ -30,7 +30,8 @@ final class ServerDeployModel {
     private(set) var elapsedSeconds = 0
     private(set) var completedServerName: String?
     private(set) var completedRelayURL: String?
-    private(set) var errorMessage: String?
+    private(set) var accountErrorMessage: String?
+    private(set) var deployErrorMessage: String?
     private(set) var destroyingIDs: Set<Int> = []
 
     private var deployTask: Task<Void, Never>?
@@ -57,7 +58,19 @@ final class ServerDeployModel {
         availableSizes.first(where: { $0.slug == selectedSizeSlug })
     }
 
+    #if DEBUG
+    private var isDemoDeploy: Bool {
+        UserDefaults.standard.bool(forKey: "demoServerDeploy")
+    }
+    #endif
+
     func loadSavedTokenAndCatalog() async {
+        #if DEBUG
+        if isDemoDeploy {
+            storedAuth = .personalToken("demo-token")
+            return
+        }
+        #endif
         if let data = try? Keychain.read(Self.tokenAccount, group: nil),
            let saved = String(data: data, encoding: .utf8),
            let auth = DigitalOceanStoredAuth.decodeStored(saved)
@@ -76,7 +89,7 @@ final class ServerDeployModel {
         accountGeneration &+= 1
         let gen = accountGeneration
         signingIn = true
-        errorMessage = nil
+        accountErrorMessage = nil
         do {
             let authRequest = try await oauth.beginAuthorization()
             guard accountGeneration == gen else { return }
@@ -89,6 +102,7 @@ final class ServerDeployModel {
             persistAuth(auth)
             storedAuth = auth
             token = ""
+            deployErrorMessage = nil
             loadingCatalog = true
             let loaded = try await client.fetchCatalog(token: tokens.accessToken)
             guard accountGeneration == gen else { return }
@@ -99,7 +113,7 @@ final class ServerDeployModel {
             // Account state changed while sign-in was in flight.
         } catch {
             if accountGeneration == gen {
-                errorMessage = error.localizedDescription
+                accountErrorMessage = error.localizedDescription
             }
         }
         if accountGeneration == gen {
@@ -114,7 +128,7 @@ final class ServerDeployModel {
         let gen = accountGeneration
         signingIn = false
         authAnchor = nil
-        errorMessage = nil
+        accountErrorMessage = nil
         do {
             let cleaned = try DigitalOceanClient.cleanToken(token)
             token = cleaned
@@ -124,12 +138,13 @@ final class ServerDeployModel {
             let auth = DigitalOceanStoredAuth.personalToken(cleaned)
             persistAuth(auth)
             storedAuth = auth
+            deployErrorMessage = nil
             applyCatalog(loaded)
         } catch is CancellationError {
             // Account changed while request was in flight.
         } catch {
             if accountGeneration == gen {
-                errorMessage = error.localizedDescription
+                accountErrorMessage = error.localizedDescription
             }
         }
         if accountGeneration == gen {
@@ -141,7 +156,7 @@ final class ServerDeployModel {
         guard hasAccount else { return }
         let gen = accountGeneration
         loadingCatalog = true
-        errorMessage = nil
+        accountErrorMessage = nil
         do {
             let bearer = try await resolveBearerToken(expectedGeneration: gen)
             let loaded = try await client.fetchCatalog(token: bearer)
@@ -151,7 +166,7 @@ final class ServerDeployModel {
             // Signed out or switched accounts while refreshing.
         } catch {
             if accountGeneration == gen {
-                errorMessage = error.localizedDescription
+                accountErrorMessage = error.localizedDescription
             }
         }
         if accountGeneration == gen {
@@ -169,7 +184,8 @@ final class ServerDeployModel {
         signingIn = false
         authAnchor = nil
         catalog = DigitalOceanCatalog()
-        errorMessage = nil
+        accountErrorMessage = nil
+        deployErrorMessage = nil
         if case let .oauth(tokens) = oldAuth {
             let oauthClient = oauth
             Task { await oauthClient.revoke(token: tokens.accessToken) }
@@ -249,7 +265,8 @@ final class ServerDeployModel {
         guard !isDeploying else { return }
         deployGeneration &+= 1
         let gen = deployGeneration
-        errorMessage = nil
+        accountErrorMessage = nil
+        deployErrorMessage = nil
         completedServerName = nil
         completedRelayURL = nil
 
@@ -257,6 +274,10 @@ final class ServerDeployModel {
         activeStep = .creatingDroplet
         elapsedSeconds = 0
         startElapsedTimer(for: gen)
+
+        #if DEBUG
+        if isDemoDeploy { return }
+        #endif
 
         let currentRegion = region
         let currentSize = selectedSizeSlug
@@ -412,7 +433,7 @@ final class ServerDeployModel {
                 self.finishDeploy(for: gen)
             } catch {
                 if self.deployGeneration == gen {
-                    self.errorMessage = error.localizedDescription
+                    self.deployErrorMessage = error.localizedDescription
                     self.finishDeploy(for: gen)
                 }
             }
@@ -430,7 +451,7 @@ final class ServerDeployModel {
         guard !destroyingIDs.contains(droplet.id) else { return }
         let gen = accountGeneration
         destroyingIDs.insert(droplet.id)
-        errorMessage = nil
+        deployErrorMessage = nil
         do {
             let bearer = try await resolveBearerToken(expectedGeneration: gen)
             try await client.destroyDroplet(token: bearer, id: droplet.id)
@@ -441,7 +462,7 @@ final class ServerDeployModel {
             // Account changed while destroying.
         } catch {
             if accountGeneration == gen {
-                errorMessage = error.localizedDescription
+                deployErrorMessage = error.localizedDescription
             }
         }
         destroyingIDs.remove(droplet.id)
