@@ -158,21 +158,23 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn follow_system_appearance(&mut self, cx: &mut Context<Self>) {
         let light = crate::app::light_appearance(cx);
         if let Some(intent) = &self.theme_intent {
-            if intent.choice.scope != Scope::App
-                || !ThemeName::follows_system(&intent.choice.name)
-                || self.theme_light == light
-            {
+            if intent.choice.scope == Scope::App {
+                if !ThemeName::follows_system(&intent.choice.name) || self.theme_light == light {
+                    return;
+                }
+                let theme = self.prepared_app_theme(&intent.choice.name, light);
+                // A new revision fences a load already running for the old side.
+                self.theme_revision = self.theme_revision.wrapping_add(1);
+                self.theme_light = light;
+                if let Some(intent) = &mut self.theme_intent {
+                    intent.revision = self.theme_revision;
+                    intent.theme = theme;
+                }
                 return;
             }
-            let theme = self.prepared_app_theme(&intent.choice.name, light);
-            // A new revision fences a load already running for the old side.
-            self.theme_revision = self.theme_revision.wrapping_add(1);
-            self.theme_light = light;
-            if let Some(intent) = &mut self.theme_intent {
-                intent.revision = self.theme_revision;
-                intent.theme = theme;
+            if self.config.theme == FOLLOW {
+                return;
             }
-            return;
         }
         if !ThemeName::follows_system(&self.config.theme)
             && self.theme.contrast == self.config.contrast.or_system()
@@ -181,6 +183,9 @@ impl SettingsWindow {
         }
         if let Some(theme) = self.prepared_app_theme(&self.config.theme, light) {
             self.theme = theme.styled_for(&self.config);
+            if self.theme_intent.is_some() {
+                self.broadcast_theme(cx);
+            }
             return;
         }
         let config = self.config.clone();
@@ -210,11 +215,16 @@ impl SettingsWindow {
                 }
                 if value != this.config.theme
                     || light != crate::app::light_appearance(cx)
-                    || this.theme_intent.is_some()
+                    || this.theme_intent.as_ref().is_some_and(|intent| {
+                        intent.choice.scope == Scope::App || this.config.theme == FOLLOW
+                    })
                 {
                     return;
                 }
                 this.theme = theme.styled_for(&this.config);
+                if this.theme_intent.is_some() {
+                    this.broadcast_theme(cx);
+                }
                 this.sync_appearance(cx);
                 this.publish_appearance(cx);
             });
