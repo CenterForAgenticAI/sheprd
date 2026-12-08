@@ -30,6 +30,12 @@ url.workspace                   = true
 uuid.workspace                  = true
 zeroize.workspace               = true
 
+# The Secret Service client GPUI's Linux platform links, with its async-io
+# backend, so this adds no runtime.
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
+oo7.workspace          = true
+
 [dev-dependencies]
 tempfile.workspace = true
 toml.workspace     = true

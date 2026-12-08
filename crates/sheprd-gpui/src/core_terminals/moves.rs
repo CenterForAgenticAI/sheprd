@@ -322,7 +322,7 @@ impl SheprdWindow {
 
     /// Reads `tab` from its saved layout when the window holds none for it,
     /// as for a tab of a workspace it has not shown.
-    fn load_core_tab(&mut self, tab: TabId, cx: &App) {
+    pub(crate) fn load_core_tab(&mut self, tab: TabId, cx: &App) {
         if self.core_terminals.tabs.contains_key(&tab) {
             return;
         }

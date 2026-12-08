@@ -51,4 +51,10 @@ impl Git {
                 _ => None,
             })
     }
+
+    /// Commits this checkout holds beyond its default branch, by its full
+    /// input, including local checkouts identified only by their directory.
+    pub fn ahead_for_input(&self, input: &Input) -> Option<&super::Ahead> {
+        self.ahead.get(input)
+    }
 }

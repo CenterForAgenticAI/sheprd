@@ -21,7 +21,18 @@ public struct NewOptions: Codable, Hashable, Sendable {
     /// Keeps the chosen agent when offered, otherwise selects the first
     /// available one. An empty list has no valid selection.
     public func agent(preferring id: String) -> AgentChoice? {
-        agents.first { $0.id == id } ?? agents.first
+        agent(preferring: [id])
+    }
+
+    /// Keeps the first offered agent named in `ids`, skipping empty and
+    /// `nil` entries, otherwise selects the first available one. An empty
+    /// list has no valid selection.
+    public func agent(preferring ids: [String?]) -> AgentChoice? {
+        for id in ids {
+            guard let id, !id.isEmpty else { continue }
+            if let match = agents.first(where: { $0.id == id }) { return match }
+        }
+        return agents.first
     }
 
     /// Every folder offered, recent ones first, once each.

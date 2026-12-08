@@ -10,6 +10,7 @@ use crate::{config::RemoteConfig, i18n::Localize};
 use gpui::{App, BackgroundExecutor, Global, Task};
 use sheprd_remote_control::app::firewall::{self, Approval};
 use sheprd_remote_control::control::browser_tabs::BrowserTabs;
+use sheprd_remote_control::control::machines::MachineSessions;
 use sheprd_remote_control::control::pull_requests::PullRequests;
 use sheprd_remote_control::control::usage::ProviderUsage;
 use sheprd_remote_control::control::{self, Device, DeviceId, Request, Response, Status};
@@ -19,6 +20,7 @@ mod changes;
 mod github;
 mod heal;
 mod links;
+mod machines;
 mod pull_requests;
 mod push_status;
 mod update;
@@ -134,6 +136,10 @@ pub(crate) struct Supervisor {
     links: Links,
     /// Whether the settings were loaded once, before which nothing changes.
     loaded: bool,
+    /// On-demand live VM frame polling for connected phones.
+    machine_frames: machines::MachineFrames,
+    machines: Option<Arc<MachineSessions>>,
+    machines_sent: Option<Arc<MachineSessions>>,
     /// Ask now rather than at the next interval.
     poke: bool,
     polling: bool,
@@ -189,6 +195,9 @@ impl Default for Supervisor {
             last_poll: None,
             links: Links::default(),
             loaded: false,
+            machine_frames: machines::MachineFrames::default(),
+            machines: None,
+            machines_sent: None,
             poke: false,
             polling: false,
             pull_requests: None,
@@ -454,6 +463,7 @@ impl Supervisor {
         Self::poll_changes(cx);
         Self::poll_github_leases(cx);
         Self::poll_voice(cx);
+        Self::poll_machine_frames(cx);
         let supervisor = cx.global_mut::<Self>();
         let watched = supervisor.watchers.get() > 0;
         let interval = if watched { WATCHED } else { UNWATCHED };
@@ -496,6 +506,8 @@ impl Supervisor {
                         .usage_sent_at
                         .is_none_or(|sent| sent.elapsed() >= Duration::from_secs(5)))
         });
+        let machines =
+            machines::snapshot_if_unsent(&supervisor.machines, &supervisor.machines_sent);
         let outgoing = supervisor.links.outgoing();
         let update = supervisor.updates.outgoing();
         let task = executor.spawn(async move {
@@ -558,6 +570,18 @@ impl Supervisor {
                     _ => false,
                 }
             });
+            let sent_machines = machines.filter(|snapshot| {
+                status.is_ok()
+                    && matches!(
+                        send(
+                            &address,
+                            &Request::Machines {
+                                snapshot: snapshot.as_ref().clone(),
+                            },
+                        ),
+                        Ok(Response::Done)
+                    )
+            });
             let hosts = status
                 .is_ok()
                 .then(|| links::exchange(&address, send, outgoing));
@@ -573,7 +597,14 @@ impl Supervisor {
                     Ok(Response::AppUpdate { requested: true })
                 )
             });
-            let sent = (sent, sent_prs, sent_tabs, sent_usage, usage_refresh_asked);
+            let sent = (
+                sent,
+                sent_prs,
+                sent_tabs,
+                sent_usage,
+                usage_refresh_asked,
+                sent_machines,
+            );
             (status, devices, push, sent, hosts, update_asked)
         });
         cx.spawn(async move |cx| {
@@ -581,7 +612,7 @@ impl Supervisor {
                 status,
                 devices,
                 push,
-                (sent, sent_prs, sent_tabs, sent_usage, usage_refresh_asked),
+                (sent, sent_prs, sent_tabs, sent_usage, usage_refresh_asked, sent_machines),
                 hosts,
                 update_asked,
             ) = task.await;
@@ -607,6 +638,7 @@ impl Supervisor {
                     supervisor.browser_tabs_sent = None;
                     supervisor.usage_sent = None;
                     supervisor.usage_sent_at = None;
+                    supervisor.machines_sent = None;
                     supervisor.links.lost();
                 } else if sent.is_some() {
                     supervisor.indicators_sent = sent;
@@ -617,6 +649,9 @@ impl Supervisor {
                 if let Some(sent) = sent_usage {
                     supervisor.usage_sent = Some(sent);
                     supervisor.usage_sent_at = Some(Instant::now());
+                }
+                if let Some(sent) = sent_machines {
+                    supervisor.machines_sent = Some(sent);
                 }
                 if let Some(sent) = sent_prs {
                     supervisor.pull_requests_sent = Some(sent);

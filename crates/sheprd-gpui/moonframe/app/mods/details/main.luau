@@ -215,6 +215,171 @@ local function local_pane(tab, focused, data, material)
 	}
 end
 
+local STATUS_TONES = {
+	blocked = "danger",
+	done = "success",
+	idle = "muted",
+	unknown = "muted",
+	working = "warning",
+}
+
+local function status_color(status: string?, theme: any): string
+	local key = status or "unknown"
+	local tint = theme.status and theme.status[key]
+	if tint then return tint end
+	if key == "blocked" then return theme.danger or "danger"
+	elseif key == "working" then return theme.warning or "warning"
+	elseif key == "done" then return theme.success or "success"
+	end
+	return theme.muted or "muted-foreground"
+end
+
+local function status_mark(status: string?, theme: any)
+	local color = status_color(status, theme)
+	if status == "working" then
+		return ui.icon { "loader-circle", size = "small", spin = true, style = { color = color } }
+	elseif status == "done" then
+		return ui.icon { "circle-check", size = "small", style = { color = color } }
+	end
+	local size = if status == "blocked" then 8 elseif status == "idle" then 6 else 5
+	return ui.row {
+		width = size, height = size, shrink = false,
+		style = {
+			background = color,
+			radius = size / 2,
+			opacity = if status == "idle" then 0.55 else 1,
+		},
+	}
+end
+
+local function non_empty(value: any): string?
+	return if type(value) == "string" and value ~= "" then value else nil
+end
+
+local function agent_title(agent: any): string
+	return non_empty(agent.title)
+		or non_empty(agent.pane_name)
+		or non_empty(agent.tab)
+		or non_empty(agent.name)
+		or "Agent"
+end
+
+local function agent_activity(agent: any, title: string): string?
+	local status = string.lower(agent.status or "")
+	local title_lower = string.lower(title)
+	local activity = non_empty(agent.activity)
+	if activity then
+		local lower = string.lower(activity)
+		if lower ~= title_lower and lower ~= status then
+			return activity
+		end
+	end
+	local state = non_empty(agent.state)
+	if state then
+		local lower = string.lower(state)
+		if lower ~= title_lower and lower ~= status then
+			return state
+		end
+	end
+	return nil
+end
+
+local function agent_card(agent: any, theme: any)
+	local status = agent.status or "unknown"
+	local title = agent_title(agent)
+	local activity = agent_activity(agent, title)
+	local focused = agent.focused == true
+	local blocked = status == "blocked"
+	local border_color = if focused
+		then (theme.accent or theme.muted)
+		elseif blocked and theme.danger then `{theme.danger}66`
+		elseif theme.sidebar then `{theme.sidebar}00`
+		else nil
+	local background = if focused
+		then (if theme.foreground then `{theme.foreground}14` else theme.active)
+		else nil
+	return ui.column {
+		class = "details-agent",
+		selected = focused,
+		gap = "none",
+		shrink = false,
+		msg = { focus_pane = agent.pane, endpoint = agent.endpoint },
+		context = { menu = "agent", pane = agent.pane, endpoint = agent.endpoint },
+		to = "provider:sheprd",
+		style = {
+			gap = 3,
+			padding = { x = 8, y = 6 },
+			radius = 6,
+			border = "all",
+			border_color = border_color,
+			background = background,
+		},
+		ui.row {
+			align = "center",
+			gap = "small",
+			shrink = false,
+			ui.row {
+				width = 14, height = 14, shrink = false,
+				align = "center", justify = "center",
+				status_mark(status, theme),
+			},
+			ui.row {
+				grow = true,
+				ui.text {
+					title,
+					weight = if focused or agent.unread then "bold" else "semibold",
+					truncate = true,
+					style = { color = theme.foreground },
+				},
+			},
+			if agent.drafted then ui.icon { "pencil", size = "small", tone = "muted" } else false,
+			if agent.unread then ui.row {
+				width = 6, height = 6, shrink = false,
+				tooltip = "Unread",
+				style = { background = theme.unread or theme.accent or "accent", radius = 3 },
+			} else false,
+			ui.badge { status, tone = STATUS_TONES[status] or "muted" },
+		},
+		if activity then ui.row {
+			shrink = false,
+			style = { padding = { left = 22 } },
+			ui.text {
+				activity,
+				size = "small",
+				tone = if blocked then "danger" else "muted",
+				lines = 2,
+				style = { color = if blocked then nil else theme.subtext },
+			},
+		} else false,
+	}
+end
+
+local function agents_pane(agents: { any }, focused: any, theme: any)
+	local rows = {}
+	for _, agent in agents do
+		-- Agents come from every listed device; the focused worktree is the
+		-- selected device's, and another may use the same workspace id.
+		if agent.workspace == focused.id and agent.endpoint == focused.endpoint then
+			table.insert(rows, agent_card(agent, theme))
+		end
+	end
+	if #rows == 0 then
+		return ui.text { "No agents here", tone = "muted", style = { padding = { x = 8 } } }
+	end
+	return ui.column {
+		grow = true,
+		gap = "none",
+		section_head("Agents", #rows),
+		ui.column {
+			grow = true,
+			gap = "small",
+			scroll = true,
+			style = { padding = { y = 2 } },
+			table.unpack(rows),
+		},
+	}
+end
+
 return mod {
 	subscribe = { "provider/sheprd_details", "provider/material" },
 	init = function(previous)
@@ -238,23 +403,6 @@ return mod {
 		if not focused then
 			return ui.column { class = "sheprd-right", grow = true, padding = "normal", ui.text { "No worktree in focus", tone = "muted" } }
 		end
-		local rows = {}
-		for _, agent in sheprd.agents do
-			-- Agents come from every listed device; the focused worktree is the
-			-- selected device's, and another may use the same workspace id.
-			if agent.workspace == focused.id and agent.endpoint == focused.endpoint then
-				table.insert(rows, ui.row {
-					class = "details-agent",
-					align = "center",
-					gap = "small",
-					msg = { focus_pane = agent.pane, endpoint = agent.endpoint },
-					to = "provider:sheprd",
-					ui.text { agent.name or "agent", truncate = true },
-					ui.spacer(),
-					ui.badge { agent.status },
-				})
-			end
-		end
 		return ui.column {
 			class = "sheprd-right",
 			grow = true,
@@ -265,7 +413,7 @@ return mod {
 			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
 			shared_notice(focused),
 			if state.tab == "agents"
-				then (if #rows > 0 then ui.column { grow = true, scroll = true, table.unpack(rows) } else ui.text { "No agents here", tone = "muted" })
+				then agents_pane(sheprd.agents or {}, focused, theme)
 				else local_pane(state.tab or "git", focused, app.sheprd_details, material),
 		}
 	end,

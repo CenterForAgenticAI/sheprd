@@ -214,7 +214,11 @@ pub(crate) async fn new_options(
     let folders = tokio::task::spawn_blocking(move || folders(&layout))
         .await
         .map_err(|_| ApiError::Folder)?;
-    let agents = offered(installed_agents(state.hub.program().as_deref()).await);
+    let agents = if state.demo {
+        Agent::ALL.to_vec()
+    } else {
+        offered(installed_agents(state.hub.program().as_deref()).await)
+    };
     Ok(Json(NewOptions::new(&agents, folders)))
 }
 
@@ -304,6 +308,11 @@ pub(crate) struct Checked {
 /// background creation refuses it while the form is still open.
 pub(crate) async fn check(state: &Shared, request: NewWorkspace) -> Result<Checked, ApiError> {
     check_prompt(&request.prompt)?;
+    if state.demo && request.source.is_some() {
+        return Err(ApiError::Invalid(
+            "demo mode does not fetch pull requests or checkouts",
+        ));
+    }
     let title = check_title(&request.title)?.map(str::to_owned);
     let (agent, branch) =
         check_new_workspace(state, &request.cwd, &request.branch, &request.agent).await?;

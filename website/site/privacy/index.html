@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sheprd for iPhone and iPad · Privacy</title>
-<meta name="description" content="What the Sheprd app for iPhone, iPad, and Apple Watch keeps, and what it shares.">
-<meta property="og:title" content="Sheprd for iPhone and iPad · Privacy">
-<meta property="og:description" content="What the Sheprd app for iPhone, iPad, and Apple Watch keeps, and what it shares.">
+<title>Sheprd Mobile · Privacy</title>
+<meta name="description" content="What the Sheprd app for iPhone, iPad, Apple Watch, and Android keeps, and what it shares.">
+<meta property="og:title" content="Sheprd Mobile · Privacy">
+<meta property="og:description" content="What the Sheprd app for iPhone, iPad, Apple Watch, and Android keeps, and what it shares.">
 <meta property="og:image" content="https://sheprd.org/assets/sheprd-social-preview.png?v=2">
 <meta property="og:site_name" content="Sheprd">
 <meta property="og:url" content="https://sheprd.org/privacy/">
@@ -36,16 +36,16 @@
 
 <main id="main" class="tf wrap legal">
   <section class="tf-hero" aria-labelledby="pp-h">
-    <p class="kicker">Sheprd for iPhone, iPad, and Apple Watch</p>
+    <p class="kicker">Sheprd for iPhone, iPad, Apple Watch, and Android</p>
     <h1 id="pp-h">Privacy</h1>
     <p class="dek">The app shows what Sheprd runs on your own computers. Your phone connects directly to those computers. Optional cloud voices send the text spoken aloud to the provider you select. We run no accounts, analytics, ads, or tracking.</p>
-    <p class="note">Last updated 23 November 2026.</p>
+    <p class="note">Last updated 7 December 2026.</p>
   </section>
 
   <h2>What stays on your phone</h2>
   <ul>
-    <li>The computers you paired: their names, addresses, and certificate fingerprints, in the Keychain. The key that proves your phone is yours is made in the Secure Enclave and never leaves it.</li>
-    <li>The last view of each computer and recent chats, so the app opens at once. It is stored protected by your passcode, and Settings &gt; Privacy &amp; Storage clears it. Unpairing a computer deletes its copy.</li>
+    <li>The computers you paired: their names, addresses, and certificate fingerprints, stored in iOS Keychain or Android app-private sandboxed storage (excluded from Android cloud backups via <code>allowBackup="false"</code>). On iOS, the key that proves your phone is yours is made in the Secure Enclave and never leaves it. On Android, the app generates a hardware-backed Android Keystore (StrongBox/TEE) key when supported, falling back to a software key stored in app-private storage if Keystore generation is unavailable.</li>
+    <li>The last view of each computer and recent chats, so the app opens at once. It is stored protected by your device lock, excluded from cloud backups on Android (<code>allowBackup="false"</code>), and Settings &gt; Privacy &amp; Storage clears it. Unpairing a computer deletes its copy.</li>
     <li>Your settings, drafts, and text shortcuts.</li>
   </ul>
 
@@ -53,33 +53,33 @@
   <p>The app talks directly to Sheprd on the computers you paired, over your network, Tailscale, or a Sheprd relay. Prompts you send, answers to agents' questions, photos and files you attach, terminal input, and diagnostics you choose to send all go to that computer. When a relay carries the connection, it is end-to-end encrypted: the relay passes encrypted bytes and sees only the IP addresses, timing, and size of the traffic, and keeps no logs of them.</p>
 
   <h2>Optional voice services</h2>
-  <p>Apple speech runs on your device. When you choose a cloud voice or preview one, the app sends the text to ElevenLabs, OpenAI, Google (Gemini), Deepgram or OpenRouter using your own account. Spoken text can include chat titles, workspace names and task descriptions. OpenRouter routes synthesis to its model provider. The provider’s billing and data retention policies apply.</p>
-  <p>Your phone saves the active voice key in its device-only Keychain. When you approve pairing, the devices copy the active account across the authenticated connection if only one has a voice account. Disconnect removes the local copy. To invalidate all copies, revoke the key with the provider. If you choose Wispr Flow for dictation, its keyboard handles your audio under your Wispr settings.</p>
+  <p>On iOS, Apple speech runs on your device. On Android, spoken dictation uses the device's configured system speech recognizer (which runs on-device where supported, or through your device's configured speech recognition service under Android system settings). When you choose a cloud voice or preview one, the app sends the text to ElevenLabs, OpenAI, Google (Gemini), Deepgram or OpenRouter using your own account. Spoken text can include chat titles, workspace names and task descriptions. OpenRouter routes synthesis to its model provider. The provider’s billing and data retention policies apply.</p>
+  <p>Your phone saves the active voice key in its device-only Keychain (iOS) or app-private storage (Android). When you approve pairing, the devices copy the active account across the authenticated connection if only one has a voice account. Disconnect removes the local copy. To invalidate all copies, revoke the key with the provider. If you choose Wispr Flow for dictation, its keyboard handles your audio under your Wispr settings.</p>
 
   <h2>Notifications and the push relay</h2>
-  <p>Apple delivers notifications for this app only when they come from Sheprd, so they go through a small server we run, the push relay at push.sheprd.org. It is on by default, and you can turn it off in Settings &gt; Notifications &gt; Push Relay.</p>
+  <p>Apple Push Notification service (APNs) on iOS and Firebase Cloud Messaging (FCM) on Android deliver notifications for this app only when sent with Sheprd's push credentials, so pushes go through a small server we run, the push relay at push.sheprd.org. It is on by default, and you can turn it off in Settings &gt; Notifications &gt; Push Relay.</p>
   <ul>
-    <li><strong>What it sees:</strong> your phone's push token while it sends a push, the time and size of each push, and the IP addresses of your computer and phone.</li>
-    <li><strong>What it never sees:</strong> your prompts, chats, code, file names, or terminal output. Alerts and Live Activities are encrypted so that only your phone can read them; Apple sees only "Sheprd" and "New activity".</li>
+    <li><strong>What it sees:</strong> your phone's push token while it forwards a push, the time and size of each push, and the IP addresses of your computer and phone.</li>
+    <li><strong>What it never sees:</strong> your prompts, chats, code, file names, or terminal output. Alerts, Live Activities, and Android data-only push payloads are end-to-end encrypted so only your phone can decrypt them; Apple and Google see only opaque ciphertext and routing metadata.</li>
     <li><strong>What it keeps:</strong> push tokens and contents are never stored or logged. It keeps the ids of handles you revoked until they would have expired. Your computers hold sealed handles, never your push token.</li>
-    <li>Apple also sees the push token, timing, and size of every push. To confirm the app is genuine, the push relay uses Apple's App Attest.</li>
+    <li>Apple (APNs) or Google (FCM) also sees the push token, timing, and size of every push. To confirm the app is genuine, the push relay uses Apple's App Attest on iOS and Android Keystore Key Attestation on Android.</li>
   </ul>
   <p>Turning the push relay off revokes every handle your phone made and tells your computers to forget them.</p>
 
   <h2>Permissions</h2>
   <ul>
     <li><strong>Camera:</strong> to scan a computer's pairing code, and to take photos you send to a chat.</li>
-    <li><strong>Microphone and speech recognition:</strong> for dictated prompts and spoken commands, transcribed on your phone by the built-in recognizer.</li>
-    <li><strong>Bluetooth and local network:</strong> to find and pair your computers nearby, and, if you turn on presence, to tell them you are at the desk.</li>
-    <li><strong>Face ID:</strong> before a chat may run every tool without asking.</li>
-    <li><strong>Notifications:</strong> for questions, finished turns, and errors from your agents.</li>
+    <li><strong>Microphone and speech recognition:</strong> for dictated prompts and spoken commands, transcribed by Apple's on-device recognizer on iOS or the device's configured system speech recognizer on Android.</li>
+    <li><strong>Bluetooth and local network:</strong> to find and pair your computers nearby, and, if you turn on presence, to tell them you are at the desk. On Android, Bluetooth scanning is declared <code>neverForLocation</code> and never collects location data.</li>
+    <li><strong>Face ID / Biometrics:</strong> before a chat may run every tool without asking, or to unlock the app when Biometric App Lock is enabled.</li>
+    <li><strong>Notifications &amp; optional background live sync:</strong> for questions, finished turns, and errors from your agents, plus an optional user-enabled foreground sync notification on Android for live agent progress.</li>
   </ul>
 
   <h2>GitHub and websites</h2>
-  <p>If you sign in to GitHub, the app keeps the token in the Keychain and talks to GitHub directly to show pull requests and checks; GitHub's privacy statement covers what GitHub receives. Links you open load the website directly from your phone.</p>
+  <p>If you sign in to GitHub, the app keeps the token in iOS Keychain or Android Keystore AES-GCM encrypted storage and talks to GitHub directly to show pull requests, issues, and checks; GitHub's privacy statement covers what GitHub receives. Links you open load the website directly from your phone.</p>
 
   <h2>Deleting your data</h2>
-  <p>Unpair computers in Settings &gt; Computers and sign out of GitHub before deleting the app, and clear cached chats in Settings &gt; Privacy &amp; Storage. Deleting the app removes its files, but iOS can keep its Keychain items, such as paired computers and the GitHub sign-in, and give them back if you install it again. There is no account to delete: we hold nothing that names you.</p>
+  <p>Unpair computers in Settings &gt; Computers and sign out of GitHub before deleting the app, and clear cached chats in Settings &gt; Privacy &amp; Storage. Deleting the app removes its local files (on iOS, Keychain items such as paired computers or GitHub sign-in can persist across reinstalls until removed in Settings; on Android, uninstalling removes all app data and Keystore keys). There is no Sheprd account to delete: we hold nothing that names you.</p>
 
   <h2>Children</h2>
   <p>The app is a tool for software developers and is not directed at children.</p>

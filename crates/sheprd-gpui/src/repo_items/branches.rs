@@ -29,11 +29,43 @@ impl Branch {
 }
 
 /// List the branches of the workspace's repository, most recent first.
+fn collect_demo_branches(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let full = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            collect_demo_branches(&path, &full, out);
+        } else if path.is_file() {
+            out.push(full);
+        }
+    }
+}
+
 pub(crate) fn list(input: &Input, cancelled: &impl Fn() -> bool) -> crate::Result<Vec<Branch>> {
     let deadline = Instant::now() + TIMEOUT;
     let repo_key = repository_key(input, deadline, cancelled)?;
     if !Path::new(&repo_key).is_absolute() {
         return Err(sheprd_github::pull_request::Error::AbsolutePath.into());
+    }
+    if crate::demo::active() {
+        let mut names = Vec::new();
+        collect_demo_branches(
+            &Path::new(&repo_key).join("refs").join("heads"),
+            "",
+            &mut names,
+        );
+        names.sort();
+        return Ok(names.into_iter().map(|name| Branch { name }).collect());
     }
     let mut command = sheprd_client::new_command("git");
     command

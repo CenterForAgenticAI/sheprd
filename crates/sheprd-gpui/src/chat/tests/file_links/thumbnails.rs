@@ -115,7 +115,7 @@ fn thumbnail_admission_checks_local_session_and_file_type(cx: &mut TestAppContex
         assert_eq!(
             view.chat_file_thumbnail("w1:p1", "/tmp/report.pdf")
                 .is_some(),
-            cfg!(target_os = "macos")
+            cfg!(any(target_os = "macos", target_os = "linux"))
         );
         for destination in [
             "/tmp/run.sh",

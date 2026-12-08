@@ -198,7 +198,7 @@ pub(super) fn retire(source: &Source, review: &Review, cancelled: &AtomicBool) -
     let expected: std::collections::HashSet<_> = review
         .tabs
         .iter()
-        .filter(|tab| tab.generation == sheprd_backend::Generation::Herdr1)
+        .filter(|tab| tab.generation == sheprd_backend::TerminalBackend::Herdr)
         .flat_map(|tab| tab.panes.iter().map(|pane| pane.pane_id.as_str()))
         .collect();
     let now: std::collections::HashSet<_> = snapshot

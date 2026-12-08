@@ -15,7 +15,7 @@ use sheprd_apns::{DeviceToken, Host, Outcome, Priority, Push, PushType, seal};
 use sheprd_push_relay::{
     FcmToken, Platform,
     apps::AppId,
-    attest::Verifier,
+    attest::{AndroidApp, AndroidVerifier, Verifier},
     credential::Issuer,
     handle::{Keyring, key_id},
     limit::Rates,
@@ -34,6 +34,8 @@ const NOW_S: u64 = 1_790_000_000;
 const FIRST_APP: &str = "ABCDE12345.so.pen.herdr.remote";
 /// A second app, whose credentials name it.
 const SECOND_APP: &str = "FGHIJ67890.com.example.notes";
+const FIRST_ANDROID_APP: &str = "org.sheprd.remote";
+const SECOND_ANDROID_APP: &str = "com.example.notes";
 const SECRET_TEXT: &str = "the-payload-must-not-be-kept";
 
 #[derive(Clone, Default)]
@@ -78,6 +80,7 @@ impl Gateway for Apple {
 
     async fn post_fcm(
         &self,
+        _app: AppId,
         _token: &FcmToken,
         _push: &Push,
         _now_s: u64,
@@ -162,6 +165,31 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
     );
     let fcm_handle = format!("{}.{fcm_sealed}", key_id(&key));
 
+    let second_fcm_token = "fcm-second-app-token:APA91bSecondAppTokenSecret_0123456789";
+    let second_fcm_credential = Issuer::new(&secret).unwrap().issue_for_app(
+        [4; 16],
+        Platform::Fcm,
+        AppId::of(SECOND_ANDROID_APP),
+        Host::Production,
+        NOW_S,
+    );
+    let second_fcm_opened = json!({
+        "credential": second_fcm_credential,
+        "id": "d".repeat(32),
+        "kind": "alert",
+        "platform": "fcm",
+        "token": second_fcm_token,
+    });
+    let second_fcm_sealed = URL_SAFE_NO_PAD.encode(
+        seal::seal(
+            &key.public_key(),
+            &serde_json::to_vec(&second_fcm_opened).unwrap(),
+            seal::HANDLE_INFO,
+        )
+        .unwrap(),
+    );
+    let second_fcm_handle = format!("{}.{second_fcm_sealed}", key_id(&key));
+
     let dir = tempfile::tempdir().unwrap();
     let apple = Apple::default();
     let answers = || {
@@ -175,24 +203,45 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
             Err(sheprd_apns::Error::Timeout),
         ]
     };
-    let fcm_answers = [
-        Ok(Outcome::Delivered),
-        Ok(Outcome::Gone),
-        Ok(Outcome::Rejected {
-            reason: Some("INVALID_ARGUMENT".to_owned()),
-            status: 400,
-        }),
-        Err(sheprd_push_relay::fcm::Error::Timeout),
-    ];
+    let fcm_answers = || {
+        [
+            Ok(Outcome::Delivered),
+            Ok(Outcome::Gone),
+            Ok(Outcome::Rejected {
+                reason: Some("INVALID_ARGUMENT".to_owned()),
+                status: 400,
+            }),
+            Err(sheprd_push_relay::fcm::Error::Timeout),
+        ]
+    };
     let count = answers().len();
     // Each answer twice in a row, so both apps get every one.
     let answers = answers()
         .into_iter()
         .zip(answers())
         .flat_map(|(first, second)| [first, second]);
-    let fcm_count = fcm_answers.len();
+    let fcm_count = fcm_answers().len();
+    let fcm_answers = fcm_answers()
+        .into_iter()
+        .zip(fcm_answers())
+        .flat_map(|(first, second)| [first, second]);
     apple.apns.lock().unwrap().extend(answers);
     apple.fcm.lock().unwrap().extend(fcm_answers);
+    let android_verifier = AndroidVerifier::with_apps(
+        vec![
+            AndroidApp {
+                allow_software: false,
+                package_name: FIRST_ANDROID_APP.to_owned(),
+                signature_digests: vec![[0x11; 32]],
+            },
+            AndroidApp {
+                allow_software: false,
+                package_name: SECOND_ANDROID_APP.to_owned(),
+                signature_digests: vec![[0x22; 32]],
+            },
+        ],
+        Vec::new(),
+    );
     let relay = Relay::new(
         apple.clone(),
         Host::Production,
@@ -201,7 +250,8 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         Sqlite::open(dir.path().join("relay.sqlite")).unwrap(),
         Rates::default(),
         Verifier::apple_apps([FIRST_APP, SECOND_APP]),
-    );
+    )
+    .with_android(android_verifier);
 
     let source: IpAddr = "203.0.113.9".parse().unwrap();
     // Each answer twice: once for each app.
@@ -220,17 +270,22 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         };
         relay.push(source, push, NOW_S * 1000).await;
     }
-    for _ in 0..fcm_count {
+    for index in 0..fcm_count * 2 {
+        let handle = if index % 2 == 0 {
+            &fcm_handle
+        } else {
+            &second_fcm_handle
+        };
         let push = PushRequest {
             collapse_id: None,
-            handle: fcm_handle.clone().into(),
+            handle: handle.clone().into(),
             payload: format!(r#"{{"sealed":"{SECRET_TEXT}"}}"#),
             priority: Priority::High,
             push_type: PushType::Alert,
         };
         relay.push(source, push, NOW_S * 1000).await;
     }
-    for h in [&handle, &second_handle, &fcm_handle] {
+    for h in [&handle, &second_handle, &fcm_handle, &second_fcm_handle] {
         let revoke = RevokeRequest {
             handle: h.clone().into(),
         };
@@ -254,10 +309,12 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         token.as_str(),
         second_token.as_str(),
         fcm_token,
+        second_fcm_token,
         SECRET_TEXT,
         sealed.as_str(),
         second_sealed.as_str(),
         fcm_sealed.as_str(),
+        second_fcm_sealed.as_str(),
     ] {
         assert!(!contains(&logged, needle), "the logs hold {needle}");
         for file in fs::read_dir(dir.path()).unwrap() {

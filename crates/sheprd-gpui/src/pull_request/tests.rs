@@ -24,3 +24,38 @@ fn a_badge_is_colored_by_its_tone() -> anyhow::Result<()> {
     assert_eq!(color(&pr, &theme), theme.ink(theme.palette[5]));
     Ok(())
 }
+
+#[test]
+fn checkout_status_prefers_unopened_commits_past_a_merged_pr() -> anyhow::Result<()> {
+    let mut cache = Cache::default();
+    let now = std::time::Instant::now();
+    let view = View::default();
+    let input = Input {
+        checkout: None,
+        repo_key: Some("/repo/.git".into()),
+        branch: "feature".into(),
+    };
+    let mut pr = fixture()?;
+    pr.state = State::Merged;
+    pr.head_ref_oid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into();
+    cache.seed(input.clone(), pr, now);
+
+    let at_merged = sheprd_vcs::git::Ahead {
+        commits: 2,
+        head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+    };
+    assert!(matches!(
+        checkout_status(&cache, &view, &input, Some(&at_merged)),
+        Some(CheckoutStatus::PullRequest(found)) if found.state == State::Merged
+    ));
+
+    let past_merged = sheprd_vcs::git::Ahead {
+        commits: 3,
+        head: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+    };
+    assert!(matches!(
+        checkout_status(&cache, &view, &input, Some(&past_merged)),
+        Some(CheckoutStatus::Unopened(3))
+    ));
+    Ok(())
+}

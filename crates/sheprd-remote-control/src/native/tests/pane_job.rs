@@ -64,4 +64,60 @@ fn an_older_server_without_a_job_still_decodes() {
     }))
     .unwrap();
     assert_eq!(pane.job, None);
+    assert!(!pane.transcript);
+}
+
+#[test]
+fn split_tab_marks_each_observable_agent_pane_with_transcript() {
+    let mut layout = layout(EndpointId::random());
+    let terminal = &mut layout.workspaces[0].terminals[0];
+    terminal.panes = vec![
+        TerminalPane {
+            pane: "p2".into(),
+            label: Some("main".into()),
+            cwd: Some("/work".into()),
+            focused: true,
+            job: None,
+        },
+        TerminalPane {
+            pane: "p3".into(),
+            label: Some("sibling".into()),
+            cwd: Some("/work".into()),
+            focused: false,
+            job: None,
+        },
+        TerminalPane {
+            pane: "p4".into(),
+            label: Some("shell".into()),
+            cwd: Some("/work".into()),
+            focused: false,
+            job: None,
+        },
+    ];
+    let primary = crate::hub::TerminalAgent {
+        boot: "b".into(),
+        name: Some("codex".into()),
+        status: AgentStatus::Blocked,
+        pane: "p2".into(),
+        title: Some("Primary".into()),
+        changed_ms: None,
+    };
+    let sibling = crate::hub::TerminalAgent {
+        boot: "b".into(),
+        name: Some("claude".into()),
+        status: AgentStatus::Working,
+        pane: "p3".into(),
+        title: Some("Sibling".into()),
+        changed_ms: None,
+    };
+    terminal.agent = Some(primary.clone());
+    terminal.agents = vec![primary, sibling];
+
+    let home = home(&layout);
+    let panes = &home.workspaces[0].terminals[0].panes;
+    assert!(panes[0].transcript, "primary observable pane");
+    assert!(panes[1].transcript, "sibling observable pane");
+    assert!(!panes[2].transcript, "plain shell pane");
+    let wire_shell = serde_json::to_value(&panes[2]).unwrap();
+    assert!(wire_shell.get("transcript").is_none());
 }

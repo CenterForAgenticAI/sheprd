@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod cookies;
+mod demo;
 mod error;
 pub mod model;
 pub mod pick;
@@ -183,6 +184,7 @@ struct Job {
     granted: HashSet<Provider>,
     retry: HashSet<Provider>,
     held: HashSet<Provider>,
+    manual_refresh: bool,
 }
 
 struct Worker {
@@ -210,6 +212,9 @@ pub struct Usage {
     /// Providers denied in a macOS prompt, for the window to take back the
     /// saved grant.
     denied: Vec<Provider>,
+    /// Whether the next dispatched read was requested manually, so cached
+    /// missing keyring entries are retried immediately.
+    manual_refresh: bool,
 }
 
 impl Usage {
@@ -300,6 +305,7 @@ impl Usage {
             // Asked for by hand, so a rejected sign-in is tried again too.
             entry.rejected.clear();
             entry.due = Some(now);
+            self.manual_refresh = true;
             return true;
         }
         false
@@ -358,6 +364,7 @@ impl Usage {
         }
         if !config.show {
             self.queued = None;
+            self.manual_refresh = false;
         }
         if self.busy.is_none() && config.show {
             if let Some(queued) = self.queued.take() {
@@ -410,10 +417,12 @@ impl Usage {
                 .get(&host)
                 .map(|entry| entry.held(now))
                 .unwrap_or_default(),
+            manual_refresh: self.manual_refresh,
         };
         match worker.requests.try_send(job) {
             Ok(()) => {
                 self.retry.clear();
+                self.manual_refresh = false;
                 self.begin(host, now);
                 true
             }
@@ -549,6 +558,9 @@ fn spawn() -> Option<Worker> {
             // browser asks for Keychain access once.
             let mut cookies = CookieJar::default();
             for job in incoming {
+                if job.manual_refresh {
+                    cookies.forget_missing();
+                }
                 for provider in &job.retry {
                     cookies.forgive(*provider);
                 }
@@ -579,6 +591,19 @@ fn spawn() -> Option<Worker> {
     }
 }
 
+static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Answers every read in this process with the demo's made-up reports,
+/// whatever host it names: Sheprd's demo turns it on before anything reads,
+/// so no sign-in, cookie, or network is ever touched there.
+pub fn demo_only() {
+    DEMO.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn demo() -> bool {
+    DEMO.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Reads every provider on `host`, reporting each through `report` as it
 /// answers. A provider the config lists but the host has no sign-in for
 /// answers with what to set up, or that it waits on Keychain access. A
@@ -589,9 +614,25 @@ fn read(
     granted: &HashSet<Provider>,
     held: &HashSet<Provider>,
     cookies: &mut CookieJar,
-    report: impl FnMut(Provider, Result<Report>) -> bool,
+    mut report: impl FnMut(Provider, Result<Report>) -> bool,
 ) -> Result<()> {
     let mut exec = match host {
+        _ if demo() => {
+            for (provider, answer) in demo::reports(SystemTime::now()) {
+                if !report(provider, answer) {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        Host::Demo => {
+            for (provider, answer) in demo::reports(SystemTime::now()) {
+                if !report(provider, answer) {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         Host::Local => Exec::Local,
         Host::Ssh(target) => Exec::Remote(Shell::connect(target)?),
         // A distribution is read as a Linux host, its sign-ins its own.
@@ -608,6 +649,12 @@ fn read(
 /// provider. Claude Code's and Codex's own sign-ins are read this way.
 /// `None` when this machine has no sign-in for it.
 pub fn read_quietly(provider: Provider, config: &UsageConfig) -> Option<Result<Report>> {
+    if demo() {
+        return demo::reports(SystemTime::now())
+            .into_iter()
+            .find(|(found, _)| *found == provider)
+            .map(|(_, report)| report);
+    }
     let mut exec = Exec::Local;
     let mut cookies = CookieJar::default();
     let mut probe = Probe::new(

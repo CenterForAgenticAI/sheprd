@@ -15,7 +15,7 @@ use std::{
     rc::Rc,
     sync::mpsc::{self, Receiver, SyncSender, TrySendError},
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex, PoisonError},
@@ -35,19 +35,20 @@ pub(crate) enum Event<P = TabId> {
     Title(P, String),
     Loaded(P, String),
     /// The page asked for a new window, which becomes a new, unrelated tab.
-    /// macOS asks for this only when it cannot build the popup itself.
+    /// macOS and Linux X11 ask for this only when they cannot build the popup
+    /// themselves (or when the opener is a local preview page).
     NewWindow(P, String),
     /// The page opened a popup, already built and linked to it, which the
-    /// window adopts as a new tab. Only macOS builds them.
-    #[cfg(target_os = "macos")]
+    /// window adopts as a new tab. Built on macOS and Linux X11/XWayland.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Opened(P, WebUrl, Source, super::popup::Popup),
     /// A popup's script closed it, which closes its tab.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Closed(P),
-    /// A screenshot for a note, as TIFF bytes, or `None` when WebKit had
-    /// none. Only macOS takes them.
-    #[cfg(target_os = "macos")]
-    Captured(P, u64, Option<Vec<u8>>),
+    /// A screenshot for a note, or `None` when WebKit had none. Taken on macOS
+    /// and Linux X11/XWayland.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    Captured(P, u64, Option<super::snapshot::Capture>),
     /// A message the annotation picker or the page bridge posted, and the
     /// frame that posted it. Any script in any frame can post one, so it is
     /// parsed as untrusted input.
@@ -59,12 +60,12 @@ pub(crate) enum Event<P = TabId> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Source {
     Tab(TabId),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Popup(u64),
 }
 
 /// Popups are numbered across windows, so a key never names two.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 static NEXT_POPUP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl Event<Source> {
@@ -75,12 +76,14 @@ impl Event<Source> {
             Self::Title(source, title) => Event::Title(tab(source)?, title),
             Self::Loaded(source, url) => Event::Loaded(tab(source)?, url),
             Self::NewWindow(source, url) => Event::NewWindow(tab(source)?, url),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Opened(source, url, popup, page) => Event::Opened(tab(source)?, url, popup, page),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Closed(source) => Event::Closed(tab(source)?),
-            #[cfg(target_os = "macos")]
-            Self::Captured(source, capture, tiff) => Event::Captured(tab(source)?, capture, tiff),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Captured(source, capture, captured) => {
+                Event::Captured(tab(source)?, capture, captured)
+            }
             Self::Posted(source, body, from) => Event::Posted(tab(source)?, body, from),
         })
     }
@@ -114,12 +117,16 @@ pub(crate) struct Pages {
     /// `pending_scripts` queue has drained and `evaluate_script_with_callback`
     /// will actually invoke its callback instead of dropping it.
     #[cfg(target_os = "linux")]
-    eval_ready: std::collections::HashSet<TabId>,
+    eval_ready: HashSet<TabId>,
     outbox: Outbox,
     events: Receiver<Event<Source>>,
     /// The tab each adopted popup became.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     adopted: HashMap<u64, TabId>,
+    /// Disarms each adopted Linux popup's close/destroy signals when Sheprd
+    /// itself closes or drops the tab.
+    #[cfg(target_os = "linux")]
+    close_guards: HashMap<TabId, super::popup::CloseGuard>,
     /// Each adopted popup's UI delegate, which its view holds only weakly.
     #[cfg(target_os = "macos")]
     delegates: HashMap<TabId, objc2::rc::Retained<super::popup::Closer>>,
@@ -145,15 +152,19 @@ impl Default for Pages {
             shown: Vec::new(),
             drawn: Drawn::default(),
             #[cfg(target_os = "linux")]
-            eval_ready: std::collections::HashSet::new(),
+            eval_ready: HashSet::new(),
             outbox: Outbox {
                 sender,
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 closed: Arc::default(),
+                #[cfg(target_os = "linux")]
+                parent_xid: Arc::default(),
             },
             events,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             adopted: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            close_guards: HashMap::new(),
             #[cfg(target_os = "macos")]
             delegates: HashMap::new(),
             #[cfg(target_os = "macos")]
@@ -172,8 +183,32 @@ struct Outbox {
     /// Popups whose script closed them. A close must not be dropped with
     /// the queue full, or its tab would stay, so these wait here instead:
     /// at most one entry per popup.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     closed: Arc<Mutex<HashSet<u64>>>,
+    /// Owning GPUI window's X11 XID while this `Pages` is alive (`0` once
+    /// dropped or before the first embedded page is created), so popup
+    /// callbacks create child views in the same GPUI window and refuse to run
+    /// after the window closes.
+    #[cfg(target_os = "linux")]
+    parent_xid: Arc<std::sync::atomic::AtomicU32>,
+}
+
+#[cfg(target_os = "linux")]
+impl Outbox {
+    fn set_parent_xid(&self, xid: u32) {
+        self.parent_xid
+            .store(xid, std::sync::atomic::Ordering::Release);
+    }
+
+    fn clear_parent_xid(&self) {
+        self.parent_xid
+            .store(0, std::sync::atomic::Ordering::Release);
+    }
+
+    fn parent_x11(&self) -> Option<super::linux::X11Parent> {
+        let xid = self.parent_xid.load(std::sync::atomic::Ordering::Acquire);
+        super::linux::X11Parent::from_xid(xid)
+    }
 }
 
 fn report(sender: &SyncSender<Event<Source>>, event: Event<Source>) {
@@ -183,16 +218,26 @@ fn report(sender: &SyncSender<Event<Source>>, event: Event<Source>) {
 }
 
 /// The handlers every page has, its own or a popup's, reporting as `source`.
+/// `allow_related_popup` is `false` for tabs with a local preview folder so a
+/// web popup never shares a local tab's `WebContext` / scheme handler.
 fn with_handlers<'a>(
     builder: wry::WebViewBuilder<'a>,
     source: Source,
     outbox: &Outbox,
+    allow_related_popup: bool,
 ) -> wry::WebViewBuilder<'a> {
-    let (title, loaded, popup) = (outbox.sender.clone(), outbox.sender.clone(), outbox.clone());
+    let (title, loaded, posted, popup) = (
+        outbox.sender.clone(),
+        outbox.sender.clone(),
+        outbox.sender.clone(),
+        outbox.clone(),
+    );
     builder
         .with_devtools(cfg!(debug_assertions))
         .with_navigation_handler(move |url| navigable_from(source, &url))
-        .with_new_window_req_handler(move |url, features| new_window(source, url, features, &popup))
+        .with_new_window_req_handler(move |url, features| {
+            new_window(source, url, features, &popup, allow_related_popup)
+        })
         // Nothing a page offers is saved to disk.
         .with_download_started_handler(|_, _| false)
         .with_document_title_changed_handler(move |text| {
@@ -201,6 +246,14 @@ fn with_handlers<'a>(
         .with_on_page_load_handler(move |event, url| {
             if matches!(event, wry::PageLoadEvent::Finished) {
                 report(&loaded, Event::Loaded(source, url));
+            }
+        })
+        .with_ipc_handler(move |request| {
+            // wry names the frame that posted, not the page's main frame.
+            let from = super::PostedFrom::of(&request.uri().to_string());
+            let body = request.into_body();
+            if body.len() <= MAX_POST_BYTES {
+                report(&posted, Event::Posted(source, body, from));
             }
         })
 }
@@ -212,27 +265,29 @@ fn allows_new_window(opener: Source) -> bool {
     !matches!(opener, Source::Tab(id) if id.is_panel())
 }
 
-/// Answers a page's request for a new window. On macOS the popup is built
-/// now, linked to its opener; elsewhere, or when that fails, the address
-/// opens in a new, unrelated tab.
+/// Answers a page's request for a new window. On macOS and Linux X11/XWayland
+/// the popup is built now, linked to its opener; elsewhere, or when that
+/// fails, the address opens in a new, unrelated tab.
 fn new_window(
     opener: Source,
     url: String,
     features: wry::NewWindowFeatures,
     outbox: &Outbox,
+    allow_related_popup: bool,
 ) -> wry::NewWindowResponse {
     if !allows_new_window(opener) {
-        let _ = (url, features);
+        let _ = (url, features, allow_related_popup);
         return wry::NewWindowResponse::Deny;
     }
     #[cfg(target_os = "macos")]
-    if let (Some(mtm), Ok(address)) = (objc2::MainThreadMarker::new(), WebUrl::try_from(&*url))
+    if allow_related_popup
+        && let (Some(mtm), Ok(address)) = (objc2::MainThreadMarker::new(), WebUrl::try_from(&*url))
         && !features.opener.webview.isHiddenOrHasHiddenAncestor()
         && objc2_app_kit::NSApplication::sharedApplication(mtm).isActive()
     {
         let key = NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let source = Source::Popup(key);
-        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox);
+        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true);
         let closed = outbox.closed.clone();
         let built = super::popup::build(
             builder,
@@ -260,8 +315,39 @@ fn new_window(
             Err(error) => tracing::debug!(%error, "Cannot build a popup"),
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = features;
+    #[cfg(target_os = "linux")]
+    if allow_related_popup
+        && let (Ok(address), Some(parent)) = (WebUrl::try_from(&*url), outbox.parent_x11())
+        && super::popup::opener_allows_popup(&features.opener.webview)
+    {
+        let key = NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let source = Source::Popup(key);
+        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true);
+        let closed = outbox.closed.clone();
+        let built = super::popup::build(builder, features.opener, &parent, move || {
+            closed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(key);
+        });
+        match built {
+            Ok(popup) => {
+                if let Some(webview) = popup.webview() {
+                    // A popup the window never hears of would stay hidden.
+                    return match outbox
+                        .sender
+                        .try_send(Event::Opened(opener, address, source, popup))
+                    {
+                        Ok(()) => wry::NewWindowResponse::Create { webview },
+                        Err(_) => wry::NewWindowResponse::Deny,
+                    };
+                }
+            }
+            Err(error) => tracing::debug!(%error, "Cannot build a popup"),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = (features, allow_related_popup);
     report(&outbox.sender, Event::NewWindow(opener, url));
     wry::NewWindowResponse::Deny
 }
@@ -278,13 +364,18 @@ fn navigable(url: &str) -> bool {
 
 /// Whether the page `source` may go to `url`. A chat's page is the agent's
 /// and may load without a click, so it stays on its own local page: going
-/// to the web would reach a host no one chose.
+/// to the web would reach a host no one chose. Popups are always web pages
+/// and never navigate to the local preview scheme.
 fn navigable_from(source: Source, url: &str) -> bool {
     match source {
         Source::Tab(id) if id.is_panel() => {
             url == "about:blank"
                 || url.starts_with("about:srcdoc")
                 || super::PostedFrom::of(url) == super::PostedFrom::Preview
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        Source::Popup(_) => {
+            url == "about:blank" || url.starts_with("about:srcdoc") || WebUrl::try_from(url).is_ok()
         }
         _ => navigable(url),
     }
@@ -406,7 +497,6 @@ impl Pages {
             return Ok(());
         };
         let id = tab.id;
-        let posted = self.outbox.sender.clone();
         let preview = match &self.preview {
             Some(preview) => preview.clone(),
             None => {
@@ -425,6 +515,7 @@ impl Pages {
             | Location::Code { .. }
             | Location::Orchestrator { .. }
             | Location::Devices
+            | Location::DemoJournal
             | Location::CoreTerminal { .. }
             | Location::Machine { .. }
             | Location::RemoteMachine { .. } => None,
@@ -435,35 +526,32 @@ impl Pages {
         } else {
             ""
         };
-        let builder = with_handlers(wry::WebViewBuilder::new(), Source::Tab(id), &self.outbox)
-            .with_focused(false)
-            .with_visible(false)
-            .with_initialization_script(bridge)
-            .with_initialization_script(if id.is_panel() {
-                super::chat_pages::SIZE_SCRIPT
-            } else {
-                ""
-            })
-            .with_initialization_script(if csp.is_some() {
-                super::preview::OFFLINE_SCRIPT
-            } else {
-                ""
-            })
-            .with_url(location.page_url())
-            .with_asynchronous_custom_protocol(
-                PREVIEW_SCHEME.into(),
-                move |_, request, responder| {
-                    preview.handle(root.as_deref(), csp, &request, responder);
-                },
-            )
-            .with_ipc_handler(move |request| {
-                // wry names the frame that posted, not the page's main frame.
-                let from = super::PostedFrom::of(&request.uri().to_string());
-                let body = request.into_body();
-                if body.len() <= MAX_POST_BYTES {
-                    report(&posted, Event::Posted(Source::Tab(id), body, from));
-                }
-            });
+        let builder = with_handlers(
+            wry::WebViewBuilder::new(),
+            Source::Tab(id),
+            &self.outbox,
+            root.is_none(),
+        )
+        .with_focused(false)
+        .with_visible(false)
+        .with_initialization_script(bridge)
+        .with_initialization_script(if id.is_panel() {
+            super::chat_pages::SIZE_SCRIPT
+        } else {
+            ""
+        })
+        .with_initialization_script(if csp.is_some() {
+            super::preview::OFFLINE_SCRIPT
+        } else {
+            ""
+        })
+        .with_url(location.page_url())
+        .with_asynchronous_custom_protocol(
+            PREVIEW_SCHEME.into(),
+            move |_, request, responder| {
+                preview.handle(root.as_deref(), csp, &request, responder);
+            },
+        );
         #[cfg(target_os = "macos")]
         {
             let _ = cx;
@@ -477,6 +565,9 @@ impl Pages {
         {
             let _ = cx;
             let parent = super::linux::X11Parent::from_window(window)?;
+            if let Some(xid) = parent.xid() {
+                self.outbox.set_parent_xid(xid);
+            }
             let view = builder.build_as_child(&parent)?;
             self.add(id, view, window)
         }
@@ -598,7 +689,7 @@ impl Pages {
     }
 
     /// Makes `popup` the page of tab `id`, the tab the window opened for it.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn adopt(
         &mut self,
         id: TabId,
@@ -606,16 +697,29 @@ impl Pages {
         popup: super::popup::Popup,
         window: &mut Window,
     ) -> crate::Result<()> {
-        let mtm = objc2::MainThreadMarker::new().ok_or(crate::Error::PageStack)?;
-        let (view, delegate, place) = popup.into_parts(mtm);
+        #[cfg(target_os = "macos")]
+        let (view, delegate, place) = {
+            let mtm = objc2::MainThreadMarker::new().ok_or(crate::Error::PageStack)?;
+            popup.into_parts(mtm)
+        };
+        #[cfg(target_os = "linux")]
+        let (view, close_guard) = popup.into_parts()?;
         // It was built hidden, and appears when the window presents it.
         let page = Rc::new(Page::new(view, window)?);
         if let Some(light) = self.light {
             page.set_light(light);
         }
         self.pages.insert(id, page);
-        self.delegates.insert(id, delegate);
-        self.parked.insert(id, place);
+        #[cfg(target_os = "macos")]
+        {
+            self.delegates.insert(id, delegate);
+            self.parked.insert(id, place);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.close_guards.insert(id, close_guard);
+            self.hide(id);
+        }
         if let Source::Popup(key) = source {
             self.adopted.insert(key, id);
         }
@@ -623,14 +727,18 @@ impl Pages {
     }
 
     pub(crate) fn close(&mut self, id: TabId) {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        self.adopted.retain(|_, tab| *tab != id);
         #[cfg(target_os = "macos")]
         {
-            self.adopted.retain(|_, tab| *tab != id);
             self.delegates.remove(&id);
             self.parked.remove(&id);
         }
         #[cfg(target_os = "linux")]
-        self.eval_ready.remove(&id);
+        {
+            self.close_guards.remove(&id);
+            self.eval_ready.remove(&id);
+        }
         self.building.remove(&id);
         self.shown.retain(|shown| *shown != id);
         self.drawn.borrow_mut().remove(&id);
@@ -693,7 +801,7 @@ impl Pages {
 
     /// Captures `rect` of the page, reporting it as `Event::Captured` with
     /// `capture` to match it to its note. Returns whether one was asked for:
-    /// only macOS can take them.
+    /// macOS and Linux X11/XWayland take them.
     pub(crate) fn capture(&self, id: TabId, rect: super::annotate::Rect, capture: u64) -> bool {
         #[cfg(target_os = "macos")]
         if let Some(page) = self.pages.get(&id) {
@@ -704,9 +812,30 @@ impl Pages {
             let Some(view) = page.web() else {
                 return false;
             };
-            super::snapshot::capture(view, rect, true, move |tiff| {
-                report(&sender, Event::Captured(Source::Tab(id), capture, tiff));
+            super::snapshot::capture(view, rect, true, move |captured| {
+                report(&sender, Event::Captured(Source::Tab(id), capture, captured));
             });
+            return true;
+        }
+        #[cfg(target_os = "linux")]
+        if super::linux::embedded()
+            && let Some(page) = self.pages.get(&id)
+        {
+            let sender = self.outbox.sender.clone();
+            // The picker measures `rect` in CSS pixels, which a zoomed page
+            // draws larger in the view.
+            let rect = page.drawn_zoom().view_rect(rect);
+            let Some(view) = page.web() else {
+                return false;
+            };
+            super::snapshot::capture(
+                view,
+                Some(rect),
+                page.snapshot_cancellable(),
+                move |captured| {
+                    report(&sender, Event::Captured(Source::Tab(id), capture, captured));
+                },
+            );
             return true;
         }
         let _ = (id, rect, capture);
@@ -750,23 +879,23 @@ impl Pages {
         while let Ok(event) = self.events.try_recv() {
             let resolved = event.resolve(|source| match source {
                 Source::Tab(id) => Some(id),
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Source::Popup(key) => self.adopted.get(&key).copied(),
             });
             if resolved.is_some() {
                 return resolved;
             }
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         return self.next_close();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         None
     }
 
     /// A popup that closed itself, once the queue is empty: its `Opened`
     /// report, queued before the popup ran any script, has been applied by
     /// then, so a popup no tab adopted is forgotten.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn next_close(&self) -> Option<Event> {
         let mut closed = self
             .outbox
@@ -781,205 +910,41 @@ impl Pages {
         }
         None
     }
+
+    #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn register_test_popup(&mut self, key: u64, tab: TabId) {
+        self.adopted.insert(key, tab);
+    }
+
+    #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn report_test_popup_close(&self, key: u64) {
+        self.outbox
+            .closed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key);
+    }
+
+    #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn report_test_new_window(&self, opener: TabId, url: &str) {
+        report(
+            &self.outbox.sender,
+            Event::NewWindow(Source::Tab(opener), url.to_owned()),
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Pages {
+    fn drop(&mut self) {
+        // Prevent any lingering GTK callback from creating a child popup
+        // against a destroyed GPUI X11 window, and disarm close signals before
+        // pages drop.
+        self.outbox.clear_parent_xid();
+        self.close_guards.clear();
+        self.adopted.clear();
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    #[test]
-    fn pages_only_navigate_to_web_addresses() {
-        for allowed in [
-            "https://a.test/",
-            "http://localhost:3000/x",
-            "about:blank",
-            "herdr-preview://localhost/index.html",
-        ] {
-            assert!(navigable(allowed), "{allowed}");
-        }
-        for denied in [
-            "file:///etc/passwd",
-            "vscode://file/x",
-            "mailto:a@b.test",
-            "data:text/html,x",
-            "herdr-preview://elsewhere/x",
-        ] {
-            assert!(!navigable(denied), "{denied}");
-        }
-    }
-
-    #[test]
-    fn a_chat_page_stays_on_its_local_page() {
-        let chat = Source::Tab(TabId::panel(1));
-        let tab = Source::Tab(TabId::test(1));
-        assert!(!allows_new_window(chat));
-        assert!(allows_new_window(tab));
-        for allowed in ["about:blank", "herdr-preview://localhost/index.html"] {
-            assert!(navigable_from(chat, allowed), "{allowed}");
-        }
-        for denied in [
-            "https://a.test/?leak=1",
-            "http://localhost:3000/x",
-            "https://herdr-preview.localhost.evil.com/leak",
-            "https://herdr-preview.localhost:8443/leak",
-        ] {
-            assert!(!navigable_from(chat, denied), "{denied}");
-            assert!(navigable_from(tab, denied), "{denied}");
-        }
-    }
-
-    #[test]
-    fn page_reports_are_bounded() {
-        let pages = Pages::default();
-        for index in 0..EVENT_CAPACITY + 10 {
-            report(
-                &pages.outbox.sender,
-                Event::Title(Source::Tab(TabId::test(0)), index.to_string()),
-            );
-        }
-        assert_eq!(
-            std::iter::from_fn(|| pages.next_event()).count(),
-            EVENT_CAPACITY
-        );
-        assert!(pages.next_event().is_none());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_page_closed_while_built_is_not_kept() {
-        let mut pages = Pages::default();
-        let (kept, closed, gone) = (TabId::test(1), TabId::test(2), TabId::test(3));
-        for (number, id) in (1..).zip([kept, closed, gone]) {
-            pages.building.insert(id, build(number));
-        }
-        assert!(pages.is_building(kept));
-        // A tab being built is one the window has, so closing or dropping
-        // it reaches the build.
-        assert_eq!(pages.ids().count(), 3);
-        pages.close(closed);
-        pages.retain(|id| id != gone);
-        assert!(!pages.is_building(closed) && !pages.is_building(gone));
-        assert!(pages.finish_building(kept, 1).is_some());
-        assert!(pages.finish_building(closed, 2).is_none());
-        assert!(pages.finish_building(gone, 3).is_none());
-        // A build finishes once.
-        assert!(pages.finish_building(kept, 1).is_none());
-        assert!(!pages.is_building(kept));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn only_a_tabs_latest_build_is_kept() {
-        let mut pages = Pages::default();
-        let tab = TabId::test(1);
-        // Closed while built, as a changed VS Code server closes its page,
-        // then built again: the first build finishing first leaves the
-        // second one building.
-        pages.building.insert(tab, build(1));
-        pages.close(tab);
-        pages.building.insert(tab, build(2));
-        assert!(pages.finish_building(tab, 1).is_none());
-        assert!(pages.is_building(tab));
-        assert!(pages.finish_building(tab, 2).is_some());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn a_page_built_goes_where_it_was_last_sent() {
-        let mut pages = Pages::default();
-        let tab = TabId::test(1);
-        pages.building.insert(tab, build(1));
-        let web = |url: &str| Location::Web {
-            url: WebUrl::try_from(url).unwrap(),
-        };
-        pages.load(tab, &web("https://a.test/"));
-        pages.load(tab, &web("https://b.test/"));
-        let built = pages.finish_building(tab, 1).map(|build| build.location);
-        assert_eq!(built, Some(Some(web("https://b.test/"))));
-    }
-
-    #[cfg(windows)]
-    fn build(number: u64) -> Build {
-        Build {
-            number,
-            location: None,
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn popup_reports_wait_for_their_tab() {
-        let mut pages = Pages::default();
-        let (popup, tab) = (Source::Popup(7), TabId::test(3));
-        let title = |text: &str| Event::Title(popup, text.to_owned());
-        // A popup no tab adopted reports to no one.
-        report(&pages.outbox.sender, title("before"));
-        assert!(pages.next_event().is_none());
-        pages.adopted.insert(7, tab);
-        report(&pages.outbox.sender, title("after"));
-        pages
-            .outbox
-            .closed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(7);
-        assert!(
-            matches!(pages.next_event(), Some(Event::Title(id, text)) if id == tab && text == "after")
-        );
-        assert!(matches!(pages.next_event(), Some(Event::Closed(id)) if id == tab));
-        // Its tab closing forgets it.
-        pages.close(tab);
-        report(&pages.outbox.sender, title("gone"));
-        assert!(pages.next_event().is_none());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn popup_closes_survive_a_full_queue() {
-        let mut pages = Pages::default();
-        let tab = TabId::test(4);
-        pages.adopted.insert(5, tab);
-        for index in 0..EVENT_CAPACITY + 10 {
-            report(
-                &pages.outbox.sender,
-                Event::Title(Source::Popup(5), index.to_string()),
-            );
-        }
-        // A close no tab adopted is forgotten rather than kept.
-        pages
-            .outbox
-            .closed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend([5, 6]);
-        let events: Vec<Event> = std::iter::from_fn(|| pages.next_event()).collect();
-        assert_eq!(events.len(), EVENT_CAPACITY + 1);
-        assert!(matches!(events.last(), Some(Event::Closed(id)) if *id == tab));
-        assert!(
-            pages
-                .outbox
-                .closed
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_empty()
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn tab_reports_skip_unadopted_popups_in_order() {
-        let pages = Pages::default();
-        let tab = TabId::test(1);
-        report(
-            &pages.outbox.sender,
-            Event::Title(Source::Popup(9), "lost".into()),
-        );
-        report(
-            &pages.outbox.sender,
-            Event::Loaded(Source::Tab(tab), "https://a.test/".into()),
-        );
-        assert!(matches!(pages.next_event(), Some(Event::Loaded(id, _)) if id == tab));
-        assert!(pages.next_event().is_none());
-    }
-}
+mod tests;

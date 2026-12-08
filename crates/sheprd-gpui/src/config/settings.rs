@@ -9,6 +9,7 @@ pub(super) struct Settings {
     pub(super) agent_checkpoints: Option<bool>,
     pub(super) agent_skill: AgentSkillConfig,
     pub(super) agents_placement: AgentsPlacement,
+    pub(super) auto_pull: Option<bool>,
     pub(super) automations: AutomationsConfig,
     pub(super) azure: AzureConfig,
     pub(super) azure_devops: AzureDevOpsConfig,

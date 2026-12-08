@@ -101,6 +101,9 @@ pub(crate) struct State {
     pub(crate) computer: String,
     /// Streams open per device.
     pub(crate) connected: Mutex<HashMap<DeviceId, usize>>,
+    /// True when serving a demo profile; seals off real Git, host commands,
+    /// and loopback proxies.
+    pub(crate) demo: bool,
     /// Phones agents may drive, and drives waiting for them.
     pub(crate) drivers: crate::native::drive::Drivers,
     /// This computer's favorite agents, which its phones and desktops share.
@@ -140,6 +143,10 @@ pub(crate) struct State {
     /// The desktop's browser tabs, as Sheprd last sent them.
     pub(crate) browser_tabs:
         tokio::sync::watch::Sender<Arc<crate::control::browser_tabs::BrowserTabs>>,
+    /// Active virtual machine sessions, as Sheprd last sent them.
+    pub(crate) machines: tokio::sync::watch::Sender<Arc<crate::control::machines::MachineSessions>>,
+    /// Phones' on-demand live VM frame asks, waiting for Sheprd.
+    pub(crate) machine_frames: crate::native::machines::Mailbox,
     pub(crate) push: Option<Sender>,
     /// How the last APNs push of each kind went.
     pub(crate) pushes: crate::apns::Ledger,
@@ -318,7 +325,12 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/pair/voice", post(api::pair_voice))
         .route("/api/v2/github/token", get(crate::native::github::token))
         .route("/api/v2/files/{key}", get(shared_files::download))
+        .route("/api/v2/files/{key}/install", get(shared_files::install))
         .route("/api/v2/home", get(crate::native::get_home))
+        .route(
+            "/api/v2/machines/{name}/frame",
+            get(crate::native::machines::frame),
+        )
         .route(
             "/api/v2/browser/{tab}/page",
             any(crate::native::browser_page::page),
@@ -438,7 +450,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-             img-src 'self' data:; connect-src 'self' https:; frame-ancestors 'none'; \
+             img-src 'self' data: blob:; connect-src 'self' https:; frame-ancestors 'none'; \
              base-uri 'none'; form-action 'self'; object-src 'none'",
         ),
     );

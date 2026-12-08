@@ -70,10 +70,12 @@ pub(super) async fn run(
             result = session(&relays, &endpoint, &served, &mut wait) => result,
             _ = stopped.wait_for(|stop| *stop) => {
                 relays.set_rtt(&endpoint, None);
+                relays.set_install_links(&endpoint, None);
                 return;
             }
         };
         relays.set_rtt(&endpoint, None);
+        relays.set_install_links(&endpoint, None);
         let delay = match result {
             Ok(()) => wait,
             Err(error) => {
@@ -121,14 +123,20 @@ async fn session(
     let token = token
         .as_ref()
         .map_or(&[][..], |token| token.expose().as_bytes());
-    let connection =
-        client::reach_listen(endpoint, relays.pin(endpoint), !token.is_empty()).await?;
+    let (connection, info) =
+        client::reach_listen_info(endpoint, relays.pin(endpoint), !token.is_empty()).await?;
     let mut listener = Listener::listen(connection, &relays.keys.route, token).await?;
     let mut changed = relays.changed.subscribe();
     let mut pairing = relays.pairing_changed.subscribe();
     let mut revoked = state.auth().watch_revocations();
-    listener.set_dial_keys(dial_keys(state)).await?;
+    let keys = dial_keys(relays, state);
+    listener.set_dial_keys(keys.clone()).await?;
     add_pairing(relays, &mut listener).await;
+    if info.install_links {
+        relays.set_install_keys(endpoint, keys);
+    } else {
+        relays.set_install_links(endpoint, Some(false));
+    }
     // The round trip first, so whoever sees `Listening` sees it too.
     relays.set_rtt(endpoint, Some(listener.rtt()));
     relays.set_status(endpoint, Status::Listening { rtt_ms: None });
@@ -153,9 +161,21 @@ async fn session(
                     }
                 });
             }
-            _ = changed.changed() => listener.set_dial_keys(dial_keys(state)).await?,
+            _ = changed.changed() => {
+                let keys = dial_keys(relays, state);
+                listener.set_dial_keys(keys.clone()).await?;
+                if info.install_links {
+                    relays.set_install_keys(endpoint, keys);
+                }
+            }
             _ = pairing.changed() => add_pairing(relays, &mut listener).await,
-            _ = revoked.changed() => listener.set_dial_keys(dial_keys(state)).await?,
+            _ = revoked.changed() => {
+                let keys = dial_keys(relays, state);
+                listener.set_dial_keys(keys.clone()).await?;
+                if info.install_links {
+                    relays.set_install_keys(endpoint, keys);
+                }
+            }
             _ = measure.tick() => relays.set_rtt(endpoint, Some(listener.rtt())),
             error = listener.closed() => return Err(Error::Client(error)),
         }
@@ -189,9 +209,29 @@ pub(super) fn any_dial_key(state: &Shared) -> bool {
             .is_some_and(|fleet| !crate::fleet::grants::dial_keys(fleet).is_empty())
 }
 
-/// The dial keys of every paired device that gave one, and of the
-/// fleet's other computers, within what a relay takes.
-fn dial_keys(state: &Shared) -> Vec<Key> {
+/// The dial keys of every paired device that gave one, of the fleet's
+/// other computers, and of the install links open now, within what a relay
+/// takes.
+fn dial_keys(relays: &Relays, state: &Shared) -> Vec<Key> {
+    let (mut keys, left_out) = device_keys(state);
+    // Links last only an hour and are few; they take what room is left.
+    for key in relays.install_keys() {
+        if keys.len() < MAX_DIAL_KEYS && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if left_out > 0 {
+        tracing::warn!(
+            left_out,
+            "more paired devices than a relay takes beside the fleet; some cannot dial in"
+        );
+    }
+    keys
+}
+
+/// The dial keys of paired devices and the fleet's other computers, within
+/// [`MAX_DIAL_KEYS`], and how many paired keys did not fit.
+fn device_keys(state: &crate::web::State) -> (Vec<Key>, usize) {
     let paired: Vec<Key> = state
         .auth()
         .devices()
@@ -206,14 +246,12 @@ fn dial_keys(state: &Shared) -> Vec<Key> {
         .as_ref()
         .map(|fleet| crate::fleet::grants::dial_keys(fleet))
         .unwrap_or_default();
-    let (keys, left_out) = combined(paired, fleet);
-    if left_out > 0 {
-        tracing::warn!(
-            left_out,
-            "more paired devices than a relay takes beside the fleet; some cannot dial in"
-        );
-    }
-    keys
+    combined(paired, fleet)
+}
+
+/// How many install links fit beside the devices' and fleet's dial keys.
+pub(super) fn install_room(state: &crate::web::State) -> usize {
+    MAX_DIAL_KEYS.saturating_sub(device_keys(state).0.len())
 }
 
 /// `paired` and `fleet` within [`MAX_DIAL_KEYS`], and how many paired

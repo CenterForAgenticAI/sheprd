@@ -3,19 +3,26 @@ use super::*;
 #[test]
 fn consecutive_pastes_acquire_the_current_selection_each_time() -> Result<()> {
     let mut selection = b"first".to_vec();
-    let mut calls = 0;
+    let mut text_calls = 0;
     for expected in ["first", "second\n"] {
+        let mut calls = Vec::new();
         let item = read_commands(false, true, true, |program, args, limit, _| {
-            calls += 1;
             assert_eq!(program, "wl-paste");
-            assert_eq!(args, ["--no-newline", "--type", "text/plain;charset=utf-8"]);
+            assert_eq!(&args[..2], ["--no-newline", "--type"]);
             assert_eq!(limit, TEXT_LIMIT);
-            Ok(Some(selection.clone()))
+            calls.push(args[2].to_owned());
+            if args[2] == "text/plain;charset=utf-8" {
+                text_calls += 1;
+                Ok(Some(selection.clone()))
+            } else {
+                Ok(None)
+            }
         })?;
+        assert_eq!(calls, ["text/uri-list", "text/plain;charset=utf-8"]);
         assert_eq!(item.and_then(|item| item.text()).as_deref(), Some(expected));
         selection = b"second\n".to_vec();
     }
-    assert_eq!(calls, 2);
+    assert_eq!(text_calls, 2);
     Ok(())
 }
 
@@ -41,7 +48,10 @@ fn wayland_plain_text_fallback_precedes_any_image_and_preserves_empty_text() -> 
         calls.push(args[2].to_owned());
         Ok((args[2] == "text/plain").then(Vec::new))
     })?;
-    assert_eq!(calls, ["text/plain;charset=utf-8", "text/plain"]);
+    assert_eq!(
+        calls,
+        ["text/uri-list", "text/plain;charset=utf-8", "text/plain"]
+    );
     assert!(matches!(item.as_ref().map(ClipboardItem::entries),
         Some([gpui::ClipboardEntry::String(entry)]) if entry.text().is_empty()));
     Ok(())

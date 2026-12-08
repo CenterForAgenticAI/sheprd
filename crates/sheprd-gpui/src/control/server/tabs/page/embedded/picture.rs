@@ -1,9 +1,12 @@
 //! WebKit captures a tab at its viewport size, including when it is hidden.
 //! The resulting PNG is written atomically off the UI thread.
-use super::{inspection_window, page_tab};
-use crate::control::{
-    protocol::{Caller, ErrorCode, Response, tabs::PAGE_WAIT_SECONDS},
-    server::{Watches, socket},
+use super::{inspection_window, no_pages, page_tab};
+use crate::{
+    browser::PageCapture,
+    control::{
+        protocol::{Caller, ErrorCode, Response, tabs::PAGE_WAIT_SECONDS},
+        server::{Watches, socket},
+    },
 };
 use gpui::App;
 use std::{
@@ -19,8 +22,8 @@ use std::{
 enum Phase {
     /// Waiting for the page to finish loading.
     Loading,
-    /// WebKit was asked; its TIFF, or `None` for no picture, lands here.
-    Capturing(Rc<RefCell<Option<Option<Vec<u8>>>>>),
+    /// WebKit was asked; its capture, or `None` for no picture, lands here.
+    Capturing(Rc<RefCell<Option<Option<PageCapture>>>>),
     /// The background thread writes the PNG and reports here.
     Writing(Arc<Mutex<Option<crate::Result<()>>>>),
 }
@@ -38,8 +41,8 @@ fn screenshot_path(path: &str) -> Option<PathBuf> {
 
 /// Turns a capture into a PNG and replaces `path` with it. Blocking: runs
 /// on the background executor.
-pub(super) fn save_png(tiff: &[u8], path: &Path) -> crate::Result<()> {
-    let png = crate::browser::page_png(tiff).ok_or(crate::Error::ScreenshotImage)?;
+pub(super) fn save_png(capture: &PageCapture, path: &Path) -> crate::Result<()> {
+    let png = crate::browser::page_png(capture).ok_or(crate::Error::ScreenshotImage)?;
     let failed = |source| crate::Error::ScreenshotWrite {
         path: path.to_owned(),
         source,
@@ -61,6 +64,9 @@ pub(in crate::control::server::tabs) fn screenshot(
     watches: &mut Watches,
     cx: &mut App,
 ) {
+    if !crate::browser::embedded() {
+        return incoming.respond(no_pages());
+    }
     let Some(file) = screenshot_path(&path) else {
         return incoming.respond(Response::error(
             ErrorCode::InvalidRequest,
@@ -86,7 +92,11 @@ pub(in crate::control::server::tabs) fn screenshot(
                 let slot = landed.clone();
                 let asked = handle
                     .read_with(cx, |view, _| {
-                        view.page_screenshot(tab_id, move |tiff| *slot.borrow_mut() = Some(tiff))
+                        view.page_screenshot(tab_id, move |capture| {
+                            if let Ok(mut slot) = slot.try_borrow_mut() {
+                                *slot = Some(capture);
+                            }
+                        })
                     })
                     .unwrap_or(false);
                 if asked {
@@ -95,7 +105,7 @@ pub(in crate::control::server::tabs) fn screenshot(
                 None
             }
             Phase::Capturing(landed) => {
-                let Some(tiff) = landed.borrow_mut().take()? else {
+                let Some(capture) = landed.borrow_mut().take()? else {
                     return Some(Response::error(
                         ErrorCode::Failed,
                         "WebKit took no picture of the page",
@@ -106,7 +116,7 @@ pub(in crate::control::server::tabs) fn screenshot(
                 let file = file.clone();
                 cx.background_executor()
                     .spawn(async move {
-                        let saved = save_png(&tiff, &file);
+                        let saved = save_png(&capture, &file);
                         *report.lock().unwrap_or_else(PoisonError::into_inner) = Some(saved);
                     })
                     .detach();

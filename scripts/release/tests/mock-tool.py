@@ -17,6 +17,14 @@ with open(os.environ["MOCK_LOG"], "a") as log:
     log.write(json.dumps([tool, *args]) + "\n")
 if os.environ.get("MOCK_FAIL") == tool:
     sys.exit(1)
+# The first MOCK_CODESIGN_FAILURES codesign --force calls fail, like a dropped
+# Apple timestamp server connection.
+if tool == "codesign" and "--force" in args and os.environ.get("MOCK_CODESIGN_FAILURES"):
+    counter = Path(os.environ["HOME"]) / "codesign-failures"
+    failed = int(counter.read_text()) if counter.exists() else 0
+    if failed < int(os.environ["MOCK_CODESIGN_FAILURES"]):
+        counter.write_text(str(failed + 1))
+        sys.exit(1)
 # The first MOCK_XCRUN_FAILURES xcrun calls fail, like a dropped connection.
 if tool == "xcrun" and os.environ.get("MOCK_XCRUN_FAILURES"):
     counter = Path(os.environ["HOME"]) / "xcrun-failures"

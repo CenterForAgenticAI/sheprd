@@ -136,6 +136,41 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             return Response::Done;
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
+        Request::RelayInfo => {
+            let Some(info) = state
+                .relay
+                .as_ref()
+                .and_then(|relay| relay.offer())
+                .filter(control::host_relay::Info::valid)
+            else {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "this computer listens on no relay".into(), // i18n: data
+                };
+            };
+            return Response::RelayInfo(Box::new(control::RelayInfoReport {
+                computer: state.computer.clone(),
+                fingerprint: state.fingerprint.clone(),
+                origins: state.origins(),
+                identity: info.identity,
+                route: info.route,
+                relays: info.relays,
+            }));
+        }
+        Request::InstallLink { file } => {
+            use crate::relay::install::{Refusal, open};
+            return match open(state, &file) {
+                Ok(link) => Response::InstallLink(link),
+                Err(refusal) => Response::Error {
+                    code: match refusal {
+                        Refusal::Gone => ErrorCode::Other,
+                        Refusal::NotAnApp(_) => ErrorCode::NotAnApp,
+                        Refusal::NoRelay | Refusal::Full => ErrorCode::NoRelays,
+                    },
+                    message: refusal.to_string(),
+                },
+            };
+        }
         // `serve` answers these on the daemon's runtime; here there is none.
         Request::TestPush
         | Request::ShareList
@@ -502,6 +537,40 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             let refresh_requested = state.usage.report_desktop(snapshot, Instant::now());
             return Response::Usage { refresh_requested };
+        }
+        Request::Machines { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid virtual machine sessions".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            state.machine_frames.seen();
+            if state.machines.borrow().as_ref() != &snapshot {
+                state.machines.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
+        Request::MachineFrameAsks => {
+            return Response::MachineFrameAsks {
+                asks: state.machine_frames.take(control::ASK_WAIT),
+            };
+        }
+        Request::MachineFrameAnswer { id, answer } => {
+            if !answer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid virtual machine frame answer".into(),
+                };
+            }
+            state.machine_frames.answer(id, answer);
+            return Response::Done;
         }
         Request::PullRequests { snapshot } => {
             if !snapshot.valid() {

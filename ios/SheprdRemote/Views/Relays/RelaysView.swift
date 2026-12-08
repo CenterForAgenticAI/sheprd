@@ -8,6 +8,7 @@ struct RelaysView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("relayDiagnosticHistory") private var historyData = Data()
     @State private var browsing = false
+    @State private var deployingServer = false
     @State private var address = ""
     @State private var problem: String?
     /// Whether each relay answered, for as long as the screen shows.
@@ -53,6 +54,13 @@ struct RelaysView: View {
                 Button { browsing = true } label: {
                     HStack {
                         Label("Browse public relays", systemImage: "globe")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                }
+                Button { deployingServer = true } label: {
+                    HStack {
+                        Label("Deploy a Sheprd Server + Relay", systemImage: "bolt.horizontal.circle")
                         Spacer()
                         Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                     }
@@ -108,6 +116,7 @@ struct RelaysView: View {
             Text("\(names) will no longer be reached through it, until you add it back.")
         }
         .sheet(isPresented: $browsing) { PublicRelaySheet() }
+        .sheet(isPresented: $deployingServer) { ServerDeployView() }
         .navigationTitle("Relays")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await check(relays, again: true) }

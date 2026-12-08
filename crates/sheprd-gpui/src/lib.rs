@@ -14,10 +14,11 @@ mod agent_read;
 mod agent_skill;
 mod ago;
 mod app;
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod app_badge;
 mod app_icon;
 mod app_rename;
+mod auto_pull;
 mod automations;
 mod avatars;
 mod backdrop;
@@ -66,6 +67,7 @@ mod control;
 mod copy_mode;
 mod core_terminals;
 mod daemon;
+mod demo;
 mod device_tags;
 mod devices_overview;
 mod dialog_input;
@@ -77,6 +79,8 @@ pub mod embed;
 mod endpoint;
 mod error;
 mod fan_out;
+#[cfg(any(target_os = "linux", test))]
+mod file_manager;
 mod find;
 mod fleet;
 mod font_picker;
@@ -96,7 +100,7 @@ mod integrations;
 #[cfg(windows)]
 mod jump_list;
 mod keymap;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod lenient;
 mod link;
@@ -170,6 +174,7 @@ mod shared_checkout;
 mod sidebar;
 mod smooth_scroll;
 mod sound;
+mod space_backend;
 mod space_origin;
 mod space_progress;
 mod stagger;

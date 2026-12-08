@@ -114,6 +114,7 @@ impl TestRelay {
         let hub = Arc::new(Hub::new(config.limits, access));
         let shared = Shared {
             hub: Arc::clone(&hub),
+            install_links: false,
             public_host: Some(Arc::from(address.to_string())),
             quic: None,
             // The viewer needs QUIC, which a test relay does not run.

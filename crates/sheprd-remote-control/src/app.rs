@@ -15,6 +15,7 @@ pub mod push_status;
 pub mod qr;
 pub mod read;
 pub mod relay_enroll;
+pub mod relay_info;
 pub mod relay_tokens;
 pub mod service;
 pub mod share;

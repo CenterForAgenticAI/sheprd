@@ -62,6 +62,12 @@ func serve(_ connection: Int32) {
         guard let request = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             throw Refusal.invalid("a request is a JSON object")
         }
+        if (request["op"] as? String) == "stream" {
+            runStream(connection, request: request) { reply in
+                send(connection, reply)
+            }
+            return
+        }
         reply = try handle(request)
         reply["ok"] = true
     } catch let refusal as Refusal {
@@ -87,6 +93,7 @@ func handle(_ request: [String: Any]) throws -> [String: Any] {
     case "hello": return hello()
     case "exec": return try run(request)
     case "screenshot": return try screenshot()
+    case "frame": return try frame(request)
     case "click": return try posting { try click(request) }
     case "type": return try posting { try type(request) }
     case "key": return try posting { try key(request) }

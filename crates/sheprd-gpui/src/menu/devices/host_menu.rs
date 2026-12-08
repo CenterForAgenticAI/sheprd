@@ -15,7 +15,7 @@ use crate::{
 };
 #[cfg(feature = "cloud")]
 use actions::CLOUD_ACTIONS;
-use actions::{Action, LOCAL_ACTIONS, SSH_ACTIONS};
+use actions::{Action, LOCAL_ACTIONS, LOCAL_ACTIONS_WITH_REMOTES, SSH_ACTIONS};
 use gpui::{prelude::*, *};
 use sheprd_client::ConnectTarget;
 
@@ -69,11 +69,15 @@ pub(crate) struct HostMenu {
     route_picker: Option<routes::DeviceRoutePicker>,
     /// Additional catalog profiles merged into this host (removed alongside it).
     merged_profiles: Vec<crate::endpoint::routes::MergedProfile>,
+    /// Whether any saved remote device can be paused, so Local's menu offers
+    /// Pause all but local.
+    has_pausable_remotes: bool,
 }
 
 impl HostMenu {
     fn actions(&self) -> &'static [(Action, &'static str)] {
         match self.saved {
+            Saved::Local if self.has_pausable_remotes => LOCAL_ACTIONS_WITH_REMOTES,
             Saved::Local => LOCAL_ACTIONS,
             Saved::Ssh { .. } => SSH_ACTIONS,
             #[cfg(feature = "cloud")]
@@ -191,6 +195,8 @@ impl SheprdWindow {
             .map(|routes| routes.merged_profiles.clone())
             .unwrap_or_default();
         let is_ssh = matches!(saved, Saved::Ssh { .. });
+        let has_pausable_remotes =
+            matches!(saved, Saved::Local) && self.remote_devices_paused().is_some();
         let menu = HostMenu {
             id: endpoint.id.clone(),
             saved,
@@ -210,6 +216,7 @@ impl SheprdWindow {
             tags: None,
             route_picker: None,
             merged_profiles,
+            has_pausable_remotes,
         };
         if !self.open_menu(window, cx) {
             tracing::info!(
@@ -275,6 +282,9 @@ impl SheprdWindow {
                     let paused = self.device_paused(&id);
                     self.set_device_paused(&id, !paused, cx);
                 }
+            }
+            Action::PauseOthers => {
+                self.toggle_remote_devices_paused(cx);
             }
             Action::ServerKeybindings => self.toggle_server_keybindings(cx),
             Action::InstallCore => {
@@ -712,11 +722,13 @@ impl SheprdWindow {
             let muted =
                 crate::notification_mutes::Mutes::of(cx).is_some_and(|mutes| mutes.host(&host.id));
             let paused = self.device_paused(&host.id);
+            let others_paused = self.remote_devices_paused().unwrap_or(false);
             for (index, &(action, message)) in host.actions().iter().enumerate() {
                 let label = crate::i18n::message(message, &[]);
                 let toggle = match action {
                     Action::Mute => Some(muted),
                     Action::Pause => Some(paused),
+                    Action::PauseOthers => Some(others_paused),
                     Action::ServerKeybindings => Some(server_keys),
                     _ => None,
                 };

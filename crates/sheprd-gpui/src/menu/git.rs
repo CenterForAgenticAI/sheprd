@@ -249,19 +249,34 @@ impl SheprdWindow {
         true
     }
 
+    fn local_pr_view(&self) -> Option<crate::pull_request::View> {
+        Some(crate::pull_request::View {
+            origin: crate::pull_request::Origin::Local,
+            login: self.main_tokens()?.key(),
+        })
+    }
+
+    /// Cached pull request status for the focused branch, combining the PR
+    /// store with commits ahead of the default branch. Reading never schedules
+    /// work.
+    pub(crate) fn git_checkout_status(&self) -> Option<crate::pull_request::CheckoutStatus<'_>> {
+        let input = self.git.tracked()?;
+        let view = self.local_pr_view()?;
+        crate::pull_request::checkout_status(
+            &self.menu.pr_cache,
+            &view,
+            input,
+            self.git.focused_ahead(),
+        )
+    }
+
     /// How many commits the focused branch holds that no pull request
     /// carries, once a finished lookup can say so. Reading never schedules work.
     pub(crate) fn git_unopened_commits(&self) -> Option<u64> {
-        let input = self.git.tracked()?;
-        let ahead = self.git.focused_ahead()?;
-        let view = crate::pull_request::View {
-            origin: crate::pull_request::Origin::Local,
-            login: self.main_tokens()?.key(),
-        };
-        self.menu
-            .pr_cache
-            .unopened_input(&view, input, &ahead.head)
-            .then_some(ahead.commits)
+        match self.git_checkout_status()? {
+            crate::pull_request::CheckoutStatus::Unopened(commits) => Some(commits),
+            crate::pull_request::CheckoutStatus::PullRequest(_) => None,
+        }
     }
 
     /// The pull request already prefetched for the focused branch, in whatever
@@ -278,10 +293,7 @@ impl SheprdWindow {
         &self,
         input: &crate::pull_request::Input,
     ) -> Option<std::cell::Ref<'_, crate::pull_request::PullRequest>> {
-        let view = crate::pull_request::View {
-            origin: crate::pull_request::Origin::Local,
-            login: self.main_tokens()?.key(),
-        };
+        let view = self.local_pr_view()?;
         self.menu.pr_cache.peek_input(&view, input)
     }
 

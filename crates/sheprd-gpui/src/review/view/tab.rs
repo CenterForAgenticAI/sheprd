@@ -235,6 +235,21 @@ impl SheprdWindow {
             .map(|(id, _)| *id)
     }
 
+    /// Whether `command` searches a focused review's changes: a find a
+    /// review takes even in a workspace whose panes would not.
+    pub(crate) fn searches_review(
+        &self,
+        command: crate::controls::Command,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        use crate::controls::Command;
+        matches!(
+            command,
+            Command::Find | Command::FindNext | Command::FindPrevious
+        ) && self.focused_review(window, cx).is_some()
+    }
+
     /// Runs every window tick: review tabs of the focused workspace that
     /// have no state yet, such as ones restored from the last run, get one
     /// and read their changes; the state of closed tabs goes.

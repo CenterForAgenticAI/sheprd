@@ -9,6 +9,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
+    @AppStorage(AppFont.key) private var appFont = AppFont.system
+    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
     @AppStorage(LinkOpening.key) private var linkOpening = LinkOpening.sheprd
     #if DEBUG
     @State private var showingComputers = false
@@ -60,6 +62,15 @@ struct SettingsView: View {
                     Label { Text("Appearance") } icon: { SettingsIcon(symbol: "circle.lefthalf.filled", color: .blue) }
                 }
                 .pickerStyle(.menu)
+                NavigationLink {
+                    FontSettingsView(appFont: $appFont, textSize: $textSize)
+                } label: {
+                    LabeledContent {
+                        Text(appFont.title)
+                    } label: {
+                        Label { Text("Font & Text Size") } icon: { SettingsIcon(symbol: "textformat", color: .purple) }
+                    }
+                }
                 Picker(selection: $linkOpening) {
                     ForEach(LinkOpening.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -161,5 +172,62 @@ private struct ProblemRow: View {
         } icon: {
             SettingsIcon(symbol: "exclamationmark.triangle.fill", color: .orange)
         }
+    }
+}
+
+/// Settings > Font & Text Size: live-previewed system & geek monospace fonts plus text scaling.
+private struct FontSettingsView: View {
+    @Binding var appFont: AppFont
+    @Binding var textSize: AppTextSize
+
+    var body: some View {
+        List {
+            Section("Preview") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Sheprd · \(appFont.title)")
+                        .font(appFont.font(for: .headline, weight: .semibold))
+                    Text("The quick brown fox jumps over 0123456789 -> != []")
+                        .font(appFont.font(for: .subheadline))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+            Section("Text Size") {
+                Picker("Text Size", selection: $textSize) {
+                    ForEach(AppTextSize.allCases) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section("Typeface") {
+                ForEach(AppFont.allCases) { font in
+                    Button {
+                        appFont = font
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(font.title)
+                                    .font(font.font(for: .body, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                Text(font.subtitle)
+                                    .font(font.font(for: .footnote))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if appFont == font {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                                    .fontWeight(.semibold)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .navigationTitle("Font & Text Size")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

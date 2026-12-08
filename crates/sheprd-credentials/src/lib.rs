@@ -19,7 +19,11 @@ pub use credential_manager::Error as CredentialManagerError;
 pub use error::{Error, Result};
 
 use secrecy::SecretString;
-use std::{ffi::CStr, path::Path};
+use std::{
+    ffi::CStr,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use zeroize::Zeroizing;
 
 /// The largest saved record, in bytes. A file any larger is refused unread.
@@ -146,9 +150,26 @@ pub fn save_entry<E: From<Error>>(
     }
 }
 
+static SEALED: AtomicBool = AtomicBool::new(false);
+
+/// Keeps this process out of the system keyring from now on: reads find
+/// nothing and writes are refused. Sheprd's demo seals it, so a profile
+/// that must not touch the user's sign-ins cannot, whatever store a
+/// feature picks.
+pub fn seal_keyring() {
+    SEALED.store(true, Ordering::Release);
+}
+
+fn sealed() -> bool {
+    SEALED.load(Ordering::Acquire)
+}
+
 /// The keyring entry `account` under `service`, or `None` when nothing is
-/// saved or the platform has no keyring.
+/// saved, the platform has no keyring, or the keyring is sealed.
 pub fn keyring_read(service: &str, account: &str) -> Result<Option<SecretString>> {
+    if sealed() {
+        return Ok(None);
+    }
     #[cfg(target_os = "macos")]
     return keychain::read(service, account);
     #[cfg(target_os = "linux")]
@@ -171,6 +192,9 @@ pub fn keyring_save(
     token: Option<&SecretString>,
     account: &str,
 ) -> Result<()> {
+    if sealed() {
+        return Err(Error::Policy);
+    }
     #[cfg(target_os = "macos")]
     return {
         let _ = label;

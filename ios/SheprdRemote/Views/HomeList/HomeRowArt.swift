@@ -1,0 +1,204 @@
+import SheprdRemoteCore
+import SwiftUI
+import UIKit
+
+/// The pictures Home's rows show, each drawn once into a bitmap and shared
+/// by every row that shows it: an agent's tile, a status badge's disc, and
+/// the pills for pull requests and tags.
+///
+/// A row then only hands finished images to image views. Nothing is
+/// clipped, masked, or shadowed while scrolling, so Core Animation draws
+/// no layer off screen, and no shape is laid out or filled per frame.
+/// The cache is per appearance and text size; `HomeRowStyle` makes a new
+/// one when either changes.
+@MainActor
+final class HomeRowArt {
+    private let traits: UITraitCollection
+    private var tiles: [String: UIImage] = [:]
+    private var cardImage: UIImage?
+    private var buttonImages: [Bool: UIImage] = [:]
+    private var discs: [Home.AgentStatus: UIImage] = [:]
+    private var pills: [PillKey: UIImage] = [:]
+    private var symbols: [String: UIImage] = [:]
+
+    init(traits: UITraitCollection) {
+        self.traits = traits
+    }
+
+    /// The side of an agent's tile, as `AgentIcon` draws it in a row.
+    nonisolated static let tileSide: CGFloat = 28
+    /// A status badge's disc with its ring, as `StatusMark` draws it.
+    nonisolated static let discSide: CGFloat = 19
+
+    private var format: UIGraphicsImageRendererFormat {
+        let format = UIGraphicsImageRendererFormat(for: traits)
+        format.opaque = false
+        return format
+    }
+
+    /// `mark`'s logo on its brand's color, or on a plain tile, as
+    /// `AgentIcon` draws it.
+    func tile(_ mark: String, side: CGFloat = tileSide) -> UIImage {
+        let key = "\(mark)/\(side)"
+        if let tile = tiles[key] { return tile }
+        let brand: [String: UIColor] = [
+            "claude": UIColor(red: 0xD9 / 255, green: 0x64 / 255, blue: 0x3A / 255, alpha: 1),
+            "codex": UIColor(red: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255, alpha: 1),
+            "gemini": UIColor(red: 0x3B / 255, green: 0x7C / 255, blue: 0xF0 / 255, alpha: 1),
+            "copilot": UIColor(red: 0x6E / 255, green: 0x40 / 255, blue: 0xC9 / 255, alpha: 1),
+        ]
+        let fill = (brand[mark] ?? .secondarySystemFill).resolvedColor(with: traits)
+        let ink = (brand[mark] == nil ? UIColor.label : .white).resolvedColor(with: traits)
+        let logo = UIImage(named: "Agents/\(mark)")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            fill.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * 0.28).fill()
+            guard let logo, logo.size.width > 0, logo.size.height > 0 else { return }
+            let box = side * 0.62
+            let scale = min(box / logo.size.width, box / logo.size.height)
+            let size = CGSize(width: logo.size.width * scale, height: logo.size.height * scale)
+            let origin = CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2)
+            logo.withTintColor(ink, renderingMode: .alwaysOriginal).draw(in: CGRect(origin: origin, size: size))
+        }
+        tiles[key] = image
+        return image
+    }
+
+    /// A badge's disc in `status`'s color, in a ring of the row's own
+    /// color, with its white symbol, as `StatusMark` draws it. A working
+    /// agent's disc is left bare: its dots move, in a view of their own.
+    func disc(_ status: Home.AgentStatus) -> UIImage {
+        if let disc = discs[status] { return disc }
+        let side = Self.discSide
+        let ring = UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits)
+        let color = UIColor(status.color).resolvedColor(with: traits)
+        let symbol = Self.badgeSymbol(status).flatMap { status == .working ? nil : UIImage(systemName: $0, withConfiguration: Self.badgeWeight) }
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            ring.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()
+            color.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 2, y: 2, width: side - 4, height: side - 4)).fill()
+            if let symbol {
+                let size = symbol.size
+                symbol.withTintColor(.white, renderingMode: .alwaysOriginal)
+                    .draw(at: CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2))
+            }
+        }
+        discs[status] = image
+        return image
+    }
+
+    /// The symbol on `status`'s badge.
+    static func badgeSymbol(_ status: Home.AgentStatus) -> String? {
+        switch status {
+        case .blocked: "exclamationmark"
+        case .working: "ellipsis"
+        case .done: "checkmark"
+        case .idle, .unknown: nil
+        }
+    }
+
+    nonisolated static let badgeWeight = UIImage.SymbolConfiguration(pointSize: 8, weight: .black)
+
+    /// An SF Symbol painted in `color`, ready to be a layer's contents.
+    func painted(_ name: String, font: UIFont, color: UIColor, weight: UIImage.SymbolWeight = .unspecified) -> UIImage? {
+        let key = "\(name)/\(font.pointSize)/\(weight.rawValue)/painted/\(color.hash)"
+        if let painted = symbols[key] { return painted }
+        guard let symbol = symbol(name, font: font, weight: weight) else { return nil }
+        let ink = color.resolvedColor(with: traits)
+        let painted = UIGraphicsImageRenderer(size: symbol.size, format: format).image { _ in
+            symbol.withTintColor(ink, renderingMode: .alwaysOriginal).draw(at: .zero)
+        }
+        symbols[key] = painted
+        return painted
+    }
+
+    /// A question's card: rounded, edged in the color of an agent that
+    /// needs you, as `AnswerCard` draws it. It stretches to any size from
+    /// its middle, so every card shares one small bitmap.
+    func card() -> UIImage {
+        if let cardImage { return cardImage }
+        let radius: CGFloat = 22
+        let side = radius * 2 + 2
+        let fill = UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits)
+        let edge = UIColor(Home.AgentStatus.blocked.color).resolvedColor(with: traits).withAlphaComponent(0.35)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            fill.setFill()
+            UIBezierPath(roundedRect: bounds, cornerRadius: radius).fill()
+            edge.setStroke()
+            let border = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: radius - 0.5)
+            border.lineWidth = 1
+            border.stroke()
+        }
+        let card = image.resizableImage(withCapInsets: UIEdgeInsets(top: radius, left: radius, bottom: radius, right: radius))
+        cardImage = card
+        return card
+    }
+
+    /// Stretchable rounded-capsule background for question-card answer buttons.
+    /// Avoids `UIButton.Configuration.glass()` visual-effect subview hierarchies
+    /// inside recycled table cells, eliminating `prepareForReuse` visibility
+    /// cascades during fast flings.
+    func cardButton(prominent: Bool) -> UIImage {
+        if let image = buttonImages[prominent] { return image }
+        let radius: CGFloat = 18
+        let side = radius * 2 + 2
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+            if prominent {
+                UIColor(Home.AgentStatus.blocked.color).resolvedColor(with: traits).setFill()
+                UIBezierPath(roundedRect: bounds, cornerRadius: radius).fill()
+            } else {
+                UIColor.tertiarySystemFill.resolvedColor(with: traits).setFill()
+                UIBezierPath(roundedRect: bounds, cornerRadius: radius).fill()
+                UIColor.separator.resolvedColor(with: traits).withAlphaComponent(0.35).setStroke()
+                let border = UIBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: radius - 0.5)
+                border.lineWidth = 1
+                border.stroke()
+            }
+        }
+        let stretched = image.resizableImage(withCapInsets: UIEdgeInsets(top: radius, left: radius, bottom: radius, right: radius))
+        buttonImages[prominent] = stretched
+        return stretched
+    }
+
+    /// `text` on a capsule tinted with `color`, as `PullRequestPill`,
+    /// `UnopenedPill`, and `TagPill` draw it.
+    func pill(_ text: String, font: UIFont, color: UIColor, horizontal: CGFloat, vertical: CGFloat) -> UIImage {
+        let key = PillKey(text: text, color: color, font: font.fontName, size: font.pointSize, horizontal: horizontal)
+        if let pill = pills[key] { return pill }
+        let ink = color.resolvedColor(with: traits)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+        let measured = (text as NSString).size(withAttributes: attributes)
+        let size = CGSize(width: ceil(measured.width) + horizontal * 2, height: ceil(font.lineHeight) + vertical * 2)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            ink.withAlphaComponent(0.15).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2).fill()
+            (text as NSString).draw(at: CGPoint(x: horizontal, y: vertical), withAttributes: attributes)
+        }
+        pills[key] = image
+        return image
+    }
+
+    /// An SF Symbol at `font`'s size, for a text attachment or an image view.
+    func symbol(_ name: String, font: UIFont, weight: UIImage.SymbolWeight = .unspecified) -> UIImage? {
+        let key = "\(name)/\(font.pointSize)/\(weight.rawValue)"
+        if let symbol = symbols[key] { return symbol }
+        var configuration = UIImage.SymbolConfiguration(font: font)
+        if weight != .unspecified {
+            configuration = configuration.applying(UIImage.SymbolConfiguration(weight: weight))
+        }
+        let symbol = UIImage(systemName: name, withConfiguration: configuration)
+        symbols[key] = symbol
+        return symbol
+    }
+
+    private struct PillKey: Hashable {
+        let text: String
+        let color: UIColor
+        let font: String
+        let size: CGFloat
+        let horizontal: CGFloat
+    }
+}
