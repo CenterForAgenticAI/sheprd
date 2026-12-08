@@ -19,8 +19,16 @@ impl PairingWindow {
             Some((_, qr)) => qr_square(qr.clone()).into_any_element(),
             None => div()
                 .size(px(QR_SIDE))
+                .flex()
+                .items_center()
+                .justify_center()
                 .rounded(px(crate::config::corners::CONTROL))
                 .bg(rgb(theme.active))
+                .child(crate::progress::spinner(
+                    "remote-pair-qr-loader",
+                    20.,
+                    rgb(theme.subtext()),
+                ))
                 .into_any_element(),
         };
         let details = match &showing {
@@ -56,7 +64,15 @@ impl PairingWindow {
                 .children(self.pairing_link(cx))
                 .child(self.get_app_link()),
             None => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
                 .text_color(rgb(theme.subtext()))
+                .child(crate::progress::spinner(
+                    "remote-pair-asking-loader",
+                    14.,
+                    crate::menu::accent(theme),
+                ))
                 .child(fl!("remote-pair-asking")),
         };
         div()
@@ -242,6 +258,13 @@ impl PairingWindow {
                             Tone::Primary,
                             !waiting,
                         )
+                        .when(waiting, |button| {
+                            button.child(crate::progress::spinner(
+                                "remote-pair-allowing-loader",
+                                12.,
+                                crate::menu::accent(theme),
+                            ))
+                        })
                         .when(!waiting, |button| {
                             self.explicit_confirmation(button).on_click(cx.listener(
                                 |this, _, _, cx| {
@@ -275,8 +298,21 @@ impl PairingWindow {
             )
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
                     .text_color(rgb(theme.subtext()))
-                    .child(fl!("remote-pair-nearby-next")),
+                    .child(crate::progress::spinner(
+                        "remote-pair-nearby-loader",
+                        14.,
+                        crate::menu::accent(theme),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(fl!("remote-pair-nearby-next")),
+                    ),
             )
     }
 
