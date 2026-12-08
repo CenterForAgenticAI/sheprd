@@ -15,7 +15,10 @@ fn snapshot_lists_installable_agents_and_installed_non_installable_ones() {
 
     let claude = status.agents.iter().find(|a| a.id == "claude").unwrap();
     assert!(claude.installed);
-    assert!(claude.installable);
+    assert_eq!(
+        claude.installable,
+        sheprd_client::agent_manage::install::is_installable(Agent::Claude)
+    );
     assert!(!claude.auth_methods.is_empty());
 
     let codex = status.agents.iter().find(|a| a.id == "codex").unwrap();
