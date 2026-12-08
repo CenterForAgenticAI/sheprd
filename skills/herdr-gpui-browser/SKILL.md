@@ -542,6 +542,7 @@ what Sheprd shows or keeps.
 | Label related agents or worktrees for the iOS agent list | `sheprd labels add TAG`, `sheprd labels add TAG --worktree`, `sheprd labels rename OLD NEW`, `sheprd labels remove TAG` |
 | Coordinate concurrent edits or Git writes across tabs sharing a checkout (atomic multi-path claims + deadlock detection) | `sheprd lock claim PATH... --wait 60`, `sheprd lock claim --all --wait 60`, `sheprd lock release --all`, `sheprd lock list`, `sheprd lock check PATH...` |
 | Find what earlier agents learned about this repository, before a task | `sheprd memory index`, `sheprd memory search WORDS` |
+| See which chats the person started lately on this computer (often related work) | `sheprd memory recent --hours 6` |
 | Leave what you learned for the next agent in any worktree or tab | `sheprd memory add --kind gotcha TEXT` (`--branch` for this branch only) |
 | Keep a note on this worktree (repository and branch) | `sheprd notes set waiting on CI` |
 | Silence this worktree's notifications | `sheprd worktree mute` |

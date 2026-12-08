@@ -7,7 +7,7 @@ use crate::{
     cli::control::{MemoryAdd, MemoryCommand},
     control::{Error as ControlError, ErrorCode},
 };
-use sheprd_memory::{Added, Checkout, Entry, Error, Index, Memory, New, Scope};
+use sheprd_memory::{Added, Checkout, Entry, Error, Index, Memory, New, Scope, recent::Recent};
 use std::{
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -158,8 +158,40 @@ pub(in crate::control::client) fn memory(
     command: MemoryCommand,
     _: &Context,
 ) -> crate::Result<Output> {
+    // The host's, not a repository's: no checkout needed.
+    if let MemoryCommand::Recent { hours, limit } = command {
+        return recent(hours, limit);
+    }
     let (path, branch) = location()?;
     run_at(&path, branch.as_deref(), command)
+}
+
+/// The chats started on this host in the last `hours`.
+fn recent(hours: u32, limit: usize) -> crate::Result<Output> {
+    let path =
+        sheprd_memory::recent::recent_path().ok_or_else(|| failed(Error::NoStateDirectory))?;
+    recent_at(&path, hours, limit, now())
+}
+
+/// The chats started in `path` in the last `hours` at `now`.
+pub(super) fn recent_at(path: &Path, hours: u32, limit: usize, now: i64) -> crate::Result<Output> {
+    let found = if sheprd_client::private_file::check_existing(path)
+        .map_err(Error::from)
+        .map_err(failed)?
+    {
+        Recent::open(path)
+            .map_err(failed)?
+            .since(now - i64::from(hours) * 3600, limit)
+            .map_err(failed)?
+    } else {
+        Vec::new()
+    };
+    let json = serde_json::json!({ "starts": found });
+    if found.is_empty() {
+        return Ok(Output::data("No chat was started here lately", &json)?.nothing());
+    }
+    let lines: Vec<String> = found.iter().map(|start| start.line(now)).collect();
+    Output::data(lines.join("\n"), &json)
 }
 
 pub(super) fn run_at(
@@ -233,5 +265,6 @@ pub(super) fn run_at(
             }
             Ok(Output::message(format!("Forgot #{id}")))
         }
+        MemoryCommand::Recent { hours, limit } => recent(hours, limit),
     }
 }
