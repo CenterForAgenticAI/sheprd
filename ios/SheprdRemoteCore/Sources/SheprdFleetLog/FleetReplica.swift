@@ -28,13 +28,15 @@ public struct FleetReplica: Sendable {
     public let refused: Int
     public let full: Int
 
-    /// Takes `ops` (base64url) into `log`, or starts a copy from them when
-    /// there is none: only from the operation that founded `fleet`.
+    /// Takes `ops` (base64url) and an optional pruned `checkpoint` into `log`,
+    /// or starts a copy from them when there is none: only for `fleet`.
     public static func apply(
-        fleet: String, me: String, log: Data?, ops: [String], at now: Date
+        fleet: String, me: String, log: Data?, ops: [String],
+        checkpoint: API.FleetCheckpoint? = nil, at now: Date
     ) throws -> FleetReplica {
         let request = Request.Apply(
-            fleet: fleet, me: me, log: log.map(Base64URL.encode), ops: ops, nowMs: milliseconds(now)
+            fleet: fleet, me: me, log: log.map(Base64URL.encode), ops: ops,
+            checkpoint: checkpoint, nowMs: milliseconds(now)
         )
         return try FleetReplica(fleet: fleet, me: me, answer: FleetLogFFI.call(request))
     }
@@ -53,9 +55,11 @@ public struct FleetReplica: Sendable {
         return try JSONDecoder().decode(Salvaged.self, from: FleetLogFFI.call(request)).ops
     }
 
-    /// This copy with `ops` taken in.
-    public func applying(_ ops: [String], at now: Date) throws -> FleetReplica {
-        try Self.apply(fleet: fleet, me: me, log: log, ops: ops, at: now)
+    /// This copy with `ops` (and an optional pruned `checkpoint`) taken in.
+    public func applying(
+        _ ops: [String], checkpoint: API.FleetCheckpoint? = nil, at now: Date
+    ) throws -> FleetReplica {
+        try Self.apply(fleet: fleet, me: me, log: log, ops: ops, checkpoint: checkpoint, at: now)
     }
 
     /// This copy with `ops`, this phone's own, taken in, and those of them
@@ -168,8 +172,9 @@ public struct FleetReplica: Sendable {
             let me: String
             let log: String?
             let ops: [String]
+            let checkpoint: API.FleetCheckpoint?
             let nowMs: UInt64
-            enum CodingKeys: String, CodingKey { case call, fleet, me, log, ops, nowMs = "now_ms" }
+            enum CodingKeys: String, CodingKey { case call, fleet, me, log, ops, checkpoint, nowMs = "now_ms" }
         }
 
         struct Salvage: Encodable {

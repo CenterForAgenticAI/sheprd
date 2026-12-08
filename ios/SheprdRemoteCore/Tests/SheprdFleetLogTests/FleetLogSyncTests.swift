@@ -199,4 +199,30 @@ struct FleetLogSyncTests {
         #expect(outcome.replica.status.view?.hosts.contains { $0.id == vector.host } == true)
         #expect(calls.withLock { $0 } >= 2)
     }
+
+    @Test func oversizedCheckpointInSyncAnswerIsRefusedAndLeavesCopyUnchanged() async throws {
+        let vector = try Vector()
+        let now = vector.now
+        let replica = try vector.replica()
+        let fleet = vector.fleet
+        let huge = FleetClient { _, _, _ in
+            let answer: [String: Any] = [
+                "fleet": fleet,
+                "heads": [],
+                "ops": [],
+                "refused": 0,
+                "more": false,
+                "checkpoint": [
+                    "op": String(repeating: "A", count: FleetLogSync.maxCheckpointOpText + 1),
+                    "state": "AA",
+                ],
+            ]
+            return try JSONSerialization.data(withJSONObject: answer)
+        }
+        await #expect(throws: FleetLogSyncError.bounds) {
+            _ = try await FleetLogSync.run(fleet: fleet, me: vector.me, replica: replica, with: huge) { now }
+        }
+        let reopened = try FleetReplica.open(fleet: fleet, me: vector.me, log: replica.log, at: now)
+        #expect(reopened.status == replica.status)
+    }
 }

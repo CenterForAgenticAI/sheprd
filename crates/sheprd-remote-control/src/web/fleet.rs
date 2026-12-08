@@ -117,6 +117,7 @@ pub(super) async fn sync(
     }
     let heads = apply.heads().map_err(crate::fleet::Error::from)?;
     let ops = apply.ops().map_err(crate::fleet::Error::from)?;
+    let checkpoint = apply.checkpoint().map_err(crate::fleet::Error::from)?;
     if ops.iter().map(|op| op.encode().len()).sum::<usize>() > MAX_SYNC_BYTES {
         return Err(ApiError::Invalid("too many operations in one sync"));
     }
@@ -134,7 +135,7 @@ pub(super) async fn sync(
             return Err(crate::fleet::Error::Log(crate::control::fleet::Error::Fleet).into());
         }
         let now = now_ms();
-        let refused = fleet.receive(ops, now)?;
+        let refused = fleet.receive_with_checkpoint(checkpoint, ops, now)?;
         if refused > 0 {
             tracing::info!(refused, "a phone's fleet operations were refused");
         }

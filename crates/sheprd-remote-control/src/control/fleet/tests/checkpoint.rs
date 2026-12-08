@@ -104,3 +104,245 @@ fn a_checkpoint_handed_with_another_state_is_refused() {
         Error::Checkpoint
     );
 }
+
+#[test]
+fn checkpoint_draft_handles_normal_and_wide_head_sets() {
+    let (mut log, a, b) = with_history();
+    // Create > MAX_PARENTS concurrent heads by admitting additional computers
+    // and having each sign concurrently on the same parent set.
+    let mut members = vec![a.clone(), b.clone()];
+    for seed in 3..=16u8 {
+        let m = computer(seed);
+        admit(&mut log, &a, &m);
+        members.push(m);
+    }
+    // Add 3 phones as well so we have 19 members (> MAX_PARENTS = 16).
+    for seed in 20..=22u8 {
+        let p = phone(seed);
+        admit(&mut log, &a, &p);
+        members.push(p);
+    }
+    let seqs: Vec<(Device, u64)> = members
+        .iter()
+        .map(|m| (m.clone(), log.state().members[&m.id()].seq))
+        .collect();
+    let wide_parents = log.heads().to_vec();
+    let host_id = plain_host(40).id().unwrap();
+    for (idx, (m, seq)) in seqs.iter().enumerate() {
+        let body = if m.bundle.kind == Kind::Computer {
+            Body::HostAdd(plain_host(100 + idx as u8))
+        } else {
+            Body::Link(Link {
+                host: host_id,
+                device_key: uncompressed(&signing_key(200 + idx as u8)).to_vec(),
+            })
+        };
+        let op = sign_on(&log, m, &wide_parents, seq + 1, body);
+        apply(&mut log, op);
+    }
+    assert!(log.heads().len() > MAX_PARENTS);
+
+    // Drafting checkpoints in a loop collapses all heads and prunes cleanly.
+    let mut pruned = false;
+    for _ in 0..MAX_CHECKPOINTS_PER_SIGNER {
+        let cp = log.checkpoint_draft(a.id(), NOW).unwrap().sign(&a.key).unwrap();
+        let id = cp.id();
+        apply(&mut log, cp);
+        if log.prune(&id).is_ok() {
+            pruned = true;
+            break;
+        }
+    }
+    assert!(pruned);
+    assert_eq!(log.ops().count(), 0);
+    assert_eq!(log.heads().len(), 1);
+}
+
+#[test]
+fn adopt_checkpoint_syncs_peer_and_enforces_security_invariants() {
+    let (mut log_a, a, b) = with_history();
+    let c = computer(3);
+    admit(&mut log_a, &a, &c);
+    let log_b = log_a.clone();
+
+    // `a` adds a host, checkpoints, and prunes.
+    act(&mut log_a, &a, Body::HostAdd(plain_host(51)));
+    let cp_a = log_a
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut log_a, cp_a.clone());
+    log_a.prune(&cp_a.id()).unwrap();
+    let (root_a, state_a) = log_a.checkpoint_snapshot().unwrap().unwrap();
+
+    // Happy path: unpruned `log_b` adopts `log_a`'s checkpoint.
+    let mut adopted = log_b.clone();
+    assert_eq!(adopted.adopt_checkpoint(root_a.clone(), &state_a, NOW), Ok(true));
+    assert_eq!(adopted.root().map(Op::id), Some(root_a.id()));
+    assert_eq!(adopted.state(), log_a.state());
+    // Re-adopting the same root is a no-op.
+    assert_eq!(adopted.adopt_checkpoint(root_a.clone(), &state_a, NOW), Ok(false));
+
+    // Future timestamp is rejected.
+    assert_eq!(
+        log_b
+            .clone()
+            .adopt_checkpoint(root_a.clone(), &state_a, NOW - MAX_SKEW_MS - 1),
+        Err(Error::Future)
+    );
+
+    // Wrong fleet is rejected.
+    let outsider = computer(9);
+    let mut other_log = found(&outsider);
+    let other_cp = other_log
+        .checkpoint_draft(outsider.id(), NOW)
+        .unwrap()
+        .sign(&outsider.key)
+        .unwrap();
+    apply(&mut other_log, other_cp.clone());
+    other_log.prune(&other_cp.id()).unwrap();
+    let (other_root, other_state) = other_log.checkpoint_snapshot().unwrap().unwrap();
+    assert_eq!(
+        log_b.clone().adopt_checkpoint(other_root, &other_state, NOW),
+        Err(Error::Fleet)
+    );
+
+    // Stale seq (`seq <= our_signer.seq`) is ignored, never rolling back.
+    let mut ahead = adopted.clone();
+    act(&mut ahead, &a, Body::HostAdd(plain_host(52)));
+    assert_eq!(ahead.adopt_checkpoint(root_a.clone(), &state_a, NOW), Ok(false));
+    assert_eq!(ahead.ops().count(), 1);
+
+    // Removed signer / tombstone resurrection is rejected.
+    let mut b_removed_a = log_b.clone();
+    act(&mut b_removed_a, &b, remove_body(&a));
+    assert_eq!(
+        b_removed_a.adopt_checkpoint(root_a.clone(), &state_a, NOW),
+        Err(Error::Signer)
+    );
+
+    // Dropping a live removal of `c` (where `a` is still live in `log_b`) is rejected!
+    let mut b_removed_c = log_b.clone();
+    act(&mut b_removed_c, &b, remove_body(&c));
+    assert_eq!(
+        b_removed_c.adopt_checkpoint(root_a.clone(), &state_a, NOW),
+        Err(Error::Checkpoint)
+    );
+
+    // Dropping a signature-verified pending removal of `c` is also rejected!
+    let mut log_c_side = log_b.clone();
+    act(&mut log_c_side, &b, Body::HostAdd(plain_host(53)));
+    let pending_rem = sign(
+        &log_c_side,
+        &b,
+        Body::Remove(Remove {
+            member: c.id(),
+            also_members: Vec::new(),
+            also_hosts: Vec::new(),
+            reason: Reason::Compromised,
+        }),
+    );
+    let mut b_pending = log_b.clone();
+    assert_eq!(b_pending.insert(pending_rem, NOW), Ok(Inserted::Pending));
+    assert_eq!(
+        b_pending.adopt_checkpoint(root_a, &state_a, NOW),
+        Err(Error::Checkpoint)
+    );
+}
+
+#[test]
+fn concurrent_checkpoints_converge_deterministically_without_oscillation() {
+    let (mut log_a, a, b) = with_history();
+    let mut log_b = log_a.clone();
+
+    let cp_a = log_a
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut log_a, cp_a.clone());
+    log_a.prune(&cp_a.id()).unwrap();
+    let (root_a, state_a) = log_a.checkpoint_snapshot().unwrap().unwrap();
+
+    let cp_b = log_b
+        .checkpoint_draft(b.id(), NOW)
+        .unwrap()
+        .sign(&b.key)
+        .unwrap();
+    apply(&mut log_b, cp_b.clone());
+    log_b.prune(&cp_b.id()).unwrap();
+    let (root_b, state_b) = log_b.checkpoint_snapshot().unwrap().unwrap();
+
+    // Exactly one of the two concurrent checkpoints wins the tie-break.
+    let a_adopted = log_a.adopt_checkpoint(root_b, &state_b, NOW).unwrap();
+    let b_adopted = log_b.adopt_checkpoint(root_a, &state_a, NOW).unwrap();
+    assert_ne!(a_adopted, b_adopted);
+    assert_eq!(log_a.root().map(Op::id), log_b.root().map(Op::id));
+}
+
+#[test]
+fn sync_answer_includes_checkpoint_only_until_caller_knows_root() {
+    let (mut log_a, a, b) = with_history();
+    let old_heads = log_a.heads().to_vec();
+    let cp = log_a
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut log_a, cp.clone());
+    log_a.prune(&cp.id()).unwrap();
+    let after = act(&mut log_a, &b, Body::HostAdd(plain_host(60)));
+
+    // Empty heads or pre-checkpoint heads receive the checkpoint + post-root ops.
+    let ans_empty = sync::answer(&log_a, &[], 0);
+    assert!(ans_empty.checkpoint.is_some());
+    assert_eq!(ans_empty.ops.len(), 1);
+    let ans_old = sync::answer(&log_a, &old_heads, 0);
+    assert!(ans_old.checkpoint.is_some());
+    assert_eq!(ans_old.ops.len(), 1);
+
+    // Once caller names the checkpoint root, checkpoint is omitted and only
+    // post-root ops are sent.
+    let ans_root = sync::answer(&log_a, &[cp.id()], 0);
+    assert!(ans_root.checkpoint.is_none());
+    assert_eq!(ans_root.ops.len(), 1);
+
+    // Once caller names the post-root head, neither checkpoint nor ops are sent.
+    let ans_up_to_date = sync::answer(&log_a, &[after.id()], 0);
+    assert!(ans_up_to_date.checkpoint.is_none());
+    assert!(ans_up_to_date.ops.is_empty());
+}
+
+#[test]
+fn proactive_checkpoint_threshold_staggers_by_computer_rank_and_skips_phones() {
+    let (mut log, a, b) = with_history();
+    let p = phone(3);
+    admit(&mut log, &a, &p);
+    let mut ranked = [a.id(), b.id()];
+    ranked.sort();
+    let (first, second) = (ranked[0], ranked[1]);
+
+    // Fill to exact rank-0 threshold (CHECKPOINT_OPS_THRESHOLD).
+    while log.counted_ops().0 < CHECKPOINT_OPS_THRESHOLD {
+        let n = log.counted_ops().0 as u8;
+        let mut intro = plain_host(n);
+        intro.record.route = format!("r-{}", log.counted_ops().0);
+        let id = log.state().hosts.keys().next().copied().unwrap();
+        let mut rec = log.state().hosts[&id].record.clone();
+        rec.rev += 1;
+        rec.route = format!("r-{}", rec.rev);
+        act(
+            &mut log,
+            &a,
+            Body::HostSeen(HostSeen {
+                record: rec,
+                signature: None,
+            }),
+        );
+    }
+    assert!(log.needs_checkpoint());
+    assert!(log.needs_proactive_checkpoint(first));
+    assert!(!log.needs_proactive_checkpoint(second));
+    assert!(!log.needs_proactive_checkpoint(p.id()));
+}

@@ -34,11 +34,10 @@ pub enum Call {
         now: u64,
         kept: Option<u64>,
     },
-    /// Takes `ops` into the log: what a computer answered, or what this
-    /// phone signed before. With no `log` yet, `ops` must hold the
-    /// operation that founded `fleet`, the fleet this phone joined: that
-    /// is the only one it starts from, so no computer can hand it another
-    /// fleet's history.
+    /// Takes `ops` (and an optional pruned `checkpoint`) into the log: what a
+    /// computer answered, or what this phone signed before. With no `log` yet,
+    /// `ops` must hold the operation that founded `fleet` or `checkpoint` must
+    /// belong to `fleet`, so no computer can hand it another fleet's history.
     Apply {
         fleet: String,
         me: String,
@@ -46,6 +45,8 @@ pub enum Call {
         log: Option<String>,
         #[serde(default)]
         ops: Vec<String>,
+        #[serde(default)]
+        checkpoint: Option<sync::Checkpoint>,
         now_ms: u64,
     },
     /// What a computer whose heads are `heads` lacks, at most one sync's
@@ -217,16 +218,31 @@ fn handle(call: Call) -> Result<Value> {
             me,
             log,
             ops,
+            checkpoint,
             now_ms,
         } => {
             let me = sync::member(&me)?;
             let mut ops = decode(&ops, MAX_CALL_OPS)?;
+            let checkpoint = checkpoint
+                .as_ref()
+                .map(sync::Checkpoint::decode)
+                .transpose()?;
+            let mut cp_refused = 0usize;
             let mut log = match log {
-                Some(log) => open(&fleet, &log, now_ms)?,
-                None => found(&fleet, &mut ops)?,
+                Some(log) => {
+                    let mut log = open(&fleet, &log, now_ms)?;
+                    if let Some((cp, state)) = checkpoint
+                        && log.adopt_checkpoint(cp, &state, now_ms).is_err()
+                    {
+                        cp_refused = 1;
+                    }
+                    log
+                }
+                None => found_or_checkpoint(&fleet, &mut ops, checkpoint)?,
             };
             let (results, full) = log.insert_all_checked(ops, now_ms);
-            let counts = Counts::of(&results, full);
+            let mut counts = Counts::of(&results, full);
+            counts.refused += cp_refused;
             serde_json::to_value(replica(&log, &me, counts, now_ms)?)?
         }
         Call::Missing {
@@ -342,9 +358,10 @@ fn open(fleet: &str, text: &str, now_ms: u64) -> Result<Log> {
 /// start again from the founding operation.
 fn known(log: &Log) -> Vec<String> {
     let heads = log.heads().iter().copied();
+    let root = log.root().map(Op::id);
     let latest = log.missing_for(&[]).into_iter().rev().map(Op::id);
     let mut known: Vec<OpId> = Vec::with_capacity(MAX_SYNC_HEADS);
-    for id in heads.chain(latest) {
+    for id in heads.chain(root).chain(latest) {
         if known.len() == MAX_SYNC_HEADS {
             break;
         }
@@ -355,14 +372,28 @@ fn known(log: &Log) -> Vec<String> {
     known.iter().map(ToString::to_string).collect()
 }
 
-/// A new log, from the operation in `ops` that founded `fleet`.
-fn found(fleet: &str, ops: &mut Vec<Op>) -> Result<Log> {
+/// A new log, from the operation in `ops` that founded `fleet`, or from a
+/// pruned checkpoint belonging to `fleet`.
+fn found_or_checkpoint(
+    fleet: &str,
+    ops: &mut Vec<Op>,
+    checkpoint: Option<(Op, Vec<u8>)>,
+) -> Result<Log> {
     let fleet = sync::fleet(fleet)?;
-    let position = ops
+    if let Some(position) = ops
         .iter()
         .position(|op| matches!(op.body(), Body::Found(_)) && op.id().0 == fleet.0)
-        .ok_or(Error::Unfounded)?;
-    Ok(Log::found(ops.swap_remove(position))?)
+    {
+        return Ok(Log::found(ops.swap_remove(position))?);
+    }
+    let Some((cp, state)) = checkpoint else {
+        return Err(Error::Unfounded);
+    };
+    let log = Log::from_checkpoint(cp, &state)?;
+    if log.fleet() != fleet {
+        return Err(Error::OtherFleet);
+    }
+    Ok(log)
 }
 
 fn decode(ops: &[String], max: usize) -> Result<Vec<Op>> {

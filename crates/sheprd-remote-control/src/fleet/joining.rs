@@ -30,6 +30,13 @@ pub(crate) fn fleet_of(op: &Op) -> FleetId {
     }
 }
 
+/// Operations and an optional pruned checkpoint belonging to one fleet.
+#[derive(Default)]
+struct FleetParts {
+    checkpoint: Option<(Op, Vec<u8>)>,
+    ops: Vec<Op>,
+}
+
 impl Fleet {
     /// Adds `ops` to the histories `inner` keeps of the fleets they belong
     /// to, with no log yet. The first history that admits this computer,
@@ -44,29 +51,34 @@ impl Fleet {
     pub(super) fn join_parts(
         &self,
         inner: &mut Inner,
+        checkpoint: Option<(Op, Vec<u8>)>,
         ops: Vec<Op>,
         caller: &[OpId],
         rejoin: Option<FleetId>,
         now_ms: u64,
     ) -> Result<Option<(Log, usize)>> {
-        let mut by_fleet: BTreeMap<FleetId, Vec<Op>> = BTreeMap::new();
+        let mut by_fleet: BTreeMap<FleetId, FleetParts> = BTreeMap::new();
+        if let Some((cp, state)) = checkpoint {
+            let fleet = cp.unsigned().fleet;
+            by_fleet.entry(fleet).or_default().checkpoint = Some((cp, state));
+        }
         for op in ops {
-            by_fleet.entry(fleet_of(&op)).or_default().push(op);
+            by_fleet.entry(fleet_of(&op)).or_default().ops.push(op);
         }
         let mut refused = BTreeMap::new();
         let mut approve_host = None;
-        for (fleet, ops) in by_fleet {
+        for (fleet, FleetParts { checkpoint, ops }) in by_fleet {
             let explicit_host = rejoin == Some(fleet);
             let blocked = inner
                 .scrubbed
                 .is_some_and(|scrubbed| scrubbed.blocks_host(fleet));
             if blocked && !explicit_host {
-                refused.insert(fleet, ops.len());
+                refused.insert(fleet, ops.len() + usize::from(checkpoint.is_some()));
                 continue;
             }
-            let count = ops.len();
+            let count = ops.len() + usize::from(checkpoint.is_some());
             let kept = inner.joining.remove(&fleet).map(|joining| joining.log);
-            match join(kept, ops, now_ms) {
+            match join(kept, checkpoint, ops, now_ms) {
                 Ok((log, failed)) => {
                     refused.insert(fleet, failed);
                     if explicit_host && blocked {
@@ -80,7 +92,7 @@ impl Fleet {
                         },
                     );
                 }
-                // Nothing that founds it, here or kept: dropped.
+                // Nothing that founds or checkpoints it, here or kept: dropped.
                 Err(Error::NotAdmitted) => {
                     refused.insert(fleet, count);
                 }
@@ -155,23 +167,37 @@ impl Fleet {
     }
 }
 
-/// The history of a fleet being joined, `joining` so far with `ops` added:
-/// a founding operation starts it anew unless it founded `joining`, and
-/// with neither there is nothing to join (`Error::NotAdmitted`).
-fn join(joining: Option<Log>, mut ops: Vec<Op>, now_ms: u64) -> Result<(Log, usize)> {
+/// The history of a fleet being joined, `joining` so far with an optional
+/// `checkpoint` and `ops` added: a founding operation or checkpoint snapshot
+/// starts it anew when none is held, and with neither there is nothing to join
+/// (`Error::NotAdmitted`).
+fn join(
+    joining: Option<Log>,
+    checkpoint: Option<(Op, Vec<u8>)>,
+    mut ops: Vec<Op>,
+    now_ms: u64,
+) -> Result<(Log, usize)> {
     let found = ops
         .iter()
         .position(|op| matches!(op.body(), Body::Found(_)));
-    let mut log = match (joining, found) {
-        (Some(log), Some(found)) if log.fleet().0 == ops[found].id().0 => {
+    let mut refused = 0usize;
+    let mut log = match (joining, found, checkpoint) {
+        (Some(log), Some(found), _) if log.fleet().0 == ops[found].id().0 => {
             ops.swap_remove(found);
             log
         }
-        (_, Some(found)) => Log::found(ops.swap_remove(found))?,
-        (Some(log), None) => log,
-        (None, None) => return Err(Error::NotAdmitted),
+        (_, Some(found), _) => Log::found(ops.swap_remove(found))?,
+        (Some(mut log), None, Some((cp, state))) => {
+            if log.adopt_checkpoint(cp, &state, now_ms).is_err() {
+                refused += 1;
+            }
+            log
+        }
+        (None, None, Some((cp, state))) => Log::from_checkpoint(cp, &state)?,
+        (Some(log), None, None) => log,
+        (None, None, None) => return Err(Error::NotAdmitted),
     };
-    let refused = log
+    refused += log
         .insert_all(ops, now_ms)
         .iter()
         .filter(|(_, result)| result.is_err())

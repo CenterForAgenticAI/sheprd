@@ -36,6 +36,8 @@ mod bluetooth;
 #[cfg(unix)]
 mod catch_up;
 #[cfg(unix)]
+mod checkpoint;
+#[cfg(unix)]
 mod earlier_shapes;
 #[cfg(unix)]
 mod flood;

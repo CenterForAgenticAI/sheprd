@@ -306,3 +306,114 @@ fn the_phone_names_shared_history_beside_heads_a_computer_lacks() {
         .collect();
     assert!(fleet.log.missing_for(&heads).is_empty());
 }
+
+#[test]
+fn a_phone_bootstraps_and_adopts_pruned_checkpoints() {
+    let mut fleet = Fleet::new();
+    let old_replica = fleet.replica();
+
+    // Computer `a` checkpoints, prunes, and signs a new host addition after.
+    let cp = fleet
+        .log
+        .checkpoint_draft(fleet.a.id(), NOW)
+        .unwrap()
+        .sign(&fleet.a.key)
+        .unwrap();
+    let cp_id = cp.id();
+    fleet.log.insert(cp, NOW).unwrap();
+    fleet.log.prune(&cp_id).unwrap();
+    let extra_host = sheprd_host(77, HostKind::Sheprd);
+    let extra_host_id = extra_host.id().unwrap().to_string();
+    let post_op = act(&mut fleet.log, &fleet.a.clone(), Body::HostAdd(extra_host));
+    let (root, state) = fleet.log.checkpoint_snapshot().unwrap().unwrap();
+    let checkpoint = sync::Checkpoint::encode(&root, &state);
+
+    // 1. Fresh phone (`log: None`) bootstraps from checkpoint + post-checkpoint op.
+    let fresh = ok(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": sync::encode_ops([&post_op]),
+        "checkpoint": checkpoint,
+        "now_ms": NOW,
+    }));
+    assert_eq!(fresh["refused"], 0);
+    assert_eq!(fresh["status"]["join"], "member");
+    assert!(
+        fresh["status"]["view"]["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["id"] == extra_host_id.as_str())
+    );
+    let known: Vec<String> = serde_json::from_value(fresh["known"].clone()).unwrap();
+    assert!(
+        known.contains(&cp_id.to_string()),
+        "known must include checkpoint root id so computer does not resend it"
+    );
+
+    // 2. Existing unpruned phone adopts the pruned checkpoint + post-checkpoint op.
+    let updated = ok(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "log": log_of(&old_replica),
+        "ops": sync::encode_ops([&post_op]),
+        "checkpoint": checkpoint,
+        "now_ms": NOW,
+    }));
+    assert_eq!(updated["refused"], 0);
+    assert!(
+        updated["status"]["view"]["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["id"] == extra_host_id.as_str())
+    );
+
+    // 3. Another fleet's checkpoint is refused on bootstrap (`other_fleet`)
+    //    and counted as refused on an existing replica (`refused == 1`).
+    let stranger = computer(9);
+    let found = Unsigned {
+        fleet: FleetId([0; 32]),
+        signer: stranger.id(),
+        seq: 1,
+        issued_ms: NOW,
+        parents: Vec::new(),
+        body: Body::Found(stranger.bundle.clone()),
+    }
+    .sign(&stranger.key)
+    .unwrap();
+    let mut other = Log::found(found).unwrap();
+    let other_cp = other
+        .checkpoint_draft(stranger.id(), NOW)
+        .unwrap()
+        .sign(&stranger.key)
+        .unwrap();
+    let other_cp_id = other_cp.id();
+    other.insert(other_cp, NOW).unwrap();
+    other.prune(&other_cp_id).unwrap();
+    let (other_root, other_state) = other.checkpoint_snapshot().unwrap().unwrap();
+    let bad_cp = sync::Checkpoint::encode(&other_root, &other_state);
+
+    let err = refused(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": [],
+        "checkpoint": bad_cp,
+        "now_ms": NOW,
+    }));
+    assert_eq!(err["kind"], "other_fleet");
+
+    let rejected = ok(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "log": log_of(&old_replica),
+        "ops": [],
+        "checkpoint": bad_cp,
+        "now_ms": NOW,
+    }));
+    assert_eq!(rejected["refused"], 1);
+}

@@ -264,6 +264,18 @@ extension API {
         public let ops: [String]
     }
 
+    /// A pruned checkpoint operation and the canonical state bytes it commits
+    /// to, both base64url-encoded.
+    public struct FleetCheckpoint: Codable, Equatable, Sendable {
+        public let op: String
+        public let state: String
+
+        public init(op: String, state: String) {
+            self.op = op
+            self.state = state
+        }
+    }
+
     /// What a sync came to: the computer's heads, and what the phone lacks.
     public struct FleetApplied: Decodable, Equatable, Sendable {
         public let fleet: String
@@ -271,8 +283,9 @@ extension API {
         public let ops: [String]
         public let refused: Int
         public let more: Bool
+        public let checkpoint: FleetCheckpoint?
 
-        enum CodingKeys: String, CodingKey { case fleet, heads, ops, refused, more }
+        enum CodingKeys: String, CodingKey { case fleet, heads, ops, refused, more, checkpoint }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -281,6 +294,7 @@ extension API {
             ops = try c.decodeIfPresent([String].self, forKey: .ops) ?? []
             refused = try c.decodeIfPresent(Int.self, forKey: .refused) ?? 0
             more = try c.decodeIfPresent(Bool.self, forKey: .more) ?? false
+            checkpoint = try c.decodeIfPresent(FleetCheckpoint.self, forKey: .checkpoint)
         }
     }
 

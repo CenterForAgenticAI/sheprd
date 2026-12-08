@@ -26,21 +26,21 @@ pub enum Inserted {
 /// The fleet log.
 #[derive(Clone, Debug)]
 pub struct Log {
-    fleet: FleetId,
+    pub(super) fleet: FleetId,
     /// The checkpoint the log was pruned to, which every kept operation
     /// descends from, and the state it names.
-    root: Option<Op>,
-    base: State,
+    pub(super) root: Option<Op>,
+    pub(super) base: State,
     /// The checkpoint signer's sequence number in the state `root` names:
     /// `base` counts the checkpoint itself, the state it names does not.
     root_seq: u64,
-    ops: BTreeMap<OpId, Op>,
+    pub(super) ops: BTreeMap<OpId, Op>,
     /// Operations waiting for parents, with when each arrived.
     /// Keyed by signature as well as id, which does not cover it: a copy
     /// with a damaged signature cannot stand in for the genuine one.
     pending: BTreeMap<(OpId, RawSignature), (Op, u64)>,
-    state: State,
-    heads: Vec<OpId>,
+    pub(super) state: State,
+    pub(super) heads: Vec<OpId>,
     /// Operations whose check passed, which never changes.
     checked: HashSet<OpId>,
     /// Operations just added whose signature `forged` checked, while they
@@ -895,11 +895,11 @@ impl Log {
         Ok(())
     }
 
-    fn graph(&self) -> Result<Graph<'_>> {
+    pub(super) fn graph(&self) -> Result<Graph<'_>> {
         Graph::new(&self.ops, self.root.as_ref().map(Op::id))
     }
 
-    fn folder<'g, 'a>(&'g self, graph: &'g Graph<'a>) -> Result<Folder<'g, 'a>> {
+    pub(super) fn folder<'g, 'a>(&'g self, graph: &'g Graph<'a>) -> Result<Folder<'g, 'a>> {
         Folder::new(graph, &self.base, self.fleet, &self.checked, &self.signed)
     }
 }

@@ -133,12 +133,19 @@ data class FleetSyncRequest(
 )
 
 @Serializable
+data class FleetCheckpoint(
+    val op: String,
+    val state: String,
+)
+
+@Serializable
 data class FleetSyncApplied(
     val fleet: String,
     val heads: List<String> = emptyList(),
     val ops: List<String> = emptyList(),
     val refused: Int = 0,
     val more: Boolean = false,
+    val checkpoint: FleetCheckpoint? = null,
 )
 
 /** One vouched host from `GET /api/v2/hosts` (`crates/sheprd-remote-control/src/web/hosts.rs`). */

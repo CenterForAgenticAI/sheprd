@@ -15,6 +15,10 @@ public enum FleetLogSync {
     public static let maxAnswerOps = 4096
     /// The base64url text of one answer's operations: 256 KiB, and room.
     public static let maxAnswerText = 512 * 1024
+    /// Maximum base64url length of a checkpoint operation (`MAX_OP = 16 KiB`).
+    public static let maxCheckpointOpText = 16 * 1024 / 3 * 4 + 4
+    /// Maximum base64url length of a checkpoint state (`MAX_STATE = 8 MiB`).
+    public static let maxCheckpointStateText = 8 * 1024 * 1024 / 3 * 4 + 4
 
     public struct Outcome: Sendable {
         public let replica: FleetReplica
@@ -70,6 +74,20 @@ public enum FleetLogSync {
             return progressed
         }
 
+        mutating func advance(checkpoint: API.FleetCheckpoint?) -> Bool {
+            guard let checkpoint,
+                  let data = Base64URL.decode(checkpoint.op),
+                  let op = try? Fleet.Op.decode(data),
+                  let id = try? op.id().hexString.lowercased(),
+                  !seen.contains(id),
+                  seen.count < FleetLogSync.maxSeen
+            else { return false }
+            seen.insert(id)
+            heads.insert(id)
+            trim()
+            return true
+        }
+
         func bounded(limit: Int = FleetLogSync.maxHeads) -> [String] {
             let observed = heads.filter { seen.contains($0) }.sorted()
             if observed.count >= limit {
@@ -113,7 +131,7 @@ public enum FleetLogSync {
             let answer = try await client.sync(ops, heads: replica.known, fleet: fleet)
             try check(answer, fleet: fleet)
             refused += answer.refused
-            replica = try replica.applying(answer.ops, at: now())
+            replica = try replica.applying(answer.ops, checkpoint: answer.checkpoint, at: now())
             let moved = answer.heads != heads
             heads = answer.heads
             pushFrontier.merge(heads)
@@ -143,15 +161,19 @@ public enum FleetLogSync {
             let answer = try await client.sync([], heads: frontier.bounded(), fleet: fleet)
             try check(answer, fleet: fleet)
             heads = answer.heads
-            let next = try replica.map { try $0.applying(answer.ops, at: now()) }
-                ?? FleetReplica.apply(fleet: fleet, me: me, log: nil, ops: answer.ops, at: now())
+            let next = try replica.map { try $0.applying(answer.ops, checkpoint: answer.checkpoint, at: now()) }
+                ?? FleetReplica.apply(
+                    fleet: fleet, me: me, log: nil, ops: answer.ops,
+                    checkpoint: answer.checkpoint, at: now()
+                )
             replica = next
             // Only advance the frontier when every refusal was a verified
             // capacity refusal (`full`): forged or invalid operations must
             // never count as progress, while a full log still advances past
             // ordinary operations to receive later removals.
             guard next.refused <= next.full else { break }
-            let progressed = frontier.advance(answer.ops)
+            let cpProgressed = frontier.advance(checkpoint: answer.checkpoint)
+            let progressed = frontier.advance(answer.ops) || cpProgressed
             frontier.merge(next.known)
             // Stop once the computer has no more pages or repeats operations
             // already seen in this exchange.
@@ -165,6 +187,11 @@ public enum FleetLogSync {
         guard answer.ops.count <= maxAnswerOps,
               answer.ops.reduce(0, { $0 + $1.utf8.count }) <= maxAnswerText
         else { throw FleetLogSyncError.bounds }
+        if let checkpoint = answer.checkpoint {
+            guard checkpoint.op.utf8.count <= maxCheckpointOpText,
+                  checkpoint.state.utf8.count <= maxCheckpointStateText
+            else { throw FleetLogSyncError.bounds }
+        }
     }
 }
 
