@@ -367,11 +367,32 @@ fn entry_view(entry: &Entry, focus: bool) -> Markup {
             author,
             image,
             caption,
-        } => html! {
-            img class={ "rounded-xl max-h-80 " @if *author == Author::User { "self-end" } }
-                src={ "data:" (image.kind.mime()) ";base64," (image.data) }
-                alt=(caption.as_deref().unwrap_or("Picture"));
-        },
+        } => {
+            let src = format!("data:{};base64,{}", image.kind.mime(), image.data);
+            let filename = image_download_name(caption.as_deref(), image.kind);
+            let (title, detail) = caption
+                .as_deref()
+                .map(split_caption)
+                .unwrap_or((None, None));
+            html! {
+                figure class={ "inline-flex flex-col rounded-xl overflow-hidden border border-line bg-card max-w-full " @if *author == Author::User { "self-end" } } {
+                    @if let Some(title) = title {
+                        figcaption class="px-3 py-1.5 border-b border-line text-xs" {
+                            div class="font-medium" { (title) }
+                            @if let Some(detail) = detail {
+                                div class="text-muted mt-0.5" { (detail) }
+                            }
+                        }
+                    }
+                    img class="max-h-80 object-contain"
+                        src=(src)
+                        alt=(caption.as_deref().unwrap_or("Picture"));
+                    div class="flex justify-end px-2.5 py-1 border-t border-line text-[11px]" {
+                        a class="text-muted underline" href=(src) download=(filename) { "Download" }
+                    }
+                }
+            }
+        }
         // A sub-agent's own steps stay inside its call.
         EntryKind::Tool(tool) if tool.parent.is_some() => html! {},
         EntryKind::Tool(tool) => tool_view(tool),
@@ -410,7 +431,16 @@ fn tool_view(tool: &Tool) -> Markup {
                             @for line in new.lines() { span class="text-green" { "+ " (line) "\n" } }
                         }
                     },
-                    ToolContent::Image { image } => img class="rounded-lg mt-2 max-h-64" src={ "data:" (image.kind.mime()) ";base64," (image.data) } alt="Picture";,
+                    ToolContent::Image { image } => {
+                        @let src = format!("data:{};base64,{}", image.kind.mime(), image.data);
+                        @let filename = image_download_name(None, image.kind);
+                        figure class="inline-flex flex-col rounded-lg overflow-hidden border border-line mt-2" {
+                            img class="max-h-64 object-contain" src=(src) alt="Picture";
+                            div class="flex justify-end px-2 py-0.5 border-t border-line text-[11px]" {
+                                a class="text-muted underline" href=(src) download=(filename) { "Download" }
+                            }
+                        }
+                    }
                     ToolContent::Terminal { .. } => p class="text-xs text-muted mt-2" { "Terminal output is shown in the pane." },
                 }
             }
@@ -533,4 +563,51 @@ pub(crate) fn chat_history(view: &View) -> Markup {
             @for entry in &view.transcript.entries[..start] { (entry_view(entry, false)) }
         }
     }
+}
+
+fn split_caption(caption: &str) -> (Option<&str>, Option<&str>) {
+    let mut parts = caption.splitn(2, '\n');
+    let first = parts.next().map(str::trim).filter(|text| !text.is_empty());
+    let rest = parts.next().map(str::trim).filter(|text| !text.is_empty());
+    match (first, rest) {
+        (Some(title), detail) => (Some(title), detail),
+        (None, Some(detail)) => (Some(detail), None),
+        (None, None) => (None, None),
+    }
+}
+
+fn image_download_name(caption: Option<&str>, kind: sheprd_chat_protocol::ImageType) -> String {
+    let ext = match kind {
+        sheprd_chat_protocol::ImageType::Gif => "gif",
+        sheprd_chat_protocol::ImageType::Jpeg => "jpg",
+        sheprd_chat_protocol::ImageType::Png => "png",
+        sheprd_chat_protocol::ImageType::Webp => "webp",
+    };
+    let stem = caption
+        .and_then(|text| split_caption(text).0)
+        .map(|title| {
+            let mut out = String::new();
+            let mut dash = false;
+            for ch in title.chars() {
+                if out.len() >= 64 {
+                    break;
+                }
+                if ch.is_ascii_alphanumeric() {
+                    if dash && !out.is_empty() {
+                        out.push('-');
+                    }
+                    dash = false;
+                    out.push(ch.to_ascii_lowercase());
+                } else if !out.is_empty() {
+                    dash = true;
+                }
+            }
+            while out.ends_with('-') {
+                out.pop();
+            }
+            out
+        })
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "image".to_owned());
+    format!("{stem}.{ext}")
 }

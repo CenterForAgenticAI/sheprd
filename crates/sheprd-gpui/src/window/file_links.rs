@@ -387,6 +387,182 @@ impl SheprdWindow {
         })
         .detach();
     }
+
+    /// Saves a copy of the local file `link` names to a user-chosen path,
+    /// under the same symlink and network-share checks as opening it.
+    pub(crate) fn download_file_link(&mut self, link: FileLink, cx: &mut Context<Self>) {
+        let selection_epoch = self.selection_epoch;
+        let found = cx.background_executor().spawn(async move {
+            let home = crate::config::home().ok();
+            regular_file(&link.resolve(home.as_deref())?)
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(found) = found.await else {
+                tracing::debug!("Downloaded file path is not a readable regular file");
+                return;
+            };
+            let source = match found {
+                Ok(real) => real,
+                Err(path) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.selection_epoch == selection_epoch {
+                            this.show_flash(
+                                super::flash::Flash::warning(
+                                    crate::Error::LinkedFileMissing { path }.to_string(),
+                                ),
+                                cx,
+                            );
+                        }
+                    });
+                    return;
+                }
+            };
+            let filename = crate::chat::view::viewer::assets::saved_name(&source);
+            let directory = crate::chat::view::viewer::assets::downloads_dir();
+            let picker = this
+                .update(cx, |this, cx| {
+                    (this.selection_epoch == selection_epoch)
+                        .then(|| cx.prompt_for_new_path(&directory, Some(&filename)))
+                })
+                .ok()
+                .flatten();
+            let Some(picker) = picker else {
+                return;
+            };
+            let dest = match picker.await {
+                Ok(Ok(Some(dest))) => dest,
+                Ok(Ok(None)) => return,
+                Err(_) | Ok(Err(_)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.show_flash(
+                            super::flash::Flash::warning(crate::i18n::fl!(
+                                "chat-asset-no-save-dialog"
+                            )),
+                            cx,
+                        );
+                    });
+                    return;
+                }
+            };
+            let target = dest.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if source == target {
+                        return Ok(());
+                    }
+                    std::fs::copy(&source, &target).map(|_| ())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    let name = crate::chat::view::viewer::assets::saved_name(&dest);
+                    this.show_flash(
+                        super::flash::Flash::success(crate::i18n::fl!(
+                            "chat-asset-saved",
+                            name = name
+                        )),
+                        cx,
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(kind = ?error.kind(), "Saving chat file failed");
+                    this.show_flash(
+                        super::flash::Flash::warning(crate::i18n::fl!(
+                            "chat-asset-save-failed",
+                            error = error.kind().to_string()
+                        )),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Copies the local file `link` names to the system pasteboard so it can
+    /// be pasted into Finder, Slack, Mail, or another chat.
+    pub(crate) fn copy_file_link(&mut self, link: FileLink, cx: &mut Context<Self>) {
+        let selection_epoch = self.selection_epoch;
+        let found = cx.background_executor().spawn(async move {
+            let home = crate::config::home().ok();
+            regular_file(&link.resolve(home.as_deref())?)
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(found) = found.await else {
+                tracing::debug!("Copied file path is not a readable regular file");
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.selection_epoch != selection_epoch {
+                    return;
+                }
+                let real = match found {
+                    Ok(real) => real,
+                    Err(path) => {
+                        this.show_flash(
+                            super::flash::Flash::warning(
+                                crate::Error::LinkedFileMissing { path }.to_string(),
+                            ),
+                            cx,
+                        );
+                        return;
+                    }
+                };
+                copy_file_to_clipboard(&real, cx);
+                this.show_flash(
+                    super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+}
+
+fn copy_file_to_clipboard(path: &Path, cx: &mut Context<SheprdWindow>) {
+    #[cfg(test)]
+    {
+        cx.write_to_clipboard(gpui::ClipboardItem {
+            entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+                vec![path.to_owned()].into(),
+            ))],
+        });
+        return;
+    }
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        if !crate::window::clipboard::write::write_file_macos(path) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
+        }
+    }
+    #[cfg(all(target_os = "linux", not(test)))]
+    {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
+        let owned = path.to_owned();
+        cx.background_executor()
+            .spawn(async move {
+                let _ = crate::window::clipboard::write::write_file_linux(&owned);
+            })
+            .detach();
+    }
+    #[cfg(all(not(any(target_os = "macos", target_os = "linux")), not(test)))]
+    {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
+    }
+}
+
+/// The real path of a regular file at `path`, or `Err(path)` when nothing is
+/// there. `None` for directories, symlinks to shares, or unreadable paths.
+fn regular_file(path: &Path) -> Option<Result<PathBuf, PathBuf>> {
+    match real_path(path) {
+        Ok(real) => std::fs::metadata(&real)
+            .ok()
+            .filter(Metadata::is_file)
+            .map(|_| Ok(real)),
+        Err(Unresolved::Missing) => Some(Err(path.to_owned())),
+        Err(_) => None,
+    }
 }
 
 /// The real path to select for `path`, or `Err(path)` when nothing is there.

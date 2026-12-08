@@ -351,10 +351,20 @@ chat-file-open = Open
 # Selects the attachment in Finder (macOS) or its folder elsewhere.
 chat-file-reveal = Show in Finder
 chat-file-reveal-folder = Show in Folder
+chat-file-download = Download
+chat-file-copy = Copy
+chat-file-copied = File copied
 chat-file-on-host = File on the agent’s computer
 
 chat-viewer-previous = Previous
 chat-viewer-next = Next
+chat-viewer-copy = Copy
+chat-viewer-download = Download
+chat-viewer-copied = Image copied
+chat-viewer-position = { $index } / { $total }
+chat-asset-saved = Saved { $name }
+chat-asset-save-failed = Could not save file: { $error }
+chat-asset-no-save-dialog = Could not open the save dialog
 
 chat-open-message-text = Open full message as a text file
 chat-message-file-error = Could not save the message as a text file: { $error }
