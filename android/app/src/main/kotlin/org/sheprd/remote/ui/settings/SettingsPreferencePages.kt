@@ -312,11 +312,13 @@ internal fun ChatsSettingsPage(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                SettingsStatusPill(
-                                    text = sc.trigger,
-                                    color = SettingsAccents.Chats,
-                                    monospace = true,
-                                )
+                                if (sc.trigger.isNotBlank()) {
+                                    SettingsStatusPill(
+                                        text = sc.trigger,
+                                        color = SettingsAccents.Chats,
+                                        monospace = true,
+                                    )
+                                }
                                 if (sc.pinned) {
                                     SettingsStatusPill(
                                         text = "Pinned",
