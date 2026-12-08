@@ -37,6 +37,7 @@ mod plain;
 pub(crate) mod removals;
 pub(crate) mod scrub;
 mod store;
+mod store_retained;
 pub(crate) mod suspensions;
 
 pub(crate) use checkpoint::RetainedRemoval;
@@ -234,6 +235,14 @@ pub(crate) struct Inner {
     /// (`seq == 0`), so delayed joins still verify their join signature across
     /// checkpoints.
     pub(crate) retained_admissions: BTreeMap<MemberId, Op>,
+    /// Retained phone-signed `Body::Link` proofs for live `state.links` entries
+    /// so peers adopting a checkpoint can verify each link against the phone's
+    /// key.
+    pub(crate) retained_links: BTreeMap<(MemberId, HostId), Op>,
+    /// Retained member-signed `Body::Rotate` proofs for live rotated bundles so
+    /// peers adopting a checkpoint can verify each rotation against the
+    /// member's key.
+    pub(crate) retained_rotations: BTreeMap<MemberId, Op>,
 }
 
 impl Fleet {
@@ -439,6 +448,8 @@ impl Fleet {
         }
         let kept_removals = inner.retained_removals.clone();
         let kept_admissions = inner.retained_admissions.clone();
+        let kept_links = inner.retained_links.clone();
+        let kept_rotations = inner.retained_rotations.clone();
         if pruned {
             checkpoint::retain_before_prune(&mut inner, &before, &draft, self.me);
         } else {
@@ -452,6 +463,8 @@ impl Fleet {
             inner.last_seq = kept_seq;
             inner.retained_removals = kept_removals;
             inner.retained_admissions = kept_admissions;
+            inner.retained_links = kept_links;
+            inner.retained_rotations = kept_rotations;
             return Err(error);
         }
         drop(inner);
@@ -706,8 +719,8 @@ impl Fleet {
         };
         let mut applied = sync::answer(log, &heads, refused).with_full(full);
         if let Some(cp) = applied.checkpoint.take() {
-            applied.checkpoint =
-                Some(cp.with_admissions(checkpoint::encoded_admissions(&inner, log)));
+            let (admissions, links, rotations) = checkpoint::encoded_proofs(&inner, log);
+            applied.checkpoint = Some(Box::new(cp.with_proofs(admissions, links, rotations)));
         }
         Ok(applied)
     }

@@ -409,7 +409,7 @@ async fn take_log(
             return Ok(());
         }
         let more = part.more;
-        pulled.record_checkpoint(part.checkpoint.as_ref());
+        pulled.record_checkpoint(part.checkpoint.as_deref());
         pulled.record_encoded(&part.ops);
         let kept = applied(
             client,

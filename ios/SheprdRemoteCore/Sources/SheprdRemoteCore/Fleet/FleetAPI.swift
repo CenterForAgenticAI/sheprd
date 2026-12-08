@@ -275,16 +275,26 @@ extension API {
     }
 
     /// A pruned checkpoint operation and the canonical state bytes it commits
-    /// to, both base64url-encoded.
+    /// to, both base64url-encoded, plus optional retained proof operations.
     public struct FleetCheckpoint: Codable, Equatable, Sendable {
         public let op: String
         public let state: String
         public let admissions: [String]?
+        public let links: [String]?
+        public let rotations: [String]?
 
-        public init(op: String, state: String, admissions: [String]? = nil) {
+        public init(
+            op: String,
+            state: String,
+            admissions: [String]? = nil,
+            links: [String]? = nil,
+            rotations: [String]? = nil
+        ) {
             self.op = op
             self.state = state
             self.admissions = admissions
+            self.links = links
+            self.rotations = rotations
         }
     }
 

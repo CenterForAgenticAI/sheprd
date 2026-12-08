@@ -204,7 +204,7 @@ async fn take_over(
             return Ok(());
         }
         let more = part.more;
-        pulled.record_checkpoint(part.checkpoint.as_ref());
+        pulled.record_checkpoint(part.checkpoint.as_deref());
         pulled.record_encoded(&part.ops);
         let kept = flows::applied(
             client,

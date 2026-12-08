@@ -24,6 +24,10 @@ pub(crate) struct Joining {
     /// checkpoint snapshot while joining, so delayed joins still verify the
     /// joiner's own signature.
     pub(crate) admissions: Vec<Op>,
+    /// Retained `Body::Link` proofs received alongside a checkpoint snapshot.
+    pub(crate) links: Vec<Op>,
+    /// Retained `Body::Rotate` proofs received alongside a checkpoint snapshot.
+    pub(crate) rotations: Vec<Op>,
 }
 
 /// The fleet `op` belongs to: the one it founds, or the one it names.
@@ -39,6 +43,8 @@ pub(crate) fn fleet_of(op: &Op) -> FleetId {
 struct FleetParts {
     checkpoint: Option<(Op, Vec<u8>)>,
     admissions: Vec<Op>,
+    links: Vec<Op>,
+    rotations: Vec<Op>,
     ops: Vec<Op>,
 }
 
@@ -67,12 +73,16 @@ impl Fleet {
             op: cp,
             state,
             admissions,
+            links,
+            rotations,
         }) = checkpoint
         {
             let fleet = cp.unsigned().fleet;
             let entry = by_fleet.entry(fleet).or_default();
             entry.checkpoint = Some((cp, state));
             entry.admissions = admissions;
+            entry.links = links;
+            entry.rotations = rotations;
         }
         for op in ops {
             by_fleet.entry(fleet_of(&op)).or_default().ops.push(op);
@@ -84,6 +94,8 @@ impl Fleet {
             FleetParts {
                 checkpoint,
                 admissions,
+                links,
+                rotations,
                 ops,
             },
         ) in by_fleet
@@ -102,28 +114,37 @@ impl Fleet {
                 .as_ref()
                 .map(|j| j.admissions.clone())
                 .unwrap_or_default();
+            let mut kept_links = prev.as_ref().map(|j| j.links.clone()).unwrap_or_default();
+            let mut kept_rotations = prev
+                .as_ref()
+                .map(|j| j.rotations.clone())
+                .unwrap_or_default();
             let kept = prev.map(|joining| joining.log);
-            match join(kept, checkpoint, ops, now_ms) {
+            match join(kept, checkpoint, &links, &rotations, ops, now_ms) {
                 Ok((log, failed)) => {
                     refused.insert(fleet, failed);
                     if explicit_host && blocked {
                         approve_host = Some(fleet);
                     }
-                    for op in admissions {
-                        if kept_admissions.len() < sync::MAX_CHECKPOINT_ADMISSIONS
-                            && !kept_admissions
-                                .iter()
-                                .any(|existing| existing.id() == op.id())
-                        {
-                            kept_admissions.push(op);
-                        }
-                    }
+                    extend_unique(
+                        &mut kept_admissions,
+                        admissions,
+                        sync::MAX_CHECKPOINT_ADMISSIONS,
+                    );
+                    extend_unique(&mut kept_links, links, sync::MAX_CHECKPOINT_LINKS);
+                    extend_unique(
+                        &mut kept_rotations,
+                        rotations,
+                        sync::MAX_CHECKPOINT_ROTATIONS,
+                    );
                     inner.joining.insert(
                         fleet,
                         Joining {
                             log,
                             touched_ms: now_ms,
                             admissions: kept_admissions,
+                            links: kept_links,
+                            rotations: kept_rotations,
                         },
                     );
                 }
@@ -197,11 +218,25 @@ impl Fleet {
             store::save_hosted(&self.state_dir, &fleet.to_string())?;
             self.hosted.store(true, Ordering::SeqCst);
         }
-        checkpoint::merge_admissions(inner, &joining.log, joining.admissions);
+        checkpoint::merge_proofs(
+            inner,
+            &joining.log,
+            joining.admissions,
+            joining.links,
+            joining.rotations,
+        );
         Ok(Some((
             joining.log,
             refused.get(&fleet).copied().unwrap_or(0),
         )))
+    }
+}
+
+fn extend_unique(target: &mut Vec<Op>, incoming: Vec<Op>, limit: usize) {
+    for op in incoming {
+        if target.len() < limit && !target.iter().any(|existing| existing.id() == op.id()) {
+            target.push(op);
+        }
     }
 }
 
@@ -212,6 +247,8 @@ impl Fleet {
 fn join(
     joining: Option<Log>,
     checkpoint: Option<(Op, Vec<u8>)>,
+    link_proofs: &[Op],
+    rotation_proofs: &[Op],
     mut ops: Vec<Op>,
     now_ms: u64,
 ) -> Result<(Log, usize)> {
@@ -226,7 +263,10 @@ fn join(
         }
         (_, Some(found), _) => Log::found(ops.swap_remove(found))?,
         (Some(mut log), None, Some((cp, state))) => {
-            if log.adopt_checkpoint(cp, &state, now_ms).is_err() {
+            if log
+                .adopt_checkpoint_with_proofs(cp, &state, link_proofs, rotation_proofs, now_ms)
+                .is_err()
+            {
                 refused += 1;
             }
             log

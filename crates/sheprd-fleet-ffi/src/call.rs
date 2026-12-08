@@ -225,20 +225,32 @@ fn handle(call: Call) -> Result<Value> {
             let mut ops = decode(&ops, MAX_CALL_OPS)?;
             let checkpoint = checkpoint
                 .as_ref()
-                .map(sync::Checkpoint::decode)
+                .map(sync::Checkpoint::decode_full)
                 .transpose()?;
             let mut cp_refused = 0usize;
             let mut log = match log {
                 Some(log) => {
                     let mut log = open(&fleet, &log, now_ms)?;
-                    if let Some((cp, state)) = checkpoint
-                        && log.adopt_checkpoint(cp, &state, now_ms).is_err()
+                    if let Some(decoded) = checkpoint
+                        && log
+                            .adopt_checkpoint_with_proofs(
+                                decoded.op,
+                                &decoded.state,
+                                &decoded.links,
+                                &decoded.rotations,
+                                now_ms,
+                            )
+                            .is_err()
                     {
                         cp_refused = 1;
                     }
                     log
                 }
-                None => found_or_checkpoint(&fleet, &mut ops, checkpoint)?,
+                None => found_or_checkpoint(
+                    &fleet,
+                    &mut ops,
+                    checkpoint.map(|decoded| (decoded.op, decoded.state)),
+                )?,
             };
             let (results, full) = log.insert_all_checked(ops, now_ms);
             let mut counts = Counts::of(&results, full);

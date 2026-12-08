@@ -1,5 +1,5 @@
-//! Checkpoint wire payload and retained admission proof verification for
-//! [`super::sync`].
+//! Checkpoint wire payload and retained admission/link/rotation proof
+//! verification for [`super::sync`].
 
 use super::{Body, Error, Kind, Log, MemberId, Op, Result, sync};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -8,13 +8,20 @@ use serde::{Deserialize, Serialize};
 /// Maximum retained `Body::Admit` operations attached to a checkpoint snapshot
 /// (at most one per live member).
 pub const MAX_CHECKPOINT_ADMISSIONS: usize = super::MAX_COMPUTERS + super::MAX_PHONES;
+/// Maximum retained `Body::Link` operations attached to a checkpoint snapshot.
+pub const MAX_CHECKPOINT_LINKS: usize = 256;
+/// Maximum retained `Body::Rotate` operations attached to a checkpoint snapshot
+/// (at most one per live member).
+pub const MAX_CHECKPOINT_ROTATIONS: usize = super::MAX_COMPUTERS + super::MAX_PHONES;
 
-/// Decoded pruned checkpoint snapshot and any retained admission proofs.
+/// Decoded pruned checkpoint snapshot and its retained cryptographic proofs.
 #[derive(Clone, Debug)]
 pub struct DecodedCheckpoint {
     pub op: Op,
     pub state: Vec<u8>,
     pub admissions: Vec<Op>,
+    pub links: Vec<Op>,
+    pub rotations: Vec<Op>,
 }
 
 /// A pruned checkpoint operation and the canonical state bytes it commits to,
@@ -29,6 +36,16 @@ pub struct Checkpoint {
     /// pending, so delayed joiners can still verify their own join signature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub admissions: Vec<String>,
+    /// Retained phone-signed `Body::Link` operations backing active entries in
+    /// `state.links`, so adopting peers verify every new/changed phone device
+    /// key against the phone's own signature.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<String>,
+    /// Retained member-signed `Body::Rotate` operations backing rotated
+    /// bundles in `state.members`, so adopting peers verify every changed
+    /// member bundle against the member's own signature.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rotations: Vec<String>,
 }
 
 impl Checkpoint {
@@ -39,13 +56,23 @@ impl Checkpoint {
             op: URL_SAFE_NO_PAD.encode(root.encode()),
             state: URL_SAFE_NO_PAD.encode(state),
             admissions: Vec::new(),
+            links: Vec::new(),
+            rotations: Vec::new(),
         }
     }
 
-    /// Attaches retained `Body::Admit` operations (base64url) to this snapshot.
+    /// Attaches retained `Body::Admit`, `Body::Link`, and `Body::Rotate`
+    /// proofs (base64url) to this snapshot.
     #[must_use]
-    pub fn with_admissions(mut self, admissions: Vec<String>) -> Self {
+    pub fn with_proofs(
+        mut self,
+        admissions: Vec<String>,
+        links: Vec<String>,
+        rotations: Vec<String>,
+    ) -> Self {
         self.admissions = admissions;
+        self.links = links;
+        self.rotations = rotations;
         self
     }
 
@@ -70,19 +97,33 @@ impl Checkpoint {
         Ok((op, state))
     }
 
-    /// Decodes any retained admission operations attached to this snapshot,
-    /// enforcing [`MAX_CHECKPOINT_ADMISSIONS`] and [`super::MAX_OP`].
-    pub fn decode_admissions(&self) -> Result<Vec<Op>> {
-        if self.admissions.len() > MAX_CHECKPOINT_ADMISSIONS {
+    /// Decodes the checkpoint snapshot together with all retained proofs,
+    /// enforcing every count and byte bound before allocation.
+    pub fn decode_full(&self) -> Result<DecodedCheckpoint> {
+        let (op, state) = self.decode()?;
+        let admissions = decode_bounded(&self.admissions, MAX_CHECKPOINT_ADMISSIONS)?;
+        let links = decode_bounded(&self.links, MAX_CHECKPOINT_LINKS)?;
+        let rotations = decode_bounded(&self.rotations, MAX_CHECKPOINT_ROTATIONS)?;
+        Ok(DecodedCheckpoint {
+            op,
+            state,
+            admissions,
+            links,
+            rotations,
+        })
+    }
+}
+
+fn decode_bounded(encoded: &[String], max_count: usize) -> Result<Vec<Op>> {
+    if encoded.len() > max_count {
+        return Err(Error::Bounds);
+    }
+    for text in encoded {
+        if text.len() > super::MAX_OP / 3 * 4 + 4 {
             return Err(Error::Bounds);
         }
-        for text in &self.admissions {
-            if text.len() > super::MAX_OP / 3 * 4 + 4 {
-                return Err(Error::Bounds);
-            }
-        }
-        sync::decode_ops(&self.admissions)
     }
+    sync::decode_ops(encoded)
 }
 
 /// Whether `log` admits `member`, either via an in-log `Body::Admit` operation

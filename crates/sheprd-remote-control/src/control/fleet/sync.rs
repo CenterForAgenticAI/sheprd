@@ -11,15 +11,15 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 
 pub use super::sync_checkpoint::{
-    Checkpoint, DecodedCheckpoint, MAX_CHECKPOINT_ADMISSIONS, admits_with_evidence,
+    Checkpoint, DecodedCheckpoint, MAX_CHECKPOINT_ADMISSIONS, MAX_CHECKPOINT_LINKS,
+    MAX_CHECKPOINT_ROTATIONS, admits_with_evidence,
 };
 
 /// The most operation bytes one answer carries before saying `more`.
 pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
 /// Base64url headroom for a single pruned checkpoint snapshot (`op` + `state`
-/// + retained admission proofs).
-const MAX_CHECKPOINT_WIRE_BYTES: usize =
-    super::MAX_STATE / 3 * 4 + (MAX_CHECKPOINT_ADMISSIONS + 1) * (super::MAX_OP / 3 * 4 + 4) + 1024;
+/// + retained admission/link/rotation proofs; stays inside `MAX_FRAME_SIZE`).
+const MAX_CHECKPOINT_WIRE_BYTES: usize = super::MAX_STATE / 3 * 4 + 2 * 1024 * 1024;
 /// The largest `fleet apply` request or answer read, including a checkpoint
 /// snapshot when a peer catches up from a pruned log.
 pub const MAX_REQUEST_BYTES: usize = MAX_CHECKPOINT_WIRE_BYTES + 2 * MAX_ANSWER_BYTES + 64 * 1024;
@@ -56,7 +56,7 @@ pub struct Apply {
     /// Pruned checkpoint snapshot, when the sender's log is pruned past the
     /// receiver's known heads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkpoint: Option<Checkpoint>,
+    pub checkpoint: Option<Box<Checkpoint>>,
     /// A fresh random value the answering computer signs with its
     /// certificate authority ([`Proof`]), so the caller knows it is a host
     /// the fleet holds before sending it anything.
@@ -125,7 +125,7 @@ pub struct Applied {
     /// Pruned checkpoint snapshot, sent when this log is pruned to a
     /// checkpoint and the caller named no operation held here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkpoint: Option<Checkpoint>,
+    pub checkpoint: Option<Box<Checkpoint>>,
 }
 
 /// What a computer answering a `fleet apply` signs: the domain, the
@@ -205,23 +205,17 @@ impl Apply {
 
     /// The checkpoint snapshot, read when present.
     pub fn checkpoint(&self) -> Result<Option<(Op, Vec<u8>)>> {
-        self.checkpoint.as_ref().map(Checkpoint::decode).transpose()
+        self.checkpoint
+            .as_deref()
+            .map(Checkpoint::decode)
+            .transpose()
     }
 
-    /// The checkpoint snapshot and any retained admission proofs, read when
-    /// present.
+    /// The checkpoint snapshot and any retained proofs, read when present.
     pub fn checkpoint_with_admissions(&self) -> Result<Option<DecodedCheckpoint>> {
         self.checkpoint
-            .as_ref()
-            .map(|cp| {
-                let (op, state) = cp.decode()?;
-                let admissions = cp.decode_admissions()?;
-                Ok(DecodedCheckpoint {
-                    op,
-                    state,
-                    admissions,
-                })
-            })
+            .as_deref()
+            .map(Checkpoint::decode_full)
             .transpose()
     }
 }
@@ -237,7 +231,7 @@ pub fn answer(log: &Log, caller_heads: &[OpId], refused: usize) -> Applied {
             bytes = bytes
                 .saturating_add(root.encode().len())
                 .saturating_add(state.len());
-            Some(Checkpoint::encode(&root, &state))
+            Some(Box::new(Checkpoint::encode(&root, &state)))
         } else {
             None
         }

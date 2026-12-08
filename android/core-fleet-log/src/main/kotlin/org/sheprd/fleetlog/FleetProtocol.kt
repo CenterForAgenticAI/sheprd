@@ -138,6 +138,8 @@ data class FleetCheckpoint(
     val op: String,
     val state: String,
     val admissions: List<String> = emptyList(),
+    val links: List<String> = emptyList(),
+    val rotations: List<String> = emptyList(),
 )
 
 @Serializable

@@ -303,13 +303,13 @@ fn adopt_checkpoint_refuses_dropping_unseen_access_rotate_and_host_ops() {
     // `plan_checkpoint_adoption` with `Some(b.id())` plans rebasing `b`'s own op,
     // while `Some(c.id())` still refuses because `b != c`.
     let (_, own) = with_deny
-        .plan_checkpoint_adoption(root_a.clone(), &state_a, Some(b.id()), NOW)
+        .plan_checkpoint_adoption(root_a.clone(), &state_a, &[], &[], Some(b.id()), NOW)
         .unwrap()
         .unwrap();
     assert_eq!(own.len(), 1);
     assert_eq!(
         with_deny
-            .plan_checkpoint_adoption(root_a.clone(), &state_a, Some(c.id()), NOW)
+            .plan_checkpoint_adoption(root_a.clone(), &state_a, &[], &[], Some(c.id()), NOW)
             .unwrap_err(),
         Error::Checkpoint
     );
@@ -338,23 +338,244 @@ fn adopt_checkpoint_refuses_dropping_unseen_access_rotate_and_host_ops() {
         Err(Error::Checkpoint)
     );
 
-    // 4. Concurrent checkpoints that did not see each other: both refuse to drop
-    //    each other's state rather than silently discarding unseen ops.
-    let mut log_b = log_base;
-    let cp_b = log_b
+    // 4a. Concurrent checkpoints on identical history converge deterministically
+    //     (exactly one peer adopts the other, zero errors, identical root).
+    let mut log_b_same = log_base.clone();
+    let cp_b = log_b_same
         .checkpoint_draft(b.id(), NOW)
         .unwrap()
         .sign(&b.key)
         .unwrap();
-    apply(&mut log_b, cp_b.clone());
-    log_b.prune(&cp_b.id()).unwrap();
-    let (root_b, state_b) = log_b.checkpoint_snapshot().unwrap().unwrap();
+    apply(&mut log_b_same, cp_b.clone());
+    log_b_same.prune(&cp_b.id()).unwrap();
+    let (root_b, state_b) = log_b_same.checkpoint_snapshot().unwrap().unwrap();
+    let a_adopted = log_a
+        .clone()
+        .adopt_checkpoint(root_b.clone(), &state_b, NOW)
+        .unwrap();
+    let b_adopted = log_b_same
+        .clone()
+        .adopt_checkpoint(root_a.clone(), &state_a, NOW)
+        .unwrap();
+    assert_ne!(
+        a_adopted, b_adopted,
+        "identical-history concurrent checkpoints must break ties deterministically"
+    );
+    let mut a_conv = log_a.clone();
+    let mut b_conv = log_b_same.clone();
+    a_conv.adopt_checkpoint(root_b, &state_b, NOW).unwrap();
+    b_conv
+        .adopt_checkpoint(root_a.clone(), &state_a, NOW)
+        .unwrap();
+    assert_eq!(a_conv.root().map(Op::id), b_conv.root().map(Op::id));
+
+    // 4b. Concurrent checkpoints where one peer is strictly ahead converge:
+    //     the lagging pruned peer adopts the ahead peer's checkpoint.
+    let mut log_b_ahead = log_base.clone();
+    act(&mut log_b_ahead, &b, Body::HostAdd(plain_host(71)));
+    let cp_b_ahead = log_b_ahead
+        .checkpoint_draft(b.id(), NOW)
+        .unwrap()
+        .sign(&b.key)
+        .unwrap();
+    apply(&mut log_b_ahead, cp_b_ahead.clone());
+    log_b_ahead.prune(&cp_b_ahead.id()).unwrap();
+    let (root_ahead, state_ahead) = log_b_ahead.checkpoint_snapshot().unwrap().unwrap();
     assert_eq!(
-        log_a.adopt_checkpoint(root_b, &state_b, NOW),
+        log_a
+            .clone()
+            .adopt_checkpoint(root_ahead, &state_ahead, NOW),
+        Ok(true)
+    );
+    assert_eq!(
+        log_b_ahead.adopt_checkpoint(root_a, &state_a, NOW),
+        Err(Error::Checkpoint)
+    );
+
+    // 4c. Genuinely divergent concurrent checkpoints (each baked in different
+    //     unseen ops) still refuse to drop each other's state.
+    let mut log_a_div = log_base.clone();
+    act(&mut log_a_div, &a, Body::HostAdd(plain_host(72)));
+    let cp_a_div = log_a_div
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut log_a_div, cp_a_div.clone());
+    log_a_div.prune(&cp_a_div.id()).unwrap();
+    let (root_a_div, state_a_div) = log_a_div.checkpoint_snapshot().unwrap().unwrap();
+
+    let mut log_b_div = log_base;
+    act(&mut log_b_div, &b, Body::HostAdd(plain_host(73)));
+    let cp_b_div = log_b_div
+        .checkpoint_draft(b.id(), NOW)
+        .unwrap()
+        .sign(&b.key)
+        .unwrap();
+    apply(&mut log_b_div, cp_b_div.clone());
+    log_b_div.prune(&cp_b_div.id()).unwrap();
+    let (root_b_div, state_b_div) = log_b_div.checkpoint_snapshot().unwrap().unwrap();
+    assert_eq!(
+        log_a_div.adopt_checkpoint(root_b_div, &state_b_div, NOW),
         Err(Error::Checkpoint)
     );
     assert_eq!(
-        log_b.adopt_checkpoint(root_a, &state_a, NOW),
+        log_b_div.adopt_checkpoint(root_a_div, &state_a_div, NOW),
+        Err(Error::Checkpoint)
+    );
+}
+
+#[test]
+fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
+    let (mut log_a, a, b) = with_history();
+    let p = phone(4);
+    admit(&mut log_a, &a, &p);
+    let log_b = log_a.clone();
+    let host_id = a.bundle.host.as_ref().unwrap().id().unwrap();
+
+    // 1. Forged phone link (compromised computer `a` inserts a fake device key
+    //    into `state.links` without `p`'s signature) MUST be rejected.
+    let mut forged_link_state = log_a.state().clone();
+    forged_link_state
+        .links
+        .insert((p.id(), host_id), uncompressed(&signing_key(99)).to_vec());
+    let forged_link_bytes = forged_link_state.encode().unwrap();
+    let forged_link_cp = log_a
+        .draft(
+            a.id(),
+            NOW,
+            Body::Checkpoint(forged_link_state.hash().unwrap()),
+        )
+        .sign(&a.key)
+        .unwrap();
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            forged_link_cp,
+            &forged_link_bytes,
+            &[],
+            &[],
+            NOW
+        ),
+        Err(Error::Checkpoint)
+    );
+
+    // Genuine phone-signed `Body::Link` passes when supplied in `link_proofs`,
+    // and is rejected when the proof is omitted.
+    let mut with_link = log_a.clone();
+    let link_op = act(
+        &mut with_link,
+        &p,
+        Body::Link(Link {
+            host: host_id,
+            device_key: uncompressed(&signing_key(88)).to_vec(),
+        }),
+    );
+    let cp_link = with_link
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut with_link, cp_link.clone());
+    with_link.prune(&cp_link.id()).unwrap();
+    let (root_link, state_link) = with_link.checkpoint_snapshot().unwrap().unwrap();
+    assert_eq!(
+        log_b
+            .clone()
+            .adopt_checkpoint_with_proofs(root_link.clone(), &state_link, &[], &[], NOW),
+        Err(Error::Checkpoint)
+    );
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            root_link,
+            &state_link,
+            std::slice::from_ref(&link_op),
+            &[],
+            NOW,
+        ),
+        Ok(true)
+    );
+
+    // 2. Forged member bundle rotation (compromised `a` replaces `b`'s SSH key
+    //    without `b`'s signature) MUST be rejected.
+    let mut forged_rot_state = log_a.state().clone();
+    {
+        let member_b = forged_rot_state.members.get_mut(&b.id()).unwrap();
+        member_b.bundle.ssh = Some("ssh-ed25519 AAAAattackerkey".into());
+        member_b.seq += 1;
+        member_b.rotated = member_b.seq;
+    }
+    let forged_rot_bytes = forged_rot_state.encode().unwrap();
+    let forged_rot_cp = log_a
+        .draft(
+            a.id(),
+            NOW,
+            Body::Checkpoint(forged_rot_state.hash().unwrap()),
+        )
+        .sign(&a.key)
+        .unwrap();
+    assert_eq!(
+        log_b
+            .clone()
+            .adopt_checkpoint_with_proofs(forged_rot_cp, &forged_rot_bytes, &[], &[], NOW),
+        Err(Error::Checkpoint)
+    );
+
+    // Genuine `b`-signed `Body::Rotate` passes when supplied in `rotation_proofs`,
+    // and is rejected when omitted.
+    let mut with_rot = log_a.clone();
+    let mut rotated_bundle = b.bundle.clone();
+    rotated_bundle.ssh = Some("ssh-ed25519 AAAAlegitrotated".into());
+    let rot_op = act(&mut with_rot, &b, Body::Rotate(rotated_bundle));
+    let cp_rot = with_rot
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut with_rot, cp_rot.clone());
+    with_rot.prune(&cp_rot.id()).unwrap();
+    let (root_rot, state_rot) = with_rot.checkpoint_snapshot().unwrap().unwrap();
+    assert_eq!(
+        log_b
+            .clone()
+            .adopt_checkpoint_with_proofs(root_rot.clone(), &state_rot, &[], &[], NOW),
+        Err(Error::Checkpoint)
+    );
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            root_rot,
+            &state_rot,
+            &[],
+            std::slice::from_ref(&rot_op),
+            NOW,
+        ),
+        Ok(true)
+    );
+
+    // 3. Forged CA-signed host record (tampered route without a valid CA
+    //    signature) MUST be rejected.
+    let mut forged_host_state = log_a.state().clone();
+    {
+        let host = forged_host_state.hosts.get_mut(&host_id).unwrap();
+        host.record.rev += 1;
+        host.record.route = "evil-route".into();
+    }
+    let forged_host_bytes = forged_host_state.encode().unwrap();
+    let forged_host_cp = log_a
+        .draft(
+            a.id(),
+            NOW,
+            Body::Checkpoint(forged_host_state.hash().unwrap()),
+        )
+        .sign(&a.key)
+        .unwrap();
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            forged_host_cp,
+            &forged_host_bytes,
+            &[],
+            &[],
+            NOW
+        ),
         Err(Error::Checkpoint)
     );
 }

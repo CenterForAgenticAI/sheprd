@@ -21,6 +21,10 @@ public enum FleetLogSync {
     public static let maxCheckpointStateText = 8 * 1024 * 1024 / 3 * 4 + 4
     /// Maximum retained admission proofs carried beside a checkpoint snapshot.
     public static let maxCheckpointAdmissions = 32
+    /// Maximum retained phone link proofs carried beside a checkpoint snapshot.
+    public static let maxCheckpointLinks = 256
+    /// Maximum retained member rotation proofs carried beside a checkpoint snapshot.
+    public static let maxCheckpointRotations = 32
 
     public struct Outcome: Sendable {
         public let replica: FleetReplica
@@ -199,10 +203,16 @@ public enum FleetLogSync {
         else { throw FleetLogSyncError.bounds }
         if let checkpoint = answer.checkpoint {
             let admissions = checkpoint.admissions ?? []
+            let links = checkpoint.links ?? []
+            let rotations = checkpoint.rotations ?? []
             guard checkpoint.op.utf8.count <= maxCheckpointOpText,
                   checkpoint.state.utf8.count <= maxCheckpointStateText,
                   admissions.count <= maxCheckpointAdmissions,
-                  admissions.allSatisfy({ $0.utf8.count <= maxCheckpointOpText })
+                  admissions.allSatisfy({ $0.utf8.count <= maxCheckpointOpText }),
+                  links.count <= maxCheckpointLinks,
+                  links.allSatisfy({ $0.utf8.count <= maxCheckpointOpText }),
+                  rotations.count <= maxCheckpointRotations,
+                  rotations.allSatisfy({ $0.utf8.count <= maxCheckpointOpText })
             else { throw FleetLogSyncError.bounds }
         }
     }

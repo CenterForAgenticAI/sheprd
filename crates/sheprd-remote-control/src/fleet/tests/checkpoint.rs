@@ -120,7 +120,7 @@ async fn full_log_auto_checkpoints_before_admit_and_joiner_syncs_from_checkpoint
                 now,
             )
             .unwrap();
-        let cp_id = Frontier::summarize_checkpoint(answer.checkpoint.as_ref());
+        let cp_id = Frontier::summarize_checkpoint(answer.checkpoint.as_deref());
         let page = Frontier::summarize(&answer.ops);
         let kept = b
             .fleet
@@ -291,7 +291,7 @@ async fn suspended_signers_checkpoint_is_refused() {
         .apply(
             &Apply {
                 fleet: Some(fleet_id),
-                checkpoint: Some(sync::Checkpoint::encode(&cp, &state)),
+                checkpoint: Some(Box::new(sync::Checkpoint::encode(&cp, &state))),
                 ..Apply::default()
             },
             now,
@@ -375,7 +375,7 @@ async fn checkpoint_replay_preserves_local_changes_and_refuses_dropping_third_pa
         .apply(
             &Apply {
                 fleet: Some(fleet_id.clone()),
-                checkpoint: Some(sync::Checkpoint::encode(&cp, &state)),
+                checkpoint: Some(Box::new(sync::Checkpoint::encode(&cp, &state))),
                 ..Apply::default()
             },
             now,
@@ -458,7 +458,7 @@ async fn checkpoint_replay_preserves_local_changes_and_refuses_dropping_third_pa
         .apply(
             &Apply {
                 fleet: Some(a2.view().fleet),
-                checkpoint: Some(sync::Checkpoint::encode(&cp2, &state2)),
+                checkpoint: Some(Box::new(sync::Checkpoint::encode(&cp2, &state2))),
                 ..Apply::default()
             },
             now,
@@ -585,4 +585,295 @@ async fn delayed_join_completes_after_multiple_checkpoints_prune_admit() {
     assert_eq!(applied.refused, 0);
     assert_eq!(b.view().fleet, fleet_id);
     assert!(b.view().members.iter().any(|m| m.id == b.me()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_allow_does_not_override_checkpoint_deny_on_rebase() {
+    let (a, b, c) = idle().await;
+    let now = now_ms();
+    let fleet_id = a.view().fleet;
+
+    let shared = plain_host(95);
+    let shared_id = shared.id().unwrap();
+    a.ask(Ask::AddHost {
+        intro: sync::text(&shared.to_bytes().unwrap()),
+        deny: Vec::new(),
+    });
+    for node in [&b, &c] {
+        node.fleet.receive(a.ops(), now).unwrap();
+    }
+
+    // While disconnected from `a`, `b` signs an `Access { allow: true }` for `c`
+    // (for instance re-allowing `c` on a stale view). Concurrently, `a` revokes
+    // `c`'s access (`allow: false`) and checkpoints & prunes.
+    b.ask(Ask::Access {
+        host: shared_id.to_string(),
+        member: c.me(),
+        allow: true,
+    });
+    a.ask(Ask::Access {
+        host: shared_id.to_string(),
+        member: c.me(),
+        allow: false,
+    });
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+
+    let from_a = a
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    let applied = b
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id),
+                heads: from_a.heads,
+                ops: from_a.ops,
+                checkpoint: from_a.checkpoint,
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(applied.refused, 0);
+    assert!(
+        !b.fleet
+            .inner()
+            .log
+            .as_ref()
+            .unwrap()
+            .state()
+            .allowed(&shared_id, &c.fleet.me()),
+        "concurrent allow must never restore access revoked in the adopted checkpoint"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_identical_and_ahead_checkpoints_converge_between_daemons() {
+    let (a, b, _c) = idle().await;
+    let now = now_ms();
+    let fleet_id = a.view().fleet;
+
+    // Both `a` and `b` independently checkpoint identical history.
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    assert_eq!(b.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    assert_ne!(
+        a.fleet.inner().log.as_ref().unwrap().root().map(Op::id),
+        b.fleet.inner().log.as_ref().unwrap().root().map(Op::id)
+    );
+
+    // Syncing both ways converges deterministically to the same checkpoint root.
+    let from_a = a
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    let on_b = b
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                heads: from_a.heads,
+                ops: from_a.ops,
+                checkpoint: from_a.checkpoint,
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(on_b.refused, 0);
+    let on_a = a
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                heads: on_b.heads,
+                ops: on_b.ops,
+                checkpoint: on_b.checkpoint,
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(on_a.refused, 0);
+    assert_eq!(
+        a.fleet.inner().log.as_ref().unwrap().root().map(Op::id),
+        b.fleet.inner().log.as_ref().unwrap().root().map(Op::id)
+    );
+
+    // Now `a` advances with a new host and checkpoints again: `b` adopts `a`'s
+    // newer checkpoint cleanly.
+    let newer = plain_host(96);
+    let newer_id = newer.id().unwrap();
+    a.ask(Ask::AddHost {
+        intro: sync::text(&newer.to_bytes().unwrap()),
+        deny: Vec::new(),
+    });
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    let from_a2 = a
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    let on_b2 = b
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id),
+                heads: from_a2.heads,
+                ops: from_a2.ops,
+                checkpoint: from_a2.checkpoint,
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(on_b2.refused, 0);
+    assert!(
+        b.fleet
+            .inner()
+            .log
+            .as_ref()
+            .unwrap()
+            .state()
+            .hosts
+            .contains_key(&newer_id)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checkpoint_sync_carries_retained_link_and_rotation_proofs_across_restart() {
+    let (a, b, c) = idle().await;
+    let now = now_ms();
+    let fleet_id = a.view().fleet;
+    let fleet_typed = a.fleet.inner().log.as_ref().unwrap().fleet();
+
+    // Admit a phone on `a`, let it sign a `Body::Link`, and let `b` rotate its
+    // SSH key — all without `c` seeing those operations yet.
+    let phone_key = SigningKey::from_slice(&[77; 32]).unwrap();
+    let phone_bundle = crate::control::fleet::Bundle {
+        key: phone_key
+            .verifying_key()
+            .to_sec1_point(true)
+            .as_bytes()
+            .try_into()
+            .unwrap(),
+        kind: crate::control::fleet::Kind::Phone,
+        name: "Phone".into(),
+        dial: [0x02; 33],
+        tunnel: [78; 32],
+        ssh: None,
+        host: None,
+    };
+    let phone_id = phone_bundle.id();
+    let join_sig: p256::ecdsa::Signature = {
+        use p256::ecdsa::signature::Signer as _;
+        phone_key.sign(&phone_bundle.join_message(&fleet_typed).unwrap())
+    };
+    let join_sig_bytes: [u8; 64] = join_sig.to_bytes().into();
+    a.fleet
+        .sign(
+            Body::Admit(crate::control::fleet::Admit {
+                bundle: phone_bundle,
+                joiner_signature: join_sig_bytes,
+                method: Method::Ssh,
+            }),
+            now,
+        )
+        .unwrap();
+    let a_host_id = a.fleet.inner().log.as_ref().unwrap().state().members[&a.fleet.me()]
+        .bundle
+        .host
+        .as_ref()
+        .unwrap()
+        .id()
+        .unwrap();
+    let device_key: Vec<u8> = SigningKey::from_slice(&[79; 32])
+        .unwrap()
+        .verifying_key()
+        .to_sec1_point(false)
+        .as_bytes()
+        .to_vec();
+    let link_op = a
+        .fleet
+        .inner()
+        .log
+        .as_ref()
+        .unwrap()
+        .draft(
+            phone_id,
+            now,
+            Body::Link(crate::control::fleet::Link {
+                host: a_host_id,
+                device_key: device_key.clone(),
+            }),
+        )
+        .sign(&phone_key)
+        .unwrap();
+    assert_eq!(a.fleet.receive(vec![link_op], now).unwrap(), 0);
+
+    let mut rotated_b = b.fleet.inner().log.as_ref().unwrap().state().members[&b.fleet.me()]
+        .bundle
+        .clone();
+    rotated_b.ssh = Some(format!(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{}",
+        "R".repeat(43)
+    ));
+    let expected_ssh = rotated_b.ssh.clone();
+    let rot_op = b.fleet.sign(Body::Rotate(rotated_b), now).unwrap();
+    assert_eq!(a.fleet.receive(vec![rot_op], now).unwrap(), 0);
+
+    // `a` checkpoints & prunes, then reloads from disk to verify retained
+    // link and rotation proofs survive persistence.
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    let reloaded_a = Fleet::load(a.dir.path(), now).unwrap();
+
+    // `c` (which never saw the link or rotation) syncs from `reloaded_a` and
+    // verifies both proofs while adopting the checkpoint.
+    let from_a = reloaded_a
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    let cp = from_a.checkpoint.as_ref().unwrap();
+    assert!(!cp.links.is_empty());
+    assert!(!cp.rotations.is_empty());
+    let on_c = c
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id),
+                heads: from_a.heads,
+                ops: from_a.ops,
+                checkpoint: from_a.checkpoint,
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(on_c.refused, 0);
+    let c_inner = c.fleet.inner();
+    let c_state = c_inner.log.as_ref().unwrap().state();
+    assert_eq!(c_state.links.get(&(phone_id, a_host_id)), Some(&device_key));
+    assert_eq!(c_state.members[&b.fleet.me()].bundle.ssh, expected_ssh);
 }

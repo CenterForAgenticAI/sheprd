@@ -238,7 +238,7 @@ async fn hand_over_with(
             ));
         }
         let more = part.more;
-        let cp_progressed = sync::Frontier::summarize_checkpoint(part.checkpoint.as_ref())
+        let cp_progressed = sync::Frontier::summarize_checkpoint(part.checkpoint.as_deref())
             .is_some_and(|id| frontier.advance_checkpoint(id));
         let progressed = frontier.advance(&part.ops) || cp_progressed;
         let send = Apply {
@@ -684,7 +684,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             let mut parts = 1;
             loop {
                 let page = sync::Frontier::summarize(&theirs.ops);
-                let cp_id = sync::Frontier::summarize_checkpoint(theirs.checkpoint.as_ref());
+                let cp_id = sync::Frontier::summarize_checkpoint(theirs.checkpoint.as_deref());
                 let more = theirs.more;
                 let final_round = !more || parts >= MAX_SYNC_ROUNDS;
                 // Only ask our daemon to export what the peer lacks on the
@@ -761,7 +761,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     break;
                 }
                 let more = ours.more;
-                let cp_progressed = sync::Frontier::summarize_checkpoint(ours.checkpoint.as_ref())
+                let cp_progressed = sync::Frontier::summarize_checkpoint(ours.checkpoint.as_deref())
                     .is_some_and(|id| push_frontier.advance_checkpoint(id));
                 let progressed = push_frontier.advance(&ours.ops) || cp_progressed;
                 // Cover both the peer's prior heads and the page we are
