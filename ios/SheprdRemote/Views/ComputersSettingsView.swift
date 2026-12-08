@@ -11,34 +11,61 @@ struct ComputersSettingsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var forgetting: Computer?
     @State private var editMode = EditMode.inactive
+    @State private var loadHistory = FleetLoadHistory()
+
+    private var listedComputers: [Computer] {
+        model.shownComputers
+    }
 
     private var summary: FleetHealth.Summary {
         model.fleetHealthSummary
     }
 
+    private var onlineDevices: [String] {
+        let machinesById = Dictionary(uniqueKeysWithValues: model.fleet.machines.map { ($0.id, $0) })
+        return listedComputers.compactMap { computer in
+            if DemoFleet.owns(computer.device) { return computer.device }
+            if case .online = machinesById[computer.device]?.status { return computer.device }
+            return nil
+        }
+    }
+
     var body: some View {
         List {
-            if !model.computers.isEmpty {
+            if !listedComputers.isEmpty {
                 Section {
                     summaryChips
                         .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
                         .listRowBackground(Color.clear)
                 }
+                FleetUsageSummarySection(
+                    loadHistory: loadHistory,
+                    computers: listedComputers,
+                    machines: model.fleet.machines,
+                    onlineDevices: onlineDevices
+                )
             }
             Section {
-                ForEach(model.computers) { computer in
+                ForEach(listedComputers) { computer in
                     NavigationLink {
                         ComputerScreen(device: computer.device).makesRoomForConnectionToast()
                     } label: {
-                        ComputerHealthRow(computer: computer)
+                        ComputerHealthRow(
+                            computer: computer,
+                            history: loadHistory.history(for: computer.device)
+                        )
                     }
                     .swipeActions {
-                        // Not `.destructive`: that removes the row before
-                        // the confirmation answers.
-                        Button("Forget", systemImage: "trash") { forgetting = computer }.tint(.red)
+                        if !DemoFleet.owns(computer.device) {
+                            // Not `.destructive`: that removes the row before
+                            // the confirmation answers.
+                            Button("Forget", systemImage: "trash") { forgetting = computer }.tint(.red)
+                        }
                     }
                 }
-                .onDelete { offsets in forgetting = offsets.first.map { model.computers[$0] } }
+                .onDelete(perform: model.computers.isEmpty ? nil : { offsets in
+                    forgetting = offsets.first.map { model.computers[$0] }
+                })
                 Button("Pair a Computer", systemImage: "plus") { window?.pairing = true }
             } footer: {
                 if !model.computers.isEmpty {
@@ -49,7 +76,24 @@ struct ComputersSettingsView: View {
                 FleetUpdateSection(computers: model.computers)
             }
         }
-        .refreshable { model.fleet.networkChanged() }
+        .refreshable {
+            model.fleet.networkChanged()
+            await loadHistory.refresh(onlineDevices: onlineDevices, fleet: model.fleet)
+        }
+        .task(id: onlineDevices) {
+            loadHistory.prune(keeping: Set(listedComputers.map(\.device)))
+            loadHistory.sync(onlineDevices: onlineDevices, fleet: model.fleet)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Int(FleetLoadHistory.refreshInterval)))
+                guard !Task.isCancelled else { break }
+                loadHistory.sync(onlineDevices: onlineDevices, fleet: model.fleet)
+            }
+        }
+        .onChange(of: listedComputers.map(\.device)) { _, devices in
+            loadHistory.prune(keeping: Set(devices))
+        }
+        .onAppear { loadHistory.beginViewing() }
+        .onDisappear { loadHistory.endViewing() }
         .agentGuideScrolling()
         .navigationTitle("Computers")
         .navigationBarTitleDisplayMode(.inline)
@@ -89,7 +133,7 @@ extension AppModel {
     /// so cached counts never look live while reconnecting.
     var fleetHealthSummary: FleetHealth.Summary {
         let machinesById = Dictionary(uniqueKeysWithValues: fleet.machines.map { ($0.id, $0) })
-        let entries = computers.map { computer in
+        let entries = shownComputers.map { computer in
             let machine = machinesById[computer.device]
             return FleetHealth.Entry(
                 status: machine?.status ?? .connecting,
@@ -132,6 +176,7 @@ private struct ComputerHealthRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var computer: Computer
+    var history: LoadHistory?
 
     private var machine: Fleet.Machine? {
         model.fleet.machines.first { $0.id == computer.device }
@@ -314,6 +359,11 @@ private struct ComputerHealthRow: View {
                     activityBadge(waiting: waiting, working: working)
                 }
             }
+        }
+
+        if let history {
+            CompactLoadHistory(history: history)
+                .padding(.top, 2)
         }
 
         let vouching = model.vouching(computer)
