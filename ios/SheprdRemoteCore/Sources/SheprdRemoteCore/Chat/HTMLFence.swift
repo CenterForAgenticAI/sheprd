@@ -1,0 +1,51 @@
+import Foundation
+
+/// An agent's ```` ```html ```` fence: the chat shows it as a page card
+/// rather than its source, and opens it in a sandbox without network.
+public enum HTMLFence {
+    /// Bytes of a fence shown as a page; a longer one only shows its source.
+    public static let maxPage = 256 * 1024
+
+    private static let maxTitle = 80
+
+    /// Allows the page's own inline scripts, styles, and data pictures,
+    /// and nothing it would fetch.
+    public static let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        + "img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'"
+
+    public static func isHTML(_ language: String?) -> Bool {
+        language?.caseInsensitiveCompare("html") == .orderedSame
+    }
+
+    public static func previewable(_ text: String) -> Bool {
+        text.utf8.count <= maxPage
+    }
+
+    /// `html` with a Content-Security-Policy that keeps it offline, placed
+    /// after its doctype so it stays in standards mode. A page's own
+    /// policy can only narrow this one, as browsers enforce both.
+    public static func sandboxed(_ html: String) -> String {
+        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">"
+        let lead = html.range(of: #"^\s*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive])?.upperBound
+            ?? html.startIndex
+        return String(html[..<lead]) + meta + String(html[lead...])
+    }
+
+    /// The page's `<title>`, whitespace folded, for the card; `nil` when it has none.
+    public static func title(_ html: String) -> String? {
+        guard let open = html.range(of: #"<title[^>]*>"#, options: [.regularExpression, .caseInsensitive]),
+              let close = html.range(of: #"</title\s*>"#, options: [.regularExpression, .caseInsensitive],
+                                     range: open.upperBound..<html.endIndex)
+        else { return nil }
+        let folded = html[open.upperBound..<close.lowerBound]
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !folded.isEmpty else { return nil }
+        return folded.count > maxTitle ? String(folded.prefix(maxTitle - 1)) + "…" : folded
+    }
+
+    /// "12 KB" or "840 B": the fence's size for the card.
+    public static func sizeLabel(_ text: String) -> String {
+        let bytes = text.utf8.count
+        return bytes < 1024 ? "\(bytes) B" : "\((bytes + 512) / 1024) KB"
+    }
+}

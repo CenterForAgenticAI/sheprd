@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import org.sheprd.model.AgentInteraction
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.BubbleEffect
+import org.sheprd.model.HtmlFence
 import org.sheprd.model.InlineTextSize
 import org.sheprd.model.InteractionPayload
 import org.sheprd.model.MarkdownBlock
@@ -150,7 +151,9 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
             )
         }
 
-        is MarkdownBlock.Code -> {
+        is MarkdownBlock.Code -> if (HtmlFence.isHtml(block.language)) {
+            HtmlFenceCard(block.text, onOpenLink)
+        } else {
             Surface(
                 color = SheprdColors.TerminalBackground,
                 shape = MaterialTheme.shapes.small,

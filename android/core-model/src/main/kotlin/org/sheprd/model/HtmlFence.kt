@@ -1,0 +1,48 @@
+package org.sheprd.model
+
+/**
+ * An agent's ```` ```html ```` fence: the chat shows it as a page card
+ * rather than its source, and opens it in a sandbox without network.
+ */
+object HtmlFence {
+    /** Bytes of a fence shown as a page; a longer one only shows its source. */
+    const val MAX_PAGE: Int = 256 * 1024
+
+    private const val MAX_TITLE = 80
+
+    /** Allows the page's own inline scripts, styles, and data pictures, and nothing it would fetch. */
+    const val POLICY: String = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+        "img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'"
+
+    private val doctype = Regex("""^\s*<!doctype[^>]*>""", RegexOption.IGNORE_CASE)
+    private val title = Regex("""<title[^>]*>([\s\S]*?)</title\s*>""", RegexOption.IGNORE_CASE)
+
+    fun isHtml(language: String?): Boolean = language.equals("html", ignoreCase = true)
+
+    fun previewable(text: String): Boolean = text.toByteArray(Charsets.UTF_8).size <= MAX_PAGE
+
+    /**
+     * [html] with a Content-Security-Policy that keeps it offline, placed
+     * after its doctype so it stays in standards mode. A page's own policy
+     * can only narrow this one, as browsers enforce both.
+     */
+    fun sandboxed(html: String): String {
+        val meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"$POLICY\">"
+        val lead = doctype.find(html)?.range?.last?.plus(1) ?: 0
+        return html.substring(0, lead) + meta + html.substring(lead)
+    }
+
+    /** The page's `<title>`, whitespace folded, for the card; null when it has none. */
+    fun title(html: String): String? {
+        val raw = title.find(html)?.groupValues?.get(1) ?: return null
+        val folded = raw.split(Regex("""\s+""")).filter { it.isNotEmpty() }.joinToString(" ")
+        if (folded.isEmpty()) return null
+        return if (folded.length > MAX_TITLE) folded.take(MAX_TITLE - 1) + "…" else folded
+    }
+
+    /** "12 KB" or "840 B": the fence's size for the card. */
+    fun sizeLabel(text: String): String {
+        val bytes = text.toByteArray(Charsets.UTF_8).size
+        return if (bytes < 1024) "$bytes B" else "${(bytes + 512) / 1024} KB"
+    }
+}
