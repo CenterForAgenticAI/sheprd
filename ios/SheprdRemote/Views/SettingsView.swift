@@ -42,6 +42,7 @@ struct SettingsView: View {
                 SettingsLink("Relays", symbol: "antenna.radiowaves.left.and.right", color: .teal,
                              value: "\(model.savedRelays.relays.count)", page: .relays)
                 GitHubSettingsRow()
+                ProvidersSettingsRow()
             }
             Section {
                 SettingsLink("Notifications", symbol: "bell.badge.fill", color: .red, page: .notifications)

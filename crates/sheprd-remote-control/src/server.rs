@@ -262,6 +262,7 @@ pub async fn run(options: Options) -> Result<()> {
         typed: web::Typed::default(),
         updates: Mutex::default(),
         uploads: web::Uploads::new(&options.state_dir),
+        usage: Default::default(),
     });
     remember_origins(&state);
     // The port first: a second daemon on this state fails here before it

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -95,6 +96,7 @@ enum class SettingsPage(val title: String) {
     FLEET("Fleet"),
     RELAYS("Relays"),
     GITHUB("GitHub"),
+    PROVIDERS("LLM Providers"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
     VOICE("Voice & TTS"),
@@ -117,6 +119,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember(initialPage) { mutableStateOf(initialPage) }
+    var providersSummary by remember { mutableStateOf<String?>(null) }
 
     fun update(transform: (UserSettings) -> UserSettings) {
         scope.launch { fleet.repository.updateSettings(transform) }
@@ -152,6 +155,8 @@ fun SettingsScreen(
                             SettingsNavRow(Icons.Default.Router, "Relays", "${settings.relays.count { it.enabled }} enabled") { page = SettingsPage.RELAYS }
                             HorizontalDivider()
                             SettingsNavRow(Icons.Default.Code, "GitHub", if (settings.githubToken.isNotBlank()) "Signed in" else "Leased / Off") { page = SettingsPage.GITHUB }
+                            HorizontalDivider()
+                            SettingsNavRow(Icons.Default.DataUsage, "LLM Providers", providersSummary.orEmpty()) { page = SettingsPage.PROVIDERS }
                         }
                     }
 
@@ -334,6 +339,10 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            SettingsPage.PROVIDERS -> {
+                ProvidersUsagePage(fleet = fleet, onSummaryChanged = { providersSummary = it })
             }
 
             SettingsPage.NOTIFICATIONS -> {

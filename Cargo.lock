@@ -12123,6 +12123,7 @@ dependencies = [
  "sheprd-terminal",
  "sheprd-tmux",
  "sheprd-tunnel",
+ "sheprd-usage",
  "socket2",
  "sysinfo 0.39.6",
  "tempfile",

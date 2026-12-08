@@ -45,6 +45,7 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.TermAction
@@ -684,6 +685,12 @@ class FleetController(
         }
         if (token.isBlank()) return Result.failure(IllegalStateException("Sign in to GitHub in Settings to inspect pull request details."))
         return runCatching { github.fetchPullDetail(token, host, owner, repo, number) }
+    }
+
+    suspend fun loadProviderUsage(device: String, forceRefresh: Boolean = false): Result<ProviderUsage> = runCatching {
+        if (_state.value.demoMode) return@runCatching org.sheprd.model.DemoProviderUsage.forDevice(device) ?: ProviderUsage()
+        val (client, bearer) = sessionFor(device)
+        if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
     }
 
     fun clearCache() {

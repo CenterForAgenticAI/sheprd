@@ -830,6 +830,7 @@ impl SheprdWindow {
         if self.update_usage(cx) {
             cx.notify();
         }
+        self.publish_remote_usage(cx);
         if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
             self.poll_machines(false);
         }

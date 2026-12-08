@@ -493,6 +493,16 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             return Response::Done;
         }
+        Request::Usage { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid usage snapshot".into(),
+                };
+            }
+            let refresh_requested = state.usage.report_desktop(snapshot, Instant::now());
+            return Response::Usage { refresh_requested };
+        }
         Request::PullRequests { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {
