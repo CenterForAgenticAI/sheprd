@@ -15,18 +15,19 @@ use super::{
     metadata::MachineCapabilities, quit, store,
 };
 use gpui::{App, AsyncApp, Task};
-#[cfg(target_os = "macos")]
-use std::path::PathBuf;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
+#[cfg(target_os = "macos")]
+use std::{os::fd::OwnedFd, path::PathBuf};
 
 /// A machine that exists, its backend handle, and its active capabilities.
 #[derive(Clone)]
 struct Live {
     vm: HostVm,
+    os: super::metadata::GuestOs,
     capabilities: MachineCapabilities,
     /// Guest RAM allocation in GiB, used to enforce host memory headroom.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -151,6 +152,33 @@ pub(super) fn live_capabilities(name: &Name) -> Option<MachineCapabilities> {
             .and_then(|entry| entry.phase.live())
             .map(|live| live.capabilities)
     })
+}
+
+/// Guest OS of a currently live machine, or `None` when stopped.
+pub(crate) fn guest_os(name: &Name) -> Option<super::metadata::GuestOs> {
+    MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .get(name)
+            .and_then(|entry| entry.phase.live())
+            .map(|live| live.os)
+    })
+}
+
+/// Opens a raw vsock connection to the guest agent in running machine `name`
+/// for persistent binary streaming (`op: "stream"`).
+#[cfg(target_os = "macos")]
+pub(super) fn connect_agent(name: &Name, port: u32, cx: &mut App) -> Task<agent::Result<OwnedFd>> {
+    let vm = MACHINES.with(
+        |machines| match machines.borrow().get(name).map(|m| &m.phase) {
+            Some(Phase::Running(live)) => Some(live.vm.clone()),
+            _ => None,
+        },
+    );
+    match vm {
+        Some(vm) => vm.connect_vsock(name, port, cx),
+        None => Task::ready(Err(agent::Error::NotRunning(name.clone()))),
+    }
 }
 
 /// Exchanges one framed JSON request/reply with the guest agent in running
@@ -386,6 +414,8 @@ fn allocated_memory_gib(excluding: &Name) -> u32 {
 /// Builds machine `name` from `bundle`, shows it in the views waiting for it,
 /// and boots or resumes it.
 fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
+    agent::reset_frame_capability(name);
+    super::stream::reset_capability(name.as_str(), cx);
     #[cfg(target_os = "linux")]
     super::Limits::host_check_memory_budget(
         allocated_memory_gib(name),
@@ -394,6 +424,7 @@ fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
     let vm = HostVm::create(name.clone(), bundle)?;
     let live = Live {
         vm,
+        os: bundle.guest.os,
         capabilities: bundle.capabilities(),
         memory_gib: bundle.settings.memory_gib,
         fit: bundle.settings.display == Display::Fit,

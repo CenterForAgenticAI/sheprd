@@ -25,6 +25,18 @@ pub(crate) enum Request {
         timeout_ms: u64,
     },
     Screenshot,
+    Frame {
+        width: u32,
+        quality: u8,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+    },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Stream {
+        width: u32,
+        quality: u8,
+        max_fps: u8,
+    },
     Click {
         x: u32,
         y: u32,
@@ -107,6 +119,24 @@ pub(super) struct Picture {
     pub(super) height: u32,
 }
 
+#[derive(Deserialize)]
+pub(super) struct FrameReply {
+    pub(super) hash: String,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    #[serde(default)]
+    pub(super) jpeg: Option<String>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Deserialize)]
+pub(in crate::machine) struct StreamReply {
+    #[serde(default)]
+    pub(in crate::machine) stream: bool,
+    pub(in crate::machine) width: u32,
+    pub(in crate::machine) height: u32,
+}
+
 /// Nothing beyond `ok`.
 #[derive(Debug, Deserialize)]
 pub(super) struct Done {}
@@ -139,8 +169,11 @@ pub(super) fn exchange_with_auth(
 }
 
 /// Sends `request` and reads its reply.
-#[cfg(test)]
-pub(super) fn exchange(stream: impl Read + Write, request: &Request) -> Result<Vec<u8>> {
+#[cfg(any(test, target_os = "macos"))]
+pub(in crate::machine) fn exchange(
+    stream: impl Read + Write,
+    request: &Request,
+) -> Result<Vec<u8>> {
     exchange_with_auth(stream, request, None)
 }
 
@@ -157,7 +190,7 @@ pub(super) fn read_reply(mut stream: impl Read) -> Result<Vec<u8>> {
 }
 
 /// The reply in `body`, or the agent's refusal.
-pub(super) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
+pub(in crate::machine) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {
     let envelope: Envelope = serde_json::from_slice(body).map_err(Error::Reply)?;
     if !envelope.ok {
         return Err(Error::Refused {

@@ -21,6 +21,9 @@ mod jump;
 mod layout;
 mod loading;
 mod luau;
+mod machine;
+#[cfg(feature = "integration-test")]
+pub(super) use machine::seed_preview as seed_machine_preview;
 mod pane_menu;
 mod panels;
 mod pinned;
@@ -447,6 +450,7 @@ impl SheprdWindow {
             .children(self.chat_ground())
             .children(self.chat_pages_check(chat))
             .child(self.render_chat_header(chat, rail::fits(bounds), cx))
+            .children(self.render_chat_machine_panel(chat, cx))
             .child(
                 div()
                     .flex_1()
@@ -895,6 +899,7 @@ impl SheprdWindow {
                     .children(reconnecting)
                     .children(watching)
                     .children(usage)
+                    .children(self.render_chat_machine_control(chat, cx))
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)

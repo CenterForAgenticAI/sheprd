@@ -11,6 +11,8 @@ use sha2::{Digest as _, Sha256};
 use std::{fs, io, path::Path};
 
 const LINUX_AGENT_PY: &[u8] = include_bytes!("../../../../../linux/sheprd-machine-agent/agent.py");
+const LINUX_STREAM_PY: &[u8] =
+    include_bytes!("../../../../../linux/sheprd-machine-agent/stream.py");
 const LINUX_WAYLAND_PY: &[u8] =
     include_bytes!("../../../../../linux/sheprd-machine-agent/wayland.py");
 
@@ -49,6 +51,7 @@ pub(crate) fn meta_data(name: &Name, identity: &[u8]) -> String {
 /// first-boot online `growpart`/`resize2fs` and GRUB hardening.
 pub(crate) fn provision_user_data(name: &Name) -> String {
     let agent_b64 = base64::engine::general_purpose::STANDARD.encode(LINUX_AGENT_PY);
+    let stream_b64 = base64::engine::general_purpose::STANDARD.encode(LINUX_STREAM_PY);
     let wayland_b64 = base64::engine::general_purpose::STANDARD.encode(LINUX_WAYLAND_PY);
     format!(
         r#"#cloud-config
@@ -87,6 +90,10 @@ write_files:
     permissions: '0755'
     encoding: b64
     content: {agent_b64}
+  - path: /usr/local/lib/sheprd-machine-agent/stream.py
+    permissions: '0644'
+    encoding: b64
+    content: {stream_b64}
   - path: /usr/local/lib/sheprd-machine-agent/wayland.py
     permissions: '0644'
     encoding: b64
