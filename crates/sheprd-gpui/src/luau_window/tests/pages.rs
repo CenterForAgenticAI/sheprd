@@ -134,12 +134,16 @@ fn each_details_side_keeps_its_own_split_state() {
         workspace.flush();
         let slot = workspace.shell();
         assert!(slot.error().is_none(), "{:?}", slot.error());
-        let view = slot.view().expect("shell view");
+        let Some(view) = slot.view() else {
+            panic!("missing the shell view");
+        };
         assert_eq!(
             body_split(view).and_then(|split| split.id.as_deref()),
             Some(split)
         );
-        let pane = details_pane(view).expect("details pane");
+        let Some(pane) = details_pane(view) else {
+            panic!("missing the details pane");
+        };
         assert_eq!(pane.size, Some(300.));
         assert_eq!(pane.min, Some(200.));
         assert_eq!(pane.max, None);
