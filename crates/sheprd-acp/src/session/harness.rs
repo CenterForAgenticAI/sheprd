@@ -143,7 +143,7 @@ impl<R: FnMut(Update)> Session<R> {
         // conversation it is handed.
         self.steering.clear();
         self.legacy_model_option = false;
-        self.explain_sign_in_at = None;
+        self.cancel_sign_in();
         self.pending.clear();
         self.pictures = super::pictures::Pictures::default();
         self.ready = false;
