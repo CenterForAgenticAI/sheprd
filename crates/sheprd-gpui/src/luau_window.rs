@@ -562,17 +562,21 @@ impl SheprdRegion {
 /// would leave typing going nowhere until the terminal is clicked. A field
 /// in the layout, or one of Sheprd's own, has a focus of its own that does
 /// not contain the terminals, and keeps the keyboard.
-fn keep_terminal_focus(
+fn keep_terminal_focus<V: 'static>(
     host: Host,
     window: &mut Window,
-    cx: &mut Context<SheprdRegion>,
+    cx: &mut Context<V>,
 ) -> Vec<Subscription> {
     let terminal = host.focus_handle(cx);
+    let menu = host.menu_focus_handle(cx);
     reclaim_focus(&host, window, cx);
-    let (out, lost, active) = (host.clone(), host.clone(), host);
+    let (terminal_out, menu_out, lost, active) = (host.clone(), host.clone(), host.clone(), host);
     vec![
         cx.on_focus_out(&terminal, window, move |_, _, window, cx| {
-            reclaim_focus(&out, window, cx);
+            reclaim_focus(&terminal_out, window, cx);
+        }),
+        cx.on_focus_out(&menu, window, move |_, _, window, cx| {
+            reclaim_focus(&menu_out, window, cx);
         }),
         cx.on_focus_lost(window, move |_, window, cx| {
             reclaim_focus(&lost, window, cx);
@@ -587,7 +591,7 @@ fn keep_terminal_focus(
 
 /// Once the focus settles, gives it to the open menu or `terminal` if it
 /// rests on nothing or on something containing it.
-fn reclaim_focus(host: &Host, window: &mut Window, cx: &mut Context<SheprdRegion>) {
+fn reclaim_focus<V: 'static>(host: &Host, window: &mut Window, cx: &mut Context<V>) {
     let host = host.clone();
     window.defer(cx, move |window, cx| {
         let terminal = host.focus_handle(cx);

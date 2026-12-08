@@ -232,6 +232,12 @@ impl Host {
         self.window.read(cx).focus.clone()
     }
 
+    /// What holds the keyboard while a native menu or dialog is open.
+    #[cfg(feature = "moonframe")]
+    pub(crate) fn menu_focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        self.window.read(cx).menu.focus.clone()
+    }
+
     /// What takes the keyboard when focus rests on nothing or the host window:
     /// an open native menu or dialog keeps it, otherwise the terminal.
     #[cfg(feature = "moonframe")]
@@ -244,6 +250,11 @@ impl Host {
         } else {
             view.focus.clone()
         }
+    }
+
+    #[cfg(all(test, feature = "moonframe"))]
+    pub(crate) fn from_window(window: Entity<SheprdWindow>) -> Self {
+        Self { window }
     }
 
     pub fn region(&self, region: Region, cx: &mut App) -> AnyView {

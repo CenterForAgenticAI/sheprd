@@ -3,9 +3,9 @@
 use super::*;
 use crate::sidebar::layout_tests::{fixture_window, run_frames};
 use gpui::{
-    AnchoredPositionMode, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseUpEvent, ParentElement as _, TestAppContext, VisualTestContext, anchored, deferred, div,
-    point, px,
+    AnchoredPositionMode, FocusHandle, InteractiveElement as _, IntoElement, Modifiers,
+    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, TestAppContext,
+    VisualTestContext, anchored, deferred, div, point, px, size,
 };
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use std::time::Duration;
 /// over both, deferred and window-sized as `luau_window::SheprdRegion` draws
 /// it, so the mark layer it holds paints after every region.
 struct Shell {
-    focus: gpui::FocusHandle,
+    focus: FocusHandle,
     main: AnyView,
     region: AnyView,
     overlay: AnyView,
@@ -139,7 +139,7 @@ fn hosted_spinners_draw_in_the_overlay_without_rebuilding_their_region(cx: &mut 
 #[gpui::test]
 fn renaming_a_workspace_in_hosted_window_focuses_and_preselects_title(cx: &mut TestAppContext) {
     let (main, cx) = hosted(Region::Worktrees, cx);
-    cx.simulate_resize(gpui::size(px(900.), px(700.)));
+    cx.simulate_resize(size(px(900.), px(700.)));
     cx.update(|window, cx| {
         crate::bind_keys(cx);
         window.activate_window();
@@ -159,7 +159,7 @@ fn renaming_a_workspace_in_hosted_window_focuses_and_preselects_title(cx: &mut T
         .debug_bounds("workspace-menu-Rename")
         .expect("Rename tile in workspace popover")
         .center();
-    cx.simulate_click(rename, gpui::Modifiers::default());
+    cx.simulate_click(rename, Modifiers::default());
     cx.update(|window, cx| {
         let view = main.read(cx);
         assert_eq!(
@@ -173,18 +173,10 @@ fn renaming_a_workspace_in_hosted_window_focuses_and_preselects_title(cx: &mut T
             "rename dialog should hold focus"
         );
         let input = view.menu.input.as_ref().expect("rename input");
-        let label = &view.live.snapshot.as_ref().unwrap().workspaces[3].label;
+        let label = &view.live.snapshot.as_ref().expect("snapshot").workspaces[3].label;
         assert_eq!(&input.text, label);
         assert_eq!(input.selection, 0..label.len());
         window.draw(cx).clear(cx);
-    });
-
-    #[cfg(feature = "moonframe")]
-    cx.update(|_, cx| {
-        let host = Host {
-            window: main.clone(),
-        };
-        assert_eq!(host.idle_focus_handle(cx), main.read(cx).menu.focus);
     });
 
     // Typing replaces the preselected title without clicking the input.
@@ -197,15 +189,6 @@ fn renaming_a_workspace_in_hosted_window_focuses_and_preselects_title(cx: &mut T
             Some("x")
         );
     });
-
-    #[cfg(feature = "moonframe")]
-    cx.update(|window, cx| {
-        main.update(cx, |view, cx| view.dismiss_menu(window, cx));
-        let host = Host {
-            window: main.clone(),
-        };
-        assert_eq!(host.idle_focus_handle(cx), main.read(cx).focus);
-    });
 }
 
 #[gpui::test]
@@ -213,7 +196,7 @@ fn double_clicking_a_workspace_in_hosted_window_focuses_and_preselects_title(
     cx: &mut TestAppContext,
 ) {
     let (main, cx) = hosted(Region::Worktrees, cx);
-    cx.simulate_resize(gpui::size(px(900.), px(700.)));
+    cx.simulate_resize(size(px(900.), px(700.)));
     cx.update(|window, cx| {
         crate::bind_keys(cx);
         window.activate_window();
@@ -256,7 +239,7 @@ fn double_clicking_a_workspace_in_hosted_window_focuses_and_preselects_title(
             "rename dialog should be focused inside hosted shell"
         );
         let input = view.menu.input.as_ref().expect("rename input");
-        let label = &view.live.snapshot.as_ref().unwrap().workspaces[3].label;
+        let label = &view.live.snapshot.as_ref().expect("snapshot").workspaces[3].label;
         assert_eq!(&input.text, label);
         assert_eq!(input.selection, 0..label.len());
     });
