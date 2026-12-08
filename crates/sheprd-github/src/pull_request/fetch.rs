@@ -30,7 +30,9 @@ fragment PullRequestFields on PullRequest {
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   } } } }
   mergeQueueEntry { state position estimatedTimeToMerge } isMergeQueueEnabled
-  commits(last: 1) { nodes { commit { statusCheckRollup {
+  comments { totalCount }
+  reviewThreads(first: 100) { totalCount pageInfo { hasNextPage } nodes { isResolved comments { totalCount } } }
+  commits(last: 1) { totalCount nodes { commit { statusCheckRollup {
     contexts(first: 100) {
       pageInfo { hasNextPage }
       nodes { __typename ... on CheckRun { name status conclusion databaseId detailsUrl } ... on StatusContext { context state targetUrl } }

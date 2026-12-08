@@ -33,14 +33,25 @@ pub(super) enum Action {
     Remove,
 }
 
-/// Each row's action and the message naming it.
+impl Action {
+    /// Whether this row renders a right-aligned on/off switch and belongs in
+    /// the sheet's switch section.
+    pub(super) fn is_toggle(self) -> bool {
+        matches!(
+            self,
+            Self::Mute | Self::PauseOthers | Self::ServerKeybindings
+        )
+    }
+}
+
+/// Each row's action and the message naming it. Pause lives in the sheet
+/// header's power switch rather than as a list row.
 pub(super) const SSH_ACTIONS: &[(Action, &str)] = &[
     (Action::Rename, "host-menu-rename"),
     (Action::Route, "host-menu-route"),
     (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
     (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
     (Action::Mute, "host-menu-mute"),
-    (Action::Pause, "host-menu-pause"),
     (Action::ServerKeybindings, "host-menu-server-keybindings"),
     // Port forwards need an `ssh` control master, which Windows OpenSSH lacks.
     #[cfg(unix)]
@@ -58,7 +69,6 @@ pub(super) const CLOUD_ACTIONS: &[(Action, &str)] = &[
     (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
     (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
     (Action::Mute, "host-menu-mute"),
-    (Action::Pause, "host-menu-pause"),
     (Action::ProviderSettings, "host-menu-cloud-settings"),
     (Action::RunSetup, "host-menu-run-setup"),
     (Action::InstallCore, "host-menu-install-core"),

@@ -21,6 +21,7 @@ mod mods;
 mod phone;
 mod remote;
 mod settings;
+mod share;
 mod spaces;
 mod tabs;
 mod work;
@@ -34,7 +35,7 @@ pub use crate::control::{
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
-pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
+pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatRailCommand};
 pub use demo::DemoCommand;
 #[cfg(test)]
 pub use demo::DemoResetOverrides;
@@ -56,6 +57,7 @@ pub use settings::{
     CaffeineCommand, ConfigCommand, IntegrationsCommand, KeybindsCommand, LanguageCommand,
     SoundCommand, ThemeCommand, UpdateCommand,
 };
+pub use share::ShareCommand;
 pub use spaces::SpaceCommand;
 use std::ffi::OsString;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
@@ -157,6 +159,8 @@ pub enum ControlCommand {
     Modal(ModalCommand),
     /// Agents driving a paired phone's app.
     Phone(PhoneCommand),
+    /// Share-sheet catalog and worktree/ACP dispatch.
+    Share(ShareCommand),
     Search {
         files: bool,
         query: String,
@@ -333,6 +337,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "phone",
         "Show the person a screen or a note in the phone app, or read its screen",
+    ),
+    (
+        "share",
+        "Share-sheet catalog and worktree/ACP agent dispatch with screenshots",
     ),
     (
         "mod",
@@ -535,6 +543,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "remote" => ControlCommand::Remote(remote::remote(args)?),
         "fleet" => ControlCommand::Fleet(fleet::fleet(args)?),
         "phone" => ControlCommand::Phone(phone::phone(args)?),
+        "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),
         "modal" => ControlCommand::Modal(modal::command(args)?),
         "search" => {

@@ -178,6 +178,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) cell_width: f32,
     /// The chats holding an unsent draft, on any listed host.
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
+    /// Section keys the user hid from the chat right sidebar.
+    pub(crate) chat_rail_hidden: Vec<String>,
+    /// Section keys of the chat right sidebar, in user-dragged order.
+    pub(crate) chat_rail_order: Vec<String>,
     /// Native views of the `herdr-acp` chats in this daemon's panes.
     /// The rail beside an agent chat, shared by every chat in the window.
     pub(crate) chat_rail_width: crate::panel_resize::PanelWidth,
@@ -636,6 +640,12 @@ impl SheprdWindow {
         }
         if self.chat_rail_width.chosen().is_none() {
             self.chat_rail_width.restore(chrome.chat_rail_width);
+        }
+        if self.chat_rail_order.is_empty() {
+            self.chat_rail_order = chrome.chat_rail_order;
+        }
+        if self.chat_rail_hidden.is_empty() {
+            self.chat_rail_hidden = chrome.chat_rail_hidden;
         }
         if self.details_position == preferences::DetailsPosition::Initial {
             self.details_position = chrome.details_position;

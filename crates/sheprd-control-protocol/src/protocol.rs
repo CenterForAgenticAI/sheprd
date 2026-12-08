@@ -17,6 +17,7 @@ pub mod mods;
 pub mod phone;
 pub mod remote;
 pub mod settings;
+pub mod share;
 pub mod tabs;
 pub mod work;
 
@@ -57,8 +58,9 @@ pub enum Placement {
 /// 28: `work` `space_create` (create a space on the last-used, most-used, or
 /// requested backend).
 /// 29: `demo` (`tick`, `set`, `stats`) and `TabKind::DemoJournal`.
-/// 30: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
-pub const PROTOCOL_VERSION: u32 = 30;
+/// 30: `share` (`catalog` and `dispatch` for the macOS share sheet and CLI).
+/// 31: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -99,6 +101,7 @@ macro_rules! relay {
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
             Request::Demo(call) => $($borrow)+ call.caller.via,
+            Request::Share(call) => $($borrow)+ call.caller.via,
             Request::Display(call) => $($borrow)+ call.caller.via,
         }
     };
@@ -155,6 +158,8 @@ pub enum Request {
     Phone(Call<phone::Ask>),
     #[serde(rename = "demo")]
     Demo(Call<demo::DemoOp>),
+    #[serde(rename = "share")]
+    Share(Call<share::ShareOp>),
     #[serde(rename = "display")]
     Display(Call<display::DisplayOp>),
 }
@@ -191,6 +196,7 @@ impl Request {
             Self::Remote(call) => call.op.wait_seconds(),
             Self::Fleet(call) => call.op.wait_seconds(),
             Self::Phone(_) => phone::WAIT_SECONDS,
+            Self::Share(call) => call.op.wait_seconds(),
             Self::Work(call) => call.op.wait_seconds(),
             Self::Display(call) => call.op.wait_seconds(),
             _ => 0,
@@ -446,6 +452,9 @@ pub enum Response {
     },
     Demo {
         reply: demo::Reply,
+    },
+    Share {
+        reply: share::Reply,
     },
     Display {
         reply: display::Reply,

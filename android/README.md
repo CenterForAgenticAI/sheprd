@@ -18,7 +18,7 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
   - **Ongoing Live Progress Notifications** (all 5 styles: Private, Minimal, Standard, Complete, Geek) with inline permission actions and `RemoteInput` Direct Reply.
   - **Jetpack Glance Widget** ("Needs You") for the home screen.
   - **Quick Settings Tile** ("Talk to Sheprd").
-  - **Android Share Target** (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) for text, URLs, and up to 4 images.
+  - **Android Share Target** (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) for screenshots, text, URLs, and up to 4 images: WhatsApp-style form with screenshot previews, Host/Project/Provider/LLM/Thinking/Mode/Branch pickers to launch a new Git worktree + ACP agent, or send to an existing chat.
   - **App Shortcuts** for Talk to Sheprd and New Workspace.
   - **Biometric App Lock** (`BiometricPrompt` + `FLAG_SECURE` recents privacy).
   - **Demo Mode:** Explore Studio & MacBook Air sample chats, effects, diffs, PRs, and terminals without pairing a computer.
@@ -39,7 +39,7 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 
 ## Build & Test
 
-Requires JDK 21 and Android SDK 35 (`ANDROID_HOME` or `android/local.properties`).
+Requires JDK 21 and Android SDK 36 (`ANDROID_HOME` or `android/local.properties`).
 
 ```sh
 # Run all pure-JVM unit tests (verifies against Rust fixtures, no emulator needed)

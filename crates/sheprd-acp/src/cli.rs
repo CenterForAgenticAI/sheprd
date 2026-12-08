@@ -99,6 +99,8 @@ pub(crate) enum Parsed {
     Traces(crate::traces::Command),
     /// Serve a thread's transcript file to its agent over MCP on stdio.
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
+    /// Serve right-sidebar panel tools for a chat endpoint over MCP on stdio.
+    RailMcp(sheprd_chat_protocol::EndpointId),
     /// Pop any pending hook-steered prompts from the active chat endpoint.
     SteerPop(crate::steer_hook::PopOptions),
     /// Install or remove this host's hook-based steering integration.
@@ -419,6 +421,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some(crate::thread_mcp::COMMAND) => {
             args.next();
             return crate::thread_mcp::parse(args).map(Parsed::ThreadMcp);
+        }
+        Some(crate::rail_mcp::COMMAND) => {
+            args.next();
+            return crate::rail_mcp::parse(args).map(Parsed::RailMcp);
         }
         Some(crate::steer_hook::POP_COMMAND) => {
             args.next();
