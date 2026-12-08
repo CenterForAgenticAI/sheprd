@@ -37,6 +37,8 @@ use std::{
 pub(crate) const MAX_DIRECT_SSH_STREAMS: usize = 2;
 /// Maximum concurrent display streams on one relay SSH host (protects relay session cap).
 pub(crate) const MAX_RELAY_SSH_STREAMS: usize = 1;
+/// Hard startup deadline waiting for the host's initial handshake before tearing down.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Unique key for one active remote or local display stream.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -65,6 +67,7 @@ struct SharedStream {
     backend: Mutex<Option<String>>,
     desired: Mutex<StreamSpec>,
     stop: AtomicBool,
+    handshake_done: AtomicBool,
     origin: Instant,
     lease_until_ms: AtomicU64,
     stdin: Mutex<Option<ChildStdin>>,
@@ -86,6 +89,7 @@ impl SharedStream {
             backend: Mutex::new(None),
             desired: Mutex::new(spec),
             stop: AtomicBool::new(false),
+            handshake_done: AtomicBool::new(false),
             origin,
             lease_until_ms: AtomicU64::new(ms),
             stdin: Mutex::new(None),
@@ -511,12 +515,25 @@ fn run_process_stream(
     *shared.stdin.lock().unwrap_or_else(PoisonError::into_inner) = stdin;
     *shared.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
 
-    // Watchdog thread closes stdin/kills child promptly if viewer lease expires while idle.
+    // Watchdog thread enforces both the startup handshake deadline (independent
+    // of viewer lease renewals) and idle lease expiry.
     let watchdog_shared = shared.clone();
+    let watchdog_wake = wake.clone();
     let _ = thread::Builder::new()
         .name("sheprd-disp-lease".into())
         .spawn(move || {
             while !watchdog_shared.stop.load(Ordering::Acquire) {
+                if !watchdog_shared.handshake_done.load(Ordering::Acquire)
+                    && watchdog_shared.origin.elapsed() >= HANDSHAKE_TIMEOUT
+                {
+                    set_status(
+                        &watchdog_shared,
+                        StreamStatus::Failed("display stream timed out waiting for host".into()),
+                        &watchdog_wake,
+                    );
+                    watchdog_shared.shutdown();
+                    return;
+                }
                 if watchdog_shared.is_expired() {
                     watchdog_shared.shutdown();
                     return;
@@ -606,12 +623,14 @@ fn consume_stream<R: Read + Send + 'static>(
         }
     };
     if !hs.ok || !hs.stream {
+        shared.handshake_done.store(true, Ordering::Release);
         let msg = hs
             .message
             .unwrap_or_else(|| "display stream was refused by the host".into());
         set_status(shared, StreamStatus::Failed(msg), wake);
         return;
     }
+    shared.handshake_done.store(true, Ordering::Release);
     *shared
         .backend
         .lock()

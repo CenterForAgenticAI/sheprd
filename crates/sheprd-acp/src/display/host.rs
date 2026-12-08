@@ -479,10 +479,52 @@ mod macos {
         }]
     }
 
+    struct TempCaptureFile(std::path::PathBuf);
+
+    impl TempCaptureFile {
+        fn create() -> std::io::Result<Self> {
+            use std::{
+                fs::OpenOptions,
+                os::unix::fs::OpenOptionsExt as _,
+                sync::atomic::{AtomicU64, Ordering},
+            };
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir();
+            let pid = std::process::id();
+            for _ in 0..16 {
+                let n = SEQ.fetch_add(1, Ordering::Relaxed);
+                let path = dir.join(format!("sheprd-disp-{pid}-{n}.jpg"));
+                match OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .mode(0o600)
+                    .open(&path)
+                {
+                    Ok(_) => return Ok(Self(path)),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "could not allocate temporary capture file",
+            ))
+        }
+    }
+
+    impl Drop for TempCaptureFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     fn capture_screencapture(
         display_id: Option<&str>,
         spec: StreamSpec,
     ) -> Result<(u32, u32, u64, Vec<u8>), Error> {
+        // macOS `screencapture` writes to a file path (passing `-` creates a file
+        // literally named `-` instead of writing JPEG bytes to stdout).
+        let tmp = TempCaptureFile::create()?;
         let mut cmd = sheprd_client::new_command("/usr/sbin/screencapture");
         cmd.args(["-x", "-t", "jpg"]);
         if let Some(id) = display_id
@@ -491,26 +533,28 @@ mod macos {
         {
             cmd.args(["-D", id]);
         }
-        let out = cmd
-            .arg("-")
+        let status = cmd
+            .arg(&tmp.0)
             .stdin(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()?;
-        if !out.status.success() || out.stdout.len() < 4 {
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()?;
+        let raw = std::fs::read(&tmp.0).unwrap_or_default();
+        if !status.success() || raw.len() < 4 {
             return Err(Error::refusal(
                 "permission_required",
                 "Grant Screen Recording permission in System Settings > Privacy & Security on this Mac",
             ));
         }
-        let Some((screen_w, screen_h)) = jpeg_sof_dimensions(&out.stdout) else {
+        let Some((screen_w, screen_h)) = jpeg_sof_dimensions(&raw) else {
             return Err(Error::Decode("invalid JPEG from screencapture".into()));
         };
-        let hash = hash_bytes64(screen_w, screen_h, &out.stdout);
+        let hash = hash_bytes64(screen_w, screen_h, &raw);
         let (target_w, target_h) = spec.scaled_dimensions(screen_w, screen_h);
         if target_w == screen_w && target_h == screen_h && spec.quality >= 80 {
-            return Ok((screen_w, screen_h, hash, out.stdout));
+            return Ok((screen_w, screen_h, hash, raw));
         }
-        let img = image::load_from_memory_with_format(&out.stdout, image::ImageFormat::Jpeg)
+        let img = image::load_from_memory_with_format(&raw, image::ImageFormat::Jpeg)
             .map_err(|e| Error::Decode(e.to_string()))?;
         let jpeg = encode_dynamic_jpeg(img, screen_w, screen_h, spec)?;
         Ok((screen_w, screen_h, hash, jpeg))

@@ -398,7 +398,9 @@ fn run_frame(
             host::capture_single_frame(display_id.as_deref(), spec)?
         }
     };
-    let hash_hex = format!("{hash:016x}");
+    // Include requested width and quality in the ETag hash so switching out of
+    // Eco mode or expanding an unchanged screen never falsely returns 304.
+    let hash_hex = format!("{hash:016x}-{}-{}", spec.width, spec.quality);
     let encoded = if since.as_deref() == Some(hash_hex.as_str()) {
         None
     } else {

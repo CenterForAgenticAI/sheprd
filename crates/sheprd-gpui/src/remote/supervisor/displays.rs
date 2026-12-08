@@ -34,6 +34,7 @@ impl Supervisor {
             return;
         };
         let boot_id = status.boot_id.clone();
+        live::retain_existing_panes(cx);
         let update = live::remote_snapshot(boot_id, cx);
         if !update.valid() {
             return;

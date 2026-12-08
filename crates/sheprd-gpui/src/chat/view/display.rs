@@ -271,6 +271,35 @@ impl SheprdWindow {
             {
                 live::resolve_explicit_descriptor(&effective_route, &target_id, &available, probed)
             }
+            Some((false, _, old_route, old_target)) => {
+                if available.is_empty() {
+                    stream::unsubscribe(
+                        &viewer_id(&chat.target.pane_id),
+                        &old_route,
+                        &old_target,
+                        cx,
+                    );
+                    live::unbind_pane(&chat.target.pane_id, cx);
+                    return None;
+                }
+                let picked = live::pick_default_display(&available, detected.as_ref())?.clone();
+                if old_route != effective_route || old_target != picked.id {
+                    stream::unsubscribe(
+                        &viewer_id(&chat.target.pane_id),
+                        &old_route,
+                        &old_target,
+                        cx,
+                    );
+                    if let Some(w) = cx
+                        .default_global::<ChatDisplayWatches>()
+                        .0
+                        .get_mut(&chat.target.pane_id)
+                    {
+                        w.switch_target(effective_route.clone(), picked.id.clone(), false);
+                    }
+                }
+                picked
+            }
             _ => {
                 if available.is_empty() {
                     live::unbind_pane(&chat.target.pane_id, cx);

@@ -30,7 +30,6 @@ use std::{
 
 const CACHE_TTL: Duration = Duration::from_millis(200);
 const MAX_CACHED: usize = 16;
-const BINDING_TTL: Duration = Duration::from_secs(60);
 /// Hard cap on stdout bytes read from `sheprd-acp display frame` (base64 JPEG + JSON envelope).
 const MAX_FRAME_REPLY_BYTES: u64 = ((MAX_FRAME_JPEG_BYTES as u64) * 4 / 3) + 4096;
 /// Hard wall-clock deadline for one `sheprd-acp display frame` capture.
@@ -62,7 +61,6 @@ pub(crate) struct PaneDisplayState {
     /// Phone-facing pane identifier (Herdr 1 ID, or `core_pane` / `tmux_pane`
     /// for Herdr 2 panes so mobile clients match the daemon's chat IDs).
     pub(crate) remote_pane_id: Option<String>,
-    pub(crate) updated_at: Instant,
 }
 
 #[derive(Default)]
@@ -108,7 +106,6 @@ pub(crate) fn note_pane_target(
             target: descriptor.id.clone(),
             descriptor,
             remote_pane_id,
-            updated_at: Instant::now(),
         },
     );
     if changed {
@@ -130,6 +127,41 @@ pub(crate) fn unbind_pane(pane_id: &str, cx: &mut App) {
     live.version = live.version.wrapping_add(1);
 }
 
+/// Drops bindings for chat panes that have closed across all open windows while
+/// keeping background tabs' bindings alive for paired phones.
+pub(crate) fn retain_existing_panes(cx: &mut App) {
+    let windows = crate::window::main_window::MainWindow::all(cx);
+    if windows.is_empty() {
+        return;
+    }
+    let Some(live) = cx.try_global::<LiveDisplays>() else {
+        return;
+    };
+    if live.panes.is_empty() {
+        return;
+    }
+    let stale: Vec<String> = live
+        .panes
+        .keys()
+        .filter(|pane_id| {
+            !windows.iter().any(|win| {
+                win.read(cx)
+                    .is_ok_and(|view| view.chats.pane(pane_id).is_some())
+            })
+        })
+        .cloned()
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let live = cx.default_global::<LiveDisplays>();
+    for pane_id in stale {
+        live.panes.remove(&pane_id);
+        live.last_entry_seq.remove(&pane_id);
+    }
+    live.version = live.version.wrapping_add(1);
+}
+
 /// Returns whether `target` is satisfied by a fresh discovery list `fresh`.
 /// An explicit `host:<id>` target stays valid while a `HostDisplay` is present.
 pub(crate) fn target_present_in_inventory(target: &str, fresh: &[DisplayDescriptor]) -> bool {
@@ -140,16 +172,13 @@ pub(crate) fn target_present_in_inventory(target: &str, fresh: &[DisplayDescript
 }
 
 /// Drops pane bindings on `rkey` whose target disappeared from a fresh discovery
-/// probe (e.g. an Android device was unplugged), and purges expired bindings.
+/// probe (e.g. an Android device was unplugged).
 pub(crate) fn prune_missing_targets(rkey: &str, fresh: &[DisplayDescriptor], cx: &mut App) {
     let Some(live) = cx.try_global::<LiveDisplays>() else {
         return;
     };
-    let now = Instant::now();
     let needs_prune = live.panes.values().any(|binding| {
-        now.saturating_duration_since(binding.updated_at) >= BINDING_TTL
-            || (route_key(&binding.route) == rkey
-                && !target_present_in_inventory(&binding.target, fresh))
+        route_key(&binding.route) == rkey && !target_present_in_inventory(&binding.target, fresh)
     });
     if !needs_prune {
         return;
@@ -157,9 +186,6 @@ pub(crate) fn prune_missing_targets(rkey: &str, fresh: &[DisplayDescriptor], cx:
     let live = cx.default_global::<LiveDisplays>();
     let before = live.panes.len();
     live.panes.retain(|_, binding| {
-        if now.saturating_duration_since(binding.updated_at) >= BINDING_TTL {
-            return false;
-        }
         if route_key(&binding.route) == rkey {
             return target_present_in_inventory(&binding.target, fresh);
         }
@@ -402,9 +428,6 @@ pub(crate) fn remote_snapshot(
     if let Some(live) = cx.try_global::<LiveDisplays>() {
         let now = Instant::now();
         for binding in live.panes.values() {
-            if now.saturating_duration_since(binding.updated_at) >= BINDING_TTL {
-                continue;
-            }
             let rkey = route_key(&binding.route);
             let key = (rkey.clone(), binding.target.clone());
             // Never revive a display that disappeared from a fresh discovery probe.
@@ -533,53 +556,61 @@ pub(crate) fn capture(
     }
 
     if let Some(streamed) = stream::touch_remote_frame(&route, &target, width, quality, cx) {
-        if streamed.encoded_width <= width && streamed.encoded_quality <= quality {
-            let jpeg = if since.as_deref() == Some(streamed.hash.as_str()) {
+        let (expected_w, _) = sheprd_chat_protocol::screen::StreamSpec::new(width, quality, 1)
+            .scaled_dimensions(streamed.width, streamed.height);
+        if streamed.encoded_width == expected_w && streamed.encoded_quality == quality {
+            let versioned_hash = format!(
+                "{}-{}-{}",
+                streamed.hash, streamed.encoded_width, streamed.encoded_quality
+            );
+            let jpeg = if since.as_deref() == Some(versioned_hash.as_str()) {
                 None
             } else {
                 Some(streamed.jpeg.clone())
             };
             return Task::ready(Ok(CapturedFrame {
-                hash: streamed.hash.clone(),
+                hash: versioned_hash,
                 width: streamed.width,
                 height: streamed.height,
                 jpeg,
             }));
         }
-        let derived_hash = format!("{}-{width}-{quality}", streamed.hash);
-        if since.as_deref() == Some(derived_hash.as_str()) {
-            return Task::ready(Ok(CapturedFrame {
-                hash: derived_hash,
-                width: streamed.width,
-                height: streamed.height,
-                jpeg: None,
-            }));
-        }
-        let bg = cx.background_executor().clone();
-        let transcoded = bg.spawn(async move {
-            crate::machine::remote::frame::transcode_jpeg(
-                &streamed.jpeg,
-                (streamed.width, streamed.height),
-                &streamed.hash,
-                width,
-                quality,
-                since.as_deref(),
-            )
-            .map(|f| CapturedFrame {
-                hash: f.hash,
-                width: f.width,
-                height: f.height,
-                jpeg: f.jpeg.map(Arc::<[u8]>::from),
-            })
-            .map_err(|_| FrameFailure::Unavailable)
-        });
-        return cx.spawn(async move |cx: &mut AsyncApp| {
-            let result = transcoded.await;
-            if let Ok(ref captured) = result {
-                cache_frame(cache_key, captured, cx);
+        if streamed.encoded_width >= expected_w && streamed.encoded_quality >= quality {
+            let derived_hash = format!("{}-{width}-{quality}", streamed.hash);
+            if since.as_deref() == Some(derived_hash.as_str()) {
+                return Task::ready(Ok(CapturedFrame {
+                    hash: derived_hash,
+                    width: streamed.width,
+                    height: streamed.height,
+                    jpeg: None,
+                }));
             }
-            result
-        });
+            let bg = cx.background_executor().clone();
+            let transcoded = bg.spawn(async move {
+                crate::machine::remote::frame::transcode_jpeg(
+                    &streamed.jpeg,
+                    (streamed.width, streamed.height),
+                    &streamed.hash,
+                    width,
+                    quality,
+                    since.as_deref(),
+                )
+                .map(|f| CapturedFrame {
+                    hash: f.hash,
+                    width: f.width,
+                    height: f.height,
+                    jpeg: f.jpeg.map(Arc::<[u8]>::from),
+                })
+                .map_err(|_| FrameFailure::Unavailable)
+            });
+            return cx.spawn(async move |cx: &mut AsyncApp| {
+                let result = transcoded.await;
+                if let Ok(ref captured) = result {
+                    cache_frame(cache_key, captured, cx);
+                }
+                result
+            });
+        }
     }
 
     let Ok(parsed) = DisplayTargetSpec::parse(&target) else {
