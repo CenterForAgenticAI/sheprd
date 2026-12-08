@@ -191,7 +191,13 @@ fun WorkspacesScreen(
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
     var query by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<String?>(null) }
-    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    val settings by fleet.settings.collectAsState()
+    // Local copy so a tap folds at once; persisted so folds survive leaving the tab or app.
+    var collapsed by remember(settings.collapsedComputers) { mutableStateOf(settings.collapsedComputers) }
+    fun setCollapsed(next: Set<String>) {
+        collapsed = next
+        scope.launch { fleet.repository.updateSettings { it.copy(collapsedComputers = next) } }
+    }
     var forgetting by remember { mutableStateOf<Computer?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
@@ -338,11 +344,13 @@ fun WorkspacesScreen(
             if (query.isEmpty() && machines.isNotEmpty()) {
                 IconButton(
                     onClick = {
-                        collapsed = if (allCollapsed) {
-                            emptySet()
-                        } else {
-                            machines.mapTo(mutableSetOf()) { it.computer.device }
-                        }
+                        setCollapsed(
+                            if (allCollapsed) {
+                                collapsed - machines.map { it.computer.device }.toSet()
+                            } else {
+                                collapsed + machines.map { it.computer.device }
+                            },
+                        )
                     },
                 ) {
                     Icon(
@@ -451,7 +459,7 @@ fun WorkspacesScreen(
                                 isSingle = row.isSingle,
                                 cardBg = cardBg,
                                 onToggleCollapse = {
-                                    collapsed = if (row.collapsed) collapsed - dev else collapsed + dev
+                                    setCollapsed(if (row.collapsed) collapsed - dev else collapsed + dev)
                                 },
                                 onOpenComputer = { onOpenComputer(dev) },
                                 onNewProject = { onNewProject(dev) },
