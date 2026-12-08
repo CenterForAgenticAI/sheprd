@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
@@ -61,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,9 +75,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.sheprd.model.AppAppearance
 import org.sheprd.model.LinkOpening
+import org.sheprd.model.ProviderUsageSummary
 import org.sheprd.remote.BuildConfig
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
@@ -91,6 +95,7 @@ enum class SettingsPage(val title: String) {
     FLEET("Fleet"),
     RELAYS("Relays"),
     GITHUB("GitHub"),
+    PROVIDERS("LLM Providers"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
     VOICE("Voice"),
@@ -116,6 +121,25 @@ fun SettingsScreen(
     val pushUi by fleet.push.ui.collectAsState()
     val scope = rememberCoroutineScope()
     var page by remember(initialPage) { mutableStateOf(initialPage) }
+    val providerEntries by ProviderUsageStore.entries.collectAsState()
+    var hubNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val waitMs = 60_000L - (System.currentTimeMillis() % 60_000L)
+            delay(waitMs.coerceAtLeast(1_000L))
+            hubNowMs = System.currentTimeMillis()
+        }
+    }
+    val providerOnlineKey = state.machines.joinToString(",") { "${it.computer.device}:${it.status}" } + ":${state.demoMode}"
+    LaunchedEffect(providerOnlineKey) {
+        if (ProviderUsageStore.needsInitialLoad(state.machines, state.demoMode)) {
+            ProviderUsageStore.loadAll(fleet, forceRefresh = false)
+            hubNowMs = System.currentTimeMillis()
+        }
+    }
+    val providersSummary = remember(providerEntries, state.machines, hubNowMs) {
+        ProviderUsageStore.summary(state.machines, hubNowMs)
+    }
     var hubScrollTrigger by remember { mutableIntStateOf(0) }
     var lastRetap by remember { mutableIntStateOf(scrollToTopTrigger) }
 
@@ -188,6 +212,7 @@ fun SettingsScreen(
                     state = state,
                     settings = settings,
                     pushUi = pushUi,
+                    providersSummary = providersSummary,
                     scrollToTopTrigger = hubScrollTrigger,
                     onNavigate = { page = it },
                     onUpdate = ::update,
@@ -224,6 +249,10 @@ fun SettingsScreen(
                     machines = state.machines,
                     settings = settings,
                     onUpdate = ::update,
+                )
+
+                SettingsPage.PROVIDERS -> ProvidersUsagePage(
+                    fleet = fleet,
                 )
 
                 SettingsPage.NOTIFICATIONS -> NotificationsSettingsPage(
@@ -277,6 +306,7 @@ private fun SettingsHubPage(
     state: FleetUiState,
     settings: UserSettings,
     pushUi: PushUiState,
+    providersSummary: ProviderUsageSummary,
     scrollToTopTrigger: Int,
     onNavigate: (SettingsPage) -> Unit,
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
@@ -380,8 +410,23 @@ private fun SettingsHubPage(
                     tint = SettingsAccents.GitHub,
                     title = "GitHub",
                     subtitle = ghSubtitle,
-                    position = SettingsItemPosition.LAST,
+                    position = SettingsItemPosition.MIDDLE,
                     onClick = { onNavigate(SettingsPage.GITHUB) },
+                )
+                val providersSubtitle = when {
+                    providersSummary.connected == 1 -> "1 connected"
+                    providersSummary.connected > 1 -> "${providersSummary.connected} connected"
+                    else -> "Connected plan limits"
+                }
+                SettingsNavRow(
+                    icon = Icons.Rounded.DataUsage,
+                    tint = SettingsAccents.GitHub,
+                    title = "LLM Providers",
+                    subtitle = providersSubtitle,
+                    badgeText = if (providersSummary.overusing > 0) "${providersSummary.overusing} overusing" else null,
+                    badgeColor = SettingsAccents.Warning,
+                    position = SettingsItemPosition.LAST,
+                    onClick = { onNavigate(SettingsPage.PROVIDERS) },
                 )
             }
         }
