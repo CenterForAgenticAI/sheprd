@@ -28,7 +28,7 @@ final class ProviderUsageCache {
         refreshing = true
         defer { refreshing = false }
 
-        let computers = model.computers
+        let computers = model.shownComputers
         let onlineIDs = Set(computers.compactMap { computer -> String? in
             if DemoFleet.owns(computer.device) { return computer.device }
             let machine = model.fleet.machines.first { $0.id == computer.device }
@@ -107,7 +107,8 @@ struct ProvidersSettingsRow: View {
     private var cache: ProviderUsageCache { ProviderUsageCache.shared }
 
     var body: some View {
-        let summary = cache.summary(for: model.computers)
+        let computers = model.shownComputers
+        let summary = cache.summary(for: computers)
         NavigationLink(value: AgentSettingsPage.providers) {
             LabeledContent {
                 if let value = summary.settingsValue {
@@ -122,9 +123,9 @@ struct ProvidersSettingsRow: View {
                 }
             }
         }
-        .task(id: model.computers.map(\.device)) {
-            guard !model.computers.isEmpty else { return }
-            let hasAny = model.computers.contains { cache.entries[$0.device]?.usage != nil }
+        .task(id: computers.map(\.device)) {
+            guard !computers.isEmpty else { return }
+            let hasAny = computers.contains { cache.entries[$0.device]?.usage != nil }
             if !hasAny {
                 await cache.loadAll(model: model, forceRefresh: false)
             }
@@ -150,9 +151,10 @@ struct ProvidersUsageView: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             let now = context.date
-            let summary = cache.summary(for: model.computers, at: now)
+            let computers = model.shownComputers
+            let summary = cache.summary(for: computers, at: now)
             List {
-                if model.computers.isEmpty {
+                if computers.isEmpty {
                     Section {
                         ContentUnavailableView(
                             "No Computers Paired",
@@ -182,8 +184,8 @@ struct ProvidersUsageView: View {
                         }
                     }
 
-                    ForEach(model.computers) { computer in
-                        computerSection(computer, now: now)
+                    ForEach(computers) { computer in
+                        computerSection(computer, totalComputers: computers.count, now: now)
                     }
                 }
             }
@@ -203,7 +205,7 @@ struct ProvidersUsageView: View {
                             Image(systemName: "arrow.clockwise")
                         }
                     }
-                    .disabled(cache.refreshing || model.computers.isEmpty)
+                    .disabled(cache.refreshing || computers.isEmpty)
                     .accessibilityLabel("Refresh provider usage")
                 }
             }
@@ -214,7 +216,7 @@ struct ProvidersUsageView: View {
     }
 
     private var onlineKey: String {
-        model.computers.map { computer in
+        model.shownComputers.map { computer in
             let online = isOnline(computer)
             return "\(computer.device):\(online)"
         }.joined(separator: ",")
@@ -263,7 +265,7 @@ struct ProvidersUsageView: View {
     }
 
     @ViewBuilder
-    private func computerSection(_ computer: Computer, now: Date) -> some View {
+    private func computerSection(_ computer: Computer, totalComputers: Int, now: Date) -> some View {
         let entry = cache.entries[computer.device]
         let online = isOnline(computer)
         let computerName = model.displayName(computer)
@@ -324,7 +326,7 @@ struct ProvidersUsageView: View {
                     .foregroundStyle(.secondary)
             }
         } header: {
-            if model.computers.count > 1 {
+            if totalComputers > 1 {
                 HStack {
                     Label(computerName, systemImage: computer.via == nil ? "laptopcomputer" : "server.rack")
                     Spacer()
@@ -338,7 +340,7 @@ struct ProvidersUsageView: View {
         } footer: {
             if let usage = entry?.usage {
                 let updatedText = updatedLabel(usage.updatedDate, busy: usage.busy, now: now)
-                if model.computers.count == 1 {
+                if totalComputers == 1 {
                     Text("\(updatedText) · \(computerName)")
                 } else {
                     Text(updatedText)
@@ -443,13 +445,16 @@ private struct ProviderUsageCard: View {
             }
 
             if reading.dashboardURL != nil || reading.statusURL != nil {
-                HStack(spacing: 14) {
+                HStack(spacing: 16) {
                     if let urlString = reading.dashboardURL, let url = URL(string: urlString) {
                         Button {
                             openURL(url)
                         } label: {
-                            Label("Dashboard", systemImage: "arrow.up.right.square")
-                                .font(.caption)
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.up.right.square")
+                                Text("Dashboard")
+                            }
+                            .font(.caption)
                         }
                         .buttonStyle(.borderless)
                     }
@@ -457,8 +462,11 @@ private struct ProviderUsageCard: View {
                         Button {
                             openURL(url)
                         } label: {
-                            Label("Status", systemImage: "waveform.path.ecg")
-                                .font(.caption)
+                            HStack(spacing: 4) {
+                                Image(systemName: "waveform.path.ecg")
+                                Text("Status")
+                            }
+                            .font(.caption)
                         }
                         .buttonStyle(.borderless)
                     }

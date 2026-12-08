@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var showingComputers = false
     @State private var showingRelays = false
     @State private var showingGitHub = false
+    @State private var showingProviders = false
     @State private var showingNotifications = false
     #endif
 
@@ -85,6 +86,8 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openRelays") { showingRelays = true } }
         .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openGitHub") { showingGitHub = true } }
+        .navigationDestination(isPresented: $showingProviders) { ProvidersUsageView().makesRoomForConnectionToast() }
+        .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
         #endif
