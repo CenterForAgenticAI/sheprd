@@ -22,6 +22,20 @@ if [ -z "${ASC_KEY_P8:-}" ] || [ -z "${ASC_KEY_ID:-}" ] || [ -z "${ASC_ISSUER_ID
     exit 0
 fi
 
+xcodebuild_cmd=${XCODEBUILD:-xcodebuild}
+retry_attempts=${APPLE_RETRY_ATTEMPTS:-3}
+retry_delay=${APPLE_RETRY_DELAY:-30}
+case "$retry_attempts" in
+    ''|*[!0-9]*) echo "APPLE_RETRY_ATTEMPTS must be a positive integer." >&2; exit 1 ;;
+esac
+if [ "$retry_attempts" -lt 1 ]; then
+    echo "APPLE_RETRY_ATTEMPTS must be a positive integer." >&2
+    exit 1
+fi
+case "$retry_delay" in
+    ''|*[!0-9]*) echo "APPLE_RETRY_DELAY must be whole seconds." >&2; exit 1 ;;
+esac
+
 . tools/signing.sh
 work=$(mktemp -d)
 cleanup() {
@@ -57,24 +71,55 @@ cat > "$work/ExportOptions.plist" <<PLIST
 </dict></plist>
 PLIST
 
+# Apple's provisioning and upload services drop connections now and then
+# ("The network connection was lost"). Retry archive and export/upload so a
+# transient drop does not fail the whole TestFlight job.
+retry_step() {
+    label=$1
+    clean_path=$2
+    shift 2
+    attempt=1
+    while [ "$attempt" -le "$retry_attempts" ]; do
+        rm -rf "$clean_path"
+        if "$@"; then
+            return 0
+        fi
+        if [ "$attempt" -ge "$retry_attempts" ]; then
+            return 1
+        fi
+        echo "$label failed (attempt $attempt of $retry_attempts); retrying in ${retry_delay}s…" >&2
+        sleep "$retry_delay"
+        attempt=$((attempt + 1))
+    done
+}
+
+run_archive() {
+    # shellcheck disable=SC2086
+    "$xcodebuild_cmd" archive -project SheprdRemote.xcodeproj -scheme SheprdRemote \
+        -destination 'generic/platform=iOS' -archivePath "$work/SheprdRemote.xcarchive" \
+        DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$build" \
+        $auth -quiet
+}
+
+run_export() {
+    # The export copies with /usr/bin/rsync, which starts its other end as the
+    # first `rsync` on PATH; Homebrew's rejects the options Apple's passes
+    # ("--extended-attributes: unknown option"), so the system PATH only.
+    # shellcheck disable=SC2086
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin "$xcodebuild_cmd" -exportArchive \
+        -archivePath "$work/SheprdRemote.xcarchive" \
+        -exportOptionsPlist "$work/ExportOptions.plist" -exportPath "$work/export" \
+        $auth -quiet
+}
+
 echo "Generating the Xcode project…"
 xcodegen -q
 echo "Archiving Sheprd, build $build (several minutes; xcodebuild prints only errors)…"
-# shellcheck disable=SC2086
-xcodebuild archive -project SheprdRemote.xcodeproj -scheme SheprdRemote \
-    -destination 'generic/platform=iOS' -archivePath "$work/SheprdRemote.xcarchive" \
-    DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$build" \
-    $auth -quiet
+retry_step "xcodebuild archive" "$work/SheprdRemote.xcarchive" run_archive
 # The export re-signs with the distribution profile, which sets
 # `aps-environment` to production, and uploads to App Store Connect.
 echo "Archived. Signing for distribution and uploading to App Store Connect…"
-# The export copies with /usr/bin/rsync, which starts its other end as the
-# first `rsync` on PATH; Homebrew's rejects the options Apple's passes
-# ("--extended-attributes: unknown option"), so the system PATH only.
-# shellcheck disable=SC2086
-PATH=/usr/bin:/bin:/usr/sbin:/sbin xcodebuild -exportArchive -archivePath "$work/SheprdRemote.xcarchive" \
-    -exportOptionsPlist "$work/ExportOptions.plist" -exportPath "$work/export" \
-    $auth -quiet
+retry_step "xcodebuild -exportArchive" "$work/export" run_export
 echo "Uploaded build $build. Setting its notes once App Store Connect has it (up to 30 minutes)…"
 python3 tools/testflight_notes.py publish "$bundle_id" "$build" "$work/notes.txt"
 echo "Adding build $build to every external TestFlight group and submitting it for review…"
