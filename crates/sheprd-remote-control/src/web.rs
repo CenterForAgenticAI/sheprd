@@ -366,6 +366,10 @@ pub(crate) fn router(state: Shared) -> Router {
                 )),
         )
         .route("/api/v2/tags", get(tags::get).put(tags::put))
+        .route(
+            "/api/v2/uploads",
+            post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
+        )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))

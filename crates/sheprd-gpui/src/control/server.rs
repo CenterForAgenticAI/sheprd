@@ -18,6 +18,7 @@ mod phone;
 mod relay;
 mod remote;
 mod settings;
+mod share;
 mod tabs;
 mod work;
 
@@ -125,6 +126,7 @@ fn deadline(wait: Duration, now: Instant) -> Instant {
 struct State {
     waiters: Vec<browser::Waiter>,
     watches: Watches,
+    share: share::TickState,
 }
 
 fn not_found(message: impl Into<String>) -> Response {
@@ -302,6 +304,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Fleet(call) => call.caller.window,
         Request::Phone(call) => call.caller.window,
         Request::Demo(call) => call.caller.window,
+        Request::Share(call) => call.caller.window,
     }
 }
 
@@ -318,6 +321,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Remote(_)
             | Request::Fleet(_)
             | Request::Phone(_)
+            | Request::Share(_)
             | Request::Chat(super::protocol::Call {
                 op: super::protocol::chat::ChatOp::New {
                     prompt: Some(_),
@@ -372,6 +376,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Remote(call) => remote::serve(call, incoming, &mut state.watches, cx),
         Request::Fleet(call) => fleet::serve(call, incoming, &mut state.watches, cx),
         Request::Phone(call) => phone::serve(call, incoming, &mut state.watches, cx),
+        Request::Share(call) => share::serve(call, incoming, &mut state.watches, cx),
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),
         Request::Modal(call) => incoming.respond(modal::serve(call, cx)),
         Request::Demo(call) => incoming.respond(demo::serve(call)),
@@ -417,6 +422,7 @@ pub(crate) fn install(cx: &mut App) {
             timer.timer(Duration::from_millis(50)).await;
             cx.update(|cx| {
                 locks::tick(cx);
+                share::tick(&mut state.share, &mut state.watches, cx);
                 events::record(cx);
                 serve_waiters(&mut state.waiters, cx);
                 for event in server.drain() {

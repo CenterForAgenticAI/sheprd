@@ -303,6 +303,7 @@ not take it either.
 | `pr merge` | Open the Git popup's merge dialog for your branch's pull request, which must be your focused workspace's. On a GitHub stack it lands the open pull requests below it too, bottom first, through GitHub's asynchronous merge API. The user picks the method and confirms with F6 then Enter or a click. Escape cancels. Exits 1 with the reason when it is not open, a draft, already queued, or its stack is blocked (`The stack cannot merge yet: #1362 is checks failed`), 6 while a menu or dialog is open |
 | `pr queue add\|remove` | Open the confirmation that adds your branch's pull request (with the open layers of its stack below it) to its base branch's merge queue, or takes it out; the user confirms there. Exits 1 when the branch has no merge queue, or the pull request is already in it or not in it |
 | `pr quota` | Last reported GraphQL points used, limit, and remaining, plus rate-limit retry delays for the window's GitHub accounts. `--json` returns records merged by login: known observations are preferred, then the latest reset window and greatest usage within it; retry delays retain the longest pause. Usage is never summed across credentials. Unavailable quotas are `null`. No network request is made. |
+| `pr greptile [URL] [--branch BRANCH]` | Queue an asynchronous Greptile code review (`trigger_code_review`) for `URL` (a GitHub pull request or GitLab merge request URL; Sheprd need not run) or for your workspace branch's active pull request. Uses your Greptile sign-in from Settings → Providers (or `GREPTILE_API_KEY`). `--branch` overrides the repository default branch (defaults to the PR base branch or `main`). |
 | `ports [list]` | Ports your workspace listens on, and forwards |
 | `ports forward\|unforward PORT` | Forward a port of the SSH host to this machine |
 | `ports open PORT` | `localhost:PORT` in a tab, forwarded first when remote |
@@ -619,6 +620,19 @@ link. A tap downloads the copy through the paired connection, plays movies, prev
 supported documents, and offers Share to save it. The computer must be reachable
 during download. Each file can be up to 512 MiB. The host holds up to 256 files
 and 2 GiB in total. Expired copies are reclaimed by the daemon or the next share.
+
+### Share
+
+The macOS Share Sheet extension (`SheprdShare.appex`) and scripts use `sheprd share`
+to inspect available hosts, projects, installed ACP agents (with their models,
+thinking levels, and modes), and open chats, and to launch a new Git worktree +
+ACP chat (or message an existing chat) with up to four screenshot attachments.
+
+| Command | What it does |
+| --- | --- |
+| `share [catalog]` | List configured hosts, projects, installed ACP agents (with models, thinking levels, and modes), and open chats. Also refreshes `~/.local/state/herdr/gpui/share-catalog.json` |
+| `share dispatch --project PATH [--host ID] [--branch NAME] [--title TITLE] [--agent AGENT] [--model ID] [--thought ID] [--mode ID] [--auto-accept] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Create a new Git worktree on HOST, start an ACP chat with AGENT and the chosen model/thinking/mode, attach up to four PNG/JPEG/GIF/WebP screenshots, and send the prompt |
+| `share dispatch --pane ID [--host ID] [--image PATH]... [--no-focus] [--prompt TEXT \| PROMPT...]` | Send up to four screenshots and a prompt directly to an existing ACP chat pane |
 
 Phone-driving commands take `--device ID|NAME`; without it, the phone with
 the most recent connection traffic is selected. This is not proof of user

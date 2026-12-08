@@ -140,6 +140,37 @@ impl SheprdWindow {
         started
     }
 
+    /// Keeps a new workspace at `cwd` and starts an ACP chat tab carrying
+    /// `carry` (model, thinking level, mode, auto-accept), returning its
+    /// workspace id and the chat's [`sheprd_chat_protocol::EndpointId`].
+    pub(crate) fn new_kept_chat_workspace_with_settings(
+        &mut self,
+        agent: sheprd_chat_protocol::Agent,
+        label: Option<&str>,
+        cwd: PathBuf,
+        carry: Option<&sheprd_chat_protocol::Settings>,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(String, sheprd_chat_protocol::EndpointId)>, crate::chat::StartError> {
+        let Some(id) = self.keep_new_workspace(label, Some(&cwd), cx) else {
+            return Ok(None);
+        };
+        let scope = scope_of(self);
+        let endpoint = self.start_core_chat_tab_tracked(
+            agent,
+            Purpose::Tab {
+                focus,
+                scope,
+                workspace: id.clone(),
+                group: None,
+            },
+            Some(cwd),
+            carry,
+            cx,
+        )?;
+        Ok(Some((id, endpoint)))
+    }
+
     /// Keeps a new workspace for a checkout at `cwd` whose first tab shows
     /// `location`, such as a herdr-core terminal a worker already started,
     /// and brings it to the front. Answers its ID, or `None` when it could

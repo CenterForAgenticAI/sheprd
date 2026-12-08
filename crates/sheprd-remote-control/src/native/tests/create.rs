@@ -315,3 +315,150 @@ fn the_creation_status_json_matches_the_fixture() {
         ],
     );
 }
+
+#[tokio::test]
+async fn pre_creation_uploads_are_stored_and_checked_on_creation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, app, _) = with_folders(dir.path());
+    let (_, token) = signed_in(&state, 7);
+    // Requires auth.
+    let unauth = Request::post("/api/v2/uploads")
+        .body(Body::from(vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a,
+        ]))
+        .unwrap();
+    let (status, _, _) = send(&state, unauth).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // Rejects non-image bytes.
+    let bad = authorized(
+        Request::post("/api/v2/uploads")
+            .body(Body::from("not an image"))
+            .unwrap(),
+        &token,
+    );
+    let (status, _, _) = send(&state, bad).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Accepts PNG header bytes and returns an opaque upload id.
+    let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
+    let upload = authorized(
+        Request::post("/api/v2/uploads")
+            .body(Body::from(png))
+            .unwrap(),
+        &token,
+    );
+    let (status, _, body) = send(&state, upload).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Unknown upload id is rejected before creating a workspace.
+    let missing = authorized(
+        post(
+            "/api/v2/creations",
+            json!({"cwd": app, "agent": "claude", "branch": "feat/img", "attachments": ["nope"]}),
+        ),
+        &token,
+    );
+    let (status, _, _) = send(&state, missing).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Valid upload id passes validation and starts background creation.
+    let ok = authorized(
+        post(
+            "/api/v2/creations",
+            json!({
+                "cwd": app,
+                "agent": "claude",
+                "branch": "feat/img",
+                "prompt": "Fix this button",
+                "attachments": [id],
+                "start": {"model": "opus", "thought_level": "high"}
+            }),
+        ),
+        &token,
+    );
+    let (status, _, answer) = send(&state, ok).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+}
+
+#[test]
+fn new_options_carries_models_thought_levels_and_modes_from_inventory() {
+    use sheprd_chat_protocol::{
+        Agent, AgentInfo, Choice, ConfigOption, HostAgents, OptionCategory, OptionKind,
+        OptionValue, Setting, Settings,
+    };
+    let info = AgentInfo {
+        agent: Agent::Claude,
+        modes: None,
+        options: vec![
+            ConfigOption {
+                category: OptionCategory::Model,
+                description: None,
+                id: "model".into(),
+                kind: OptionKind::Select {
+                    choices: vec![
+                        Choice {
+                            description: Some("Fast".into()),
+                            group: None,
+                            id: "sonnet".into(),
+                            name: "Sonnet".into(),
+                        },
+                        Choice {
+                            description: Some("Deep".into()),
+                            group: None,
+                            id: "opus".into(),
+                            name: "Opus".into(),
+                        },
+                    ],
+                    current: "sonnet".into(),
+                },
+                name: "Model".into(),
+            },
+            ConfigOption {
+                category: OptionCategory::ThoughtLevel,
+                description: None,
+                id: "effort".into(),
+                kind: OptionKind::Select {
+                    choices: vec![Choice {
+                        description: None,
+                        group: None,
+                        id: "high".into(),
+                        name: "High".into(),
+                    }],
+                    current: "high".into(),
+                },
+                name: "Effort".into(),
+            },
+        ],
+        picked: Some(Settings {
+            agent: "claude".into(),
+            auto_accept: false,
+            mode: None,
+            options: vec![Setting {
+                id: "model".into(),
+                value: OptionValue::Choice { id: "opus".into() },
+            }],
+        }),
+    };
+    let options = NewOptions::from_inventory(
+        &HostAgents { agents: vec![info] },
+        crate::web::Folders {
+            home: None,
+            recent: Vec::new(),
+            roots: Vec::new(),
+        },
+    );
+    assert_eq!(options.agents.len(), 1);
+    let claude = &options.agents[0];
+    assert_eq!(claude.id, "claude");
+    assert_eq!(claude.model_option.as_deref(), Some("model"));
+    assert_eq!(claude.default_model.as_deref(), Some("opus"));
+    assert_eq!(claude.models.len(), 2);
+    assert_eq!(claude.thought_option.as_deref(), Some("effort"));
+    assert_eq!(claude.default_thought.as_deref(), Some("high"));
+    assert_eq!(claude.thought_levels.len(), 1);
+}

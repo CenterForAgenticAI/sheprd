@@ -72,6 +72,37 @@ enum BackgroundCommands {
         return try await session.client.createWorkspace(build(options), bearer: session.token)
     }
 
+    /// Fetches `GET /api/v2/new` for a paired computer while the app is not in front
+    /// (used by the Share Extension to list projects, providers, models, and modes).
+    static func newOptions(computer fingerprint: String) async throws -> NewOptions {
+        let session = try await signIn(fingerprint)
+        return try await session.client.newOptions(bearer: session.token)
+    }
+
+    /// Uploads shared screenshots via `POST /api/v2/uploads` and starts a new
+    /// worktree + ACP chat in the background (`POST /api/v2/creations`, falling
+    /// back to `POST /api/v2/workspaces` on older computers).
+    static func startWorktreeFromShare(
+        _ request: NewWorkspaceRequest,
+        pictures: [Data],
+        computer fingerprint: String
+    ) async throws {
+        let session = try await signIn(fingerprint)
+        var uploadIds: [String] = []
+        for picture in pictures {
+            uploadIds.append(try await session.client.uploadImage(picture, bearer: session.token))
+        }
+        var built = request
+        if !uploadIds.isEmpty {
+            built.attachments = uploadIds
+        }
+        do {
+            _ = try await session.client.startCreation(built, bearer: session.token)
+        } catch RemoteError.status(404, _) {
+            _ = try await session.client.createWorkspace(built, bearer: session.token)
+        }
+    }
+
     private static func signIn(_ fingerprint: String) async throws -> (client: RemoteClient, token: String) {
         let computers = try ComputerStore.load()
         guard let wanted = Fingerprint(fingerprint),

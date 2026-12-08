@@ -416,6 +416,22 @@ pub(super) async fn snapshot(
     _device: Device,
     bytes: axum::body::Bytes,
 ) -> Result<Json<Value>, ApiError> {
+    store_image(&state, bytes).await
+}
+
+/// `POST /api/v2/uploads`: stores a picture before its workspace or chat
+/// pane exists (such as a screenshot from the share sheet), returning the
+/// opaque upload id that `POST /api/v2/creations`, `/api/v2/workspaces`,
+/// or `/api/v2/workspaces/{workspace}/chats` attaches to its first prompt.
+pub(super) async fn upload_image(
+    State(state): State<Shared>,
+    _device: Device,
+    bytes: axum::body::Bytes,
+) -> Result<Json<Value>, ApiError> {
+    store_image(&state, bytes).await
+}
+
+async fn store_image(state: &Shared, bytes: axum::body::Bytes) -> Result<Json<Value>, ApiError> {
     let id = crate::auth::random_id()?;
     let stored = state.clone();
     let id = tokio::task::spawn_blocking(move || stored.uploads.store(id, &bytes, now_ms()))

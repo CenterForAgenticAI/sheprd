@@ -72,6 +72,27 @@ plutil -replace CFBundleShortVersionString -string "$1" "$app/Contents/Info.plis
 plutil -replace CFBundleVersion -string "$1" "$app/Contents/Info.plist"
 plutil -insert LSMinimumSystemVersion -string 14.2 "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
+# Embed the macOS Share Sheet extension when built beside both arch binaries.
+share_arm64=$(dirname -- "$2")/SheprdShare
+share_x86_64=$(dirname -- "$3")/SheprdShare
+if [[ -f $share_arm64 && -f $share_x86_64 ]]; then
+    [[ $(lipo -archs "$share_arm64") == arm64 ]] || fail 'First SheprdShare must be arm64 only'
+    [[ $(lipo -archs "$share_x86_64") == x86_64 ]] || fail 'Second SheprdShare must be x86_64 only'
+    share_appex="$app/Contents/PlugIns/SheprdShare.appex"
+    mkdir -p "$share_appex/Contents/MacOS"
+    lipo -create "$share_arm64" "$share_x86_64" -output "$share_appex/Contents/MacOS/SheprdShare"
+    for arch in arm64 x86_64; do
+        lipo "$share_appex/Contents/MacOS/SheprdShare" -verify_arch "$arch"
+    done
+    if codesign -d "$share_appex/Contents/MacOS/SheprdShare" 2>/dev/null; then
+        codesign --remove-signature "$share_appex/Contents/MacOS/SheprdShare"
+    fi
+    chmod 755 "$share_appex/Contents/MacOS/SheprdShare"
+    cp "$release_root/macos/sheprd-share/Info.plist" "$share_appex/Contents/Info.plist"
+    plutil -replace CFBundleShortVersionString -string "$1" "$share_appex/Contents/Info.plist"
+    plutil -replace CFBundleVersion -string "$1" "$share_appex/Contents/Info.plist"
+    plutil -lint "$share_appex/Contents/Info.plist"
+fi
 cp "$icns" "$app/Contents/Resources/Sheprd.icns"
 cp "$catalog" "$app/Contents/Resources/Assets.car"
 cp "$release_root/crates/sheprd-protocol/LICENSE-APACHE" "$app/Contents/Resources/"

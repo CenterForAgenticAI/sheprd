@@ -308,9 +308,36 @@ data class Home(
 
 /** Options for starting a new workspace, project, or chat (`GET /api/v2/new`). */
 @Serializable
+data class OptionChoice(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+)
+
+@Serializable
 data class AgentChoice(
     val id: String,
     val name: String,
+    val models: List<OptionChoice> = emptyList(),
+    @SerialName("model_option") val modelOption: String? = null,
+    @SerialName("default_model") val defaultModel: String? = null,
+    @SerialName("thought_levels") val thoughtLevels: List<OptionChoice> = emptyList(),
+    @SerialName("thought_option") val thoughtOption: String? = null,
+    @SerialName("default_thought") val defaultThought: String? = null,
+    val modes: List<OptionChoice> = emptyList(),
+    @SerialName("mode_option") val modeOption: String? = null,
+    @SerialName("default_mode") val defaultMode: String? = null,
+)
+
+@Serializable
+data class ChatStart(
+    val mode: String? = null,
+    val option: String? = null,
+    @SerialName("auto_accept") val autoAccept: Boolean = false,
+    val model: String? = null,
+    @SerialName("model_option") val modelOption: String? = null,
+    @SerialName("thought_level") val thoughtLevel: String? = null,
+    @SerialName("thought_option") val thoughtOption: String? = null,
 )
 
 @Serializable
@@ -385,6 +412,8 @@ data class NewWorkspaceRequest(
     val branch: String = "",
     val agent: String,
     val prompt: String = "",
+    val attachments: List<String> = emptyList(),
+    val start: ChatStart? = null,
     val session: String? = null,
     val title: String? = null,
     val source: Source? = null,
@@ -424,6 +453,14 @@ data class NewWorkspaceRequest(
 data class NewChatRequest(
     val agent: String,
     val prompt: String = "",
+    val attachments: List<String> = emptyList(),
+    val start: ChatStart? = null,
+)
+
+@Serializable
+data class CreationAccepted(
+    val id: String,
+    val step: String,
 )
 
 @Serializable

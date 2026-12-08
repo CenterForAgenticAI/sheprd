@@ -702,6 +702,16 @@ class FleetController(
         }
     }
 
+    suspend fun startWorktreeFromShare(device: String, req: NewWorkspaceRequest, images: List<ByteArray>): Result<Unit> =
+        if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
+            val (client, bearer) = sessionFor(device)
+            val ids = images.map { client.uploadImage(it, bearer) }
+            val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
+            try { client.startCreation(built, bearer); Unit } catch (e: org.sheprd.remote.net.RemoteStatusException) {
+                if (e.statusCode == 404) { client.createWorkspace(built, bearer); Unit } else throw e
+            }
+        }
+
     suspend fun startChat(device: String, workspaceId: String, req: NewChatRequest): Result<PaneKey?> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
