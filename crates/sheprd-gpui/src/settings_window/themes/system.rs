@@ -219,3 +219,27 @@ impl SettingsWindow {
         .detach();
     }
 }
+
+/// Re-applies the desktop accent color to an open or retained Settings window
+/// when `accent = "system"` is configured.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn refresh_system_accent(accent: Option<u32>, cx: &mut gpui::App) {
+    let Some(model) = cx
+        .try_global::<crate::settings_window::SettingsWindowHandle>()
+        .and_then(|state| state.model.as_ref())
+        .and_then(gpui::WeakEntity::upgrade)
+    else {
+        return;
+    };
+    model.update(cx, |view, cx| {
+        if view.config.accent == crate::config::Accent::System && view.theme.system_accent != accent
+        {
+            view.theme = view.theme.clone().with_accent(accent);
+            view.themes.search.update(cx, |input, cx| {
+                input.set_appearance(view.config.ui.clone(), view.theme.clone(), cx);
+            });
+            view.refresh_control_appearance(cx);
+            cx.notify();
+        }
+    });
+}
