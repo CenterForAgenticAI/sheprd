@@ -73,10 +73,11 @@ impl SheprdWindow {
     }
 
     /// Moves the peek drawer to the row below, or above, in the exact order
-    /// the list draws them; with none inspected, to the first or last.
+    /// the active view (List or Board) draws them; with none inspected, to the
+    /// first or last.
     fn step_overview_inspector(&mut self, down: bool, cx: &mut Context<Self>) {
         let sections = self.overview_page_sections(cx);
-        let order = sections.displayed_active(self.overview.group_by, self.overview.idle_open);
+        let order = self.overview_displayed_active(&sections);
         let Some(last) = order.len().checked_sub(1) else {
             return;
         };

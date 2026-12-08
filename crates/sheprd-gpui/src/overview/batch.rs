@@ -11,11 +11,11 @@ impl SheprdWindow {
         let pick = row.pick();
         self.overview.menu = None;
         if range {
-            // Match the exact order drawn on screen (including Repo/Host grouping
-            // and active filters) so ranges never include rows outside the range.
+            // Match the exact order drawn on screen (Board card order when
+            // Board is active, else List order for the active grouping).
             let sections = self.overview_page_sections(cx);
-            let order: Vec<_> = sections
-                .displayed_active(self.overview.group_by, self.overview.idle_open)
+            let order: Vec<_> = self
+                .overview_displayed_active(&sections)
                 .into_iter()
                 .map(Row::pick)
                 .collect();
@@ -31,8 +31,7 @@ impl SheprdWindow {
 
     /// The selected rows of `sections`, as the page drew them.
     fn overview_selected(&self, sections: &Sections) -> Vec<Row> {
-        sections
-            .displayed_active(self.overview.group_by, self.overview.idle_open)
+        self.overview_displayed_active(sections)
             .into_iter()
             .filter(|row| self.overview.selection.contains(&row.pick()))
             .cloned()

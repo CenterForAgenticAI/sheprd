@@ -367,6 +367,7 @@ impl SheprdWindow {
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.overview.board = board;
+                    this.prune_overview_focus(cx);
                     cx.notify();
                 }))
         };

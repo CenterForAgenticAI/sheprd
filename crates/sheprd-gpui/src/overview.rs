@@ -443,9 +443,8 @@ impl SheprdWindow {
         let revision = Marks::of(cx).map_or(0, Marks::revision);
         let sections = Sections::of(rows, Marks::of(cx), now);
         let visible = self.overview_filter_sections(&sections);
-        let unfolded = self.overview.idle_open;
-        let visible_picks: Vec<_> = visible
-            .displayed_active(self.overview.group_by, unfolded)
+        let visible_picks: Vec<_> = self
+            .overview_displayed_active(&visible)
             .into_iter()
             .map(Row::pick)
             .collect();

@@ -141,8 +141,8 @@ impl Sections {
         groups
     }
 
-    /// Active rows in the exact order they are drawn on screen for `group_by`,
-    /// shared by rendering, arrow-key stepping, and Shift-click range selection.
+    /// Active rows in the exact order they are drawn on screen in List mode for
+    /// `group_by`.
     pub(super) fn displayed_active(&self, group_by: GroupBy, long_idle: bool) -> Vec<&Row> {
         match group_by {
             GroupBy::Status => self.active(long_idle).collect(),
@@ -153,9 +153,40 @@ impl Sections {
                 .collect(),
         }
     }
+
+    /// Cards in the exact order Board mode draws them: Needs, Ready, then
+    /// Working, with each column's pinned rows leading it and idle omitted.
+    pub(super) fn board_active(&self) -> Vec<&Row> {
+        let mut out = Vec::new();
+        for (matches, listed) in [
+            (State::needs_you as fn(State) -> bool, &self.needs),
+            (
+                (|s: State| s == State::Done) as fn(State) -> bool,
+                &self.ready,
+            ),
+            (
+                (|s: State| s == State::Working) as fn(State) -> bool,
+                &self.working,
+            ),
+        ] {
+            out.extend(self.pinned.iter().filter(|row| matches(row.state)));
+            out.extend(listed.iter());
+        }
+        out
+    }
 }
 
 impl SheprdWindow {
+    /// Active rows in the exact order currently shown on screen — Board card
+    /// order when Board is active, otherwise List order for `group_by`.
+    pub(super) fn overview_displayed_active<'a>(&self, sections: &'a Sections) -> Vec<&'a Row> {
+        if self.overview.board {
+            sections.board_active()
+        } else {
+            sections.displayed_active(self.overview.group_by, self.overview.idle_open)
+        }
+    }
+
     /// Applies the active host, search, and status filters to `sections`.
     pub(super) fn overview_filter_sections(&self, sections: &Sections) -> Sections {
         let mut filtered = sections.clone();
@@ -221,8 +252,8 @@ impl SheprdWindow {
     /// Prunes selection, peek drawer, and inline draft when filters hide rows.
     pub(super) fn prune_overview_focus(&mut self, cx: &mut Context<Self>) {
         let sections = self.overview_page_sections(cx);
-        let visible_picks: Vec<_> = sections
-            .displayed_active(self.overview.group_by, self.overview.idle_open)
+        let visible_picks: Vec<_> = self
+            .overview_displayed_active(&sections)
             .into_iter()
             .map(Row::pick)
             .collect();

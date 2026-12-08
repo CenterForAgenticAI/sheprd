@@ -246,3 +246,101 @@ fn search_prunes_hidden_rows_from_batch_selection(cx: &mut gpui::TestAppContext)
     assert_eq!(cx.update(|_, cx| view.read(cx).overview.selection.len()), 0);
     assert!(cx.debug_bounds("overview-batch").is_none());
 }
+
+#[gpui::test]
+fn board_range_selection_and_arrows_follow_board_card_order(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(cx);
+    // Three blocked agents: A(repo-x), B(repo-y), C(repo-x).
+    // Repo grouping orders them A, C, B, while Board draws them A, B, C.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let mut snapshot = (**view.live.snapshot.as_ref().unwrap()).clone();
+            snapshot.workspaces[0].label = "repo-x".into();
+            snapshot.workspaces[1].label = "repo-y".into();
+            snapshot.workspaces[0].worktree = None;
+            snapshot.workspaces[1].worktree = None;
+
+            let a_ws = snapshot.workspaces[0].workspace_id.clone();
+            let b_ws = snapshot.workspaces[1].workspace_id.clone();
+            let mut a = snapshot.agents[0].clone();
+            a.pane_id = "p-a".into();
+            a.workspace_id = a_ws.clone();
+            a.name = Some("agent-a".into());
+            a.display_agent = None;
+            a.agent_status = AgentStatus::Blocked;
+
+            let mut b = a.clone();
+            b.pane_id = "p-b".into();
+            b.workspace_id = b_ws;
+            b.name = Some("agent-b".into());
+
+            let mut c = a.clone();
+            c.pane_id = "p-c".into();
+            c.workspace_id = a_ws;
+            c.name = Some("agent-c".into());
+
+            snapshot.agents = vec![a, b, c];
+            view.live.snapshot = Some(Arc::new(snapshot));
+            view.show_activity_panel(ActivityPanel::Overview, window, cx);
+            view.poll_overview(cx);
+        });
+    });
+    draw(cx);
+
+    // Choose Repo grouping first, then switch to Board mode.
+    click(cx, "overview-group-repo");
+    click(cx, "overview-mode-board");
+
+    let (a_key, b_key, c_key) = cx.update(|_, cx| {
+        let rows = view.read(cx).overview_rows(cx);
+        (
+            rows[0].key.selector(),
+            rows[1].key.selector(),
+            rows[2].key.selector(),
+        )
+    });
+
+    // Shift-clicking A then B on Board must select only A and B, never C.
+    command_click(cx, format!("overview-card-{a_key}"));
+    let b_bounds = bounds(cx, format!("overview-card-{b_key}")).unwrap();
+    cx.simulate_click(b_bounds.center(), Modifiers::shift());
+    draw(cx);
+    cx.update(|_, cx| {
+        let view = view.read(cx);
+        let endpoint = view.endpoints[0].id.clone();
+        let pick = |pane: &str| Pick::Pane {
+            endpoint: endpoint.clone(),
+            pane: pane.into(),
+        };
+        assert!(view.overview.selection.contains(&pick("p-a")));
+        assert!(view.overview.selection.contains(&pick("p-b")));
+        assert!(
+            !view.overview.selection.contains(&pick("p-c")),
+            "C sits outside A..B in Board card order"
+        );
+        assert_eq!(view.overview.selection.len(), 2);
+    });
+
+    // Arrow navigation in Board mode also steps A -> B -> C (not A -> C -> B).
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.focus_activity_section(window, cx));
+    });
+    let inspected_key = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let sections = view.overview_page_sections(cx);
+            view.inspected_row(&sections)
+                .filter(|_| view.overview.inspector.is_open())
+                .map(|(row, _)| row.key.selector())
+        })
+    };
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(inspected_key(cx).as_deref(), Some(a_key.as_str()));
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(inspected_key(cx).as_deref(), Some(b_key.as_str()));
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(inspected_key(cx).as_deref(), Some(c_key.as_str()));
+}
