@@ -1,4 +1,5 @@
 import Foundation
+import SheprdRemoteCore
 
 /// Bearer tokens per paired computer, kept until shortly before they
 /// expire. Callers that ask the same way at once share one signing round;
