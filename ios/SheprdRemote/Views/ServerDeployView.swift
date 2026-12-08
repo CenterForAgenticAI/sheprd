@@ -7,7 +7,9 @@ import SwiftUI
 struct ServerDeployView: View {
     private enum ScrollAnchor: Hashable {
         case accountError
-        case deployStatus
+        case deployProgress
+        case deployCompleted
+        case deployError
     }
 
     @Environment(AppModel.self) private var appModel
@@ -19,6 +21,7 @@ struct ServerDeployView: View {
     @State private var showOptions = false
     @State private var showTokenFallback = false
     @State private var confirmingDestroy: DropletSummary?
+    @State private var scrollTask: Task<Void, Never>?
 
     init(deploy: ServerDeployModel = ServerDeployModel()) {
         _deploy = State(initialValue: deploy)
@@ -49,7 +52,7 @@ struct ServerDeployView: View {
                     }
 
                     if let error = deploy.deployErrorMessage {
-                        errorSection(error, anchor: .deployStatus, accessibilityID: "server-deploy-error")
+                        errorSection(error, anchor: .deployError, accessibilityID: "server-deploy-error")
                     }
 
                     if !deploy.catalog.droplets.isEmpty {
@@ -61,13 +64,17 @@ struct ServerDeployView: View {
                     }
                 }
                 .onChange(of: deploy.isDeploying) { _, deploying in
-                    if deploying { scrollToDeployStatus(proxy) }
+                    if deploying { scrollTo(.deployProgress, using: proxy) }
                 }
                 .onChange(of: deploy.completedServerName) { _, readyName in
-                    if readyName != nil { scrollToDeployStatus(proxy) }
+                    if readyName != nil { scrollTo(.deployCompleted, using: proxy) }
                 }
                 .onChange(of: deploy.deployErrorMessage) { _, error in
-                    if error != nil { scrollToDeployStatus(proxy) }
+                    if error != nil { scrollTo(.deployError, using: proxy) }
+                }
+                .onDisappear {
+                    scrollTask?.cancel()
+                    scrollTask = nil
                 }
             }
             .navigationTitle("Deploy Server")
@@ -102,13 +109,15 @@ struct ServerDeployView: View {
         }
     }
 
-    private func scrollToDeployStatus(_ proxy: ScrollViewProxy) {
-        Task { @MainActor in
+    private func scrollTo(_ anchor: ScrollAnchor, using proxy: ScrollViewProxy) {
+        scrollTask?.cancel()
+        scrollTask = Task { @MainActor in
             // Let SwiftUI insert the status section under the Deploy button
             // before scrolling it into view.
             try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : .snappy) {
-                proxy.scrollTo(ScrollAnchor.deployStatus, anchor: .bottom)
+                proxy.scrollTo(anchor, anchor: .bottom)
             }
         }
     }
@@ -157,7 +166,7 @@ struct ServerDeployView: View {
                     .buttonStyle(.borderedProminent)
             }
             .padding(.vertical, 4)
-            .id(ScrollAnchor.deployStatus)
+            .id(ScrollAnchor.deployCompleted)
             .accessibilityIdentifier("server-deploy-completed")
         }
     }
@@ -207,7 +216,7 @@ struct ServerDeployView: View {
                 .font(.footnote)
             }
             .padding(.vertical, 4)
-            .id(ScrollAnchor.deployStatus)
+            .id(ScrollAnchor.deployProgress)
             .accessibilityIdentifier("server-deploy-progress")
         }
     }

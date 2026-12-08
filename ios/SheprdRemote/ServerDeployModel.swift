@@ -184,6 +184,8 @@ final class ServerDeployModel {
         signingIn = false
         authAnchor = nil
         catalog = DigitalOceanCatalog()
+        completedServerName = nil
+        completedRelayURL = nil
         accountErrorMessage = nil
         deployErrorMessage = nil
         if case let .oauth(tokens) = oldAuth {
