@@ -606,6 +606,11 @@ impl MenuState {
         self.pr.clear();
         self.pr_connection = None;
     }
+
+    #[cfg(test)]
+    pub(crate) fn open_checkout_path(&self) -> Option<&std::path::Path> {
+        self.open_checkout.as_deref()
+    }
 }
 
 #[cfg(test)]
