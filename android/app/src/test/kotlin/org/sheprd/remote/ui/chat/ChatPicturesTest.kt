@@ -112,21 +112,13 @@ class ChatPicturesTest {
     }
 
     @Test
-    fun sampleSizeKeepsTheLongestSideAtLeastTheTarget() {
-        assertEquals(1, PictureDecoding.sampleSize(800, 600, 1080))
-        assertEquals(1, PictureDecoding.sampleSize(2000, 1000, 1080))
-        assertEquals(2, PictureDecoding.sampleSize(2160, 1000, 1080))
-        assertEquals(4, PictureDecoding.sampleSize(1000, 4400, 1080))
-        assertEquals(8, PictureDecoding.sampleSize(12000, 9000, 1080))
-        assertEquals(1, PictureDecoding.sampleSize(0, 0, 1080))
-    }
-
-    @Test
     fun fittedSizeBoundsTheLongestSide() {
         assertEquals(800 to 600, PictureDecoding.fittedSize(800, 600, 1080))
         assertEquals(1080 to 540, PictureDecoding.fittedSize(2000, 1000, 1080))
         assertEquals(270 to 1080, PictureDecoding.fittedSize(1000, 4000, 1080))
         assertEquals(1 to 1080, PictureDecoding.fittedSize(1, 5000, 1080))
+        // A crafted picture claiming huge dimensions still decodes small.
+        assertEquals(2560 to 2560, PictureDecoding.fittedSize(5119, 5119, 2560))
     }
 
     @Test
@@ -152,6 +144,12 @@ class ChatPicturesTest {
         assertEquals(titled.lastIndex, PictureLink.at(titled, 0)!!.end)
         assertEquals("/r.png", PictureLink.at(titled, 0)!!.target)
         assertEquals("/a b.png", PictureLink.at("![A](</a b.png>)", 0)!!.target)
+        // An apostrophe in a path opens no title.
+        val apostrophes = "![First](/tmp/it's-first.png) between ![Second](/tmp/it's-second.png)"
+        val first = PictureLink.at(apostrophes, 0)!!
+        assertEquals("/tmp/it's-first.png", first.target)
+        assertEquals(apostrophes.indexOf(") between"), first.end)
+        assertEquals("/a(b).png", PictureLink.at("![A](/a\\(b\\).png)", 0)!!.target.replace("\\", ""))
     }
 
     @Test

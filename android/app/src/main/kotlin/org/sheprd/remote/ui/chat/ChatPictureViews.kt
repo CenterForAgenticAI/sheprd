@@ -1,7 +1,7 @@
 package org.sheprd.remote.ui.chat
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.util.LruCache
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -78,6 +78,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.model.ChatImage
+import java.io.IOException
+import java.nio.ByteBuffer
 import kotlin.math.abs
 
 /** Where decoding a picture got to. */
@@ -102,16 +104,17 @@ private val rowBitmaps = object : LruCache<ChatImage, Bitmap>(32 * 1024 * 1024) 
 private fun decodePicture(image: ChatImage, maxSide: Int): Bitmap? {
     val bytes = PictureDecoding.bytes(image) ?: return null
     return try {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = PictureDecoding.sampleSize(bounds.outWidth, bounds.outHeight, maxSide)
+        // Decoded straight at the fitted size, so a picture claiming huge
+        // dimensions never allocates more than `maxSide` on its long side.
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+            val (width, height) = PictureDecoding.fittedSize(info.size.width, info.size.height, maxSide)
+            decoder.setTargetSize(width, height)
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
-        val (width, height) = PictureDecoding.fittedSize(decoded.width, decoded.height, maxSide)
-        if (width == decoded.width && height == decoded.height) return decoded
-        Bitmap.createScaledBitmap(decoded, width, height, true).also { if (it !== decoded) decoded.recycle() }
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
     } catch (_: OutOfMemoryError) {
         null
     }

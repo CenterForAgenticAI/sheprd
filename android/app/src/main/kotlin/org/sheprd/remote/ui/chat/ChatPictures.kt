@@ -71,19 +71,10 @@ internal object PictureDecoding {
     }
 
     /**
-     * The power-of-two `inSampleSize` that shrinks a `width`×`height`
-     * picture as far as possible while its longest side stays at least
-     * `maxSide`, so memory stays bounded without losing needed detail.
+     * The size to decode a `width`×`height` picture at so its longest side
+     * is at most `maxSide`: the decoder allocates only this, however large
+     * the picture says it is.
      */
-    fun sampleSize(width: Int, height: Int, maxSide: Int): Int {
-        val longest = maxOf(width, height)
-        if (longest <= 0 || maxSide <= 0) return 1
-        var sample = 1
-        while (longest / (sample * 2) >= maxSide) sample *= 2
-        return sample
-    }
-
-    /** The size to scale a decoded `width`×`height` picture to so its longest side is at most `maxSide`. */
     fun fittedSize(width: Int, height: Int, maxSide: Int): Pair<Int, Int> {
         val longest = maxOf(width, height)
         if (longest <= maxSide || longest <= 0) return width to height
@@ -138,24 +129,34 @@ internal data class PictureLink(
             return PictureLink(end, caption, target)
         }
 
-        /** Where the `)` closing a link target that starts at [from] is, or -1. */
+        /**
+         * Where the `)` closing a link target that starts at [from] is, or -1,
+         * as the daemon's `link_end` finds it: `<…>` only opens the target, and
+         * a quote opens a title only after whitespace, so `it's.png` is a path.
+         */
         private fun targetEnd(text: String, from: Int): Int {
             var depth = 0
             var angle = false
             var quote: Char? = null
+            var afterSpace = false
             var i = from
             while (i < text.length) {
                 val c = text[i]
                 when {
                     c == '\n' -> return -1
-                    c == '\\' -> i++
+                    c == '\\' -> {
+                        i += 2
+                        afterSpace = false
+                        continue
+                    }
                     quote != null -> if (c == quote) quote = null
-                    angle -> if (c == '>') angle = false
-                    c == '<' -> angle = true
-                    c == '"' || c == '\'' -> quote = c
+                    angle -> angle = c != '>'
+                    c == '<' && text.substring(from, i).isBlank() -> angle = true
+                    (c == '"' || c == '\'') && afterSpace -> quote = c
                     c == '(' -> depth++
                     c == ')' -> if (depth == 0) return i else depth--
                 }
+                afterSpace = c.isWhitespace()
                 i++
             }
             return -1
