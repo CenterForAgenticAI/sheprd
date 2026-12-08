@@ -295,6 +295,12 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
                     i = end + 1
                 } else { append('*'); i++ }
             }
+            // A Markdown picture shows as its caption, as on iOS; the picture itself
+            // follows the message as its own entry.
+            text.startsWith("![", i) && PictureDecoding.imageLinkEnd(text, i) > 0 -> {
+                append(text.substring(i + 2, text.indexOf("](", i + 2)))
+                i = PictureDecoding.imageLinkEnd(text, i) + 1
+            }
             text[i] == '[' -> {
                 val mid = text.indexOf("](", i + 1)
                 val end = if (mid > i) text.indexOf(')', mid + 2) else -1
