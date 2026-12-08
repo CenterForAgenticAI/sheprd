@@ -31,6 +31,7 @@ pub mod relays;
 pub mod sharing;
 pub mod shortcuts;
 pub mod tags;
+pub mod usage;
 pub mod voice;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -246,6 +247,12 @@ pub enum Request {
     DisplayFrameAnswer {
         id: changes::AskId,
         answer: machines::FrameAnswer,
+    },
+    /// The desktop's local LLM provider plan usage snapshot, for phones'
+    /// Settings > LLM Providers screen. Answered with whether a phone asked to
+    /// refresh it.
+    Usage {
+        snapshot: usage::ProviderUsage,
     },
     /// Active virtual machine sessions on or borrowed by this computer, fenced
     /// by daemon boot, so paired phones know which chats are using a VM.
@@ -567,6 +574,11 @@ pub enum Response {
     AppUpdate {
         /// A phone asked to update since the last report. Taken by reading.
         requested: bool,
+    },
+    Usage {
+        /// A phone asked to refresh LLM provider usage since the last report.
+        /// Taken by reading.
+        refresh_requested: bool,
     },
     VoiceAsks {
         asks: Vec<voice::Ask>,

@@ -13,6 +13,7 @@ use sheprd_remote_control::control::browser_tabs::BrowserTabs;
 use sheprd_remote_control::control::displays::DisplaySessions;
 use sheprd_remote_control::control::machines::MachineSessions;
 use sheprd_remote_control::control::pull_requests::PullRequests;
+use sheprd_remote_control::control::usage::ProviderUsage;
 use sheprd_remote_control::control::{self, Device, DeviceId, Request, Response, Status};
 
 mod browser_tabs;
@@ -25,6 +26,7 @@ mod machines;
 mod pull_requests;
 mod push_status;
 mod update;
+mod usage;
 pub(crate) use links::Links;
 use std::{
     cell::Cell,
@@ -168,6 +170,10 @@ pub(crate) struct Supervisor {
     synced: Option<RemoteConfig>,
     /// Where the app's updater stands, and a phone's update running.
     updates: Updates,
+    usage: Option<Arc<ProviderUsage>>,
+    usage_refresh_requested: bool,
+    usage_sent: Option<Arc<ProviderUsage>>,
+    usage_sent_at: Option<Instant>,
     voice_polling: bool,
     watchers: Rc<Cell<usize>>,
     // keep-sorted end
@@ -217,6 +223,10 @@ impl Default for Supervisor {
             shared_panes: std::collections::BTreeSet::new(),
             synced: None,
             updates: Updates::default(),
+            usage: None,
+            usage_refresh_requested: false,
+            usage_sent: None,
+            usage_sent_at: None,
             voice_polling: false,
             watchers: Rc::default(),
             // keep-sorted end
@@ -495,6 +505,17 @@ impl Supervisor {
             .browser_tabs
             .clone()
             .filter(|snapshot| supervisor.browser_tabs_sent.as_ref() != Some(snapshot));
+        let phone_connected = matches!(
+            &supervisor.health,
+            Health::Running(status) if status.connected > 0
+        );
+        let usage = supervisor.usage.clone().filter(|snapshot| {
+            supervisor.usage_sent.as_ref() != Some(snapshot)
+                || (phone_connected
+                    && supervisor
+                        .usage_sent_at
+                        .is_none_or(|sent| sent.elapsed() >= Duration::from_secs(5)))
+        });
         let machines =
             machines::snapshot_if_unsent(&supervisor.machines, &supervisor.machines_sent);
         let displays =
@@ -543,6 +564,24 @@ impl Supervisor {
                         Ok(Response::Done)
                     )
             });
+            let mut usage_refresh_asked = false;
+            let sent_usage = usage.filter(|snapshot| {
+                if status.is_err() {
+                    return false;
+                }
+                match send(
+                    &address,
+                    &Request::Usage {
+                        snapshot: snapshot.as_ref().clone(),
+                    },
+                ) {
+                    Ok(Response::Usage { refresh_requested }) => {
+                        usage_refresh_asked = refresh_requested;
+                        true
+                    }
+                    _ => false,
+                }
+            });
             let sent_machines = machines.filter(|snapshot| {
                 status.is_ok()
                     && matches!(
@@ -571,7 +610,15 @@ impl Supervisor {
                 )
             });
             let sent_displays = displays::send_snapshot(&address, send, status.is_ok(), displays);
-            let sent = (sent, sent_prs, sent_tabs, sent_machines, sent_displays);
+            let sent = (
+                sent,
+                sent_prs,
+                sent_tabs,
+                sent_usage,
+                usage_refresh_asked,
+                sent_machines,
+                sent_displays,
+            );
             (status, devices, push, sent, hosts, update_asked)
         });
         cx.spawn(async move |cx| {
@@ -579,7 +626,15 @@ impl Supervisor {
                 status,
                 devices,
                 push,
-                (sent, sent_prs, sent_tabs, sent_machines, sent_displays),
+                (
+                    sent,
+                    sent_prs,
+                    sent_tabs,
+                    sent_usage,
+                    usage_refresh_asked,
+                    sent_machines,
+                    sent_displays,
+                ),
                 hosts,
                 update_asked,
             ) = task.await;
@@ -595,11 +650,16 @@ impl Supervisor {
                 if update_asked {
                     supervisor.updates.requested();
                 }
+                if usage_refresh_asked {
+                    supervisor.usage_refresh_requested = true;
+                }
                 if status.is_err() {
                     supervisor.indicators_sent = None;
                     supervisor.pull_requests_sent = None;
                     supervisor.pull_requests_sent_at = None;
                     supervisor.browser_tabs_sent = None;
+                    supervisor.usage_sent = None;
+                    supervisor.usage_sent_at = None;
                     supervisor.machines_sent = None;
                     supervisor.displays_sent = None;
                     supervisor.links.lost();
@@ -608,6 +668,10 @@ impl Supervisor {
                 }
                 if let Some(sent) = sent_tabs {
                     supervisor.browser_tabs_sent = Some(sent);
+                }
+                if let Some(sent) = sent_usage {
+                    supervisor.usage_sent = Some(sent);
+                    supervisor.usage_sent_at = Some(Instant::now());
                 }
                 if let Some(sent) = sent_machines {
                     supervisor.machines_sent = Some(sent);
@@ -619,7 +683,7 @@ impl Supervisor {
                     supervisor.pull_requests_sent = Some(sent);
                     supervisor.pull_requests_sent_at = Some(Instant::now());
                 }
-                if supervisor.polled(status, devices) || push_changed {
+                if supervisor.polled(status, devices) || push_changed || usage_refresh_asked {
                     cx.refresh_windows();
                 }
                 if let Some(hosts) = hosts {
@@ -900,50 +964,6 @@ impl Supervisor {
             });
         })
         .detach();
-    }
-
-    /// A supervisor whose service is in line with `config` and that asks
-    /// `send`, as tests use.
-    #[cfg(test)]
-    pub(crate) fn fixture(cx: &mut App, config: RemoteConfig, send: Send) {
-        cx.set_global(Self {
-            address: Some(PathBuf::from("remote-control.sock")),
-            synced: Some(config.clone()),
-            config,
-            loaded: true,
-            check_approval: || Approval::Lasting,
-            reconcile: |_, _| Ok(Outcome::Unchanged),
-            restart: |_| Ok(Outcome::Started),
-            send,
-            ..Self::default()
-        });
-    }
-
-    /// Takes settings as the config watcher would, as tests outside this
-    /// module do.
-    #[cfg(test)]
-    pub(crate) fn apply_config_for_tests(cx: &mut App, config: RemoteConfig) {
-        Self::apply_config(cx, config);
-    }
-
-    /// Replaces the restart, as tests outside this module do.
-    #[cfg(test)]
-    pub(crate) fn set_restart_for_tests(&mut self, restart: Restart) {
-        self.restart = restart;
-    }
-
-    /// Takes a firewall check's answer, as tests outside this module do.
-    #[cfg(test)]
-    pub(crate) fn set_approval_for_tests(cx: &mut App, approval: Approval) {
-        cx.global_mut::<Self>().approval = approval;
-    }
-
-    /// Takes a status and device list as a poll would have.
-    #[cfg(test)]
-    pub(crate) fn set_health(cx: &mut App, health: Health, devices: Option<Vec<Device>>) {
-        let supervisor = cx.global_mut::<Self>();
-        supervisor.health = health;
-        supervisor.devices = devices;
     }
 }
 

@@ -62,6 +62,7 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
@@ -836,6 +837,12 @@ class FleetController(
         return runCatching { github.fetchPullDetail(token, host, owner, repo, number) }
     }
 
+    suspend fun loadProviderUsage(device: String, forceRefresh: Boolean = false): Result<ProviderUsage> = runCatching {
+        if (_state.value.demoMode) return@runCatching org.sheprd.model.DemoProviderUsage.forDevice(device) ?: ProviderUsage()
+        val (client, bearer) = sessionFor(device)
+        if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
+    }
+
     fun refreshIssues(
         states: Set<IssueFilter.State> = IssueFilter.openStates,
         contributedOnly: Boolean = true,
@@ -908,7 +915,6 @@ class FleetController(
         }
         return runCatching { github.setReaction(token, host, subjectId, content, add) }
     }
-
     fun clearCache() {
         repository.clearCache()
         _state.update { it.copy(notice = "Cache cleared") }
