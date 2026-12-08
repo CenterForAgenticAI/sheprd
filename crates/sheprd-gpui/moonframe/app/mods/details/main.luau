@@ -326,7 +326,7 @@ local function status_color(status: string?, theme: any): string
 end
 
 local function status_mark(status: string?, theme: any)
-	local color = git_status_color(status, theme)
+	local color = status_color(status, theme)
 	if status == "working" then
 		return ui.icon { "loader-circle", size = "small", spin = true, style = { color = color } }
 	elseif status == "done" then

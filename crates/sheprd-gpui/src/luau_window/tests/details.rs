@@ -571,3 +571,76 @@ fn agents_tab_falls_back_gracefully_when_title_and_activity_are_absent() -> anyh
     assert_eq!(targets[0].pane, "p3");
     Ok(())
 }
+
+#[test]
+fn agents_tab_status_marks_use_agent_status_colors() -> anyhow::Result<()> {
+    let (_fixture, mut workspace) = open_details_workspace()?;
+    let row = vec![
+        ("id", "w9".into()),
+        ("endpoint", "local".into()),
+        ("label", "relay fix".into()),
+        ("focused", true.into()),
+    ];
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("workspaces", Data::List(vec![Data::map(row)])),
+            (
+                "agents",
+                Data::List(vec![
+                    Data::map([
+                        ("pane", "p1".into()),
+                        ("workspace", "w9".into()),
+                        ("endpoint", "local".into()),
+                        ("title", "Working task".into()),
+                        ("status", "working".into()),
+                    ]),
+                    Data::map([
+                        ("pane", "p2".into()),
+                        ("workspace", "w9".into()),
+                        ("endpoint", "local".into()),
+                        ("title", "Finished task".into()),
+                        ("status", "done".into()),
+                    ]),
+                ]),
+            ),
+        ]),
+    );
+    workspace.set_host(
+        "sheprd_theme",
+        Data::map([
+            ("dirty_ink", "#e3b341".into()),
+            ("warning", "#f0c674".into()),
+            ("success", "#b5bd68".into()),
+            (
+                "status",
+                Data::map([("working", "#f0c674".into()), ("done", "#b5bd68".into())]),
+            ),
+        ]),
+    );
+    workspace.flush();
+    workspace.send("details", "details", Data::map([("tab", "agents".into())]));
+    workspace.flush();
+
+    let slot = workspace
+        .slot("details")
+        .unwrap_or_else(|| panic!("missing the details mod"));
+    assert!(slot.error().is_none(), "{:?}", slot.error());
+    let view = slot.view().unwrap_or_else(|| panic!("missing its view"));
+    let all_icons = icons(view);
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "loader-circle"
+                && fixed_rgb(&icon.look.style) == Some(0xf0c674)),
+        "expected working loader-circle mark to use agent status color: {all_icons:?}"
+    );
+    assert!(
+        all_icons
+            .iter()
+            .any(|icon| icon.name.name() == "circle-check"
+                && fixed_rgb(&icon.look.style) == Some(0xb5bd68)),
+        "expected done circle-check mark to use agent status color: {all_icons:?}"
+    );
+    Ok(())
+}
