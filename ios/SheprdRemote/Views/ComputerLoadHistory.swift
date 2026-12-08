@@ -88,7 +88,7 @@ struct ComputerLoadHistorySection: View {
 }
 
 /// One measure's bars, oldest on the left, with its busiest share.
-private struct LoadBars: View {
+struct LoadBars: View {
     let label: String
     let values: [Int?]
     let history: LoadHistory
@@ -105,19 +105,8 @@ private struct LoadBars: View {
                         .foregroundStyle(Self.color(peak))
                 }
             }
-            GeometryReader { geometry in
-                let gap: CGFloat = values.count > 40 ? 1 : 2
-                let width = max((geometry.size.width - gap * CGFloat(values.count - 1)) / CGFloat(max(values.count, 1)), 1)
-                HStack(alignment: .bottom, spacing: gap) {
-                    ForEach(Array(values.enumerated()), id: \.offset) { _, value in
-                        RoundedRectangle(cornerRadius: min(width / 2, 2))
-                            .fill(value.map { AnyShapeStyle(Self.color($0)) } ?? AnyShapeStyle(.quaternary))
-                            .frame(width: width, height: value.map { max(geometry.size.height * CGFloat($0) / 100, 2) } ?? 2)
-                    }
-                }
-                .frame(maxHeight: .infinity, alignment: .bottom)
-            }
-            .frame(height: 56)
+            LoadBarStrip(values: values, compact: false)
+                .frame(height: 56)
             HStack {
                 Text(Self.since(history.start, stepMinutes: history.stepMinutes))
                 Spacer()
@@ -142,5 +131,84 @@ private struct LoadBars: View {
         stepMinutes < 1440
             ? start.formatted(.dateTime.weekday(.abbreviated).hour().minute())
             : start.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
+/// Compact historical CPU and memory bar strips for one computer's row in
+/// Settings > Computers, adapting to accessibility Dynamic Type sizes.
+struct CompactLoadHistory: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let history: LoadHistory
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                CompactLoadBars(label: "CPU", values: history.cpu)
+                CompactLoadBars(label: "MEM", values: history.memory)
+            }
+        } else {
+            HStack(spacing: 12) {
+                CompactLoadBars(label: "CPU", values: history.cpu)
+                CompactLoadBars(label: "MEM", values: history.memory)
+            }
+        }
+    }
+}
+
+private struct CompactLoadBars: View {
+    let label: String
+    let values: [Int?]
+
+    var body: some View {
+        let peak = LoadHistory.peak(values)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(label)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 2)
+                if let peak {
+                    Text("Peak \(peak)%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(LoadBars.color(peak))
+                }
+            }
+            LoadBarStrip(values: values, compact: true)
+                .frame(height: 22)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(peak.map { "\(label) history, busiest \($0) percent" } ?? "\(label) history, no samples")
+    }
+}
+
+/// Vertical rounded bar strip for a `LoadHistory` series, oldest on the left.
+struct LoadBarStrip: View {
+    let values: [Int?]
+    var compact: Bool
+
+    var body: some View {
+        GeometryReader { geometry in
+            let count = values.count
+            let maxGap: CGFloat = compact ? (count > 30 ? 1 : 1.5) : (count > 40 ? 1 : 2)
+            let gaps = CGFloat(max(count - 1, 0))
+            let gap = count > 1 && geometry.size.width < CGFloat(count) * (1 + maxGap)
+                ? max((geometry.size.width - CGFloat(count)) / gaps, 0)
+                : maxGap
+            let width = count > 0
+                ? max((geometry.size.width - gap * gaps) / CGFloat(count), 1)
+                : 0
+            HStack(alignment: .bottom, spacing: gap) {
+                ForEach(Array(values.enumerated()), id: \.offset) { _, value in
+                    RoundedRectangle(cornerRadius: min(width / 2, 2))
+                        .fill(value.map { AnyShapeStyle(LoadBars.color($0)) } ?? AnyShapeStyle(.quaternary))
+                        .frame(
+                            width: width,
+                            height: value.map { max(geometry.size.height * CGFloat(min(max($0, 0), 100)) / 100, 2) } ?? 2
+                        )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
     }
 }

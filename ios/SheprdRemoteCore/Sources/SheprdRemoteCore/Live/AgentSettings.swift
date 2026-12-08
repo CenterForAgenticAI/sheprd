@@ -2,7 +2,7 @@ import Foundation
 
 /// Stable destinations shared with the daemon, independent of language or layout.
 public enum AgentSettingsPage: String, Codable, CaseIterable, Hashable, Sendable {
-    case chats, computers, delivery, fleet, github, notifications, privacy, relays, sounds, voice
+    case chats, computers, delivery, fleet, github, notifications, privacy, providers, relays, sounds, voice
     case deskHold = "desk-hold"
     case terminalKeys = "terminal-keys"
     case textShortcuts = "text-shortcuts"

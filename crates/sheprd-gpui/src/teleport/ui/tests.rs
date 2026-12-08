@@ -30,7 +30,7 @@ fn source() -> Source {
         branch: Some("feature".into()),
         tab_labels: Default::default(),
         core_tabs: Vec::new(),
-        core_preferred: false,
+        terminals: TerminalBackend::Herdr,
     }
 }
 
@@ -70,8 +70,8 @@ fn review(github: GitHubAccess) -> Review {
         },
         tabs: vec![
             TabPlan {
-                generation: Generation::Herdr1,
-                into: Generation::Herdr2,
+                generation: TerminalBackend::Herdr,
+                into: TerminalBackend::Core,
                 label: None,
                 tree: Node::Pane("p1".into()),
                 panes: vec![
@@ -80,8 +80,8 @@ fn review(github: GitHubAccess) -> Review {
                 ],
             },
             TabPlan {
-                generation: Generation::Herdr1,
-                into: Generation::Herdr1,
+                generation: TerminalBackend::Herdr,
+                into: TerminalBackend::Herdr,
                 label: Some("agents".into()),
                 tree: Node::Pane("p3".into()),
                 panes: vec![pane("p3", Action::Missing("aider".into()))],

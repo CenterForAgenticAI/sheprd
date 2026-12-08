@@ -17,7 +17,7 @@ pub(crate) use crate::cli::control::Placement;
 use crate::window::main_window::MainWindow;
 #[cfg(all(test, feature = "mcp"))]
 pub(crate) use client::relay;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) use client::send_focus;
 #[cfg(feature = "mockup")]
 pub(crate) use client::send_notes;

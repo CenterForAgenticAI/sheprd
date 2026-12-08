@@ -49,7 +49,8 @@ link_plugins = []
 # more. Terminal output always keeps its program's colors.
 contrast = "standard"
 # The app's own accent (the current tab, selected rows): "theme" takes it from
-# the theme, "system" from Windows Settings > Personalization > Colors.
+# the theme, "system" from Windows Settings > Personalization > Colors or
+# Linux's Freedesktop Settings portal (org.freedesktop.appearance accent-color).
 # Other platforms keep the theme's. Terminal colors never change with it.
 accent = "theme"
 # The language of the app's own text: "system" follows the OS's preferred
@@ -73,6 +74,13 @@ confirm_close_workspace = true
 # checkout has no uncommitted or untracked files and sits at the merged head
 # commit. The focused workspace asks first. The branch is kept.
 remove_merged_worktrees = false
+# Periodically fetch remotes and fast-forward the main branch and all other
+# local branches with a configured upstream in open local repositories. Only
+# fast-forwards clean, idle worktrees (and non-checked-out local branches);
+# dirty checkouts, diverged branches, and workspaces with a busy agent are left
+# alone. Applies commits pushed by anyone with write access to those remotes
+# without asking. Also under Settings > General.
+auto_pull = false
 # Show the Agents section below Spaces in the sidebar.
 show_agents = true
 # Show the Agents title row, with the sort toggle on its right. Hidden, the
@@ -621,6 +629,10 @@ message_effects = true
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false
+# Automatically rename unnamed spaces in the background after an agent turn once
+# there is enough context (retrying up to 3 round trips if the agent replies NONE).
+# Customize the prompt in ~/.config/sheprd/chat-prompts/space-name.md. Settings > Chat edits this.
+# auto_rename_spaces = false
 # layout = "timeline"
 # Maximum reading-column width in logical pixels: 320–4000, or 0 for full width.
 # Settings > General offers a width slider and Full-width chat switch.

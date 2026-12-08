@@ -621,6 +621,9 @@ pub(crate) fn button(
         .role(Role::Button)
         .aria_label(label.clone());
     crate::accessibility::disabled(button, !enabled)
+        .flex()
+        .items_center()
+        .gap(px(6.))
         .px(px(12.))
         .py(px(6.))
         .rounded(px(crate::config::corners::CONTROL))

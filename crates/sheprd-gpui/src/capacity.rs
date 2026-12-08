@@ -104,6 +104,7 @@ pub(crate) fn key(host: &Host) -> String {
         Host::Wsl(distro) => format!("wsl:{distro}"),
         #[cfg(feature = "azure")]
         Host::Azure { account, id } => format!("azure:{account}/{id}"),
+        Host::Demo => "demo".to_owned(),
     }
 }
 

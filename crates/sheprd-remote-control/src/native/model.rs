@@ -68,6 +68,10 @@ pub(crate) struct Home {
     /// Older servers leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shortcuts_ms: Option<u64>,
+    /// Active virtual machine sessions on or borrowed by this computer, and
+    /// which chats are using them; older servers leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) machines: Vec<super::machines::Machine>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -282,6 +286,10 @@ pub(crate) struct Pane {
     /// does not say, and from older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) job: Option<hub::Job>,
+    /// Whether this pane runs an agent whose conversation opens as a
+    /// read-only chat (`view: chat` on this pane); absent from older servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) transcript: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -528,6 +536,14 @@ fn terminal(
                 cwd: pane.cwd.clone(),
                 focused: pane.focused,
                 job: pane.job.clone(),
+                transcript: terminal
+                    .agents
+                    .iter()
+                    .chain(terminal.agent.iter())
+                    .any(|agent| {
+                        agent.pane == pane.pane
+                            && hub::observable(&agent.pane, agent.name.as_deref())
+                    }),
             })
             .collect(),
         agent: terminal.agent.as_ref().map(|agent| TerminalAgent {
@@ -664,6 +680,7 @@ impl Home {
             working: Some(layout.working),
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
+            machines: Vec::new(),
             version: Some(version.to_owned()),
             workspaces,
         }

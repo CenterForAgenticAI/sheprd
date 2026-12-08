@@ -32,6 +32,7 @@ fn a_chat_followed_in_the_background_says_so_and_an_older_phone_does_not() {
     let wire = serde_json::to_value(ClientMessage::Subscribe {
         background: false,
         drafts: false,
+        auth: false,
         changes: false,
         view: View::Home,
         since: None,
@@ -55,6 +56,7 @@ fn every_view_subscribes_and_unsubscribes() {
         Some(ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
             changes: false,
             view: View::Home,
             since: None,
@@ -66,6 +68,7 @@ fn every_view_subscribes_and_unsubscribes() {
         Some(ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
             changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,

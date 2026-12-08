@@ -25,10 +25,27 @@ fn pause_tag_rejects_unknown_or_missing_fields() {
         r#"{"method":"host","caller":{},"op":{"op":"pause_tag","paused":true}}"#,
         r#"{"method":"host","caller":{},"op":{"op":"pause_tag","tag":"work"}}"#,
         r#"{"method":"host","caller":{},"op":{"op":"pause_tag","tag":"work","paused":true,"extra":1}}"#,
+        r#"{"method":"host","caller":{},"op":{"op":"pause_all"}}"#,
+        r#"{"method":"host","caller":{},"op":{"op":"pause_all","paused":true,"extra":1}}"#,
     ] {
         assert!(
             serde_json::from_str::<Request>(invalid).is_err(),
             "{invalid}"
         );
+    }
+}
+
+#[test]
+fn pause_all_round_trips_and_extends_the_answer_timeout() {
+    for paused in [true, false] {
+        let op = HostOp::PauseAll { paused };
+        assert_eq!(op.wait_seconds(), PAUSE_TAG_WAIT_SECONDS);
+        let request = Request::Host(Call {
+            caller: Caller::default(),
+            op,
+        });
+        assert_eq!(request.wait_seconds(), PAUSE_TAG_WAIT_SECONDS);
+        let text = serde_json::to_string(&request).unwrap();
+        assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), request);
     }
 }

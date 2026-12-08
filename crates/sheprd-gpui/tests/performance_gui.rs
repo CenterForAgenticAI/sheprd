@@ -1,5 +1,5 @@
-//! Explicit native opt-in: unlike GPUI unit tests, this launches a real AppKit app.
-#![cfg(target_os = "macos")]
+//! Explicit native opt-in: unlike GPUI unit tests, this launches a real native window.
+#![cfg(any(target_os = "macos", windows, target_os = "linux"))]
 #![allow(clippy::disallowed_methods)]
 use anyhow::{Context as _, Result, bail};
 use std::{
@@ -8,7 +8,7 @@ use std::{
 };
 
 #[test]
-#[ignore = "opens native fixture window; run explicitly on a macOS desktop"]
+#[ignore = "opens native fixture window; run explicitly on a desktop (X11/XWayland on Linux)"]
 fn dense_terminal_sidebar_performance() -> Result<()> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_sheprd"))
         .arg("--performance-test")

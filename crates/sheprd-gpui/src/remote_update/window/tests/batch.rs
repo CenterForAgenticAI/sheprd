@@ -122,6 +122,7 @@ fn fleet_view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: vec!["h".into()],
+        locators: Vec::new(),
         hosted: None,
     }
 }

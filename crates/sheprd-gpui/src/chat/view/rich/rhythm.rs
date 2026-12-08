@@ -3,6 +3,7 @@
 //! the space between blocks says how they relate. Sizes are in ems of the
 //! chat's text, so the rhythm holds at every zoom.
 
+pub(super) use crate::chat::rich::heading_scale;
 use crate::chat::rich::{Block, Kind};
 use pulldown_cmark::HeadingLevel;
 
@@ -27,17 +28,6 @@ pub(super) fn space_before(previous: Option<&Block>, block: &Block) -> f32 {
         // Items of one list read as one block.
         (Some(item), Some(next)) if is_item(item) && is_item(next) => 0.3,
         _ => 0.75,
-    }
-}
-
-/// How much larger than the text a heading is set. Deeper levels are set
-/// at the text's size; their weight sets them apart.
-pub(super) fn heading_scale(level: HeadingLevel) -> f32 {
-    match level {
-        HeadingLevel::H1 => 1.35,
-        HeadingLevel::H2 => 1.18,
-        HeadingLevel::H3 => 1.05,
-        _ => 1.,
     }
 }
 

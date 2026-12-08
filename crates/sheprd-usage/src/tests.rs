@@ -21,6 +21,7 @@ mod claude_keychain;
 mod cloud_load;
 mod keychain_access;
 mod labels;
+mod linux_cookies;
 #[cfg(unix)]
 mod linuxbrew_path;
 #[cfg(unix)]

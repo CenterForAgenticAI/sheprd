@@ -96,7 +96,8 @@
                 "pane": "p2",
                 "label": null,
                 "cwd": "/work",
-                "focused": true
+                "focused": true,
+                "transcript": true
               }
             ],
             "agent": {

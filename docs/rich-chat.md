@@ -275,6 +275,29 @@ change. It is off by default.
   other's claims.
 - A tool that must keep an agent in its terminal can mark the pane:
   `herdr pane report-metadata PANE --source ID --token sheprd_terminal=keep`.
+
+### Automatically renaming spaces
+
+Turn on **Automatically rename spaces** in Settings > Chat, or run
+`sheprd config set chat.auto_rename_spaces true`, to rename an unnamed space in
+the background once an attached agent chat completes a round trip with enough
+context. It is off by default.
+
+- Naming runs a standalone background Claude process (`sheprd_client::one_shot::ask_stdin`)
+  over a bounded excerpt of the space's chat transcripts. Nothing is sent to
+  the ACP agent or its conversation.
+- If the first round trip does not yet have enough context (for example, a brief
+  greeting or setup message), the background agent replies `NONE` and Sheprd
+  waits for the next completed round trip to try again, up to 3 attempts total.
+- Spaces that already have a custom name, spaces that already had completed
+  round trips when first observed, and spaces renamed manually while the
+  background request is in flight are left alone.
+- The prompt template is customizable just like the other chat prompts: place a
+  file at `~/.config/sheprd/chat-prompts/space-name.md` (migrated from
+  `~/.config/herdr/chat-prompts/` when present) using `{{ context }}` for the
+  session excerpt. The built-in prompt lives in
+  `crates/sheprd-chat-protocol/prompts/space-name.md`; an empty file restores
+  the built-in prompt.
 - Agents move one at a time, so ten started together move one after another.
 - The moved agent runs as a chat, which Herdr reports as an `acp` agent with
   the original agent's display name. A tool that later finds the pane's agent
@@ -284,12 +307,26 @@ change. It is off by default.
 
 ## Chats after a reboot
 
-On a tmux-enabled build, opening a saved driving pane after its host reboots
-restarts the chat helper under the original terminal ID and endpoint. The
+On a tmux-enabled build, opening a saved driving pane after its host reboots,
+or after the tmux server that ran it stopped, restarts the chat helper under
+the original terminal ID and endpoint. Each recovery record's first line
+stamps the host boot and, when written inside the pane, that tmux server's
+PID: on the same boot, a record reopens only once that PID is no longer this
+user's process. Sheprd's server keeps running with no sessions
+(`exit-empty off`), so a view whose control client reports a bare `%exit`
+asks the server: only the server it attached (by PID) answering without the
+session ended the chat, while a stopped server, or a new one started on the
+socket since, is a loss the view's next attach recovers. Claiming a record stamps the boot
+alone, so a helper that fails to resume is not started again until the chat
+reopens its session. The reopened helper holds `restore/tmux/<pane>.lock`,
+which the previous helper held for its whole life, and waits up to 10 s for
+the agent recorded in `<pane>.agent` (PID and OS birth token) and its process
+group to end; otherwise it refuses and starts no agent. A chat whose agent
+could not be recorded keeps no record. The
 helper asks the provider to load the exact recorded conversation. Native
 Codex and Claude read history from their session logs. ACP adapters can replay
 history through `session/load`. A provider that cannot load the saved session
-reports the failure. Closing a chat clears its continuation record. If the tmux-enabled remote service starts before the desktop, it resumes the recorded chats so paired clients can reconnect. Other shells wait for an owning desktop view.
+reports the failure. Closing a chat clears its continuation record. The tmux-enabled remote service resumes the recorded chats when it starts and every 30 seconds after, so paired clients can reconnect with the desktop closed. Other shells wait for an owning desktop view.
 
 For managed chats, Sheprd also keeps a private conversation checkpoint in
 `conversations` beside the restore directory. When a provider successfully

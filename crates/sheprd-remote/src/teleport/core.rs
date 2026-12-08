@@ -19,7 +19,7 @@ use sheprd_session::panes::{Axis, Node as PaneNode, Panes, Share};
 use std::{collections::HashMap, sync::atomic::AtomicBool, time::Duration};
 
 mod sessions;
-pub(super) use sessions::{sessions, work};
+pub(super) use sessions::{Discovered, claude_processes, claude_records, sessions, work};
 
 /// How long past a handoff's own timeout its script may stay quiet.
 const PROMPT_GRACE: Duration = Duration::from_secs(30);
@@ -60,6 +60,11 @@ pub(super) struct Foreground {
     pub cwd: Option<String>,
     #[serde(default)]
     pub pid: Option<u32>,
+    /// The arguments were read joined by spaces, as `ps` prints them, so one
+    /// containing a space was split: they name the program, but cannot run
+    /// it again. herdr-core and `/proc` keep each argument whole.
+    #[serde(skip)]
+    pub joined: bool,
 }
 
 /// What herdr-core recognized running, such as `claude-code`.
@@ -266,58 +271,6 @@ pub(super) fn type_line(
     host.query(Step::Launch, &body, &[], cancelled).map(drop)
 }
 
-/// Terminals started on a destination for a move that has not finished:
-/// dropped before [`Spawned::keep`], it ends them, since no tab would ever
-/// show them.
-pub(super) struct Spawned<'a> {
-    host: &'a Host,
-    ids: Vec<String>,
-    tabs: Vec<String>,
-}
-
-impl<'a> Spawned<'a> {
-    pub(super) fn new(host: &'a Host) -> Self {
-        Self {
-            host,
-            ids: Vec::new(),
-            tabs: Vec::new(),
-        }
-    }
-
-    pub(super) fn push(&mut self, id: String) {
-        self.ids.push(id);
-    }
-
-    pub(super) fn push_tab(&mut self, id: String) {
-        self.tabs.push(id);
-    }
-
-    /// The move finished: the app opens their tabs.
-    pub(super) fn keep(mut self) {
-        self.ids.clear();
-        self.tabs.clear();
-    }
-}
-
-impl Drop for Spawned<'_> {
-    fn drop(&mut self) {
-        // Even a cancelled move ends what it started.
-        if !self.ids.is_empty()
-            && let Err(error) = stop(self.host, &self.ids, &AtomicBool::new(false))
-        {
-            tracing::warn!(%error, "Could not end the Herdr 2 terminals of a failed teleport");
-        }
-        for tab in &self.tabs {
-            if let Err(error) =
-                self.host
-                    .herdr_ok(Step::Tabs, &["tab", "close", tab], &AtomicBool::new(false))
-            {
-                tracing::warn!(%error, %tab, "Could not close a destination tab of a failed teleport");
-            }
-        }
-    }
-}
-
 /// `node`, a source tab's split tree, as the app's panes of the terminals
 /// that stand in for its panes on the destination.
 pub(super) fn panes(node: &Node, terminals: &HashMap<String, String>) -> Option<Panes> {
@@ -379,4 +332,4 @@ pub(super) fn ids(tabs: &[Panes]) -> Vec<String> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod tests;
+pub(super) mod tests;

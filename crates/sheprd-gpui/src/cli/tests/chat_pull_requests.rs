@@ -1,5 +1,5 @@
 use super::*;
-use control::{ChatCommand, ChatPrCommand, ControlCommand, Invocation};
+use control::{ChatCommand, ChatPrCommand, ChatRailCommand, ControlCommand, Invocation};
 
 fn chat(args: &[&str]) -> Result<Invocation, CliError> {
     let mut all = vec!["chat", "pr"];
@@ -41,4 +41,36 @@ fn chat_pr_refuses_what_is_not_a_pull_request_before_running() {
         );
     }
     assert!(chat(&["merge", "7"]).is_err());
+}
+
+#[test]
+fn chat_rail_parses_list_upsert_and_remove() {
+    let parse = |args: &[&str]| -> Result<ControlCommand, CliError> {
+        let mut all = vec!["chat", "rail"];
+        all.extend_from_slice(args);
+        match LaunchOptions::parse(all)?.mode {
+            LaunchMode::Control(invocation) => Ok(invocation.command),
+            mode => panic!("{mode:?}"),
+        }
+    };
+    assert_eq!(
+        parse(&[]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List))
+    );
+    assert_eq!(
+        parse(&["upsert", "-"]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Upsert {
+            source: "-".into()
+        }))
+    );
+    assert_eq!(
+        parse(&["remove", "release-qa"]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Remove {
+            id: "release-qa".into()
+        }))
+    );
+    assert!(matches!(
+        parse(&["remove", "bad id!"]),
+        Err(CliError::InvalidValue("ID"))
+    ));
 }

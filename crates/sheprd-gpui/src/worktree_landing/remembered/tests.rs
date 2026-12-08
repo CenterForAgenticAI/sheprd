@@ -53,20 +53,32 @@ fn every_backend_reads_back_and_an_unknown_one_is_forgotten() {
             ..Remembered::default()
         };
         let saved = serde_json::to_vec(&remembered.saved()).unwrap();
+        let expected_space = match backend {
+            Backend::Terminal(terminal) => Some(terminal),
+            Backend::T3 => None,
+        };
         assert_eq!(
             parse_saved(&saved).unwrap(),
-            (Landing::Terminal, Some(backend))
+            (Landing::Terminal, Some(backend), expected_space)
         );
     }
     // A file written before the backend was remembered, and one naming a
     // backend from a newer version, keep their landing.
     assert_eq!(
         parse_saved(br#"{"agent":"codex"}"#).unwrap(),
-        (Landing::Agent(AgentKind::Codex), None)
+        (Landing::Agent(AgentKind::Codex), None, None)
     );
     assert_eq!(
         parse_saved(br#"{"agent":"codex","backend":"someday"}"#).unwrap(),
-        (Landing::Agent(AgentKind::Codex), None)
+        (Landing::Agent(AgentKind::Codex), None, None)
+    );
+    assert_eq!(
+        parse_saved(br#"{"backend":"t3code","space_backend":"tmux"}"#).unwrap(),
+        (
+            Landing::Terminal,
+            Some(Backend::T3),
+            Some(TerminalBackend::Tmux)
+        )
     );
 }
 

@@ -30,16 +30,25 @@ impl SheprdWindow {
         shown_status(agent.status(), self.listed_transcript(index, agent))
     }
 
-    /// The transcript of `agent`'s chat, while this window attaches to it.
+    /// The chat pane of `agent`, while this window attaches to it.
     /// The window's Herdr 1 chats are those of its selected host, whose pane
     /// ids another host may repeat; a herdr-core chat's key names its host.
-    fn listed_transcript(&self, index: usize, agent: &Listed<'_>) -> Option<&Transcript> {
+    pub(crate) fn listed_chat_pane(
+        &self,
+        index: usize,
+        agent: &Listed<'_>,
+    ) -> Option<&crate::chat::chats::ChatPane> {
         let pane = match self.listed_draft_place(index, agent)? {
             Place::Herdr { pane, .. } if index == self.selected_endpoint => pane,
             Place::Herdr { .. } => return None,
             Place::Core { key } => key,
         };
-        Some(self.chats.pane(&pane)?.session.transcript())
+        self.chats.pane(&pane)
+    }
+
+    /// The transcript of `agent`'s chat, while this window attaches to it.
+    fn listed_transcript(&self, index: usize, agent: &Listed<'_>) -> Option<&Transcript> {
+        Some(self.listed_chat_pane(index, agent)?.session.transcript())
     }
 }
 

@@ -24,6 +24,18 @@ pub(crate) struct Frame {
 
 /// The frame of the screen in `png`, at most `width` pixels wide.
 pub(crate) fn make(png: &[u8], width: u32, since: Option<&str>) -> Result<Frame, Error> {
+    make_with_quality(png, width, QUALITY, since)
+}
+
+/// The frame of the screen in `png`, at most `width` pixels wide, encoded at
+/// JPEG `quality` (20..=95), or without bytes when unchanged since `since`.
+pub(crate) fn make_with_quality(
+    png: &[u8],
+    width: u32,
+    quality: u8,
+    since: Option<&str>,
+) -> Result<Frame, Error> {
+    let quality = quality.clamp(20, 95);
     let screen = image::load_from_memory_with_format(png, ImageFormat::Png)
         .map_err(Error::Decode)?
         .into_rgb8();
@@ -50,7 +62,7 @@ pub(crate) fn make(png: &[u8], width: u32, since: Option<&str>) -> Result<Frame,
         image::imageops::resize(&screen, size.0, size.1, FilterType::Triangle)
     };
     let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, QUALITY)
+    JpegEncoder::new_with_quality(&mut jpeg, quality)
         .encode_image(&scaled)
         .map_err(Error::Encode)?;
     Ok(Frame {
@@ -58,6 +70,53 @@ pub(crate) fn make(png: &[u8], width: u32, since: Option<&str>) -> Result<Frame,
         width: full_width,
         height: full_height,
         jpeg: Some(jpeg),
+    })
+}
+
+/// Derives a lower-resolution / lower-quality JPEG from a higher-resolution
+/// guest-stream JPEG on the host so Eco mobile viewers never download
+/// desktop-sized frames while sharing a single guest capture.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+pub(crate) fn transcode_jpeg(
+    source_jpeg: &[u8],
+    screen: (u32, u32),
+    source_hash: &str,
+    width: u32,
+    quality: u8,
+    since: Option<&str>,
+) -> Result<Frame, Error> {
+    let quality = quality.clamp(20, 95);
+    let hash = format!("{source_hash}-{width}-{quality}");
+    if since == Some(hash.as_str()) {
+        return Ok(Frame {
+            hash,
+            width: screen.0,
+            height: screen.1,
+            jpeg: None,
+        });
+    }
+    if crate::machine::stream::validate_jpeg_dimensions(source_jpeg, screen).is_none() {
+        return Err(Error::NotPng);
+    }
+    let decoded = image::load_from_memory_with_format(source_jpeg, ImageFormat::Jpeg)
+        .map_err(Error::Decode)?
+        .into_rgb8();
+    let dims = decoded.dimensions();
+    let target = scaled_size(dims, width);
+    let scaled = if target == dims {
+        decoded
+    } else {
+        image::imageops::resize(&decoded, target.0, target.1, FilterType::Triangle)
+    };
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, quality)
+        .encode_image(&scaled)
+        .map_err(Error::Encode)?;
+    Ok(Frame {
+        hash,
+        width: screen.0,
+        height: screen.1,
+        jpeg: Some(out),
     })
 }
 

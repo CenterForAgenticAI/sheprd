@@ -33,8 +33,11 @@ mod continued;
 mod effects;
 mod guests;
 mod input_resize;
+mod machine;
 mod progress;
 mod pull_requests;
+mod questions;
+mod rail_panels;
 mod resume;
 mod running;
 mod scroll;
@@ -146,6 +149,8 @@ impl Options {
                 | "continued-open"
                 | "existing"
                 | "loading"
+                | "machine"
+                | "machine-expanded"
                 | "input-resize"
                 | "tool-pane"
                 | "tools"
@@ -154,6 +159,9 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "rail-panels"
+                | "rail-panels-customize"
+                | "rail-panels-empty"
                 | "resume"
                 | "running"
                 | "running-open"
@@ -352,6 +360,17 @@ async fn run(
         timer.timer(crate::motion::ENTER * 3).await;
         AnyWindowHandle::from(handle).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     }
+    if options.case.starts_with("machine") {
+        handle.update(cx, |_, _, cx| {
+            machine::refresh_action(PANE, cx);
+            cx.notify();
+        })?;
+        timer.timer(Duration::from_millis(220)).await;
+        AnyWindowHandle::from(handle).update(cx, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+    }
     if let Some(path) = &options.capture {
         save(handle, path, cx).await?;
     }
@@ -502,7 +521,11 @@ fn install(
         transcript.entries.clear();
     }
     if options.case == "questions" {
-        transcript.entries = question_entries();
+        transcript.entries = questions::entries();
+    }
+    if options.case.starts_with("machine") {
+        transcript.entries = machine::entries();
+        machine::seed(PANE, options.case == "machine-expanded", cx);
     }
     if options.case == "guests" {
         guests::apply(&mut transcript);
@@ -529,6 +552,9 @@ fn install(
     }
     if options.case.starts_with("pull-requests") {
         pull_requests::apply(&mut transcript, options.case == "pull-requests");
+    }
+    if options.case.starts_with("rail-panels") {
+        rail_panels::apply(&mut transcript, &options.case);
     }
     if options.case == "resume" {
         resume::transcript(&mut transcript);
@@ -651,14 +677,25 @@ fn install(
         pane.toggle_expanded(EntryId(4));
     }
     // The rail, which a fixture leaves off, listing what runs.
-    if (options.case == "running-rail" || options.case.starts_with("pull-requests"))
+    if (options.case == "running-rail"
+        || options.case.starts_with("pull-requests")
+        || options.case.starts_with("rail-panels"))
         && let Some(pane) = view.chats.pane_mut(PANE)
     {
         pane.rail = true;
+        if options.case.starts_with("rail-panels") {
+            pane.rail_state.pinned_open = true;
+            pane.rail_state.customize_open = options.case == "rail-panels-customize";
+            view.chat_rail_width.restore(Some(340.));
+        }
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
         pull_requests::seed(&mut view.menu.pr_cache);
+    }
+    #[cfg(feature = "mockup")]
+    if options.case.starts_with("rail-panels") {
+        rail_panels::seed(&mut view.menu.pr_cache);
     }
     // Every running step in full, from the working row.
     if options.case == "steps-open"
@@ -946,52 +983,6 @@ fn tool_entries() -> Vec<Entry> {
             id: EntryId(7),
             kind: EntryKind::Agent {
                 text: "Found it: the button counted the box as **written** even when it was empty, so `Send` stayed on. It now checks the text, and the stop test passes.\n\nThe Linux lint did not run because Docker is stopped; start it and run `just lint-linux` again.".into(), // i18n: data
-            },
-        },
-    ]
-}
-
-fn question_entries() -> Vec<Entry> {
-    use sheprd_chat_protocol::{NoticeLevel, QuestionAnswer};
-    let answers = vec![
-        QuestionAnswer {
-            question: "Which model should we use for $y=x^2$?".into(), // i18n: data
-            answer: "Use the **quadratic** model with $x=2$.".into(),  // i18n: data
-        },
-        QuestionAnswer {
-            question: "How should the example print the result?".into(), // i18n: data
-            answer: "```python\nprint(2 ** 2)\n```".into(),
-        },
-    ];
-    let records: Vec<_> = answers
-        .iter()
-        .enumerate()
-        .map(|(index, answer)| {
-            serde_json::json!({
-                "question": answer.question,
-                "answer": answer.answer,
-                "questionItemId": format!("synthetic-question-{index}"),
-            })
-        })
-        .collect();
-    let details = format!(
-        "<send_user_message_question_reply>{}</send_user_message_question_reply>",
-        serde_json::json!(records)
-    );
-    vec![
-        Entry {
-            id: EntryId(1),
-            kind: EntryKind::Notice {
-                answers,
-                details: Some(details),
-                level: NoticeLevel::Info,
-                text: "Questions answered".into(), // i18n: data
-            },
-        },
-        Entry {
-            id: EntryId(2),
-            kind: EntryKind::Agent {
-                text: "I will use these choices in the example.".into(), // i18n: data
             },
         },
     ]

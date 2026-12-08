@@ -79,6 +79,7 @@ mod worktrees;
 mod zen;
 
 pub use accent::Accent;
+pub(crate) use accent::follow_system as follow_system_accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use automations::AutomationsConfig;
@@ -187,6 +188,9 @@ pub struct Config {
     pub agent_skill: AgentSkillConfig,
     /// Where the sidebar lists agents while `show_agents` is on.
     pub agents_placement: AgentsPlacement,
+    /// Periodically fetch remotes and fast-forward the main branch and all
+    /// other local branches with a configured upstream when clean and idle.
+    pub auto_pull: bool,
     /// Cross-host personal script sync and pinned sidebar droplets.
     pub automations: AutomationsConfig,
     /// What shows behind the main window's terminals and chrome.
@@ -464,6 +468,7 @@ impl Default for Config {
             agent_checkpoints: true,
             agent_skill: AgentSkillConfig::default(),
             agents_placement: AgentsPlacement::default(),
+            auto_pull: false,
             automations: AutomationsConfig::default(),
             azure: AzureConfig::default(),
             azure_devops: AzureDevOpsConfig::default(),
@@ -859,6 +864,7 @@ impl Config {
         }
         // keep-sorted start
         config.agent_checkpoints = settings.agent_checkpoints.unwrap_or(true);
+        config.auto_pull = settings.auto_pull.unwrap_or(false);
         config.confirm_close_pane = settings.confirm_close_pane.unwrap_or(true);
         config.confirm_close_tab = settings.confirm_close_tab.unwrap_or(true);
         config.confirm_close_workspace = settings.confirm_close_workspace.unwrap_or(true);

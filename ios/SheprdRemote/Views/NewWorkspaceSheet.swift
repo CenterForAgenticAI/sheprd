@@ -36,7 +36,7 @@ struct NewWorkspaceSheet: View {
     /// The workspace's name; empty, the computer names it.
     @State private var title = ""
     @State private var opens = NewWorkspaceRequest.Opens.chat
-    @State private var agent = "claude"
+    @State private var agent = ""
     @State private var prompt = ""
     @State private var problem: String?
     /// When Create was tapped, while the computer works on it.
@@ -289,6 +289,9 @@ struct NewWorkspaceSheet: View {
         problem = nil
         do {
             let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
+            if let fp = model.fleet.machines.first(where: { $0.id == device })?.computer.fingerprint.hex {
+                ShareOptionsCache.recordOptions(loaded, forComputer: fp)
+            }
             options = loaded
             loadedFrom = device
             let home = model.fleet.machines.first { $0.id == device }?.home
@@ -297,7 +300,7 @@ struct NewWorkspaceSheet: View {
                 ?? checkout.flatMap { loaded.folders.contains($0) ? $0 : nil }
                 ?? loaded.folders.first { URL(filePath: $0).lastPathComponent == name }
                 ?? loaded.recent.first
-            agent = loaded.agent(preferring: agent)?.id ?? ""
+            agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
         } catch where !Task.isCancelled {
             problem = error.localizedDescription
         } catch {}

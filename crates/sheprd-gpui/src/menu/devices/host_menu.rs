@@ -15,7 +15,7 @@ use crate::{
 };
 #[cfg(feature = "cloud")]
 use actions::CLOUD_ACTIONS;
-use actions::{Action, LOCAL_ACTIONS, SSH_ACTIONS};
+use actions::{Action, LOCAL_ACTIONS, LOCAL_ACTIONS_WITH_REMOTES, SSH_ACTIONS};
 use gpui::{prelude::*, *};
 use sheprd_client::ConnectTarget;
 
@@ -34,6 +34,15 @@ enum Saved {
     },
 }
 
+/// Which control holds keyboard focus on `Page::Host`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Focus {
+    /// The header power switch (only reachable when `can_pause()`).
+    Pause,
+    /// An action row in `actions()`, by index.
+    Action(usize),
+}
+
 pub(crate) struct HostMenu {
     /// The endpoint, as the window and its account slots key it.
     id: String,
@@ -43,7 +52,7 @@ pub(crate) struct HostMenu {
     /// name. An empty new name falls back to it.
     target: String,
     session: String,
-    selected: Option<usize>,
+    selected: Option<Focus>,
     /// Also delete the device's own GitHub sign-in. Offered only when it has
     /// one, since its account panel disappears with the device.
     forget_github: bool,
@@ -69,15 +78,57 @@ pub(crate) struct HostMenu {
     route_picker: Option<routes::DeviceRoutePicker>,
     /// Additional catalog profiles merged into this host (removed alongside it).
     merged_profiles: Vec<crate::endpoint::routes::MergedProfile>,
+    /// Whether any saved remote device can be paused, so Local's menu offers
+    /// Pause all but local.
+    has_pausable_remotes: bool,
 }
 
 impl HostMenu {
     fn actions(&self) -> &'static [(Action, &'static str)] {
         match self.saved {
+            Saved::Local if self.has_pausable_remotes => LOCAL_ACTIONS_WITH_REMOTES,
             Saved::Local => LOCAL_ACTIONS,
             Saved::Ssh { .. } => SSH_ACTIONS,
             #[cfg(feature = "cloud")]
             Saved::Cloud { .. } => CLOUD_ACTIONS,
+        }
+    }
+
+    /// Whether the device can be paused via the header power switch.
+    pub(super) fn can_pause(&self) -> bool {
+        !matches!(self.saved, Saved::Local)
+    }
+
+    fn step_focus(&mut self, forward: bool, via_tab: bool) {
+        let count = self.actions().len();
+        let pause = self.can_pause();
+        self.selected = Some(match (self.selected, forward, via_tab) {
+            // Arrow keys from unselected start on the action list so Down
+            // opens the first row and Up jumps to the last row.
+            (None, true, false) => Focus::Action(0),
+            (None, false, false) => Focus::Action(count - 1),
+            // Tab from unselected lands on the header power switch first.
+            (None, true, true) if pause => Focus::Pause,
+            (None, true, true) => Focus::Action(0),
+            (None, false, true) => Focus::Action(count - 1),
+            // Moving from the header power switch enters the action list.
+            (Some(Focus::Pause), true, _) => Focus::Action(0),
+            (Some(Focus::Pause), false, _) => Focus::Action(count - 1),
+            // Stepping inside the action list wraps through Pause when present.
+            (Some(Focus::Action(0)), false, _) if pause => Focus::Pause,
+            (Some(Focus::Action(0)), false, _) => Focus::Action(count - 1),
+            (Some(Focus::Action(i)), false, _) => Focus::Action(i - 1),
+            (Some(Focus::Action(i)), true, _) if i + 1 == count && pause => Focus::Pause,
+            (Some(Focus::Action(i)), true, _) if i + 1 == count => Focus::Action(0),
+            (Some(Focus::Action(i)), true, _) => Focus::Action(i + 1),
+        });
+    }
+
+    fn selected_action(&self) -> Option<Action> {
+        match self.selected? {
+            Focus::Pause if self.can_pause() => Some(Action::Pause),
+            Focus::Pause => None,
+            Focus::Action(index) => self.actions().get(index).map(|&(action, _)| action),
         }
     }
 
@@ -191,6 +242,8 @@ impl SheprdWindow {
             .map(|routes| routes.merged_profiles.clone())
             .unwrap_or_default();
         let is_ssh = matches!(saved, Saved::Ssh { .. });
+        let has_pausable_remotes =
+            matches!(saved, Saved::Local) && self.remote_devices_paused().is_some();
         let menu = HostMenu {
             id: endpoint.id.clone(),
             saved,
@@ -210,6 +263,7 @@ impl SheprdWindow {
             tags: None,
             route_picker: None,
             merged_profiles,
+            has_pausable_remotes,
         };
         if !self.open_menu(window, cx) {
             tracing::info!(
@@ -275,6 +329,9 @@ impl SheprdWindow {
                     let paused = self.device_paused(&id);
                     self.set_device_paused(&id, !paused, cx);
                 }
+            }
+            Action::PauseOthers => {
+                self.toggle_remote_devices_paused(cx);
             }
             Action::ServerKeybindings => self.toggle_server_keybindings(cx),
             Action::InstallCore => {
@@ -603,6 +660,7 @@ impl SheprdWindow {
         }
         cx.stop_propagation();
         window.prevent_default();
+        let modifiers = event.keystroke.modifiers;
         match key {
             "escape" => {
                 tracing::info!(category = "device_remove", page = ?self.menu.page, "Host menu dismissed");
@@ -622,286 +680,33 @@ impl SheprdWindow {
                 cx.notify();
             }
             key @ ("up" | "down") if self.menu.page == Some(Page::Host) => {
-                let count = host.actions().len();
-                host.selected = Some(match (host.selected, key) {
-                    (None, "up") => count - 1,
-                    (None, _) => 0,
-                    (Some(i), "up") => (i + count - 1) % count,
-                    (Some(i), _) => (i + 1) % count,
-                });
+                host.step_focus(key == "down", false);
                 cx.notify();
             }
-            "enter" => {
-                if let Some(&(action, _)) =
-                    host.selected.and_then(|index| host.actions().get(index))
+            "tab"
+                if self.menu.page == Some(Page::Host)
+                    && !modifiers.control
+                    && !modifiers.platform
+                    && !modifiers.alt =>
+            {
+                host.step_focus(!modifiers.shift, true);
+                cx.notify();
+            }
+            "enter" if self.menu.page == Some(Page::Host) => {
+                if let Some(action) = host.selected_action() {
+                    self.activate_host_menu(action, window, cx);
+                }
+            }
+            "space" if self.menu.page == Some(Page::Host) => {
+                if let Some(action) = host
+                    .selected_action()
+                    .filter(|action| *action == Action::Pause || action.is_toggle())
                 {
                     self.activate_host_menu(action, window, cx);
                 }
             }
             _ => {}
         }
-    }
-
-    pub(in crate::menu) fn render_host_menu(&self, cx: &mut Context<Self>) -> Div {
-        let Some(host) = &self.menu.host else {
-            return div();
-        };
-        let theme = &self.theme;
-        let mut body = div().flex().flex_col();
-        if self.menu.page == Some(Page::Host) {
-            let active_route = self
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.id == host.id)
-                .and_then(|endpoint| endpoint.routes.as_ref());
-            let route_badge = active_route.map(|routes| routes.active_badge());
-            let header_subtitle = if let Some(routes) = active_route {
-                let badge = routes.active_badge();
-                if host.session == "default" || host.session.is_empty() {
-                    fl!(
-                        "host-menu-header-route",
-                        route = badge,
-                        target = routes.active.as_str()
-                    )
-                } else {
-                    fl!(
-                        "host-menu-header-route-session",
-                        route = badge,
-                        target = routes.active.as_str(),
-                        session = host.session.as_str()
-                    )
-                }
-            } else if !host.target.is_empty() {
-                format!("{} · {}", host.target, host.session) // i18n: data
-            } else {
-                String::new()
-            };
-            // Name the device first, so the destructive row below cannot be
-            // mistaken for acting on another host.
-            body = body.child(
-                // No width of its own, so a long name or target ends with
-                // "…" instead of widening the menu past its actions.
-                div()
-                    .debug_selector(|| "host-menu-header".into())
-                    .w_0()
-                    .min_w_full()
-                    .px(px(8.))
-                    .pt(px(4.))
-                    .pb(px(8.))
-                    .mb(px(4.))
-                    .border_b_1()
-                    .border_color(rgb(theme.active))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(host.label.clone()),
-                    )
-                    .when(!header_subtitle.is_empty(), |header| {
-                        header.child(
-                            div()
-                                .text_size(px(self.config.ui.size * 0.85))
-                                .text_color(rgb(theme.muted))
-                                .truncate()
-                                .child(header_subtitle),
-                        )
-                    }),
-            );
-            let server_keys = self.config.keybinding_source(&host.id) == KeybindingSource::Server;
-            let device_theme = self.device_theme_value(&host.id).map(str::to_owned);
-            let muted =
-                crate::notification_mutes::Mutes::of(cx).is_some_and(|mutes| mutes.host(&host.id));
-            let paused = self.device_paused(&host.id);
-            for (index, &(action, message)) in host.actions().iter().enumerate() {
-                let label = crate::i18n::message(message, &[]);
-                let toggle = match action {
-                    Action::Mute => Some(muted),
-                    Action::Pause => Some(paused),
-                    Action::ServerKeybindings => Some(server_keys),
-                    _ => None,
-                };
-                body = body.child(
-                    div()
-                        .id(("host-menu-action", index))
-                        .debug_selector(move || format!("host-menu-{index}"))
-                        .min_h(px(self.config.ui.line_height() + 12.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .when_some(toggle, |row, checked| {
-                            row.child(crate::toggles::checkbox(
-                                theme,
-                                self.config.ui.size + 2.,
-                                checked,
-                            ))
-                        })
-                        .when(action == Action::Remove, |row| {
-                            row.text_color(crate::menu::danger(theme))
-                        })
-                        .when(host.selected == Some(index), |row| {
-                            row.bg(rgb(theme.active))
-                        })
-                        .hover(|row| row.bg(rgb(theme.active)))
-                        .child(
-                            div()
-                                .debug_selector(move || format!("host-menu-label-{index}"))
-                                .min_w_0()
-                                .truncate()
-                                .child(label),
-                        )
-                        .when_some(
-                            route_badge.clone().filter(|_| action == Action::Route),
-                            |row, badge| {
-                                row.child(
-                                    div()
-                                        .debug_selector(|| "host-menu-route".into())
-                                        .ml_auto()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(theme.muted))
-                                        .child(badge),
-                                )
-                            },
-                        )
-                        .when_some(
-                            device_theme.clone().filter(|_| action == Action::Theme),
-                            |row, name| {
-                                row.child(
-                                    div()
-                                        .debug_selector(|| "host-menu-theme".into())
-                                        .ml_auto()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(theme.muted))
-                                        .child(name),
-                                )
-                            },
-                        )
-                        .on_hover(cx.listener(move |this, hovered, _, cx| {
-                            if *hovered && let Some(host) = &mut this.menu.host {
-                                host.selected = Some(index);
-                                cx.notify();
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.activate_host_menu(action, window, cx)
-                        })),
-                );
-                // Opting in never silently changes nothing: say why the
-                // device is still on local keys.
-                if let Some(error) = (action == Action::ServerKeybindings)
-                    .then(|| self.server_keybindings_error(&host.id))
-                    .flatten()
-                {
-                    body = body.child(
-                        // No width of its own, so the labels set the menu's
-                        // width and the message wraps inside it.
-                        div()
-                            .debug_selector(|| "host-menu-keybindings-error".into())
-                            .w_0()
-                            .min_w_full()
-                            .px(px(8.))
-                            .pb(px(4.))
-                            .text_size(px(self.config.ui.size * 0.85))
-                            .text_color(rgb(theme.muted))
-                            .child(fl!(
-                                "host-menu-local-keybindings",
-                                error = error.to_string()
-                            )),
-                    );
-                }
-            }
-            return body.child(self.render_forwards(host, cx));
-        }
-        if self.menu.page == Some(Page::RenameDevice) {
-            return self.render_rename_device(host, cx);
-        }
-        if self.menu.page == Some(Page::ForwardPort) {
-            return self.render_forward_port(host, cx);
-        }
-        if self.menu.page == Some(Page::DeviceRoute) {
-            return self.render_device_routes(host, cx);
-        }
-        if self.menu.page == Some(Page::DeviceTheme) {
-            return self.render_device_theme(host, cx);
-        }
-        if self.menu.page == Some(Page::DeviceTags) {
-            return self.render_device_tags(host, cx);
-        }
-        let github = self.host_has_github(&host.id);
-        body = body
-            .debug_selector(|| "remove-device".into())
-            .p(px(8.))
-            .gap(px(12.))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(fl!("host-menu-remove-title")),
-            )
-            .child(
-                div()
-                    .text_color(rgb(theme.subtext()))
-                    .child(removal_note(host)),
-            )
-            .children(self.unsynced_note(host))
-            .when(github, |body| {
-                body.child(
-                    div()
-                        .id("remove-device-github")
-                        .debug_selector(|| "remove-device-github".into())
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .child(crate::toggles::checkbox(
-                            theme,
-                            self.config.ui.size + 2.,
-                            host.forget_github,
-                        ))
-                        .child(fl!("host-menu-remove-github"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(host) = &mut this.menu.host {
-                                host.forget_github = !host.forget_github;
-                                cx.notify();
-                            }
-                        })),
-                )
-            })
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .children(self.remove_only_button(host, cx))
-                    .child(
-                        div()
-                            .id("remove-device-cancel")
-                            .p(px(6.))
-                            .cursor_pointer()
-                            .child(fl!("host-menu-cancel"))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                tracing::info!(category = "device_remove", "Remove cancelled");
-                                this.dismiss_menu(window, cx)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("remove-device-submit")
-                            .debug_selector(|| "remove-device-submit".into())
-                            .p(px(6.))
-                            .rounded(px(crate::config::corners::CONTROL))
-                            .bg(rgb(theme.active))
-                            .text_color(crate::menu::danger(theme))
-                            .cursor_pointer()
-                            .child(remove_label(host))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.confirm_remove_device(window, cx)
-                            })),
-                    ),
-            );
-        body
     }
 }
 
@@ -953,6 +758,7 @@ mod rename;
 mod routes;
 mod tags;
 mod theme;
+mod view;
 
 #[cfg(not(feature = "cloud"))]
 impl SheprdWindow {

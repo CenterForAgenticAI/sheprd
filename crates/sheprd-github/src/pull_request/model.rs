@@ -42,6 +42,26 @@ pub struct PullRequest {
     pub additions: u64,
     pub deletions: u64,
     pub changed_files: u64,
+    /// Total commits on the pull request branch, when reported by GitHub.
+    #[serde(default)]
+    pub commits_count: u64,
+    /// Total issue comments on the pull request, when reported by GitHub.
+    #[serde(default)]
+    pub comments_count: u64,
+    /// Total review threads on the pull request, when reported by GitHub.
+    #[serde(default)]
+    pub review_threads_total: u64,
+    /// Total review comments (including replies) summed across the sampled
+    /// review threads (up to the first 100 threads).
+    #[serde(default)]
+    pub review_comments_count: u64,
+    /// Unresolved review threads on the pull request (up to the first 100).
+    #[serde(default)]
+    pub review_threads_unresolved: u64,
+    /// True when GitHub reported more review threads than the first-100 sample,
+    /// so `review_threads_unresolved` is a lower bound rather than the full count.
+    #[serde(default)]
+    pub review_threads_truncated: bool,
     pub updated_at: String,
     pub merge_state_status: MergeState,
     #[serde(default)]
@@ -223,6 +243,12 @@ impl SavedPullRequest {
             additions: self.additions,
             deletions: self.deletions,
             changed_files: self.changed_files,
+            commits_count: 0,
+            comments_count: 0,
+            review_threads_total: 0,
+            review_comments_count: 0,
+            review_threads_unresolved: 0,
+            review_threads_truncated: false,
             updated_at: String::new(),
             merge_state_status: MergeState::Unknown,
             review_decision: ReviewDecision::None,

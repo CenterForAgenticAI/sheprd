@@ -4,11 +4,19 @@ use sheprd_tmux::{CommandHost, CommandTask, Error, HostCommand, Tmux};
 
 struct Device(ConnectTarget);
 
+/// Whether `target` has a command transport that can run tmux.
+pub fn supports(target: &ConnectTarget) -> bool {
+    match target {
+        ConnectTarget::Ssh { .. } | ConnectTarget::Wsl { .. } => true,
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud { .. } => true,
+        _ => false,
+    }
+}
+
 /// A saved session may be restored before its device is available.
 pub fn on_host(tmux: Tmux, target: &ConnectTarget) -> Option<Tmux> {
-    target
-        .is_remote()
-        .then(|| tmux.on_host(Device(target.clone())))
+    supports(target).then(|| tmux.on_host(Device(target.clone())))
 }
 
 impl CommandHost for Device {

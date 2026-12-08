@@ -25,6 +25,44 @@ pub(super) const MAX_PATHS: usize = 256;
 const MAX_PASTE_BYTES: usize = 64 * 1024;
 
 impl SheprdWindow {
+    /// Handles a file drop that landed on the chat overlay over `pane_id`.
+    /// When the pointer is over the terminal grid, this routes through
+    /// [`Self::drop_terminal_files`]; when it lands in the top sub-row
+    /// remainder above row 0 (where top-edge chats extend flush with the
+    /// terminal's top edge), it targets `pane_id` directly.
+    pub(crate) fn drop_chat_files(
+        &mut self,
+        pane_id: &str,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bounds.contains(&window.mouse_position()) {
+            self.drop_terminal_files(paths, window, cx);
+            return;
+        }
+        if self.menu.page.is_some() {
+            return;
+        }
+        self.note_input();
+        if paths.paths().is_empty() || !self.live.status.is_connected() {
+            return;
+        }
+        let target = InputTarget::Pane(pane_id.to_owned());
+        if self.input_ready() {
+            self.flush_pending_input(cx);
+            self.deliver_target_drop(target, paths.paths(), window, cx);
+            return;
+        }
+        cx.stop_propagation();
+        if self.drop_on_chat(&target, paths.paths(), window, cx) {
+            return;
+        }
+        if self.hold_drop(DropAt::Pane(target), paths.paths().to_vec(), cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     pub(crate) fn drop_terminal_files(
         &mut self,
         paths: &ExternalPaths,
@@ -48,21 +86,7 @@ impl SheprdWindow {
             let Some(target) = self.file_drop_target(position) else {
                 return;
             };
-            cx.stop_propagation();
-            if self.drop_on_chat(&target, paths.paths(), window, cx) {
-                return;
-            }
-            // The window takes focus once the files are handed on, even when
-            // the image bridge or file copy then refuses them. Behind held
-            // input that waits on a background paste, the drop waits too.
-            let taken = if self.waits_behind_preparation() {
-                self.hold_drop_after_gap(target, paths.paths().to_vec(), cx)
-            } else {
-                self.hand_off_files(target, paths.paths(), cx).is_some()
-            };
-            if taken {
-                window.focus(&self.focus, cx);
-            }
+            self.deliver_target_drop(target, paths.paths(), window, cx);
             return;
         }
         // The files wait for a ready frame. Delivery has no window to focus,
@@ -77,6 +101,30 @@ impl SheprdWindow {
             return;
         }
         if self.hold_drop(at, paths.paths().to_vec(), cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn deliver_target_drop(
+        &mut self,
+        target: InputTarget,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if self.drop_on_chat(&target, paths, window, cx) {
+            return;
+        }
+        // The window takes focus once the files are handed on, even when
+        // the image bridge or file copy then refuses them. Behind held
+        // input that waits on a background paste, the drop waits too.
+        let taken = if self.waits_behind_preparation() {
+            self.hold_drop_after_gap(target, paths.to_vec(), cx)
+        } else {
+            self.hand_off_files(target, paths, cx).is_some()
+        };
+        if taken {
             window.focus(&self.focus, cx);
         }
     }

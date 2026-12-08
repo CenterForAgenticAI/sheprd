@@ -8,9 +8,33 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use sheprd_client::{ScriptLimits, shell_quote};
 use sheprd_remote::teleport::Host;
-use std::{collections::HashMap, sync::atomic::AtomicBool};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock, atomic::AtomicBool},
+};
 
 pub mod claim;
+
+/// In-process Beads provider for demo mode, replacing `bd` subprocesses.
+pub trait DemoProvider: Send + Sync {
+    /// Returns `(list_json, blocked_json)` as `bd list --json --all --limit 0`
+    /// and `bd blocked --json` would print for `source`.
+    fn sync(&self, source: &SourceKey) -> Result<(Vec<u8>, Vec<u8>)>;
+    fn delete(&self, source: &SourceKey, id: &str) -> Result<()>;
+    fn claim(&self, source: &SourceKey, id: &str) -> Result<Option<String>>;
+    fn release(&self, source: &SourceKey, id: &str, holder: &str) -> Result<()>;
+}
+
+static DEMO_PROVIDER: OnceLock<Arc<dyn DemoProvider>> = OnceLock::new();
+
+/// Installs the process-wide in-process Beads provider (demo mode).
+pub fn install_demo_provider(provider: Arc<dyn DemoProvider>) {
+    let _ = DEMO_PROVIDER.set(provider);
+}
+
+pub(super) fn demo_provider() -> Option<&'static Arc<dyn DemoProvider>> {
+    DEMO_PROVIDER.get()
+}
 
 /// Exit status the scripts use when `bd` is not on the host's `PATH`.
 const MISSING: i32 = 127;
@@ -23,7 +47,9 @@ pub fn sync(
     source: &SourceKey,
     cancelled: &AtomicBool,
 ) -> Result<(Vec<Item>, Checkpoint)> {
-    let (list, blocked) = if host.is_local() {
+    let (list, blocked) = if let Some(provider) = demo_provider() {
+        provider.sync(source)?
+    } else if host.is_local() {
         let flags = safety_flags(host, &source.repository, cancelled)?;
         let run = |args: &[&str]| run(host, &source.repository, &flags, args, READING, cancelled);
         let list = run(&LIST)?;
@@ -115,6 +141,9 @@ pub fn split(output: &[u8], separator: &str) -> Result<(Vec<u8>, Vec<u8>)> {
 pub fn delete(host: &Host, source: &SourceKey, id: &str, cancelled: &AtomicBool) -> Result<()> {
     if !valid_id(id) {
         return Err(Error::BeadId(id.to_owned()));
+    }
+    if let Some(provider) = demo_provider() {
+        return provider.delete(source, id);
     }
     let mut flags = safety_flags(host, &source.repository, cancelled)?;
     flags.retain(|flag| *flag != "--readonly");
