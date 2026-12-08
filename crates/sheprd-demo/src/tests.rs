@@ -209,7 +209,7 @@ fn every_scene_serves_over_a_socket_pair_with_agents_and_workspaces() {
     for scene in scenes {
         let host = Host {
             name: scene.host().into(),
-            scene,
+            scene: scene.clone(),
             projects: dir.path().join(scene.host()),
             chats: None,
         };
@@ -262,6 +262,7 @@ fn a_chat_serves_its_transcript_and_records_prompts_and_answers() {
             since: None,
             version: VERSION,
             drafts: false,
+            auth: false,
         },
     )
     .unwrap();
@@ -312,7 +313,7 @@ fn census(preset: Preset) -> (usize, usize) {
     for (index, scene) in preset.scenes().into_iter().enumerate() {
         let host = Host {
             name: scene.host().into(),
-            scene,
+            scene: scene.clone(),
             projects: dir.path().join(scene.host()),
             chats: (index == 0).then(|| dir.path().join("acp")),
         };
@@ -340,7 +341,520 @@ fn every_preset_shows_both_terminal_agents_and_chats_and_grows() {
     assert!(warrior.0 + warrior.1 >= 40, "{warrior:?}");
     assert!(warrior.1 > team.1, "{warrior:?}");
     assert_eq!(Preset::Warrior.scenes().len(), 8);
+    assert_eq!(Preset::Stress.scenes().len(), 12);
     for preset in Preset::ALL {
         assert_eq!(Preset::parse(preset.name()), Some(preset));
+    }
+}
+
+#[test]
+fn demo_repos_initialize_with_gix_and_beads_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("acme-api");
+    repos::init_demo_repo(&repo_dir, "acme-api").unwrap();
+    let repo = gix::open(&repo_dir).unwrap();
+    let remote = repo.find_remote("origin").unwrap();
+    let url = remote
+        .url(gix::remote::Direction::Fetch)
+        .unwrap()
+        .to_bstring()
+        .to_string();
+    assert!(url.contains("github.com/acme/acme-api.git"), "{url}");
+    assert!(repo_dir.join(".beads").join("metadata.json").is_file());
+    let head = std::fs::read_to_string(repo_dir.join(".git").join("HEAD")).unwrap();
+    assert!(head.contains("feat/rate-limit-middleware"), "{head}");
+}
+
+#[test]
+fn demo_github_and_beads_answer_reads_and_journal_mutations() {
+    let journal = Journal::default();
+    let gh = github::DemoGitHub::new("demo-studio", journal.clone(), true);
+    let github::Reply::Json(200, user) = gh.handle("GET", "/user", None) else {
+        panic!("expected user json");
+    };
+    assert_eq!(user["login"], "demo-engineer");
+
+    let alerts_query = serde_json::json!({
+        "query": "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { hasVulnerabilityAlertsEnabled vulnerabilityAlerts(first: 100, states: OPEN) { totalCount nodes { number } } } }",
+        "variables": { "owner": "acme", "repo": "acme-api" }
+    });
+    let github::Reply::Json(200, alerts) = gh.handle("POST", "/graphql", Some(&alerts_query))
+    else {
+        panic!("expected alerts json");
+    };
+    assert!(
+        alerts["data"]["repository"]["vulnerabilityAlerts"]["totalCount"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    let github::Reply::Json(200, merged) =
+        gh.handle("PUT", "/repos/acme/acme-api/pulls/142/merge", None)
+    else {
+        panic!("expected merge json");
+    };
+    assert_eq!(merged["merged"], true);
+    assert_eq!(journal.deliveries_of(Effect::PrAction).len(), 1);
+
+    let beads = beads::DemoBeads::new("demo-studio", journal.clone());
+    let (list, blocked) = beads.sync("/demo/acme-api");
+    let list_json: serde_json::Value = serde_json::from_slice(&list).unwrap();
+    let blocked_json: serde_json::Value = serde_json::from_slice(&blocked).unwrap();
+    assert_eq!(list_json.as_array().unwrap().len(), 4);
+    assert_eq!(blocked_json.as_array().unwrap().len(), 1);
+    assert!(beads.claim("/demo/acme-api", "acme-102").is_some());
+    beads.delete("/demo/acme-api", "acme-104");
+    assert_eq!(journal.deliveries_of(Effect::BeadsAction).len(), 2);
+}
+
+#[test]
+fn demo_traces_seed_writes_claude_and_codex_jsonl() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let projects_dir = dir.path().join("projects");
+    let projects = vec!["acme-api".to_owned(), "acme-web".to_owned()];
+    traces::seed(&home, &projects_dir, &projects).unwrap();
+    let claude = home
+        .join(".claude")
+        .join("projects")
+        .join("-demo-acme-api")
+        .join("demo-claude-00.jsonl");
+    assert!(claude.is_file());
+    let text = std::fs::read_to_string(&claude).unwrap();
+    assert!(text.ends_with('\n'));
+    for line in text.lines() {
+        let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert!(parsed["timestamp"].is_string());
+    }
+}
+
+#[test]
+fn manual_clock_set_state_stats_and_toml_scenarios_work() {
+    let toml_text = r#"
+name = "custom-shot"
+seed = 123
+tps = 30
+failing_pr_checks = true
+
+[[hosts]]
+name = "demo-studio"
+
+[[hosts.projects]]
+name = "acme-api"
+
+[[hosts.projects.agents]]
+kind = "claude"
+task = "Inspect burst window"
+state = "blocked"
+chat = false
+"#;
+    let parsed = ScenarioFile::from_toml(toml_text).unwrap();
+    assert_eq!(parsed.name, "custom-shot");
+    assert!(parsed.failing_pr_checks);
+    assert_eq!(parsed.hosts.len(), 1);
+
+    let dir = tempfile::tempdir().unwrap();
+    let opts = LaunchOptions {
+        preset: Preset::Starter,
+        scenario: Some("pr-failing-checks".to_owned()),
+        seed: 7,
+        seed_explicit: true,
+        hosts: None,
+        agents: None,
+        tps: Some(20),
+        clock: ClockMode::Manual,
+        bare: true,
+    };
+    let resolved = Preset::resolve(&opts).unwrap();
+    assert!(resolved.failing_pr_checks);
+    assert_eq!(resolved.scenes.len(), 1);
+    assert_eq!(resolved.options.tps, Some(20));
+    assert_eq!(resolved.options.seed, 7);
+
+    // Built-in `tour` applies its `tps = 24` when CLI did not set `--tps`.
+    let tour_opts = LaunchOptions {
+        scenario: Some("tour".to_owned()),
+        ..Default::default()
+    };
+    let tour_resolved = Preset::resolve(&tour_opts).unwrap();
+    assert_eq!(tour_resolved.options.tps, Some(24));
+
+    let host = Host {
+        name: resolved.scenes[0].host().to_owned(),
+        scene: resolved.scenes[0].clone(),
+        projects: dir.path().join(resolved.scenes[0].host()),
+        chats: None,
+    };
+    let server = Server::new_with_options(&host, Journal::default(), &resolved.options).unwrap();
+    assert_eq!(server.stats().ticks, 0);
+    assert_eq!(server.tick(3), 3);
+    assert_eq!(server.stats().ticks, 3);
+    let matched = server.set_agent_state("all", AgentState::Failed);
+    assert!(matched >= 1);
+
+    let scaled = LaunchOptions {
+        hosts: Some(3),
+        agents: Some(9),
+        seed: 42,
+        ..Default::default()
+    };
+    let s1 = Preset::resolve(&scaled).unwrap().scenes;
+    let s2 = Preset::resolve(&scaled).unwrap().scenes;
+    assert_eq!(s1, s2, "same seed must produce identical scenarios");
+    assert_eq!(s1.len(), 3);
+}
+
+#[test]
+fn scenario_rejects_path_traversal_and_unsafe_names() {
+    for bad in [
+        "../../escape",
+        "/tmp/pwned",
+        "a/b",
+        "a\\b",
+        ".hidden",
+        "..",
+        "",
+    ] {
+        let toml_text = format!(
+            r#"
+name = "evil"
+[[hosts]]
+name = "demo-studio"
+[[hosts.projects]]
+name = "{}"
+"#,
+            bad.replace('\\', "\\\\")
+        );
+        assert!(
+            ScenarioFile::from_toml(&toml_text).is_err(),
+            "project name {bad:?} must be rejected"
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    assert!(repos::init_demo_repo(&dir.path().join("x"), "../escape").is_err());
+}
+
+#[test]
+fn github_graphql_merge_and_conversation_and_beads_claims_work() {
+    let journal = Journal::default();
+    let gh = github::DemoGitHub::new("demo-studio", journal.clone(), false);
+
+    // GraphQL mergePullRequest updates state and returns the PR URL for identity checks.
+    let merge_req = serde_json::json!({
+        "query": "mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { pullRequest { state url } } }",
+        "variables": { "id": "PR_demo_acme-api_142" }
+    });
+    let github::Reply::Json(200, merge_reply) = gh.handle("POST", "/graphql", Some(&merge_req))
+    else {
+        panic!("expected merge reply");
+    };
+    assert_eq!(
+        merge_reply["data"]["mergePullRequest"]["pullRequest"]["state"],
+        "MERGED"
+    );
+    assert_eq!(
+        merge_reply["data"]["mergePullRequest"]["pullRequest"]["url"],
+        "https://github.com/acme/acme-api/pull/142"
+    );
+
+    // Add a comment and confirm CONVERSATION_QUERY returns seeded + new comments, reviews, and threads.
+    let comment_req = serde_json::json!({
+        "query": "mutation($subject: ID!, $body: String!) { addComment(input: {subjectId: $subject, body: $body}) { commentEdge { node { url } } } }",
+        "variables": { "subject": "PR_demo_acme-api_142", "body": "Ship it!" }
+    });
+    let github::Reply::Json(200, comment_reply) = gh.handle("POST", "/graphql", Some(&comment_req))
+    else {
+        panic!("expected comment reply");
+    };
+    assert!(
+        comment_reply["data"]["addComment"]["commentEdge"]["node"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://github.com/acme/acme-api/pull/142#issuecomment-")
+    );
+
+    let conv_req = serde_json::json!({
+        "query": "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { id state comments(last: 20) { nodes { body } } reviews(last: 20) { nodes { state } } reviewThreads(last: 20) { nodes { path } } } } }",
+        "variables": { "owner": "acme", "repo": "acme-api", "number": 142 }
+    });
+    let github::Reply::Json(200, conv_reply) = gh.handle("POST", "/graphql", Some(&conv_req))
+    else {
+        panic!("expected conversation reply");
+    };
+    let pr = &conv_reply["data"]["repository"]["pullRequest"];
+    assert_eq!(pr["state"], "MERGED");
+    let comments = pr["comments"]["nodes"].as_array().unwrap();
+    assert_eq!(comments.len(), 3);
+    assert_eq!(comments[2]["body"], "Ship it!");
+    assert!(!pr["reviews"]["nodes"].as_array().unwrap().is_empty());
+    assert!(!pr["reviewThreads"]["nodes"].as_array().unwrap().is_empty());
+
+    // Beads claim refuses replacing seeded owner `claude` until released.
+    let beads = beads::DemoBeads::new("demo-studio", journal);
+    assert!(beads.claim("/demo/acme-api", "acme-101").is_none());
+    beads.release("/demo/acme-api", "acme-101", "claude");
+    assert_eq!(
+        beads.claim("/demo/acme-api", "acme-101").as_deref(),
+        Some("demo-engineer")
+    );
+}
+
+#[test]
+fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let chats = dir.path().join("chats");
+    std::fs::create_dir_all(&chats).unwrap();
+    let spec = HostSpec {
+        name: "demo-studio".to_owned(),
+        projects: vec![ProjectSpec {
+            name: "acme-api".to_owned(),
+            agents: vec![AgentSpec {
+                kind: "codex".to_owned(),
+                task: "Audit retry budget saturation".to_owned(),
+                state: AgentState::Working,
+                chat: true,
+            }],
+        }],
+    };
+    let host = Host {
+        name: "demo-studio".to_owned(),
+        scene: Scene::Custom(Box::new(spec)),
+        projects: dir.path().join("projects"),
+        chats: Some(chats.clone()),
+    };
+    let opts = LaunchOptions {
+        clock: ClockMode::Manual,
+        ..Default::default()
+    };
+    let socket = dir.path().join("core.sock");
+    let server = Server::new_with_options(&host, Journal::default(), &opts).unwrap();
+    server.listen(&socket).unwrap();
+    let endpoint = Endpoint {
+        socket,
+        session: "demo".into(),
+    };
+    let core = Core::connect(&endpoint).unwrap();
+    let chat_token = core
+        .list(false)
+        .unwrap()
+        .terminals
+        .into_iter()
+        .find_map(|terminal| terminal.labels.get(sheprd_chat_protocol::TOKEN).cloned())
+        .expect("chat terminal must advertise a chat endpoint token");
+    let backend = CoreBackend::new(core, 100);
+    let list = backend.terminals().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        sheprd_core_client::agent_kind(&list[0]).map(|k| k.name()),
+        Some("codex")
+    );
+    assert_eq!(
+        list[0].title.as_deref(),
+        Some("Audit retry budget saturation")
+    );
+    // App name matching reaches chats too.
+    assert_eq!(server.set_agent_state("codex", AgentState::Blocked), 1);
+    let updated = backend.terminals().unwrap();
+    assert_eq!(updated[0].agent, AgentStatus::Blocked);
+
+    // Answering a blocked chat's permission clears blocked state and resumes the turn.
+    use sheprd_chat_protocol::{
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, ServerMessage,
+        VERSION, endpoint_path, read_frame, write_frame,
+    };
+    let endpoint_id: EndpointId = chat_token.parse().unwrap();
+    let chat_sock = endpoint_path(&chats, &endpoint_id);
+    let mut stream = std::os::unix::net::UnixStream::connect(&chat_sock).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    write_frame(
+        &mut stream,
+        &ClientMessage::Hello {
+            client: ClientKind::Gui,
+            revision: REVISION,
+            since: None,
+            version: VERSION,
+            drafts: false,
+            auth: false,
+        },
+    )
+    .unwrap();
+    let _welcome: ServerMessage = read_frame(&mut stream).unwrap().unwrap();
+    let ServerMessage::Snapshot { transcript, .. } = read_frame(&mut stream).unwrap().unwrap()
+    else {
+        panic!("expected chat snapshot");
+    };
+    let permission = transcript
+        .permissions
+        .first()
+        .expect("blocked chat must have a pending permission")
+        .id;
+    let cmd_id = CommandId::random();
+    write_frame(
+        &mut stream,
+        &ClientMessage::Command {
+            id: cmd_id,
+            command: Command::Answer {
+                permission,
+                option: "allow".to_owned(),
+            },
+        },
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no ack for permission answer");
+        if let ServerMessage::Ack { id, rejected } = read_frame(&mut stream).unwrap().unwrap() {
+            assert_eq!((id, rejected), (cmd_id, None));
+            break;
+        }
+    }
+    server.tick(2);
+    let resumed = backend.terminals().unwrap();
+    assert_ne!(
+        resumed[0].agent,
+        AgentStatus::Blocked,
+        "blocked chat must resume after permission is granted"
+    );
+
+    // Forced chat states must keep the attached transcript and terminal status synchronized.
+    let mut transcript = transcript;
+    let drain_changes =
+        |stream: &mut std::os::unix::net::UnixStream,
+         transcript: &mut sheprd_chat_protocol::Transcript,
+         until: fn(&sheprd_chat_protocol::Transcript) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !until(transcript) {
+                assert!(
+                    Instant::now() < deadline,
+                    "transcript never reached target state"
+                );
+                if let ServerMessage::Change { change, .. } = read_frame(stream).unwrap().unwrap() {
+                    transcript.apply(&change).unwrap();
+                }
+            }
+        };
+
+    // Setting Done ends the active turn and sets transcript status to Idle.
+    assert_eq!(server.set_agent_state("codex", AgentState::Done), 1);
+    drain_changes(&mut stream, &mut transcript, |t| {
+        t.turn.is_none() && t.status == sheprd_chat_protocol::Status::Idle
+    });
+    assert_eq!(backend.terminals().unwrap()[0].agent, AgentStatus::Done);
+
+    // Setting Failed updates transcript status to Failed and terminal status to Error.
+    assert_eq!(server.set_agent_state("codex", AgentState::Failed), 1);
+    drain_changes(&mut stream, &mut transcript, |t| {
+        matches!(t.status, sheprd_chat_protocol::Status::Failed { .. })
+    });
+    let raw_failed = Core::connect(&endpoint).unwrap().list(false).unwrap();
+    assert_eq!(
+        raw_failed.terminals[0].status.as_ref().map(|s| s.state),
+        Some(wire::StatusState::Error)
+    );
+
+    // Setting Working starts a turn that transitions cleanly to Done once it finishes.
+    assert_eq!(server.set_agent_state("codex", AgentState::Working), 1);
+    drain_changes(&mut stream, &mut transcript, |t| {
+        t.status == sheprd_chat_protocol::Status::Working
+    });
+    assert_eq!(backend.terminals().unwrap()[0].agent, AgentStatus::Working);
+    for _ in 0..400 {
+        server.tick(1);
+        if backend.terminals().unwrap()[0].agent == AgentStatus::Done {
+            break;
+        }
+    }
+    assert_eq!(
+        backend.terminals().unwrap()[0].agent,
+        AgentStatus::Done,
+        "forced Working chat must transition to Done when its turn ends"
+    );
+    drain_changes(&mut stream, &mut transcript, |t| {
+        t.turn.is_none() && t.status == sheprd_chat_protocol::Status::Idle
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn oversized_missed_recovery_streams_in_chunks_without_stalling() {
+    let dir = tempfile::tempdir().unwrap();
+    // 10 agents × 32 KiB task text makes the `missed` snapshot > 320 KiB,
+    // exceeding the 256 KiB initial stream credit window.
+    let big_task = "t".repeat(32 * 1024);
+    let agents: Vec<AgentSpec> = (0..10)
+        .map(|i| AgentSpec {
+            kind: if i % 2 == 0 { "claude" } else { "codex" }.to_owned(),
+            task: format!("{i}-{big_task}"),
+            state: AgentState::Working,
+            chat: false,
+        })
+        .collect();
+    let spec = HostSpec {
+        name: "demo-large".to_owned(),
+        projects: vec![ProjectSpec {
+            name: "acme-api".to_owned(),
+            agents,
+        }],
+    };
+    let host = Host {
+        name: "demo-large".to_owned(),
+        scene: Scene::Custom(Box::new(spec)),
+        projects: dir.path().join("projects"),
+        chats: None,
+    };
+    let opts = LaunchOptions {
+        clock: ClockMode::Manual,
+        ..Default::default()
+    };
+    let socket = dir.path().join("core.sock");
+    let server = Server::new_with_options(&host, Journal::default(), &opts).unwrap();
+    server.listen(&socket).unwrap();
+    let endpoint = Endpoint {
+        socket,
+        session: "demo".into(),
+    };
+    let core = Core::connect(&endpoint).unwrap();
+    let mut sub = core.subscribe().unwrap();
+
+    // Emit enough events without reading so stream credit (256 KiB) is exhausted
+    // and `missed` recovery is queued.
+    for _ in 0..4 {
+        server.set_agent_state("all", AgentState::Done);
+        server.set_agent_state("all", AgentState::Working);
+    }
+
+    // Draining the subscription returns credit incrementally; the >320 KiB `missed`
+    // snapshot must stream cleanly in chunks and subsequent events must still arrive.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_missed = false;
+    while !saw_missed {
+        assert!(
+            Instant::now() < deadline,
+            "oversized missed recovery stalled without delivering Missed notice"
+        );
+        for notice in sub.next(Duration::from_millis(200)).unwrap() {
+            if let Notice::Missed { terminals, .. } = notice {
+                assert_eq!(terminals.len(), 10);
+                saw_missed = true;
+            }
+        }
+    }
+
+    // Trigger one more state change after recovery and ensure live events still flow.
+    server.set_agent_state("all", AgentState::Idle);
+    let mut saw_event = false;
+    while !saw_event {
+        assert!(
+            Instant::now() < deadline,
+            "subsequent events stalled after oversized missed recovery"
+        );
+        for notice in sub.next(Duration::from_millis(200)).unwrap() {
+            if matches!(notice, Notice::Event(_)) {
+                saw_event = true;
+            }
+        }
     }
 }

@@ -166,7 +166,7 @@ impl SheprdWindow {
     /// `index`, one per Git common directory, each reached through its main
     /// checkout's workspace when that is kept, as [`open_repositories`]
     /// reads Herdr 1's.
-    fn kept_repositories(&self, index: usize) -> Vec<teleport::job::Repository> {
+    pub(crate) fn kept_repositories(&self, index: usize) -> Vec<teleport::job::Repository> {
         // Git checkouts opened in Herdr 1 are valid inputs to Herdr 2 too.
         // The kept preparation path consumes their Git keys, never their IDs.
         let mut found = self

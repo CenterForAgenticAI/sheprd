@@ -449,3 +449,14 @@ fn test_modes_are_exclusive() {
         );
     }
 }
+
+#[cfg(all(
+    feature = "integration-test",
+    any(target_os = "macos", windows, target_os = "linux")
+))]
+#[test]
+fn performance_test_mode_is_accepted_on_desktop_platforms() {
+    let parsed = LaunchOptions::parse(["--performance-test"]).unwrap();
+    assert_eq!(parsed.target, ConnectTarget::Local);
+    assert_eq!(parsed.mode, LaunchMode::Performance);
+}

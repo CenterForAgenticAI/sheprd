@@ -20,17 +20,25 @@ pub struct Checkout {
 impl Checkout {
     /// The checkout `dir` is in.
     pub fn find(dir: &Path) -> Result<Self> {
-        let output = sheprd_client::new_command("git")
+        let output = match sheprd_client::new_command("git")
             .arg("-C")
             .arg(dir)
             .args(["rev-parse", "--absolute-git-dir", "--git-common-dir"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
-            .map_err(|source| Error::Git {
-                dir: dir.to_owned(),
-                source,
-            })?;
+        {
+            Ok(output) => output,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return find_from_fs(dir).ok_or(Error::NotInCheckout);
+            }
+            Err(source) => {
+                return Err(Error::Git {
+                    dir: dir.to_owned(),
+                    source,
+                });
+            }
+        };
         if !output.status.success() {
             return Err(Error::NotInCheckout);
         }
@@ -59,17 +67,25 @@ impl Checkout {
 
     /// Local branch names currently present under `refs/heads`.
     pub fn local_branches(&self) -> Result<Vec<String>> {
-        let output = sheprd_client::new_command("git")
+        let output = match sheprd_client::new_command("git")
             .arg("--git-dir")
             .arg(&self.common_dir)
             .args(["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
-            .map_err(|source| Error::Git {
-                dir: self.common_dir.clone(),
-                source,
-            })?;
+        {
+            Ok(output) => output,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(refs_heads_from_fs(&self.common_dir));
+            }
+            Err(source) => {
+                return Err(Error::Git {
+                    dir: self.common_dir.clone(),
+                    source,
+                });
+            }
+        };
         if !output.status.success() {
             return Ok(Vec::new());
         }
@@ -83,10 +99,114 @@ impl Checkout {
     }
 }
 
+/// Pure-filesystem `.git` discovery used when `git` is unavailable or sealed
+/// (demo mode).
+fn find_from_fs(start: &Path) -> Option<Checkout> {
+    let mut dir = start;
+    loop {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            let common_dir = std::fs::canonicalize(&dot_git).ok()?;
+            return Some(Checkout {
+                git_dir: common_dir.clone(),
+                common_dir,
+            });
+        }
+        if dot_git.is_file() {
+            let text = std::fs::read_to_string(&dot_git).ok()?;
+            let raw = text.trim().strip_prefix("gitdir:")?.trim();
+            let git_dir = if Path::new(raw).is_absolute() {
+                PathBuf::from(raw)
+            } else {
+                dir.join(raw)
+            };
+            let git_dir = std::fs::canonicalize(&git_dir).unwrap_or(git_dir);
+            let common = std::fs::read_to_string(git_dir.join("commondir"))
+                .ok()
+                .map(|c| {
+                    let p = Path::new(c.trim());
+                    if p.is_absolute() {
+                        p.to_path_buf()
+                    } else {
+                        git_dir.join(p)
+                    }
+                })
+                .unwrap_or_else(|| git_dir.clone());
+            let common_dir = std::fs::canonicalize(&common).unwrap_or(common);
+            return Some(Checkout {
+                common_dir,
+                git_dir,
+            });
+        }
+        dir = dir.parent()?;
+    }
+}
+
+fn refs_heads_from_fs(common_dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let root = common_dir.join("refs").join("heads");
+    collect_refs(&root, "", &mut out);
+    out.sort();
+    out
+}
+
+fn collect_refs(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let full = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            collect_refs(&path, &full, out);
+        } else if path.is_file() {
+            out.push(full);
+        }
+    }
+}
+
 /// The branch a `HEAD` file names.
 pub(crate) fn branch_of(head: &str) -> Option<String> {
     head.trim_end()
         .strip_prefix("ref: refs/heads/")
         .filter(|branch| !branch.is_empty())
         .map(str::to_owned)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filesystem_fallback_finds_git_dir_and_branches() {
+        let dir = tempfile::tempdir().unwrap();
+        let dot_git = dir.path().join(".git");
+        let heads = dot_git.join("refs").join("heads");
+        std::fs::create_dir_all(heads.join("feat")).unwrap();
+        std::fs::write(dot_git.join("HEAD"), "ref: refs/heads/feat/demo\n").unwrap();
+        std::fs::write(
+            heads.join("main"),
+            "0123456789abcdef0123456789abcdef01234567\n",
+        )
+        .unwrap();
+        std::fs::write(
+            heads.join("feat").join("demo"),
+            "0123456789abcdef0123456789abcdef01234567\n",
+        )
+        .unwrap();
+        let found = find_from_fs(dir.path()).unwrap();
+        assert_eq!(found.branch().as_deref(), Some("feat/demo"));
+        assert_eq!(
+            refs_heads_from_fs(&found.common_dir),
+            vec!["feat/demo".to_owned(), "main".to_owned()]
+        );
+    }
 }

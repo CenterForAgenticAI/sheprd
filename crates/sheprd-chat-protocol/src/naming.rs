@@ -164,6 +164,61 @@ pub fn title_from(answer: &str) -> Option<String> {
     Some(kept)
 }
 
+/// Whether `name` is one Sheprd or Herdr made up for a worktree, such as
+/// `green-meadow-a5eb` or `worktree-green-forest-0c5b`: two words and four
+/// hex digits at its end.
+pub fn generated_workspace(name: &str) -> bool {
+    let name = name.rsplit('/').next().unwrap_or(name);
+    let mut parts = name.rsplit('-');
+    let suffix = parts.next().unwrap_or_default();
+    let words = [parts.next(), parts.next()];
+    suffix.len() == 4
+        && suffix
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
+        && words.iter().all(|word| {
+            word.is_some_and(|word| {
+                !word.is_empty() && word.chars().all(|ch| ch.is_ascii_lowercase())
+            })
+        })
+}
+
+/// `prompt` as a one-line title of at most `max` characters, stripping
+/// control characters and cutting at a word boundary with an ellipsis when
+/// it leaves most of the room used. `None` when `prompt` has no text.
+pub fn prompt_title(prompt: &str, max: usize) -> Option<String> {
+    let text = crate::display::unwrap_paste(prompt)?;
+    let line = text
+        .split_whitespace()
+        .map(|word| word.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!line.is_empty()).then(|| shorten(&line, max))
+}
+
+/// `prompt` as a tab or space label, at most [`MAX_CHARS`] characters.
+pub fn prompt_label(prompt: &str) -> Option<String> {
+    prompt_title(prompt, MAX_CHARS)
+}
+
+/// `text` cut to `max` characters with an ellipsis, at the last space when
+/// it leaves most of the room used.
+pub fn shorten(text: &str, max: usize) -> String {
+    const ELLIPSIS: char = '\u{2026}';
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    let cut = match kept.rfind(' ') {
+        Some(space) if kept[..space].chars().count() >= max / 2 => &kept[..space],
+        _ => kept.as_str(),
+    };
+    let mut short = cut.trim_end().to_owned();
+    short.push(ELLIPSIS);
+    short
+}
+
 /// Outcome of asking a background agent to name a space.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SpaceName {

@@ -10,7 +10,7 @@ pub(crate) mod guidance;
 pub(crate) use cloud_devices::open as open_cloud;
 mod controls;
 mod inputs;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod layouts;
 mod navigation;
@@ -22,6 +22,7 @@ pub(crate) use pages::machines::{
     Deletion as MachineDeletion, offer_new as offer_new_machine, open as open_machines,
 };
 pub(crate) use pages::remote_control::{offer_linked_relay, open as open_remote};
+pub(crate) use pages::server_deploy::open as open_server_deploy;
 pub(crate) use pages::text_shortcuts::open as open_text_shortcuts;
 pub(crate) use pages::voice::open as open_voice;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
@@ -91,7 +92,7 @@ fn open_now(source: WeakEntity<SheprdWindow>, cx: &mut App) {
     open_with(source, cx, |view, window, cx| {
         view.initialize_theme_browser(window, cx);
         view.initialize_controls(cx);
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         view.refresh_launch_at_login(None, cx);
         view.reload(cx);
         view.watch_config(cx);
@@ -140,7 +141,7 @@ fn open_with(
             });
             model.update(cx, |view, cx| {
                 view.retarget_source(source, cx);
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 view.watch_launch_at_login(window, cx);
                 view._appearance = Some(cx.observe_window_appearance(window, |view, _, cx| {
                     view.apply_window_appearance(cx);
@@ -203,7 +204,7 @@ struct SettingsWindow {
     number_preview: Option<inputs::NumberPreview>,
     /// The colour being typed as hex, if any.
     hex_edit: Option<sidebar::HexEdit>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     launch_at_login: launch_at_login::LaunchAtLogin,
     error: Option<String>,
     status: Option<String>,
@@ -375,7 +376,7 @@ impl SettingsWindow {
             number_edit: None,
             number_preview: None,
             hex_edit: None,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             launch_at_login: Default::default(),
             error: appearance.error,
             status: None,
@@ -820,6 +821,9 @@ impl SettingsWindow {
         } else {
             self.close_remote_control();
         }
+        if section == Section::ServerDeploy {
+            self.open_server_deploy(cx);
+        }
         if section == Section::Fleet {
             self.open_fleet(cx);
         } else {
@@ -873,6 +877,7 @@ impl Render for SettingsWindow {
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Section::Machines => self.render_machines(cx),
                 Section::RemoteControl => self.render_remote_control(cx),
+                Section::ServerDeploy => self.render_server_deploy(cx),
                 Section::Fleet => self.render_fleet(cx),
                 #[cfg(feature = "cloud")]
                 Section::CloudDevices => self.render_cloud_devices(cx),

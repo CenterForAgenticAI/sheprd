@@ -39,10 +39,33 @@ error-remote-teleport-decode = { $step ->
     [sessions] moving agent sessions failed: unexpected output
    *[launch] starting programs failed: unexpected output
 }
+# $step is the part of the move whose tmux command failed, $error tmux's own message.
+error-remote-teleport-tmux = { $step ->
+    [discover] finding matching repositories failed in tmux: { $error }
+    [review] reviewing the move failed in tmux: { $error }
+    [clone] copying the repository to the destination failed in tmux: { $error }
+    [open] opening the repository on the destination failed in tmux: { $error }
+    [handoff] asking agents for handoff notes failed in tmux: { $error }
+    [capture] capturing commits and changes failed in tmux: { $error }
+    [transfer] copying changes to the destination failed in tmux: { $error }
+    [fetch] fetching the branch on the destination failed in tmux: { $error }
+    [create-worktree] creating the destination worktree failed in tmux: { $error }
+    [restore] restoring uncommitted changes failed in tmux: { $error }
+    [tabs] recreating tabs failed in tmux: { $error }
+    [retire] stopping programs in the source workspace failed in tmux: { $error }
+    [credentials] installing GitHub credentials on the destination failed in tmux: { $error }
+    [sessions] moving agent sessions failed in tmux: { $error }
+   *[launch] starting programs failed in tmux: { $error }
+}
 error-remote-teleport-unsupported-host = Teleport needs a local session, SSH host, or cloud device; custom socket and WSL endpoints are unsupported
 error-remote-teleport-development-session = Host scripts cannot reach a development (--dev) session
 error-remote-teleport-workspace-gone = The workspace is no longer open on its host
+# $program is a program running in a tmux tab, $host the host it runs on.
+error-remote-teleport-arguments-joined = { $program }'s arguments in a tmux tab cannot be read exactly on { $host }; end it or start it again after the move
 error-remote-teleport-core-missing = Herdr 2 is not running on { $host }, where the work would open
+# $agent is an agent that cannot confirm a resume in tmux or take a handoff prompt, $host the destination host.
+error-remote-teleport-tmux-handoff-unavailable = { $agent } cannot confirm a resumed session in tmux on { $host }, and no agent there can take a handoff note
+error-remote-teleport-tmux-missing = tmux is not available on { $host }, where the work would open
 # $panes is how many panes the tab has, $most the most a Herdr 2 tab holds.
 error-remote-teleport-tab-too-large = A tab of { $panes } panes cannot open in Herdr 2, which holds { $most } in a tab
 error-remote-teleport-pane-gone = The pane is no longer open on its host

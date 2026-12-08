@@ -35,6 +35,8 @@ pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
 pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
 pub use demo::DemoCommand;
+#[cfg(test)]
+pub use demo::DemoResetOverrides;
 pub use exec::ExecCommand;
 pub use fleet::FleetCommand;
 pub use hosts::{

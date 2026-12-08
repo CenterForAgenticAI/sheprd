@@ -124,7 +124,7 @@ pub(super) fn plan(
                     }))
         });
         if covered_by_existing {
-            if ours {
+            if ours && saved.iter().any(|existing| existing.id == host.id) {
                 plan.forget.push(host.id.clone());
             }
             continue;
@@ -150,7 +150,11 @@ pub(super) fn plan(
     }
     let stale: Vec<String> = before
         .iter()
-        .filter(|id| !active_wanted_ids.contains(id.as_str()) && !plan.forget.contains(id))
+        .filter(|id| {
+            !active_wanted_ids.contains(id.as_str())
+                && !plan.forget.contains(id)
+                && saved.iter().any(|existing| existing.id == **id)
+        })
         .cloned()
         .collect();
     plan.forget.extend(stale);

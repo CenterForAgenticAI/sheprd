@@ -65,4 +65,29 @@ class RelayVectorTests {
         val hello = RelayProof.Hello.sign(k1, signed)
         assertEquals(86, hello.signature.length) // 64 bytes base64url unpadded = 86 chars
     }
+
+    @Test
+    fun proofNameAndDialUrlNormalizeSchemesPortsAndPrefixes() {
+        val route = ByteArray(32) { 0x42 }
+        val routeB64 = org.sheprd.model.Base64Url.encode(route)
+        assertEquals("sfo3.relay.sheprd.org", RelayProof.proofName("https://sfo3.relay.sheprd.org"))
+        assertEquals("sfo3.relay.sheprd.org", RelayProof.proofName("https://SFO3.RELAY.SHEPRD.ORG:443/"))
+        assertEquals("sfo3.relay.sheprd.org/edge", RelayProof.proofName("https://sfo3.relay.sheprd.org/edge/"))
+        assertEquals("127.0.0.1:8080", RelayProof.proofName("http://127.0.0.1:8080"))
+        assertEquals("127.0.0.1", RelayProof.proofName("http://127.0.0.1:80"))
+        assertEquals("relay.example.org", RelayProof.proofName("relay.example.org"))
+
+        assertEquals(
+            "wss://sfo3.relay.sheprd.org/v1/dial/$routeB64",
+            RelayProxy.buildDialUrl("https://sfo3.relay.sheprd.org/", route),
+        )
+        assertEquals(
+            "wss://sfo3.relay.sheprd.org/v1/dial/$routeB64",
+            RelayProxy.buildDialUrl("sfo3.relay.sheprd.org", route),
+        )
+        assertEquals(
+            "ws://127.0.0.1:8080/v1/dial/$routeB64",
+            RelayProxy.buildDialUrl("http://127.0.0.1:8080/", route),
+        )
+    }
 }

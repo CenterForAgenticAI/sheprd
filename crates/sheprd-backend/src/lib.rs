@@ -27,15 +27,6 @@ pub use terminal::{
     Size, Spawn, SurfaceUpdate, TerminalId, TerminalInfo,
 };
 
-/// Which Herdr runs a host's terminals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Generation {
-    /// The Herdr 1 daemon: it owns workspaces, tabs, and panes and sends rendered cells.
-    Herdr1,
-    /// herdr-core (`hc`): it owns terminals only and streams their raw output.
-    Herdr2,
-}
-
 /// The lifecycle of one host's terminals.
 ///
 /// Shared between workers, so implementations are `Send + Sync`. Every

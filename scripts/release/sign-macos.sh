@@ -22,6 +22,8 @@ for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_API_PR
     [[ -n ${!name:-} ]] || fail "Required environment variable: $name"
 done
 [[ $MACOS_SIGNING_IDENTITY == 'Developer ID Application: '* ]] || fail 'A Developer ID Application identity is required'
+apple_retry_delay=${APPLE_RETRY_DELAY:-30}
+[[ $apple_retry_delay =~ ^[0-9]{1,3}$ ]] || fail 'APPLE_RETRY_DELAY must be whole seconds'
 command -v jq >/dev/null || fail 'jq required'
 out=$(cd -- "$3" && pwd)/Sheprd-$1-universal-apple-darwin.dmg
 update=${out%/*}/sheprd-$1-macos-universal.app.tar.gz
@@ -103,25 +105,35 @@ done
 # usage description covers it), and herdr-core, the Herdr 2 daemon (fetched
 # pinned, re-signed here so the bundle notarizes), need none of the app's
 # entitlements.
+# codesign --timestamp contacts Apple's timestamp server, which can drop
+# connections briefly; retry those calls before failing the release.
+sign_with_timestamp() {
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        codesign "$@" && return 0
+        ((attempt < 5)) || break
+        echo "codesign failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
+        sleep "$apple_retry_delay"
+    done
+    return 1
+}
 for executable in "${helpers[@]}"; do
-    codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$app/Contents/MacOS/$executable"
+    sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$app/Contents/MacOS/$executable"
 done
-codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app/Contents/MacOS/sheprd"
-codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app"
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app/Contents/MacOS/sheprd"
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 # The same identity and hardened runtime, and no entitlements. They are never
 # quarantined, as they reach a Mac over SSH, so they are not notarized.
 for executable in ${standalone[@]+"${standalone[@]}"}; do
     # A fixed identifier, not one from the versioned file name, so macOS
     # knows every release's build as the same program.
-    codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --identifier "org.sheprd.$(basename "$executable" | sed -E 's/^sheprd-//; s/-[0-9]{8}\.[0-9]+-.*$//')" --options runtime --timestamp "$executable"
+    sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --identifier "org.sheprd.$(basename "$executable" | sed -E 's/^sheprd-//; s/-[0-9]{8}\.[0-9]+-.*$//')" --options runtime --timestamp "$executable"
     codesign --verify --strict --verbose=2 "$executable"
 done
 # Apple's notary and ticket services drop connections now and then ("The
 # network connection was lost"). Retry those calls; a rejected submission
 # still fails below, because notarytool exits 0 and jq checks the status.
-apple_retry_delay=${APPLE_RETRY_DELAY:-30}
-[[ $apple_retry_delay =~ ^[0-9]{1,3}$ ]] || fail 'APPLE_RETRY_DELAY must be whole seconds'
 apple() {
     local attempt
     for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -151,7 +163,7 @@ for attempt in 1 2 3 4 5; do
     echo "hdiutil create failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
     sleep "$apple_retry_delay"
 done
-codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$tmp/Sheprd.dmg"
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$tmp/Sheprd.dmg"
 notarize "$tmp/Sheprd.dmg"
 apple stapler staple "$tmp/Sheprd.dmg"
 apple stapler validate "$tmp/Sheprd.dmg"

@@ -145,3 +145,53 @@ fn remote_progress_replies_read_as_the_full_clis() {
     assert_eq!(status, 0);
     assert_eq!(text.trim(), "herdr shows no progress");
 }
+
+/// A worktree created from an SSH host's terminal asks what the app's own
+/// CLI asks, `--yes` and `--backend` included.
+#[test]
+fn remote_worktree_creations_decode_as_the_apps_own() {
+    use crate::control::protocol::work::{WorkOp, remote};
+    use sheprd_backend::WorktreeBackend;
+    let create = |branch: Option<&str>, backend, base: Option<&str>, yes| WorkOp::KeptCreate {
+        branch: branch.map(str::to_owned),
+        backend,
+        base: base.map(str::to_owned),
+        yes,
+    };
+    for (args, expected) in [
+        (&["worktree", "create"][..], create(None, None, None, false)),
+        (
+            &["worktree", "create", "feature", "--yes"],
+            create(Some("feature"), None, None, true),
+        ),
+        (
+            &["worktree", "create", "--backend", "tmux", "--yes", "fix"],
+            create(Some("fix"), Some(WorktreeBackend::TMUX), None, true),
+        ),
+        (
+            &["worktree", "create", "--backend=herdr-core", "--base=HEAD"],
+            create(None, Some(WorktreeBackend::CORE), Some("HEAD"), false),
+        ),
+        (
+            &["worktree", "create", "--backend", "t3code", "x"],
+            create(Some("x"), Some(WorktreeBackend::T3), None, false),
+        ),
+    ] {
+        let text = request(args).unwrap();
+        let decoded = remote::Request::decode(&text).unwrap();
+        assert_eq!(decoded.operation, expected, "{args:?}");
+        assert_eq!(
+            decoded.operation.wait_seconds() > 0,
+            args.contains(&"--yes"),
+            "{args:?}"
+        );
+    }
+    for args in [
+        &["worktree", "create", "--backend", "screen"][..],
+        &["worktree", "create", "--backend"],
+        &["worktree", "create", "--force"],
+        &["worktree", "create", "a", "b"],
+    ] {
+        assert!(request(args).is_err(), "{args:?}");
+    }
+}

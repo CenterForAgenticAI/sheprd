@@ -4,6 +4,7 @@
 //! commands, so a host's row behaves as the window's own.
 
 mod actions;
+mod agent_summary;
 mod devices;
 #[cfg(feature = "moonframe")]
 mod group_actions;
@@ -120,6 +121,10 @@ pub(crate) enum SidebarPick {
 /// noticing, such as the machine's load, is not in it.
 #[derive(Clone)]
 pub struct Stamp {
+    /// Fingerprint of live chat summaries and herdr-core terminal titles, so
+    /// hosted agent rows refresh when an agent's title or current activity
+    /// changes without rebuilding on streaming chunks or terminal output.
+    agent_activity: u64,
     /// The unread agents, which each answer from a daemon replaces whole.
     agent_read: Arc<crate::agent_read::Sets>,
     agent_sort: AgentSort,
@@ -170,6 +175,7 @@ impl PartialEq for Stamp {
             _ => false,
         };
         same_snapshot
+            && self.agent_activity == other.agent_activity
             && Arc::ptr_eq(&self.agent_read, &other.agent_read)
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
@@ -224,11 +230,6 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
     }
 }
 
-/// An agent as the window's agents list labels it: the place it runs (its
-/// workspace, and its tab when that earns a place), its pane's name, the
-/// word its integration chose for its status, whether it has a reply no
-/// one read (`crate::agent_read`), and whether its chat holds a draft not
-/// sent (`crate::chat::drafts`).
 fn format_time_label(
     status: AgentStatus,
     preview: Option<&crate::chat::RowPreview>,
@@ -259,35 +260,30 @@ fn format_time_label(
     }
 }
 
-fn agent_state(
-    agent: &Listed<'_>,
+struct AgentRowMeta<'a> {
+    status: AgentStatus,
+    summary: agent_summary::AgentSummary,
     show_state: bool,
-    (unread, drafted, favorite): (bool, bool, bool),
+    unread: bool,
+    drafted: bool,
+    favorite: bool,
     recency: u64,
-    preview: Option<&crate::chat::RowPreview>,
-    (endpoint, host): (&str, Option<&str>),
-    project: Option<&MergedProjectMeta>,
-) -> Value {
+    preview: Option<&'a crate::chat::RowPreview>,
+    endpoint: &'a str,
+    host: Option<&'a str>,
+    project: Option<&'a MergedProjectMeta>,
+}
+
+/// An agent as the window's agents list and Details panel label it: the place
+/// it runs (its workspace, and its tab when that earns a place), its resolved
+/// title and concise current activity, its pane's name, the word its
+/// integration chose for its status, whether it has a reply no one read
+/// (`crate::agent_read`), and whether its chat holds a draft not sent
+/// (`crate::chat::drafts`).
+fn agent_state(agent: &Listed<'_>, meta: AgentRowMeta<'_>) -> Value {
     let place = agent.place();
-    let status = status_text(agent.status());
-    let title = match agent {
-        Listed::Herdr1 { agent, .. } => agent
-            .title
-            .as_deref()
-            .or(agent.terminal_title_stripped.as_deref())
-            .or(agent.terminal_title.as_deref())
-            .and_then(sheprd_client::text::caption),
-        Listed::Core(core) => core
-            .info
-            .and_then(|info| info.title.as_deref())
-            .and_then(sheprd_client::text::caption)
-            .or_else(|| {
-                core.info
-                    .and_then(|info| info.name.as_deref())
-                    .and_then(sheprd_client::text::caption)
-            }),
-    };
-    let backend = project.map(|p| p.backend).unwrap_or_else(|| {
+    let status_label = status_text(meta.status);
+    let backend = meta.project.map(|p| p.backend).unwrap_or_else(|| {
         if !agent.is_core() {
             WorkspaceBackend::Single(TerminalBackend::Herdr)
         } else if sheprd_backend::TerminalId::new(agent.id()).is_ok_and(|id| id.is_tmux()) {
@@ -296,39 +292,40 @@ fn agent_state(
             WorkspaceBackend::Single(TerminalBackend::Core)
         }
     });
-    let time_label = format_time_label(agent.status(), preview);
+    let time_label = format_time_label(meta.status, meta.preview);
     let mut row = json!({
+        "activity": meta.summary.activity,
         "backend": backend.name(),
         "backend_label": backend.short_label(),
         "core": agent.is_core(),
-        "drafted": drafted,
-        "endpoint": endpoint,
+        "drafted": meta.drafted,
+        "endpoint": meta.endpoint,
         "focused": agent.focused(),
-        "host": host,
+        "host": meta.host,
         "kind": agent.identity(),
         "name": agent.name(),
         "pane": agent.id(),
         "pane_name": agent.pane(),
-        "project_id": project.map(|p| p.project_id.as_str()),
-        "project_name": project.map(|p| p.project_name.as_str()),
-        "show_backend": project.and_then(|p| p.show_backend.then_some(true)),
-        "show_host": project.and_then(|p| p.show_host.then_some(true)),
-        "state": show_state.then(|| agent.state_label(&status)),
-        "status": status_name(agent.status()),
+        "project_id": meta.project.map(|p| p.project_id.as_str()),
+        "project_name": meta.project.map(|p| p.project_name.as_str()),
+        "show_backend": meta.project.and_then(|p| p.show_backend.then_some(true)),
+        "show_host": meta.project.and_then(|p| p.show_host.then_some(true)),
+        "state": meta.show_state.then(|| agent.state_label(&status_label)),
+        "status": status_name(meta.status),
         "tab": place.and_then(|(_, tab)| tab),
-        "title": title,
-        "unread": unread,
+        "title": meta.summary.title,
+        "unread": meta.unread,
         "workspace": agent.workspace(),
         "workspace_label": place.map(|(workspace, _)| workspace),
     });
     if let Some(map) = row.as_object_mut() {
-        if recency > 0 {
-            map.insert("recency".into(), json!(recency));
+        if meta.recency > 0 {
+            map.insert("recency".into(), json!(meta.recency));
         }
-        if favorite {
+        if meta.favorite {
             map.insert("favorite".into(), json!(true));
         }
-        if let Some(text) = preview.and_then(|p| p.text.as_deref()) {
+        if let Some(text) = meta.preview.and_then(|p| p.text.as_deref()) {
             map.insert("preview".into(), json!(text));
         }
         if let Some(label) = time_label {
@@ -423,6 +420,7 @@ impl SheprdWindow {
     /// Whether a host's state may have changed; see [`Stamp`].
     pub(crate) fn hosted_stamp(&self) -> Stamp {
         Stamp {
+            agent_activity: self.hosted_agent_activity_stamp(),
             agent_read: self.agent_read.clone(),
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
@@ -460,10 +458,50 @@ impl SheprdWindow {
             .with_guides(self.config.worktrees.sidebar)
     }
 
+    /// Cheap fingerprint of live chat summaries and herdr-core terminal titles.
+    /// Allocates nothing so it is safe to run on every window notification.
+    fn hosted_agent_activity_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = self.core_terminals.titles_stamp();
+        for pane in self.chats.panes() {
+            let mut hasher = DefaultHasher::new();
+            (
+                pane.target.pane_id.as_str(),
+                pane.session.synced(),
+                pane.session.summary_revision(),
+            )
+                .hash(&mut hasher);
+            stamp = stamp.wrapping_add(hasher.finish());
+        }
+        stamp
+    }
+
+    /// The user-assigned name of a `herdr-core` split pane, if any: first from
+    /// the live tab's `shown.names`, falling back to its saved `Store` entry
+    /// when the tab has not yet been opened in this window.
+    fn hosted_core_pane_label(&self, agent: &Listed<'_>, cx: &App) -> Option<String> {
+        let Listed::Core(core) = agent else {
+            return None;
+        };
+        let tab = crate::browser::TabId::from(core.agent.tab.parse::<u64>().ok()?);
+        let terminal = sheprd_backend::TerminalId::new(core.agent.pane.as_str()).ok()?;
+        if let Some(name) = self.core_terminals.pane_name(tab, &terminal) {
+            return Some(name.to_owned());
+        }
+        let store = cx.try_global::<crate::browser::Store>()?;
+        let Some(crate::browser::Location::CoreTerminal { names, .. }) =
+            store.get(tab)?.location.as_ref()
+        else {
+            return None;
+        };
+        names.get(&terminal).cloned()
+    }
+
     /// Every listed device's agents in the order the agents list paints them,
     /// each with its device, and the device's name when several are listed.
     fn hosted_agents(
         &self,
+        cx: &App,
         project_meta: &HashMap<(String, String), MergedProjectMeta>,
     ) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
@@ -504,14 +542,29 @@ impl SheprdWindow {
                     .or_else(|| self.terminal_agent_preview(&endpoint.id, agent.id()));
                 let project =
                     project_meta.get(&(endpoint.id.clone(), agent.workspace().to_owned()));
+                let status = self.listed_status(index, &agent);
+                let core_label = self.hosted_core_pane_label(&agent, cx);
+                let transcript = self
+                    .listed_chat_pane(index, &agent)
+                    .filter(|pane| pane.session.synced())
+                    .map(|pane| pane.session.transcript());
+                let summary =
+                    agent_summary::summarize(&agent, core_label.as_deref(), transcript, status);
                 Some(agent_state(
                     &agent,
-                    shows,
-                    (unread, drafted, favorite),
-                    recency,
-                    preview.as_ref(),
-                    (&endpoint.id, host),
-                    project,
+                    AgentRowMeta {
+                        status,
+                        summary,
+                        show_state: shows,
+                        unread,
+                        drafted,
+                        favorite,
+                        recency,
+                        preview: preview.as_ref(),
+                        endpoint: &endpoint.id,
+                        host,
+                        project,
+                    },
                 ))
             })
             .collect()
@@ -599,7 +652,7 @@ impl SheprdWindow {
             })
             .collect();
         let (workspaces, project_meta) = self.hosted_workspaces_and_meta(cx);
-        let agents = self.hosted_agents(&project_meta);
+        let agents = self.hosted_agents(cx, &project_meta);
         let sidebar_pick = self.hosted_sidebar_pick();
         let theme = &self.theme;
         let mut main = json!({

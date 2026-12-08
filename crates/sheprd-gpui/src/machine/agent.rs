@@ -8,20 +8,35 @@
 //! request/reply validation run on background threads in pure safe Rust.
 
 mod error;
-mod wire;
+pub(in crate::machine) mod wire;
 
 pub use error::Error;
 pub(crate) use wire::{Exec, Hello, Refusal, Request};
 
-use super::{Name, vm};
+use super::{Name, remote::frame::Frame, vm};
 use base64::Engine as _;
-use gpui::{App, Task};
+use gpui::{App, AsyncApp, Task};
 use sheprd_control_protocol::protocol::tabs::{MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS};
 use std::{
+    cell::RefCell,
+    collections::HashSet,
     io::{Read, Write},
     path::PathBuf,
     time::Duration,
 };
+
+thread_local! {
+    /// Machines whose guest agent rejected `frame` as unknown, so we skip the
+    /// extra round-trip and use `screenshot` + host-side scaling until restart.
+    static FRAME_UNSUPPORTED: RefCell<HashSet<Name>> = RefCell::default();
+}
+
+/// Forgets cached `frame`-op fallback for `name`, e.g. when the VM restarts.
+pub(crate) fn reset_frame_capability(name: &Name) {
+    FRAME_UNSUPPORTED.with(|set| {
+        set.borrow_mut().remove(name);
+    });
+}
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -90,6 +105,116 @@ pub(crate) fn screenshot(name: &Name, path: PathBuf, cx: &mut App) -> Task<Resul
         }
         std::fs::write(&path, png).map_err(|source| Error::Write { path, source })?;
         Ok((picture.width, picture.height))
+    })
+}
+
+/// Captures a scaled JPEG frame of machine `name`'s screen, or hash-only when
+/// unchanged since `since`. Uses the fast guest-side `frame` op when supported
+/// and falls back transparently to `screenshot` + host-side scaling for older
+/// guest agents.
+pub(crate) fn frame(
+    name: &Name,
+    width: u32,
+    quality: u8,
+    since: Option<String>,
+    cx: &mut App,
+) -> Task<Result<Frame>> {
+    let use_legacy = FRAME_UNSUPPORTED.with(|set| set.borrow().contains(name));
+    if use_legacy {
+        return frame_via_screenshot(name, width, quality, since, cx);
+    }
+    let name_owned = name.clone();
+    let since_clone = since.clone();
+    let call_task = call(
+        name,
+        Request::Frame {
+            width,
+            quality,
+            since,
+        },
+        Duration::ZERO,
+        cx,
+    );
+    let background = cx.background_executor().clone();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let raw = call_task.await?;
+        let parsed = background
+            .spawn(async move { parse_frame_reply(&raw) })
+            .await;
+        match parsed {
+            Ok(frame) => Ok(frame),
+            Err(Error::Refused {
+                refusal: Refusal::Invalid,
+                ..
+            }) => {
+                FRAME_UNSUPPORTED.with(|set| {
+                    set.borrow_mut().insert(name_owned.clone());
+                });
+                let fallback = cx.update(|cx| {
+                    frame_via_screenshot(&name_owned, width, quality, since_clone, cx)
+                });
+                fallback.await
+            }
+            Err(error) => Err(error),
+        }
+    })
+}
+
+fn frame_via_screenshot(
+    name: &Name,
+    width: u32,
+    quality: u8,
+    since: Option<String>,
+    cx: &mut App,
+) -> Task<Result<Frame>> {
+    let call_task = call(name, Request::Screenshot, Duration::ZERO, cx);
+    cx.background_executor().spawn(async move {
+        let picture: wire::Picture = wire::parse(&call_task.await?)?;
+        let png = base64::engine::general_purpose::STANDARD
+            .decode(picture.png)
+            .map_err(Error::Picture)?;
+        if wire::png_size(&png) != Some((picture.width, picture.height)) {
+            return Err(Error::NotPng);
+        }
+        super::remote::frame::make_with_quality(&png, width, quality, since.as_deref()).map_err(
+            |error| Error::Refused {
+                refusal: Refusal::Failed,
+                message: error.to_string(),
+            },
+        )
+    })
+}
+
+fn parse_frame_reply(raw: &[u8]) -> Result<Frame> {
+    let reply: wire::FrameReply = wire::parse(raw)?;
+    if reply.hash.is_empty()
+        || reply.width == 0
+        || reply.height == 0
+        || reply.width > super::stream::MAX_SCREEN_DIMENSION
+        || reply.height > super::stream::MAX_SCREEN_DIMENSION
+    {
+        return Err(Error::NotPng);
+    }
+    let jpeg = match reply.jpeg {
+        Some(encoded) => {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(Error::Picture)?;
+            if bytes.len() > super::stream::MAX_STREAM_JPEG_BYTES
+                || super::stream::validate_jpeg_dimensions(&bytes, (reply.width, reply.height))
+                    .is_none()
+            {
+                return Err(Error::NotPng);
+            }
+            Some(bytes)
+        }
+        None => None,
+    };
+    Ok(Frame {
+        hash: reply.hash,
+        width: reply.width,
+        height: reply.height,
+        jpeg,
     })
 }
 

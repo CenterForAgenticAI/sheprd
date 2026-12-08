@@ -2,6 +2,7 @@
 """Tests testflight_notes.py with a scratch repository and a stand-in for
 the App Store Connect API. Uses only Python's standard library."""
 
+import http.client
 import io
 import subprocess
 import tempfile
@@ -173,7 +174,7 @@ class FakeApi:
             return {"data": self.builds.pop(0) if len(self.builds) > 1 else self.builds[0]}
         return {"data": self.localizations}
 
-    def send(self, method, path, body, bearer):
+    def send(self, method, path, body, bearer, **kwargs):
         if self.writes:
             raise self.writes.pop(0)
         self.sent.append((method, path, body))
@@ -241,6 +242,15 @@ class PublishTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             self.publish(api)
         self.assertEqual(self.slept, 0)
+
+    def test_publish_retries_non_url_network_errors(self):
+        api = FakeApi(
+            [[{"id": "b", "attributes": {"processingState": "VALID"}}]],
+            writes=[TimeoutError("timed out"), http.client.RemoteDisconnected("closed")],
+        )
+        self.publish(api)
+        self.assertEqual(len(api.sent), 1)
+        self.assertEqual(self.slept, 2 * notes.POLL_SECONDS)
 
 
 if __name__ == "__main__":
