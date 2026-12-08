@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import textwrap
 import unittest
 from unittest import mock
@@ -11,7 +12,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = (ROOT / ".github/workflows/cancel-merged-pr.yml").read_text()
-SCRIPT = textwrap.dedent(WORKFLOW.split("        run: |\n", 1)[1])
+SCRIPT = textwrap.dedent(
+    WORKFLOW.split("          python3 - <<'PY'\n", 1)[1].rsplit("\n          PY", 1)[0]
+)
 BASE = "repos/sheprd-labs/sheprd/actions/runs"
 
 
@@ -21,18 +24,25 @@ def run(run_id, number=42, event="pull_request", status="in_progress"):
 
 
 class CancelMergedPr(unittest.TestCase):
-    def execute(self, pages=None, failure_status=None, commits=None):
+    def execute(self, pages=None, failure_status=None, failure_stderr="", commits=None,
+                event=None, head_sha="merge-sha"):
         cancelled = []
+        listed_runs = False
+        default_commits = {"merge-sha": [[{"number": 42, "merged_at": "2026-12-08T07:00:00Z"}]]}
+        commit_map = default_commits if commits is None else commits
 
-        def api(command, *, text):
+        def api(command, *, text, stderr):
+            nonlocal listed_runs
             self.assertTrue(text)
+            self.assertEqual(stderr, subprocess.PIPE)
             self.assertEqual(command[:2], ["gh", "api"])
             path = command[2]
             if "/commits/" in path:
                 self.assertEqual(command[3:], ["--paginate", "--slurp"])
                 sha = path.split("/commits/", 1)[1].split("/", 1)[0]
-                return json.dumps((commits or {}).get(sha, [[]]))
+                return json.dumps(commit_map.get(sha, [[]]))
             if "?" in path:
+                listed_runs = True
                 self.assertTrue(path.startswith(f"{BASE}?event=pull_request&status="))
                 self.assertIn("&per_page=100", path)
                 self.assertEqual(command[3:], ["--paginate", "--slurp"])
@@ -41,17 +51,28 @@ class CancelMergedPr(unittest.TestCase):
             if path.endswith("/cancel"):
                 self.assertEqual(command[3:], ["--method", "POST"])
                 cancelled.append(int(path.split("/")[-2]))
-                if failure_status:
-                    raise subprocess.CalledProcessError(1, command)
+                if failure_status or failure_stderr:
+                    raise subprocess.CalledProcessError(1, command, output="", stderr=failure_stderr)
                 return ""
             self.assertEqual(path, f"{BASE}/1")
             return json.dumps({"status": failure_status})
 
-        with mock.patch.dict(os.environ, GITHUB_REPOSITORY="sheprd-labs/sheprd", PR_NUMBER="42"), \
-                mock.patch("subprocess.check_output", side_effect=api), \
-                mock.patch("builtins.print"):
-            exec(compile(SCRIPT, "cancel-merged-pr.yml", "exec"), {})
-        return cancelled
+        with tempfile.TemporaryDirectory() as temp:
+            env = {"GITHUB_REPOSITORY": "sheprd-labs/sheprd", "GITHUB_SHA": head_sha}
+            if event is not None:
+                event_file = Path(temp) / "event.json"
+                event_file.write_text(json.dumps(event))
+                env["GITHUB_EVENT_PATH"] = str(event_file)
+            else:
+                env["GITHUB_EVENT_PATH"] = str(Path(temp) / "missing.json")
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch("subprocess.check_output", side_effect=api), \
+                    mock.patch("builtins.print"):
+                try:
+                    exec(compile(SCRIPT, "cancel-merged-pr.yml", "exec"), {})
+                except SystemExit as exit_exc:
+                    self.assertEqual(exit_exc.code, 0)
+        return cancelled, listed_runs
 
     def test_cancels_only_this_pr_across_pages_and_active_states(self):
         pages = {
@@ -63,34 +84,64 @@ class CancelMergedPr(unittest.TestCase):
         }
         for run_id, status in enumerate(("queued", "waiting", "pending", "requested"), 7):
             pages[status] = [{"workflow_runs": [run(run_id, status=status), run(1)]}]
-        self.assertEqual(self.execute(pages), [1, 6, 7, 8, 9, 10])
+        cancelled, listed = self.execute(pages)
+        self.assertEqual(cancelled, [1, 6, 7, 8, 9, 10])
+        self.assertTrue(listed)
+
+    def test_direct_push_without_merged_pr_skips_run_listing(self):
+        cancelled, listed = self.execute(commits={"merge-sha": [[{"number": 42, "merged_at": None}]]})
+        self.assertEqual(cancelled, [])
+        self.assertFalse(listed)
+
+    def test_multi_commit_push_cancels_all_merged_prs(self):
+        event = {"commits": [{"id": "c1"}, {"id": "c2"}], "after": "c2"}
+        commits = {
+            "c1": [[{"number": 42, "merged_at": "2026-12-08T07:00:00Z"}]],
+            "c2": [[{"number": 77, "merged_at": "2026-12-08T07:01:00Z"}]],
+        }
+        pages = {"queued": [{"workflow_runs": [run(1, number=42), run(2, number=77), run(3, number=99)]}]}
+        cancelled, _ = self.execute(pages, commits=commits, event=event, head_sha="c2")
+        self.assertEqual(cancelled, [1, 2])
 
     def test_no_matching_runs_is_successful(self):
-        self.assertEqual(self.execute(), [])
+        cancelled, listed = self.execute()
+        self.assertEqual(cancelled, [])
+        self.assertTrue(listed)
 
     def test_missing_pr_association_is_resolved_from_commit_across_pages(self):
         pages = {"queued": [{"workflow_runs": [
             run(1, number=None), run(2, number=None), run(3, number=None),
         ]}]}
         commits = {
+            "merge-sha": [[{"number": 42, "merged_at": "2026-12-08T07:00:00Z"}]],
             "sha-1": [[{"number": 99}], [{"number": 42}]],
             "sha-2": [[{"number": 99}]],
         }
-        self.assertEqual(self.execute(pages, commits=commits), [1])
+        cancelled, _ = self.execute(pages, commits=commits)
+        self.assertEqual(cancelled, [1])
 
     def test_completion_race_is_harmless(self):
         pages = {"in_progress": [{"workflow_runs": [run(1)]}]}
-        self.assertEqual(self.execute(pages, failure_status="completed"), [1])
+        cancelled, _ = self.execute(pages, failure_status="completed")
+        self.assertEqual(cancelled, [1])
+
+    def test_unqueued_409_ghost_run_is_skipped(self):
+        pages = {"queued": [{"workflow_runs": [run(1)]}]}
+        cancelled, _ = self.execute(
+            pages,
+            failure_stderr="Cannot cancel a workflow run that has not been queued yet. (HTTP 409)",
+        )
+        self.assertEqual(cancelled, [1])
 
     def test_failed_cancellation_of_active_run_is_reported(self):
         pages = {"in_progress": [{"workflow_runs": [run(1)]}]}
         with self.assertRaises(subprocess.CalledProcessError):
             self.execute(pages, failure_status="in_progress")
 
-    def test_cleanup_uses_base_workflow_only_after_merge(self):
-        self.assertIn("  pull_request_target:", WORKFLOW)
-        self.assertIn("    types: [closed]", WORKFLOW)
-        self.assertIn("github.event.pull_request.merged == true", WORKFLOW)
+    def test_cleanup_uses_main_push_without_pull_request_target(self):
+        self.assertIn("  push:\n    branches: [main]", WORKFLOW)
+        self.assertNotIn("  pull_request_target:", WORKFLOW)
+        self.assertIn("github.ref == 'refs/heads/main'", WORKFLOW)
         self.assertIn("github.repository == 'sheprd-labs/sheprd'", WORKFLOW)
         self.assertIn("permissions: {}", WORKFLOW)
         self.assertIn("      actions: write", WORKFLOW)
