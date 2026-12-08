@@ -27,7 +27,7 @@ mod gpu_settings;
 mod guidance;
 mod language_picker;
 mod language_reload;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod layout_drafts;
 mod load_save;
