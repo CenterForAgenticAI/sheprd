@@ -62,6 +62,8 @@ settings-remote-relay-unreported = The daemon has not reported on it yet.
 settings-remote-relay-tags = Tags: { $tags }
 settings-remote-relay-remove = Remove
 settings-remote-relay-remove-label = Remove { $relay }
+settings-remote-relay-reconnect = Reconnect
+settings-remote-relay-reconnect-label = Reconnect { $relay }
 settings-remote-relay-add = Add a relay
 settings-remote-relay-add-note = The address of a relay you run. Adding or removing one restarts the daemon.
 settings-remote-relay-add-button = Add
@@ -109,7 +111,6 @@ settings-remote-pair-connected = { $count ->
     } Scan a code with another phone's camera to add it.
 settings-remote-pair-button = Pair device…
 settings-remote-pair-no-window = Open a Sheprd window to pair a device.
-settings-remote-pair-dialog-open = Close the open dialog, then pair the device.
 
 settings-remote-history-reload-failed = Saved; host daemon reload not queued: { $error }
 

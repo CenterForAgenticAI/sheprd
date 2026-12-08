@@ -25,8 +25,8 @@ pub(super) enum Availability {
     Always,
     /// Only while the drafted theme follows the system as a light/dark pair.
     FollowingSystemTheme,
-    /// Only on Windows, which has the only platform code for it.
-    Windows,
+    /// Only on platforms with launch-at-login support (Windows and Linux).
+    LaunchAtLogin,
     /// Only while chats play message effects; Settings > Chat hides the
     /// rows that tune them otherwise.
     MessageEffects,
@@ -80,7 +80,7 @@ const fn entry(
     }
 }
 
-/// A `[features]` flag's row: cloud toggles live in Cloud & VMs, other flags
+/// A `[features]` flag's row: cloud toggles live in Cloud devices, other flags
 /// live in Labs.
 const fn feature(feature: Feature) -> Entry {
     let section = if feature.is_cloud() {
@@ -392,6 +392,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-overflow",
+        "settings-status-overflow",
+        "settings-status-overflow-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-theme",
         "settings-status-theme",
         "",
@@ -462,6 +468,8 @@ pub(super) const CATALOG: &[Entry] = &[
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
     feature(Feature::QaMenu),
+    #[cfg(feature = "rex")]
+    feature(Feature::Rex),
     feature(Feature::SidebarHoverMenu),
     // keep-sorted end
     // Under the flags; its button works while the MCP server is on.
@@ -499,6 +507,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::General,
+        "general-auto-pull",
+        "settings-general-auto-pull",
+        "settings-general-auto-pull-description",
+    ),
+    entry(
+        Section::General,
         "general-browser-skill",
         "settings-general-browser-skill",
         "settings-general-browser-skill-description",
@@ -509,7 +523,7 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-general-launch-at-login",
         "settings-general-launch-at-login-description",
     )
-    .only(Availability::Windows),
+    .only(Availability::LaunchAtLogin),
     entry(
         Section::General,
         "general-auto-update",
@@ -599,6 +613,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-rail",
+        "settings-chat-rail",
+        "settings-chat-rail-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-full-width",
         "settings-chat-full-width",
         "settings-chat-full-width-description",
@@ -626,6 +646,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "chat-auto-convert",
         "settings-chat-auto-convert",
         "settings-chat-auto-convert-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-auto-rename-spaces",
+        "settings-chat-auto-rename-spaces",
+        "settings-chat-auto-rename-spaces-description",
     ),
     entry(
         Section::Chat,
@@ -735,8 +761,13 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-delivery",
         "settings-notif-delivery",
         "settings-notif-delivery-description",
-    )
-    .herdr(),
+    ),
+    entry(
+        Section::Notifications,
+        "notif-when-closed",
+        "settings-notif-when-closed",
+        "settings-notif-when-closed-description",
+    ),
     entry(
         Section::Notifications,
         "notif-finished",
@@ -748,12 +779,6 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-quiet-hours",
         "settings-notif-quiet-hours",
         "settings-notif-quiet-hours-description",
-    ),
-    entry(
-        Section::Notifications,
-        "notif-show",
-        "settings-notif-show",
-        "",
     ),
     entry(
         Section::Notifications,
@@ -797,6 +822,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "text-shortcuts-add",
         "settings-text-shortcuts-add",
         "settings-text-shortcuts-add-description",
+    ),
+    entry(
+        Section::TextShortcuts,
+        "text-shortcuts-sort",
+        "settings-text-shortcuts-sort",
+        "settings-text-shortcuts-sort-description",
     ),
     entry(
         Section::Integrations,
@@ -921,6 +952,19 @@ pub(super) const CATALOG: &[Entry] = &[
         "config-reload",
         "settings-config-reload",
         "settings-config-reload-description",
+    ),
+    entry(
+        Section::Configuration,
+        "config-daemon-remote",
+        "settings-config-daemon-remote",
+        "settings-config-daemon-remote-description",
+    ),
+    #[cfg(not(feature = "mas"))]
+    entry(
+        Section::Configuration,
+        "config-daemon-core",
+        "settings-config-daemon-core",
+        "settings-config-daemon-core-description",
     ),
 ];
 

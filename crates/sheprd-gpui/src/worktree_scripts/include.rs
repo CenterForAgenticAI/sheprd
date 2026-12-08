@@ -120,7 +120,9 @@ pub(crate) fn copy(target: &ConnectTarget, checkout: &Checkout) -> crate::Result
             local(root, &checkout.path)
         }
         // Scripts are not read there either; the read reports it.
-        ConnectTarget::Wsl { .. } => Err(Error::UnsupportedHost.into()),
+        ConnectTarget::Wsl { .. } | ConnectTarget::Demo { .. } => {
+            Err(Error::UnsupportedHost.into())
+        }
         #[cfg(feature = "cloud")]
         ConnectTarget::Cloud { .. } => Err(Error::UnsupportedHost.into()),
     }

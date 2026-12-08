@@ -53,6 +53,25 @@ pub(super) const TOOLS: &[Spec] = &[
         },
     },
     Spec {
+        name: "chat_providers",
+        title: "List chat providers and models",
+        description: "The current ACP agent/provider and model of a sheprd-acp chat, along with the installed ACP providers and selectable models it can switch to.",
+        effect: Effect::Reads,
+        properties: || {
+            json!({
+                "pane": string("The chat's pane id; absent, the caller's own chat or the focused one.", SHORT_TEXT),
+            })
+        },
+        required: &[],
+        build: |arguments| {
+            Ok(ControlCommand::Chat(ChatCommand::Switch {
+                agent: None,
+                model: None,
+                pane: arguments.text("pane", SHORT_TEXT)?,
+            }))
+        },
+    },
+    Spec {
         name: "chat_status",
         title: "List chats",
         description: "The window's sheprd-acp chat panes: agent, status, model, and context window use.",

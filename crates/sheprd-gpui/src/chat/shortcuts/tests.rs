@@ -6,6 +6,8 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         id: id.into(),
         title: title.into(),
         text: text.into(),
+        uses: 0,
+        pinned: false,
     }
 }
 
@@ -29,7 +31,7 @@ fn a_slash_lists_shortcuts_before_the_agents_commands() {
         shortcut("b", "Review", "Review the diff"),
     ];
     let transcript = transcript(&["review", "compact"]);
-    let found = completions(&shortcuts, &transcript, "/");
+    let found = completions(&shortcuts, &transcript, "/", false);
     assert_eq!(
         found,
         [
@@ -39,7 +41,7 @@ fn a_slash_lists_shortcuts_before_the_agents_commands() {
             Completion::Command(&transcript.commands[1]),
         ]
     );
-    let found = completions(&shortcuts, &transcript, "/rev");
+    let found = completions(&shortcuts, &transcript, "/rev", false);
     assert_eq!(
         found,
         [
@@ -48,7 +50,7 @@ fn a_slash_lists_shortcuts_before_the_agents_commands() {
         ]
     );
     // The query matches a shortcut's text as well as its label.
-    let found = completions(&shortcuts, &transcript, "/continue");
+    let found = completions(&shortcuts, &transcript, "/continue", false);
     assert_eq!(found, [Completion::Shortcut(&shortcuts[0])]);
 }
 
@@ -56,9 +58,9 @@ fn a_slash_lists_shortcuts_before_the_agents_commands() {
 fn only_a_lone_slash_word_opens_the_list() {
     let shortcuts = [shortcut("a", "Carry on", "Please continue")];
     let transcript = transcript(&["review"]);
-    assert!(completions(&shortcuts, &transcript, "").is_empty());
-    assert!(completions(&shortcuts, &transcript, "carry").is_empty());
-    assert!(completions(&shortcuts, &transcript, "/carry on").is_empty());
+    assert!(completions(&shortcuts, &transcript, "", false).is_empty());
+    assert!(completions(&shortcuts, &transcript, "carry", false).is_empty());
+    assert!(completions(&shortcuts, &transcript, "/carry on", false).is_empty());
 }
 
 #[test]
@@ -68,7 +70,7 @@ fn the_slash_list_shows_a_bounded_number_of_shortcuts() {
         .collect();
     let transcript = transcript(&[]);
     assert_eq!(
-        completions(&shortcuts, &transcript, "/").len(),
+        completions(&shortcuts, &transcript, "/", false).len(),
         SLASH_SHORTCUTS
     );
 }
@@ -100,5 +102,32 @@ fn a_shortcut_sends_alone_or_joins_the_draft() {
     assert_eq!(
         applied("look at", true, "carry on"),
         ("look at carry on".into(), false)
+    );
+}
+
+#[test]
+fn resume_comes_after_the_agents_commands_and_replaces_its_own() {
+    let transcript = transcript(&["review", "resume", "clear"]);
+    // Tab on `/re` still completes the agent's first command.
+    assert_eq!(
+        completions(&[], &transcript, "/re", true),
+        [
+            Completion::Command(&transcript.commands[0]),
+            Completion::Resume
+        ]
+    );
+    assert_eq!(
+        completions(&[], &transcript, "/res", true),
+        [Completion::Resume]
+    );
+    // Where no session can be resumed, the agent's own `/resume` stays.
+    assert_eq!(
+        completions(&[], &transcript, "/res", false),
+        [Completion::Command(&transcript.commands[1])]
+    );
+    assert!(
+        completions(&[], &transcript, "/cl", true)
+            .iter()
+            .all(|row| *row != Completion::Resume)
     );
 }

@@ -259,4 +259,58 @@ import Testing
         let ahead = try Self.list("mine", at: Self.now + 60_000).save()
         #expect(TextShortcuts.load(ahead, legacy: nil, now: Self.now).shortcuts.updatedMs == Self.now + 60_000)
     }
+
+    @Test func usingTheFirstShortcutSyncsCountsToNewComputers() throws {
+        // Start with an all-zero copy known on computer "a".
+        let initial = TextShortcuts(bounding: [
+            TextShortcut(id: "a", title: "A", text: "one", uses: 0),
+            TextShortcut(id: "b", title: "B", text: "two", uses: 0),
+        ], updatedMs: 100)
+        var sync = ShortcutSync(local: .defaults)
+        #expect(sync.home(100, from: "a", now: Self.now) == [.fetch(device: "a")])
+        #expect(sync.fetched(initial, from: "a", now: Self.now).isEmpty)
+
+        // Using the first shortcut leaves order and text identical, raising only `uses`.
+        let afterFirst = try #require(TextShortcuts.recordingUse(of: "a", in: sync.local.shortcuts))
+        let firstActions = sync.edit(afterFirst, now: 200)
+        #expect(firstActions == [.offer(sync.local, device: "a")])
+        #expect(sync.local.shortcuts.map(\.uses) == [1, 0])
+        #expect(sync.answered(sync.local, offered: sync.local, by: "a", now: Self.now).isEmpty)
+
+        // Repeated uses continue syncing to computer "a".
+        let afterSecond = try #require(TextShortcuts.recordingUse(of: "a", in: sync.local.shortcuts))
+        let secondActions = sync.edit(afterSecond, now: 300)
+        #expect(secondActions == [.offer(sync.local, device: "a")])
+        #expect(sync.local.shortcuts.map(\.uses) == [2, 0])
+        #expect(sync.answered(sync.local, offered: sync.local, by: "a", now: Self.now).isEmpty)
+
+        // Switching sort mode syncs even when the shortcut order does not change.
+        let sortActions = sync.edit(sync.local.shortcuts, sort: .manual, now: 400)
+        #expect(sortActions == [.offer(sync.local, device: "a")])
+        #expect(sync.local.sort == .manual)
+    }
+
+    @Test func anOlderComputerStrippingUsesDoesNotLoseCountsOrLoop() throws {
+        let mine = TextShortcuts(bounding: [
+            TextShortcut(id: "b", title: "B", text: "two", uses: 4),
+            TextShortcut(id: "a", title: "A", text: "one", uses: 1),
+        ], updatedMs: 9_000)
+        var sync = ShortcutSync(local: mine)
+        #expect(sync.home(100, from: "a", now: Self.now) == [.offer(mine, device: "a")])
+        // Older daemon accepted the offer, clamped the time, and dropped `uses`.
+        let stripped = TextShortcuts(bounding: [
+            TextShortcut(id: "b", title: "B", text: "two", uses: 0),
+            TextShortcut(id: "a", title: "A", text: "one", uses: 0),
+        ], updatedMs: 1_000)
+        #expect(sync.answered(stripped, offered: mine, by: "a", now: Self.now).isEmpty)
+        #expect(sync.local == mine)
+        #expect(sync.home(1_000, from: "a", now: Self.now).isEmpty)
+
+        // Once the computer reconnects (e.g. after upgrading), counts are offered again.
+        sync.offline("a")
+        #expect(sync.home(1_000, from: "a", now: Self.now) == [.offer(mine, device: "a")])
+        #expect(sync.answered(mine, offered: mine, by: "a", now: Self.now).isEmpty)
+        let bumped = try #require(TextShortcuts.recordingUse(of: "b", in: sync.local.shortcuts))
+        #expect(sync.edit(bumped, now: 9_500) == [.offer(sync.local, device: "a")])
+    }
 }

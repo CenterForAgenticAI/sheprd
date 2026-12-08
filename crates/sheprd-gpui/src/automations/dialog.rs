@@ -225,6 +225,14 @@ impl SheprdWindow {
         }
     }
 
+    pub(crate) fn automation_has_confirmation(&self) -> bool {
+        match &self.automations.dialog {
+            Some(Dialog::Approve(approve)) => approve.plan.is_some(),
+            Some(Dialog::Enable(enable)) => matches!(enable.stage, Stage::Ready(_)),
+            None => false,
+        }
+    }
+
     fn confirm_automation_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Approve(approve)) = self.automations.dialog.take() else {
             return;
@@ -573,6 +581,7 @@ impl SheprdWindow {
                     .text_color(rgb(theme.primary()))
                     .cursor_pointer()
                     .child(label)
+                    .map(|button| self.explicit_confirmation(button))
                     .on_click(on_confirm)
             }))
     }

@@ -36,10 +36,12 @@ struct NewWorkspaceSheet: View {
     /// The workspace's name; empty, the computer names it.
     @State private var title = ""
     @State private var opens = NewWorkspaceRequest.Opens.chat
-    @State private var agent = "claude"
+    @State private var agent = ""
     @State private var prompt = ""
     @State private var problem: String?
-    @State private var creating = false
+    /// When Create was tapped, while the computer works on it.
+    @State private var creatingSince: Date?
+    private var creating: Bool { creatingSince != nil }
 
     /// The checkout the person came from, chosen once its computer's
     /// folders load, unless they pick another computer.
@@ -86,6 +88,13 @@ struct NewWorkspaceSheet: View {
                     }
                 } else if let problem {
                     Section { Text(problem).foregroundStyle(.red) }
+                }
+            }
+            .disabled(creating)
+            // Pinned, so it shows wherever the form is scrolled to.
+            .safeAreaInset(edge: .bottom) {
+                if let creatingSince {
+                    CreatingBar(since: creatingSince, kind: start)
                 }
             }
             .followsFirstPrompt(prompt)
@@ -280,6 +289,9 @@ struct NewWorkspaceSheet: View {
         problem = nil
         do {
             let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
+            if let fp = model.fleet.machines.first(where: { $0.id == device })?.computer.fingerprint.hex {
+                ShareOptionsCache.recordOptions(loaded, forComputer: fp)
+            }
             options = loaded
             loadedFrom = device
             let home = model.fleet.machines.first { $0.id == device }?.home
@@ -288,7 +300,7 @@ struct NewWorkspaceSheet: View {
                 ?? checkout.flatMap { loaded.folders.contains($0) ? $0 : nil }
                 ?? loaded.folders.first { URL(filePath: $0).lastPathComponent == name }
                 ?? loaded.recent.first
-            agent = loaded.agent(preferring: agent)?.id ?? ""
+            agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
         } catch where !Task.isCancelled {
             problem = error.localizedDescription
         } catch {}
@@ -335,10 +347,17 @@ struct NewWorkspaceSheet: View {
             source: made.source,
             opens: opens == .shell ? .shell : nil
         )
-        creating = true
+        problem = nil
+        creatingSince = .now
         Task {
-            defer { creating = false }
+            defer { creatingSince = nil }
             do {
+                // The computer accepts it at once and the toast follows it;
+                // one too old for that is waited for here.
+                if try await model.startCreation(request, device: device, tabTitle: chatTitle) {
+                    dismiss()
+                    return
+                }
                 let created = try await model.fleet.call(device) { client, token in
                     try await client.createWorkspace(request, bearer: token)
                 }
@@ -354,6 +373,41 @@ struct NewWorkspaceSheet: View {
             } catch {
                 problem = error.localizedDescription
             }
+        }
+    }
+}
+
+/// Shown from the moment Create is tapped until the computer accepts it,
+/// or, for one too old to create in the background, until Git is done.
+private struct CreatingBar: View {
+    let since: Date
+    let kind: WorkspaceStart.Kind
+
+    var body: some View {
+        TimelineView(.periodic(from: since, by: 1)) { context in
+            HStack(spacing: 12) {
+                ProgressView()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(step)
+                    Text("\(Int(max(0, context.date.timeIntervalSince(since)))) s · Opens once its computer is done")
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding()
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var step: String {
+        switch kind {
+        case .folder: "Opening the folder…"
+        case .newBranch, .branch, .issue: "Git is checking out files…"
+        case .pull: "Fetching the pull request, then checking out files…"
+        case .checkout: "Opening the worktree…"
         }
     }
 }

@@ -46,6 +46,9 @@ pub enum Error {
     Tls(#[from] crate::tls::Error),
     #[cfg(feature = "server")]
     #[error(transparent)]
+    Watchdog(#[from] crate::server::watchdog::Error),
+    #[cfg(feature = "server")]
+    #[error(transparent)]
     WebShare(#[from] crate::web_share::Error),
     // keep-sorted end
 }

@@ -5,53 +5,11 @@
 use super::Pending;
 use crate::{
     SheprdWindow,
-    i18n::fl,
     repo_items::{self, Item},
 };
 use gpui::prelude::*;
 
 impl SheprdWindow {
-    /// Write the note naming what the created checkout is for. The daemon owns
-    /// the checkout, so its own reported path is used rather than a guess, and
-    /// the write itself is file I/O and never runs on the UI thread.
-    pub(in crate::menu) fn write_worktree_note(
-        &mut self,
-        response: &serde_json::Value,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(checkout) = response["workspace"]["worktree"]["checkout_path"].as_str() {
-            self.write_worktree_note_at(checkout.to_owned(), cx);
-            return;
-        }
-        let item = self.menu.worktree.as_mut().and_then(|source| {
-            source
-                .lookup
-                .origin
-                .as_ref()
-                .and(source.pending.take())
-                .filter(|pending| matches!(pending, Pending::Item(_)))
-        });
-        if item.is_some() && self.pr_origin().is_some() {
-            self.local_error = Some(fl!("worktree-source-no-checkout-path"));
-        }
-    }
-
-    /// Writes the note naming the pull request or issue the dialog's pending
-    /// row is for into the new checkout at `checkout`, off the UI thread.
-    pub(in crate::menu) fn write_worktree_note_at(
-        &mut self,
-        checkout: String,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(note) = self.take_worktree_note() {
-            let endpoint_id = self
-                .endpoints
-                .get(self.selected_endpoint)
-                .map(|endpoint| endpoint.id.clone());
-            self.write_note(endpoint_id, note, checkout, cx);
-        }
-    }
-
     /// Seeds the in-memory worktree origin cache for `endpoint_id` and writes
     /// `note` into `checkout` off the UI thread, reporting any failure. Shared
     /// by both Herdr 1 and Herdr 2 (kept) checkout creation paths.
@@ -99,14 +57,6 @@ impl SheprdWindow {
             item: item.clone(),
             origin: origin.clone(),
         })
-    }
-
-    fn take_worktree_note(&mut self) -> Option<Note> {
-        let note = self.worktree_note();
-        if let Some(source) = &mut self.menu.worktree {
-            source.pending = None;
-        }
-        note
     }
 }
 

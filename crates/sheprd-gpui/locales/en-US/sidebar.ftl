@@ -18,6 +18,10 @@ sidebar-host-paused = paused
 # they all are; its tooltip and its name for screen readers.
 sidebar-collapse-all-hosts = Collapse all hosts
 sidebar-expand-all-hosts = Expand all hosts
+# The heading's button that pauses every saved remote host (leaving Local
+# connected), or resumes them all when every one of them is already paused.
+sidebar-pause-all-but-local = Pause all but local
+sidebar-resume-all-remote = Resume all remote hosts
 # Shown in place of the agents list when it is empty.
 sidebar-no-agents = no agents
 sidebar-no-matching-agents = no matching agents
@@ -74,6 +78,7 @@ sidebar-rail-collapsed = { $host } (collapsed)
 sidebar-origin-local = This machine
 sidebar-origin-ssh = SSH host
 sidebar-origin-tailscale = Tailscale host over SSH
+sidebar-origin-relay = Relay host over SSH
 sidebar-origin-wsl = WSL distribution
 sidebar-origin-cloud = { $provider } { $noun ->
         [VM] VM
@@ -129,3 +134,7 @@ sidebar-agent-watching = { $count ->
     [one] One guest is watching this shared session
    *[other] { $count } guests are watching this shared session
 }
+
+# Hovering the lock mark on a workspace row that comes from the Herdr desktop
+# app's read-only document.
+sidebar-herdr-app-read-only-hint = Owned by the Herdr app (read-only). Open new tabs and splits there.

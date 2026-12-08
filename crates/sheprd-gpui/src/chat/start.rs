@@ -52,8 +52,11 @@ pub enum Error {
     // keep-sorted start
     #[error("{} is not installed on this host", .0.display_name())]
     AgentMissing(Agent),
-    #[error("a brief can only start a chat on this machine")]
-    BriefRemote,
+    /// The brief must first be copied to this host, where the chat runs.
+    #[error("the brief is not on the chat's host")]
+    BriefHost(sheprd_client::ConnectTarget),
+    #[error("this computer's sheprd-acp predates briefs; update Sheprd to start a chat with one")]
+    BriefUnsupported,
     #[error("ACP chats are off in Settings")]
     Disabled,
     #[error("the chat's command cannot be typed into a shell")]
@@ -72,6 +75,10 @@ pub enum Error {
     Request(#[source] std::sync::Arc<crate::Error>),
     #[error("Herdr's answer did not name the chat's tab")]
     Response,
+    #[error("a session can only be resumed on this machine")]
+    ResumeRemote,
+    #[error("a chat for this session is still starting")]
+    ResumeStarting,
     #[error(
         "Another tab operation is in progress. This chat has not started; wait for it to finish, then try again."
     )]
@@ -120,17 +127,22 @@ pub(crate) fn locate_in(exe: Option<&Path>, path: Option<&std::ffi::OsStr>) -> O
 /// PowerShell Herdr gives panes. A leading space keeps it out of the history
 /// of shells that honor that. The shell stays when the chat quits, so an
 /// agent that failed to start leaves its message on screen.
-/// With `brief`, the line reads its file from the tab's environment.
+/// With `brief`, the line reads its file from the tab's environment; with
+/// `resume`, it continues that session.
 pub(crate) fn command_line(
     agent: Agent,
     choice: AgentChoice,
     brief: Option<&super::brief::Brief>,
+    resume: Option<&super::resume::Resume>,
 ) -> String {
     let mut options = choice
         .option()
         .map_or_else(String::new, |option| format!("{option} "));
     if let Some(brief) = brief {
         options.push_str(&brief.line_words());
+    }
+    if let Some(resume) = resume {
+        options.push_str(&resume.line_words());
     }
     if cfg!(windows) {
         format!("& $env:{PROGRAM_ENV} {options}{agent}")
@@ -177,10 +189,15 @@ pub(crate) fn shell_words(
 /// The line typed into a new tab on an SSH host: the first `herdr-acp`
 /// found there, `~/.herdr/bin` before the rest, else a message saying where
 /// to install it, which stays on screen.
-pub(crate) fn remote_command_line(agent: Agent) -> String {
+/// With `brief`, the program there reads the copy its tab's environment names.
+pub(crate) fn remote_command_line(agent: Agent, brief: Option<&super::brief::Brief>) -> String {
+    let args = format!(
+        "{}{agent}",
+        brief.map_or_else(String::new, super::brief::Brief::remote_words)
+    );
     format!(
         " sh -c {}",
-        sheprd_client::shell_quote(&super::remote_program_script(&agent.to_string()))
+        sheprd_client::shell_quote(&super::remote_program_script(&args))
     )
 }
 
@@ -223,6 +240,8 @@ pub(crate) struct Starting {
     agent: Agent,
     /// The brief the chat starts with, whose file its line names.
     brief: Option<super::brief::Brief>,
+    /// The session the chat continues.
+    resume: Option<super::resume::Resume>,
     /// Whether the chat runs on an SSH host, so its line finds the host's
     /// own program.
     remote: bool,
@@ -323,7 +342,7 @@ impl SheprdWindow {
             return Err(Error::AgentMissing(agent));
         }
         match self.chat_route().ok_or(Error::NotLocal)? {
-            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(agent)),
+            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(agent, None)),
             super::Route::Local => shell_line(
                 agent,
                 self.chats.program.found()?,
@@ -356,10 +375,7 @@ impl SheprdWindow {
                     value,
                 );
             }
-            env.insert(
-                super::brief::FILE_ENV.to_owned(),
-                brief.file.to_string_lossy().into_owned(),
-            );
+            env.insert(super::brief::FILE_ENV.to_owned(), brief.program_file());
         }
         match carry.map(Settings::encode).transpose() {
             Ok(Some(text)) => {
@@ -391,6 +407,16 @@ impl SheprdWindow {
         Some((agent, Settings::of(agent, transcript)))
     }
 
+    /// This computer's program, refused when a brief starts the chat and it
+    /// predates briefs: it would refuse the brief's option and start nothing.
+    pub(crate) fn local_brief_program(&self) -> Result<PathBuf, Error> {
+        let program = self.chats.program.found()?.to_owned();
+        if self.chats.brief.is_some() && !self.chats.program_briefs {
+            return Err(Error::BriefUnsupported);
+        }
+        Ok(program)
+    }
+
     pub(crate) fn chat_starting(&self) -> bool {
         self.chats.starting.is_some()
     }
@@ -420,12 +446,26 @@ impl SheprdWindow {
         if self.chat_agent_missing(agent) {
             return Err(Error::AgentMissing(agent));
         }
-        let program = match self.chat_route().ok_or(Error::NotLocal)? {
-            super::Route::Ssh(_) | super::Route::Remote(_) if self.chats.brief.is_some() => {
-                return Err(Error::BriefRemote);
+        let route = self.chat_route().ok_or(Error::NotLocal)?;
+        let target = match route {
+            super::Route::Local => sheprd_client::ConnectTarget::Local,
+            super::Route::Ssh(_) | super::Route::Remote(_) => self
+                .endpoints
+                .get(self.selected_endpoint)
+                .map(|endpoint| endpoint.connection.target.clone())
+                .ok_or(Error::NotConnected)?,
+        };
+        if let Some(brief) = &self.chats.brief
+            && !brief.readable_on(&target)
+        {
+            return Err(Error::BriefHost(target));
+        }
+        let program = match route {
+            super::Route::Ssh(_) | super::Route::Remote(_) if self.chats.resume.is_some() => {
+                return Err(Error::ResumeRemote);
             }
             super::Route::Ssh(_) | super::Route::Remote(_) => None,
-            super::Route::Local => Some(self.chats.program.found()?.to_owned()),
+            super::Route::Local => Some(self.local_brief_program()?),
         };
         if self.script_slot_busy() {
             return Err(Error::SlotBusy);
@@ -443,7 +483,11 @@ impl SheprdWindow {
             .map(|pane| pane.workspace_id.clone())
             .or_else(|| snapshot.focused_workspace_id.clone())
             .ok_or(Error::NoWorkspace)?;
-        let cwd = pane.and_then(|pane| pane.foreground_cwd.clone().or_else(|| pane.cwd.clone()));
+        // A resumed session runs in its own folder, whatever the pane's.
+        let cwd = match &self.chats.resume {
+            Some(resume) => Some(resume.cwd.to_string_lossy().into_owned()),
+            None => pane.and_then(|pane| pane.foreground_cwd.clone().or_else(|| pane.cwd.clone())),
+        };
         let boot = snapshot.boot_id.clone();
         let params = tab_params(
             &workspace,
@@ -462,6 +506,7 @@ impl SheprdWindow {
         self.chats.starting = Some(Starting {
             agent,
             brief: self.chats.brief.clone(),
+            resume: self.chats.resume.clone(),
             remote: program.is_none(),
             boot,
             deadline: Instant::now() + DEADLINE,
@@ -515,7 +560,7 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    fn flash_chat_error(&mut self, error: &Error, cx: &mut Context<Self>) {
+    pub(in crate::chat) fn flash_chat_error(&mut self, error: &Error, cx: &mut Context<Self>) {
         let text = fl!("chat-start-failed", error = error.localize());
         let flash = if matches!(error, Error::SlotBusy) {
             Flash::hint(text)
@@ -591,12 +636,13 @@ impl SheprdWindow {
             }
         };
         let line = if starting.remote {
-            remote_command_line(starting.agent)
+            remote_command_line(starting.agent, starting.brief.as_ref())
         } else {
             command_line(
                 starting.agent,
                 self.chats.program_choice,
                 starting.brief.as_ref(),
+                starting.resume.as_ref(),
             )
         };
         if starting.focus {

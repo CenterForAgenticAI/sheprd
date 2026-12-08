@@ -37,6 +37,43 @@ pub async fn reach_pinned(endpoint: &Endpoint, expected: Option<Pin>) -> Result<
     Ok(connect_endpoint(endpoint, expected, false).await?.0)
 }
 
+/// [`reach_pinned`], for a listener: refuses locally with
+/// [`Error::ListenTokenRequired`] when `/v1/info` says the relay requires a
+/// listen token and `has_token` is false, avoiding QUIC connects and ban
+/// strikes on the relay without conflating an unverified HTTPS response with
+/// an authenticated [`crate::wire::Status::Forbidden`] from the pinned QUIC
+/// server.
+pub async fn reach_listen(
+    endpoint: &Endpoint,
+    expected: Option<Pin>,
+    has_token: bool,
+) -> Result<Connection> {
+    Ok(reach_listen_info(endpoint, expected, has_token).await?.0)
+}
+
+/// [`reach_listen`], with what the relay said of itself in `/v1/info`,
+/// such as whether it serves install links ([`Info::install_links`]).
+pub async fn reach_listen_info(
+    endpoint: &Endpoint,
+    expected: Option<Pin>,
+    has_token: bool,
+) -> Result<(Connection, Info)> {
+    let (addresses, reported, info) = quic(endpoint, false).await?;
+    let pin = trusted(reported, expected)?;
+    check_listen_token(&info, has_token)?;
+    let connection = first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await?;
+    Ok((connection, info))
+}
+
+/// Refuses before dialing QUIC when `/v1/info` reports that the relay requires
+/// a listen token and this caller has none.
+fn check_listen_token(info: &Info, has_token: bool) -> Result<()> {
+    if info.listen_token && !has_token {
+        return Err(Error::ListenTokenRequired);
+    }
+    Ok(())
+}
+
 /// Connect an owner only when the selected HTTPS relay also hosts the browser
 /// guest, with what the relay said of itself: whether it holds sealed
 /// invitations ([`Info::invitations`]), so the owner's link can be short,

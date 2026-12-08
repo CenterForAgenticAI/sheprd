@@ -5,6 +5,7 @@
 pub mod app;
 pub mod chat;
 pub mod cloud;
+pub mod demo;
 pub mod events;
 pub mod fleet;
 pub mod hosts;
@@ -15,6 +16,7 @@ pub mod mods;
 pub mod phone;
 pub mod remote;
 pub mod settings;
+pub mod share;
 pub mod tabs;
 pub mod work;
 
@@ -51,7 +53,12 @@ pub enum Placement {
 /// `EventKind::Lock`).
 /// 26: `host` `automation_run` (triggering approved automations with
 /// `--selection` or explicit typed inputs).
-pub const PROTOCOL_VERSION: u32 = 26;
+/// 27: `work` `closed_list` and `closed_forget` (closed Spaces rows).
+/// 28: `work` `space_create` (create a space on the last-used, most-used, or
+/// requested backend).
+/// 29: `demo` (`tick`, `set`, `stats`) and `TabKind::DemoJournal`.
+/// 30: `share` (`catalog` and `dispatch` for the macOS share sheet and CLI).
+pub const PROTOCOL_VERSION: u32 = 30;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -91,6 +98,8 @@ macro_rules! relay {
             Request::Phone(call) => $($borrow)+ call.caller.via,
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
+            Request::Demo(call) => $($borrow)+ call.caller.via,
+            Request::Share(call) => $($borrow)+ call.caller.via,
         }
     };
 }
@@ -144,6 +153,10 @@ pub enum Request {
     Fleet(Call<fleet::FleetOp>),
     #[serde(rename = "phone")]
     Phone(Call<phone::Ask>),
+    #[serde(rename = "demo")]
+    Demo(Call<demo::DemoOp>),
+    #[serde(rename = "share")]
+    Share(Call<share::ShareOp>),
 }
 
 /// A `herdr-gpui://` link the shell started a second copy of the app with.
@@ -168,6 +181,7 @@ impl Request {
     pub fn wait_seconds(&self) -> u64 {
         let wait = match self {
             Self::Feedback(request) => request.wait_seconds,
+            Self::Chat(call) => call.op.wait_seconds(),
             Self::Events(call) => call.op.wait_seconds(),
             Self::Lock(call) => call.op.wait_seconds(),
             Self::Tab(call) => call.op.wait_seconds(),
@@ -177,6 +191,7 @@ impl Request {
             Self::Remote(call) => call.op.wait_seconds(),
             Self::Fleet(call) => call.op.wait_seconds(),
             Self::Phone(_) => phone::WAIT_SECONDS,
+            Self::Share(call) => call.op.wait_seconds(),
             Self::Work(call) => call.op.wait_seconds(),
             _ => 0,
         };
@@ -428,6 +443,12 @@ pub enum Response {
     },
     Phone {
         answer: phone::Answer,
+    },
+    Demo {
+        reply: demo::Reply,
+    },
+    Share {
+        reply: share::Reply,
     },
     Error {
         code: ErrorCode,

@@ -2,6 +2,8 @@
 //! opening a phone never starts another user's terminal runtime.
 
 mod arrange;
+#[cfg(feature = "tmux")]
+pub(super) use arrange::{Error as ArrangeError, SavedTabs as HeldTabs};
 pub(crate) use arrange::{Keeper, arrangeable};
 mod chats;
 pub(super) mod checkouts;
@@ -16,7 +18,7 @@ mod hold;
 mod job;
 mod kept;
 #[cfg(feature = "tmux")]
-pub(super) use kept::tmux_placements;
+pub(super) use kept::tmux_tabs;
 mod lines;
 mod new_workspace;
 mod own;
@@ -85,9 +87,14 @@ pub(crate) fn project_spaces(boot: &str, spaces: Value, terminals: &[Terminal]) 
 /// Sheprd keeps one for it: named for its folder, so it keeps its id
 /// whichever of its panes close, and safe in a path.
 pub(super) fn new_workspace_id(cwd: &str) -> String {
+    folder_id(NEW_WORKSPACE, cwd)
+}
+
+/// `prefix` and a digest of `cwd`: the same folder, the same id.
+pub(super) fn folder_id(prefix: &str, cwd: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(cwd.as_bytes());
-    let mut id = String::from(NEW_WORKSPACE);
+    let mut id = String::from(prefix);
     for byte in &digest[..8] {
         use std::fmt::Write as _;
         let _ = write!(id, "{byte:02x}");
@@ -453,11 +460,11 @@ fn owns_id(id: &str) -> bool {
     id.starts_with(PREFIX)
 }
 
-/// The Herdr 2 tabs `workspace` lists, when it holds nothing of Herdr 1's:
-/// such a row, even one named for a Herdr 1 workspace that is gone, stays
-/// listed only for those tabs, so closing it closes them. `None` when any
-/// of it is Herdr 1's, or it lists nothing.
-pub(crate) fn core_tabs(workspace: &Workspace) -> Option<Vec<String>> {
+/// The Herdr 2 and tmux tabs `workspace` lists, when it holds nothing of
+/// Herdr 1's: such a row, even one named for a Herdr 1 workspace that is
+/// gone, stays listed only for those tabs, so closing it closes them.
+/// `None` when any of it is Herdr 1's, or it lists nothing.
+pub(crate) fn backend_tabs(workspace: &Workspace) -> Option<Vec<String>> {
     let mut tabs: Vec<String> = Vec::new();
     let listed = workspace
         .terminals
@@ -465,7 +472,7 @@ pub(crate) fn core_tabs(workspace: &Workspace) -> Option<Vec<String>> {
         .map(|terminal| &terminal.tab)
         .chain(workspace.chats.iter().map(|chat| &chat.tab));
     for tab in listed {
-        if !owns_id(tab) {
+        if !owns_id(tab) && !tab.starts_with("tmux:") {
             return None;
         }
         if !tabs.contains(tab) {

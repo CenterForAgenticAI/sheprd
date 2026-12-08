@@ -48,14 +48,13 @@ impl SheprdWindow {
             PrChange::Merge => self.open_pr_merge(),
             PrChange::Queue(change) => self.open_pr_queue(change),
         }
-        self.menu.asked_by_command = true;
+        self.menu.opened_without_user_gesture = true;
         cx.notify();
         true
     }
 
     pub(super) fn open_pr_queue(&mut self, change: QueueOp) {
         self.menu.page = Some(Page::PrQueue);
-        self.menu.asked_by_command = false;
         self.menu.error = None;
         self.menu.queue_change = Some(change);
         self.menu.merge_target = self.pr_actions.target().cloned();
@@ -154,6 +153,9 @@ impl SheprdWindow {
             .child(
                 self.pr_footer().child(self.pr_back_button(cx)).child(
                     self.pr_button("pr-queue-confirm", verb, armed)
+                        .when(armed && self.menu.opened_without_user_gesture, |button| {
+                            self.explicit_confirmation(button)
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.submit_pr_queue(cx);

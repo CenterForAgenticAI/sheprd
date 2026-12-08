@@ -3,10 +3,12 @@ use control::BrowserCommand;
 
 mod automation;
 mod browser_zoom;
+mod capacity;
 mod chat;
 mod chat_brief;
 mod chat_pull_requests;
 mod chat_shortcuts;
+mod chat_switch;
 mod chat_unread;
 mod classic;
 mod cloud_batch;
@@ -14,6 +16,7 @@ mod cloud_exec;
 mod cloud_images;
 mod cloud_setup;
 mod control_commands;
+mod demo;
 mod fleet;
 mod host_pause_tag;
 mod language;
@@ -31,11 +34,15 @@ mod open_command;
 mod phone;
 mod pr_create;
 mod pr_merge;
+mod progress;
 mod px0;
 mod quota;
 mod remote;
 mod remote_update;
 mod security;
+mod share;
+mod space_closed;
+mod space_create;
 mod tab_finished;
 mod ui_agent_group;
 mod ui_panel;
@@ -443,4 +450,15 @@ fn test_modes_are_exclusive() {
             "fixture tests cannot be combined with connection options or --integration-test"
         );
     }
+}
+
+#[cfg(all(
+    feature = "integration-test",
+    any(target_os = "macos", windows, target_os = "linux")
+))]
+#[test]
+fn performance_test_mode_is_accepted_on_desktop_platforms() {
+    let parsed = LaunchOptions::parse(["--performance-test"]).unwrap();
+    assert_eq!(parsed.target, ConnectTarget::Local);
+    assert_eq!(parsed.mode, LaunchMode::Performance);
 }

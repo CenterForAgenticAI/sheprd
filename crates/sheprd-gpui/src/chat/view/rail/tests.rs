@@ -1,6 +1,7 @@
 use self::activity::Group;
 use super::*;
 
+mod order;
 mod pull_requests;
 use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Transcript};
 

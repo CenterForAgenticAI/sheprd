@@ -230,9 +230,11 @@ impl SheprdWindow {
             install.request_id = None;
             match answer {
                 Ok(remote) => {
+                    let now = Instant::now();
                     host.read = Some(Ok(remote));
+                    host.read_at = Some(now);
                     // Read again soon, not a whole interval after the last read.
-                    host.last = Some(Instant::now());
+                    host.last = Some(now);
                 }
                 Err(error) => install.failed = Some(std::sync::Arc::new(error)),
             }

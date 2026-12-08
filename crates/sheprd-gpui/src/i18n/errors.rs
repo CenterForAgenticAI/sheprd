@@ -26,6 +26,7 @@ mod config;
 mod control;
 mod credentials;
 mod daemon;
+mod demo;
 mod devices;
 mod dispatch;
 mod editor;
@@ -35,7 +36,7 @@ mod fleet_agent_build;
 mod github;
 mod host_build;
 mod keymap;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod link;
 mod link_handlers;

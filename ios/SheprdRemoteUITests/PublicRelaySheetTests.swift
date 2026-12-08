@@ -2,6 +2,23 @@ import XCTest
 
 final class PublicRelaySheetTests: XCTestCase {
     @MainActor
+    func testDecliningAnAgentRelayRequest() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-tab", "settings", "-demoRelayRequest", "YES", "-provisionalAlerts", "YES"]
+        app.launch()
+        let approve = app.buttons["Approve relay"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["https://relay.example.org"].exists)
+        let pending = XCTAttachment(screenshot: app.screenshot())
+        pending.name = "Relay approval request"
+        pending.lifetime = .keepAlways
+        add(pending)
+        app.buttons["Decline"].tap()
+        XCTAssertFalse(approve.exists)
+        XCTAssertTrue(app.buttons["Browse public relays"].exists)
+    }
+
+    @MainActor
     func testBrowseAndDismissKeepsManualEntryAvailable() {
         let app = XCUIApplication()
         app.launchArguments = ["-demo", "YES", "-tab", "settings", "-openRelays", "YES", "-provisionalAlerts", "YES"]

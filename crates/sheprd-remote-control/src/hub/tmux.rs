@@ -1,13 +1,26 @@
-//! Managed local tmux chats expose the same private ACP endpoints as Herdr
-//! chats. Inventory discovery never attaches to a pane or revives a process.
-use super::{ChatRow, Layout, Workspace, core, layout::MAX_CHATS, sessions};
-use sheprd_backend::{AgentStatus, Backend, RunState, TerminalInfo};
+//! Managed local tmux terminals: chats expose the same private ACP
+//! endpoints as Herdr chats, and other terminals list as tabs a phone
+//! opens. Inventory discovery never attaches to a pane or revives a process.
+mod arrange;
+mod create;
+pub(super) use create::{is_new_workspace, open_chat};
+mod hold;
+pub(crate) use hold::Hold;
+mod pane;
+mod project;
+
+use super::{Layout, Workspace, core, layout::MAX_CHATS, sessions};
+use project::project;
+use sheprd_backend::Backend;
 use sheprd_client::ConnectTarget;
 use sheprd_session::SavedTabs;
-use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 const UNLISTED: &str = super::layout::TMUX_UNLISTED;
+/// How often the service looks for chats to reopen. Each pass reads every
+/// saved chat record once; a record whose server still runs reopens nothing.
+const RECOVERY_INTERVAL: Duration = Duration::from_secs(30);
 
 fn preferred() -> bool {
     super::wake::settings_path()
@@ -18,45 +31,6 @@ fn scrollback() -> usize {
     super::wake::settings_path().map_or(super::wake::DEFAULT_SCROLLBACK, |p| {
         super::wake::scrollback(&p)
     })
-}
-
-impl super::Hub {
-    pub(super) async fn wants_tmux_chat(&self, workspace: &str) -> bool {
-        self.search_program
-            && (workspace == UNLISTED
-                || tokio::task::spawn_blocking(preferred)
-                    .await
-                    .unwrap_or(false))
-    }
-}
-
-pub(super) fn open_chat(
-    agent: sheprd_chat_protocol::Agent,
-    launcher: &super::Launcher,
-    workspace: &str,
-    cwd: &str,
-    folder: &str,
-) -> super::Result<String> {
-    let workspace = if workspace == UNLISTED {
-        sheprd_session::DEFAULT_WORKSPACE
-    } else {
-        workspace
-    };
-    let endpoint = sheprd_chat_protocol::EndpointId::random().to_string();
-    let mut labels = core::place_labels(Some(super::place(workspace, folder)))
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    labels.insert(sheprd_chat_protocol::TOKEN.to_owned(), endpoint.clone());
-    let spawn = sheprd_backend::Spawn {
-        argv: launcher.argv(agent),
-        cwd: (!cwd.is_empty()).then(|| cwd.into()),
-        env: vec![(sheprd_chat_protocol::ENDPOINT_ENV.to_owned(), endpoint)],
-        labels,
-        ..Default::default()
-    };
-    let info = sheprd_tmux::Tmux::new(scrollback()).spawn(&spawn)?;
-    Ok(crate::control::favorites::tmux_pane(info.id.as_str()))
 }
 
 pub(super) fn with_chats(
@@ -74,9 +48,25 @@ pub(super) fn with_chats(
     let (merged, result) = watch::channel(Arc::new(Layout::default()));
     tokio::spawn(core::merge_sources(merged, base, source));
     // Recovery is independent of inventory polling, so an unavailable agent
-    // cannot delay a phone opening a different live chat.
+    // cannot delay a phone opening a different live chat. It runs again
+    // while the service does, so a chat whose tmux server stopped reopens
+    // with the desktop closed.
     let lifetime = sender.clone();
-    tokio::task::spawn_blocking(move || recover_chats(&lifetime));
+    tokio::spawn(async move {
+        loop {
+            let pass = lifetime.clone();
+            if tokio::task::spawn_blocking(move || recover_chats(&pass))
+                .await
+                .is_err()
+            {
+                return;
+            }
+            tokio::select! {
+                () = lifetime.closed() => return,
+                () = tokio::time::sleep(RECOVERY_INTERVAL) => {}
+            }
+        }
+    });
     tokio::spawn(async move {
         let backend = sheprd_tmux::Tmux::new(0);
         // Read from Git, as for Herdr 2, so a phone lists each workspace
@@ -139,8 +129,9 @@ fn poll(
     layout
 }
 
-/// Scan once per service start. Each pane is claimed on its owning host
-/// before exec, and only if its private chat record belongs to an older boot.
+/// One scan of the saved chats. Each pane is claimed on its owning host
+/// before exec, and only if its private chat record belongs to an older boot
+/// or to a tmux server that has since stopped.
 fn recover_chats(lifetime: &watch::Sender<Arc<Layout>>) {
     let Some(dir) = sheprd_chat_protocol::restore::restore_dir_with(sheprd_client::login_env::var)
     else {
@@ -175,7 +166,9 @@ fn recover_chats(lifetime: &watch::Sender<Arc<Layout>>) {
     }
 }
 
-/// An empty tmux host still has somewhere to start its first chat.
+/// The workspaces Sheprd keeps on this host list even before they hold a
+/// terminal, as Herdr 2's do, and an empty host still has somewhere to
+/// start its first chat.
 fn list_home(layout: &mut Layout, saved: Option<(&SavedTabs, &str)>, home: &Path) {
     let id = sheprd_session::DEFAULT_WORKSPACE;
     if layout.workspace(id).is_none() {
@@ -191,86 +184,25 @@ fn list_home(layout: &mut Layout, saved: Option<(&SavedTabs, &str)>, home: &Path
             terminals: vec![],
         });
     }
+    for kept in saved
+        .into_iter()
+        .flat_map(|(tabs, scope)| tabs.workspaces(scope))
+    {
+        if layout.workspace(&kept.id).is_none() {
+            layout.workspaces.push(Workspace {
+                id: kept.id.clone(),
+                cwd: kept.cwd.clone(),
+                label: kept.label.clone(),
+                branch: None,
+                worktree: None,
+                session: None,
+                chats: vec![],
+                terminals: vec![],
+            });
+        }
+    }
     layout.connected = true;
-    layout.boot = "tmux".into();
-}
-
-fn project(
-    records: Vec<TerminalInfo>,
-    saved: Option<(&SavedTabs, &str)>,
-    named: &std::collections::BTreeMap<String, String>,
-) -> Layout {
-    let (tabs, scope) = saved.unzip();
-    let mut placements = core::tmux_placements(tabs, scope, named);
-    let mut layout = Layout::default();
-    let mut endpoints = HashSet::new();
-    for info in records {
-        if info.state != RunState::Running || !info.id.is_tmux() {
-            continue;
-        }
-        let Some(endpoint) = sheprd_core_client::convert::chat_endpoint(&info) else {
-            continue;
-        };
-        if !endpoints.insert(endpoint.clone()) {
-            continue;
-        }
-        let (workspace, name) = placements.remove(&info.id).unzip();
-        let workspace = workspace
-            .or_else(|| {
-                sheprd_session::labelled_workspace(&info.labels)
-                    .map(|w| sessions::join_id(w.session, w.id))
-            })
-            .unwrap_or_else(|| UNLISTED.to_owned());
-        let row = match layout.workspaces.iter().position(|w| w.id == workspace) {
-            Some(i) => &mut layout.workspaces[i],
-            None => {
-                let kept = saved
-                    .and_then(|(tabs, scope)| tabs.workspaces(scope).find(|w| w.id == workspace));
-                layout.workspaces.push_mut(Workspace {
-                    label: kept.map_or_else(|| "tmux".to_owned(), |w| w.label.clone()),
-                    cwd: kept
-                        .map(|w| w.cwd.clone())
-                        .or_else(|| {
-                            info.cwd
-                                .as_ref()
-                                .and_then(|p| p.to_str())
-                                .map(str::to_owned)
-                        })
-                        .unwrap_or_default(),
-                    id: workspace,
-                    branch: None,
-                    worktree: None,
-                    session: None,
-                    chats: Vec::new(),
-                    terminals: Vec::new(),
-                })
-            }
-        };
-        let pane = crate::control::favorites::tmux_pane(info.id.as_str());
-        let title = name
-            .flatten()
-            .or(info.title)
-            .or(info.name)
-            .unwrap_or_default();
-        row.chats.push(ChatRow {
-            tab: pane.clone(),
-            pane,
-            endpoint,
-            agent: info.reporter,
-            named: !title.trim().is_empty(),
-            title,
-            status: info.agent,
-        });
-        layout.working += usize::from(info.agent == AgentStatus::Working);
-        if endpoints.len() >= MAX_CHATS {
-            break;
-        }
-    }
-    if !layout.workspaces.is_empty() {
-        layout.connected = true;
-        layout.boot = "tmux".to_owned();
-    }
-    layout
+    project::BOOT.clone_into(&mut layout.boot);
 }
 
 #[cfg(test)]

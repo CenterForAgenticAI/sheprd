@@ -60,8 +60,10 @@ impl SheprdWindow {
                     let bounds = bounds.get();
                     let anchor = point(bounds.right(), bounds.bottom() + px(6.));
                     this.open_remote_menu(anchor, window, cx);
-                } else if !this.open_remote_pairing(window, cx) {
+                } else if this.menu.page.is_some() {
                     this.dismiss_menu(window, cx);
+                } else {
+                    this.open_remote_pairing(cx);
                 }
             }))
             .child(
@@ -196,7 +198,7 @@ impl SheprdWindow {
                         self.remote_menu_button("remote-menu-pair", fl!("remote-menu-pair"), true)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.dismiss_menu(window, cx);
-                                this.open_remote_pairing(window, cx);
+                                this.open_remote_pairing(cx);
                             })),
                     )
                     .child(div().flex_1())

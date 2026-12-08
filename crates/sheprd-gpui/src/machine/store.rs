@@ -289,6 +289,25 @@ pub(crate) fn update_settings(
     update_in(&folder(name)?, change)
 }
 
+/// Like [`update_settings`], passing the machine's persisted [`metadata::GuestOs`]
+/// so callers validate limits against the right guest OS (e.g. 2 GiB minimum for
+/// Linux and Custom guests vs 4 GiB for macOS/Windows).
+pub(crate) fn update_settings_with_guest(
+    name: &Name,
+    change: impl FnOnce(metadata::GuestOs, Settings) -> Result<Settings>,
+) -> Result<Settings> {
+    let folder = folder(name)?;
+    let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !folder.join(DISK).is_file() {
+        return Err(Error::NotInstalled(folder));
+    }
+    let guest = metadata::read_in(&folder)?;
+    let path = folder.join(SETTINGS);
+    let settings = change(guest.os, read_json(&path).unwrap_or_default())?;
+    write_json(&path, &settings)?;
+    Ok(settings)
+}
+
 fn update_in(folder: &Path, change: impl FnOnce(Settings) -> Result<Settings>) -> Result<Settings> {
     let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if !folder.join(DISK).is_file() {

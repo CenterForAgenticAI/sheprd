@@ -25,6 +25,7 @@ fn view() -> View {
             grants: Vec::new(),
             relays: Vec::new(),
             target: None,
+            ssh_host_keys: Vec::new(),
             rev: 1,
             held: false,
             flagged: false,
@@ -34,6 +35,7 @@ fn view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: Vec::new(),
+        locators: Vec::new(),
         hosted: None,
     }
 }

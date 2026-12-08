@@ -28,6 +28,7 @@ fn view() -> View {
             grants: vec!["a1".into()],
             relays: Vec::new(),
             target: Some("deploy@r-0011223344556677.sheprd.invalid".into()),
+            ssh_host_keys: Vec::new(),
             rev: 1,
             held: false,
             flagged: false,
@@ -37,6 +38,7 @@ fn view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: Vec::new(),
+        locators: Vec::new(),
         hosted: None,
     }
 }

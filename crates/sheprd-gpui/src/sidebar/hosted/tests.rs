@@ -1,6 +1,7 @@
 use super::*;
 use gpui::TestAppContext;
 
+mod agent_activity;
 mod connection;
 mod device_disk;
 mod device_gpu;

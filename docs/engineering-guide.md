@@ -110,6 +110,7 @@ agents in Herdr panes can use what only this client shows or keeps
 - Queue success is not daemon acknowledgement. Keep names such as `last_queued_options` honest and include cell pixel metrics in resize comparisons.
 - Use the same geometry for painting, hit testing, and IME placement. Popup input and composition bounds must target the popup, not the underlying pane.
 - Keep glyph visibility separate from decorations: spaces and wide-character continuation cells may still need underline/strikethrough painting.
+- In a desktop modal, route a fresh Enter press to the enabled default button and Escape to Cancel or Close. If a command or background event can open a consequential confirmation, require F6 to focus its affirmative button first. Use the same validation for keyboard and pointer activation.
 - Preserve menu input isolation, focus behavior, Unicode composition, and semantic input routing. Do not synthesize terminal keys for operations with endpoint API methods.
 - Activity indicators come from the daemon's snapshot, not guessed terminal output or a client-local seen ledger. Every client shows the same dot; do not reintroduce per-client acknowledgement without asking. Unread agents are the one read state, and it is not per client: each host's `sheprd-remote-control` keeps it (`control::read`), so every desktop and phone shows the same unread dots.
 - Animate UI that appears, disappears, moves, or changes in response to a click or hover when motion helps the user follow it: tabs, panels, popovers, revealed controls. Animate both ways, so what slides in slides back out, and reverse from where it is when interrupted. Skip it where motion would only delay the result, such as typing, scrolling content, or terminal output.
@@ -256,12 +257,14 @@ just test-core /absolute/path/to/herdr-core
 just test-gui /absolute/path/to/herdr
 just test-sidebar
 just test-perf
+just test-demo
 ```
 
 - Live tests require an explicitly selected `HERDR_TEST_BINARY`; never fall back to discovering a user's daemon.
 - Reuse the shared sandbox: private unique short directory, cleared environment, isolated HOME/XDG/config/socket paths, and explicit desktop-variable allowlist for GUI children only.
 - Kill and wait only for exact children created by the test, before removing their sandbox. Never use `server stop`, process-name matching, or process-group kills. The one exception is herdr-core: its terminals live in holder processes the core starts, so `just test-core` ends them with `herdr-core server stop` against the sandbox's private `HC_SOCKET`, then reaps its own `serve` child.
 - `HERDR_TEST_TMPDIR`, when set, must point to an existing parent short enough for Unix socket paths.
+- `just test-demo` opens a demo (`docs/demo-mode-plan.md`) in a private state folder, shows every activity bar panel and tab, and fails if the demo started a process or opened a network socket. A new activity bar panel or background worker must keep it passing.
 - Native/sidebar/performance tests open windows and need an active desktop. State explicitly when these checks were not run; do not describe headless tests as native end-to-end verification.
 
 ## Git And Handoff

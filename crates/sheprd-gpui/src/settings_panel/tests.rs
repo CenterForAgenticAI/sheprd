@@ -180,5 +180,6 @@ fn gui_config_load_applies_the_loaded_fonts(cx: &mut TestAppContext) {
 }
 
 mod appearance_report;
+mod picker_contrast;
 mod system_theme;
 mod theme_reload;

@@ -48,6 +48,7 @@ fn view() -> View {
         grants: grants.iter().map(|grant| (*grant).to_owned()).collect(),
         relays: Vec::new(),
         target: None,
+        ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,
         flagged: false,
@@ -70,6 +71,7 @@ fn view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: vec!["h".into()],
+        locators: Vec::new(),
         hosted: None,
     }
 }
@@ -157,13 +159,20 @@ fn the_page_lists_members_hosts_and_who_may_reach_each(cx: &mut TestAppContext) 
         "fleet-member-3",
         "fleet-member-1-remove",
         "fleet-host-0",
+        "fleet-host-0-access",
         "fleet-host-1",
+        "fleet-host-1-access",
         "fleet-host-1-remove",
-        "fleet-host-1-member-0-toggle",
         "fleet-machines-none",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
     }
+    // Per-host Allow toggles stay collapsed until Access is clicked.
+    assert!(cx.debug_bounds("fleet-host-1-member-0-toggle").is_none());
+    click(cx, "fleet-host-1-access");
+    assert!(cx.debug_bounds("fleet-host-1-member-0-toggle").is_some());
+    click(cx, "fleet-host-1-access");
+    assert!(cx.debug_bounds("fleet-host-1-member-0-toggle").is_none());
     // A computer's own host goes with it, from Members.
     assert!(cx.debug_bounds("fleet-host-0-remove").is_none());
     assert!(cx.debug_bounds("fleet-create").is_none());
@@ -203,6 +212,7 @@ fn a_host_is_removed_after_a_second_click_and_access_toggles_at_once(cx: &mut Te
     assert!(ASKED.lock().unwrap().is_empty());
     click(cx, "fleet-host-1-remove");
     cx.run_until_parked();
+    click(cx, "fleet-host-1-access");
     click(cx, "fleet-host-1-member-0-toggle");
     cx.run_until_parked();
     assert_eq!(

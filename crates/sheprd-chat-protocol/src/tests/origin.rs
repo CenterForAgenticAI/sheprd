@@ -53,3 +53,20 @@ fn phone_identity_round_trips_and_is_optional_for_old_clients() {
     let old: Origin = serde_json::from_value(json!({"device":"phone_app", "via":"lan"})).unwrap();
     assert_eq!(old.phone, None);
 }
+
+#[test]
+fn showing_suggestions_round_trips_and_is_left_out_when_not() {
+    let mut origin = Origin::new(Device::PhoneApp, Via::Relay);
+    assert!(
+        serde_json::to_value(&origin)
+            .unwrap()
+            .get("suggests")
+            .is_none()
+    );
+    origin.suggests = true;
+    let value = serde_json::to_value(&origin).unwrap();
+    assert_eq!(value["suggests"], true);
+    assert_eq!(serde_json::from_value::<Origin>(value).unwrap(), origin);
+    let old: Origin = serde_json::from_value(json!({"device":"phone_app", "via":"lan"})).unwrap();
+    assert!(!old.suggests);
+}

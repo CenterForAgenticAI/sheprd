@@ -160,7 +160,8 @@ object SessionMessage {
 }
 
 /**
- * Deep link into a chat (`herdr-remote://chat?id=FINGERPRINT&computer=NAME&pane=PANE`).
+ * Deep link into a chat (`sheprd://chat?id=FINGERPRINT&computer=NAME&pane=PANE`).
+ * Legacy `herdr-remote://chat?...` links remain accepted by [parse].
  */
 data class ChatLink(
     val fingerprintPrefix: String?,
@@ -168,7 +169,7 @@ data class ChatLink(
     val pane: String,
 ) {
     fun toUriString(): String = buildString {
-        append("herdr-remote://chat?pane=").append(encodeQuery(pane))
+        append("sheprd://chat?pane=").append(encodeQuery(pane))
         if (!fingerprintPrefix.isNullOrEmpty()) append("&id=").append(encodeQuery(fingerprintPrefix))
         if (!computer.isNullOrEmpty()) append("&computer=").append(encodeQuery(computer))
     }

@@ -8,7 +8,9 @@ use crate::{
         Program,
         start::{self, AgentChoice, PROGRAM_ENV, command_line, locate_in, tab_params},
     },
-    sidebar::layout_tests::{fixture_window, full_draw},
+    sidebar::layout_tests::{
+        assert_operation_status_visible, fixture_window, full_draw, status_bar_fixture,
+    },
     window::MockPeer,
     worktree_scripts::tests::connect,
 };
@@ -73,27 +75,27 @@ fn a_file_that_cannot_run_is_not_the_program() {
 #[test]
 fn the_typed_line_names_only_the_agent() {
     for agent in Agent::ALL {
-        let line = command_line(*agent, AgentChoice::Open, None);
+        let line = command_line(*agent, AgentChoice::Open, None, None);
         assert!(line.contains(PROGRAM_ENV));
         assert!(line.ends_with(&format!("{agent}'")) || line.ends_with(agent.name()));
         assert!(!line.contains('/'), "{line}");
     }
     if cfg!(unix) {
         assert_eq!(
-            command_line(Agent::Claude, AgentChoice::Open, None),
+            command_line(Agent::Claude, AgentChoice::Open, None, None),
             r#" sh -c 'exec "$HERDR_ACP" --choose claude'"#
         );
         assert_eq!(
-            command_line(Agent::Antigravity, AgentChoice::Open, None),
+            command_line(Agent::Antigravity, AgentChoice::Open, None, None),
             r#" sh -c 'exec "$HERDR_ACP" --choose antigravity'"#
         );
     } else {
         assert_eq!(
-            command_line(Agent::Claude, AgentChoice::Open, None),
+            command_line(Agent::Claude, AgentChoice::Open, None, None),
             "& $env:HERDR_ACP --choose claude"
         );
         assert_eq!(
-            command_line(Agent::Antigravity, AgentChoice::Open, None),
+            command_line(Agent::Antigravity, AgentChoice::Open, None, None),
             "& $env:HERDR_ACP --choose antigravity"
         );
     }
@@ -162,7 +164,7 @@ fn the_chat_environment_goes_with_every_chat_tab() {
 
 #[test]
 fn a_remote_line_finds_the_hosts_own_program() {
-    let line = start::remote_command_line(Agent::Opencode);
+    let line = start::remote_command_line(Agent::Opencode, None);
     assert!(line.starts_with(" sh -c '"));
     assert!(line.ends_with("exit 127'"));
     assert!(line.contains("$HOME/.herdr/bin/herdr-acp"));
@@ -186,12 +188,13 @@ pub(super) fn local_window(
     view.live.local_daemon_peer = true;
     view.endpoints[0].live = view.live.clone();
     view.chats.program = Program::Found(PathBuf::from("/opt/herdr-acp"));
+    view.chats.program_briefs = true;
 }
 
 #[gpui::test]
 fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext) {
     let mut peer = MockPeer::advertising(&["tab.create"]);
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = status_bar_fixture(cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             local_window(view, &peer, cx);
@@ -210,7 +213,7 @@ fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext
         })
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
-    assert!(cx.debug_bounds("tab-operation-status").is_some());
+    assert_operation_status_visible(&view, cx);
     let tab = peer.request();
     assert_eq!(tab["method"], "tab.create");
     assert_eq!(
@@ -249,6 +252,7 @@ fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext
                 ClientPaneInputEvent::TextCommit(command_line(
                     Agent::Claude,
                     AgentChoice::Fixed,
+                    None,
                     None
                 )),
                 crate::menu::enter_key(),
@@ -278,7 +282,7 @@ fn starting_and_finishing_a_chat_notifies_the_window_for_status_bar_redraws(
     cx: &mut gpui::TestAppContext,
 ) {
     let mut peer = MockPeer::advertising(&["tab.create"]);
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = status_bar_fixture(cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             local_window(view, &peer, cx);
@@ -300,7 +304,7 @@ fn starting_and_finishing_a_chat_notifies_the_window_for_status_bar_redraws(
         after_start > 0,
         "starting a chat must notify the window to show status"
     );
-    assert!(cx.debug_bounds("tab-operation-status").is_some());
+    assert_operation_status_visible(&view, cx);
 
     let tab = peer.request();
     let created = json!({"result":{"type":"tab_created",
@@ -395,7 +399,7 @@ fn an_agent_the_host_lacks_does_not_start(cx: &mut gpui::TestAppContext) {
 fn a_fixed_choice_starts_the_agent_alone() {
     if cfg!(unix) {
         assert_eq!(
-            command_line(Agent::Codex, AgentChoice::Fixed, None),
+            command_line(Agent::Codex, AgentChoice::Fixed, None, None),
             r#" sh -c 'exec "$HERDR_ACP" codex'"#
         );
     }

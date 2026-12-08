@@ -243,25 +243,40 @@ impl SheprdWindow {
         if self.menu.page != Some(Page::Git) {
             return false;
         }
-        self.menu.asked_by_command = true;
+        self.menu.opened_without_user_gesture = true;
         self.menu.git_create_target = Some(CreateTarget { input, pane });
         cx.notify();
         true
     }
 
+    fn local_pr_view(&self) -> Option<crate::pull_request::View> {
+        Some(crate::pull_request::View {
+            origin: crate::pull_request::Origin::Local,
+            login: self.main_tokens()?.key(),
+        })
+    }
+
+    /// Cached pull request status for the focused branch, combining the PR
+    /// store with commits ahead of the default branch. Reading never schedules
+    /// work.
+    pub(crate) fn git_checkout_status(&self) -> Option<crate::pull_request::CheckoutStatus<'_>> {
+        let input = self.git.tracked()?;
+        let view = self.local_pr_view()?;
+        crate::pull_request::checkout_status(
+            &self.menu.pr_cache,
+            &view,
+            input,
+            self.git.focused_ahead(),
+        )
+    }
+
     /// How many commits the focused branch holds that no pull request
     /// carries, once a finished lookup can say so. Reading never schedules work.
     pub(crate) fn git_unopened_commits(&self) -> Option<u64> {
-        let input = self.git.tracked()?;
-        let ahead = self.git.focused_ahead()?;
-        let view = crate::pull_request::View {
-            origin: crate::pull_request::Origin::Local,
-            login: self.main_tokens()?.key(),
-        };
-        self.menu
-            .pr_cache
-            .unopened_input(&view, input, &ahead.head)
-            .then_some(ahead.commits)
+        match self.git_checkout_status()? {
+            crate::pull_request::CheckoutStatus::Unopened(commits) => Some(commits),
+            crate::pull_request::CheckoutStatus::PullRequest(_) => None,
+        }
     }
 
     /// The pull request already prefetched for the focused branch, in whatever
@@ -278,10 +293,7 @@ impl SheprdWindow {
         &self,
         input: &crate::pull_request::Input,
     ) -> Option<std::cell::Ref<'_, crate::pull_request::PullRequest>> {
-        let view = crate::pull_request::View {
-            origin: crate::pull_request::Origin::Local,
-            login: self.main_tokens()?.key(),
-        };
+        let view = self.local_pr_view()?;
         self.menu.pr_cache.peek_input(&view, input)
     }
 
@@ -362,6 +374,7 @@ impl SheprdWindow {
         if self.git.running().is_some() || self.pr_actions.running().is_some() {
             return;
         }
+        window.focus(&self.menu.focus, cx);
         match row {
             Row::Commit => {
                 self.menu.page = Some(Page::GitCommit);
@@ -435,10 +448,13 @@ impl SheprdWindow {
                     (Some(index), "up") => (index + rows.len() - 1) % rows.len(),
                     (Some(index), _) => (index + 1) % rows.len(),
                 };
+                if self.menu.opened_without_user_gesture {
+                    window.focus(&self.menu.focus, cx);
+                }
                 self.menu.git_selected = Some(rows[index].0);
                 cx.notify();
             }
-            "enter" if self.menu.asked_by_command => {}
+            "enter" if self.menu.opened_without_user_gesture => {}
             "enter" => {
                 if let Some(row) = self
                     .menu
@@ -448,8 +464,10 @@ impl SheprdWindow {
                     self.activate_git_row(row, window, cx);
                 }
             }
-            _ => {}
+            _ => return,
         }
+        cx.stop_propagation();
+        window.prevent_default();
     }
 
     fn render_git_summary(&self) -> Div {
@@ -684,10 +702,19 @@ impl SheprdWindow {
                     .items_center()
                     .gap(px(8.))
                     .rounded(px(crate::config::corners::CONTROL))
+                    .when(
+                        !running && self.menu.opened_without_user_gesture && selected,
+                        |item| self.explicit_confirmation(item),
+                    )
                     .when(!running, |item| item.cursor_pointer())
                     .when(running, |item| item.text_color(rgb(theme.muted)))
                     .when(selected && !running, |item| item.bg(rgb(theme.active)))
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
+                        if this.menu.opened_without_user_gesture {
+                            // Keep the marked action stable under a resting pointer.
+                            // A click still activates the row under the pointer.
+                            return;
+                        }
                         if *hovered {
                             this.menu.git_selected = Some(row);
                         } else if this.menu.git_selected == Some(row) {

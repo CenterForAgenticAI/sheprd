@@ -101,6 +101,11 @@ class CoreModelFixtureTests {
         assertThrows(PairingLink.ParseError.NotThePairingPage::class.java) {
             PairingLink.parse("https://192.168.1.42:7543/other#t=abc&fp=$fp")
         }
+
+        // `/api/ping` formats fingerprints with colons; Fingerprint deserialization must match compact hex.
+        val colonSeparated = fp.chunked(2).joinToString(":")
+        val decoded = SheprdJson.decodeFromString(Fingerprint.serializer(), "\"$colonSeparated\"")
+        assertEquals(link.fingerprint, decoded)
     }
 
     @Test
@@ -219,5 +224,52 @@ class CoreModelFixtureTests {
         val parsed = ChatLink.parse(uri)
         assertNotNull(parsed)
         assertEquals(link, parsed)
+    }
+
+    @Test
+    fun decodesAgentModelsAndEncodesShareCreationRequest() {
+        val json = """
+            {
+              "id": "claude",
+              "name": "Claude",
+              "models": [{"id": "opus", "name": "Claude Opus", "description": "Deep"}],
+              "model_option": "model",
+              "default_model": "opus",
+              "thought_levels": [{"id": "high", "name": "High"}],
+              "thought_option": "effort",
+              "default_thought": "high",
+              "modes": [{"id": "plan", "name": "Plan"}],
+              "mode_option": "mode",
+              "default_mode": "plan"
+            }
+        """.trimIndent()
+        val agent = SheprdJson.decodeFromString<AgentChoice>(json)
+        assertEquals(listOf("opus"), agent.models.map { it.id })
+        assertEquals("model", agent.modelOption)
+        assertEquals("opus", agent.defaultModel)
+        assertEquals(listOf("high"), agent.thoughtLevels.map { it.id })
+        assertEquals("effort", agent.thoughtOption)
+        assertEquals(listOf("plan"), agent.modes.map { it.id })
+
+        val req = NewWorkspaceRequest(
+            cwd = "/Users/me/code/sheprd",
+            branch = "worktree/fix-share",
+            agent = "claude",
+            prompt = "Fix button alignment",
+            attachments = listOf("up1", "up2"),
+            start = ChatStart(
+                mode = "plan",
+                option = "mode",
+                autoAccept = false,
+                model = "opus",
+                modelOption = "model",
+                thoughtLevel = "high",
+                thoughtOption = "effort",
+            ),
+        )
+        val encoded = SheprdJson.encodeToString(NewWorkspaceRequest.serializer(), req)
+        assertTrue(encoded.contains("\"attachments\":[\"up1\",\"up2\"]"))
+        assertTrue(encoded.contains("\"model\":\"opus\""))
+        assertTrue(encoded.contains("\"thought_level\":\"high\""))
     }
 }

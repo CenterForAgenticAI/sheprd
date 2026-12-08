@@ -53,6 +53,7 @@ impl Page {
             Self::CreateCloud => fl!("menu-page-create-cloud-machines"),
             #[cfg(feature = "cloud")]
             Self::DestroyCloud => fl!("menu-page-destroy-cloud-devices"),
+            Self::DeviceRoute => fl!("menu-page-device-route"),
             Self::Devices => fl!("menu-page-devices"),
             Self::DeviceTags => fl!("device-tags-page"),
             Self::DeviceTheme => fl!("menu-page-device-theme"),
@@ -94,7 +95,6 @@ impl Page {
             Self::PrMerge => fl!("menu-page-merge-pull-request"),
             Self::PrQueue => fl!("menu-page-merge-queue"),
             Self::PrReview => fl!("menu-page-pull-request"),
-            Self::RemoteControl => fl!("menu-page-remote-control"),
             Self::RemoteDevices => fl!("menu-page-remote-control-phones"),
             Self::RemoteHostAsk => fl!("menu-page-pair-another-machine"),
             Self::RemoteUpdate => fl!("menu-page-update-remote-sheprd"),

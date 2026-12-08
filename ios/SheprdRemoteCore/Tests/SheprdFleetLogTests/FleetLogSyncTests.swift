@@ -164,4 +164,39 @@ struct FleetLogSyncTests {
         // The phone's copy keeps it for the next computer.
         #expect(outcome.replica.status.heads == signed.status.heads)
     }
+
+    @Test func paginatedPullAdvancesPastAlreadyKnownFirstPage() async throws {
+        let vector = try Vector()
+        let now = vector.now
+        let shared = Array(vector.ops.dropLast())
+        let base = try FleetReplica.apply(fleet: vector.fleet, me: vector.me, log: nil, ops: shared, at: now)
+        // Phone diverges by signing an op the computer does not know yet, while
+        // the computer holds the final op of `vector.ops` (adding `vector.host`).
+        let (_, phoneSigned) = try base.signing(
+            base.draft([.remove(member: vector.removedMember, reason: .lost)], issued: now, at: now),
+            with: vector.sign, at: now
+        )
+        let computerReplica = try vector.replica()
+        let pageSize = shared.count
+        let calls = Mutex(0)
+        let client = FleetClient { _, path, body in
+            guard path == "/api/v2/fleet/sync" else { throw URLError(.badURL) }
+            calls.withLock { $0 += 1 }
+            let request = try JSONDecoder().decode(Computer.Posted.self, from: body ?? Data())
+            let missing = try computerReplica.missing(for: request.heads, at: now)
+            let page = Array(missing.ops.prefix(pageSize))
+            let more = missing.more || missing.ops.count > pageSize
+            let answer: [String: Any] = [
+                "fleet": computerReplica.fleet,
+                "heads": computerReplica.status.heads,
+                "ops": page,
+                "refused": 0,
+                "more": more,
+            ]
+            return try JSONSerialization.data(withJSONObject: answer)
+        }
+        let outcome = try await FleetLogSync.run(fleet: vector.fleet, me: vector.me, replica: phoneSigned, with: client) { now }
+        #expect(outcome.replica.status.view?.hosts.contains { $0.id == vector.host } == true)
+        #expect(calls.withLock { $0 } >= 2)
+    }
 }

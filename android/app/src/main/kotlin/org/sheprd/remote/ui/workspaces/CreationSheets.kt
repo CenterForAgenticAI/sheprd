@@ -1,23 +1,60 @@
 package org.sheprd.remote.ui.workspaces
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,13 +65,80 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentChoice
+import org.sheprd.model.Home
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.MachineLinkState
+import org.sheprd.remote.ui.components.AgentBadgeIcon
+import org.sheprd.remote.ui.components.RepositoryAvatar
+
+internal data class FolderDisplay(
+    val path: String,
+    val name: String,
+    val shortPath: String,
+    val isWorktree: Boolean,
+    val worktreeRepo: String? = null,
+)
+
+internal object FolderPaths {
+    private val homePrefix = Regex("^/(Users|home)/[^/]+")
+    private val worktreeDir = Regex("""/(\.herdr|\.sheprd)/worktrees/(.+)$""")
+
+    fun shorten(path: String): String {
+        val trimmed = path.trimEnd('/')
+        if (trimmed.isEmpty()) return path
+        return homePrefix.replaceFirst(trimmed, "~")
+    }
+
+    fun describe(path: String): FolderDisplay {
+        val trimmed = path.trimEnd('/')
+        val name = trimmed.substringAfterLast('/').ifEmpty { trimmed.ifEmpty { "/" } }
+        val wtMatch = worktreeDir.find(trimmed)
+        val wtRest = wtMatch?.groupValues?.getOrNull(2)?.split('/')?.filter { it.isNotEmpty() }
+        val isWorktree = wtMatch != null ||
+            name.startsWith("worktree-") ||
+            (name.startsWith("agent-") && name.length > 32)
+        val repo = if (wtRest != null && wtRest.size >= 2) wtRest.first() else null
+        return FolderDisplay(
+            path = path,
+            name = name,
+            shortPath = shorten(trimmed),
+            isWorktree = isWorktree,
+            worktreeRepo = repo,
+        )
+    }
+
+    /** Picks the cleanest initial project folder (preferring real repositories over linked worktree slugs). */
+    fun defaultFolder(options: NewOptions): String {
+        val recentClean = options.recent.firstOrNull { !describe(it).isWorktree }
+        if (recentClean != null) return recentClean
+        val rootFirst = options.roots.asSequence().flatMap { it.folders.asSequence() }.firstOrNull()
+        if (rootFirst != null) return rootFirst
+        return options.folders.firstOrNull().orEmpty()
+    }
+}
+
+private enum class WorkspaceStartMode(val label: String) {
+    WORKTREE("New worktree"),
+    FOLDER("Open folder"),
+}
+
+private enum class NewWorkspaceStep {
+    FORM,
+    COMPUTER,
+    PROJECT,
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -46,142 +150,726 @@ fun NewWorkspaceSheet(
     onCreated: (PaneKey?) -> Unit,
 ) {
     val state by fleet.state.collectAsState()
+    val settings by fleet.settings.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var selectedDevice by remember { mutableStateOf(initialDevice ?: state.machines.firstOrNull()?.computer?.device.orEmpty()) }
+    val defaultDevice = remember(initialDevice, state.machines) {
+        initialDevice
+            ?: state.machines.firstOrNull { it.status == MachineLinkState.ONLINE }?.computer?.device
+            ?: state.machines.firstOrNull()?.computer?.device.orEmpty()
+    }
+
+    var selectedDevice by remember { mutableStateOf(defaultDevice) }
     var options by remember { mutableStateOf<NewOptions?>(null) }
+    var loadingOptions by remember { mutableStateOf(false) }
     var folder by remember { mutableStateOf(initialFolder.orEmpty()) }
-    var name by remember { mutableStateOf("") }
-    var worktree by remember { mutableStateOf(true) }
-    var selectedAgent by remember { mutableStateOf("claude") }
+    var step by remember { mutableStateOf(NewWorkspaceStep.FORM) }
+    var startMode by remember {
+        mutableStateOf(if (initialFolder != null) WorkspaceStartMode.WORKTREE else WorkspaceStartMode.WORKTREE)
+    }
+    var branchOrTitle by remember { mutableStateOf("") }
+    val proposedBranch = remember { NewWorkspaceRequest.proposedBranch() }
+    var selectedAgent by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(selectedDevice) {
         if (selectedDevice.isNotEmpty()) {
-            fleet.newOptions(selectedDevice).onSuccess { opt ->
-                options = opt
-                if (folder.isEmpty()) folder = opt.folders.firstOrNull().orEmpty()
-                opt.agent(selectedAgent)?.id?.let { selectedAgent = it }
+            loadingOptions = true
+            error = null
+            fleet.newOptions(selectedDevice)
+                .onSuccess { opt ->
+                    options = opt
+                    if (folder.isEmpty() || (initialFolder == null && folder !in opt.folders)) {
+                        folder = FolderPaths.defaultFolder(opt)
+                    }
+                    selectedAgent = opt.agent(listOf(selectedAgent, fleet.settings.value.recentAgent, "claude"))?.id.orEmpty()
+                }
+                .onFailure { err ->
+                    error = err.message
+                }
+            loadingOptions = false
+        }
+    }
+
+    fun submit() {
+        if (busy || selectedDevice.isEmpty() || folder.isBlank()) return
+        busy = true
+        error = null
+        scope.launch {
+            val trimmed = branchOrTitle.trim()
+            val worktree = startMode == WorkspaceStartMode.WORKTREE
+            val branchName = when {
+                !worktree -> ""
+                trimmed.isNotEmpty() -> trimmed
+                else -> proposedBranch
+            }
+            fleet.createWorkspace(
+                selectedDevice,
+                NewWorkspaceRequest(
+                    cwd = folder.trim(),
+                    branch = branchName,
+                    agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
+                    prompt = prompt.trim(),
+                    title = trimmed.takeIf { !worktree && it.isNotEmpty() },
+                ),
+            ).onSuccess { pane ->
+                onCreated(pane)
+                onDismiss()
+            }.onFailure {
+                error = it.message ?: "Could not create workspace"
+                busy = false
             }
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("New Workspace", style = MaterialTheme.typography.titleLarge)
+    val computerOptions = remember(state.machines) {
+        state.machines.map { it.toSelectOption() }
+    }
 
-            if (state.machines.size > 1) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.machines.forEach { m ->
-                        FilterChip(
-                            selected = m.computer.device == selectedDevice,
-                            onClick = { selectedDevice = m.computer.device },
-                            label = { Text(m.computer.name) },
+    BackHandler(enabled = !busy) {
+        if (step != NewWorkspaceStep.FORM) {
+            step = NewWorkspaceStep.FORM
+        } else {
+            onDismiss()
+        }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        AnimatedContent(
+            targetState = step,
+            transitionSpec = {
+                val forward = targetState != NewWorkspaceStep.FORM && initialState == NewWorkspaceStep.FORM
+                val enter = slideInHorizontally(animationSpec = tween(220)) { if (forward) it / 6 else -it / 6 } +
+                    fadeIn(animationSpec = tween(160, delayMillis = 40))
+                val exit = slideOutHorizontally(animationSpec = tween(140)) { if (forward) -it / 10 else it / 10 } +
+                    fadeOut(animationSpec = tween(100))
+                enter togetherWith exit
+            },
+            label = "new_workspace_nav",
+            modifier = Modifier.fillMaxSize(),
+        ) { activeStep ->
+            when (activeStep) {
+                NewWorkspaceStep.COMPUTER -> ComputerPickerView(
+                    options = computerOptions,
+                    selectedId = selectedDevice,
+                    fullScreen = true,
+                    onSelect = { chosen ->
+                        if (selectedDevice != chosen) {
+                            selectedDevice = chosen
+                            if (initialFolder == null) folder = ""
+                        }
+                        step = NewWorkspaceStep.FORM
+                    },
+                    onBack = { step = NewWorkspaceStep.FORM },
+                )
+
+                NewWorkspaceStep.PROJECT -> FolderPickerView(
+                    options = options,
+                    selectedFolder = folder,
+                    onSelect = { chosen ->
+                        folder = chosen
+                        step = NewWorkspaceStep.FORM
+                    },
+                    onBack = { step = NewWorkspaceStep.FORM },
+                )
+
+                NewWorkspaceStep.FORM -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .imePadding(),
+                ) {
+                    // Full-screen creation top bar matching Material 3 full-screen dialog & iOS modal nav
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onDismiss, enabled = !busy) {
+                            Icon(Icons.Default.Close, contentDescription = "Close")
+                        }
+                        Text(
+                            "New Workspace",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).padding(start = 4.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = folder,
-                onValueChange = { folder = it },
-                label = { Text("Repository or folder path") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            options?.folders?.take(5)?.takeIf { it.isNotEmpty() }?.let { folders ->
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    folders.forEach { path ->
-                        FilterChip(
-                            selected = folder == path,
-                            onClick = { folder = path },
-                            label = { Text(path.substringAfterLast('/').ifEmpty { path }) },
-                        )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Branch / workspace name (optional)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Create linked Git worktree")
-                Switch(checked = worktree, onCheckedChange = { worktree = it })
-            }
-
-            options?.agents?.takeIf { it.isNotEmpty() }?.let { list ->
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    list.forEach { a ->
-                        FilterChip(
-                            selected = selectedAgent == a.id,
-                            onClick = { selectedAgent = a.id },
-                            label = { Text(a.name) },
-                        )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = prompt,
-                onValueChange = { prompt = it },
-                label = { Text("First prompt (optional)") },
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            if (error != null) Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("Cancel") }
-                Button(
-                    enabled = !busy && selectedDevice.isNotEmpty() && folder.isNotBlank(),
-                    onClick = {
-                        busy = true
-                        error = null
-                        scope.launch {
-                            val trimmedName = name.trim()
-                            val branchName = when {
-                                !worktree -> ""
-                                trimmedName.isNotEmpty() -> trimmedName
-                                else -> NewWorkspaceRequest.proposedBranch()
+                        Button(
+                            enabled = !busy && selectedDevice.isNotEmpty() && folder.isNotBlank(),
+                            onClick = ::submit,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            if (busy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                                Spacer(Modifier.width(6.dp))
                             }
-                            fleet.createWorkspace(
-                                selectedDevice,
-                                NewWorkspaceRequest(
-                                    cwd = folder.trim(),
-                                    branch = branchName,
-                                    agent = selectedAgent.ifBlank { "claude" },
-                                    prompt = prompt.trim(),
-                                    title = trimmedName.takeIf { !worktree && it.isNotEmpty() },
-                                ),
-                            ).onSuccess { pane ->
-                                onCreated(pane)
-                                onDismiss()
-                            }.onFailure {
-                                error = it.message
-                                busy = false
+                            Text(if (busy) "Starting…" else "Create")
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        // Computer section — pushes onto stack nav (works identically for 2 or 50+ hosts)
+                        if (computerOptions.size > 1) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                SectionCaption("Computer")
+                                ComputerSelectField(
+                                    options = computerOptions,
+                                    selectedId = selectedDevice,
+                                    enabled = !busy,
+                                    onSelect = { chosen ->
+                                        if (selectedDevice != chosen) {
+                                            selectedDevice = chosen
+                                            if (initialFolder == null) folder = ""
+                                        }
+                                    },
+                                    onOpenFullPicker = { step = NewWorkspaceStep.COMPUTER },
+                                )
                             }
                         }
-                    },
-                ) { Text(if (busy) "Starting…" else "Create") }
+
+                        // Project section — single clean tappable card pushing the searchable FolderPicker
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionCaption("Project")
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !busy) { step = NewWorkspaceStep.PROJECT },
+                            shape = MaterialTheme.shapes.large,
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                when {
+                                    folder.isNotBlank() -> {
+                                        val display = remember(folder) { FolderPaths.describe(folder) }
+                                        RepositoryAvatar(label = display.worktreeRepo ?: display.name, size = 36.dp)
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    display.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                if (display.isWorktree) {
+                                                    WorktreeTagPill()
+                                                }
+                                            }
+                                            Text(
+                                                display.shortPath,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+
+                                    loadingOptions -> {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                        Text(
+                                            "Loading folders…",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+
+                                    else -> {
+                                        Icon(
+                                            Icons.Default.FolderOpen,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp),
+                                        )
+                                        Text(
+                                            "Choose a project or folder",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    Icons.Default.ChevronRight,
+                                    contentDescription = "Choose folder",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            WorkspaceStartMode.entries.forEachIndexed { idx, mode ->
+                                SegmentedButton(
+                                    selected = startMode == mode,
+                                    onClick = { startMode = mode },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, WorkspaceStartMode.entries.size),
+                                    icon = {},
+                                ) {
+                                    Text(mode.label, maxLines = 1)
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = branchOrTitle,
+                            onValueChange = { branchOrTitle = it },
+                            label = {
+                                Text(
+                                    if (startMode == WorkspaceStartMode.WORKTREE) "Branch name (optional)"
+                                    else "Workspace title (optional)",
+                                )
+                            },
+                            placeholder = {
+                                Text(
+                                    if (startMode == WorkspaceStartMode.WORKTREE) proposedBranch
+                                    else "Auto-named from folder",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            singleLine = true,
+                            textStyle = if (startMode == WorkspaceStartMode.WORKTREE) {
+                                MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
+                            } else {
+                                MaterialTheme.typography.bodyMedium
+                            },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    // Agent section — branded icon tiles matching iOS AgentGrid
+                    options?.agents?.takeIf { it.isNotEmpty() }?.let { agents ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionCaption("Agent")
+                            AgentChoiceGrid(
+                                agents = agents,
+                                selectedId = selectedAgent,
+                                onSelect = { selectedAgent = it },
+                            )
+                        }
+                    }
+
+                    // First prompt
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionCaption("First prompt")
+                        OutlinedTextField(
+                            value = prompt,
+                            onValueChange = { prompt = it },
+                            placeholder = { Text("What should it do first? (optional)") },
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    if (error != null) {
+                        Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                }
             }
+        }
+    }
+}
+}
+
+@Composable
+private fun SectionCaption(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+    )
+}
+
+@Composable
+private fun WorktreeTagPill(repo: String? = null) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(50),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                Icons.Default.AccountTree,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                repo ?: "worktree",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AgentChoiceGrid(
+    agents: List<AgentChoice>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+) {
+    val rows = remember(agents) { agents.chunked(3) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                row.forEach { agent ->
+                    val selected = agent.id == selectedId
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onSelect(agent.id) },
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                        ),
+                        border = if (selected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            null
+                        },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            AgentBadgeIcon(agent = agent.id, status = Home.AgentStatus.IDLE, size = 30.dp)
+                            Text(
+                                agent.name,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                repeat(3 - row.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean searchable project & folder picker mirroring iOS `FolderPicker`:
+ * separates primary repositories from linked worktrees so long worktree slugs
+ * never clutter the New Workspace screen.
+ */
+@Composable
+private fun FolderPickerView(
+    options: NewOptions?,
+    selectedFolder: String,
+    onSelect: (String) -> Unit,
+    onBack: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var customPath by remember { mutableStateOf(selectedFolder) }
+    var showWorktrees by remember { mutableStateOf(false) }
+
+    val q = query.trim().lowercase()
+    fun matches(path: String): Boolean = q.isEmpty() || path.lowercase().contains(q)
+
+    val recentDescribed = remember(options) {
+        options?.recent.orEmpty().map(FolderPaths::describe)
+    }
+    val recentProjects = remember(recentDescribed, q) {
+        recentDescribed.filter { !it.isWorktree && matches(it.path) }
+    }
+    val recentWorktrees = remember(recentDescribed, q) {
+        recentDescribed.filter { it.isWorktree && matches(it.path) }
+    }
+    val filteredRoots = remember(options, q) {
+        options?.roots.orEmpty().mapNotNull { root ->
+            val items = root.folders.filter(::matches).map(FolderPaths::describe)
+            if (items.isEmpty()) null else FolderPaths.shorten(root.path) to items
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            Text(
+                "Choose Project",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search projects and folders") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    }
+                }
+            } else null,
+            singleLine = true,
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (recentProjects.isNotEmpty()) {
+                FolderGroupSection(
+                    title = "Recent",
+                    items = recentProjects,
+                    selectedPath = selectedFolder,
+                    onSelect = onSelect,
+                )
+            }
+
+            filteredRoots.forEach { (rootLabel, items) ->
+                FolderGroupSection(
+                    title = rootLabel,
+                    items = items,
+                    selectedPath = selectedFolder,
+                    onSelect = onSelect,
+                )
+            }
+
+            if (recentWorktrees.isNotEmpty()) {
+                val expanded = showWorktrees || q.isNotEmpty()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showWorktrees = !showWorktrees }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Recent Worktrees (${recentWorktrees.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            if (expanded) "Hide" else "Show",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    if (expanded) {
+                        FolderGroupCard(
+                            items = recentWorktrees,
+                            selectedPath = selectedFolder,
+                            onSelect = onSelect,
+                        )
+                    }
+                }
+            }
+
+            if (recentProjects.isEmpty() && filteredRoots.isEmpty() && recentWorktrees.isEmpty() && q.isNotEmpty()) {
+                Text(
+                    "No folders match \"$query\".",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Custom path",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = customPath,
+                        onValueChange = { customPath = it },
+                        placeholder = { Text("/path/to/repository") },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        enabled = customPath.isNotBlank(),
+                        onClick = { onSelect(customPath.trim()) },
+                    ) { Text("Use") }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+private fun FolderGroupSection(
+    title: String,
+    items: List<FolderDisplay>,
+    selectedPath: String,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionCaption(title)
+        FolderGroupCard(items = items, selectedPath = selectedPath, onSelect = onSelect)
+    }
+}
+
+@Composable
+private fun FolderGroupCard(
+    items: List<FolderDisplay>,
+    selectedPath: String,
+    onSelect: (String) -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column {
+            items.forEachIndexed { idx, item ->
+                val selected = item.path == selectedPath
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(item.path) }
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (item.isWorktree) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.AccountTree,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        RepositoryAvatar(label = item.name, size = 30.dp)
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            item.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            item.worktreeRepo?.let { "$it · ${item.shortPath}" } ?: item.shortPath,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (selected) {
+                        Icon(
+                            Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                if (idx < items.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    )
+                }
+            }
         }
     }
 }
@@ -194,6 +882,7 @@ fun NewProjectSheet(
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var parent by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var cloneUrl by remember { mutableStateOf("") }
@@ -206,9 +895,14 @@ fun NewProjectSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("New Project", style = MaterialTheme.typography.titleLarge)

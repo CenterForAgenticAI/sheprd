@@ -1,9 +1,16 @@
 //! Global always-on-top floating HUD and Dynamic Progress Pill window.
-//! On macOS, configures the underlying `NSWindow` at `NSFloatingWindowLevel`
-//! so it stays above other apps without stealing keyboard focus. It stays on
-//! the Space it opened on unless the shown item asks for every Space
-//! ([`HudSpaces::All`], the default for urgent blockers such as a YubiKey
-//! touch), which adds `CanJoinAllSpaces`.
+//!
+//! - **macOS**: configures the underlying `NSWindow` at `NSFloatingWindowLevel`
+//!   so it stays above other apps without stealing keyboard focus. It stays on
+//!   the Space it opened on unless the shown item asks for every Space
+//!   ([`HudSpaces::All`], the default for urgent blockers such as a YubiKey
+//!   touch), which adds `CanJoinAllSpaces`.
+//! - **Linux (X11 / XWayland)**: applies EWMH `_NET_WM_STATE_ABOVE`,
+//!   `_NET_WM_STATE_SKIP_TASKBAR`, and `_NET_WM_STATE_SKIP_PAGER`, and toggles
+//!   `_NET_WM_STATE_STICKY` / `_NET_WM_DESKTOP` for [`HudSpaces::All`] vs
+//!   [`HudSpaces::Current`].
+//! - **Linux (Wayland)**: clean no-op, since `xdg_toplevel` does not allow
+//!   clients to unilaterally set global always-on-top or all-workspaces hints.
 
 use super::{ActiveInteraction, InteractionStore, Payload};
 use crate::window::main_window::MainWindow;
@@ -18,6 +25,7 @@ const TOP_INSET: f32 = 44.;
 /// Floating GPUI window view observing [`InteractionStore`].
 pub(crate) struct GlobalHud {
     store: Entity<InteractionStore>,
+    open_chat_focus: FocusHandle,
     /// Spaces last applied to the platform window, to skip redundant calls.
     applied_spaces: Option<HudSpaces>,
     _observe: Subscription,
@@ -125,10 +133,20 @@ fn apply_spaces(window: &Window, spaces: HudSpaces) {
     ns_win.setCollectionBehavior(spaces | Behavior::FullScreenAuxiliary);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn configure_platform_window(window: &Window) {
+    super::hud_linux::configure_platform_window(window);
+}
+
+#[cfg(target_os = "linux")]
+fn apply_spaces(window: &Window, spaces: HudSpaces) {
+    super::hud_linux::apply_spaces(window, spaces);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn configure_platform_window(_window: &Window) {}
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn apply_spaces(_window: &Window, _spaces: HudSpaces) {}
 
 impl GlobalHud {
@@ -143,8 +161,11 @@ impl GlobalHud {
                 cx.notify();
             }
         });
+        let open_chat_focus = cx.focus_handle();
+        window.focus(&open_chat_focus, cx);
         Self {
             store,
+            open_chat_focus,
             applied_spaces: None,
             _observe: observe,
         }
@@ -236,7 +257,7 @@ impl GlobalHud {
         };
         let count_tag = (total > 1).then(|| format!("1 of {total}"));
 
-        div()
+        super::render_window::card_keys(div().id("hud-card"), self.store.clone(), item.id.clone())
             .size_full()
             .p(px(10.))
             .flex()
@@ -341,6 +362,7 @@ impl GlobalHud {
                             .child(
                                 div()
                                     .id("hud-snooze")
+                                    .map(super::render_window::card_button)
                                     .px(px(9.))
                                     .py(px(5.))
                                     .rounded(px(7.))
@@ -363,6 +385,7 @@ impl GlobalHud {
                             .child(
                                 div()
                                     .id("hud-dismiss")
+                                    .map(super::render_window::card_button)
                                     .px(px(9.))
                                     .py(px(5.))
                                     .rounded(px(7.))
@@ -381,6 +404,8 @@ impl GlobalHud {
                             .child(
                                 div()
                                     .id("hud-open")
+                                    .track_focus(&self.open_chat_focus)
+                                    .map(super::render_window::card_button)
                                     .px(px(10.))
                                     .py(px(5.))
                                     .rounded(px(7.))

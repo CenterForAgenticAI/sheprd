@@ -32,9 +32,13 @@ pub struct Options {
     pub chat_dir: Option<PathBuf>,
     /// The desktop endpoint, when explicitly passed by its service plan.
     pub core_endpoint: crate::core_target::CoreTarget,
+    /// Seal off host commands, real Git actions, SSH, and GitHub sign-ins.
+    pub demo: bool,
     /// How long a device may stay away before it is forgotten; `None`
     /// keeps it until revoked.
     pub device_idle: Option<Duration>,
+    /// Stop once the process that started the daemon is gone (Unix).
+    pub exit_with_parent: bool,
     /// Explicit permission to read this machine's GitHub CLI credential.
     pub github_cli: bool,
     /// GitHub Enterprise Server hosts besides those `gh` is signed in to,
@@ -45,6 +49,9 @@ pub struct Options {
     /// environment may lack the shell's `XDG_CONFIG_HOME`.
     pub herdr_socket: Option<PathBuf>,
     pub live_activities: ActivityDetail,
+    /// The name paired phones show for this computer; its host name when
+    /// none is given.
+    pub name: Option<String>,
     pub port: u16,
     pub privacy: Privacy,
     /// Whether APNs pushes go through the Sheprd push relay, the only way
@@ -131,6 +138,11 @@ pub enum Invocation {
     /// Prints the running daemon's push status as JSON, or nothing when
     /// none answers (`app::push_status`).
     PushStatus {
+        state_dir: Option<PathBuf>,
+    },
+    /// Prints the running daemon's public identity and relay details as JSON
+    /// (`app::relay_info`).
+    RelayInfo {
         state_dir: Option<PathBuf>,
     },
     /// Runs one session-sharing action against this computer's daemon, reading
@@ -253,6 +265,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control revoke --device ID [--state-dir DIR]
        sheprd-remote-control relay-enroll [--state-dir DIR] < REQUEST.json
+       sheprd-remote-control relay-info [--state-dir DIR]
        sheprd-remote-control push-status [--state-dir DIR]
        sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
@@ -281,6 +294,12 @@ starts it when Remote control is on.
 Options:
   --state-dir DIR          Where keys, devices, and certificates live (required)
   --port N                 HTTPS port (default 7443)
+  --name NAME              The name paired phones show for this computer
+                           (default: its host name)
+  --exit-with-parent       Stop once the process that started the daemon is
+                           gone (Unix), as an app's own child should
+  --demo                   Demo mode: never run host commands, clone or change
+                           Git repositories, or touch SSH or GitHub sign-ins
   --bind all|ADDRESS       Listen on every interface (default) or one address
   --cert FILE --key FILE   Use this certificate chain and key instead of the
                            daemon's own certificate authority
@@ -380,6 +399,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("push-status") => {
             return parse_host(true, args).map(|invocation| match invocation {
                 Invocation::Enroll { state_dir } => Invocation::PushStatus { state_dir },
+                other => other,
+            });
+        }
+        Some("relay-info") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::RelayInfo { state_dir },
                 other => other,
             });
         }
@@ -488,6 +513,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     let mut acme_directory = None;
     let mut acme_root = None;
     let mut relays = Vec::new();
+    let mut computer = None;
+    let mut demo = false;
+    let mut exit_with_parent = false;
     while let Some(arg) = args.next() {
         let name = arg.to_str().unwrap_or_default().to_owned();
         let mut value = |option: &'static str| args.next().ok_or(ParseError::Missing(option));
@@ -498,6 +526,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         };
         match name.as_str() {
             "--state-dir" => state_dir = Some(PathBuf::from(value("--state-dir")?)),
+            "--name" => computer = Some(text(value("--name")?, "--name")?),
+            "--demo" => demo = true,
+            "--exit-with-parent" => exit_with_parent = true,
             "--port" => {
                 port = text(value("--port")?, "--port")?
                     .parse()
@@ -644,11 +675,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         certificate,
         chat_dir,
         core_endpoint,
+        demo,
         device_idle: (idle_days != 0).then(|| Duration::from_secs(idle_days * 24 * 60 * 60)),
+        exit_with_parent,
         github_cli,
         github_hosts,
         herdr_socket,
         live_activities,
+        name: computer,
         port,
         privacy,
         push_relay,

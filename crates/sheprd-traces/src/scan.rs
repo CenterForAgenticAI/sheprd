@@ -197,6 +197,19 @@ fn prepare_file(
         path: path.to_owned(),
         source,
     };
+    // Most files of a rescan did not change: a stat of the path settles that
+    // without opening each one. It only ever skips: a file that changes
+    // after it is read by the next event or rescan, and anything else, a
+    // link or a file that moved, is opened and checked as below.
+    if let Ok(stat) = fs::symlink_metadata(path)
+        && stat.is_file()
+        && let Some((saved_ident, saved_offset)) =
+            reader.cursor_head(&host.id, &path.to_string_lossy())?
+        && saved_ident == ident(&stat)
+        && saved_offset == stat.len()
+    {
+        return Ok(None);
+    }
     let Some(mut handle) = open::file(&root.dir, path).map_err(io)? else {
         return Ok(None);
     };

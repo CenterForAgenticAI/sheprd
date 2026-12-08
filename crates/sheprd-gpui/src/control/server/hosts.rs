@@ -6,6 +6,7 @@
 //! exception is `ports all`, which keeps the Ports section's scan of this
 //! computer running for a minute (see `local_ports`).
 mod automation;
+mod capacity;
 mod local_ports;
 mod mute;
 mod pause;
@@ -56,12 +57,18 @@ pub(super) fn serve(
         HostOp::PauseTag { tag, paused } => {
             return pause::run_tag(call.caller, &tag, paused, incoming, watches, cx);
         }
+        HostOp::PauseAll { paused } => {
+            return pause::run_all(call.caller, paused, incoming, watches, cx);
+        }
         HostOp::Tag { id, tags } => in_window(caller, cx, |view, _, cx| tag(view, &id, tags, cx)),
         HostOp::Update { host } => in_free_window(caller, cx, |view, window, cx| {
             update::ask(view, caller, host.as_deref(), window, cx)
         }),
         HostOp::UpdateAll => in_free_window(caller, cx, |view, window, cx| {
             update::ask_all(view, window, cx)
+        }),
+        HostOp::Setup => in_free_window(caller, cx, |view, window, cx| {
+            update::ask_setup(view, window, cx)
         }),
         HostOp::Pr => in_window(caller, cx, |view, _, _| pr::status(view, caller)),
         HostOp::PrQuota => in_window(caller, cx, |view, _, _| pr::quota(view)),
@@ -101,6 +108,9 @@ pub(super) fn serve(
             usage_pick::pick(view, SystemTime::now())
         }),
         HostOp::System => in_window(caller, cx, |view, _, _| system(view)),
+        HostOp::Capacity { range } => in_window(caller, cx, |view, _, _| {
+            capacity::reply(view, range.unwrap_or_default(), SystemTime::now())
+        }),
         HostOp::Security => in_window(caller, cx, |view, _, _| security::alerts(view)),
         HostOp::SecurityOpen { repository, item } => in_window(caller, cx, |view, window, cx| {
             security::open(view, &repository, &item, window, cx)

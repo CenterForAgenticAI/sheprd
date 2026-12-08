@@ -354,7 +354,13 @@ impl SheprdWindow {
             .request_script(
                 &job.launch.boot,
                 Method::TabCreate,
-                launch::tab_params(&job.launch.workspace, checkout, kind, script),
+                launch::tab_params(
+                    &job.launch.workspace,
+                    checkout,
+                    kind,
+                    script,
+                    job.launch.focus,
+                ),
             )?;
         job.step = Step::Opening(request);
         cx.notify();
@@ -457,6 +463,32 @@ impl SheprdWindow {
             Err(error) => return self.fail_worktree_script(error, cx),
         };
         let line = command_line(job.launch.kind, job.launch.force);
+        // A tab opened behind the person's workspace is not viewed, so Herdr
+        // drops shell input for it: the line goes through Herdr's API, and
+        // nothing comes to the front.
+        if !job.launch.focus {
+            let (boot, kind) = (job.launch.boot.clone(), job.launch.kind);
+            self.worktree_script = None;
+            // A remote host proves the pane by its terminal, which a restarted
+            // daemon would not have.
+            let terminal = created_tab_terminal(&response);
+            let send =
+                self.send_background_script_line(&boot, &pane, terminal.as_deref(), line, cx);
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = send.await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.local_error = Some(fl!(
+                            "worktree-scripts-not-started",
+                            kind = kind.name(),
+                            error = error.localize()
+                        ));
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+            return cx.notify();
+        }
         let (boot, endpoint, workspace, kind, checkout) = (
             job.launch.boot.clone(),
             job.launch.endpoint_id.clone(),
@@ -714,8 +746,6 @@ impl SheprdWindow {
             .filter_map(|other| Some((other, config.scripts.get(other)?)))
             .collect();
         let host = &self.endpoints[self.selected_endpoint].label;
-        // No key confirms: this page can open by itself while the user is
-        // typing, and a stray Enter must not grant trust. Only a click does.
         div()
             .debug_selector(|| "worktree-script-trust".into())
             .child(
@@ -760,6 +790,7 @@ impl SheprdWindow {
                             fl!("worktree-scripts-trust-run"),
                             true,
                         )
+                        .map(|button| self.explicit_confirmation(button))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.trust_worktree_script(window, cx);

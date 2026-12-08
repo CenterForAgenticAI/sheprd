@@ -31,7 +31,7 @@ pub(in crate::settings_window) enum Source {
     Sheprd,
 }
 
-pub(in crate::settings_window) fn source_color(theme: &Theme, source: Source) -> u32 {
+fn source_color(theme: &Theme, source: Source) -> u32 {
     match source {
         Source::Herdr => theme.ink(0x8fb8d9),
         Source::Sheprd => theme.ink(0xc9b26f),
@@ -75,20 +75,56 @@ pub(in crate::settings_window) fn section(
         .children(tag_source.map(|source| tag(theme, source)))
 }
 
-/// An inset macOS-style grouped card holding related settings rows.
-/// Deliberately omits `overflow_hidden` so dropdown popovers inside rows are
-/// never clipped.
-pub(in crate::settings_window) fn card(theme: &Theme) -> Div {
+const CARD_RADIUS: f32 = 10.;
+const CARD_INNER_RADIUS: f32 = CARD_RADIUS - 1.;
+const CARD_PADDING_X: f32 = 14.;
+const CARD_PADDING_Y: f32 = 2.;
+
+/// Base shell for an inset macOS-style grouped card without inner padding, so
+/// interactive rows can paint hover highlights across the full card width.
+/// Deliberately omits `overflow_hidden` so popovers inside rows are never
+/// clipped; rows apply [`flush_row`] to match the inner corner radius.
+pub(in crate::settings_window) fn flush_card(theme: &Theme) -> Div {
     div()
         .flex()
         .flex_col()
         .min_w_0()
-        .rounded(px(10.))
+        .rounded(px(CARD_RADIUS))
         .border_1()
         .border_color(rgb(theme.active))
         .bg(rgb(theme.surface))
-        .px(px(14.))
-        .py(px(2.))
+}
+
+/// Gives a row inside a [`flush_card`] the card's horizontal inset and matches
+/// the card's inner corner radius and outer vertical padding on its first and
+/// last rows.
+pub(in crate::settings_window) fn flush_row<E: Styled>(
+    row: E,
+    base_py: f32,
+    first: bool,
+    last: bool,
+) -> E {
+    let mut row = row.px(px(CARD_PADDING_X));
+    if first {
+        row = row
+            .pt(px(base_py + CARD_PADDING_Y))
+            .rounded_t(px(CARD_INNER_RADIUS));
+    }
+    if last {
+        row = row
+            .pb(px(base_py + CARD_PADDING_Y))
+            .rounded_b(px(CARD_INNER_RADIUS));
+    }
+    row
+}
+
+/// An inset macOS-style grouped card holding related settings rows.
+/// Deliberately omits `overflow_hidden` so dropdown popovers inside rows are
+/// never clipped.
+pub(in crate::settings_window) fn card(theme: &Theme) -> Div {
+    flush_card(theme)
+        .px(px(CARD_PADDING_X))
+        .py(px(CARD_PADDING_Y))
 }
 
 /// Wraps a sequence of [`Row`]s in a grouped [`card`], omitting the trailing
@@ -216,7 +252,7 @@ pub(in crate::settings_window) fn hero(
         )
 }
 
-/// A clickable macOS drill-down row (`›`) inside a grouped card.
+/// A clickable macOS drill-down row (`›`) inside a [`flush_card`].
 #[allow(clippy::too_many_arguments)]
 pub(in crate::settings_window) fn nav_row(
     theme: &Theme,
@@ -226,66 +262,72 @@ pub(in crate::settings_window) fn nav_row(
     title: impl Into<SharedString>,
     description: Option<String>,
     summary: Option<String>,
+    first: bool,
     last: bool,
 ) -> Stateful<Div> {
     let id = id.into();
     let title = title.into();
     let selector = id.clone();
-    div()
-        .id(ElementId::Name(id))
-        .debug_selector(move || selector.to_string())
-        .role(Role::Button)
-        .aria_label(title.clone())
-        .row()
-        .items_center()
-        .gap(px(12.))
-        .min_h(px(44.))
-        .py(px(8.))
-        .when(!last, |row| {
-            row.border_b_1().border_color(rgb(theme.active))
-        })
-        .cursor_pointer()
-        .hover(|row| row.bg(rgb(theme.active)))
-        .child(squircle(icon_path, fill, 24.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(theme.foreground))
-                        .child(title),
-                )
-                .children(description.map(|text| {
-                    div()
-                        .text_size(px(11.))
-                        .line_height(px(15.))
-                        .text_color(rgb(theme.subtext()))
-                        .child(text)
-                })),
-        )
-        .child(
-            div()
-                .row()
-                .items_center()
-                .gap(px(6.))
-                .flex_none()
-                .children(summary.map(|text| {
-                    div()
-                        .text_size(px(11.))
-                        .text_color(rgb(theme.subtext()))
-                        .child(text)
-                }))
-                .child(
-                    svg()
-                        .path("icons/chevron-right.svg")
-                        .size(px(14.))
-                        .flex_none()
-                        .text_color(rgb(theme.muted)),
-                ),
-        )
+    flush_row(
+        div()
+            .id(ElementId::Name(id))
+            .debug_selector(move || selector.to_string())
+            .role(Role::Button)
+            .aria_label(title.clone())
+            .row()
+            .items_center()
+            .gap(px(12.))
+            .min_h(px(44.))
+            .py(px(8.)),
+        8.,
+        first,
+        last,
+    )
+    .when(!last, |row| {
+        row.border_b_1().border_color(rgb(theme.active))
+    })
+    .cursor_pointer()
+    .hover(|row| row.bg(rgb(theme.active)))
+    .child(squircle(icon_path, fill, 24.))
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(theme.foreground))
+                    .child(title),
+            )
+            .children(description.map(|text| {
+                div()
+                    .text_size(px(11.))
+                    .line_height(px(15.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(text)
+            })),
+    )
+    .child(
+        div()
+            .row()
+            .items_center()
+            .gap(px(6.))
+            .flex_none()
+            .children(summary.map(|text| {
+                div()
+                    .text_size(px(11.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(text)
+            }))
+            .child(
+                svg()
+                    .path("icons/chevron-right.svg")
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(rgb(theme.muted)),
+            ),
+    )
 }
 
 pub(in crate::settings_window) struct Row {

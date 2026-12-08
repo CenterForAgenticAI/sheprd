@@ -1,7 +1,7 @@
 //! The composer's text shortcuts button and its popover: a search field,
-//! the shortcuts as two lines each (label, then the start of the text), and
-//! a way to the page that edits them. It grows in and fades out through
-//! `crate::motion`, reversing from where it is when toggled midway.
+//! the shortcuts as one line each (truncated to fit), and a way to the page
+//! that edits them. It grows in and fades out through `crate::motion`,
+//! reversing from where it is when toggled midway.
 
 use super::super::{
     chats::{ChatPane, Menu},
@@ -105,39 +105,72 @@ impl SheprdWindow {
         for (index, shortcut) in found(&list.shortcuts, &query).enumerate() {
             any = true;
             let pane = pane_id.clone();
+            let id = shortcut.id.clone();
             let text = shortcut.text.clone();
+            let has_title = !shortcut.title.is_empty();
+            let preview = safe_text(&one_line(&shortcut.text), 200);
             rows.push(
                 div()
                     .id(("chat-shortcut", index))
                     .debug_selector(move || format!("chat-shortcut-{index}"))
                     .flex_none()
                     .flex()
-                    .flex_col()
-                    .gap(px(1.))
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w_0()
                     .px(px(8.))
                     .py(px(4.))
                     .rounded(px(corners::SMALL))
                     .cursor_pointer()
                     .hover(|row| row.bg(rgb(theme.active)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(safe_text(&shortcut.label(), 80)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(small)
-                            .text_color(rgb(theme.subtext()))
-                            .child(safe_text(&one_line(&shortcut.text), 200)),
-                    )
+                    .when(has_title, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .max_w(px(150.))
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(safe_text(&shortcut.label(), 80)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(small)
+                                .text_color(rgb(theme.subtext()))
+                                .child(preview.clone()),
+                        )
+                    })
+                    .when(!has_title, |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(preview),
+                        )
+                    })
+                    .when(shortcut.pinned, |row| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .px(px(5.))
+                                .py(px(1.))
+                                .rounded(px(corners::SMALL))
+                                .bg(rgb(theme.active))
+                                .text_size(px(10.))
+                                .text_color(rgb(theme.subtext()))
+                                .child(fl!("chat-shortcuts-pinned")),
+                        )
+                    })
                     .when(open, |row| {
                         row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             this.toggle_chat_shortcuts(&pane, window, cx);
-                            this.use_chat_shortcut(&pane, &text, Picked::Button, window, cx);
+                            this.use_chat_shortcut(&pane, &id, &text, Picked::Button, window, cx);
                         }))
                     })
                     .into_any_element(),

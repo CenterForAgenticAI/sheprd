@@ -17,7 +17,7 @@ fn a_page_tab_zooms_and_keeps_its_zoom(cx: &mut gpui::TestAppContext) {
         let ask = |caller: &Caller, id: u64, change, cx: &mut App| zoom(caller, id, change, cx);
         let anywhere = Caller::default();
         let zoomed = ask(&anywhere, page.into(), ZoomChange::In, cx);
-        if !crate::browser::EMBEDDED {
+        if !crate::browser::embedded() {
             assert!(matches!(
                 zoomed,
                 Response::Error {

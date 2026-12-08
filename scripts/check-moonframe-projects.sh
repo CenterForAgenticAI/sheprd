@@ -5,6 +5,19 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 app="$root/crates/sheprd-gpui/moonframe"
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
+cp -R "$app/app/components" "$fixture/components"
+if [ ! -f "$fixture/components/commit-graph.luau" ]; then
+    cat > "$fixture/components/commit-graph.luau" <<'EOF'
+return component {
+	title = "Commit graph test fixture",
+	category = "Tests",
+	description = "Stub for the application-provided commit graph.",
+	build = function(_)
+		return ui.text { "Commit graph" }
+	end,
+}
+EOF
+fi
 {
     for pair in 'groups worktrees' 'details details'; do
         set -- $pair

@@ -90,6 +90,10 @@ The rows and buttons show once the app has found `sheprd-acp`, first beside its 
 
 In a Herdr 2 tab, starting a chat splits the pane in use and runs the chat beside it, so a tab can hold several chats along with plain terminals. The chat view comes back after a restart and shows in every window that shows the pane. A chat in a terminal on another machine keeps its terminal view, as does a `sheprd-acp` started by hand in a Herdr 2 pane.
 
+## Resuming an earlier session
+
+Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…** from the palette with a chat focused, to list the earlier Claude and Codex sessions of the chat's project (its Git repository and every worktree of it) on this computer, newest first. Type to filter; Enter or a click continues the session in a new chat tab beside this one. A session a chat in any window already runs is marked **Open** there, and picking it shows that chat instead. `sheprd chat resume` lists them from a shell, and `sheprd chat resume SESSION` continues one.
+
 ## Moving a terminal agent into a chat
 
 An agent running in its own CLI can move into a chat without leaving its pane or its conversation. Right-click its tab and choose **Move Agent into Chat**, run the same command from the palette with the agent's pane focused, or:
@@ -100,16 +104,22 @@ sheprd chat convert [--pane ID]
 
 The agent's CLI stops, `sheprd-acp --resume` continues the same session in its shell, and the chat opens with the conversation so far and its context window use.
 
-| Agent | Herdr 1 | Herdr 2 |
-| --- | --- | --- |
-| Claude | Yes, with its command line's flags, such as `--model` | Local conversion reads the running process's Claude session record |
-| Codex | Yes | Not yet |
-| Copilot | Yes | Not yet |
-| OpenCode | Yes | Not yet |
-| Gemini | No: Herdr reports no session for it | Not yet |
-| Pi | No: nothing shows its earlier messages yet | Not yet |
+| Agent | Herdr 1 | Herdr 2 | tmux |
+| --- | --- | --- | --- |
+| Claude | Yes, with its command line's flags, such as `--model` | Yes, with its flags | Yes, with its flags |
+| Codex | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
+| Copilot | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
+| OpenCode | Yes | Yes, with Sheprd's session integration | No: nothing reports whether it is between turns |
+| Gemini | No: Herdr reports no session for it | No | No |
+| Pi | No: nothing shows its earlier messages yet | No | No |
 
-For Herdr 1, Herdr must know the agent's session, which takes its integration: run `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then restart the agent. This does not install session reporting for Herdr 2. Herdr 2's Claude path reads `~/.claude/sessions/<pid>.json` and refuses a missing or mismatched record.
+Each backend moves an agent only with proof of the session that this agent process is running. Sheprd never guesses from the newest session:
+
+- **Herdr 1** needs Herdr's integration: run `herdr integration install claude` (or `codex`, `copilot`, `opencode`), then restart the agent.
+- **Herdr 2** reads the session that Sheprd's own integration records for the running process. Run `sheprd-acp session-install codex` (or `copilot`, `opencode`) on the machine that runs the agent, then restart the agent. Claude needs no integration: Sheprd reads `~/.claude/sessions/<pid>.json` and checks it against the process's start time.
+- **tmux** reports neither a session nor whether an agent is busy. Sheprd checks that the agent is the job in front of the pane's own shell. It reads the same Claude record, which also says whether Claude is idle. Agents that keep no such record are refused before anything is touched.
+
+A refusal leaves the agent running. Missing or mismatched evidence is a refusal.
 
 Only an idle agent moves. The agent is stopped with Ctrl+C alone, so nothing in its input is submitted, but text in its input is lost and whatever it ran in the background stops with it. If it has not stopped after 30 seconds, the move gives up and the agent keeps running.
 
@@ -117,21 +127,35 @@ The move continues the same session: nothing is sent to the agent as a new promp
 
 Limits:
 
-- Herdr 1 conversion supports this machine or an SSH host, not Windows. Herdr 2 conversion is local; remote native chat attachment is not supported.
+- Conversion works on this machine and on SSH hosts in all three backends. Herdr 2 and tmux also convert on saved cloud and WSL hosts. On another host, its own `sheprd-acp` reads the agent's process and records there. Windows is not supported.
+- In a tmux pane, `sheprd chat convert` returns once the move has started. A refusal, such as for an agent mid-turn, appears in the window afterwards instead of as exit 6.
 - Claude's flags carry over, including `--dangerously-skip-permissions`. Other agents start with their default model and permissions, which the composer can change.
 - Claude and Codex show the last 8 MiB of their logs. Older messages stay in the agent's context.
 
 ## Chats after a reboot
 
-When Herdr restores its panes after a reboot or a server restart, a pane that ran a chat comes back as a shell in the chat's folder. Sheprd continues those chats itself: it types `sheprd-acp --resume <session> <agent>` into the restored shell, once, when that shell sits idle at its prompt in the chat's folder, and the chat view attaches with its earlier messages.
+A chat continues its agent's session after a reboot or after the program that ran it was lost, on every terminal backend. The chat comes back in its pane with its earlier messages. A chat you closed or quit stays closed, and Sheprd never starts a second agent on a session whose agent still runs.
+
+| | Herdr 1 | Herdr 2 | tmux |
+| --- | --- | --- | --- |
+| After a reboot | Yes | Yes | Yes |
+| After its server or core stopped | Yes | Yes | Yes |
+| After only the chat program was lost | No | Yes | No |
+| Hosts | This machine, macOS and Linux | Wherever Sheprd connects to Herdr 2 | This machine and SSH hosts |
+| With the desktop closed | No | Yes, for this machine, through the phone service | Yes, for this machine, through the phone service |
+
+**Herdr 1.** When Herdr restores its panes, a pane that ran a chat comes back as a shell in the chat's folder. Sheprd types `sheprd-acp --resume <session> <agent>` into that shell, once, when it sits idle at its prompt in the chat's folder.
+
+**Herdr 2.** Herdr 2 keeps a lost chat's terminal and starts a shell in it. Sheprd starts the chat again in a new terminal in the same place in the tab, with the same folder, agent arguments, and launch environment. It does so only once the old agent and the tools it started have ended. The old shell keeps running, outside the tab. To continue a chat yourself in that shell, run `sheprd-acp restore "$HERDR_ACP_ENDPOINT"` there.
+
+**tmux.** Opening a chat's pane again after a reboot, or after Sheprd's tmux server stopped, starts the chat again in its pane. While Sheprd runs, an open pane does this within a few seconds. Sheprd waits up to 10 seconds for the old agent and its tools to end, and leaves the chat closed if they still run. A chat that fails to continue is not tried again until the next reboot or server stop. Shells reopen in the folder they were last in.
 
 Limits:
 
-- Only Herdr 1 on this machine, on macOS and Linux. Windows, SSH hosts, WSL, cloud machines, and a daemon behind a custom socket are not continued.
-- Herdr 2 chats are not continued yet.
-- Only the built-in agents started without extra agent arguments. Custom commands, and a chat that kept Claude's flags, are not continued.
-- A chat Sheprd never saw live, or one started with `--cwd` in another folder, is not continued.
-- `[chat.env]` variables are not set again, since typing them would show them on screen.
+- Only the built-in agents. Custom commands are not continued.
+- Herdr 1: SSH hosts, Windows, WSL, cloud machines, and a daemon behind a custom socket are not continued. Neither is a chat that kept Claude's flags or other agent arguments, a chat Sheprd never saw live, or one started with `--cwd` in another folder.
+- Herdr 1 and tmux: `[chat.env]` variables are not set again.
+- Herdr 2: a chat converted from a terminal agent is not continued while the terminal's own shell still runs. On Windows, a tool that the old agent started may still run beside the new one.
 
 ## Reading a chat
 
@@ -191,6 +215,7 @@ Every part of the note is a template you can replace. Copy the built-in file fro
 | `terminal.md` | In the chat view of the agent's terminal pane |
 | `remote.md` | Anywhere else that cannot open the agent's files, such as the desktop app over SSH |
 | `phone.md` | In the iPhone and iPad app or the phone web app |
+| `space-name.md` | Background naming of a space (automatic after an agent turn when **Settings > Chat > Automatically rename spaces** / `[chat] auto_rename_spaces` is on, waiting up to 3 round trips if the agent replies `NONE`, or manual **Ask Claude** in Rename workspace); accepts `{{ context }}` (built-in copy in `crates/sheprd-chat-protocol/prompts/space-name.md`) |
 
 `{{ name }}` is replaced by a value:
 

@@ -43,8 +43,20 @@ sealed class LiveRequest {
 
     data class AgentControl(val allowed: Boolean) : LiveRequest()
 
+    /**
+     * The answer to the [LiveEvent.Drive] of [id]: [outcome] is
+     * `control::phone::Outcome` there, its fields beside `type` and `id`.
+     */
+    data class Driven(val id: Long, val outcome: JsonObject) : LiveRequest()
+
     fun toJsonObject(): JsonObject = buildJsonObject {
         when (this@LiveRequest) {
+            is Driven -> {
+                put("type", "driven")
+                put("id", id)
+                for ((key, value) in outcome) put(key, value)
+            }
+
             is Subscribe -> {
                 put("type", "subscribe")
                 putView(view)
@@ -61,6 +73,7 @@ sealed class LiveRequest {
                     })
                 }
                 if (background) put("background", true)
+                if (view is LiveView.Chat) put("auth", true)
                 // After the first `home`, only what changed; [LiveHome]
                 // reads each back as a whole home.
                 if (view is LiveView.Home) put("changes", true)
@@ -192,6 +205,18 @@ sealed class LiveEvent {
     @Serializable
     data class Bye(val reason: String) : LiveEvent()
 
+    /**
+     * An agent on the computer drives this app (`sheprd phone`); answered
+     * with `driven` and the same [id]. Only the fields the app acts on.
+     */
+    @Serializable
+    data class Drive(
+        val id: Long,
+        val command: String,
+        val computer: String? = null,
+        val to: JsonObject? = null,
+    ) : LiveEvent()
+
     object Serializer : JsonContentPolymorphicSerializer<LiveEvent>(LiveEvent::class) {
         override fun selectDeserializer(element: JsonElement) =
             when (val t = element.jsonObject["type"]?.jsonPrimitive?.content) {
@@ -204,6 +229,7 @@ sealed class LiveEvent {
                 "reload" -> Reload.serializer()
                 "error" -> ErrorEvent.serializer()
                 "bye" -> Bye.serializer()
+                "drive" -> Drive.serializer()
                 else -> throw IllegalArgumentException("Unknown live event type: $t")
             }
     }
@@ -231,6 +257,9 @@ sealed class ChatCommand {
     data class SetAutoAccept(val on: Boolean) : ChatCommand()
     data class StopActivity(val callId: String) : ChatCommand()
     data class SetAgent(val agent: String) : ChatCommand()
+    data class StartAuth(val methodId: String) : ChatCommand()
+    data class SubmitAuthCode(val value: String) : ChatCommand()
+    data object CancelAuth : ChatCommand()
 
     fun toJsonObject(): JsonObject = buildJsonObject {
         when (this@ChatCommand) {
@@ -239,6 +268,13 @@ sealed class ChatCommand {
                 put("text", text)
                 put("attachments", buildJsonArray {
                     for (id in attachments) add(buildJsonObject { put("path", id) })
+                })
+                // The daemon sets the device and connection itself; `suggests` says this app
+                // shows an agent's `::next` suggestion as a button.
+                put("origin", buildJsonObject {
+                    put("device", "phone_app")
+                    put("via", "other")
+                    put("suggests", true)
                 })
             }
 
@@ -302,6 +338,18 @@ sealed class ChatCommand {
                 put("command", "set_agent")
                 put("agent", agent)
             }
+
+            is StartAuth -> {
+                put("command", "start_auth")
+                put("method_id", methodId)
+            }
+
+            is SubmitAuthCode -> {
+                put("command", "submit_auth_code")
+                put("value", value)
+            }
+
+            is CancelAuth -> put("command", "cancel_auth")
         }
     }
 }

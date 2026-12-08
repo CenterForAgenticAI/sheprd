@@ -34,6 +34,7 @@ mod hierarchy;
 mod host_mark;
 mod mark_sizes;
 mod pane_names;
+mod pause_remote_hosts;
 mod row_text;
 mod shared_checkout;
 mod shared_mark;

@@ -13,6 +13,7 @@ mod guard;
 mod handshake;
 mod history;
 mod identity;
+mod install;
 mod keys;
 mod legitimate_load;
 mod lockout;

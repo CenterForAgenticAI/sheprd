@@ -373,6 +373,11 @@ pub(super) fn muted(key: &str, size: f32, theme: &Theme) -> Div {
     crate::icons::muted(theme, size).debug_selector(|| format!("muted-{key}"))
 }
 
+/// A workspace owned by the Herdr desktop app and read-only here.
+pub(super) fn read_only(key: &str, size: f32, theme: &Theme) -> Stateful<Div> {
+    row::read_only_mark(key, size, theme)
+}
+
 /// The branch glyph a linked worktree standing alone leads its name with,
 /// in the hue its icon carries. These rows have no avatar slot, so every
 /// other icon draws nothing.
@@ -393,12 +398,11 @@ pub(super) fn dirty(key: &str, size: f32, theme: &Theme) -> Div {
     crate::icons::uncommitted(theme, size).debug_selector(|| format!("dirty-{key}"))
 }
 
-/// The row's `+additions -deletions`, colored or muted, and the width it
-/// needs at `glyph`.
+/// The row's `+additions -deletions` and the width it needs at `glyph`.
 pub(super) fn counts(key: &str, counts: &Counts, glyph: f32, colors: (u32, u32)) -> (f32, Div) {
     let glyphs = counts.glyphs();
     let element = div()
-        .debug_selector(|| format!("pr-{key}"))
+        .debug_selector(|| format!("counts-{key}"))
         .flex()
         .gap(px(glyph))
         .child(

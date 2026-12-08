@@ -65,6 +65,7 @@ pub(super) fn ask(
             "A dialog is open in the window; close it first",
         );
     }
+    view.menu.opened_without_user_gesture = true;
     super::super::work::bring_forward(window, cx);
     Response::Host {
         reply: Reply::Update {
@@ -96,6 +97,19 @@ pub(super) fn ask_all(
     super::super::work::bring_forward(window, cx);
     Response::Host {
         reply: Reply::UpdateAll { targets, skipped },
+    }
+}
+
+/// `host setup`: opens the setup window, which reads each host before the
+/// user picks and confirms what installs there.
+pub(super) fn ask_setup(
+    view: &mut SheprdWindow,
+    window: &mut Window,
+    cx: &mut Context<SheprdWindow>,
+) -> Response {
+    let hosts = view.open_host_setup(window, cx);
+    Response::Host {
+        reply: Reply::Setup { hosts },
     }
 }
 

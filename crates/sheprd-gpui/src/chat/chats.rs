@@ -7,6 +7,7 @@ mod diagnostics;
 mod diagrams;
 mod history;
 mod input;
+mod remeasure;
 mod retry;
 mod room;
 
@@ -55,6 +56,8 @@ pub(crate) enum Menu {
     Shortcuts,
     /// The automations that can run on this chat's pull request.
     Automations,
+    /// Earlier sessions of the chat's project, from `/resume`.
+    Resume,
 }
 
 pub(crate) struct ChatPane {
@@ -113,6 +116,9 @@ pub(crate) struct ChatPane {
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
+    pub(crate) rail_state: super::rail_state::RailPanelState,
+    /// The `/resume` picker's project folders, found when it opens.
+    pub(crate) resume: super::resume::Picker,
     /// A read-only overlay owns the keyboard without installing an input handler.
     pub(crate) read_only_focus: Option<FocusHandle>,
     retry_at: Option<Instant>,
@@ -271,7 +277,9 @@ impl ChatPane {
             #[cfg(feature = "integration-test")]
             preview: false,
             rail: true,
+            resume: Default::default(),
             rail_folds: Default::default(),
+            rail_state: Default::default(),
             read_only_focus: None,
             retry_at: None,
             running: Default::default(),
@@ -332,16 +340,20 @@ impl ChatPane {
         self.generation
     }
 
-    /// Queues `command` for the program. It waits for its acknowledgement
-    /// either way, so a command sent while reconnecting goes out with the
-    /// next connection.
-    pub(crate) fn send(&mut self, command: Command) -> Result<()> {
+    /// Queues `command` for the program and returns its correlation id. It
+    /// waits for its acknowledgement either way, so a command sent while
+    /// reconnecting goes out with the next connection.
+    pub(crate) fn send(&mut self, command: Command) -> Result<sheprd_chat_protocol::CommandId> {
         let message = self.session.submit(command)?;
+        let ClientMessage::Command { id, .. } = &message else {
+            return Err(Error::NotAttached);
+        };
+        let id = *id;
         let Some((_, link)) = &self.link else {
-            return Ok(());
+            return Ok(id);
         };
         match link.send(message) {
-            Err(Error::NotAttached) | Ok(()) => Ok(()),
+            Err(Error::NotAttached) | Ok(()) => Ok(id),
             Err(error) => Err(error),
         }
     }
@@ -439,8 +451,10 @@ impl ChatPane {
             self.sync_view();
         }
         if changed {
-            let busy = self.session.transcript().running().total() > 0;
-            self.rail_folds.follow(busy, crate::motion::now());
+            let transcript = self.session.transcript();
+            self.rail_state.retain_panels(&transcript.rail_panels);
+            self.rail_folds
+                .follow(transcript.running().total() > 0, crate::motion::now());
         }
         if shown && self.should_auto_load_history() {
             changed |= self.load_earlier_history();
@@ -658,6 +672,9 @@ pub(crate) struct Chats {
     pub(crate) brief: Option<super::brief::Brief>,
     /// The terminal agent moving into a chat, one at a time.
     pub(crate) converting: Option<super::convert::Job>,
+    /// The session the chat being started by the call in progress
+    /// continues; set only around one start, as `brief` is.
+    pub(crate) resume: Option<super::resume::Resume>,
     /// The herdr-core agent moving into a chat, one at a time with the above.
     pub(crate) converting_core: Option<super::convert::CoreJob>,
     /// Last attachment decision logged for the daemon's focused pane.
@@ -680,14 +697,11 @@ pub(crate) struct Chats {
     measured_locale: Option<sheprd_i18n::Locale>,
     measured_width: (u16, bool),
     /// Chat pages opened so far, which numbers the next one.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) opened_pages: u64,
     /// Pages of panes no longer attached, for the window to close.
-    #[cfg(any(target_os = "macos", windows))]
     closed_pages: Vec<crate::browser::TabId>,
     /// The chat pages the window presented this frame, for the check that
     /// asks for a frame when they moved.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) presented: std::rc::Rc<std::cell::RefCell<Vec<crate::browser::TabId>>>,
     panes: Vec<ChatPane>,
     /// Chats let go only for room, kept to show again at once.
@@ -752,77 +766,6 @@ impl Chats {
         pane.rail = false;
         self.panes = vec![pane];
         Ok(())
-    }
-
-    /// Measures every list's rows again once the layout they are drawn in
-    /// changed, since each layout gives a row its own height. Says whether
-    /// it did.
-    pub(crate) fn relayout(&mut self, layout: crate::config::ChatLayoutMode) -> bool {
-        if self.measured == layout {
-            return false;
-        }
-        self.measured = layout;
-        for pane in &self.panes {
-            pane.list.remeasure();
-        }
-        true
-    }
-
-    /// Measures every list's rows again once a code default that changes
-    /// their height changed, and prepares their text again once the rule
-    /// for showing a long message as a file did. Says whether it did.
-    pub(crate) fn recode(&mut self, chat: &crate::config::chat::ChatConfig) -> bool {
-        let mut changed = false;
-        let rule = chat.long_message();
-        for pane in &mut self.panes {
-            if pane.prepared.set_long_message(rule) {
-                pane.refresh_text();
-                pane.list.remeasure();
-                changed = true;
-            }
-        }
-        let code = (chat.wrap_code, chat.code_line_numbers, chat.render_html);
-        if self.measured_code == code {
-            return changed;
-        }
-        self.measured_code = code;
-        for pane in &self.panes {
-            pane.list.remeasure();
-        }
-        true
-    }
-
-    /// Prepares every pane's text again once the shown language changed:
-    /// labels such as a question's heading or a cut answer's note are
-    /// written into the prepared bodies and their selectable text. Says
-    /// whether it did.
-    pub(crate) fn relocale(&mut self, locale: Option<sheprd_i18n::Locale>) -> bool {
-        if self.measured_locale == locale {
-            return false;
-        }
-        // The first locale seen prepared nothing yet in another language.
-        let first = self.measured_locale.is_none();
-        self.measured_locale = locale;
-        if first {
-            return false;
-        }
-        for pane in &mut self.panes {
-            pane.prepared.forget_text();
-            pane.refresh_text();
-            pane.list.remeasure();
-        }
-        true
-    }
-
-    pub(crate) fn rewidth(&mut self, width: (u16, bool)) -> bool {
-        if self.measured_width == width {
-            return false;
-        }
-        self.measured_width = width;
-        for pane in &self.panes {
-            pane.list.remeasure();
-        }
-        true
     }
 
     /// Moves each list a frame's step toward its end while it follows a
@@ -933,7 +876,6 @@ impl Chats {
     }
 
     /// Chat pages whose panes went away.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn take_closed_pages(&mut self) -> Vec<crate::browser::TabId> {
         std::mem::take(&mut self.closed_pages)
     }

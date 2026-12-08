@@ -5,6 +5,7 @@
 // i18n: migrated
 mod install;
 mod keys;
+pub(crate) use keys::explicit_confirmation;
 
 use super::{MENU_MARGIN, Page, WorkspaceAction, devices::rail};
 use crate::direction::Logical;
@@ -12,9 +13,9 @@ use crate::i18n::fl;
 use crate::{SheprdWindow, actions, fonts::StyledFont};
 use gpui::{prelude::*, *};
 
-/// How far past its panel a popover counts as covering, for the Windows
-/// pages that hide under it.
-#[cfg(any(windows, test, feature = "integration-test"))]
+/// How far past its panel a popover counts as covering, for the Windows and
+/// Linux pages that hide under it.
+#[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 const COVER_MARGIN: f32 = 8.;
 
 impl SheprdWindow {
@@ -32,6 +33,9 @@ impl SheprdWindow {
         }
         self.menu.reset();
         self.apply_shared_theme(cx);
+        if self.theme.contrast != self.config.contrast.or_system() {
+            self.apply_system_theme(cx);
+        }
         self.menu.endpoint_target = (
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
@@ -77,6 +81,9 @@ impl SheprdWindow {
         }
         self.menu.reset();
         self.apply_shared_theme(cx);
+        if self.theme.contrast != self.config.contrast.or_system() {
+            self.apply_system_theme(cx);
+        }
         let focus = return_focus.or(section);
         window.focus(focus.as_ref().unwrap_or(&self.focus), cx);
         cx.notify();
@@ -743,6 +750,7 @@ impl SheprdWindow {
             Page::Host
                 | Page::RenameDevice
                 | Page::ForwardPort
+                | Page::DeviceRoute
                 | Page::DeviceTags
                 | Page::DeviceTheme
                 | Page::RemoveDevice
@@ -806,10 +814,10 @@ impl SheprdWindow {
         } else {
             panel = panel.child(self.render_release_notes(cx));
         }
-        // On Windows pages sit above everything GPUI draws, so the menu says
-        // what it covers: a dimmed dialog covers the window, a popover its
-        // panel. Tests and native checks read it to find the menu.
-        #[cfg(any(windows, test, feature = "integration-test"))]
+        // On Windows and Linux pages sit above everything GPUI draws, so the
+        // menu says what it covers: a dimmed dialog covers the window, a
+        // popover its panel. Tests and native checks read it to find the menu.
+        #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         let panel = {
             let cover = self.menu.cover.clone();
             if dims {

@@ -27,6 +27,7 @@ pub(crate) mod join;
 pub(crate) mod joins;
 pub(crate) mod plain;
 mod remote;
+pub(crate) mod restart;
 pub(crate) mod saved;
 
 pub use error::Error;
@@ -86,6 +87,10 @@ pub(crate) struct Link {
     retry_merge: bool,
     /// The host it last proved to be.
     host: Option<String>,
+    /// `(proven_host, verified_frontier_heads)` saved when a paginated pull
+    /// paused at `MAX_SYNC_ROUNDS` or hit a transient error mid-pull, so the
+    /// next retry resumes past already-verified pages instead of restarting.
+    pub(super) pull_resume: Option<(String, Vec<String>)>,
     pub(crate) standing: Standing,
     /// The fleet it is a member of, while this computer is in none.
     pub(crate) offer: Option<join::Offer>,
@@ -144,6 +149,7 @@ impl Link {
         self.standing = standing;
         self.heads = heads;
         self.synced = synced;
+        self.pull_resume = None;
     }
 
     /// Starts over, as for a machine never asked; a sync running for it
@@ -730,7 +736,7 @@ impl Fleet {
         started
     }
 
-    fn set_acting(cx: &mut App, id: &str, acting: bool) {
+    pub(super) fn set_acting(cx: &mut App, id: &str, acting: bool) {
         cx.update_global::<Self, _>(|this, _| {
             if acting {
                 this.acting.insert(id.to_owned());
@@ -739,6 +745,14 @@ impl Fleet {
             }
         });
         cx.refresh_windows();
+    }
+
+    pub(super) fn resync_machine(cx: &mut App, id: &str) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        Self::set_link(cx, id, |link| link.restart());
+        Self::tick(cx);
     }
 }
 

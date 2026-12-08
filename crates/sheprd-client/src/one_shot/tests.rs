@@ -15,6 +15,10 @@ fn claude_runs_with_no_tools_mcp_servers_project_settings_or_session() {
             .windows(2)
             .any(|pair| pair[0] == "--setting-sources" && pair[1] == "user")
     );
+    let stdin = claude_stdin_args();
+    assert_eq!(stdin.len() + 1, claude.len());
+    assert_eq!(&claude[..stdin.len()], stdin.as_slice());
+    assert_eq!(claude.last().unwrap(), "Summarize");
 }
 
 #[cfg(unix)]

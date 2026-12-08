@@ -9,7 +9,7 @@ mod catalog;
 #[cfg(feature = "coder")]
 pub(super) mod coder;
 pub(crate) use add_device::enter;
-mod discover;
+pub(crate) mod discover;
 mod error;
 mod fleet_choice;
 mod host_key;

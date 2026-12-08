@@ -22,11 +22,15 @@ fn hold_shortcuts(cx: &mut TestAppContext) {
                         id: "a".into(),
                         title: "Carry on".into(),
                         text: "Please continue".into(),
+                        uses: 0,
+                        pinned: false,
                     },
                     TextShortcut {
                         id: "b".into(),
                         title: String::new(),
                         text: "Explain what you changed".into(),
+                        uses: 0,
+                        pinned: false,
                     },
                 ],
                 10,
@@ -216,4 +220,112 @@ fn an_empty_list_says_so_in_the_popover(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-shortcuts-none").is_some());
     assert!(cx.debug_bounds("chat-shortcuts-edit").is_some());
+}
+
+#[gpui::test]
+fn using_a_shortcut_moves_the_most_used_to_the_top(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+
+    // Click the second shortcut in the slash list: it rises to the top.
+    cx.simulate_input("/");
+    poll(&view, &program, cx);
+    click(cx, "chat-shortcut-completion-1");
+    assert_eq!(
+        next_command(&mut stream),
+        prompt("Explain what you changed")
+    );
+    let ids = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Store::current(cx)
+                .shortcuts
+                .iter()
+                .map(|shortcut| (shortcut.id.clone(), shortcut.uses))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(ids(cx), [("b".into(), 1), ("a".into(), 0)]);
+
+    // Use `a` twice from the popover: it overtakes `b`.
+    for _ in 0..2 {
+        click(cx, "chat-shortcuts");
+        poll(&view, &program, cx);
+        cx.simulate_input("carry");
+        poll(&view, &program, cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(next_command(&mut stream), prompt("Please continue"));
+    }
+    assert_eq!(ids(cx), [("a".into(), 2), ("b".into(), 1)]);
+}
+
+#[gpui::test]
+fn popover_shortcuts_stay_one_line_and_truncate_within_width(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Store::hold(
+            cx,
+            TextShortcuts::new(
+                [
+                    TextShortcut {
+                        id: "short".into(),
+                        title: "Go".into(),
+                        text: "Continue".into(),
+                        uses: 0,
+                        pinned: false,
+                    },
+                    TextShortcut {
+                        id: "long-titled".into(),
+                        title: "Very long shortcut title that must truncate cleanly".into(),
+                        text: "Pull main; merge main to this branch, commit, push, fix CI, and keep looping until green".into(),
+                        uses: 0,
+                        pinned: true,
+                    },
+                    TextShortcut {
+                        id: "long-untitled".into(),
+                        title: String::new(),
+                        text: "Explain every single change you made across the repository in clear bullet points".into(),
+                        uses: 0,
+                        pinned: false,
+                    },
+                ],
+                10,
+            ),
+        );
+    });
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+
+    let popover = cx.debug_bounds("chat-shortcuts-popover").unwrap();
+    // Pinned shortcuts sort first, followed by unpinned shortcuts in order.
+    let long_titled = cx.debug_bounds("chat-shortcut-0").unwrap();
+    let short = cx.debug_bounds("chat-shortcut-1").unwrap();
+    let long_untitled = cx.debug_bounds("chat-shortcut-2").unwrap();
+
+    for (name, row) in [
+        ("long-titled", long_titled),
+        ("short", short),
+        ("long-untitled", long_untitled),
+    ] {
+        assert!(
+            row.size.height <= gpui::px(32.),
+            "{name} should fit on one line, got height {:?}",
+            row.size.height
+        );
+        assert!(
+            (row.size.height - short.size.height).abs() <= gpui::px(1.),
+            "{name} height {:?} should match single-line row {:?}",
+            row.size.height,
+            short.size.height
+        );
+        assert!(
+            row.right() <= popover.right(),
+            "{name} right {:?} overflowed popover {:?}",
+            row.right(),
+            popover.right()
+        );
+    }
 }

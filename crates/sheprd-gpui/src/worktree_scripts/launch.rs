@@ -74,12 +74,14 @@ pub(crate) fn core_argv(kind: ScriptKind) -> Vec<String> {
     ["/bin/sh", shell, line].map(str::to_owned).to_vec()
 }
 
-/// The `tab.create` a script runs in, labelled after its kind.
+/// The `tab.create` a script runs in, labelled after its kind, brought to
+/// the front when `focus`.
 pub(crate) fn tab_params(
     workspace: &str,
     checkout: &Checkout,
     kind: ScriptKind,
     script: &str,
+    focus: bool,
 ) -> Value {
     let env: serde_json::Map<String, Value> = env(checkout, script)
         .into_iter()
@@ -89,7 +91,7 @@ pub(crate) fn tab_params(
         "workspace_id": workspace,
         "cwd": checkout.path,
         "label": kind.name(),
-        "focus": true,
+        "focus": focus,
         "env": env,
     })
 }

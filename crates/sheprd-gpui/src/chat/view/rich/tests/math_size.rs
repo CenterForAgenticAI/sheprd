@@ -17,6 +17,7 @@ fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
             Source::Math {
                 source: "x".into(),
                 mode: crate::chat::rich::MathMode::Inline,
+                scale: Scale::ONE,
             },
         );
         for job in visuals.jobs(&MathStyle::of(&view.theme, &view.config.ui)) {
@@ -32,7 +33,7 @@ fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
         }
         let full = view.chat_text_size();
         let width = |size: f32| {
-            view.rich_math(math, "x", &visuals, true, size, cx)
+            view.rich_math(math, "x", &visuals, Some(Scale::ONE), size, cx)
                 .style()
                 .size
                 .width
@@ -44,5 +45,20 @@ fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
             Some(px(22.).into()),
             "half the text, half the formula"
         );
+        // A formula drawn at twice the text, as `:huge` asks, is shown as
+        // drawn rather than stretched.
+        let huge = view
+            .rich_math(
+                math,
+                "x",
+                &visuals,
+                Some(Scale::of(None, Some(Size::Huge))),
+                full * 2.,
+                cx,
+            )
+            .style()
+            .size
+            .width;
+        assert_eq!(huge, Some(px(42.).into()));
     });
 }

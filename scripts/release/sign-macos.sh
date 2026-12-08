@@ -22,6 +22,8 @@ for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD APPLE_API_PR
     [[ -n ${!name:-} ]] || fail "Required environment variable: $name"
 done
 [[ $MACOS_SIGNING_IDENTITY == 'Developer ID Application: '* ]] || fail 'A Developer ID Application identity is required'
+apple_retry_delay=${APPLE_RETRY_DELAY:-30}
+[[ $apple_retry_delay =~ ^[0-9]{1,3}$ ]] || fail 'APPLE_RETRY_DELAY must be whole seconds'
 command -v jq >/dev/null || fail 'jq required'
 out=$(cd -- "$3" && pwd)/Sheprd-$1-universal-apple-darwin.dmg
 update=${out%/*}/sheprd-$1-macos-universal.app.tar.gz
@@ -88,8 +90,8 @@ ditto "$2" "$app"
 [[ $(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist") == 14.2 ]] || fail 'App minimum OS mismatch'
 [[ $(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist") == sheprd ]] || fail 'App executable mismatch'
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == so.pen.herdr-gpui ]] || fail 'App signing identity mismatch'
-helpers=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby herdr-core
-    herdr-acp herdr-remote-control herdr-automate herdr-nearby)
+helpers=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby
+    herdr-core herdr-acp herdr-remote-control herdr-automate herdr-nearby)
 for executable in sheprd "${helpers[@]}"; do
     for arch in arm64 x86_64; do
         lipo "$app/Contents/MacOS/$executable" -verify_arch "$arch"
@@ -97,30 +99,47 @@ for executable in sheprd "${helpers[@]}"; do
 done
 # Nested code is signed before the app that seals it. sheprd-acp, a command
 # line program, sheprd-remote-control, the remote control daemon,
-# sheprd-automate, the automation daemon, sheprd-nearby, the Bluetooth helper
+# sheprd-automate, the automation daemon, sheprd-notify, the notification
+# daemon, sheprd-nearby, the Bluetooth helper
 # (the app is not sandboxed, so Bluetooth needs no entitlement; the app's
 # usage description covers it), and herdr-core, the Herdr 2 daemon (fetched
 # pinned, re-signed here so the bundle notarizes), need none of the app's
 # entitlements.
+# codesign --timestamp contacts Apple's timestamp server, which can drop
+# connections briefly; retry those calls before failing the release.
+sign_with_timestamp() {
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        codesign "$@" && return 0
+        ((attempt < 5)) || break
+        echo "codesign failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
+        sleep "$apple_retry_delay"
+    done
+    return 1
+}
 for executable in "${helpers[@]}"; do
-    codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$app/Contents/MacOS/$executable"
+    sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --timestamp "$app/Contents/MacOS/$executable"
 done
-codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app/Contents/MacOS/sheprd"
-codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app"
+if [[ -d "$app/Contents/PlugIns/SheprdShare.appex" ]]; then
+    for arch in arm64 x86_64; do
+        lipo "$app/Contents/PlugIns/SheprdShare.appex/Contents/MacOS/SheprdShare" -verify_arch "$arch"
+    done
+    sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/SheprdShare.entitlements" --timestamp "$app/Contents/PlugIns/SheprdShare.appex"
+fi
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app/Contents/MacOS/sheprd"
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --options runtime --entitlements "$release_root/assets/macos/Sheprd.entitlements" --timestamp "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 # The same identity and hardened runtime, and no entitlements. They are never
 # quarantined, as they reach a Mac over SSH, so they are not notarized.
 for executable in ${standalone[@]+"${standalone[@]}"}; do
     # A fixed identifier, not one from the versioned file name, so macOS
     # knows every release's build as the same program.
-    codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --identifier "org.sheprd.$(basename "$executable" | sed -E 's/^sheprd-//; s/-[0-9]{8}\.[0-9]+-.*$//')" --options runtime --timestamp "$executable"
+    sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --identifier "org.sheprd.$(basename "$executable" | sed -E 's/^sheprd-//; s/-[0-9]{8}\.[0-9]+-.*$//')" --options runtime --timestamp "$executable"
     codesign --verify --strict --verbose=2 "$executable"
 done
 # Apple's notary and ticket services drop connections now and then ("The
 # network connection was lost"). Retry those calls; a rejected submission
 # still fails below, because notarytool exits 0 and jq checks the status.
-apple_retry_delay=${APPLE_RETRY_DELAY:-30}
-[[ $apple_retry_delay =~ ^[0-9]{1,3}$ ]] || fail 'APPLE_RETRY_DELAY must be whole seconds'
 apple() {
     local attempt
     for attempt in 1 2 3 4 5 6 7 8 9 10; do
@@ -150,7 +169,7 @@ for attempt in 1 2 3 4 5; do
     echo "hdiutil create failed (attempt $attempt of 5); retrying in ${apple_retry_delay}s" >&2
     sleep "$apple_retry_delay"
 done
-codesign --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$tmp/Sheprd.dmg"
+sign_with_timestamp --force --sign "$MACOS_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$tmp/Sheprd.dmg"
 notarize "$tmp/Sheprd.dmg"
 apple stapler staple "$tmp/Sheprd.dmg"
 apple stapler validate "$tmp/Sheprd.dmg"

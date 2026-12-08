@@ -159,13 +159,117 @@ fn a_browser_sign_in_that_waits_is_explained_once() {
          If no page opened, run `gemini` once to sign in."
     );
     assert_eq!(harness.session.next_tick(), None, "said once");
+    assert!(
+        harness.session.transcript().auth.is_some(),
+        "interactive auth card offered while browser sign-in waits"
+    );
     harness
         .session
         .tick(due + std::time::Duration::from_secs(60));
     assert_eq!(harness.notices().len(), 1);
-    // Finishing the sign-in opens the session as before.
+    // Finishing the sign-in clears the auth card, replaces the wait notice
+    // while the session opens, then settles it once the session is ready.
     harness.respond(auth, Value::Null);
-    assert!(harness.last_request("session/new")["id"].as_i64().unwrap() != first_new);
+    assert!(harness.session.transcript().auth.is_none());
+    let retry_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    assert_ne!(retry_new, first_new);
+    assert_eq!(
+        harness.notices(),
+        vec![(
+            NoticeLevel::Info,
+            "Signed in to Gemini. Starting session…".to_owned(),
+        )]
+    );
+    harness.respond(retry_new, json!({"sessionId": "gemini-after-login"}));
+    assert_eq!(harness.transcript().status, Status::Idle);
+    assert_eq!(
+        harness.notices(),
+        vec![(NoticeLevel::Info, "Signed in to Gemini.".to_owned())]
+    );
+}
+
+#[test]
+fn a_session_open_failure_after_sign_in_settles_the_progress_notice() {
+    let mut harness = harness_with(gemini_config());
+    harness.session.start();
+    let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init_id, gemini_init_result());
+    let first_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.fail(first_new, wire::Error::auth_required());
+    let auth = harness.last_request("authenticate")["id"].as_i64().unwrap();
+    let due = harness.session.next_tick().expect("the wait is timed");
+    harness.session.tick(due);
+
+    harness.respond(auth, Value::Null);
+    assert_eq!(
+        harness.notices(),
+        vec![(
+            NoticeLevel::Info,
+            "Signed in to Gemini. Starting session…".to_owned(),
+        )]
+    );
+
+    let retry_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.fail(retry_new, wire::Error::internal_error());
+    assert_eq!(harness.notices().len(), 2);
+    assert_eq!(
+        harness.notices()[0],
+        (NoticeLevel::Info, "Signed in to Gemini.".to_owned())
+    );
+    assert_eq!(harness.notices()[1].0, NoticeLevel::Error);
+}
+
+#[test]
+fn antigravity_browser_sign_in_reports_completion() {
+    let mut harness = harness_with(Config {
+        agent: "Antigravity".to_owned(),
+        antigravity_auth_method: Some("oauth-google".to_owned()),
+        harness: Some(Agent::Antigravity),
+        login_hint: Some("run `agy acp --login` to sign in with Google".to_owned()),
+        ..config()
+    });
+    harness.session.start();
+    let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(
+        init_id,
+        json!({
+            "protocolVersion": 1,
+            "agentCapabilities": {"loadSession": true},
+            "authMethods": [
+                {"id": "oauth-google", "name": "Google"}
+            ]
+        }),
+    );
+
+    let auth = harness.last_request("authenticate")["id"].as_i64().unwrap();
+    let due = harness.session.next_tick().expect("the wait is timed");
+    harness.session.tick(due);
+    assert_eq!(
+        harness.notices(),
+        vec![(
+            NoticeLevel::Info,
+            "Antigravity is waiting for you to finish signing in, in the browser page it opened. \
+             If no page opened, run `agy acp --login` to sign in with Google."
+                .to_owned(),
+        )]
+    );
+
+    harness.respond(auth, Value::Null);
+    assert_eq!(
+        harness.notices(),
+        vec![(
+            NoticeLevel::Info,
+            "Signed in to Antigravity. Starting session…".to_owned(),
+        )]
+    );
+
+    let new_session = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.respond(new_session, json!({"sessionId": "agy-1"}));
+    assert_eq!(harness.transcript().status, Status::Idle);
+    assert_eq!(
+        harness.notices(),
+        vec![(NoticeLevel::Info, "Signed in to Antigravity.".to_owned())]
+    );
 }
 
 #[test]
@@ -222,4 +326,19 @@ fn a_non_browser_auth_method_does_not_explain_a_browser_wait() {
             .tick(std::time::Instant::now() + std::time::Duration::from_secs(60));
         assert!(harness.notices().is_empty());
     }
+}
+
+#[test]
+fn saving_a_gemini_api_key_switches_auth_method_off_oauth() {
+    let mut harness = harness_with(gemini_config());
+    harness
+        .session
+        .apply_saved_api_key_method(Agent::Gemini, "GEMINI_API_KEY");
+    harness.session.start();
+    let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init_id, gemini_init_result());
+    let first_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.fail(first_new, wire::Error::auth_required());
+    let auth = harness.last_request("authenticate");
+    assert_eq!(auth["params"]["methodId"], "gemini-api-key");
 }

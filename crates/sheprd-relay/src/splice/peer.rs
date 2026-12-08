@@ -14,12 +14,15 @@ use futures_util::{
 #[cfg(feature = "quic-server")]
 use quinn::{RecvStream, SendStream, VarInt};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, ReadHalf, WriteHalf},
     net::{
         TcpStream,
         tcp::{OwnedReadHalf, OwnedWriteHalf},
     },
 };
+
+/// The most bytes read from a pipe at once.
+const PIPE_CHUNK: usize = 64 * 1024;
 
 /// A dialer or listener, ready to be spliced.
 #[derive(Debug)]
@@ -32,6 +35,9 @@ pub enum Peer {
     /// A browser reaching a web share, and the bytes the relay already
     /// read from it to find the share: they go first.
     Tcp { stream: TcpStream, read: Bytes },
+    /// One end of an in-process pipe: the relay itself as a peer, as when
+    /// it fetches an install link's app for a plain HTTP client.
+    Pipe(DuplexStream),
 }
 
 impl Peer {
@@ -48,6 +54,10 @@ impl Peer {
                 let (source, sink) = stream.into_split();
                 let read = (!read.is_empty()).then_some(read);
                 (Source::Tcp(source, read), Sink::Tcp(sink))
+            }
+            Self::Pipe(pipe) => {
+                let (read, write) = tokio::io::split(pipe);
+                (Source::Pipe(read), Sink::Pipe(write))
             }
         }
     }
@@ -71,6 +81,7 @@ pub(crate) enum Source {
     Stream(RecvStream),
     /// What is still to come, and what was read before the session.
     Tcp(OwnedReadHalf, Option<Bytes>),
+    Pipe(ReadHalf<DuplexStream>),
 }
 
 impl Source {
@@ -110,6 +121,16 @@ impl Source {
                     Ok(_) => Next::Data(Bytes::from(buffer)),
                 }
             }
+            Self::Pipe(read) => {
+                let mut bytes = vec![0; max.clamp(1, PIPE_CHUNK)];
+                match read.read(&mut bytes).await {
+                    Ok(0) | Err(_) => Next::End,
+                    Ok(n) => {
+                        bytes.truncate(n);
+                        Next::Data(Bytes::from(bytes))
+                    }
+                }
+            }
         }
     }
 }
@@ -122,6 +143,7 @@ pub(crate) enum Sink {
     #[cfg(feature = "quic-server")]
     Stream(SendStream),
     Tcp(OwnedWriteHalf),
+    Pipe(WriteHalf<DuplexStream>),
 }
 
 impl Sink {
@@ -132,6 +154,7 @@ impl Sink {
             #[cfg(feature = "quic-server")]
             Self::Stream(send) => send.write_chunk(bytes).await.is_ok(),
             Self::Tcp(stream) => stream.write_all(&bytes).await.is_ok(),
+            Self::Pipe(write) => write.write_all(&bytes).await.is_ok(),
         }
     }
 
@@ -156,6 +179,11 @@ impl Sink {
             // TCP says only that it ended; the TLS inside says how.
             Self::Tcp(stream) => {
                 let _ = stream.shutdown().await;
+            }
+            // A pipe has no codes: its reader sees the end of the bytes,
+            // and knows from their count whether they all came.
+            Self::Pipe(write) => {
+                let _ = write.shutdown().await;
             }
         }
     }

@@ -97,6 +97,14 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
     }
 }
 
+/// A shared app's install link, as the computer opened it on a relay.
+struct InstallLink: Decodable, Sendable {
+    let page: String
+    let install: String
+    let title: String
+    let version: String
+}
+
 enum RemoteError: Error, LocalizedError {
     /// The status, and what to tell the person (`Refusal`).
     case status(Int, String)
@@ -178,6 +186,53 @@ final class RemoteClient: Sendable {
         try await send("GET", "/api/v2/chat/\(Self.segment(pane))", bearer: bearer)
     }
 
+    /// Fetches one scaled live VM frame (`GET /api/v2/machines/{name}/frame`),
+    /// returning `.unchanged` (0-byte `304 Not Modified`) when the screen matches `since`.
+    func machineFrame(
+        name: String,
+        hostId: String? = nil,
+        width: Int,
+        quality: Int,
+        since: String?,
+        bearer: String
+    ) async throws -> MachineFrameResult {
+        var params = ["width": "\(width)", "quality": "\(quality)"]
+        if let hostId, !hostId.isEmpty {
+            params["host"] = hostId
+        }
+        if let since, !since.isEmpty {
+            params["since"] = since
+        }
+        guard let url = URL(string: origin + "/api/v2/machines/\(Self.segment(name))/frame?\(Self.query(params))") else {
+            throw RemoteError.unreachable
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        if let since, !since.isEmpty {
+            request.setValue("\"\(since)\"", forHTTPHeaderField: "If-None-Match")
+        }
+        let (data, response) = try await session.data(for: Self.tagged(request))
+        guard let http = response as? HTTPURLResponse else {
+            throw RemoteError.unreachable
+        }
+        let etag = (http.value(forHTTPHeaderField: "ETag") ?? since ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+        let screenWidth = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Width") ?? "") ?? 0
+        let screenHeight = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Height") ?? "") ?? 0
+        if http.statusCode == 304 {
+            return .unchanged(hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
+        }
+        if http.statusCode == 200, !data.isEmpty {
+            return .image(data: data, hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
+        }
+        if http.statusCode == 401 || http.statusCode == 403 {
+            throw LinkError.unauthorized
+        }
+        let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
+            ?? "Couldn't load virtual machine frame (HTTP \(http.statusCode))."
+        throw RemoteError.status(http.statusCode, message)
+    }
+
     /// Download directly to disk through the same pinned session as the chat.
     func download(_ file: SharedFileLink, bearer: String) async throws -> URL {
         guard let url = URL(string: origin + "/api/v2/files/" + file.id) else { throw RemoteError.unreachable }
@@ -193,6 +248,13 @@ final class RemoteClient: Sendable {
                 : "The computer couldn’t send this file (HTTP \(status)).")
         }
         return temporary
+    }
+
+    /// Opens a shared app's install link (`GET /api/v2/files/{key}/install`)
+    /// on a relay that serves them; `install` is the `itms-services` link
+    /// iOS installs from.
+    func installLink(_ file: SharedFileLink, bearer: String) async throws -> InstallLink {
+        try await send("GET", "/api/v2/files/" + file.id + "/install", bearer: bearer, timeout: 20)
     }
 
     /// Sends a chat command; answers why the chat refused it, if it did.
@@ -240,6 +302,22 @@ final class RemoteClient: Sendable {
         return answer.id
     }
 
+    /// Uploads a picture before its workspace or chat pane exists
+    /// (`POST /api/v2/uploads`), returning the opaque id attached to a
+    /// creation's first prompt.
+    func uploadImage(_ image: Data, bearer: String) async throws -> String {
+        struct Answer: Decodable { let id: String }
+        guard let url = URL(string: origin + "/api/v2/uploads") else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.upload(for: Self.tagged(request), from: image)
+        let answer: Answer = try decode(data, response)
+        return answer.id
+    }
+
     /// The agents and folders a new workspace or chat may use.
     func newOptions(bearer: String) async throws -> NewOptions {
         try await send("GET", "/api/v2/new", bearer: bearer)
@@ -269,6 +347,16 @@ final class RemoteClient: Sendable {
         return try await send("POST", "/api/v2/workspaces", body: request, bearer: bearer, timeout: fetches ? 100 : 30)
     }
 
+    /// Starts creating in the background: answers as soon as the request
+    /// is checked. A computer too old for it answers 404.
+    func startCreation(_ request: NewWorkspaceRequest, bearer: String) async throws -> CreationAccepted {
+        try await send("POST", "/api/v2/creations", body: request, bearer: bearer, timeout: 15)
+    }
+
+    func creation(_ id: String, bearer: String) async throws -> CreationStatus {
+        try await send("GET", "/api/v2/creations/\(Self.segment(id))", bearer: bearer, timeout: 10)
+    }
+
     func startChat(_ request: NewChatRequest, workspace: String, bearer: String) async throws -> Created {
         try await send("POST", "/api/v2/workspaces/\(Self.segment(workspace))/chats", body: request, bearer: bearer, timeout: 30)
     }
@@ -283,6 +371,26 @@ final class RemoteClient: Sendable {
     /// Asks Sheprd there to update and restart.
     func askToUpdate(bearer: String) async throws -> ComputerUpdate {
         try await send("POST", "/api/v2/update", bearer: bearer)
+    }
+
+    // MARK: Load
+
+    /// The computer's busy peaks over `range`. An older computer answers 404.
+    func loadHistory(_ range: LoadHistory.Range, bearer: String) async throws -> LoadHistory {
+        try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
+    }
+
+    // MARK: Provider Usage
+
+    /// Connected LLM providers and their plan usage windows on this computer.
+    /// An older computer answers 404.
+    func providerUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("GET", "/api/v2/usage", bearer: bearer, timeout: 30)
+    }
+
+    /// Asks this computer to refresh LLM provider usage now.
+    func refreshProviderUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
     }
 
     // MARK: Hosts
@@ -566,6 +674,28 @@ final class RemoteClient: Sendable {
         return answer.title
     }
 
+    /// The relay a new share of `pane` would use and its active shares.
+    func shareOverview(pane: String, bearer: String) async throws -> SessionShare.Overview {
+        try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share", bearer: bearer)
+    }
+
+    /// Exactly what a guest of `pane` would see under `choice`, with its card
+    /// when one is asked for; drawing it takes a moment.
+    func sharePreview(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Preview {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share/preview", body: choice, bearer: bearer, timeout: 30)
+    }
+
+    /// Shares `pane` read-only and returns its one-time link. The computer
+    /// reaches its relay first, so this waits longer than most requests.
+    func createShare(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Created {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share", body: choice, bearer: bearer, timeout: 40)
+    }
+
+    /// Ends a share and every link to it.
+    func stopShare(_ share: UUID, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("POST", "/api/v2/shares/\(share.uuidString.lowercased())/stop", body: NoBody(), bearer: bearer)
+    }
+
     /// Names a workspace; it always has a name.
     func renameWorkspace(_ workspace: String, to label: String, bearer: String) async throws {
         struct Body: Encodable { let label: String }
@@ -602,6 +732,12 @@ final class RemoteClient: Sendable {
     /// through.
     func enrollRelay(_ keys: API.RelayKeys, bearer: String) async throws {
         let _: EmptyAnswer = try await send("POST", "/api/relay", body: keys, bearer: bearer)
+    }
+
+    /// Shares the private relays the person added on this phone, with
+    /// their listen tokens, whole; an empty list withdraws them.
+    func shareRelays(_ offer: PrivateRelayTokens.Offer, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("PUT", "/api/relay/shared", body: offer, bearer: bearer)
     }
 
     /// What was said in this computer's chats; nil from a daemon that

@@ -38,12 +38,14 @@ sheprd-control-protocol.workspace = true
 sheprd-core-client.workspace    = true
 sheprd-session.workspace        = true
 sheprd-credentials.workspace    = true
+sheprd-demo.workspace           = true
 sheprd-diagnostics.workspace    = true
 sheprd-github.workspace         = true
 sheprd-i18n.workspace           = true
 sheprd-mcp                      = { optional = true, workspace = true }
 sheprd-memory.workspace         = true
 sheprd-mods.workspace           = true
+sheprd-notify.workspace         = true
 sheprd-orchestrator.workspace   = true
 sheprd-remote.workspace         = true
 sheprd-relay.workspace          = true
@@ -54,6 +56,7 @@ sheprd-remote-control.workspace         = true
 # A plain host's relay agent without its runtime: its `status --json` and
 # the access file the app hands it (Settings > Fleet).
 sheprd-relay-agent.workspace            = true
+sheprd-rex = { optional = true, workspace = true }
 sheprd-updater.workspace        = true
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-traces.workspace         = true
@@ -128,6 +131,9 @@ libc.workspace = true
 # tmux as a terminal backend beside Herdr 1 and 2. On by default; a build
 # without it hides the choice and keeps saved tmux panes for a later build.
 tmux = ["dep:sheprd-tmux", "sheprd-commands/tmux", "sheprd-remote/tmux"]
+# Opt-in client and backend adapter for Superlogical's Rex server (`sheprd-rex`).
+# Off by default; tracks Rex's unofficial client-server protocol.
+rex = ["dep:sheprd-rex"]
 default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "mcp", "moonframe", "opensandbox", "railway", "sprites", "tmux"]
 # Machines from cloud providers as devices: the shared device list, background
 # jobs, and connector. Turned on by each provider below; not useful alone.
@@ -194,12 +200,12 @@ integration-test = [
 [target.'cfg(unix)'.dependencies]
 sheprd-terminal.workspace = true
 listeners.workspace = true
-# `system`: the host name nearby pairing advertises over Bluetooth.
-rustix = { features = ["system"], workspace = true }
+# `system`: nearby pairing host name; `fs`: FICLONE reflinks; `process`: PDEATHSIG.
+rustix = { features = ["fs", "process", "system"], workspace = true }
 
-# wry has no working GPUI child-view backend on Linux yet; browser tabs there
-# open in the system browser instead.
-[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+# Native web views for embedded browser tabs (macOS WKWebView, Windows WebView2,
+# Linux WebKitGTK on X11/XWayland; Wayland falls back to Phase 1 loopback HTTP).
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 wry.workspace = true
 
 # `windows-sys` sets the window attributes and reads the
@@ -242,8 +248,12 @@ windows-sys = { features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 fontdb.workspace       = true
 futures-lite.workspace = true
+gdk.workspace          = true
+gtk.workspace          = true
 nix.workspace          = true
 oo7.workspace          = true
+webkit2gtk.workspace   = true
+x11rb.workspace        = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit_macos.workspace       = true

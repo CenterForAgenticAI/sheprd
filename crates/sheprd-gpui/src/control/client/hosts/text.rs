@@ -134,6 +134,16 @@ pub(super) fn update_asked(host: &str, latest: &str) -> String {
     }
 }
 
+pub(super) fn setup_opened(hosts: &[String]) -> String {
+    if hosts.is_empty() {
+        return "Opened the host setup window; there is no other host to set up".to_owned();
+    }
+    format!(
+        "Opened the host setup window for {}; nothing installs until the user confirms",
+        hosts.join(", ")
+    )
+}
+
 pub(super) fn no_update(host: &str, note: Option<&str>) -> String {
     match note {
         Some(note) => format!("Nothing to update on {host}: {note}"),
@@ -197,12 +207,29 @@ pub(super) fn hosts(hosts: &[HostInfo]) -> String {
     hosts
         .iter()
         .map(|host| {
+            let route = match &host.route {
+                Some(route) => {
+                    let kind = match (route.kind.as_str(), route.detail.as_deref()) {
+                        ("lan", _) => "local".to_owned(),
+                        ("relay", Some(region)) if !region.is_empty() => {
+                            format!("relay ({region})")
+                        }
+                        (kind, _) => kind.to_owned(),
+                    };
+                    match route.rtt_ms {
+                        Some(ms) => format!(", via {kind} ({ms} ms)"),
+                        None => format!(", via {kind}"),
+                    }
+                }
+                None => String::new(),
+            };
             format!(
-                "{} {} ({}): {}{}{}{}",
+                "{} {} ({}): {}{}{}{}{}",
                 if host.selected { ">" } else { " " },
                 host.label,
                 host.id,
                 host.status,
+                route,
                 if host.muted { ", muted" } else { "" },
                 if host.tags.is_empty() {
                     String::new()

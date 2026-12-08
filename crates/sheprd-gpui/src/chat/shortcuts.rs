@@ -19,6 +19,8 @@ pub(crate) const SLASH_SHORTCUTS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Completion<'a> {
     Shortcut(&'a TextShortcut),
+    /// Sheprd's own `/resume`, which opens its picker.
+    Resume,
     Command(&'a SlashCommand),
 }
 
@@ -26,8 +28,10 @@ pub(crate) enum Completion<'a> {
 /// can end first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Chosen {
-    /// A shortcut's text.
-    Shortcut(String),
+    /// A shortcut's id and text.
+    Shortcut { id: String, text: String },
+    /// The `/resume` picker.
+    Resume,
     /// A command's name.
     Command(String),
 }
@@ -35,7 +39,11 @@ pub(crate) enum Chosen {
 impl Completion<'_> {
     pub(crate) fn chosen(&self) -> Chosen {
         match self {
-            Self::Shortcut(shortcut) => Chosen::Shortcut(shortcut.text.clone()),
+            Self::Shortcut(shortcut) => Chosen::Shortcut {
+                id: shortcut.id.clone(),
+                text: shortcut.text.clone(),
+            },
+            Self::Resume => Chosen::Resume,
             Self::Command(command) => Chosen::Command(command.name.clone()),
         }
     }
@@ -43,11 +51,14 @@ impl Completion<'_> {
 
 /// What the slash list offers for `text`: the person's shortcuts whose
 /// label or text holds what follows the slash, then the agent's commands
-/// that name completes to.
+/// that name completes to, less any `/resume` of its own, then `/resume`
+/// when this window can `resume` a session and its name completes. It comes
+/// last so Tab still completes the agent's own command, as before it.
 pub(crate) fn completions<'a>(
     shortcuts: &'a [TextShortcut],
     transcript: &'a Transcript,
     text: &str,
+    resume: bool,
 ) -> Vec<Completion<'a>> {
     let typed = text
         .strip_prefix('/')
@@ -55,6 +66,7 @@ pub(crate) fn completions<'a>(
     let Some(typed) = typed else {
         return Vec::new();
     };
+    let resume = resume && super::resume::offered(text);
     shortcuts
         .iter()
         .filter(|shortcut| text_shortcuts::matches(shortcut, typed))
@@ -63,12 +75,14 @@ pub(crate) fn completions<'a>(
         .chain(
             assist::completions(transcript, text)
                 .into_iter()
+                .filter(move |command| !resume || command.name != super::resume::COMMAND)
                 .map(Completion::Command),
         )
+        .chain(resume.then_some(Completion::Resume))
         .collect()
 }
 
-/// The shortcuts the popover lists for `query`, in the person's order.
+/// The shortcuts the popover lists for `query`, most used first.
 pub(crate) fn found<'a>(
     shortcuts: &'a [TextShortcut],
     query: &'a str,
@@ -99,10 +113,12 @@ pub(crate) fn applied(draft: &str, alone: bool, text: &str) -> (String, bool) {
 }
 
 impl SheprdWindow {
-    /// Uses `text`, a shortcut's, in the chat over `pane_id`.
+    /// Uses the shortcut (`id`, `text`) in the chat over `pane_id` and records
+    /// its use so most-used shortcuts stay at the top.
     pub(super) fn use_chat_shortcut(
         &mut self,
         pane_id: &str,
+        id: &str,
         text: &str,
         picked: Picked,
         window: &mut Window,
@@ -128,6 +144,7 @@ impl SheprdWindow {
         if send {
             self.submit_chat_prompt(pane_id, &input, cx);
         }
+        Store::record_use(cx, id);
         let focus = input.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.redraw_terminal(cx);
@@ -153,12 +170,12 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let list = Store::current(cx);
-        let text = found(&list.shortcuts, query)
+        let picked = found(&list.shortcuts, query)
             .next()
-            .map(|shortcut| shortcut.text.clone());
+            .map(|shortcut| (shortcut.id.clone(), shortcut.text.clone()));
         self.toggle_chat_shortcuts(pane_id, window, cx);
-        if let Some(text) = text {
-            self.use_chat_shortcut(pane_id, &text, Picked::Button, window, cx);
+        if let Some((id, text)) = picked {
+            self.use_chat_shortcut(pane_id, &id, &text, Picked::Button, window, cx);
         }
     }
 

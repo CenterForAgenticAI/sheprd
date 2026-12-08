@@ -99,4 +99,98 @@ import Testing
         // A clock before 1970 still proposes a branch rather than trapping.
         #expect(NewWorkspaceRequest.proposedBranch(at: Date(timeIntervalSince1970: -1)) == "worktree/brave-river-0000")
     }
+
+    @Test func creationStatusFollowsEachStep() throws {
+        let statuses = try JSONDecoder().decode([CreationStatus].self, from: WireTests.fixture("creation_status"))
+        #expect(statuses.map(\.step) == [.checkingOut, .done, .failed])
+        #expect(statuses[0].elapsedMs == 4_200)
+        #expect(statuses[1].created?.pane == "p7")
+        #expect(statuses[2].error == "that branch is checked out elsewhere")
+        // A step a newer computer adds still reads.
+        let newer = try JSONDecoder().decode(CreationStatus.self, from: Data(#"{"step":"indexing","elapsed_ms":1}"#.utf8))
+        #expect(newer.step == .working)
+    }
+    @Test func agentPreferencePicksCurrentThenRecentThenFallback() {
+        let options = NewOptions(
+            agents: [
+                AgentChoice(id: "antigravity", name: "Antigravity"),
+                AgentChoice(id: "claude", name: "Claude"),
+                AgentChoice(id: "codex", name: "Codex"),
+            ],
+            home: nil,
+            recent: [],
+            roots: []
+        )
+        // Initial form load with an empty selection uses the recent ACP agent.
+        #expect(options.agent(preferring: ["", "codex", "claude"])?.id == "codex")
+        // Missing recent agent falls back to Claude, not the first agent.
+        #expect(options.agent(preferring: ["", "opencode", "claude"])?.id == "claude")
+        #expect(options.agent(preferring: ["", nil, "claude"])?.id == "claude")
+        // An explicit in-form pick stays when switching computers if available.
+        #expect(options.agent(preferring: ["antigravity", "codex", "claude"])?.id == "antigravity")
+        // If the in-form pick is missing on another computer, recent wins over Claude.
+        #expect(options.agent(preferring: ["opencode", "codex", "claude"])?.id == "codex")
+        // Empty agent list returns nil.
+        let empty = NewOptions(agents: [], home: nil, recent: [], roots: [])
+        #expect(empty.agent(preferring: ["", "codex", "claude"]) == nil)
+    }
+
+    @Test func agentChoiceReadsModelsThoughtLevelsAndModes() throws {
+        let json = Data("""
+        {
+          "id": "claude",
+          "name": "Claude",
+          "models": [{"id": "opus", "name": "Claude Opus", "description": "Deep"}],
+          "model_option": "model",
+          "default_model": "opus",
+          "thought_levels": [{"id": "high", "name": "High"}],
+          "thought_option": "effort",
+          "default_thought": "high",
+          "modes": [{"id": "plan", "name": "Plan"}],
+          "mode_option": "mode",
+          "default_mode": "plan"
+        }
+        """.utf8)
+        let choice = try JSONDecoder().decode(AgentChoice.self, from: json)
+        #expect(choice.models.map(\.id) == ["opus"])
+        #expect(choice.modelOption == "model")
+        #expect(choice.defaultModel == "opus")
+        #expect(choice.thoughtLevels.map(\.id) == ["high"])
+        #expect(choice.thoughtOption == "effort")
+        #expect(choice.defaultThought == "high")
+        #expect(choice.modes.map(\.id) == ["plan"])
+        #expect(choice.modeOption == "mode")
+        #expect(choice.defaultMode == "plan")
+
+        // Older computers omit model/thought/mode fields.
+        let legacy = try JSONDecoder().decode(AgentChoice.self, from: Data(#"{"id":"codex","name":"Codex"}"#.utf8))
+        #expect(legacy.models.isEmpty)
+        #expect(legacy.thoughtLevels.isEmpty)
+        #expect(legacy.modes.isEmpty)
+    }
+
+    @Test func newWorkspaceRequestEncodesModelThoughtAndAttachments() throws {
+        let req = NewWorkspaceRequest(
+            cwd: "/Users/me/code/app",
+            branch: "worktree/fix-ui",
+            agent: "claude",
+            prompt: "Fix button alignment",
+            attachments: ["up1", "up2"],
+            start: ChatStart(
+                mode: "default",
+                option: "mode",
+                autoAccept: false,
+                model: "opus",
+                modelOption: "model",
+                thoughtLevel: "high",
+                thoughtOption: "effort"
+            )
+        )
+        let encoded = try JSONEncoder().encode(req)
+        let decoded = try JSONDecoder().decode(NewWorkspaceRequest.self, from: encoded)
+        #expect(decoded == req)
+        #expect(decoded.attachments == ["up1", "up2"])
+        #expect(decoded.start?.model == "opus")
+        #expect(decoded.start?.thoughtLevel == "high")
+    }
 }

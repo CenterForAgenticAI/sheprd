@@ -13,6 +13,7 @@ fn every_variant_has_a_message() {
         #[cfg(feature = "azure")]
         Error::CloudHostUnsupported,
         Error::CodeIndex(code_index::Error::Root),
+        Error::DemoHost,
         Error::Git(git::Error::Busy),
         Error::GitHub(sheprd_github::Error::Query),
     ]);

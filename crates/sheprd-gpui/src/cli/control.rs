@@ -6,6 +6,7 @@ mod app;
 mod batch;
 mod browser;
 mod chat;
+mod demo;
 mod exec;
 mod fleet;
 mod hosts;
@@ -19,6 +20,8 @@ mod mods;
 mod phone;
 mod remote;
 mod settings;
+mod share;
+mod spaces;
 mod tabs;
 mod work;
 
@@ -31,7 +34,10 @@ pub use crate::control::{
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
-pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
+pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatRailCommand};
+pub use demo::DemoCommand;
+#[cfg(test)]
+pub use demo::DemoResetOverrides;
 pub use exec::ExecCommand;
 pub use fleet::FleetCommand;
 pub use hosts::{
@@ -49,9 +55,13 @@ pub use settings::{
     CaffeineCommand, ConfigCommand, IntegrationsCommand, KeybindsCommand, LanguageCommand,
     SoundCommand, ThemeCommand, UpdateCommand,
 };
+pub use share::ShareCommand;
+pub use spaces::SpaceCommand;
 use std::ffi::OsString;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
-pub use work::{CheckpointCommand, FanOut, NotesCommand, WaitFor, WorktreeCommand};
+pub use work::{
+    CheckpointCommand, FanOut, NotesCommand, ProgressCommand, WaitFor, WorktreeCommand,
+};
 
 /// What to do, and how the answer is printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,10 +102,18 @@ pub enum ControlCommand {
     Lock(LockCommand),
     Notes(NotesCommand),
     Memory(MemoryCommand),
+    Demo(DemoCommand),
+    /// `sheprd notifications [status]`: the daemon that posts while Sheprd
+    /// is closed.
+    Notifications,
     /// `sheprd mcp`: an MCP server on stdio, or a client's configuration.
     #[cfg(feature = "mcp")]
     Mcp(McpCommand),
     Worktree(WorktreeCommand),
+    /// Closed spaces the sidebar keeps: list or forget them.
+    Space(SpaceCommand),
+    /// Progress shown on the caller's space in the sidebar.
+    Progress(ProgressCommand),
     /// Every kind of note the user sent this pane: page, review, terminal.
     Feedback {
         wait: u64,
@@ -123,6 +141,10 @@ pub enum ControlCommand {
     /// The agent a new chat would start with by plan usage.
     UsagePick,
     System,
+    /// Every host's CPU and memory over a range, and when to replace it.
+    Capacity {
+        range: Option<crate::control::protocol::hosts::CapacityRange>,
+    },
     Security(SecurityCommand),
     Automation(AutomationCommand),
     Remote(RemoteCommand),
@@ -134,6 +156,8 @@ pub enum ControlCommand {
     Modal(ModalCommand),
     /// Agents driving a paired phone's app.
     Phone(PhoneCommand),
+    /// Share-sheet catalog and worktree/ACP dispatch.
+    Share(ShareCommand),
     Search {
         files: bool,
         query: String,
@@ -203,7 +227,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ("devices", "Open the Devices overview"),
     (
         "machine",
-        "Virtual Macs: show, list, set up, suspend, or delete one",
+        "Virtual machines: show, list, set up, suspend, or delete one",
     ),
     (
         "orchestrator",
@@ -228,6 +252,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "memory",
         "What agents learned about a repository, shared by its worktrees",
     ),
+    (
+        "demo",
+        "A demo of made-up projects and agents: start, stop, status, journal",
+    ),
     #[cfg(feature = "mcp")]
     (
         "mcp",
@@ -236,6 +264,14 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "worktree",
         "List app-kept worktrees, open their dialogs, or mute notifications",
+    ),
+    (
+        "space",
+        "Create a space on your last- or most-used backend, or manage closed spaces",
+    ),
+    (
+        "progress",
+        "Show how far your work has come on your space in the sidebar",
     ),
     (
         "feedback",
@@ -265,8 +301,16 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "Listening ports, and forwarding them to this machine",
     ),
     ("processes", "The processes running under a pane"),
+    (
+        "notifications",
+        "Whether system notifications post while Sheprd is closed",
+    ),
     ("usage", "AI plan usage on the selected host"),
     ("system", "The selected host's load"),
+    (
+        "capacity",
+        "Each host's CPU and memory over days, and when to replace it",
+    ),
     (
         "security",
         "Vulnerability reports and Dependabot alerts of your repositories",
@@ -286,6 +330,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "phone",
         "Show the person a screen or a note in the phone app, or read its screen",
+    ),
+    (
+        "share",
+        "Share-sheet catalog and worktree/ACP agent dispatch with screenshots",
     ),
     (
         "mod",
@@ -434,9 +482,12 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "lock" => ControlCommand::Lock(locks::command(args)?),
         "notes" => ControlCommand::Notes(work::notes(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
+        "demo" => ControlCommand::Demo(demo::demo(args)?),
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),
+        "space" => ControlCommand::Space(spaces::space(args)?),
+        "progress" => ControlCommand::Progress(work::progress(args)?),
         "feedback" => ControlCommand::Feedback {
             wait: wait_option(args, "--wait")?,
         },
@@ -455,6 +506,11 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "host" => ControlCommand::Host(hosts::host(args)?),
         "cloud" => ControlCommand::Cloud(hosts::cloud(args)?),
         "ports" => ControlCommand::Ports(hosts::ports(args)?),
+        "notifications" => match args.verb() {
+            None => ControlCommand::Notifications,
+            Some(verb) if verb == "status" => ControlCommand::Notifications,
+            Some(verb) => return Err(unknown("notifications", verb)),
+        },
         "processes" => ControlCommand::Processes {
             pane: args.text_option("--pane")?,
             terminal: args.text_option("--terminal")?,
@@ -465,11 +521,21 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
             Some(_) => return Err(CliError::InvalidValue("pick")),
         },
         "system" => ControlCommand::System,
+        "capacity" => ControlCommand::Capacity {
+            range: args
+                .text_option("--range")?
+                .map(|text| {
+                    crate::control::protocol::hosts::CapacityRange::parse(&text)
+                        .ok_or(CliError::InvalidValue("24h|7d|30d|90d"))
+                })
+                .transpose()?,
+        },
         "security" => ControlCommand::Security(hosts::security(args)?),
         "automation" => ControlCommand::Automation(hosts::automation(args)?),
         "remote" => ControlCommand::Remote(remote::remote(args)?),
         "fleet" => ControlCommand::Fleet(fleet::fleet(args)?),
         "phone" => ControlCommand::Phone(phone::phone(args)?),
+        "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),
         "modal" => ControlCommand::Modal(modal::command(args)?),
         "search" => {

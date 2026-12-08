@@ -1,8 +1,9 @@
 //! The kitty graphics protocol, as far as a viewer needs it: images a
 //! program sends in the stream (`t=d`, PNG or raw RGB/RGBA, optionally
 //! zlib-compressed, in chunks), placed at the cursor, deleted, and handed on
-//! as Herdr's graphics scene for the app's image painter. herdr-core answers
-//! the program's queries itself, so nothing here ever replies.
+//! as Herdr's graphics scene for the app's image painter. A viewer that
+//! drives its terminal asks for the answers too ([`reply`]): herdr-core
+//! hands the program's `a=q` questions to it.
 //!
 //! Each placement leaves a marker in the cell at its top-left corner, two
 //! zero-width private-use characters the frame never shows, which together
@@ -14,7 +15,11 @@
 //!
 //! The stream is untrusted: images are only ever read from it (never from a
 //! file, shared memory, or a temporary path the program names), and
-//! commands, images, total bytes, and placements are all bounded.
+//! commands, images, total bytes, placements, and answers are all bounded.
+
+mod reply;
+
+use reply::Refusal;
 
 use base64::{
     Engine as _, alphabet,
@@ -106,6 +111,8 @@ struct Control {
     /// `C=1`: the cursor stays where it is.
     cursor_stays: bool,
     delete: u8,
+    /// `q`: 1 keeps only errors in the answer, 2 answers nothing.
+    quiet: u32,
 }
 
 impl Control {
@@ -154,6 +161,7 @@ impl Control {
                 }
                 b'C' => parsed.cursor_stays = number() == 1,
                 b'd' => parsed.delete = letter,
+                b'q' => parsed.quiet = number(),
                 _ => {}
             }
         }
@@ -220,6 +228,9 @@ pub(crate) struct Graphics {
     /// Whether images keep their pixels; without, they keep only their size,
     /// which still moves the cursor as the program expects.
     pixels: bool,
+    /// Whether commands' answers are kept for the viewer to send back.
+    answering: bool,
+    replies: Vec<Vec<u8>>,
 }
 
 impl Default for Graphics {
@@ -236,11 +247,32 @@ impl Default for Graphics {
             cell: (8, 16),
             shown: Vec::new(),
             pixels: true,
+            answering: false,
+            replies: Vec::new(),
         }
     }
 }
 
 impl Graphics {
+    /// Keeps each command's answer for [`Self::take_replies`].
+    pub(crate) fn answer(&mut self) {
+        self.answering = true;
+    }
+
+    /// The answers kept since the last take, oldest first.
+    pub(crate) fn take_replies(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.replies)
+    }
+
+    fn reply(&mut self, control: &Control, outcome: Result<(), Refusal>) {
+        if !self.answering || self.replies.len() >= reply::MAX_REPLIES {
+            return;
+        }
+        if let Some(answer) = reply::answer(control.id, control.placement, control.quiet, outcome) {
+            self.replies.push(answer);
+        }
+    }
+
     /// Keeps images' sizes only, for a viewer that never shows them.
     pub(crate) fn drop_pixels(&mut self) {
         self.pixels = false;
@@ -282,7 +314,9 @@ impl Graphics {
         // A chunk after the first carries only `m` (and `q`); it belongs to
         // the transmission in progress.
         if let Some(mut loading) = self.loading.take() {
+            loading.control.quiet = loading.control.quiet.max(parsed.quiet);
             if !append(&mut loading.data, payload) {
+                self.reply(&loading.control, Err(Refusal::Data));
                 return None;
             }
             if parsed.more {
@@ -292,9 +326,10 @@ impl Graphics {
             return self.transmitted(loading.control, loading.data);
         }
         match parsed.action {
-            b't' | b'T' => {
+            b't' | b'T' | b'q' => {
                 let mut data = Vec::new();
                 if !append(&mut data, payload) {
+                    self.reply(&parsed, Err(Refusal::Data));
                     return None;
                 }
                 if parsed.more {
@@ -306,19 +341,31 @@ impl Graphics {
                 }
                 self.transmitted(parsed, data)
             }
-            b'p' => self.place(&parsed, parsed.id),
+            b'p' => {
+                let placed = self.place(&parsed, parsed.id);
+                self.reply(&parsed, placed.map(|_| ()));
+                placed.ok()
+            }
             b'd' => {
                 self.delete(&parsed);
                 None
             }
-            // Queries and animation are answered or ignored by herdr-core.
+            // Animation and the rest are not read.
             _ => None,
         }
     }
 
+    /// A whole transmission, or a query (`a=q`) checked as one and kept
+    /// nowhere, answered either way.
     fn transmitted(&mut self, control: Control, data: Vec<u8>) -> Option<Placed> {
         // Never a file, shared memory, or temporary path the program names.
         if control.medium != b'd' {
+            self.reply(&control, Err(Refusal::Medium));
+            return None;
+        }
+        if control.action == b'q' {
+            let checked = self.decode(&control, 0, data).map(|_| ());
+            self.reply(&control, checked);
             return None;
         }
         let id = if control.id == 0 {
@@ -330,61 +377,20 @@ impl Graphics {
         } else {
             control.id
         };
-        self.store(&control, id, data)?;
-        (control.action == b'T')
-            .then(|| self.place(&control, id))
-            .flatten()
+        // `a=T` answers for both steps: an image stored but not placed is
+        // an error the program can act on.
+        let done = self
+            .store(&control, id, data)
+            .and_then(|()| match control.action {
+                b'T' => self.place(&control, id).map(Some),
+                _ => Ok(None),
+            });
+        self.reply(&control, done.map(|_| ()));
+        done.ok().flatten()
     }
 
-    fn store(&mut self, control: &Control, id: u32, data: Vec<u8>) -> Option<()> {
-        let (format, bytes_per_pixel) = match control.format {
-            24 => (SurfaceGraphicsFormat::Rgb, Some(3)),
-            32 => (SurfaceGraphicsFormat::Rgba, Some(4)),
-            100 => (SurfaceGraphicsFormat::Png, None),
-            _ => return None,
-        };
-        // Sides are checked below, after a PNG's are read; until then they
-        // are any `u32`, which saturating keeps from overflowing.
-        let expected = bytes_per_pixel.map(|bpp| {
-            u64::from(control.width)
-                .saturating_mul(u64::from(control.height))
-                .saturating_mul(bpp)
-        });
-        let limit = expected.map_or(MAX_IMAGE_BYTES as u64, |expected| {
-            expected.min(MAX_IMAGE_BYTES as u64)
-        });
-        let data = if control.compressed {
-            inflate(&data, limit)?
-        } else {
-            data
-        };
-        let (width, height) = match format {
-            SurfaceGraphicsFormat::Png => png_size(&data)?,
-            _ => (control.width, control.height),
-        };
-        let sides = 1..=MAX_SIDE;
-        if !sides.contains(&width) || !sides.contains(&height) {
-            return None;
-        }
-        if expected.is_some_and(|expected| u64::try_from(data.len()).ok() != Some(expected))
-            || data.is_empty()
-            || data.len() > MAX_IMAGE_BYTES
-        {
-            return None;
-        }
-        let key = SurfaceGraphicsAssetKey {
-            source: SurfaceGraphicsSource::Terminal {
-                target: SurfaceGraphicsTarget::Pane {
-                    pane_id: String::new(),
-                },
-                image_id: id,
-            },
-            image_width: width,
-            image_height: height,
-            format,
-            data_len: data.len() as u64,
-            data_fingerprint: fingerprint(&data),
-        };
+    fn store(&mut self, control: &Control, id: u32, data: Vec<u8>) -> Result<(), Refusal> {
+        let (key, data) = self.decode(control, id, data)?;
         let data = if self.pixels { data } else { Vec::new() };
         if let Some(old) = self.images.remove(&id) {
             self.bytes -= old.data.len();
@@ -400,7 +406,65 @@ impl Graphics {
                 used: self.clock,
             },
         );
-        Some(())
+        Ok(())
+    }
+
+    /// The image a transmission holds, checked against its stated format
+    /// and size and the limits a viewer keeps.
+    fn decode(
+        &self,
+        control: &Control,
+        id: u32,
+        data: Vec<u8>,
+    ) -> Result<(SurfaceGraphicsAssetKey, Vec<u8>), Refusal> {
+        let (format, bytes_per_pixel) = match control.format {
+            24 => (SurfaceGraphicsFormat::Rgb, Some(3)),
+            32 => (SurfaceGraphicsFormat::Rgba, Some(4)),
+            100 => (SurfaceGraphicsFormat::Png, None),
+            _ => return Err(Refusal::Format),
+        };
+        // Sides are checked below, after a PNG's are read; until then they
+        // are any `u32`, which saturating keeps from overflowing.
+        let expected = bytes_per_pixel.map(|bpp| {
+            u64::from(control.width)
+                .saturating_mul(u64::from(control.height))
+                .saturating_mul(bpp)
+        });
+        let limit = expected.map_or(MAX_IMAGE_BYTES as u64, |expected| {
+            expected.min(MAX_IMAGE_BYTES as u64)
+        });
+        let data = if control.compressed {
+            inflate(&data, limit).ok_or(Refusal::Data)?
+        } else {
+            data
+        };
+        let (width, height) = match format {
+            SurfaceGraphicsFormat::Png => png_size(&data).ok_or(Refusal::Data)?,
+            _ => (control.width, control.height),
+        };
+        let sides = 1..=MAX_SIDE;
+        if !sides.contains(&width) || !sides.contains(&height) || data.len() > MAX_IMAGE_BYTES {
+            return Err(Refusal::TooBig);
+        }
+        if expected.is_some_and(|expected| u64::try_from(data.len()).ok() != Some(expected))
+            || data.is_empty()
+        {
+            return Err(Refusal::Short);
+        }
+        let key = SurfaceGraphicsAssetKey {
+            source: SurfaceGraphicsSource::Terminal {
+                target: SurfaceGraphicsTarget::Pane {
+                    pane_id: String::new(),
+                },
+                image_id: id,
+            },
+            image_width: width,
+            image_height: height,
+            format,
+            data_len: data.len() as u64,
+            data_fingerprint: fingerprint(&data),
+        };
+        Ok((key, data))
     }
 
     /// Frees the least recently used images until `incoming` fits.
@@ -428,8 +492,8 @@ impl Graphics {
         self.placements.retain(|_, placement| placement.image != id);
     }
 
-    fn place(&mut self, control: &Control, id: u32) -> Option<Placed> {
-        let image = self.images.get_mut(&id)?;
+    fn place(&mut self, control: &Control, id: u32) -> Result<Placed, Refusal> {
+        let image = self.images.get_mut(&id).ok_or(Refusal::Missing)?;
         self.clock += 1;
         image.used = self.clock;
         let (width, height) = (image.key.image_width, image.key.image_height);
@@ -437,7 +501,7 @@ impl Graphics {
         // outside it shows nothing.
         let [source_x, source_y, source_width, source_height] = control.source;
         if source_x >= width || source_y >= height {
-            return None;
+            return Err(Refusal::Outside);
         }
         let side = |wanted: u32, room: u32| if wanted == 0 { room } else { wanted.min(room) };
         let shown_width = side(source_width, width - source_x);
@@ -456,10 +520,12 @@ impl Graphics {
             // dropped first can cost the image a row it reaches into.
             (cols, 0) => (
                 cols,
-                cells_for(cols, cell_width, shown_height, shown_width, cell_height)?,
+                cells_for(cols, cell_width, shown_height, shown_width, cell_height)
+                    .ok_or(Refusal::TooBig)?,
             ),
             (0, rows) => (
-                cells_for(rows, cell_height, shown_width, shown_height, cell_width)?,
+                cells_for(rows, cell_height, shown_width, shown_height, cell_width)
+                    .ok_or(Refusal::TooBig)?,
                 rows,
             ),
             sized => sized,
@@ -490,8 +556,8 @@ impl Graphics {
                 z: control.z,
             },
         );
-        Some(Placed {
-            marker: marker_chars(marker)?,
+        Ok(Placed {
+            marker: marker_chars(marker).ok_or(Refusal::TooBig)?,
             cols,
             rows,
             moves_cursor: !control.cursor_stays,

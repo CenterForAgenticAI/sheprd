@@ -66,6 +66,10 @@ fn remote_control_points_to_fleet(cx: &mut TestAppContext) {
     let _serial = serial();
     let (view, cx, _) = remote_control::page(cx);
     cx.update(|_, cx| Fleet::install(cx));
+    assert!(
+        cx.debug_bounds("remote-drill-fleet").is_none(),
+        "Fleet has its own sidebar pane rather than a drill-down under Remote control"
+    );
     click(cx, "remote-fleet-open");
     assert_eq!(view.read_with(cx, |view, _| view.section), Section::Fleet);
 }

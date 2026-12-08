@@ -39,12 +39,12 @@ fn member_view() -> View {
         suspended: Vec::new(),
         pending: 0,
         heads: Vec::new(),
+        locators: Vec::new(),
         hosted: None,
     }
 }
 
-fn allow(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
-    open(view, cx);
+fn allow(view: &Entity<PairingWindow>, cx: &mut VisualTestContext) {
     wait(cx);
     draw(cx);
     let allow = cx.debug_bounds("remote-pair-allow").unwrap().center();
@@ -58,7 +58,6 @@ fn allow(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
 fn outside_a_fleet_the_line_is_hidden_and_approval_records_nothing(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, claimed_daemon);
     cx.update(|_, cx| Fleet::install(cx));
-    open(&view, cx);
     wait(cx);
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-fleet").is_none());
@@ -94,7 +93,6 @@ fn unticking_the_line_records_nothing(cx: &mut TestAppContext) {
         Fleet::install(cx);
         Fleet::set_view(cx, Some(member_view()));
     });
-    open(&view, cx);
     wait(cx);
     draw(cx);
     let switch = cx.debug_bounds("remote-pair-fleet").unwrap().center();

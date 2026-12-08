@@ -194,3 +194,81 @@ fn settings_fleet_shows_running_title_when_one_host_updates_and_another_is_curre
     assert!(cx.debug_bounds("fleet-update-card").is_some());
     assert!(cx.debug_bounds("fleet-update-card-run").is_some());
 }
+
+#[test]
+fn fleet_host_version_note_reports_running_version_and_update_status() {
+    use crate::remote_update::{FleetHostStatus, FleetHostUpdateState};
+    let note = |current: Option<&str>, latest: Option<&str>, state| {
+        pages::fleet::updates::fleet_host_version_note(&FleetHostStatus {
+            current: current.map(str::to_owned),
+            latest: latest.map(str::to_owned),
+            state,
+        })
+        .map(|s| s.replace(['\u{2068}', '\u{2069}'], ""))
+    };
+    assert_eq!(
+        note(Some("20261204.1"), None, FleetHostUpdateState::UpToDate).as_deref(),
+        Some("Sheprd 20261204.1 \u{b7} up to date")
+    );
+    assert_eq!(
+        note(
+            Some("20261203.1"),
+            Some("20261204.1"),
+            FleetHostUpdateState::UpdateAvailable
+        )
+        .as_deref(),
+        Some("Sheprd 20261203.1 \u{b7} update available (20261204.1)")
+    );
+    assert_eq!(
+        note(Some("20261203.1"), None, FleetHostUpdateState::Updating).as_deref(),
+        Some("Sheprd 20261203.1 \u{b7} updating\u{2026}")
+    );
+    assert_eq!(
+        note(Some("20261203.1"), None, FleetHostUpdateState::Failed).as_deref(),
+        Some("Sheprd 20261203.1 \u{b7} update failed")
+    );
+    assert_eq!(
+        note(Some("20261204.1"), None, FleetHostUpdateState::Unknown).as_deref(),
+        Some("Sheprd 20261204.1")
+    );
+    assert_eq!(note(None, None, FleetHostUpdateState::Unknown), None);
+}
+
+#[gpui::test]
+fn fleet_host_statuses_match_local_and_remote_fleet_hosts(cx: &mut TestAppContext) {
+    use crate::remote_update::FleetHostUpdateState;
+    let _serial = serial();
+    let (source, cx) = seed_fleet_host(cx, Phase::Offered, Some("20261109.2"));
+    cx.update(|_, cx| {
+        // Bind the remote endpoint to a second Sheprd host in the view so
+        // `fleet_host_statuses` resolves both the local host and the remote one.
+        let mut view = Fleet::view(cx).unwrap().clone();
+        view.hosts
+            .push(sheprd_remote_control::control::fleet::HostView {
+                id: "hb".into(),
+                name: "laptop".into(),
+                kind: sheprd_remote_control::control::fleet::HostKind::Member,
+                user: "me".into(),
+                added_by: "b".into(),
+                grants: vec!["a".into()],
+                relays: Vec::new(),
+                target: None,
+                ssh_host_keys: Vec::new(),
+                rev: 1,
+                held: false,
+                flagged: false,
+            });
+        Fleet::set_link_host(cx, "ssh:studio", Some("hb".into()));
+        let statuses = source.read(cx).fleet_host_statuses(&view, cx);
+        let local = statuses.get("ha").unwrap();
+        assert_eq!(local.current.as_deref(), Some(crate::APP_VERSION));
+        let remote = statuses.get("hb").unwrap();
+        assert_eq!(remote.current.as_deref(), Some("20261101.1"));
+        assert_eq!(remote.latest.as_deref(), Some("20261109.2"));
+        assert_eq!(remote.state, FleetHostUpdateState::UpdateAvailable);
+        assert!(
+            !statuses.contains_key("hx"),
+            "plain agent host runs no Sheprd"
+        );
+    });
+}

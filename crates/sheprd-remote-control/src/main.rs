@@ -5,17 +5,23 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use sheprd_remote_control::{
-    app::{enroll, favorites, presence, push_status, read, relay_enroll, share, shortcuts, tags},
+    app::{
+        enroll, favorites, presence, push_status, read, relay_enroll, relay_info, share, shortcuts,
+        tags,
+    },
     control::{self, DeviceId},
     desktop, fleet,
     server::{self, FleetAction, Invocation},
     shared_relays,
 };
-use std::{io::Read, path::PathBuf, process::ExitCode};
+use std::{io::Read, path::PathBuf, process::ExitCode, time::Duration};
 
 /// The largest `enroll` request read: a key and names, or, from an older
 /// Sheprd, those and its APNs files, which are ignored.
 const MAX_INPUT: u64 = 64 * 1024;
+/// How long Tokio waits for leftover blocking tasks when the daemon exits so
+/// a wedged blocking call cannot prevent a restart.
+const RUNTIME_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
     let options = match server::parse(std::env::args_os()) {
@@ -34,6 +40,12 @@ fn main() -> ExitCode {
             // as unknown, as it does an older build that refuses the verb.
             return host(state_dir, |state_dir| match push_status::read(state_dir) {
                 Some(status) => print_json(&status),
+                None => Ok(()),
+            });
+        }
+        Ok(Invocation::RelayInfo { state_dir }) => {
+            return host(state_dir, |state_dir| match relay_info::read(state_dir) {
+                Some(report) => print_json(&report),
                 None => Ok(()),
             });
         }
@@ -195,6 +207,7 @@ fn main() -> ExitCode {
         .with_max_level(tracing::Level::INFO)
         .with_writer(std::io::stderr)
         .init();
+    server::raise_nofile();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("herdr-remote-control")
@@ -206,7 +219,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(server::run(options)) {
+    let result = runtime.block_on(server::run(options));
+    runtime.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&error),
     }

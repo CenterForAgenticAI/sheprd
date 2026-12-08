@@ -21,6 +21,7 @@ pub(crate) mod favorites;
 pub(crate) mod groups;
 pub(crate) mod listed;
 pub(crate) mod read;
+pub(crate) mod running;
 pub(crate) mod watching;
 
 pub(super) fn agents_sort(window: &SheprdWindow, cx: &mut Context<SheprdWindow>) -> Stateful<Div> {

@@ -69,6 +69,8 @@ impl Localize for ConvertError {
             Self::Program(error) => error.localize(),
             Self::Remote(error) => fl!("error-chat-convert-core", error = error.to_string()),
             Self::Stale => fl!("error-chat-convert-stale"),
+            #[cfg(feature = "tmux")]
+            Self::Tmux(error) => fl!("error-chat-convert-tmux", error = error.to_string()),
             Self::Type(error) => error.localize(),
             Self::Worker(_) => fl!("error-chat-convert-worker"),
             // keep-sorted end
@@ -135,7 +137,8 @@ impl Localize for StartError {
                     agent = agent.display_name()
                 )
             }
-            Self::BriefRemote => fl!("error-chat-start-brief-remote"),
+            Self::BriefHost(_) => fl!("error-chat-start-brief-host"),
+            Self::BriefUnsupported => fl!("error-chat-start-brief-unsupported"),
             Self::Disabled => fl!("error-chat-start-disabled"),
             Self::Line => fl!("error-chat-start-line"),
             Self::NotConnected => fl!("error-chat-start-not-connected"),
@@ -145,6 +148,8 @@ impl Localize for StartError {
             Self::ProgramUnknown => fl!("error-chat-start-program-unknown"),
             Self::Request(error) => error.localize(),
             Self::Response => fl!("error-chat-start-response"),
+            Self::ResumeRemote => fl!("error-chat-start-resume-remote"),
+            Self::ResumeStarting => fl!("error-chat-start-resume-starting"),
             Self::SlotBusy => fl!("error-chat-start-slot-busy"),
             Self::Timeout => fl!("error-chat-start-timeout"),
             // keep-sorted end
@@ -217,6 +222,11 @@ impl Localize for sheprd_chat_protocol::Rejection {
             Self::TooManyPullRequests => fl!(
                 "error-chat-rejection-too-many-pull-requests",
                 count = sheprd_chat_protocol::MAX_PULL_REQUESTS
+            ),
+            Self::InvalidRailPanel => fl!("error-chat-rejection-invalid-rail-panel"),
+            Self::TooManyRailPanels => fl!(
+                "error-chat-rejection-too-many-rail-panels",
+                count = sheprd_chat_protocol::MAX_RAIL_PANELS
             ),
             Self::TooManyAttachments => fl!(
                 "error-chat-rejection-too-many-attachments",

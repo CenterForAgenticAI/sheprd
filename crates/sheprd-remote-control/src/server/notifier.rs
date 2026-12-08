@@ -257,6 +257,7 @@ pub(super) fn terminal_agents<'a>(
                         title: &terminal.label,
                         workspace: &workspace.label,
                     },
+                    observable: crate::hub::observable(&agent.pane, agent.name.as_deref()),
                     status: agent.status,
                     task: agent.title.as_deref().map(task),
                 })

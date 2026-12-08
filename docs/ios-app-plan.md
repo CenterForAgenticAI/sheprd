@@ -140,7 +140,7 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   "fingerprint": "64 uppercase hex",
   "connected": true,
   "waiting": 1,
-  "load": {"cores": 10, "cpu": 47, "load5_tenths": 42, "memory": 67},
+  "load": {"cores": 10, "cpu": 47, "load5_tenths": 42, "memory": 67, "memory_bytes": 34359738368},
   "working": 2,
   "version": "20261106.1",
   "workspaces": [{
@@ -435,6 +435,16 @@ app learns the pane it should open:
   on branch `pr/N`), and `{"kind": "checkout", "path"}` opens a checkout
   `new/sources` listed. `"opens": "shell"` lands in the checkout's shell
   instead of a chat; `prompt` and `start` are then ignored.
+- `POST /api/v2/creations` takes the same body and makes the workspace in
+  the background. It refuses what the waiting route would refuse at once,
+  else answers 202 `{"id": "c1", "step": "checking_out"}` before Git
+  starts. `GET /api/v2/creations/{id}` answers `{"step", "elapsed_ms",
+  "created"?, "error"?}`, where `step` is `fetching`, `checking_out`,
+  `opening`, `starting_chat`, `done` (with `created`, as the waiting route
+  answers) or `failed` (with `error`). Only the device that asked sees a
+  creation, which is kept ten minutes once it ends; a device runs at most
+  four at once. The phone checks every half second. An older computer
+  answers 404, and the phone waits on `POST /api/v2/workspaces` instead.
 - `GET /api/v2/new/sources?cwd=` answers what a worktree of that offered
   folder's repository may start from: `{"branches": ["fix-1"],
   "checkouts": [{"path", "branch"?}], "repository": {"host", "owner",
@@ -505,6 +515,14 @@ app learns the pane it should open:
   not open. The phone names no release: Sheprd's own updater checks,
   verifies, and installs, then restarts the daemon from the new binary. A
   daemon older than this route answers 404, so that one update is by hand.
+- `GET /api/v2/load/history?range=24h|7d|30d|90d` answers `{"step_minutes",
+  "end_ms", "cpu", "memory"}`: per step, oldest first, the busiest half hour
+  in it (its 95th percentile share), or null where the daemon kept no
+  samples. Steps grow with the range so an answer holds 48 at most (30 min,
+  4 h, 1 day, 2 days), aligned to the Unix epoch, so a day step starts at
+  midnight UTC. The daemon keeps 90 days of half hours in
+  `load-history.json` in its state directory (`load/history.rs`). An older
+  daemon answers 404, and the computer's page leaves the chart out.
 - Both wait up to 10 s for the chat's program to report in, then send the
   first prompt if it is not blank. `pane` is `null` when the chat was not
   listed in time; `prompted` is false when there was no prompt or the
@@ -773,9 +791,14 @@ field order:
   `finished.pr.N`; it opens the app's pull request screen, or Safari when
   the app cannot name the host. The chat program lists such a pull request
   once in every turn that touches it, so the daemon sees each turn's.
+- `next` appears only on a `turn_ended` whose own reply ends with a
+  [suggested next message](rich-chat.md#suggested-next-message)
+  (`::next Commit and open a PR`), and only under excerpt privacy, as that
+  text. The phone offers it as an action that sends it to the chat as a
+  prompt; `body` never holds the `::next` line.
 - The privacy setting decides what `body` quotes.
 - `body` is shortened, ending in `…`, until the whole payload fits 4 KB;
-  `pr` is dropped before the push fails to fit.
+  `next`, then `pr`, are dropped before the push fails to fit.
 
 **A clear** (the last question was answered from any client) is push type
 `background`, priority 5:

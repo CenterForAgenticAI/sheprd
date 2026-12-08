@@ -3,6 +3,7 @@
 
 mod agents;
 pub mod assist;
+pub mod auth;
 pub mod brief;
 mod change;
 pub mod display;
@@ -19,9 +20,11 @@ mod media;
 mod model;
 pub mod mux;
 pub mod naming;
+pub mod next_step;
 mod origin;
 pub mod picks;
 mod private;
+pub mod rail;
 pub mod restore;
 mod settings;
 pub mod sharing;
@@ -29,6 +32,7 @@ pub mod thread;
 mod wire;
 
 pub use agents::{Agent, UnknownAgent};
+pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
 pub use draft::{Draft, DraftSync, EditorId};
@@ -49,6 +53,11 @@ pub use inventory::{AgentInfo, HostAgents, MAX_INVENTORY_BYTES};
 pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
 pub use model::*;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
+pub use rail::{
+    MAX_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell, RailCheckItem, RailComponent,
+    RailError, RailKvRow, RailListItem, RailLogLine, RailMetric, RailPanel, RailProgress,
+    RailSegment, RailStat, RailTone,
+};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use wire::*;
 

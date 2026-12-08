@@ -103,7 +103,7 @@ fn background_chat_start_delivers_line_through_public_api_without_shell_input(
             assert!(view.flash.is_none(), "{:?}", view.flash);
         })
     });
-    let expected_line = command_line(Agent::Claude, AgentChoice::Fixed, None);
+    let expected_line = command_line(Agent::Claude, AgentChoice::Fixed, None, None);
     let requests = requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["method"], "pane.send_input");
@@ -130,6 +130,7 @@ fn background_chat_start_failure_flashes_and_discards_brief(cx: &mut gpui::TestA
             view.chats.brief = Some(Brief {
                 endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
                 parent: None,
+                copy: None,
                 file: brief_path.clone(),
                 from: Some(Agent::Claude),
             });

@@ -55,9 +55,11 @@ impl Localize for Error {
             Self::ConnectionBusy => fl!("error-connection-busy"),
             Self::ConnectionNotReady => fl!("error-connection-not-ready"),
             Self::Control(error) => error.localize(),
+            Self::CreationBusy => fl!("error-creation-busy"),
             Self::Credentials(error) => error.localize(),
             Self::Daemon(error) => error.localize(),
             Self::DeletionLookup => fl!("error-deletion-lookup"),
+            Self::Demo(error) => error.localize(),
             Self::DetachedHead => fl!("error-detached-head"),
             Self::Devices(error) => error.localize(),
             Self::Dispatch(error) => error.localize(),
@@ -103,7 +105,7 @@ impl Localize for Error {
             Self::Io(error) => error.to_string(),
             Self::Json(error) => error.to_string(),
             Self::Keymap(error) => error.localize(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::LaunchAtLogin(error) => error.localize(),
             Self::LinkedFileMissing { path: file } => {
                 fl!("error-linked-file-missing", path = path(file))
@@ -160,7 +162,7 @@ impl Localize for Error {
             Self::Path { path: file, source } => {
                 fl!("error-path", path = path(file), error = source.localize())
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::PopupOpener => fl!("error-popup-opener"),
             Self::PortForward(error) => error.localize(),
             Self::PreferencesPath => fl!("error-preferences-path"),
@@ -223,9 +225,7 @@ impl Localize for Error {
             Self::Update(error) => error.localize(),
             Self::Usage(error) => error.localize(),
             Self::Vcs(error) => error.localize(),
-            #[cfg(any(target_os = "macos", windows))]
             Self::WebView(error) => fl!("error-web-view", error = error.to_string()),
-            #[cfg(any(target_os = "macos", windows))]
             Self::WindowHandle(error) => fl!("error-window-handle", error = error.to_string()),
             Self::WindowsHost(error) => error.localize(),
             Self::WorkspaceCheckoutChanged => fl!("error-workspace-checkout-changed"),

@@ -10,7 +10,8 @@ struct SessionSheet: View {
     /// The chat's name as the lists show it.
     let name: String
     /// The terminal backend the chat runs on, such as `Herdr 2`; `nil`
-    /// from older computers.
+    /// from older computers. Shown with the service owning the
+    /// conversation, such as T3 Code, when there is one.
     let backend: String?
     /// The chat's pane is gone; the chat screen leaves with the sheet.
     let onClosed: () -> Void
@@ -24,6 +25,13 @@ struct SessionSheet: View {
     /// Claude, run once on its own, is reading the chat for a name.
     @State private var suggesting = false
     @FocusState private var naming: Bool
+    /// Share This Session is open.
+    @State private var sharing = false
+
+    private var favoriteTarget: FavoriteTarget? {
+        guard let item = model.fleet.chatItems.first(where: { $0.key == key }) else { return nil }
+        return FavoriteTarget(key: item.key, favorite: item.chat.favorite == true)
+    }
 
     var body: some View {
         NavigationStack {
@@ -33,6 +41,7 @@ struct SessionSheet: View {
                     VStack(spacing: 14) {
                         nameCard()
                         contextCard(transcript)
+                        shareCard()
                         if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
                             // A prompt this phone sent starts a turn before its echo arrives.
                             agentTiles(harnesses, idle: !transcript.answering && store.outgoing.isEmpty)
@@ -52,7 +61,29 @@ struct SessionSheet: View {
                 }
             }
             .navigationTitle("Session")
+            .navigationDestination(isPresented: $sharing) {
+                ShareSessionView(key: key).environment(model)
+            }
+            #if DEBUG
+            // `-session YES -share YES` opens it on the sample chat.
+            .onAppear { if UserDefaults.standard.bool(forKey: "share") { sharing = true } }
+            #endif
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let favorite = favoriteTarget {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            toggleFavorite(favorite)
+                        } label: {
+                            FavoriteStarIcon(favorite: favorite.favorite)
+                        }
+                        .haptic(.selection, trigger: favorite.favorite)
+                        .accessibilityIdentifier("session-favorite-button")
+                        .accessibilityLabel(favorite.favorite ? "Remove from Favorites" : "Add to Favorites")
+                        .accessibilityAddTraits(favorite.favorite ? .isSelected : [])
+                    }
+                }
+            }
             .overlay(alignment: .top) { SyncBar().ignoresSafeArea(edges: .top) }
         }
     }
@@ -110,12 +141,31 @@ struct SessionSheet: View {
                 if let host = model.shownComputers.displayName(forDevice: key.device) {
                     Label(host, systemImage: "desktopcomputer").font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let backend {
-                    Label(backend, systemImage: "terminal").font(.subheadline).foregroundStyle(.secondary)
+                if let runsOn = transcript.runsOn(backend: backend) {
+                    Label(runsOn, systemImage: "terminal").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
         }
+        .card()
+    }
+
+    /// Opens Share This Session: a read-only link to the chat, made by its
+    /// computer, as the desktop's chat header offers it.
+    private func shareCard() -> some View {
+        Button { sharing = true } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Share This Session", systemImage: "square.and.arrow.up").font(.headline)
+                    Text("A read-only link anyone can open in a browser.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
         .card()
     }
 
@@ -299,6 +349,17 @@ struct SessionSheet: View {
 
     // MARK: Actions
 
+    private func toggleFavorite(_ target: FavoriteTarget) {
+        Task {
+            do {
+                try await model.fleet.setFavorite(!target.favorite, for: target.key)
+                problem = nil
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+
     private func close() {
         closing = true
         Task {
@@ -353,7 +414,10 @@ struct SessionSheet: View {
         let save = model.pickStart(command, agent: store.transcript?.agent ?? "")
         Task {
             problem = await model.fleet.send(command, to: key)
-            if problem == nil { save?() }
+            if problem == nil {
+                save?()
+                if case let .setAgent(agent) = command { model.recentAgent = agent }
+            }
         }
     }
 

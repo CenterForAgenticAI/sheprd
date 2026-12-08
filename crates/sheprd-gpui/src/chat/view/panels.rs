@@ -248,7 +248,13 @@ impl SheprdWindow {
         let theme = &self.theme;
         let text = chat.composer.as_ref()?.read(cx).text().to_owned();
         let shortcuts = crate::text_shortcuts::Store::current(cx);
-        let found = completions(&shortcuts.shortcuts, chat.session.transcript(), &text);
+        let resume = self.can_resume_chat();
+        let found = completions(
+            &shortcuts.shortcuts,
+            chat.session.transcript(),
+            &text,
+            resume,
+        );
         if found.is_empty() {
             return None;
         }
@@ -267,6 +273,7 @@ impl SheprdWindow {
             rows.push(heading(fl!("chat-shortcuts-heading")).into_any_element());
         }
         let mut commands = 0;
+        let mut headed = false;
         for (index, completion) in found.iter().enumerate() {
             let row = div()
                 .id(("chat-completion-row", index))
@@ -282,6 +289,7 @@ impl SheprdWindow {
             let pane_id = chat.target.pane_id.clone();
             let row = match completion {
                 Completion::Shortcut(shortcut) => {
+                    let id = shortcut.id.clone();
                     let text = shortcut.text.clone();
                     row.debug_selector(move || format!("chat-shortcut-completion-{index}"))
                         .child(
@@ -292,6 +300,19 @@ impl SheprdWindow {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(safe_text(&shortcut.label(), 60)),
                         )
+                        .when(shortcut.pinned, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(corners::SMALL))
+                                    .bg(rgb(theme.active))
+                                    .text_size(px(10.))
+                                    .text_color(rgb(theme.subtext()))
+                                    .child(fl!("chat-shortcuts-pinned")),
+                            )
+                        })
                         .child(
                             div()
                                 .min_w_0()
@@ -301,11 +322,38 @@ impl SheprdWindow {
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            this.use_chat_shortcut(&pane_id, &text, Picked::Slash, window, cx);
+                            this.use_chat_shortcut(&pane_id, &id, &text, Picked::Slash, window, cx);
+                        }))
+                }
+                Completion::Resume => {
+                    if any_shortcut && !headed {
+                        headed = true;
+                        rows.push(
+                            heading(fl!("chat-shortcuts-commands-heading")).into_any_element(),
+                        );
+                    }
+                    row.debug_selector(|| "chat-resume-completion".into())
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(format!("/{}", super::super::resume::COMMAND)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(theme.subtext()))
+                                .child(fl!("chat-resume-command")),
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_chat_resume(&pane_id, window, cx);
                         }))
                 }
                 Completion::Command(command) => {
-                    if any_shortcut && commands == 0 {
+                    if any_shortcut && !headed {
+                        headed = true;
                         rows.push(
                             heading(fl!("chat-shortcuts-commands-heading")).into_any_element(),
                         );

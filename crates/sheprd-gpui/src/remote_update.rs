@@ -20,7 +20,9 @@ mod fetch;
 mod tests;
 mod window;
 
-pub(crate) use batch::{Batch, BatchItem, FleetUpdateSummary, Scope};
+pub(crate) use batch::{
+    Batch, BatchItem, FleetHostStatus, FleetHostUpdateState, FleetUpdateSummary, Scope,
+};
 pub use error::Error;
 /// The script that runs another machine's Sheprd command line.
 pub(crate) use fetch::script;
@@ -42,6 +44,10 @@ const READ_EVERY: Duration = Duration::from_secs(30 * 60);
 const MISSING_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often a machine is read while it updates.
 const FOLLOW_EVERY: Duration = Duration::from_secs(5);
+/// How often a machine that reported `Phase::Working` without a local
+/// `Install` (for instance, during a release check or an update started
+/// elsewhere) is re-read so it does not appear busy for [`READ_EVERY`].
+const WORKING_EVERY: Duration = Duration::from_secs(30);
 /// Downloading, installing, and restarting take longer than this only when
 /// something went wrong.
 const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -190,6 +196,9 @@ pub(crate) struct HostUpdate {
     pub(crate) endpoint: Option<String>,
     host: Host,
     read: Option<Result<Remote, Arc<Error>>>,
+    /// When the saved `read` answer actually landed (not when a refresh
+    /// started, which is `last`).
+    read_at: Option<Instant>,
     /// When the last read started, which the next one is timed from.
     last: Option<Instant>,
     task: Option<Task<()>>,
@@ -204,6 +213,7 @@ impl HostUpdate {
             endpoint: wanted.endpoint,
             host: wanted.host,
             read: None,
+            read_at: None,
             last: None,
             task: None,
             install: None,
@@ -268,6 +278,11 @@ impl HostUpdate {
         }
         let every = if self.following() {
             FOLLOW_EVERY
+        } else if self
+            .remote()
+            .is_some_and(|remote| remote.phase == Phase::Working)
+        {
+            WORKING_EVERY
         } else if matches!(&self.read, Some(Err(error)) if matches!(**error, Error::Missing)) {
             MISSING_EVERY
         } else {
@@ -294,6 +309,7 @@ impl HostUpdate {
             self.following() && matches!(&read, Err(error) if matches!(**error, Error::NotRunning));
         if !restarting {
             self.read = Some(read);
+            self.read_at = Some(now);
         }
     }
 }

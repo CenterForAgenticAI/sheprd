@@ -1,3 +1,4 @@
+import Foundation
 import SheprdRemoteCore
 
 /// What the phone asks a computer to do to its chats, tabs, and
@@ -22,12 +23,87 @@ extension Fleet {
     }
 
     /// Stars or unstars the agent in `key`'s pane on its computer, which
-    /// every device then lists first.
+    /// every device then lists first. Updates optimistically, serializes
+    /// writes per pane so rapid reversals coalesce in order, and reverts if
+    /// the latest request fails.
     func setFavorite(_ favorite: Bool, for key: PaneKey) async throws {
-        let pane = key.pane
-        try await call(key.device) { client, token in
-            try await client.setFavorite(favorite, pane: pane, bearer: token)
+        if demo {
+            setDemoFavorite(favorite, for: key)
+            return
         }
+        let (token, shouldStart) = pendingFavorites.begin(key, favorite: favorite)
+        // Earlier taps for this pane were superseded by the newer choice.
+        resumeFavoriteWaiters(for: key, result: .success(()))
+        try await withCheckedThrowingContinuation { continuation in
+            favoriteWaiters[key, default: []].append((token, continuation))
+            if shouldStart {
+                Task { await runFavoriteLoop(for: key) }
+            }
+        }
+    }
+
+    private func runFavoriteLoop(for key: PaneKey) async {
+        let pane = key.pane
+        while let next = pendingFavorites.takeNext(for: key) {
+            do {
+                try await call(key.device) { client, bearer in
+                    try await client.setFavorite(next.favorite, pane: pane, bearer: bearer)
+                }
+                let current = machines.first { $0.id == key.device }?.home.flatMap { Self.favoriteState(for: pane, in: $0) }
+                let keepGoing = pendingFavorites.complete(key, token: next.token, matchesServer: current == next.favorite)
+                if !keepGoing {
+                    resumeFavoriteWaiters(for: key, upTo: next.token, result: .success(()))
+                    return
+                }
+            } catch {
+                let keepGoing = pendingFavorites.fail(key, token: next.token)
+                if !keepGoing {
+                    resumeFavoriteWaiters(for: key, upTo: next.token, result: .failure(error))
+                    return
+                }
+            }
+        }
+        resumeFavoriteWaiters(for: key, result: .success(()))
+    }
+
+    private func resumeFavoriteWaiters(for key: PaneKey, upTo token: UInt64? = nil, result: Result<Void, Error>) {
+        guard let waiters = favoriteWaiters[key] else { return }
+        var remaining: [(UInt64, CheckedContinuation<Void, Error>)] = []
+        for (waiterToken, continuation) in waiters {
+            if let token, waiterToken > token {
+                remaining.append((waiterToken, continuation))
+            } else {
+                continuation.resume(with: result)
+            }
+        }
+        favoriteWaiters[key] = remaining.isEmpty ? nil : remaining
+    }
+
+    func forgetFavorites(for device: String) {
+        pendingFavorites.forget { $0.device == device }
+        for key in Array(favoriteWaiters.keys) where key.device == device {
+            resumeFavoriteWaiters(for: key, result: .success(()))
+        }
+    }
+
+    /// Drops pending favorite overrides for `device` once the latest write is
+    /// confirmed and `home` reflects it, or once `home` no longer lists the pane.
+    func settleFavorites(for device: String, home: Home) {
+        pendingFavorites.settle(where: { $0.device == device }) { key in
+            Self.favoriteState(for: key.pane, in: home)
+        }
+    }
+
+    private static func favoriteState(for pane: String, in home: Home) -> Bool? {
+        for workspace in home.workspaces {
+            if let chat = workspace.chats.first(where: { $0.pane == pane }) {
+                return chat.favorite == true
+            }
+            if let terminal = workspace.terminals.first(where: { $0.agent?.pane == pane }) {
+                return terminal.agent?.favorite == true
+            }
+        }
+        return nil
     }
 
     /// Marks `keys` read or unread, one request per computer.
@@ -46,6 +122,37 @@ extension Fleet {
         let pane = key.pane
         try await call(key.device) { client, token in
             try await client.summarize(pane: pane, bearer: token)
+        }
+    }
+
+    /// The relay a new share of `key`'s chat would use, and its shares.
+    func shareOverview(_ key: PaneKey) async throws -> SessionShare.Overview {
+        let pane = key.pane
+        return try await call(key.device) { client, token in
+            try await client.shareOverview(pane: pane, bearer: token)
+        }
+    }
+
+    /// What a guest of `key`'s chat would see under `choice`.
+    func sharePreview(_ key: PaneKey, choice: SessionShare.Choice) async throws -> SessionShare.Preview {
+        let pane = key.pane
+        return try await call(key.device) { client, token in
+            try await client.sharePreview(pane: pane, choice: choice, bearer: token)
+        }
+    }
+
+    /// Shares `key`'s chat read-only from its own computer.
+    func createShare(_ key: PaneKey, choice: SessionShare.Choice) async throws -> SessionShare.Created {
+        let pane = key.pane
+        return try await call(key.device) { client, token in
+            try await client.createShare(pane: pane, choice: choice, bearer: token)
+        }
+    }
+
+    /// Ends one of `device`'s shares.
+    func stopShare(_ share: UUID, on device: String) async throws {
+        try await call(device) { client, token in
+            try await client.stopShare(share, bearer: token)
         }
     }
 

@@ -1,4 +1,4 @@
-//! The Settings panes (10 macOS-style sidebar destinations) and the leaf
+//! The Settings panes (macOS-style sidebar destinations) and the leaf
 //! sections (pages and drill-down sub-pages) they organize.
 // i18n: migrated
 use crate::i18n;
@@ -12,9 +12,12 @@ pub(super) enum Pane {
     Agents,
     Code,
     Notifications,
-    #[cfg(any(feature = "cloud", target_os = "macos"))]
+    #[cfg(feature = "cloud")]
     Cloud,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    Machines,
     Remote,
+    Fleet,
     Labs,
     Configuration,
 }
@@ -29,9 +32,12 @@ impl Pane {
         Self::Agents,
         Self::Code,
         Self::Notifications,
-        #[cfg(any(feature = "cloud", target_os = "macos"))]
+        #[cfg(feature = "cloud")]
         Self::Cloud,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        Self::Machines,
         Self::Remote,
+        Self::Fleet,
         Self::Labs,
         Self::Configuration,
     ];
@@ -47,9 +53,10 @@ impl Pane {
             Self::Notifications => Section::Notifications,
             #[cfg(feature = "cloud")]
             Self::Cloud => Section::CloudDevices,
-            #[cfg(all(not(feature = "cloud"), target_os = "macos"))]
-            Self::Cloud => Section::Machines,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Machines => Section::Machines,
             Self::Remote => Section::RemoteControl,
+            Self::Fleet => Section::Fleet,
             Self::Labs => Section::Labs,
             Self::Configuration => Section::Configuration,
         }
@@ -61,9 +68,11 @@ impl Pane {
         match self {
             Self::General | Self::Appearance | Self::Workspace => 0,
             Self::Agents | Self::Code | Self::Notifications => 1,
-            #[cfg(any(feature = "cloud", target_os = "macos"))]
+            #[cfg(feature = "cloud")]
             Self::Cloud => 2,
-            Self::Remote => 2,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Machines => 2,
+            Self::Remote | Self::Fleet => 2,
             Self::Labs | Self::Configuration => 3,
         }
     }
@@ -80,9 +89,12 @@ impl Pane {
             Self::Agents => "settings-pane-agents",
             Self::Code => "settings-pane-code",
             Self::Notifications => "settings-section-notifications",
-            #[cfg(any(feature = "cloud", target_os = "macos"))]
-            Self::Cloud => "settings-pane-cloud",
-            Self::Remote => "settings-pane-remote",
+            #[cfg(feature = "cloud")]
+            Self::Cloud => "settings-section-cloud-devices",
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Machines => "settings-section-machines",
+            Self::Remote => "settings-section-remote-control",
+            Self::Fleet => "settings-fleet-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
         }
@@ -96,9 +108,12 @@ impl Pane {
             Self::Agents => "icons/chat.svg",
             Self::Code => "icons/vscode.svg",
             Self::Notifications => "icons/bell.svg",
-            #[cfg(any(feature = "cloud", target_os = "macos"))]
+            #[cfg(feature = "cloud")]
             Self::Cloud => "icons/globe.svg",
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Machines => "icons/computer.svg",
             Self::Remote => "icons/phone.svg",
+            Self::Fleet => "icons/link.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }
@@ -113,9 +128,12 @@ impl Pane {
             Self::Agents => 0x5e5ce6,
             Self::Code => 0x0284c7,
             Self::Notifications => 0xe11d48,
-            #[cfg(any(feature = "cloud", target_os = "macos"))]
+            #[cfg(feature = "cloud")]
             Self::Cloud => 0xea580c,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Machines => 0x0891b2,
             Self::Remote => 0x16a34a,
+            Self::Fleet => 0x7c3aed,
             Self::Labs => 0xd97706,
             Self::Configuration => 0x475569,
         }
@@ -148,7 +166,7 @@ impl Pane {
 
 /// One addressable Settings page or drill-down sub-page. Every existing page
 /// stays directly addressable by CLI (`sheprd ui settings <name>`), agent
-/// guidance, and search while the sidebar presents the consolidated 10 panes.
+/// guidance, and search while the sidebar presents the consolidated panes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Section {
     General,
@@ -168,9 +186,10 @@ pub(super) enum Section {
     Notifications,
     #[cfg(feature = "cloud")]
     CloudDevices,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     Machines,
     RemoteControl,
+    ServerDeploy,
     Fleet,
     Labs,
     Configuration,
@@ -180,6 +199,7 @@ impl Section {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Fleet => "fleet",
+            Self::ServerDeploy => "server-deploy",
             Self::Tabs => "tabs",
             Self::TextShortcuts => "text-shortcuts",
             _ => self
@@ -207,9 +227,10 @@ impl Section {
         Self::Notifications,
         #[cfg(feature = "cloud")]
         Self::CloudDevices,
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         Self::Machines,
         Self::RemoteControl,
+        Self::ServerDeploy,
         Self::Fleet,
         Self::Labs,
         Self::Configuration,
@@ -226,9 +247,10 @@ impl Section {
             Self::Notifications => Pane::Notifications,
             #[cfg(feature = "cloud")]
             Self::CloudDevices => Pane::Cloud,
-            #[cfg(target_os = "macos")]
-            Self::Machines => Pane::Cloud,
-            Self::RemoteControl | Self::Fleet => Pane::Remote,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::Machines => Pane::Machines,
+            Self::RemoteControl | Self::ServerDeploy => Pane::Remote,
+            Self::Fleet => Pane::Fleet,
             Self::Labs => Pane::Labs,
             Self::Configuration => Pane::Configuration,
         }
@@ -262,9 +284,10 @@ impl Section {
             Self::Plugins => "settings-section-plugins",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "settings-section-cloud-devices",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Machines => "settings-section-machines",
             Self::RemoteControl => "settings-section-remote-control",
+            Self::ServerDeploy => "server-deploy-section",
             Self::Fleet => "settings-fleet-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
@@ -287,9 +310,10 @@ impl Section {
             Self::TextShortcuts => "settings-text-shortcuts-lead",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "settings-lead-cloud-devices",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Machines => "settings-lead-machines",
             Self::RemoteControl => "settings-lead-remote-control",
+            Self::ServerDeploy => "server-deploy-lead",
             Self::Fleet => "settings-fleet-lead",
             Self::Labs => "settings-lead-labs",
             Self::Configuration => "settings-lead-configuration",
@@ -316,10 +340,11 @@ impl Section {
             Self::Plugins => "icons/plug.svg",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "icons/globe.svg",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Self::Machines => "icons/computer.svg",
             Self::RemoteControl => "icons/phone.svg",
-            Self::Fleet => "icons/globe.svg",
+            Self::ServerDeploy => "icons/globe.svg",
+            Self::Fleet => "icons/link.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",
         }

@@ -23,11 +23,11 @@ struct ConnectionToast: View {
     static let grace: Duration = .seconds(1.5)
 
     var body: some View {
-        let machines = model.fleet.machines
-        let connecting = machines.filter { $0.presentedStatus == .connecting }.map(\.id)
-        let online = Set(machines.filter { if case .online = $0.status { true } else { false } }.map(\.id))
+        let connections = model.fleet.signals.connections
+        let connecting = connections.filter { $0.presentedStatus == .connecting }.map(\.id)
+        let online = Set(connections.filter(\.isOnline).map(\.id))
         let notice = keyboard || (window?.typing ?? 0) > 0 ? nil : LinkNotice.worst(
-            machines.map { ($0.id, $0.presentedStatus) },
+            connections.map { ($0.id, $0.presentedStatus) },
             patient: patient,
             dismissed: model.dismissedNotices,
             // Home's cards ask about unpaired computers instead.
@@ -35,7 +35,7 @@ struct ConnectionToast: View {
         )
         Group {
             if let notice {
-                toast(notice, machines: machines)
+                toast(notice, connections: connections)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -54,8 +54,8 @@ struct ConnectionToast: View {
     }
 
     @ViewBuilder
-    private func toast(_ notice: LinkNotice, machines: [Fleet.Machine]) -> some View {
-        let named = machines.filter { notice.devices.contains($0.id) }
+    private func toast(_ notice: LinkNotice, connections: [FleetSignals.MachineConnection]) -> some View {
+        let named = connections.filter { notice.devices.contains($0.id) }
         let names = named.map { model.displayName($0.computer) }
         let close = { model.dismissedNotices.formUnion(notice.keys) }
         switch notice.kind {
@@ -74,7 +74,7 @@ struct ConnectionToast: View {
             }
         case .offline:
             // The oldest view still shown is the one worth dating.
-            let since = named.compactMap(\.updated).min()
+            let since = named.compactMap(\.offlineSince).min()
             let reason = named.lazy.compactMap { if case let .offline(reason) = $0.presentedStatus { reason } else { nil } }.first ?? ""
             capsule(close: close) {
                 Image(systemName: "wifi.slash").foregroundStyle(.orange)
@@ -168,6 +168,7 @@ extension View {
 }
 
 private struct ConnectionToastHost: ViewModifier {
+    @Environment(WindowState.self) private var window: WindowState?
     @Binding var pairing: Bool
     @State private var space = ConnectionToastSpace()
 
@@ -175,8 +176,13 @@ private struct ConnectionToastHost: ViewModifier {
         content
             .environment(space)
             .overlay(alignment: .bottom) {
-                ConnectionToast(pairing: $pairing)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
+                VStack(spacing: 0) {
+                    // New workspaces being made share the slot, and stay
+                    // away from chats and terminals as it does.
+                    if (window?.typing ?? 0) == 0 { CreationToast() }
+                    ConnectionToast(pairing: $pairing)
+                }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
             }
     }
 }

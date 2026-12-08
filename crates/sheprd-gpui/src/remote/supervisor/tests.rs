@@ -8,6 +8,7 @@ pub(super) fn status(connected: usize) -> Status {
         address_details: Default::default(),
         version: "dev".into(),
         port: 7443,
+        port_held_by: None,
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),
@@ -225,6 +226,7 @@ fn a_failed_change_waits_for_retry(cx: &mut TestAppContext) {
 mod changes;
 mod firewall;
 mod github;
+mod heal;
 mod host_push;
 mod indicators;
 mod push_status;

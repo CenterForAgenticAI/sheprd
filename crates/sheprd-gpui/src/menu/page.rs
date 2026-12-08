@@ -52,6 +52,8 @@ pub(crate) enum Page {
     /// Confirming saved cloud devices a command named should be destroyed.
     #[cfg(feature = "cloud")]
     DestroyCloud,
+    /// Picks which transport route connects to a saved SSH device.
+    DeviceRoute,
     Devices,
     /// Groups a device by tag.
     DeviceTags,
@@ -108,8 +110,6 @@ pub(crate) enum Page {
     PrQueue,
     /// The open pull request's checks and review conversation.
     PrReview,
-    /// Pairing a phone for remote control: the QR, then the approval.
-    RemoteControl,
     /// The title bar's list of paired phones, to disconnect one or pair
     /// another.
     RemoteDevices,

@@ -10,12 +10,13 @@ use gpui::Context;
 use sheprd_client::{
     ClientHandle, ConnectOptions, ConnectTarget, SshFailure, TailscaleCheck, VersionMismatch,
 };
+#[cfg(test)]
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{
     collections::HashSet,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
     time::{Duration, Instant},
 };
 
@@ -27,12 +28,16 @@ mod online;
 mod order;
 pub(crate) mod origin;
 mod polling;
+mod release;
+pub(crate) mod routes;
 mod selection;
+mod status;
 mod tailscale;
 mod wake;
 
 pub(super) use catalog::Catalog;
 pub(crate) use history::Step;
+pub(super) use release::{Release, ReleasePhase};
 use tailscale::PendingCheck;
 pub(super) use wake::WakeClock;
 pub(crate) use wake::watch_network;
@@ -69,80 +74,6 @@ pub(super) enum Redraw {
     Window,
 }
 
-pub(super) struct Release {
-    inbox: Arc<Mutex<LiveState>>,
-    drained: Arc<AtomicBool>,
-    phase: ReleasePhase,
-    boot: String,
-}
-
-enum ReleasePhase {
-    Deferred(ClientHandle),
-    Sent(String),
-    Disconnecting,
-}
-
-impl Release {
-    fn resolved(&mut self) -> bool {
-        // Disconnect() requests shutdown; only the event receiver closing proves
-        // that this generation's transport is gone. Catalog removal alone is not
-        // sufficient evidence to let another surface take ownership.
-        if self.drained.load(Ordering::Acquire) {
-            return true;
-        }
-        let Ok(mut state) = self.inbox.try_lock() else {
-            return false;
-        };
-        if let ReleasePhase::Deferred(handle) = &self.phase {
-            // Queue and register under the same lock, but never wait for that lock
-            // on the UI thread. The destination stays fenced until acknowledgement.
-            if !state.status.is_connected()
-                || state
-                    .snapshot
-                    .as_ref()
-                    .is_none_or(|s| s.boot_id != self.boot)
-            {
-                handle.disconnect();
-                self.phase = ReleasePhase::Disconnecting;
-                return false;
-            }
-            state.set_outer_focus(false);
-            state.invalidate_surface();
-            state.dirty = true;
-            let result = handle
-                .set_focus(&self.boot, false)
-                .and_then(|()| handle.set_surface_active(&self.boot, false));
-            match result {
-                Ok(request) => {
-                    state.activation = Some(super::state::SurfaceActivation {
-                        request: request.clone(),
-                        boot: self.boot.clone(),
-                        revision: None,
-                        failed: false,
-                        focus: None,
-                        active: false,
-                    });
-                    self.phase = ReleasePhase::Sent(request);
-                }
-                Err(_) => {
-                    handle.disconnect();
-                    self.phase = ReleasePhase::Disconnecting;
-                }
-            }
-        }
-        match &self.phase {
-            ReleasePhase::Sent(request) => state.activation.as_ref().is_some_and(|a| {
-                a.request == *request
-                    && a.boot == self.boot
-                    && !a.active
-                    && !a.failed
-                    && a.revision.is_some()
-            }),
-            _ => false,
-        }
-    }
-}
-
 pub(super) struct Endpoint {
     pub id: String,
     pub label: String,
@@ -153,6 +84,9 @@ pub(super) struct Endpoint {
     /// since, so a catalog change can only be told from such a pick by
     /// remembering what the catalog said.
     saved: Option<ConnectTarget>,
+    /// Multi-route transport state for SSH hosts (saved, merged, fleet relay,
+    /// and auto-discovered LAN/Tailscale routes with latency readings).
+    pub(crate) routes: Option<routes::HostRoutes>,
     pub collapsed: bool,
     pub collapsed_repos: HashSet<String>,
     pub live: LiveState,
@@ -182,6 +116,9 @@ pub(super) struct Endpoint {
     outage: Option<String>,
     detached: bool,
     initial_surface: bool,
+    /// When each correlated request ahead of activation was first seen
+    /// waiting; see [`polling::holds_activation`].
+    answer_clocks: Vec<(String, Instant)>,
     /// A `server.reload_config` waiting for this connection's surface; see
     /// [`Self::reload_config`]. It outlives a reconnection, since a dropped
     /// link can come back to the same daemon process.
@@ -254,12 +191,17 @@ impl Endpoint {
         );
     }
     pub fn new(id: String, label: String, target: ConnectTarget, enabled: bool) -> Self {
+        let routes = match &target {
+            ConnectTarget::Ssh { target, .. } => Some(routes::HostRoutes::new(target)),
+            _ => None,
+        };
         Self {
             id,
             label,
             connection: ConnectionBridge::new(target),
             enabled,
             saved: None,
+            routes,
             collapsed: false,
             collapsed_repos: HashSet::new(),
             live: LiveState::default(),
@@ -277,6 +219,7 @@ impl Endpoint {
             outage: None,
             detached: false,
             initial_surface: false,
+            answer_clocks: Vec::new(),
             config_reload_pending: false,
             focus_requested: false,
             left_at: None,
@@ -296,6 +239,7 @@ impl Endpoint {
         self.toasts.entries.clear();
         self.connection.detach(false);
         self.initial_surface = false;
+        self.answer_clocks.clear();
         self.focus_requested = false;
         self.online_since = None;
         self.generation += 1;
@@ -452,6 +396,7 @@ impl Endpoint {
                     .clone()
                     .unwrap_or_else(|| fl!("endpoint-connection-lost")),
             );
+            self.handle_route_failure(now);
             changed = Redraw::Window;
         }
         if let Some(trigger) = self.recovery
@@ -563,68 +508,6 @@ impl Endpoint {
         let share = (self.attempts > 0).then(|| crate::stagger::share(&(&self.id, self.attempts)));
         delay - delay.mul_f32(share.unwrap_or(0.) / 4.)
     }
-
-    fn suspended(&self) -> bool {
-        #[cfg(feature = "container")]
-        if crate::container::lifecycle::suspended(&self.connection.target) {
-            return true;
-        }
-        false
-    }
-
-    /// The endpoint's state as `herdr-gpui` commands report it, in English.
-    #[cfg(test)]
-    pub fn status(&self) -> &'static str {
-        self.status_with(
-            &self.live,
-            self.live.status.is_connected() && self.outage.is_none(),
-        )
-    }
-
-    pub(super) fn status_with(&self, live: &LiveState, online: bool) -> &'static str {
-        match self.state_with(live, online) {
-            "daemon-outdated" => "Herdr update needed", // i18n: data
-            "client-outdated" => "app update needed",   // i18n: data
-            state => state,
-        }
-    }
-
-    /// The endpoint's state as the device picker shows it.
-    #[cfg(test)]
-    pub fn status_label(&self) -> String {
-        self.status_label_with(
-            &self.live,
-            self.live.status.is_connected() && self.outage.is_none(),
-        )
-    }
-
-    pub(super) fn status_label_with(&self, live: &LiveState, online: bool) -> String {
-        fl!("endpoint-status", state = self.state_with(live, online))
-    }
-
-    /// Which of `endpoint-status`'s cases the endpoint is in.
-    fn state_with(&self, live: &LiveState, online: bool) -> &'static str {
-        if !self.enabled {
-            "disabled"
-        } else if self.suspended() {
-            "stopped"
-        } else if online {
-            "online"
-        } else if self.detached {
-            "detached"
-        } else if let Some(mismatch) = &self.version_mismatch {
-            // A refused handshake is an outage too, but says what fixes it.
-            match mismatch {
-                VersionMismatch::DaemonOutdated { .. } => "daemon-outdated",
-                VersionMismatch::ClientOutdated { .. } => "client-outdated",
-            }
-        } else if self.outage.is_some() || live.error.is_some() {
-            // Before `live`: a stopped handle can precede its disconnect state.
-            "reconnecting"
-        } else {
-            "connecting"
-        }
-    }
 }
 
 impl Drop for Endpoint {
@@ -686,6 +569,17 @@ impl SheprdWindow {
             self.endpoints[index].starts_herdr(self.config.terminal_backend, cx);
         self.endpoints[index].connect(self.options, index == 0);
         self.reset_selected(cx);
+    }
+
+    /// The user says the check they were asked to answer in a browser is done.
+    /// Its address is retired first: the retry below reads back the sentence this
+    /// endpoint still holds, and a spent address coming back is a prompt nobody
+    /// can close. Dialling now, rather than at the end of the delay a refusal only
+    /// the user can answer waits for, is the other half.
+    pub(super) fn finish_tailscale(&mut self, cx: &mut Context<Self>) {
+        let endpoint = &mut self.endpoints[self.selected_endpoint];
+        endpoint.tailscale.retire(&endpoint.live);
+        self.reconnect(cx);
     }
 
     pub(super) fn detach_endpoint(&mut self, cx: &mut Context<Self>) {

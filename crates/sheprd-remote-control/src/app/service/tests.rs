@@ -179,6 +179,9 @@ fn the_launch_agent_starts_at_login_and_stays_down_after_a_clean_exit() {
     assert!(text.contains("<string>/a&amp;b/&lt;cert&gt;.pem</string>"));
     assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
     assert!(text.contains("<key>SuccessfulExit</key>\n\t\t<false/>"));
+    assert!(text.contains(
+        "<key>SoftResourceLimits</key>\n\t<dict>\n\t\t<key>NumberOfFiles</key>\n\t\t<integer>10240</integer>\n\t</dict>"
+    ));
     let log = plan.state_dir.join("daemon.log");
     assert!(text.contains(&format!("<string>{}</string>", log.display())));
     assert!(text.ends_with("</plist>\n"));
@@ -194,6 +197,7 @@ fn the_systemd_unit_quotes_every_word_and_restarts_only_on_failure() {
         "ExecStart=\"/home/me/my apps/herdr-remote-control\" \"serve\" \"--state-dir\" \
          \"/home/me/100%%/$$HOME/\\\"x\\\"\\\\y\" \"--port\" \"7443\""
     ));
+    assert!(text.contains("\nLimitNOFILE=10240\n"));
     assert!(text.contains("\nRestart=on-failure\n"));
     assert!(text.contains("\n[Install]\nWantedBy=default.target\n"));
 }
@@ -357,6 +361,7 @@ fn status(version: &str) -> Response {
         address_details: Default::default(),
         version: version.into(),
         port: 7443,
+        port_held_by: None,
         addresses: Vec::new(),
         fingerprint: String::new(),
         computer: String::new(),

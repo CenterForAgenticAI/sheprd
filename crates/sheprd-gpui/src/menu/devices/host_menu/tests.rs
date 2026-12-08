@@ -11,6 +11,8 @@ mod en_xa;
 mod forwards;
 mod menu_width;
 mod mute;
+mod pause_others;
+mod routes;
 mod tags;
 #[cfg(feature = "azure")]
 mod unsynced;
@@ -62,7 +64,7 @@ fn right_clicking_a_saved_host_offers_removal_but_local_only_grouping_and_mute(
     view.read_with(cx, |view, _| {
         assert_eq!(view.menu.page, Some(Page::Host));
         assert_eq!(host(view).saved, Saved::Local);
-        assert_eq!(host(view).actions(), super::LOCAL_ACTIONS);
+        assert_eq!(host(view).actions(), super::LOCAL_ACTIONS_WITH_REMOTES);
     });
     view.update_in(cx, |view, window, cx| view.dismiss_menu(window, cx));
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));

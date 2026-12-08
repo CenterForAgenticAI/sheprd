@@ -35,6 +35,7 @@ impl SheprdWindow {
             self.sliding_sidebar(column, width)
         });
         let drag_view = cx.entity().downgrade();
+        let prompt = self.render_tailscale_prompt(cx);
         div()
             .debug_selector(|| "window-body".into())
             // The sidebar leads, on the right in a right-to-left language; the
@@ -73,11 +74,11 @@ impl SheprdWindow {
                             .min_w_0()
                             .min_h_0()
                             .child(content)
-                            .children(self.render_tailscale_prompt()),
+                            .children(prompt),
                     )
                     .children(self.render_notices(cx))
                     .when(!self.hosted, |column| {
-                        column.children(self.zen_status_bar(cx))
+                        column.children(self.zen_status_bar(window, cx))
                     }),
             )
             // Paint the collapsed-rail pop-out drop drawer above the terminal

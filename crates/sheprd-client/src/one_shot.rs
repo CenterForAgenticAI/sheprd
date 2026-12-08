@@ -38,6 +38,14 @@ const DRAIN: Duration = Duration::from_secs(2);
 /// Gemini cannot be run without tools or MCP servers that reach past the
 /// answer.
 pub fn claude_args(prompt: &str) -> Vec<OsString> {
+    let mut args = claude_stdin_args();
+    args.push(OsString::from(prompt));
+    args
+}
+
+/// [`claude_args`] when the full rendered prompt is piped on standard input,
+/// keeping session excerpts out of process arguments and OS command-line limits.
+pub fn claude_stdin_args() -> Vec<OsString> {
     [
         "-p",
         "--tools",
@@ -48,7 +56,6 @@ pub fn claude_args(prompt: &str) -> Vec<OsString> {
         "--strict-mcp-config",
         "--output-format",
         "text",
-        prompt,
     ]
     .iter()
     .map(OsString::from)
@@ -62,6 +69,17 @@ pub fn ask(prompt: &str, input: &str, cancelled: &AtomicBool) -> Result<String, 
     run_first(
         [("claude".into(), claude_args(prompt))],
         input,
+        WAIT,
+        cancelled,
+    )
+}
+
+/// Blocking: Claude's answer when the complete prompt (instructions and
+/// context together, such as a rendered template) is sent on standard input.
+pub fn ask_stdin(prompt: &str, cancelled: &AtomicBool) -> Result<String, Error> {
+    run_first(
+        [("claude".into(), claude_stdin_args())],
+        prompt,
         WAIT,
         cancelled,
     )

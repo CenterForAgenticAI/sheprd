@@ -184,7 +184,7 @@ impl Layout {
 
 /// How much a status asks for attention, so a tab shows its most pressing
 /// agent: a question first, then work in progress, then finished work.
-fn urgency(status: AgentStatus) -> u8 {
+pub(super) fn urgency(status: AgentStatus) -> u8 {
     match status {
         AgentStatus::Unknown => 0,
         AgentStatus::Idle => 1,

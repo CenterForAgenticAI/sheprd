@@ -1,0 +1,13 @@
+chat-rail-context = Context
+chat-rail-sections = Sections
+chat-rail-agent-panels = Agent panels
+chat-rail-drag-hint = Drag titles to reorder
+chat-rail-reset-order = Reset order
+chat-rail-empty-title = Waiting for context
+chat-rail-empty-body = Pull requests, agent panels, TODOs, shells, and changed files appear here. Drag section titles to reorder.
+chat-rail-copied = Copied to clipboard
+chat-rail-copied-text = Copied: { $text }
+chat-rail-merge-clean = ✓ Clean
+chat-rail-merge-conflicts = ✕ Conflicts
+chat-rail-merge-blocked = Blocked
+chat-rail-merge-behind = Behind

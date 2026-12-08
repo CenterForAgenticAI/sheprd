@@ -40,6 +40,7 @@ fn every_own_variant_has_a_message() {
         Error::CodeFileUnreadable,
         Error::ConnectionBusy,
         Error::ConnectionNotReady,
+        Error::CreationBusy,
         Error::DeletionLookup,
         Error::DetachedHead,
         Error::EmptyTabName,
@@ -144,7 +145,9 @@ fn every_own_variant_has_a_message() {
     #[cfg(feature = "azure")]
     errors.push(Error::CloudHostUnsupported);
     #[cfg(target_os = "macos")]
-    errors.extend([Error::PageStack, Error::PopupOpener]);
+    errors.push(Error::PageStack);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    errors.push(Error::PopupOpener);
     assert_localized(&errors);
 }
 

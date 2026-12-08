@@ -37,6 +37,10 @@ pub enum Error {
     #[error("question answers in entry {0:?} exceed their count or text limit")]
     QuestionAnswersLimit(EntryId),
     #[error(transparent)]
+    Rail(#[from] crate::rail::RailError),
+    #[error("{} rail panels are already kept", crate::MAX_RAIL_PANELS)]
+    RailPanelLimit,
+    #[error(transparent)]
     Restore(#[from] crate::restore::Error),
     #[error("chat settings of {len} bytes exceed the limit")]
     SettingsLimit { len: usize },

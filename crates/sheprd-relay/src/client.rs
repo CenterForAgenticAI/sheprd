@@ -18,7 +18,10 @@ use quinn::{ClientConfig, Connection, Endpoint, RecvStream, SendStream};
 use std::{net::SocketAddr, sync::Arc};
 
 mod reach;
-pub use reach::{first_reachable, reach, reach_pinned, reach_share, reach_with_info};
+pub use reach::{
+    first_reachable, reach, reach_listen, reach_listen_info, reach_pinned, reach_share,
+    reach_with_info,
+};
 
 /// Why reaching a relay, or a step on it, failed.
 #[derive(Debug, thiserror::Error)]
@@ -41,6 +44,8 @@ pub enum Error {
     InfoFormat,
     #[error("the relay ended this listener")]
     ListenEnded,
+    #[error("the relay's /v1/info says a listen token is required")]
+    ListenTokenRequired,
     #[error("the relay sent something that is not its protocol")]
     Malformed,
     #[error("the relay offers no QUIC")]

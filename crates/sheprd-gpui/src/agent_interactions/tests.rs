@@ -1,9 +1,80 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(target_os = "linux")]
+mod hud_linux;
+
 use super::*;
 use sheprd_chat_protocol::EntryId;
 use sheprd_control_protocol::protocol::modal::{CueKind, HudSpaces, ModalScope};
 use std::time::{Duration, Instant};
+
+#[gpui::test]
+fn card_buttons_follow_keyboard_focus_and_activate_once(cx: &mut gpui::TestAppContext) {
+    use crate::sidebar::layout_tests::{fixture_window, full_draw};
+    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
+    let (_view, cx) = cx.add_window_view(fixture_window);
+    let store = cx.update(|window, cx| {
+        let store = InteractionStore::global(cx);
+        store.update(cx, |s, _| {
+            s.upsert(UpsertInteraction {
+                source: SourceKey {
+                    window_id: Some(window.window_handle().window_id()),
+                    pane_id: None,
+                },
+                agent_label: "Agent".into(),
+                workspace_label: "Test".into(),
+                workspace_root: None,
+                entry_id: None,
+                source_revision: None,
+                directive_index: None,
+                parsed: parse::parse_block(
+                    BlockDirective::Runbook,
+                    "Checklist",
+                    "- [ ] you: First\n- [ ] you: Second",
+                ),
+                display_level: EscalationLevel::WindowModal,
+                manual_open: true,
+                now: Instant::now(),
+                volume: 0,
+            })
+        });
+        full_draw(window, cx).clear(cx);
+        window.blur(cx);
+        window.focus_next(cx);
+        full_draw(window, cx).clear(cx);
+        store
+    });
+    let steps = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            let Payload::Runbook { steps } = &store.read(cx).items[0].parsed.payload else {
+                panic!("expected runbook")
+            };
+            steps.iter().map(|step| step.done).collect::<Vec<_>>()
+        })
+    };
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    cx.simulate_keystrokes("shift-tab");
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    let enter = Keystroke::parse("enter").unwrap();
+    cx.simulate_event(KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    assert_eq!(steps(cx), [false, false]);
+    cx.simulate_event(KeyUpEvent {
+        keystroke: enter.clone(),
+    });
+    cx.simulate_event(KeyUpEvent { keystroke: enter });
+    assert_eq!(steps(cx), [true, false]);
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    assert_eq!(steps(cx), [true, true]);
+    cx.simulate_keystrokes("escape");
+    cx.update(|_, cx| assert!(store.read(cx).items.is_empty()));
+}
 
 #[test]
 fn parses_all_interaction_directives_and_cues() {

@@ -2,6 +2,7 @@
 
 use sheprd_backend::{
     CursorState, Exit, FrameData, KeyReporting, PaneSurfacePatchRow, ScrollMetrics, SurfaceUpdate,
+    TerminalNotification,
 };
 use sheprd_client::{SurfaceImages, protocol::SurfaceGraphicsPlacement};
 use std::{collections::BTreeMap, sync::Arc};
@@ -43,6 +44,8 @@ pub(crate) struct Screen {
     pub(crate) keys: KeyReporting,
     /// Whether the program reads the mouse, so presses go to it.
     pub(crate) mouse_reporting: bool,
+    /// The latest OSC 9 / OSC 777 notification since the window last took it.
+    pub(crate) notification: Option<TerminalNotification>,
     /// How often the text changed; history points hold for one revision.
     pub(crate) revision: u64,
     pub(crate) title: Option<String>,
@@ -67,6 +70,7 @@ pub(crate) struct Pending {
     pub(crate) images: Option<Images>,
     pub(crate) keys: Option<KeyReporting>,
     pub(crate) mouse_reporting: Option<bool>,
+    pub(crate) notification: Option<TerminalNotification>,
     pub(crate) partial_rows: Vec<PaneSurfacePatchRow>,
     pub(crate) rows: BTreeMap<u16, PaneSurfacePatchRow>,
     pub(crate) scroll: Option<(ScrollMetrics, u64)>,
@@ -86,6 +90,7 @@ impl Pending {
             && self.images.is_none()
             && self.keys.is_none()
             && self.mouse_reporting.is_none()
+            && self.notification.is_none()
             && self.partial_rows.is_empty()
             && self.rows.is_empty()
             && self.scroll.is_none()
@@ -118,6 +123,17 @@ impl Pending {
             SurfaceUpdate::Graphics(scene) => self.graphics = Some(scene.placements.into()),
             SurfaceUpdate::KeyReporting(keys) => self.keys = Some(keys),
             SurfaceUpdate::MouseReporting(reporting) => self.mouse_reporting = Some(reporting),
+            SurfaceUpdate::Notification(note) => self.notification = Some(note),
+            // OSC 7 CWD comes from untrusted terminal output; keep view file
+            // link resolution strictly on the daemon-reported `TerminalInfo.cwd`
+            // so terminal bytes cannot steer relative links to arbitrary files.
+            // OSC 9;4 / 133 / 7501 / 7577 are produced by `sheprd-terminal`
+            // and handled by owning backends (e.g. tmux/rex).
+            SurfaceUpdate::Cwd(_)
+            | SurfaceUpdate::ProgramStatus(_)
+            | SurfaceUpdate::Progress(_)
+            | SurfaceUpdate::Prompt(_)
+            | SurfaceUpdate::Resume(_) => {}
             SurfaceUpdate::Rows { cursor, rows } => {
                 if let Some(frame) = self.full_frame.as_mut() {
                     patch_rows(frame, rows);
@@ -201,6 +217,9 @@ impl Screen {
         }
         if let Some(reporting) = pending.mouse_reporting {
             self.mouse_reporting = reporting;
+        }
+        if let Some(note) = pending.notification {
+            self.notification = Some(note);
         }
         if let Some((metrics, revision)) = pending.scroll {
             self.history = metrics;

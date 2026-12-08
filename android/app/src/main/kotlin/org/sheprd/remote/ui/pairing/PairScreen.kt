@@ -1,13 +1,21 @@
 package org.sheprd.remote.ui.pairing
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
 import android.util.Size
+import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -67,25 +76,29 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.zxing.BinaryBitmap
-import com.google.zxing.MultiFormatReader
-import com.google.zxing.PlanarYUVLuminanceSource
-import com.google.zxing.common.HybridBinarizer
 import org.sheprd.nearby.NearbyComputer
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.PairingState
+import org.sheprd.remote.net.BluetoothScanState
 import org.sheprd.remote.ui.theme.SheprdColors
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+private const val PAIR_LOG_TAG = "SheprdPair"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PairSheet(
     fleet: FleetController,
     onDismiss: () -> Unit,
+    onOpenDeployServer: () -> Unit = {},
 ) {
     val pairingState by fleet.pairing.collectAsState()
-    val nearbyComputers by fleet.nearby.computers.collectAsState()
+    val allNearby by fleet.nearby.computers.collectAsState()
+    val nearbyComputers = remember(allNearby) { allNearby.filter { it.pairing } }
+    val bluetoothState by fleet.nearby.bluetoothState.collectAsState()
     val context = LocalContext.current
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
     var mode by remember { mutableIntStateOf(0) } // 0 = QR, 1 = Link, 2 = Nearby
@@ -95,13 +108,38 @@ fun PairSheet(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var hasBluetoothPermission by remember { mutableStateOf(fleet.nearby.hasBluetoothPermissions()) }
+    var promptedBluetooth by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCameraPermission = granted
     }
+    val bluetoothLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        val granted = fleet.nearby.hasBluetoothPermissions()
+        hasBluetoothPermission = granted
+        if (granted) fleet.nearby.startBluetoothScan()
+    }
+
+    fun requestBluetoothPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            bluetoothLauncher.launch(
+                arrayOf(
+                    Manifest.permission.BLUETOOTH_SCAN,
+                    Manifest.permission.BLUETOOTH_CONNECT,
+                ),
+            )
+        } else {
+            fleet.nearby.startBluetoothScan()
+        }
+    }
 
     DisposableEffect(Unit) {
         fleet.nearby.startMdns()
+        if (fleet.nearby.hasBluetoothPermissions()) {
+            fleet.nearby.startBluetoothScan()
+        }
         onDispose {
             fleet.nearby.stopAll()
             fleet.resetPairing()
@@ -144,7 +182,7 @@ fun PairSheet(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("Confirm this 6-digit code on your computer", style = MaterialTheme.typography.titleSmall)
+                            Text("Confirm this 6-digit code on ${st.computerName}", style = MaterialTheme.typography.titleSmall)
                             Text(
                                 text = st.code.chunked(3).joinToString(" "),
                                 style = MaterialTheme.typography.displayMedium.copy(
@@ -182,6 +220,43 @@ fun PairSheet(
                 }
 
                 PairingState.Idle -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Deploy a Sheprd Server",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "Launch a beefy DigitalOcean droplet + private relay in ~2 min, auto-paired.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenDeployServer()
+                                },
+                            ) {
+                                Text("Deploy")
+                            }
+                        }
+                    }
                     Text(
                         "In Sheprd on your computer, open Remote Control → Pair Device.",
                         style = MaterialTheme.typography.bodySmall,
@@ -210,7 +285,7 @@ fun PairSheet(
                                 ) {
                                     QrScannerPreview(
                                         onCodeScanned = { code ->
-                                            if (code.contains("/pair#")) fleet.pairWithLink(code)
+                                            fleet.pairWithLink(code)
                                         },
                                     )
                                 }
@@ -257,21 +332,67 @@ fun PairSheet(
                         }
 
                         2 -> {
-                            LaunchedEffect(Unit) { fleet.nearby.startBluetoothScan() }
-                            if (nearbyComputers.isEmpty()) {
+                            LaunchedEffect(hasBluetoothPermission) {
+                                if (hasBluetoothPermission) {
+                                    fleet.nearby.startBluetoothScan()
+                                } else if (!promptedBluetooth) {
+                                    promptedBluetooth = true
+                                    requestBluetoothPermissions()
+                                }
+                            }
+
+                            if (!hasBluetoothPermission || bluetoothState == BluetoothScanState.NEEDS_PERMISSION) {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        Icon(Icons.Default.Bluetooth, contentDescription = null)
+                                        Text(
+                                            "Allow Bluetooth to discover nearby computers when Wi-Fi multicast is blocked.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        FilledTonalButton(onClick = { requestBluetoothPermissions() }) {
+                                            Text("Allow")
+                                        }
+                                    }
+                                }
+                            } else if (bluetoothState == BluetoothScanState.DISABLED) {
                                 Text(
-                                    "Looking over Wi-Fi (_herdr-remote._tcp) and Bluetooth LE… Keep the Pair Device dialog open on your computer.",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    "Bluetooth is turned off — searching over Wi-Fi only.",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 20.dp),
                                 )
+                            }
+
+                            if (nearbyComputers.isEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Text(
+                                        "Looking over Wi-Fi and Bluetooth LE… Keep the Pair Device dialog open on your computer.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             } else {
                                 LazyColumn(
                                     modifier = Modifier.fillMaxWidth().height(200.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     items(nearbyComputers, key = { it.id }) { pc ->
-                                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                                        Card(
+                                            onClick = { fleet.pairWithNearby(pc) },
+                                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                        ) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -283,9 +404,14 @@ fun PairSheet(
                                                 )
                                                 Column(Modifier.weight(1f)) {
                                                     Text(pc.name, style = MaterialTheme.typography.titleSmall)
-                                                    Text("FP ${pc.fingerprintPrefix.take(8)}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                                                    val transport = if (pc.route is NearbyComputer.Route.Bluetooth) "Bluetooth" else "Same network"
+                                                    Text(
+                                                        "$transport · FP ${pc.fingerprintPrefix.take(8)}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontFamily = FontFamily.Monospace,
+                                                    )
                                                 }
-                                                FilledTonalButton(onClick = { mode = 0 }) { Text("Scan QR") }
+                                                FilledTonalButton(onClick = { fleet.pairWithNearby(pc) }) { Text("Pair") }
                                             }
                                         }
                                     }
@@ -300,60 +426,110 @@ fun PairSheet(
     }
 }
 
+@SuppressLint("ClickableViewAccessibility")
 @Composable
 private fun QrScannerPreview(onCodeScanned: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var dispatched by remember { mutableStateOf(false) }
+    val dispatched = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
+    val loggedFrame = remember { AtomicBoolean(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
+    val decoder = remember { QrDecoder() }
+    var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
 
-    DisposableEffect(Unit) {
-        onDispose { executor.shutdown() }
+    DisposableEffect(lifecycleOwner) {
+        onDispose {
+            disposed.set(true)
+            runCatching { boundProvider?.unbindAll() }
+            boundProvider = null
+            boundCamera = null
+            executor.shutdown()
+        }
     }
 
     AndroidView(
         factory = { ctx ->
-            val previewView = PreviewView(ctx)
+            val previewView = PreviewView(ctx).apply {
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+                setOnTouchListener { view, event ->
+                    if (event.action == MotionEvent.ACTION_UP) {
+                        val camera = boundCamera
+                        if (camera != null) {
+                            val point = meteringPointFactory.createPoint(event.x, event.y)
+                            camera.cameraControl.startFocusAndMetering(
+                                FocusMeteringAction.Builder(point).build(),
+                            )
+                        }
+                        view.performClick()
+                    }
+                    true
+                }
+            }
             val providerFuture = ProcessCameraProvider.getInstance(ctx)
             providerFuture.addListener(
                 {
-                    val provider = providerFuture.get()
-                    val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-                    val reader = MultiFormatReader()
-                    @Suppress("DEPRECATION")
+                    if (disposed.get()) return@addListener
+                    val provider = runCatching { providerFuture.get() }.getOrNull() ?: return@addListener
+                    boundProvider = provider
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+                    val resolutionSelector = ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(1280, 720),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                            ),
+                        )
+                        .build()
                     val analysis = ImageAnalysis.Builder()
-                        .setTargetResolution(Size(960, 720))
+                        .setResolutionSelector(resolutionSelector)
                         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                         .build()
                     analysis.setAnalyzer(executor) { imageProxy ->
                         try {
-                            if (!dispatched) {
-                                val buffer = imageProxy.planes[0].buffer
-                                val bytes = ByteArray(buffer.remaining())
-                                buffer.get(bytes)
-                                val source = PlanarYUVLuminanceSource(
-                                    bytes,
-                                    imageProxy.width,
-                                    imageProxy.height,
-                                    0,
-                                    0,
-                                    imageProxy.width,
-                                    imageProxy.height,
-                                    false,
+                            if (!disposed.get() && !dispatched.get()) {
+                                val plane = imageProxy.planes[0]
+                                if (loggedFrame.compareAndSet(false, true)) {
+                                    Log.d(
+                                        PAIR_LOG_TAG,
+                                        "QR camera frame: ${imageProxy.width}x${imageProxy.height} " +
+                                            "rowStride=${plane.rowStride} pixelStride=${plane.pixelStride} " +
+                                            "rot=${imageProxy.imageInfo.rotationDegrees}",
+                                    )
+                                }
+                                val text = decoder.decodeYPlane(
+                                    buffer = plane.buffer,
+                                    width = imageProxy.width,
+                                    height = imageProxy.height,
+                                    rowStride = plane.rowStride,
+                                    pixelStride = plane.pixelStride,
                                 )
-                                val result = runCatching { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))) }.getOrNull()
-                                if (result?.text != null) {
-                                    dispatched = true
-                                    previewView.post { onCodeScanned(result.text) }
+                                if (text != null && dispatched.compareAndSet(false, true)) {
+                                    Log.d(PAIR_LOG_TAG, "QR decoded (${text.length} chars, prefix=${text.substringBefore('#').take(48)})")
+                                    previewView.post {
+                                        if (!disposed.get()) onCodeScanned(text)
+                                    }
                                 }
                             }
+                        } catch (e: Exception) {
+                            Log.w(PAIR_LOG_TAG, "QR analyzer error: ${e.message}")
                         } finally {
                             imageProxy.close()
                         }
                     }
                     runCatching {
                         provider.unbindAll()
-                        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                        boundCamera = provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            analysis,
+                        )
+                    }.onFailure { e ->
+                        Log.w(PAIR_LOG_TAG, "Camera bind failed: ${e.message}")
                     }
                 },
                 ContextCompat.getMainExecutor(ctx),

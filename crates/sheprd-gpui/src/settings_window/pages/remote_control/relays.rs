@@ -334,6 +334,24 @@ impl SettingsWindow {
                 |name| crate::notifications::safe_text(name, 64),
             );
             let standing = Standing::of(&relay.endpoint, health);
+            let reconnect = matches!(standing, Standing::Failed(_)).then(|| {
+                let can_reconnect = idle && !crate::remote::Supervisor::busy(cx);
+                ui::button(
+                    theme,
+                    format!("remote-relay-{index}-reconnect"),
+                    fl!("settings-remote-relay-reconnect"),
+                    can_reconnect,
+                )
+                .aria_label(fl!(
+                    "settings-remote-relay-reconnect-label",
+                    relay = name.clone()
+                ))
+                .when(can_reconnect, |button| {
+                    button.on_click(cx.listener(|_, _, _, cx| {
+                        crate::remote::Supervisor::restart(cx);
+                    }))
+                })
+            });
             let remove = ui::button(
                 theme,
                 format!("remote-relay-{index}-remove"),
@@ -365,12 +383,13 @@ impl SettingsWindow {
                     this.ask_relay_token(endpoint.clone(), cx);
                 }))
             });
-            ui::row(theme, format!("remote-relay-{index}"), name)
+            let mut row = ui::row(theme, format!("remote-relay-{index}"), name)
                 .dot(standing.color(theme))
-                .description(relay_line(relay, &standing))
-                .control(token)
-                .control(remove)
-                .into_any_element()
+                .description(relay_line(relay, &standing));
+            if let Some(reconnect) = reconnect {
+                row = row.control(reconnect);
+            }
+            row.control(token).control(remove).into_any_element()
         });
         let add = ui::button(
             theme,
@@ -404,7 +423,7 @@ impl SettingsWindow {
                 .flex()
                 .flex_col()
                 .child(ui::rows_card(theme, summary_rows))
-                .child(self.relay_start(field, add))
+                .child(self.relay_start(field, add, cx))
         } else {
             ui::card(theme)
                 .child(

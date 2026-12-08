@@ -132,6 +132,7 @@ pub(super) fn home() -> Home {
         last_turn_ended_ms: None,
         agent: "Claude".into(),
         usage_percent: Some(42),
+        running: 1,
     };
     let pull_requests = PullRequests {
         boot_id: "b".into(),
@@ -172,6 +173,7 @@ pub(super) fn home() -> Home {
             cpu: 47,
             load5_tenths: Some(42),
             memory: 67,
+            memory_bytes: Some(34_359_738_368),
         }),
         summaries: [("p1".to_owned(), summary)].into(),
         pull_requests: &pull_requests,
@@ -293,6 +295,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
             changes: false,
             view: View::Home,
             since: None,
@@ -304,6 +307,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: true,
+            auth: true,
             changes: false,
             view: View::Chat { pane: "p1".into() },
             since: Some(cursor(41)),
@@ -315,6 +319,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
             changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,
@@ -326,6 +331,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
             changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,

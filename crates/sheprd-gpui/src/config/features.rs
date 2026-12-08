@@ -64,7 +64,7 @@ macro_rules! features {
                 }
             }
 
-            /// Whether this flag belongs to Cloud & VMs rather than Labs.
+            /// Whether this flag belongs to Cloud devices rather than Labs.
             pub const fn is_cloud(self) -> bool {
                 matches!(
                     self.key().as_bytes(),
@@ -138,6 +138,10 @@ features! {
         "features-moonframe-window-description";
     qa_menu: QaMenu = false, "features-qa-menu",
         "features-qa-menu-description";
+    // Opt-in Rex terminal server backend and session-tree projection (`sheprd-rex`).
+    #[cfg(feature = "rex")]
+    rex: Rex = false, "features-rex",
+        "features-rex-description";
     sidebar_hover_menu: SidebarHoverMenu = false, "features-sidebar-hover-menu",
         "features-sidebar-hover-menu-description";
     // keep-sorted end

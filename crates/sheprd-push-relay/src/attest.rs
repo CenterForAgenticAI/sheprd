@@ -16,7 +16,7 @@ pub mod android;
 mod cbor;
 mod error;
 
-pub use android::{AndroidAttested, AndroidVerifier, SecurityLevel};
+pub use android::{AndroidApp, AndroidAttested, AndroidVerifier, SecurityLevel};
 pub use error::Error;
 
 use crate::apps::AppId;

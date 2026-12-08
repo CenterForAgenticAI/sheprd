@@ -7,7 +7,7 @@ pub(crate) mod in_window;
 
 use crate::i18n::fl;
 use crate::{
-    CheckForUpdates, PlaySound, Quit, RunCommand, ShowHerdrNotDetected, ShowLogs,
+    CheckForUpdates, PlaySound, Quit, RunCommand, SetUpAllHosts, ShowHerdrNotDetected, ShowLogs,
     ShowUpdatePreview, UpdateAllSheprd,
     actions::{
         Copy, Cut, Paste, RingBellPreview, SelectAll, SetChatLayout, SetLayout, SetTabLayout,
@@ -45,6 +45,12 @@ pub(crate) fn bar(cx: &App) -> Vec<Menu> {
         )
 }
 
+/// The macOS Dock (and Windows taskbar) menu: demo entry outside the demo,
+/// reset/exit inside it.
+pub(crate) fn dock_menu() -> Vec<MenuItem> {
+    crate::demo::ui::menu_items()
+}
+
 /// Installs the menu bar, checking the layout the latest config picked.
 pub(crate) fn install(cx: &mut App) {
     let menus = bar(cx);
@@ -54,6 +60,7 @@ pub(crate) fn install(cx: &mut App) {
             .map(|menu| (menu.name.clone(), menu.disabled))
             .collect(),
     ));
+    cx.set_dock_menu(dock_menu());
     if let Some(host) = cx.try_global::<HostMenus>().map(|host| host.0.clone()) {
         host(cx);
         return;
@@ -138,6 +145,7 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                 ),
                 MenuItem::action(fl!("menus-check-for-updates"), CheckForUpdates),
                 MenuItem::action(fl!("menus-update-all-sheprd"), UpdateAllSheprd),
+                MenuItem::action(fl!("menus-set-up-all-hosts"), SetUpAllHosts),
                 // macOS reserves Hide for every app; without these items
                 // Cmd-H has no key equivalent and does nothing.
                 #[cfg(target_os = "macos")]
@@ -436,7 +444,20 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                 MenuItem::action(fl!("menus-logs"), ShowLogs),
             ],
         },
+        Menu {
+            name: fl!("menus-help").into(),
+            disabled: false,
+            items: crate::demo::ui::menu_items(),
+        },
     ];
+    // Below About and its separator: the demo's own items in the demo,
+    // else the way into it, then a separator of their own.
+    if let Some(app) = menus.first_mut() {
+        let at = app.items.len().min(2);
+        let mut demo = crate::demo::ui::menu_items();
+        demo.push(MenuItem::separator());
+        app.items.splice(at..at, demo);
+    }
     if config.features.qa_menu {
         menus.push(qa_menu());
     }
@@ -472,12 +493,12 @@ fn qa_menu() -> Menu {
                 },
             )
             .checked(pseudo == Some(Pseudo::Bidi)),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             MenuItem::action(
                 fl!("menus-qa-badge-enable"),
                 crate::actions::SetBadgePreview { enabled: true },
             ),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             MenuItem::action(
                 fl!("menus-qa-badge-disable"),
                 crate::actions::SetBadgePreview { enabled: false },

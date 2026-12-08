@@ -148,6 +148,9 @@ pub(super) struct Branches {
 pub(crate) struct WorktreeSource {
     pub(super) tab: Tab,
     pub(crate) backend: Option<super::worktree_backend::Backend>,
+    /// The backend the last worktree was created on from this dialog, read
+    /// as it opened: offered first where the host can run it.
+    pub(super) last_backend: Option<super::worktree_backend::Backend>,
     pub(super) search: Entity<SearchInput>,
     /// The workspace name for a typed branch. Left empty, the daemon keeps its
     /// own default label.
@@ -175,11 +178,6 @@ pub(crate) struct WorktreeSource {
     /// The row a creation is running for, kept from the moment it is picked
     /// until the daemon answers.
     pub(super) pending: Option<Pending>,
-    /// The branch actually submitted, independent of edits while waiting.
-    pub(super) create_branch: Option<String>,
-    /// A refused creation's branch and diagnostic, awaiting a fresh list.
-    pub(super) checking: Option<(String, String)>,
-    pub(super) reuse_notice: Option<String>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -283,7 +281,7 @@ impl WorktreeSource {
 
     /// A creation is under way, so the list must not start another.
     pub(super) fn busy(&self) -> bool {
-        self.pending.is_some() || self.checking.is_some()
+        self.pending.is_some()
     }
 
     /// Keep what the daemon listed that no workspace has open yet.
@@ -409,6 +407,7 @@ impl SheprdWindow {
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
             backend: None,
+            last_backend: crate::worktree_landing::Remembered::backend(cx),
             search,
             name,
             written: proposal.clone(),
@@ -423,9 +422,6 @@ impl SheprdWindow {
             branches: Default::default(),
             base,
             pending: None,
-            checking: None,
-            create_branch: None,
-            reuse_notice: None,
             _subscriptions: [subscription, naming],
         });
         // Both are cheap and local, so their counts are ready before a tab is

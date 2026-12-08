@@ -215,7 +215,6 @@ impl SettingsWindow {
             });
             let (shared, error, theme) = match herdr_settings::Settings::load() {
                 Ok(shared) => {
-                    config.apply_shared_notifications(&shared);
                     // i18n: data
                     let theme = if config.theme == "Follow Herdr" {
                         shared.theme(light)?.styled_for(&config)
@@ -268,6 +267,15 @@ impl SettingsWindow {
                 {
                     self.dropdown = None;
                 }
+                // A main window's reload follows notification settings; with
+                // none open, Settings does, so the service still follows.
+                if crate::window::main_window::MainWindow::all(cx).is_empty() {
+                    crate::window::system_notifications::follow_settings(
+                        &self.config.notifications,
+                        &loaded.config.notifications,
+                        cx,
+                    );
+                }
                 let code_before = std::mem::take(&mut self.config.code);
                 self.config = loaded.config;
                 if let Some(mode) = self.layout_intent {
@@ -294,8 +302,12 @@ impl SettingsWindow {
             }
             Err(error) => self.error = Some(fl!("settings-error-reload", error = error.localize())),
         }
-        // Appearance may have changed while the loader was running. Resolve
-        // Follow Herdr from the prepared snapshot against the current OS mode.
+        // Appearance or system contrast may have changed while the loader was
+        // running. Re-resolve mismatched contrast or Follow Herdr against the
+        // current OS state.
+        if valid && self.theme.contrast != self.config.contrast.or_system() {
+            self.follow_system_appearance(cx);
+        }
         self.sync_appearance(cx);
         self.drive_theme_intent(cx);
         if valid {

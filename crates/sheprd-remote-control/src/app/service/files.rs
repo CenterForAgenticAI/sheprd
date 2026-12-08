@@ -48,6 +48,11 @@ fn xml(text: &str) -> String {
     escaped
 }
 
+/// Open file descriptor soft limit requested from the service manager:
+/// macOS launchd defaults to 256, which a machine with dozens of active ACP
+/// chats and relay connections exhausts on startup (`EMFILE`).
+pub(crate) const NOFILE: u32 = 10_240;
+
 /// A macOS LaunchAgent: started at login and when loaded, restarted if it
 /// crashes, and left stopped after it exits cleanly, as it does when Herdr
 /// UI asks it to shut down.
@@ -75,6 +80,11 @@ pub fn launch_agent(plan: &Plan) -> Result<String> {
          \t<dict>\n\
          \t\t<key>SuccessfulExit</key>\n\
          \t\t<false/>\n\
+         \t</dict>\n\
+         \t<key>SoftResourceLimits</key>\n\
+         \t<dict>\n\
+         \t\t<key>NumberOfFiles</key>\n\
+         \t\t<integer>{NOFILE}</integer>\n\
          \t</dict>\n\
          \t<key>StandardOutPath</key>\n\
          \t<string>{log}</string>\n\
@@ -114,6 +124,7 @@ pub fn systemd_unit(plan: &Plan) -> Result<String> {
          \n\
          [Service]\n\
          ExecStart={}\n\
+         LimitNOFILE={NOFILE}\n\
          Restart=on-failure\n\
          RestartSec=5\n\
          \n\
@@ -123,35 +134,7 @@ pub fn systemd_unit(plan: &Plan) -> Result<String> {
     ))
 }
 
-/// One argument as the C runtime's `CommandLineToArgvW` rules read it back:
-/// bare when it has no space, tab, or quote; otherwise quoted, with quotes
-/// escaped and the backslashes before them doubled.
-pub fn windows_word(word: &str) -> String {
-    if !word.is_empty() && !word.contains([' ', '\t', '"']) {
-        return word.to_owned();
-    }
-    let mut quoted = String::with_capacity(word.len() + 2);
-    quoted.push('"');
-    let mut backslashes = 0;
-    for c in word.chars() {
-        match c {
-            '\\' => backslashes += 1,
-            '"' => {
-                quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
-                quoted.push('"');
-                backslashes = 0;
-            }
-            c => {
-                quoted.extend(std::iter::repeat_n('\\', backslashes));
-                quoted.push(c);
-                backslashes = 0;
-            }
-        }
-    }
-    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
-    quoted.push('"');
-    quoted
-}
+pub use sheprd_client::task_scheduler::{utf16, windows_word};
 
 /// A Task Scheduler task that starts the daemon when `user` signs in.
 /// Written as XML rather than through `schtasks /TR` because that limits
@@ -202,14 +185,4 @@ pub fn scheduled_task(plan: &Plan, user: &str) -> Result<String> {
          \x20 </Actions>\r\n\
          </Task>\r\n"
     ))
-}
-
-/// The bytes `schtasks /XML` reads: UTF-16 little-endian with its mark, as
-/// the declaration says.
-pub fn utf16(text: &str) -> Vec<u8> {
-    [0xFEFF_u16]
-        .into_iter()
-        .chain(text.encode_utf16())
-        .flat_map(u16::to_le_bytes)
-        .collect()
 }

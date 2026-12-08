@@ -12,7 +12,6 @@ settings-notifications-section-sound = Sound
 # terminal, or the system's notifications.
 settings-notifications-delivery-off = Off
 settings-notifications-delivery-herdr = Sheprd
-settings-notifications-delivery-terminal = Terminal
 settings-notifications-delivery-system = System
 settings-notifications-finished-description = Off drops the notice at the end of each agent turn, in-app and from the system; “needs attention” still shows.
 settings-notifications-position-description = Controls show effective values; a managed-file override still takes precedence.

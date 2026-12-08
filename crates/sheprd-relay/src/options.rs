@@ -67,6 +67,10 @@ Every option is optional, and each can also be set as a RELAY_* variable
   --max-web-sessions-per-route N Browsers' connections per listener (default 16)
   --web-visits-per-minute N      Browsers' connections per address and per listener
                                  (default 240)
+  --install-links on|off         Serve install links at /install/, which install
+                                 an iOS app a computer shares over the air; the
+                                 app crosses the relay readable (default off;
+                                 requires --public-host)
   --behind-proxy                 Take the caller's address from the last entry
                                  of the last X-Forwarded-For line. Only when
                                  nothing reaches the relay but that proxy, and
@@ -156,6 +160,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("dashboard-token-file", Kind::File),
     ("dials-per-minute", Kind::Count),
     ("idle-timeout", Kind::Duration),
+    ("install-links", Kind::Text),
     ("listen", Kind::Address),
     ("listen-token-file", Kind::File),
     ("listener-silence", Kind::Duration),
@@ -214,6 +219,8 @@ pub struct Options {
     pub ban_file: Option<PathBuf>,
     pub behind_proxy: bool,
     pub share_viewer: bool,
+    /// Serve install links ([`crate::install`]).
+    pub install_links: bool,
     /// The header the proxy in front puts the caller's address in.
     pub client_ip_header: Option<String>,
     /// The dashboard's access token; without one, the dashboard is off.
@@ -259,6 +266,7 @@ impl Default for Options {
             ban_file: None,
             behind_proxy: false,
             share_viewer: false,
+            install_links: false,
             client_ip_header: None,
             dashboard_token: None,
             limits: Limits::default(),
@@ -407,6 +415,7 @@ impl Options {
             "accept-timeout" => limits.accept_timeout = duration()?,
             "auto-ban" => limits.auto_ban = toggle()?,
             "share-viewer" => self.share_viewer = toggle()?,
+            "install-links" => self.install_links = toggle()?,
             "ban" => {
                 let (ranges, bad) = crate::guard::parse_list(text);
                 if !bad.is_empty() {

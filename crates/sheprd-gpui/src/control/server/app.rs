@@ -36,6 +36,14 @@ impl SheprdWindow {
             .enumerate()
             .map(|(index, endpoint)| {
                 let selected = index == self.selected_endpoint;
+                let (route, routes) = endpoint
+                    .routes
+                    .as_ref()
+                    .map(|routes| {
+                        let (active, candidates) = routes.to_protocol_info();
+                        (Some(active), candidates)
+                    })
+                    .unwrap_or_else(|| (None, Vec::new()));
                 HostInfo {
                     id: endpoint.id.clone(),
                     label: endpoint.label.clone(),
@@ -44,6 +52,8 @@ impl SheprdWindow {
                     muted: mutes.is_some_and(|mutes| mutes.host(&endpoint.id)),
                     tags: self.device_tags.of(&endpoint.id).to_vec(),
                     update: self.remote_update_offer(endpoint),
+                    route,
+                    routes,
                 }
             })
             .collect()
@@ -84,7 +94,7 @@ pub(super) fn status(_: &Caller, cx: &mut App) -> Response {
         version: APP_VERSION.to_owned(),
         protocol: PROTOCOL_VERSION,
         pid: std::process::id(),
-        browser_tabs: crate::browser::EMBEDDED,
+        browser_tabs: crate::browser::embedded(),
         windows: windows(cx),
     })
 }
@@ -117,7 +127,7 @@ pub(super) fn app(call: Call<AppOp>, cx: &mut App) -> Response {
             let timer = cx.background_executor().clone();
             cx.spawn(async move |cx| {
                 timer.timer(QUIT_DELAY).await;
-                cx.update(|cx| cx.quit());
+                cx.update(crate::machine::request_quit);
             })
             .detach();
             Response::done("Quitting Sheprd; Herdr and its terminals keep running")

@@ -11,6 +11,7 @@ fn status(connected: usize) -> Status {
         address_details: Default::default(),
         version: "dev".into(),
         port: 7443,
+        port_held_by: None,
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),
@@ -80,9 +81,10 @@ fn the_title_bar_offers_pairing_until_a_phone_is_paired(cx: &mut TestAppContext)
     let account = cx.debug_bounds("titlebar-account-slot").unwrap();
     assert!(remote.right() <= account.left(), "{remote:?} {account:?}");
     cx.simulate_click(remote.center(), Modifiers::none());
-    view.read_with(cx, |view, _| {
-        assert_eq!(view.menu.page, Some(Page::RemoteControl));
-    });
+    cx.run_until_parked();
+    // Pairing opens its own window; the main one holds no dialog.
+    assert!(cx.update(|_, cx| super::super::dialog::is_open(cx)));
+    view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
 }
 
 #[gpui::test]

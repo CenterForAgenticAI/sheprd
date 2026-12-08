@@ -415,29 +415,6 @@ pub(super) fn visible_workspace_rows(
     entries
 }
 
-fn workspace_git_input(workspace: &Workspace) -> Option<crate::pull_request::Input> {
-    let branch = workspace.branch.as_deref().filter(|branch| {
-        !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
-    })?;
-    let worktree = workspace.worktree.as_ref().filter(|tree| {
-        tree.linked || !sheprd_github::checkout::left_checkout(&tree.key, &workspace.cwd)
-    });
-    if let Some(tree) = worktree {
-        return Some(crate::pull_request::Input {
-            checkout: None,
-            repo_key: Some(tree.key.clone()),
-            branch: branch.to_owned(),
-        });
-    }
-    Path::new(&workspace.cwd)
-        .is_absolute()
-        .then(|| crate::pull_request::Input {
-            checkout: Some(workspace.cwd.clone()),
-            repo_key: None,
-            branch: branch.to_owned(),
-        })
-}
-
 /// Cached pull request, change counts, dirty, note, and teleported marks for a worktree row, if
 /// the prefetch and the Git probe already have them. Rendering only reads: a missing entry
 /// simply shows nothing, never a stale or guessed state. `git` carries which counts to show:
@@ -467,17 +444,20 @@ pub(super) fn workspace_badge_with_saved_pr(
     (note, muted): (Option<&str>, bool),
     theme: &Theme,
 ) -> Option<RowBadge> {
-    let input = workspace_git_input(workspace);
+    let read_only = crate::browser::is_herdr_app(&workspace.id);
+    let input = crate::pull_request::session_workspace_input(
+        workspace,
+        &crate::pull_request::Origin::Local,
+    );
     let tracked = git.0.and_then(|git| git.tracked());
     // The live status belongs to the tracked checkout. A row reads it only
     // when its own lookup key, or the folder it has instead of one, names
     // that checkout: each session has its own focused row, so focus alone
     // must never borrow another project's counts.
     let tracks_this_workspace = tracked.is_some_and(|tracked| {
-        input.as_ref().map_or_else(
-            || tracked.checkout.as_deref() == Some(workspace.cwd.as_str()),
-            |input| input == tracked,
-        )
+        input.as_ref() == Some(tracked)
+            || (!workspace.cwd.is_empty()
+                && tracked.checkout.as_deref() == Some(workspace.cwd.as_str()))
     });
     let focused_counts = tracks_this_workspace
         .then(|| {
@@ -504,55 +484,51 @@ pub(super) fn workspace_badge_with_saved_pr(
         .as_ref()
         .map(|tree| tree.key.as_str())
         .zip(workspace.branch.as_deref());
-    let Some((key, branch)) = checkout else {
-        let pr = saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request);
-        let counts = match git.1 {
-            ChangeCounts::PullRequest => pr
-                .as_ref()
-                .map(|pr| Counts::new(pr.additions, pr.deletions)),
-            ChangeCounts::Local => focused_counts
-                .or(cached_counts)
-                .filter(|status| status.additions > 0 || status.deletions > 0)
-                .map(|status| Counts::local(status.additions, status.deletions)),
-        };
-        return RowBadge::new(
-            pr.map(|pr| PrBadge::new(&pr, theme)),
-            counts,
-            focused_dirty.or(cached_dirty).unwrap_or(false),
-            false,
-            false,
-            muted,
-        );
-    };
     let ((marks, endpoint), (git, counts)) = (marks, git);
-    // Kept SSH lookups include the checkout directory, unlike H1's
-    // repository-only metadata. Read exactly the key prefetch schedules.
-    let input = pr.and_then(|(_, view)| match workspace.keeper {
-        sheprd_session::Keeper::App => crate::pull_request::kept_input(
-            workspace,
-            view.origin != crate::pull_request::Origin::Local,
-        ),
-        sheprd_session::Keeper::Herdr1 => Some(crate::pull_request::Input {
-            checkout: None,
-            repo_key: Some(key.to_owned()),
-            branch: branch.to_owned(),
-        }),
+    let pr_input = pr.and_then(|(_, view)| {
+        crate::pull_request::session_workspace_input(workspace, &view.origin)
     });
-    let ahead = git.and_then(|git| git.ahead(key, branch));
+    let pr_fallback = pr.and_then(|(_, view)| {
+        crate::pull_request::session_workspace_fallback_input(
+            workspace,
+            &view.origin,
+            pr_input.as_ref(),
+        )
+    });
+    let ahead_for = |lookup: &crate::pull_request::Input| {
+        git.and_then(|git| {
+            git.ahead_for_input(lookup).or_else(|| {
+                lookup
+                    .repo_key
+                    .as_deref()
+                    .and_then(|key| git.ahead(key, &lookup.branch))
+            })
+        })
+    };
+    let status_for = |lookup: &crate::pull_request::Input| {
+        pr.and_then(|(cache, view)| {
+            crate::pull_request::checkout_status(
+                cache,
+                view,
+                lookup,
+                saved_pr.is_none().then(|| ahead_for(lookup)).flatten(),
+            )
+        })
+    };
     // Commits past a merged pull request need a new one, so its number and
     // counts give way rather than read as covering them.
-    let unopened = saved_pr.is_none()
-        && pr
-            .zip(ahead)
-            .zip(input.as_ref())
-            .is_some_and(|(((cache, view), ahead), input)| {
-                cache.unopened_input(view, input, &ahead.head)
-            });
-    let pr = pr
-        .filter(|_| !unopened)
-        .zip(input.as_ref())
-        .and_then(|((cache, view), input)| cache.peek_input(view, input).map(|pr| pr.clone()))
-        .or_else(|| saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request));
+    let (pr, unopened) = match pr_input
+        .as_ref()
+        .and_then(status_for)
+        .or_else(|| pr_fallback.as_ref().and_then(status_for))
+    {
+        Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => (Some(pr.clone()), false),
+        Some(crate::pull_request::CheckoutStatus::Unopened(_)) => (None, true),
+        None => (
+            saved_pr.map(crate::pull_request::SavedPullRequest::to_pull_request),
+            false,
+        ),
+    };
     let counts = match counts {
         ChangeCounts::PullRequest => pr
             .as_ref()
@@ -563,14 +539,17 @@ pub(super) fn workspace_badge_with_saved_pr(
             .filter(|status| status.additions > 0 || status.deletions > 0)
             .map(|status| Counts::local(status.additions, status.deletions)),
     };
-    RowBadge::new(
-        pr.map(|pr| PrBadge::new(&pr, theme))
-            .or_else(|| unopened.then(|| PrBadge::unopened(theme))),
-        counts,
-        focused_dirty.or(cached_dirty).unwrap_or(false),
-        marks.find(endpoint, key, branch).is_some(),
-        note.is_some(),
-        muted,
+    RowBadge::with_read_only(
+        RowBadge::new(
+            pr.map(|pr| PrBadge::new(&pr, theme))
+                .or_else(|| unopened.then(|| PrBadge::unopened(theme))),
+            counts,
+            focused_dirty.or(cached_dirty).unwrap_or(false),
+            checkout.is_some_and(|(key, branch)| marks.find(endpoint, key, branch).is_some()),
+            checkout.is_some() && note.is_some(),
+            muted,
+        ),
+        read_only,
     )
 }
 

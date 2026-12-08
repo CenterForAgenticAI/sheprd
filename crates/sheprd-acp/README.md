@@ -284,11 +284,15 @@ through Herdr's JSON API:
 - each prompt the agent received, on one line and cut to 80 characters, as
   the pane's `title`, which Sheprd's sidebar and the phone's chat list
   show; a report or rename Herdr fails is tried again a few times;
-- `tab.rename` of its tab to the agent and that prompt (`Claude: fix the…`,
+- `tab.rename` of its tab to that prompt (`fix the…`,
   at most 40 characters), only while the chat is the tab's one pane and the
   tab still has the agent's name, a number, or the label the chat gave it, so
   a name the user typed stays (Herdr has no conditional rename, so a name
   saved in the instant between reading the label and renaming is replaced);
+- `workspace.rename` of its workspace once on the first prompt when the
+  workspace still holds a generated worktree placeholder name
+  (`worktree-green-meadow-54ab`); main checkouts and user-named workspaces are
+  left alone, and closing keeps the workspace name;
 - on exit, the token and title are cleared, the tab gets the agent's name
   back unless the user renamed it, and the agent is released.
 
@@ -341,8 +345,10 @@ not the entire inherited process environment. See
 for environment policy, supported launches, history limitations and remaining
 automatic-recovery work.
 
-It also writes OSC 7501 program status to the terminal, for terminals that read
-it; terminals that do not ignore it.
+It also writes OSC 7501 program status and OSC 2 terminal titles (the latest
+prompt, or the agent's name before any prompt) to the terminal, for terminals
+and backends (such as Herdr 2 and tmux) that read them; terminals that do not
+ignore them.
 
 In a terminal that sets `OSC7577_TOKEN`, a chat of a built-in agent also
 reports how to resume it with the
@@ -450,7 +456,23 @@ The same holds for two more agents, each through a translator of its own
   lines its `docs/rpc.md` documents. pi asks no tool approvals of its own; an
   extension's `select` and `confirm` dialogs become permission requests, and
   its models and thinking levels are the session's settings. `--load` passes
-  pi's `--session`; earlier messages are not shown again.
+  pi's `--session`; earlier messages are not shown again. A turn ends when pi
+  settles (`agent_settled`), not with each `agent_end`, so it keeps running
+  while pi retries an error or compacts a conversation too large for the
+  model and tries again; notices show that recovery. A prompt goes with
+  `streamingBehavior: "followUp"`, so one sent while pi is still busy waits
+  for that work instead of being refused.
+- **pi** chats load a small extension of Sheprd's (`src/pi/extension/images.js`,
+  written to `$XDG_STATE_HOME/herdr/acp/pi/` and passed with `--extension`).
+  pi compacts by tokens, but screenshots weigh far more in bytes than in
+  tokens, so a long session that reads many of them can outgrow a provider's
+  request body limit (`413 request_too_large`) with the context window far
+  from full. Once a request's pictures pass 16 MB, the extension leaves the
+  oldest out of requests, tools' pictures first, then the person's, until
+  they are under 8 MB, and keeps them out so the cached prefix holds. The
+  session keeps every picture, pictures the model has not answered yet always
+  go, and a notice says when pictures were left out. Pi in a terminal is
+  unaffected.
 
 Tools report as they run through the same bounded batching: the first change
 of a call shows at once, later ones share a 50 ms deadline, and an idle bridge

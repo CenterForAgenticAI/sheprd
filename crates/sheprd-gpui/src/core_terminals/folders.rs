@@ -105,7 +105,11 @@ impl SheprdWindow {
             .flat_map(|store| {
                 store.kept_workspaces(scope).filter_map(|workspace| {
                     let cwd = self.core_workspace_cwd(store, scope, &workspace.id)?;
-                    (cwd != workspace.cwd).then(|| (workspace.id.clone(), cwd.to_owned()))
+                    // The store's own rule: a folder it would refuse is no
+                    // change, and asking again would write it every tick.
+                    store
+                        .refollows_folder(scope, &workspace.id, cwd)
+                        .then(|| (workspace.id.clone(), cwd.to_owned()))
                 })
             })
             .collect();
@@ -211,12 +215,13 @@ impl SheprdWindow {
             }
         };
         let identity = checkouts.get(&checkout)?;
-        let branch = identity.branch.clone()?;
-        Some(crate::pull_request::Input {
-            checkout: Some(checkout),
-            repo_key: (host != super::Host::Local).then(|| identity.key.clone()),
+        let branch = identity.branch.as_deref()?;
+        crate::pull_request::checkout_input(
+            &checkout,
+            &identity.key,
             branch,
-        })
+            host != super::Host::Local,
+        )
     }
 
     /// The folder of the herdr-core pane the active group showed at the
@@ -266,11 +271,11 @@ impl SheprdWindow {
                         let kept = store.kept_workspace(scope, &workspace.id)?;
                         let answered =
                             checkouts.is_some_and(|known| known.answered(&workspace.cwd));
+                        // The store's own rule, as for folders above.
                         (answered
                             && !workspace.custom_label
-                            && !kept.custom
-                            && kept.label != workspace.label)
-                            .then_some((scope, workspace.id.as_str(), workspace.label.as_str()))
+                            && store.relabels(scope, &kept.id, &workspace.label))
+                        .then_some((scope, workspace.id.as_str(), workspace.label.as_str()))
                     })
                 })
             })

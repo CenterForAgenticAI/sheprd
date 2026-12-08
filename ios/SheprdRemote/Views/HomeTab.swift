@@ -11,23 +11,18 @@ struct HomeTab: View {
     @State private var query = ""
     /// Lists only agents with a reply no one read.
     @AppStorage("homeUnreadOnly") private var unreadOnly = false
+    /// What the list shows, as the toolbar needs it, changed only when it
+    /// does: reading the model here would update this view, and every view
+    /// in the window with it, on each of the computers' reports.
+    @State private var summary = HomeSummary()
 
     var body: some View {
-        let listed = model.agentListFilter()
-        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
-        let agents = model.fleet.agentTerminals.filter { listed($0.computer, $0.workspace) }
-        let unread = (chats.map(HomeRow.chat) + agents.map(HomeRow.agent))
-            .compactMap(\.readTarget).filter(\.unread).map(\.key)
-        let sections = HomeRow.sections(
-            sort,
-            chats: unreadOnly ? chats.filter(\.unread) : chats,
-            agents: unreadOnly ? agents.filter(\.unread) : agents
-        )
+        let unread = summary.unread
         Group {
             // With no search field, a search left from before the last
             // computer went must not hide the offer to pair.
             if query.isEmpty || !model.hasComputers {
-                self.chats(sections)
+                chats
             } else {
                 SearchResults(query: query, workspacesAsRoutes: true)
             }
@@ -42,11 +37,11 @@ struct HomeTab: View {
         #if DEBUG
         .task { if let text = UserDefaults.standard.string(forKey: "homeSearch") { query = text } }
         #endif
-        .toolbar { if model.hasComputers { toolbar(sections, unread: unread) } }
+        .toolbar { if model.hasComputers { toolbar(summary.sectionKeys, unread: unread) } }
     }
 
     @ToolbarContentBuilder
-    private func toolbar(_ sections: [AgentSort.Section<HomeRow>], unread: [PaneKey]) -> some ToolbarContent {
+    private func toolbar(_ shown: [String], unread: [PaneKey]) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) { AgentSortMenu(sort: $sort) }
         ToolbarItem(placement: .topBarLeading) { AgentFilterMenu() }
         if query.isEmpty, !unread.isEmpty || unreadOnly {
@@ -54,9 +49,8 @@ struct HomeTab: View {
                 UnreadMenu(unread: unread, only: $unreadOnly)
             }
         }
-        if query.isEmpty, sections.count > 1 {
+        if query.isEmpty, shown.count > 1 {
             ToolbarItem(placement: .topBarTrailing) {
-                let shown = sections.map { ChatList.key($0, sort: sort) }
                 let folded = model.collapsed.home.allCollapsed(shown)
                 Button(
                     folded ? "Expand All" : "Collapse All",
@@ -68,23 +62,47 @@ struct HomeTab: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button("Talk to Sheprd", systemImage: "waveform") { model.talk() }
-                .disabled(model.fleet.machines.isEmpty)
+                .disabled(!summary.hasMachines)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                .disabled(model.fleet.machines.isEmpty)
+                .disabled(!summary.hasMachines)
         }
     }
 
-    private func chats(_ sections: [AgentSort.Section<HomeRow>]) -> some View {
-        ChatList(sections: sections)
+    /// Home's sections in `sort`'s order, with the unread agents' panes
+    /// among them, which the toolbar counts.
+    static func sections(_ model: AppModel, sort: AgentSort, unreadOnly: Bool) -> ([AgentSort.Section<HomeRow>], [PaneKey]) {
+        let listed = model.agentListFilter()
+        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
+        let agents = model.fleet.agentTerminals.filter { listed($0.computer, $0.workspace) }
+        let unread = (chats.map(HomeRow.chat) + agents.map(HomeRow.agent))
+            .compactMap(\.readTarget).filter(\.unread).map(\.key)
+        let sections = HomeRow.sections(
+            sort,
+            chats: unreadOnly ? chats.filter(\.unread) : chats,
+            agents: unreadOnly ? agents.filter(\.unread) : agents
+        )
+        return (sections, unread)
+    }
+
+    private var chats: some View {
+        let model = model
+        let sort = sort
+        let unreadOnly = unreadOnly
+        // The list reads the sections itself as the model changes, not
+        // through this view (`HomeListController`).
+        return ChatList(
+            feed: HomeListFeed(sort: sort, summary: summary) { Self.sections(model, sort: sort, unreadOnly: unreadOnly) },
+            shows: "\(sort.rawValue)/\(unreadOnly)"
+        )
+        .equatable()
             .nearbyBanner()
             .fleetOffer()
             .demoOffer(pairing: $pairing)
             .overlay {
-                if !model.shownComputers.isEmpty, model.fleet.chatItems.isEmpty, model.fleet.agentTerminals.isEmpty,
-                          // Unpaired computers' cards fill Home instead.
-                          !model.fleet.machines.contains(where: { $0.status == .revoked }) {
+                // Unpaired computers' cards fill Home instead.
+                if !model.shownComputers.isEmpty, summary.listsNothing {
                     ContentUnavailableView("No chats", systemImage: "bubble.left.and.text.bubble.right",
                                            description: Text("Chats and agents running in Sheprd on your computers appear here."))
                 }

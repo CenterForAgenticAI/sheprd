@@ -23,7 +23,8 @@ fn a_reconnected_device_is_asked_again_at_once() {
             ))
             .is_ok()
     );
-    assert!(avatars.poll(start));
+    // A miss shows no picture, so it redraws nothing.
+    assert!(!avatars.poll(start));
 
     // The same connection does not shorten the retry interval.
     avatars.follow("dev", "devbox", Some(online));
@@ -87,7 +88,8 @@ fn a_read_stopped_by_a_disconnect_is_due_on_the_next_request() {
             ))
             .is_ok()
     );
-    assert!(avatars.poll(now));
+    // A miss shows no picture, so it redraws nothing.
+    assert!(!avatars.poll(now));
     assert!(avatars.image(DEVBOX).is_none());
     avatars.request(DEVBOX, now);
     assert_eq!(incoming.try_iter().collect::<Vec<_>>(), [DEVBOX.to_owned()]);
@@ -114,7 +116,7 @@ fn a_read_failing_after_its_device_reconnected_is_asked_again_at_once() {
         sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Timeout),
     ] {
         assert!(outgoing.send((DEVBOX.to_owned(), Err(error))).is_ok());
-        assert!(avatars.poll(back + Duration::from_secs(1)));
+        assert!(!avatars.poll(back + Duration::from_secs(1)));
         assert_eq!(incoming.try_iter().collect::<Vec<_>>(), [DEVBOX.to_owned()]);
         // Asked after the reconnection, so the retry is pending again with
         // the current connection.
@@ -140,7 +142,7 @@ fn a_read_failing_on_the_same_connection_waits_for_its_retry() {
             ))
             .is_ok()
     );
-    assert!(avatars.poll(start));
+    assert!(!avatars.poll(start));
     assert!(incoming.try_recv().is_err());
 }
 

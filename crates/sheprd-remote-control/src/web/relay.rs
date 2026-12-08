@@ -3,12 +3,16 @@
 //! `POST /api/relay` takes the phone's own relay keys, which the relays then
 //! let through (`relay`). Both need a signed-in device, so a phone learns
 //! them over a path it already trusts (the network or Tailscale) before it
-//! ever uses a relay.
+//! ever uses a relay. `PUT /api/relay/shared` takes the relays the person
+//! added on the phone with a listen token, so this computer listens there
+//! too, as it would on relays another computer shares.
 
 use super::{ApiError, Device, Shared};
 use crate::auth::{decode_fixed, devices::RelayKeys};
+use crate::control::relays::{ListenToken, Offer, phone_source};
 use axum::{Json, extract::State};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 pub(super) async fn info(
     State(state): State<Shared>,
@@ -57,4 +61,34 @@ pub(super) async fn enroll(
     }
     relay.devices_changed();
     Ok(Json(serde_json::json!({})))
+}
+
+/// The relays a phone shares, whole: each replaces what it shared before,
+/// and an empty list withdraws them. Tokens are keyed by relay as `relays`
+/// gives it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PhoneRelays {
+    relays: Vec<String>,
+    #[serde(default)]
+    tokens: BTreeMap<String, ListenToken>,
+}
+
+pub(super) async fn share(
+    State(state): State<Shared>,
+    Device(device): Device,
+    Json(phone): Json<PhoneRelays>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let relay = state.relay.clone().ok_or(ApiError::NotFound)?;
+    let offer = Offer {
+        source: phone_source(&device.0),
+        relays: phone.relays,
+        tokens: phone.tokens,
+    };
+    let listened = tokio::task::spawn_blocking(move || {
+        relay.share_if(offer, || state.auth().devices().get(&device).is_some())
+    })
+    .await
+    .map_err(|_| ApiError::NotFound)??;
+    Ok(Json(serde_json::json!({ "relays": listened })))
 }

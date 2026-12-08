@@ -1,7 +1,7 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 use super::wire::*;
 use super::*;
-use std::io::{Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 
 /// A stream that hands back `reply` and keeps what was written.
 struct Peer {
@@ -10,17 +10,17 @@ struct Peer {
 }
 
 impl Read for Peer {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.reply.read(buffer)
     }
 }
 
 impl Write for Peer {
-    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         self.sent.write(buffer)
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
@@ -44,6 +44,22 @@ fn a_request_is_framed_json_and_its_reply_is_read_whole() {
     assert_eq!(length, peer.sent.len() - 4);
     let sent: serde_json::Value = serde_json::from_slice(&peer.sent[4..]).unwrap();
     assert_eq!(sent, serde_json::json!({"op": "type", "text": "hi"}));
+}
+
+#[test]
+fn exchange_with_auth_attaches_token_field() {
+    let mut peer = Peer {
+        reply: Cursor::new(framed(br#"{"ok":true}"#)),
+        sent: Vec::new(),
+    };
+    let request = Request::Hello;
+    let reply = exchange_with_auth(&mut peer, &request, Some("secret-token-value")).unwrap();
+    assert_eq!(reply, br#"{"ok":true}"#);
+    let sent: serde_json::Value = serde_json::from_slice(&peer.sent[4..]).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"op": "hello", "auth": "secret-token-value"})
+    );
 }
 
 #[test]
@@ -164,3 +180,45 @@ fn bytes_that_are_not_a_png_have_no_size() {
 
 mod capabilities;
 mod waits;
+
+#[test]
+fn parse_frame_reply_rejects_oversized_jpeg_dimensions() {
+    use image::{RgbImage, codecs::jpeg::JpegEncoder};
+
+    let mut base = Vec::new();
+    JpegEncoder::new_with_quality(&mut base, 50)
+        .encode_image(&RgbImage::new(320, 200))
+        .expect("encode base jpeg");
+    let sof_pos = base
+        .windows(2)
+        .position(|w| w == [0xff, 0xc0])
+        .expect("SOF0 marker");
+
+    // Valid reply within bounds succeeds.
+    let ok_json = serde_json::json!({
+        "ok": true,
+        "hash": "abc123",
+        "width": 1280,
+        "height": 800,
+        "jpeg": base64::engine::general_purpose::STANDARD.encode(&base),
+    })
+    .to_string();
+    assert!(parse_frame_reply(ok_json.as_bytes()).is_ok());
+
+    // Crafted 8000x8000 JPEG is rejected before decoding pixels.
+    let mut bomb = base.clone();
+    bomb[sof_pos + 5..sof_pos + 7].copy_from_slice(&8000u16.to_be_bytes());
+    bomb[sof_pos + 7..sof_pos + 9].copy_from_slice(&8000u16.to_be_bytes());
+    let bomb_json = serde_json::json!({
+        "ok": true,
+        "hash": "bomb1",
+        "width": 16000,
+        "height": 16000,
+        "jpeg": base64::engine::general_purpose::STANDARD.encode(&bomb),
+    })
+    .to_string();
+    assert!(matches!(
+        parse_frame_reply(bomb_json.as_bytes()),
+        Err(Error::NotPng)
+    ));
+}
