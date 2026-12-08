@@ -35,6 +35,21 @@ impl Server {
         })
     }
 
+    /// The server managing right-sidebar panels for chat endpoint `id`.
+    pub(crate) fn rail(id: &sheprd_chat_protocol::EndpointId) -> Option<Self> {
+        let program = std::env::current_exe()
+            .ok()?
+            .into_os_string()
+            .into_string()
+            .ok()?;
+        Some(Self {
+            args: crate::rail_mcp::args(id),
+            env: Vec::new(),
+            name: crate::rail_mcp::NAME.to_owned(),
+            program,
+        })
+    }
+
     /// `--mcp-server`'s value: one ACP `McpServerStdio` as JSON,
     /// `{"name", "command", "args", "env": [{"name", "value"}]}`.
     pub(crate) fn parse(text: &str) -> Result<Self, crate::cli::Error> {
@@ -47,7 +62,7 @@ impl Server {
                 given.name
             )));
         }
-        if given.name == crate::thread_mcp::NAME {
+        if given.name == crate::thread_mcp::NAME || given.name == crate::rail_mcp::NAME {
             return Err(invalid(format!("`{}` is the chat's own", given.name)));
         }
         let program = given

@@ -25,6 +25,7 @@ pub mod next_step;
 mod origin;
 pub mod picks;
 mod private;
+pub mod rail;
 pub mod restore;
 mod settings;
 pub mod sharing;
@@ -57,6 +58,11 @@ pub use inventory::{AgentInfo, HostAgents, MAX_INVENTORY_BYTES};
 pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
 pub use model::*;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
+pub use rail::{
+    MAX_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell, RailCheckItem, RailComponent,
+    RailError, RailKvRow, RailListItem, RailLogLine, RailMetric, RailPanel, RailProgress,
+    RailSegment, RailStat, RailTone,
+};
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use wire::*;
 

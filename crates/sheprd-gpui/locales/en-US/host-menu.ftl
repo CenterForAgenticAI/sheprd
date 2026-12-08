@@ -5,9 +5,14 @@ host-menu-rename = Rename…
 host-menu-route = Connection…
 # A switch: the device uses the keys its Herdr server binds.
 host-menu-mute = Mute notifications
-# A switch: the device stays listed, but nothing connects to it until it is
-# switched off again. Its own Herdr keeps running.
+# Tooltip on the header power switch while the device is active.
 host-menu-pause = Pause device
+# Tooltip on the header power switch while the device is paused.
+host-menu-resume = Resume device
+# Subtitle under the device name in the sheet header while paused.
+host-menu-paused-subtitle = Paused · not connected
+# Badge on the Connection row while the device is paused.
+host-menu-paused-badge = Paused
 # A switch on Local's menu: pauses every saved remote device (leaving this
 # computer connected), or resumes them all when all are already paused.
 host-menu-pause-others = Pause all but local

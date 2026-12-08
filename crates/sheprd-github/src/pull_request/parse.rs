@@ -77,7 +77,33 @@ pub(super) fn parse_graphql(
         let contexts = &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
         incomplete |= contexts["pageInfo"]["hasNextPage"] == true;
         let checks = contexts["nodes"].clone();
+        let commits_count = pr["commits"]["totalCount"].as_u64().unwrap_or(0);
+        let comments_count = pr["comments"]["totalCount"].as_u64().unwrap_or(0);
+        let review_threads = &pr["reviewThreads"];
+        let review_threads_total = review_threads["totalCount"].as_u64().unwrap_or(0);
+        let review_threads_nodes = review_threads["nodes"].as_array();
+        let review_comments_count = review_threads_nodes.map_or(0, |threads| {
+            threads
+                .iter()
+                .map(|thread| thread["comments"]["totalCount"].as_u64().unwrap_or(1))
+                .sum()
+        });
+        let review_threads_unresolved = review_threads_nodes.map_or(0, |threads| {
+            threads
+                .iter()
+                .filter(|thread| thread["isResolved"].as_bool() == Some(false))
+                .count() as u64
+        });
+        let review_threads_truncated = review_threads["pageInfo"]["hasNextPage"] == true
+            || review_threads_nodes
+                .is_some_and(|threads| review_threads_total > threads.len() as u64);
         pr["statusCheckRollup"] = checks;
+        pr["commitsCount"] = serde_json::json!(commits_count);
+        pr["commentsCount"] = serde_json::json!(comments_count);
+        pr["reviewThreadsTotal"] = serde_json::json!(review_threads_total);
+        pr["reviewCommentsCount"] = serde_json::json!(review_comments_count);
+        pr["reviewThreadsUnresolved"] = serde_json::json!(review_threads_unresolved);
+        pr["reviewThreadsTruncated"] = serde_json::json!(review_threads_truncated);
     }
     let mut result = parse_with_owner(
         &serde_json::to_string(&nodes).map_err(Error::json)?,

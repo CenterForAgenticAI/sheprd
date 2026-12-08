@@ -31,6 +31,17 @@ pub(crate) struct Pauses {
     devices: HashMap<String, Pending>,
 }
 
+#[cfg(test)]
+impl Pauses {
+    pub(super) fn last_wanted(&self, id: &str) -> Option<bool> {
+        self.devices.get(id).map(|pending| pending.wanted)
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.devices.clear();
+    }
+}
+
 struct Pending {
     /// Paused (`true`) or resumed, as the latest request asked.
     wanted: bool,

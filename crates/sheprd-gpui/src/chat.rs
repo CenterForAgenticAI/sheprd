@@ -42,7 +42,9 @@ pub(crate) mod prepared;
 #[cfg(feature = "integration-test")]
 pub(crate) mod preview;
 pub(crate) mod pull_requests;
+pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
+pub(crate) mod rail_state;
 mod reader;
 pub(crate) mod remote_route;
 mod restore;
