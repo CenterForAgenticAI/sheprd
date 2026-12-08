@@ -48,6 +48,7 @@ import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
 import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
+import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.PushApiPayloads
 import org.sheprd.model.SearchAnswer
@@ -180,6 +181,12 @@ class RemoteClient(
         return sendBinary<Answer>("POST", "/api/chat/${seg(pane)}/upload", bytes, bearer, timeoutSec = 60).id
     }
 
+    /** Uploads an image before a workspace or chat pane exists (`POST /api/v2/uploads`). */
+    suspend fun uploadImage(bytes: ByteArray, bearer: String): String {
+        @Serializable data class Answer(val id: String)
+        return sendBinary<Answer>("POST", "/api/v2/uploads", bytes, bearer, timeoutSec = 60).id
+    }
+
     suspend fun downloadSharedFile(
         fileId: String,
         destFile: File,
@@ -260,6 +267,25 @@ class RemoteClient(
             bodyJson = SheprdJson.encodeToString(NewWorkspaceRequest.serializer(), req),
             bearer = bearer,
             timeoutSec = if (req.source?.kind == "pull") 100 else 30,
+        )
+
+    /** Starts creating a workspace in the background (`POST /api/v2/creations`). */
+    suspend fun startCreation(req: NewWorkspaceRequest, bearer: String): org.sheprd.model.CreationAccepted =
+        send(
+            "POST",
+            "/api/v2/creations",
+            bodyJson = SheprdJson.encodeToString(NewWorkspaceRequest.serializer(), req),
+            bearer = bearer,
+            timeoutSec = 15,
+        )
+
+    /** Polls a background workspace creation job (`GET /api/v2/creations/{id}`). */
+    suspend fun creationStatus(id: String, bearer: String): org.sheprd.model.CreationStatus =
+        send(
+            "GET",
+            "/api/v2/creations/${seg(id)}",
+            bearer = bearer,
+            timeoutSec = 10,
         )
 
     suspend fun startChat(req: NewChatRequest, workspace: String, bearer: String): Created =
@@ -409,6 +435,9 @@ class RemoteClient(
 
     suspend fun computerUpdate(bearer: String): ComputerUpdate = send("GET", "/api/v2/update", bearer = bearer)
     suspend fun askToUpdate(bearer: String): ComputerUpdate = send("POST", "/api/v2/update", bodyJson = "{}", bearer = bearer)
+
+    suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
+    suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
 
     suspend fun registerWebPush(sub: ApiModels.WebPushSubscription, bearer: String) {
         sendUnit("POST", "/api/push", SheprdJson.encodeToString(ApiModels.WebPushSubscription.serializer(), sub), bearer)

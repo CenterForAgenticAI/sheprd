@@ -13,6 +13,10 @@ use gpui::{prelude::*, *};
 mod appearance;
 mod grid;
 mod system;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use system::refresh_system_accent;
+#[cfg(target_os = "linux")]
+pub(crate) use system::refresh_system_appearance;
 
 /// The theme value that uses Herdr's own theme. A config value, not text:
 /// the page shows `settings-theme-follow-herdr` for it.
@@ -380,7 +384,7 @@ impl SettingsWindow {
                 (Scope::App, Some(shared)) if ThemeName::side(&config.theme, light) == FOLLOW => {
                     Ok((shared.theme(light)?, None))
                 }
-                _ => Ok((config.theme(light)?, None)),
+                _ => Ok((config.theme_raw(light)?, None)),
             }
         }
     }
@@ -631,6 +635,9 @@ impl SettingsWindow {
         });
         self.discover_settings_themes(cx);
         self.request_theme_preview(cx);
+        if let Some(choice) = self.themes.hovered.clone() {
+            self.preview_hovered_choice(choice, cx);
+        }
     }
 
     pub(super) fn sync_theme_browser(&mut self, cx: &mut Context<Self>) {
@@ -652,6 +659,9 @@ impl SettingsWindow {
             search.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
         });
         self.request_theme_preview(cx);
+        if let Some(choice) = self.themes.hovered.clone() {
+            self.preview_hovered_choice(choice, cx);
+        }
     }
 
     fn discover_settings_themes(&mut self, cx: &mut Context<Self>) {
@@ -723,28 +733,33 @@ impl SettingsWindow {
         self.themes.herdr_enabled = herdr;
         self.themes.filter(selected.as_ref());
         self.request_theme_preview(cx);
+        if let Some(choice) = self.themes.hovered.clone() {
+            self.preview_hovered_choice(choice, cx);
+        }
     }
 
-    /// Resolves a card's theme on the background executor, with the
-    /// browser's contrast applied.
+    /// Resolves a card's raw theme on the background executor; callers apply
+    /// the current contrast and accent on the UI thread when the task lands.
     fn resolve_choice(&self, choice: &Choice, cx: &App) -> Task<crate::Result<Theme>> {
-        let contrast = self.themes.contrast;
         let light = crate::app::light_appearance(cx);
         let mut config = self.config.clone();
         config.theme = choice.name.clone();
-        config.contrast = contrast;
         let scope = choice.scope;
         let shared = self.shared.clone();
         cx.background_executor().spawn(async move {
-            // Config::theme already applies contrast; do not apply it twice.
             match scope {
                 Scope::Herdr => shared
                     .map_or_else(herdr_settings::Settings::load, Ok)?
-                    .preview_theme(&config.theme, light)
-                    .map(|theme| theme.styled_for(&config)),
-                Scope::App => config.theme(light),
+                    .preview_theme(&config.theme, light),
+                Scope::App => config.theme_raw(light),
             }
         })
+    }
+
+    fn style_browser_theme(&self, raw: Theme) -> Theme {
+        let mut config = self.config.clone();
+        config.contrast = self.themes.contrast;
+        raw.styled_for(&config)
     }
 
     pub(super) fn theme_hovered(&self) -> bool {
@@ -765,13 +780,18 @@ impl SettingsWindow {
             self.broadcast_preview_theme(None, cx);
             return;
         };
+        self.preview_hovered_choice(choice, cx);
+    }
+
+    fn preview_hovered_choice(&mut self, choice: Choice, cx: &mut Context<Self>) {
         let task = self.resolve_choice(&choice, cx);
         cx.spawn(async move |this, cx| {
-            let Ok(theme) = task.await else {
+            let Ok(raw) = task.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
                 if this.themes.hovered.as_ref() == Some(&choice) {
+                    let theme = this.style_browser_theme(raw);
                     this.broadcast_preview_theme(Some(&theme), cx);
                 }
             });
@@ -815,6 +835,7 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                let result = result.map(|raw| this.style_browser_theme(raw));
                 this.themes.finish_preview(revision, name, result);
                 this.drive_theme_preview(cx);
                 cx.notify();

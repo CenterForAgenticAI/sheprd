@@ -326,3 +326,149 @@ fn both_luau_and_classic_rails_order_pr_plan_work_changed(cx: &mut TestAppContex
         assert!(shells.top() < changed.top(), "{mode:?}: Work above Changed");
     }
 }
+
+#[gpui::test]
+fn agent_rail_panel_renders_interactive_checkbox_and_drafts_action(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{
+        RailAction, RailBadge, RailButton, RailCheckItem, RailComponent, RailPanel, RailProgress,
+        RailTone,
+    };
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = snapshot(Vec::new(), false)
+    else {
+        unreachable!("snapshot returns a Snapshot");
+    };
+    transcript.rail_panels = vec![RailPanel {
+        id: "qa".into(),
+        title: "Release QA".into(),
+        icon: Some("rocket".into()),
+        badge: Some(RailBadge {
+            text: "1/2".into(),
+            tone: RailTone::Warning,
+        }),
+        pinned: true,
+        below_header: Some(RailProgress {
+            value: Some(1),
+            max: 2,
+            tone: RailTone::Success,
+            ..Default::default()
+        }),
+        body: vec![
+            RailComponent::Checklist {
+                id: Some("checks".into()),
+                items: vec![RailCheckItem {
+                    id: "smoke".into(),
+                    label: "Manual smoke check".into(),
+                    detail: None,
+                    checked: false,
+                    interactive: true,
+                    badge: None,
+                }],
+            },
+            RailComponent::Actions {
+                buttons: vec![RailButton {
+                    label: "Tag release".into(),
+                    tone: RailTone::Accent,
+                    action: RailAction::Draft {
+                        prompt: "Tag v0.14.2 now".into(),
+                    },
+                }],
+            },
+        ],
+    }];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+
+    assert!(cx.debug_bounds("chat-rail").is_some());
+    assert!(cx.debug_bounds("chat-rail-panel-qa").is_some());
+
+    // Clicking an interactive checkbox flips its local state immediately.
+    let chk = cx.debug_bounds("rail-chk-qa-0-0-smoke").unwrap();
+    cx.simulate_click(chk.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    cx.update(|_, cx| {
+        view.read_with(cx, |window, _| {
+            let pane = window.chats.pane("w1:p1").unwrap();
+            assert!(pane.rail_state.is_checked("qa", "smoke", false));
+        });
+    });
+
+    // Clicking a draft action button places its prompt into the composer.
+    let btn = cx.debug_bounds("rail-btn-qa-1-0").unwrap();
+    cx.simulate_click(btn.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    cx.update(|_, cx| {
+        view.read_with(cx, |window, cx| {
+            let pane = window.chats.pane("w1:p1").unwrap();
+            let text = pane.composer.as_ref().unwrap().read(cx).text().to_owned();
+            assert_eq!(text, "Tag v0.14.2 now");
+        });
+    });
+}
+
+#[gpui::test]
+fn rail_order_and_customize_panel_reorder_hide_and_reset_sections(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{PullRequest, PullRequestAction};
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let work = vec![activity("shell", ActivityKind::Shell, false)];
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = snapshot(work, false)
+    else {
+        unreachable!("snapshot returns a Snapshot");
+    };
+    let mut pull = PullRequest::parse("https://github.com/sheprd-labs/sheprd/pull/1955").unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    transcript.pull_requests = vec![pull];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+
+    // Default order: Pull requests above Shells.
+    let pr = cx.debug_bounds("chat-rail-section-5").unwrap();
+    let shells = cx.debug_bounds("chat-rail-section-1").unwrap();
+    assert!(pr.top() < shells.top());
+
+    // Custom dragged order puts Shells above Pull requests.
+    view.update(cx, |window, cx| {
+        window.chat_rail_order = vec!["shells".into(), "pull_requests".into()];
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    let pr = cx.debug_bounds("chat-rail-section-5").unwrap();
+    let shells = cx.debug_bounds("chat-rail-section-1").unwrap();
+    assert!(shells.top() < pr.top());
+
+    // Open Sections customize panel, hide Shells, then reset order & visibility.
+    let customize = cx.debug_bounds("chat-rail-customize").unwrap();
+    cx.simulate_click(customize.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-customize-panel").is_some());
+
+    let hide_shells = cx.debug_bounds("chat-rail-vis-shells").unwrap();
+    cx.simulate_click(hide_shells.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-section-1").is_none());
+
+    let reset = cx.debug_bounds("chat-rail-reset-order").unwrap();
+    cx.simulate_click(reset.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    let pr = cx.debug_bounds("chat-rail-section-5").unwrap();
+    let shells = cx.debug_bounds("chat-rail-section-1").unwrap();
+    assert!(pr.top() < shells.top());
+}

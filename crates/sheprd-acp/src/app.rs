@@ -438,21 +438,23 @@ pub(crate) fn run_owned(
         ),
         AgentChoice::Command { .. } => None,
     };
-    // The server reading the thread, then those the chat was started with.
-    let servers: Vec<crate::mcp::Server> = thread_id
-        .and_then(crate::mcp::Server::thread)
-        .into_iter()
-        .chain(options.mcp_servers.iter().cloned())
-        .collect();
-    let agent = agent(&options, &cwd, &servers);
-    let (inputs, receiver) = bounded::<Input>(INPUTS);
     // Where the chat listens is chosen before its agent starts, so the agent
-    // can be told.
+    // and its right-sidebar MCP server can both be told.
     let address = options.attach.then(crate::attach::address);
     let chat = address
         .as_ref()
         .and_then(|address| address.as_ref().ok())
         .map(|(_, id)| id.clone());
+    // The servers reading the thread and managing right-sidebar panels, then
+    // those the chat was started with.
+    let servers: Vec<crate::mcp::Server> = thread_id
+        .and_then(crate::mcp::Server::thread)
+        .into_iter()
+        .chain(chat.as_ref().and_then(crate::mcp::Server::rail))
+        .chain(options.mcp_servers.iter().cloned())
+        .collect();
+    let agent = agent(&options, &cwd, &servers);
+    let (inputs, receiver) = bounded::<Input>(INPUTS);
     let sheprd_bin = crate::context::sheprd_executable();
     let first = start(
         agent.start,

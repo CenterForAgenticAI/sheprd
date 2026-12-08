@@ -26,6 +26,8 @@ const HISTORY: u32 = 8;
 /// `Transcript::auth`, `Command::StartAuth`, `Command::SubmitAuthCode`, and
 /// `Command::CancelAuth`.
 const AUTH: u32 = 9;
+/// The revision that added agent-authored right-sidebar panels.
+const RAIL_PANELS: u32 = 10;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -78,6 +80,9 @@ impl Downgrade {
                 if !self.auth {
                     transcript.auth = None;
                 }
+                if self.revision < RAIL_PANELS {
+                    transcript.rail_panels.clear();
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
@@ -122,6 +127,7 @@ fn since(change: &Change) -> u32 {
         Change::Thread { .. } => THREADS,
         Change::Draft { .. } => DRAFTS,
         Change::Auth { .. } => AUTH,
+        Change::RailPanelUpsert { .. } | Change::RailPanelRemove { .. } => RAIL_PANELS,
         _ => 0,
     }
 }

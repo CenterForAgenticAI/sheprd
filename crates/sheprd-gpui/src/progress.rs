@@ -3,6 +3,25 @@
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
+/// One turn of the shared loading spinner.
+const SPIN: Duration = Duration::from_millis(900);
+
+/// An animated spinning loader selectable as `name`.
+pub(crate) fn spinner(name: &'static str, size: f32, color: Rgba) -> AnyElement {
+    svg()
+        .path("icons/refresh.svg")
+        .debug_selector(move || name.into())
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+        .with_animation(
+            ElementId::Name(format!("{name}-spin").into()),
+            Animation::new(crate::motion::duration(SPIN)).repeat(),
+            |icon, delta| icon.with_transformation(Transformation::rotate(percentage(delta))),
+        )
+        .into_any_element()
+}
+
 /// How far along a bar is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Progress {

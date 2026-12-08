@@ -140,6 +140,57 @@ impl SheprdWindow {
         started
     }
 
+    /// Keeps a new workspace at `cwd` on `host_id` (verifying its target still
+    /// matches `expected_target`) and starts an ACP chat tab carrying `carry`
+    /// (model, thinking level, mode, auto-accept), returning its workspace id
+    /// and the chat's [`sheprd_chat_protocol::EndpointId`]. Never falls back to
+    /// the currently selected host when `focus` is `false`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_kept_chat_workspace_with_settings(
+        &mut self,
+        host_id: &str,
+        expected_target: &sheprd_client::ConnectTarget,
+        agent: sheprd_chat_protocol::Agent,
+        label: Option<&str>,
+        cwd: PathBuf,
+        carry: Option<&sheprd_chat_protocol::Settings>,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(String, sheprd_chat_protocol::EndpointId)>, crate::chat::StartError> {
+        let Some(endpoint) = self.endpoints.iter().find(|endpoint| {
+            endpoint.id == host_id && endpoint.connection.target == *expected_target
+        }) else {
+            return Err(crate::chat::StartError::NotConnected);
+        };
+        let target_scope = scope(endpoint);
+        if self.core_terminals.lacks_core(&Host::of(&target_scope)) {
+            self.show_flash(
+                Flash::warning(fl!("core-terminals-workspaces-need-core")),
+                cx,
+            );
+            return Ok(None);
+        }
+        let Some(id) = self.keep_workspace_in(&target_scope, label, Some(&cwd), cx) else {
+            return Ok(None);
+        };
+        if focus {
+            self.focus_kept_workspace(&id, cx);
+        }
+        let chat_endpoint = self.start_core_chat_tab_tracked(
+            agent,
+            Purpose::Tab {
+                focus,
+                scope: target_scope,
+                workspace: id.clone(),
+                group: None,
+            },
+            Some(cwd),
+            carry,
+            cx,
+        )?;
+        Ok(Some((id, chat_endpoint)))
+    }
+
     /// Keeps a new workspace for a checkout at `cwd` whose first tab shows
     /// `location`, such as a herdr-core terminal a worker already started,
     /// and brings it to the front. Answers its ID, or `None` when it could

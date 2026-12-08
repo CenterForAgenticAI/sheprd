@@ -116,3 +116,52 @@ fn a_retry_that_has_not_answered_yet_keeps_the_check() {
         Some(URL)
     );
 }
+
+/// The user answering the check in a browser is invisible to this app, and what
+/// it still holds is the same refusal that named the address. Offering it back
+/// is a prompt with nothing in it that works, so the answered address is spent.
+#[test]
+fn an_answered_address_is_not_offered_again() {
+    let mut check = PendingCheck::default();
+    let refused = state(Some(named(URL)), Some(refusal_sentence()));
+    check.observe(&refused, None);
+    check.retire(&refused);
+    let sentence = refusal_sentence();
+    // The retry's own attempt says nothing yet, so the last sentence is read.
+    check.observe(&LiveState::default(), Some(sentence.as_str()));
+    assert_eq!(check.pending(&refused), None);
+    assert_eq!(check.pending(&LiveState::default()), None);
+}
+
+#[test]
+fn a_new_address_is_offered_after_an_answered_one() {
+    const OTHER: &str = "https://login.tailscale.com/a/second";
+    let mut check = PendingCheck::default();
+    let refused = state(None, Some(refusal_sentence()));
+    check.observe(&refused, None);
+    check.retire(&refused);
+    // The next attempt asked for a check of its own, and this is a new question.
+    let again = state(Some(named(OTHER)), None);
+    check.observe(&again, None);
+    assert_eq!(
+        check.pending(&again).and_then(TailscaleCheck::url),
+        Some(OTHER)
+    );
+}
+
+#[test]
+fn a_connection_forgets_the_answered_address_too() {
+    let mut check = PendingCheck::default();
+    let refused = state(None, Some(refusal_sentence()));
+    check.observe(&refused, None);
+    check.retire(&refused);
+    check.clear();
+    // The connection that came up forgot the answer, and the host asks again
+    // with the same address: what is offered is decided by this connection.
+    check.observe(&refused, None);
+    assert_eq!(
+        check.pending(&refused).and_then(TailscaleCheck::url),
+        Some(URL),
+        "the same address, asked for again by a new connection, is a new question"
+    );
+}

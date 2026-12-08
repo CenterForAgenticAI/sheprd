@@ -22,6 +22,8 @@ use std::{
 
 /// How often the dialog asks where the pairing stands.
 pub const POLL: Duration = Duration::from_secs(1);
+/// Faster poll once a nearby device has agreed on a code and is claiming next.
+pub const NEARBY_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
@@ -214,9 +216,16 @@ impl Pairing {
         if self.in_flight {
             return None;
         }
+        let poll_interval = match &self.phase {
+            Phase::Showing {
+                nearby_code: Some(_),
+                ..
+            } => NEARBY_POLL,
+            _ => POLL,
+        };
         let poll_due = self
             .last_poll
-            .is_none_or(|last| now.saturating_duration_since(last) >= POLL);
+            .is_none_or(|last| now.saturating_duration_since(last) >= poll_interval);
         let request = match &self.phase {
             Phase::Requesting => Request::Pair,
             // The daemon voids the old token when it mints the next one.

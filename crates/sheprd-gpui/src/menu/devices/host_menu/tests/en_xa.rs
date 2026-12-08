@@ -43,6 +43,11 @@ fn the_host_menu_and_its_pages_show_only_messages_under_en_xa() {
         open(&view, cx, None);
         assert_translated("Host menu", &recorder.take(), &device);
 
+        view.update(cx, |view, _| view.endpoints[1].enabled = false);
+        open(&view, cx, None);
+        assert_translated("Host menu (paused)", &recorder.take(), &device);
+        view.update(cx, |view, _| view.endpoints[1].enabled = true);
+
         open(&view, cx, Some(Action::Rename));
         assert_translated("Host menu > Rename", &recorder.take(), &device);
 

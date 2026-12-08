@@ -1,58 +1,11 @@
 -- The right pane: the focused worktree and the agents in it. Open it from
 -- Details in the title bar.
 local commit_graph = use "commit-graph"
-
-local MATERIAL_EXT = {
-	adoc = "asciidoc.png", asm = "assembly.png", astro = "astro.png", bash = "console.png",
-	c = "c.png", cc = "cpp.png", cjs = "javascript.png", cpp = "cpp.png", cs = "csharp.png",
-	css = "css.png", csv = "table.png", cxx = "cpp.png", dart = "dart.png", diff = "diff.png",
-	ex = "elixir.png", exs = "elixir.png", fish = "console.png", gif = "image.png", go = "go.png",
-	gql = "graphql.png", graphql = "graphql.png", h = "h.png", hpp = "hpp.png", html = "html.png",
-	java = "java.png", js = "javascript.png", json = "json.png", jsonc = "json.png", jsx = "react.png",
-	kt = "kotlin.png", lua = "lua.png", luau = "luau.png", md = "markdown.png", mdx = "mdx.png",
-	mjs = "javascript.png", mp3 = "audio.png", mp4 = "video.png", pdf = "pdf.png", php = "php.png",
-	plist = "xml.png", png = "image.png", ps1 = "powershell.png", py = "python.png", rb = "ruby.png",
-	rs = "rust.png", rst = "markdown.png", sass = "sass.png", scss = "sass.png", sh = "console.png",
-	sql = "database.png", svelte = "svelte.png", svg = "svg.png", swift = "swift.png", toml = "toml.png",
-	ts = "typescript.png", tsx = "react_ts.png", txt = "document.png", vue = "vue.png", wasm = "webassembly.png",
-	xml = "xml.png", yaml = "yaml.png", yml = "yaml.png", zig = "zig.png", zip = "zip.png", zsh = "console.png",
-}
-
-local MATERIAL_FILES = {
-	[".env"] = "tune.png", [".env.local"] = "tune.png", [".gitignore"] = "git.png",
-	[".gitmodules"] = "git.png", ["agents.md"] = "agent.png", ["changelog.md"] = "changelog.png",
-	["dockerfile"] = "docker.png", ["go.mod"] = "go-mod.png", ["go.sum"] = "go-mod.png",
-	["license"] = "license.png", ["license.md"] = "license.png", ["makefile"] = "makefile.png",
-	["package-lock.json"] = "nodejs.png", ["package.json"] = "nodejs.png", ["pnpm-lock.yaml"] = "pnpm.png",
-	["pyproject.toml"] = "python-misc.png", ["readme"] = "readme.png", ["readme.md"] = "readme.png",
-	["requirements.txt"] = "python-misc.png", ["tsconfig.json"] = "tsconfig.png", ["yarn.lock"] = "yarn.png",
-}
+local file_icon = use "sheprd-file-icon"
 
 -- One line per row, whether a folder, a file or a change, so the list keeps
 -- the same rhythm from top to bottom.
 local ROW = 22
-
-local function material_icon(path: string, material: any): string?
-	if not material then return nil end
-	local lower = string.lower(path)
-	local base = string.match(lower, "([^/]+)$") or lower
-	local icon = MATERIAL_FILES[base] or MATERIAL_EXT[string.match(base, "%.([^.]+)$") or ""]
-	return if icon and material.icons[icon] then `{material.dir}/{icon}` else nil
-end
-
-local function material_folder(name: string?, open: boolean, material: any): string?
-	local folders = material and material.folders
-	if not folders then return nil end
-	local index = if name then folders.names[string.lower(name)] else nil
-	local pair = if index then folders.styles[index] else folders.root
-	local icons = pair or folders.default or {}
-	local icon = icons[if open then 2 else 1]
-	return if icon then `{material.dir}/{icon}` else nil
-end
-
-local function material_image(src: string?)
-	return if src then ui.image { src = src, fit = "contain", width = 16, height = 16 } else false
-end
 
 local function list_row()
 	return ui.row {
@@ -61,11 +14,108 @@ local function list_row()
 	}
 end
 
-local function choice(text, message, to, icon)
+local function git_status_color(status: string?, theme: any): string?
+	if not status or status == "" then
+		return nil
+	end
+	if status == "?" or status == "??" or status == "A" or status == "AM" then
+		return theme.added or theme.success or "success"
+	elseif status == "U" or status == "UU" or status == "AA" or status == "DD"
+		or status == "AU" or status == "UA" or status == "DU" or status == "UD"
+	then
+		return theme.removed or theme.danger or "danger"
+	elseif string.find(status, "D", 1, true) then
+		return theme.removed or theme.danger or "danger"
+	elseif string.find(status, "R", 1, true) or string.find(status, "C", 1, true) then
+		return theme.accent or theme.added or "accent"
+	end
+	return theme.dirty_ink or theme.dirty or theme.warning or "warning"
+end
+
+local function status_badge(status: string?): string?
+	if not status or status == "" then
+		return nil
+	elseif status == "?" or status == "??" then
+		return "U"
+	elseif status == "U" then
+		return "!"
+	end
+	return status
+end
+
+local function label_style(name: string, status: string?, ignored: boolean?, theme: any): { [string]: any }?
+	local color = if ignored then nil else git_status_color(status, theme)
+	if color then
+		return { color = color }
+	elseif ignored then
+		return { color = theme.muted or "muted-foreground", opacity = 0.65 }
+	elseif string.sub(name, 1, 1) == "." then
+		return { color = theme.subtext or theme.muted or "muted-foreground" }
+	end
+	return nil
+end
+
+local function append_counts(row, added: string?, removed: string?, theme: any)
+	if added and added ~= "0" and added ~= "-" then
+		table.insert(row, ui.text {
+			`+{added}`,
+			size = "small",
+			style = { color = theme.added or theme.success or "success", font = "mono" },
+		})
+	end
+	if removed and removed ~= "0" and removed ~= "-" then
+		table.insert(row, ui.text {
+			`-{removed}`,
+			size = "small",
+			style = { color = theme.removed or theme.danger or "danger", font = "mono" },
+		})
+	end
+end
+
+local function choice(text, message, to)
 	local row = list_row()
 	row.msg, row.to = message, to
-	table.insert(row, material_image(icon) or ui.icon { "folder", size = "small" })
+	table.insert(row, ui.icon { "folder", size = "small" })
 	table.insert(row, ui.text { text, truncate = true })
+	return row
+end
+
+local function parent_row(message, to, material)
+	local row = list_row()
+	row.class = "details-file-row"
+	row.msg, row.to = message, to
+	table.insert(row, file_icon { dir = true, open = true, root = true, material = material })
+	table.insert(row, ui.text { "↑ Parent folder", truncate = true, tone = "muted" })
+	return row
+end
+
+local function folder_row(name, message, to, status, ignored, material, theme)
+	local row = list_row()
+	row.class = "details-file-row"
+	row.msg, row.to = message, to
+	table.insert(row, file_icon { name = name, dir = true, open = false, ignored = ignored, material = material })
+	table.insert(row, ui.row {
+		grow = true,
+		ui.text { name, truncate = true, style = label_style(name, status, ignored, theme) },
+	})
+	local color = if ignored then nil else git_status_color(status, theme)
+	if color then
+		table.insert(row, ui.text {
+			"•",
+			size = "small",
+			weight = "bold",
+			style = { color = color },
+		})
+	end
+	return row
+end
+
+local function repo_row(repo, scope, provider, material)
+	local row = list_row()
+	row.class = "details-file-row"
+	row.msg, row.to = { repository = repo, scope = scope }, provider
+	table.insert(row, file_icon { dir = true, open = false, root = true, material = material })
+	table.insert(row, ui.text { repo, truncate = true })
 	return row
 end
 
@@ -74,8 +124,8 @@ local function reveal_button(scope, path)
 		class = "details-reveal",
 		align = "center", gap = "small", padding = "small", shrink = false,
 		msg = { scope = scope, reveal = path }, to = "provider:sheprd_details",
-		tooltip = "Reveal in Finder",
-		ui.icon { "folder", size = "small" },
+		tooltip = "Reveal in file manager",
+		ui.icon { "folder-open", size = "small", style = { color = "#5b9bd5" } },
 		ui.text { "Reveal", size = "small", tone = "muted" },
 	}
 end
@@ -89,21 +139,37 @@ local function section_head(title, count)
 	}
 end
 
-local function changed_file(name, path, added, removed, material)
+local function file_row(file, material, theme)
 	local row = list_row()
-	table.insert(row, material_image(material_icon(path, material)) or ui.icon { "file", size = "small" })
-	table.insert(row, ui.text { name, truncate = true })
-	table.insert(row, ui.spacer())
-	if added and added ~= "0" and added ~= "-" then
-		table.insert(row, ui.text { `+{added}`, size = "small", tone = "muted" })
-	end
-	if removed and removed ~= "0" and removed ~= "-" then
-		table.insert(row, ui.text { `-{removed}`, size = "small", tone = "muted" })
+	row.class = "details-file-row"
+	local ignored = file.ignored == true
+	local status = if ignored then nil else file.git_status
+	table.insert(row, file_icon {
+		name = file.name,
+		path = file.relative,
+		dir = false,
+		ignored = ignored,
+		material = material,
+	})
+	table.insert(row, ui.row {
+		grow = true,
+		ui.text { file.name, truncate = true, style = label_style(file.name, status, ignored, theme) },
+	})
+	append_counts(row, file.added, file.removed, theme)
+	local badge = status_badge(status)
+	local color = git_status_color(status, theme)
+	if badge and color then
+		table.insert(row, ui.text {
+			badge,
+			size = "small",
+			weight = "semibold",
+			style = { color = color, font = "mono" },
+		})
 	end
 	return row
 end
 
-local function files_pane(data, material)
+local function files_pane(data, material, theme)
 	local rows = {}
 	local provider = "provider:sheprd_details"
 	table.insert(rows, ui.row {
@@ -113,29 +179,54 @@ local function files_pane(data, material)
 		reveal_button(data.scope, data.directory or ""),
 	})
 	if data.parent then
-		table.insert(rows, choice("↑ Parent folder", { directory = data.parent, scope = data.scope }, provider, material_folder(nil, true, material)))
+		table.insert(rows, parent_row({ directory = data.parent, scope = data.scope }, provider, material))
 	end
 	for _, file in data.files or {} do
 		if file.dir then
-			table.insert(rows, choice(file.name, { directory = file.relative, scope = data.scope }, provider, material_folder(file.name, false, material)))
+			table.insert(rows, folder_row(
+				file.name,
+				{ directory = file.relative, scope = data.scope },
+				provider,
+				file.git_status,
+				file.ignored == true,
+				material,
+				theme
+			))
 		else
-			table.insert(rows, changed_file(file.name, file.relative, file.added, file.removed, material))
+			table.insert(rows, file_row(file, material, theme))
 		end
 	end
 	if #rows <= 1 then table.insert(rows, ui.text { "No files to show", tone = "muted" }) end
 	return ui.column { grow = true, gap = "none", scroll = true, table.unpack(rows) }
 end
 
-local function changes_pane(git, data, material)
+local function changes_pane(git, data, material, theme)
 	local rows = {}
 	table.insert(rows, section_head("Changes", if git.changes then #git.changes else nil))
 	for _, change in git.changes or {} do
 		local row = list_row()
-		table.insert(row, material_image(material_icon(change.path, material)) or ui.icon { "file", size = "small" })
-		table.insert(row, ui.text { change.status, size = "small" })
-		table.insert(row, ui.row { grow = true, ui.text { change.path, size = "small", truncate = true } })
+		row.class = "details-file-row"
+		local path = change.path or ""
+		local is_dir = string.sub(path, -1) == "/"
+		local color = git_status_color(change.status, theme)
+		table.insert(row, file_icon { path = path, dir = is_dir, material = material })
+		table.insert(row, ui.text {
+			change.status,
+			size = "small",
+			weight = "semibold",
+			style = { color = color, font = "mono" },
+		})
+		table.insert(row, ui.row {
+			grow = true,
+			ui.text {
+				path,
+				size = "small",
+				truncate = true,
+				style = if color then { color = color } else nil,
+			},
+		})
 		if change.counts then
-			table.insert(row, ui.text { `+{change.counts[1]} −{change.counts[2]}`, size = "small" })
+			append_counts(row, change.counts[1], change.counts[2], theme)
 		end
 		table.insert(rows, row)
 	end
@@ -178,11 +269,11 @@ local function shared_notice(focused)
 	}
 end
 
-local function local_pane(tab, focused, data, material)
+local function local_pane(tab, focused, data, material, theme)
 	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
 	if tab == "files" then
-		return files_pane(data, material)
+		return files_pane(data, material, theme)
 	end
 	local git = data.git
 	if not git then return ui.text { "No checkout found", tone = "muted" } end
@@ -190,7 +281,7 @@ local function local_pane(tab, focused, data, material)
 	local provider = "provider:sheprd_details"
 	if #data.repos > 1 then
 		for _, repo in data.repos do
-			table.insert(rows, choice(repo, { repository = repo, scope = data.scope }, provider, material_folder(nil, false, material)))
+			table.insert(rows, repo_row(repo, data.scope, provider, material))
 		end
 	end
 	table.insert(rows, ui.row {
@@ -208,7 +299,7 @@ local function local_pane(tab, focused, data, material)
 			ui.vsplit {
 				id = "details-git-sections",
 				divider = true,
-				ui.pane { size = 220, min = 96, changes_pane(git, data, material) },
+				ui.pane { size = 220, min = 96, changes_pane(git, data, material, theme) },
 				ui.pane { size = 280, min = 120, history_pane(git) },
 			},
 		},
@@ -414,7 +505,7 @@ return mod {
 			shared_notice(focused),
 			if state.tab == "agents"
 				then agents_pane(sheprd.agents or {}, focused, theme)
-				else local_pane(state.tab or "git", focused, app.sheprd_details, material),
+				else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),
 		}
 	end,
 }
