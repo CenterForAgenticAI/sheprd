@@ -28,11 +28,18 @@ jobs:
           import json
           import os
           import subprocess
+          import sys
 
-          def api(path, *args):
-              return subprocess.check_output(
-                  ["gh", "api", path, *args], text=True, stderr=subprocess.PIPE,
-              )
+          def api(path, *args, capture_stderr=False):
+              kwargs = {"text": True}
+              if capture_stderr:
+                  kwargs["stderr"] = subprocess.PIPE
+              return subprocess.check_output(["gh", "api", path, *args], **kwargs)
+
+          def emit_error(error):
+              for stream in (error.output, error.stderr):
+                  if stream:
+                      print(stream, file=sys.stderr, end="" if stream.endswith("\n") else "\n")
 
           def commit_pulls(repository, sha, cache):
               if sha not in cache:
@@ -100,7 +107,7 @@ jobs:
 
           for run_id in sorted(runs):
               try:
-                  api(f"{base}/{run_id}/cancel", "--method", "POST")
+                  api(f"{base}/{run_id}/cancel", "--method", "POST", capture_stderr=True)
                   print(f"Cancellation requested for run {run_id}")
               except subprocess.CalledProcessError as error:
                   # GitHub can return 409 for ghost runs with no queued jobs yet.
@@ -110,6 +117,12 @@ jobs:
                       continue
                   # A run can finish between listing and cancellation. Surface
                   # permission/API failures unless it really has completed.
-                  if json.loads(api(f"{base}/{run_id}"))["status"] != "completed":
+                  try:
+                      completed = json.loads(api(f"{base}/{run_id}"))["status"] == "completed"
+                  except Exception:
+                      emit_error(error)
+                      raise
+                  if not completed:
+                      emit_error(error)
                       raise
           PY
