@@ -13,7 +13,7 @@ pub(crate) enum NoticeCard {
     DaemonConfig,
     Announcement,
     BorrowMachine,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     MachineSettings,
     #[cfg(any(not(any(target_os = "macos", windows)), test))]
     PageResult,
@@ -41,7 +41,7 @@ impl SheprdWindow {
             DaemonConfig,
             Announcement,
             BorrowMachine,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             MachineSettings,
             #[cfg(any(not(any(target_os = "macos", windows)), test))]
             PageResult,
@@ -60,7 +60,7 @@ impl SheprdWindow {
                     .endpoints
                     .get(self.selected_endpoint)
                     .is_some_and(|endpoint| endpoint.config_diagnostic.visible().is_some()),
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 NoticeCard::MachineSettings => self.menu.machine_settings_request.is_some(),
                 NoticeCard::BorrowMachine => self.menu.machine_borrow.is_some(),
                 #[cfg(any(not(any(target_os = "macos", windows)), test))]
@@ -87,7 +87,7 @@ impl SheprdWindow {
             card,
             shrinks: false,
         }));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         cards.extend(self.machine_settings_notice(cx).map(|card| Notice {
             card,
             shrinks: false,

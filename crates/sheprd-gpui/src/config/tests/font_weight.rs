@@ -173,3 +173,55 @@ fn the_platform_lists_a_family_by_weight() {
     // Helvetica Neue ships a medium face with every macOS release.
     assert!(platform_has_weight("Helvetica Neue", FontWeight::MEDIUM));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_fontdb_checks_family_weights_and_ignores_missing_families() {
+    use crate::config::font_weight::database_has_weight;
+    use std::sync::Arc;
+
+    let mut db = fontdb::Database::new();
+    let push_face = |db: &mut fontdb::Database, families: &[&str], weight: u16| {
+        db.push_face_info(fontdb::FaceInfo {
+            id: fontdb::ID::dummy(),
+            source: fontdb::Source::Binary(Arc::new(Vec::<u8>::new())),
+            index: 0,
+            families: families
+                .iter()
+                .map(|name| ((*name).to_owned(), fontdb::Language::English_UnitedStates))
+                .collect(),
+            post_script_name: String::new(),
+            style: fontdb::Style::Normal,
+            weight: fontdb::Weight(weight),
+            stretch: fontdb::Stretch::Normal,
+            monospaced: true,
+        });
+    };
+
+    push_face(&mut db, &["Fixture Mono", "Fixture Mono Legacy"], 400);
+    push_face(&mut db, &["Fixture Mono"], 700);
+    db.set_monospace_family("Fixture Mono");
+
+    assert!(database_has_weight(&db, "Fixture Mono", FontWeight::NORMAL));
+    assert!(database_has_weight(&db, "fixture mono", FontWeight::BOLD));
+    assert!(database_has_weight(&db, "Fixture Mono", FontWeight(449.0)));
+    assert!(!database_has_weight(&db, "Fixture Mono", FontWeight(450.0)));
+    assert!(!database_has_weight(
+        &db,
+        "Fixture Mono",
+        FontWeight::MEDIUM
+    ));
+    assert!(!database_has_weight(&db, "Fixture Mono", FontWeight::THIN));
+
+    // Secondary family names and generic aliases resolve to the same faces.
+    assert!(database_has_weight(
+        &db,
+        "Fixture Mono Legacy",
+        FontWeight::NORMAL
+    ));
+    assert!(database_has_weight(&db, "monospace", FontWeight::BOLD));
+    assert!(!database_has_weight(&db, "monospace", FontWeight::MEDIUM));
+
+    // Missing families return true so missing-family reporting stays separate.
+    assert!(database_has_weight(&db, "Missing Mono", FontWeight::MEDIUM));
+}

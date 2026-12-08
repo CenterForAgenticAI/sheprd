@@ -68,6 +68,9 @@ pub(crate) struct Session {
     revision: u64,
     /// Snapshots applied, so the view starts its list over after one.
     snapshots: u64,
+    /// Bumped only when the agent's visible title or live activity summary may
+    /// have changed (not on streaming token appends or unrelated metadata).
+    summary_revision: u64,
     /// Whether a snapshot brought a different last entry than the session
     /// held, until the view takes it.
     tail_changed: bool,
@@ -157,6 +160,7 @@ impl Session {
             return false;
         }
         self.transcript.status = status;
+        self.summary_revision += 1;
         true
     }
 
@@ -194,6 +198,12 @@ impl Session {
     /// changes applied.
     pub(crate) fn changes(&self) -> (u64, u64) {
         (self.snapshots, self.revision)
+    }
+
+    /// Cheap fingerprint of fields that affect an agent's hosted title or live
+    /// activity summary, staying stable across streaming reply chunks.
+    pub(crate) fn summary_revision(&self) -> u64 {
+        self.summary_revision
     }
 
     /// Whether a snapshot changed the last entry since this was last asked.
@@ -310,6 +320,7 @@ impl Session {
                 self.cursor = Some(cursor);
                 self.revisions.clear();
                 self.snapshots += 1;
+                self.summary_revision += 1;
                 if preserved {
                     if matches!(self.history_state, HistoryState::Loading(_)) {
                         self.history_state = HistoryState::Available;
@@ -484,6 +495,9 @@ impl Session {
 
     fn touch(&mut self, change: &Change) {
         self.revision += 1;
+        if self.affects_summary(change) {
+            self.summary_revision += 1;
+        }
         let id = match change {
             Change::Push { entry } | Change::Replace { entry } => entry.id,
             Change::Append { id, .. } => *id,
@@ -496,5 +510,24 @@ impl Session {
             _ => return,
         };
         self.revisions.insert(id, self.revision);
+    }
+
+    fn affects_summary(&self, change: &Change) -> bool {
+        match change {
+            Change::Push { entry } | Change::Replace { entry } => {
+                !matches!(entry.kind, sheprd_chat_protocol::EntryKind::Notice { .. })
+            }
+            Change::Append { id, .. } => self.transcript.entry(*id).is_some_and(|entry| {
+                matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. })
+            }),
+            Change::Status { .. }
+            | Change::PermissionAsked { .. }
+            | Change::PermissionResolved { .. }
+            | Change::Plan { .. }
+            | Change::Turn { .. }
+            | Change::Session { .. }
+            | Change::Activity { .. } => true,
+            _ => false,
+        }
     }
 }

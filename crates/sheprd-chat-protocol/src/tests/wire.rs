@@ -10,6 +10,7 @@ fn messages_use_stable_tagged_json() {
         since: None,
         version: VERSION,
         drafts: false,
+        auth: false,
     };
     assert_eq!(
         serde_json::to_value(&hello).unwrap(),

@@ -98,7 +98,11 @@ impl SheprdWindow {
                         self.live.supports_edit_scrollback || palette.core_view.is_some()
                     }
                     Command::ToggleMenuBar => crate::menus::IN_WINDOW,
-                    Command::OpenMachine | Command::NewMachine => cfg!(target_os = "macos"),
+                    Command::OpenMachine | Command::NewMachine => {
+                        cfg!(any(target_os = "macos", target_os = "linux"))
+                    }
+                    Command::TryDemo => !crate::demo::active(),
+                    Command::DemoJournal => crate::demo::active(),
                     _ => true,
                 })
                 .map(|info| {

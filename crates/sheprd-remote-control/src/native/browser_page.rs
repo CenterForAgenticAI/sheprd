@@ -33,6 +33,9 @@ pub(crate) async fn page(
     Route(params): Route<Vec<(String, String)>>,
     request: Request,
 ) -> Response {
+    if state.demo {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let Some(tab) = params
         .iter()
         .find(|(name, _)| name == "tab")

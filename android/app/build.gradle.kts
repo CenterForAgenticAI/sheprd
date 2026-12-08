@@ -53,6 +53,19 @@ android {
         }
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "false")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -68,6 +81,16 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+        }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-perf"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
         }
     }
 
@@ -96,6 +119,10 @@ android {
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
+}
+
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
 }
 
 dependencies {
@@ -140,6 +167,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.okhttp)
     implementation(libs.bouncycastle.prov)
     implementation(libs.kotlinx.coroutines.android)

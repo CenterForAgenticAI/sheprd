@@ -370,17 +370,13 @@ impl SettingsWindow {
                 &fl!("settings-drill-ecosystem"),
                 None,
             ))
-            .child(
-                crate::settings_window::ui::card(theme)
-                    .child(self.drill_row(
-                        "code-drill-integrations",
-                        Section::Integrations,
-                        None,
-                        false,
-                        cx,
-                    ))
-                    .child(self.drill_row("code-drill-plugins", Section::Plugins, None, true, cx)),
-            );
+            .child(self.drill_card(
+                &[
+                    ("code-drill-integrations", Section::Integrations),
+                    ("code-drill-plugins", Section::Plugins),
+                ],
+                cx,
+            ));
         div()
             .flex()
             .flex_col()

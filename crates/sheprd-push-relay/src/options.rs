@@ -25,8 +25,16 @@ Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--beh
                          apps can have their own keys or share one. All apps
                          are for one environment; credentials issued before
                          the list belong to the first.
-                       - FCM (Android): fcm/config.json, fcm/service-account.json,
-                         and fcm/attestation-roots.pem
+                       - FCM (Android): fcm/config.json, the service account
+                         JSON files it names in fcm/ (default
+                         service-account.json), and fcm/attestation-roots.pem.
+                         fcm/config.json holds one app (package_name,
+                         signature_digests, sandbox, allow_software_attestation)
+                         or an \"apps\" list of them, each optionally naming its
+                         service_account_file in fcm/ so apps in one Firebase
+                         project can share a service account or use their own.
+                         All apps are for one environment; credentials issued
+                         before the list belong to the first.
                      All files must be private to this user.
                      With dashboard-token there too (24 or more characters),
                      /dashboard and /metrics are served behind that token.
@@ -38,9 +46,9 @@ Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--beh
   --listen ADDRESS   Where to listen (default 127.0.0.1:8080).
   --behind-proxy     Take the caller's address from X-Forwarded-For. Use only
                      when nothing can reach the relay except that proxy.
-  --check            Load the secrets as the relay would, log each APNs app
-                     it would push for, then exit: 0 when it could start
-                     with them. Opens no store or socket.
+  --check            Load the secrets as the relay would, log each APNs and
+                     FCM app it would push for, then exit: 0 when it could
+                     start with them. Opens no store or socket.
   --help             Show this.";
 
 const DEFAULT_LISTEN: ([u8; 4], u16) = ([127, 0, 0, 1], 8080);

@@ -115,6 +115,7 @@ pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
         since: None,
         version: VERSION,
         drafts: false,
+        auth: false,
     };
     write_frame(&mut writer, &hello)?;
     writer.flush()?;

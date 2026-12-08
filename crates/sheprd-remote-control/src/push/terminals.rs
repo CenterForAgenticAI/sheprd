@@ -20,6 +20,8 @@ pub(crate) const SETTLE_MS: u64 = 2_000;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Seen<'a> {
     pub chat: Chat<'a>,
+    /// Whether this agent's conversation opens as a read-only chat on its pane.
+    pub observable: bool,
     pub status: AgentStatus,
     /// What it works on, as its terminal title says.
     pub task: Option<&'a str>,
@@ -160,5 +162,7 @@ pub(crate) fn decide(agent: &Seen<'_>, moved: &Moved, privacy: Privacy) -> Optio
         _ => return None,
     };
     let body = triggers::body(excerpt, None);
-    Some(Notification::new(&agent.chat, kind, title, body))
+    let mut alert = Notification::new(&agent.chat, kind, title, body);
+    alert.transcript = agent.observable;
+    Some(alert)
 }

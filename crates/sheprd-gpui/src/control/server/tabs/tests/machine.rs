@@ -38,3 +38,29 @@ fn agent_machine_tabs_open_once_without_navigating(cx: &mut gpui::TestAppContext
         });
     }
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[gpui::test]
+fn machine_setup_opens_the_tab_and_starts_the_guide(cx: &mut gpui::TestAppContext) {
+    let (_view, cx) = window(cx);
+    let caller = Caller {
+        workspace_id: Some("w1".into()),
+        ..Caller::default()
+    };
+    let name = crate::machine::Name::try_from("arrive-setup-test".to_owned()).unwrap();
+    cx.cx.update(|cx| {
+        let key = arrive::workspace(&caller, cx).unwrap();
+        let response = arrive::open_resolved_machine(key, name.clone(), true, cx);
+        assert!(matches!(
+            response,
+            Response::Tab {
+                reply: Reply::Opened { .. }
+            }
+        ));
+        assert_eq!(
+            crate::machine::guide::shown(&name).map(|shown| shown.step),
+            Some(crate::machine::guide::Step::SignIn)
+        );
+        crate::machine::guide::forget(&name);
+    });
+}

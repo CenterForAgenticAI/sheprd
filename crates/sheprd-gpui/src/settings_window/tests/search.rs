@@ -74,9 +74,10 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::CloudDevices => {
                 entry.id.starts_with("cloud-") || entry.id.starts_with("general-feature-cloud_")
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Section::Machines => entry.id.starts_with("machine-"),
             Section::RemoteControl => entry.id.starts_with("remote-"),
+            Section::ServerDeploy => entry.id.starts_with("server-deploy-"),
             Section::Fleet => entry.id.starts_with("fleet-"),
             Section::Labs => entry.id.starts_with("general-"),
             Section::Configuration => entry.id.starts_with("config-"),
@@ -299,5 +300,49 @@ fn keep_awake_on_launch_is_searchable_modified_and_toggleable_inline(cx: &mut Te
     assert_eq!(
         edits.lock().unwrap().pop(),
         Some(Preference::StatusBar(Edit::KeepAwakeOnLaunch(false)))
+    );
+}
+
+#[gpui::test]
+fn search_result_rows_span_full_inner_width_and_height_of_their_card(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(900.)));
+    view.update(cx, |view, cx| view.set_search_query("close", cx));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+
+    let count = view.read_with(cx, |view, _| view.visible_results().len());
+    assert!(
+        count >= 2,
+        "expected multiple matches for 'close', got {count}"
+    );
+
+    let card = cx.debug_bounds("settings-search-results-card").unwrap();
+    let first = cx.debug_bounds("settings-search-result-0").unwrap();
+    let last_selector: &'static str =
+        Box::leak(format!("settings-search-result-{}", count - 1).into_boxed_str());
+    let last = cx.debug_bounds(last_selector).unwrap();
+    let title = cx.debug_bounds("settings-search-result-0-title").unwrap();
+
+    for (label, row) in [("first", first), ("last", last)] {
+        assert!(
+            (row.left() - (card.left() + px(1.))).abs() < px(0.5),
+            "{label} row should sit flush against card left border: row={row:?} card={card:?}"
+        );
+        assert!(
+            (row.right() - (card.right() - px(1.))).abs() < px(0.5),
+            "{label} row should sit flush against card right border: row={row:?} card={card:?}"
+        );
+    }
+    assert!(
+        (first.top() - (card.top() + px(1.))).abs() < px(0.5),
+        "first row should sit flush against card top border: first={first:?} card={card:?}"
+    );
+    assert!(
+        (last.bottom() - (card.bottom() - px(1.))).abs() < px(0.5),
+        "last row should sit flush against card bottom border: last={last:?} card={card:?}"
+    );
+    assert!(
+        (title.left() - (first.left() + px(14.))).abs() < px(0.5),
+        "row text stays inset inside the full-width row: title={title:?} first={first:?}"
     );
 }

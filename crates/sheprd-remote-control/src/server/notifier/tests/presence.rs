@@ -16,6 +16,7 @@ fn question(pane: &str) -> Notification {
         pr: None,
         tag: format!("chat-{pane}"),
         title: "Claude needs an answer".to_owned(),
+        transcript: false,
         urgency: Urgency::High,
         wizz: false,
     }

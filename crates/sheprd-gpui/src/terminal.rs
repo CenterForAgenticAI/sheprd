@@ -8,7 +8,7 @@ pub(crate) use links::{
     ExternalUrl, PaneLink, RowLink, RowTarget, escape_into, escaped_len, file_target,
     frame_hyperlink_at, frame_link_at, link_at, pane_hyperlink_at, pane_link_at,
 };
-pub(crate) use rows::bottom_rows;
+pub(crate) use rows::{GridOverlay, bottom_rows};
 pub(crate) use selection::{MAX_SELECTION_BYTES, Selection};
 
 use crate::{config::Theme, keymap::PaneKey};

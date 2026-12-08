@@ -115,7 +115,7 @@ struct IssueWorktreeForm: View {
     @State private var supportsShell = false
     @State private var loadedFrom: String?
     @State private var opens = NewWorkspaceRequest.Opens.chat
-    @State private var agent = "claude"
+    @State private var agent = ""
     /// Opt-in reference to the issue number and URL (no untrusted prose).
     @State private var includeIssue = false
     @State private var prompt = ""
@@ -323,7 +323,7 @@ struct IssueWorktreeForm: View {
             }
             guard !Task.isCancelled else { return }
             options = loaded
-            agent = loaded.agent(preferring: agent)?.id ?? ""
+            agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
             supportsShell = sources != nil
             if !supportsShell { opens = .chat }
             loadedFrom = device

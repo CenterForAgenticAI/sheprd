@@ -73,6 +73,7 @@ sealed class LiveRequest {
                     })
                 }
                 if (background) put("background", true)
+                if (view is LiveView.Chat) put("auth", true)
                 // After the first `home`, only what changed; [LiveHome]
                 // reads each back as a whole home.
                 if (view is LiveView.Home) put("changes", true)
@@ -256,6 +257,9 @@ sealed class ChatCommand {
     data class SetAutoAccept(val on: Boolean) : ChatCommand()
     data class StopActivity(val callId: String) : ChatCommand()
     data class SetAgent(val agent: String) : ChatCommand()
+    data class StartAuth(val methodId: String) : ChatCommand()
+    data class SubmitAuthCode(val value: String) : ChatCommand()
+    data object CancelAuth : ChatCommand()
 
     fun toJsonObject(): JsonObject = buildJsonObject {
         when (this@ChatCommand) {
@@ -334,6 +338,18 @@ sealed class ChatCommand {
                 put("command", "set_agent")
                 put("agent", agent)
             }
+
+            is StartAuth -> {
+                put("command", "start_auth")
+                put("method_id", methodId)
+            }
+
+            is SubmitAuthCode -> {
+                put("command", "submit_auth_code")
+                put("value", value)
+            }
+
+            is CancelAuth -> put("command", "cancel_auth")
         }
     }
 }

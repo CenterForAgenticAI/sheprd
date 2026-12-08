@@ -40,6 +40,11 @@ pub(crate) enum ClientMessage {
         /// predate drafts decode.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drafts: bool,
+        /// For `chat`: the phone reads interactive ACP agent sign-in prompts
+        /// (`Change::Auth`, `Transcript::auth`). Without it each is sent as
+        /// the attached-client count so older phones stay compatible.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auth: bool,
         /// For `home`: after the first `home`, the phone reads
         /// `home_changes`, which carry only the workspaces that changed.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]

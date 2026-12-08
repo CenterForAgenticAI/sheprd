@@ -31,6 +31,7 @@ fn the_shipped_example_works() {
             workspace: "w".into(),
             name: "claude".into(),
             status: AgentStatus::Blocked,
+            backend: sheprd_mods::Backend::Herdr,
         }],
         ..State::default()
     };
@@ -109,10 +110,12 @@ fn the_shipped_workspace_section_works() {
             host: "local".into(),
             name: "api".into(),
             focused: true,
+            keeper: sheprd_mods::Keeper::Herdr,
             tabs: vec![Tab {
                 id: "t1".into(),
                 name: "server".into(),
                 focused: true,
+                backend: sheprd_mods::Backend::Herdr,
             }],
         }],
         agents: vec![Agent {
@@ -121,6 +124,7 @@ fn the_shipped_workspace_section_works() {
             workspace: "w1".into(),
             name: "claude".into(),
             status: AgentStatus::Working,
+            backend: sheprd_mods::Backend::Herdr,
         }],
         focus: Some(Focus {
             host: "local".into(),

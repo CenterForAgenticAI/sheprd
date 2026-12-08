@@ -8,10 +8,11 @@ mod general;
 mod indicators;
 mod labs;
 mod language;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::settings_window) mod machines;
 pub(in crate::settings_window) mod notifications;
 pub(in crate::settings_window) mod remote_control;
+pub(in crate::settings_window) mod server_deploy;
 mod sidebar;
 mod status_bar;
 mod tabs;
@@ -41,12 +42,28 @@ pub(super) fn override_label(shared_value: &str, local: Option<&str>) -> String 
 }
 
 impl SettingsWindow {
+    /// A grouped card of clickable macOS drill-down rows with full-width hover
+    /// highlights.
+    pub(in crate::settings_window) fn drill_card(
+        &self,
+        items: &[(&'static str, super::Section)],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let total = items.len();
+        let mut card = ui::flush_card(&self.theme);
+        for (index, &(id, target)) in items.iter().enumerate() {
+            card = card.child(self.drill_row(id, target, None, index == 0, index + 1 == total, cx));
+        }
+        card
+    }
+
     /// A clickable macOS drill-down row that navigates to `target`.
-    pub(in crate::settings_window) fn drill_row(
+    fn drill_row(
         &self,
         id: &'static str,
         target: super::Section,
         summary: Option<String>,
+        first: bool,
         last: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -58,6 +75,7 @@ impl SettingsWindow {
             target.label(),
             target.lead(),
             summary,
+            first,
             last,
         )
         .on_click(cx.listener(move |this, _, window, cx| this.select_section(target, window, cx)))

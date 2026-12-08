@@ -18,13 +18,7 @@ mod luau;
 
 pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<Output> {
     let (ask, asked) = match command {
-        PhoneCommand::Share(path) => {
-            let url = sheprd_remote_control::app::shared_files::publish(
-                &crate::remote::state_dir()?,
-                &path,
-            )?;
-            return Output::data(&url, &serde_json::json!({"url": url}));
-        }
+        PhoneCommand::Share(path) => return share(&path),
         PhoneCommand::Luau {
             device,
             dir,
@@ -89,6 +83,22 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
             ),
             Asked::Show,
         ),
+        PhoneCommand::Paste { device, text } => {
+            let text = match text {
+                Some(text) => text,
+                None => piped_paste()?,
+            };
+            (
+                drive(
+                    device,
+                    Command::Paste {
+                        text,
+                        from: from(context),
+                    },
+                ),
+                Asked::Paste,
+            )
+        }
         PhoneCommand::Links { device, computer } => {
             (drive(device, Command::Links { computer }), Asked::Links)
         }
@@ -104,6 +114,36 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
         Response::Phone { answer } => output(&answer, asked),
         response => Err(unexpected(response)),
     }
+}
+
+/// The text piped on standard input for `paste`, as it is. A terminal is
+/// refused: what is typed there would be shown on screen, and a command
+/// waiting on it would look stuck.
+fn piped_paste() -> crate::Result<String> {
+    use std::io::{IsTerminal as _, Read as _};
+    let invalid = |message: &str| crate::control::Error::Rejected {
+        code: ErrorCode::InvalidRequest,
+        message: message.into(),
+    };
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err(invalid(
+            "Give the text, or pipe it in: phone paste reads standard input only from a pipe",
+        )
+        .into());
+    }
+    let limit = sheprd_remote_control::control::phone::MAX_PASTE_BYTES;
+    let mut bytes = Vec::new();
+    stdin
+        .lock()
+        .take(u64::try_from(limit).unwrap_or(u64::MAX) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| invalid(&format!("Could not read standard input: {error}")))?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid("The piped text is not UTF-8"))?;
+    if !sheprd_remote_control::control::phone::valid_paste(&text) {
+        return Err(invalid("The piped text must be 1 byte to 16 KiB, with no NUL").into());
+    }
+    Ok(text)
 }
 
 fn drive(device: Option<String>, command: Command) -> Ask {
@@ -159,6 +199,7 @@ pub(super) enum Asked {
     State,
     Open,
     Show,
+    Paste,
     Links,
     Retry,
 }
@@ -202,6 +243,7 @@ fn done(phone: &Phone, state: &PhoneState, asked: Asked) -> String {
     let name = &phone.name;
     match asked {
         Asked::Show => format!("Shown on {name}"),
+        Asked::Paste => format!("Copied to {name}'s clipboard"),
         Asked::Retry => format!("{name} is reconnecting; see phone links in a few seconds"),
         _ if state.locked => format!("{name} is locked"),
         Asked::Open => match &state.screen {
@@ -247,3 +289,46 @@ pub(super) fn label(screen: &Screen) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
+
+/// `phone share`: the file's chat link; for an iOS (`.ipa`) or Android
+/// (`.apk`) app, also its install link, which the daemon opens on a relay
+/// that serves them. An app whose install link cannot open is still
+/// shared, with the reason.
+fn share(path: &std::path::Path) -> crate::Result<Output> {
+    use sheprd_remote_control::{app::shared_files, control};
+    let state = crate::remote::state_dir()?;
+    let url = shared_files::publish(&state, path)?;
+    let file = shared_files::link_key(&url)
+        .filter(|key| {
+            let lower = key.to_ascii_lowercase();
+            lower.ends_with(".ipa") || lower.ends_with(".apk")
+        })
+        .map(str::to_owned);
+    let Some(file) = file else {
+        return Output::data(&url, &serde_json::json!({"url": url}));
+    };
+    let request = control::Request::InstallLink { file };
+    match control::request(&control::address(&state), &request) {
+        Ok(control::Response::InstallLink(link)) => Output::data(
+            format!(
+                "{url}\nInstall {} {} over the air for an hour: {}",
+                link.title, link.version, link.page
+            ),
+            &serde_json::json!({"url": url, "install": link}),
+        ),
+        Ok(_) => Output::data(
+            format!("{url}\nNo install link: the remote control daemon is older than this command"),
+            &serde_json::json!({"url": url, "install_error": "the daemon is too old"}),
+        ),
+        Err(error) => {
+            let why = match error {
+                control::Error::Daemon { message, .. } => message,
+                other => other.to_string(),
+            };
+            Output::data(
+                format!("{url}\nNo install link: {why}"),
+                &serde_json::json!({"url": url, "install_error": why}),
+            )
+        }
+    }
+}

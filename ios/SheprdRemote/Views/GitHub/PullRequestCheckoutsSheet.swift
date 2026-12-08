@@ -123,7 +123,7 @@ struct PullRequestCheckOutForm: View {
     @State private var fetches: Bool?
     @State private var loadedFrom: String?
     @State private var opens = NewWorkspaceRequest.Opens.chat
-    @State private var agent = "claude"
+    @State private var agent = ""
     @State private var prompt = ""
     @State private var problem: String?
     @State private var creating = false
@@ -279,7 +279,7 @@ struct PullRequestCheckOutForm: View {
             }
             guard !Task.isCancelled else { return }
             options = loaded
-            agent = loaded.agent(preferring: agent)?.id ?? ""
+            agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
             fetches = sources?.repository != nil
             loadedFrom = device
             if sources == nil {

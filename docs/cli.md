@@ -52,7 +52,7 @@ sheprd COMMAND --help      # one command
 
 For app-kept work and tab commands from remote Herdr 2 terminals, the managed
 shim supports scoped `tab [list]` and `tab close-finished [ID...] [--dry-run]`,
-notes, mute/status, worktree dialogs/listing, setup/run scripts, checkpoint
+notes, mute/status, worktree dialogs/listing, `worktree create --yes`, setup/run scripts, checkpoint
 restore, Teleport, and fan-out with scoped replies and the same confirmation
 policy. See [the remote work contract](remote-core-work.md) for host/window
 identity, bounds, cancellation, and the full-binary-only Git commands. Remote
@@ -136,6 +136,40 @@ most 20 seconds after starting the app, then exits 7. Explorer's **Open in
 Sheprd** entry, which both Windows installers add, runs this command through
 `sheprd-launcher.exe`, so no console window appears.
 
+### Demo
+
+A demo is a second Sheprd with made-up projects, terminals, and agents, in a
+profile of its own ([plan](demo-mode-plan.md)): under `<state>/demo/`, or in
+a private `/tmp/sheprd-demo-<uid>` when its socket paths would not fit there
+(`SHEPRD_DEMO_HOME` overrides both, for tests). `app.log` in the profile holds
+what the demo app printed. It
+joins a made-up herdr-core, runs no program, reads none of your sign-ins,
+settings, or ports, and leaves your own sessions alone. **Sheprd › Try the
+Demo**, **Help › Try the Demo**, the macOS Dock menu, the Command Palette's
+**Try the Demo**, and `sheprd --demo [--preset NAME]` open one too; in the
+demo, the menus and the violet strip at the window's foot offer **Journal**,
+**Start Over**, and **Exit Demo** (hidden with `--bare`).
+These commands run here, whether or not your own Sheprd runs.
+
+| Command | What it does |
+| --- | --- |
+| `demo [status]` | Every demo profile, newest first: whether a demo runs in it, its process, and how many journal entries it holds |
+| `demo start [--preset starter\|team\|warrior\|stress] [OPTIONS]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents; `stress` is twelve hosts and ~300 agents. Options: `--scenario FILE\|tour\|pr-failing-checks`, `--seed N`, `--hosts N`, `--agents N`, `--tps N`, `--clock auto\|manual`, `--bare`, `--profile NAME`. Profiles no demo runs in are removed after two minutes |
+| `demo stop` | Ask every running demo to quit. Exits 4 when none runs |
+| `demo reset [--preset NAME]` | Stop running demos and open a fresh one, of the newest demo's preset unless another is named |
+| `demo start --phone [--lan]` | Also serve the demo to the iOS and Android apps: the demo app runs its own `sheprd-remote-control` for the profile only, named for the demo's computer, with no push relay, listening on this computer only, or with `--lan` on every network interface, never advertised over Bonjour; `--lan` prints a warning that the daemon is reachable on the network until the demo closes. Its log is the profile's `remote.log` |
+| `demo pair [--simulator\|--emulator\|--device]` | Print a pairing link for the newest demo started with `--phone`, for an iOS simulator (`127.0.0.1`, the default), an Android emulator (`10.0.2.2`), or a phone on the network, and approve the phone that claims it within three minutes. For a demo started with `--lan`, any phone is approved only after you confirm in the terminal that it shows the same code On a simulator: `xcrun simctl launch DEVICE so.pen.herdr.remote -pairLink LINK`; on Android, paste the link in Pair |
+| `demo journal [--lines N] [--follow] [--kind KIND]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved, PR/issue/beads/automation actions (default 50 entries). `--follow` streams new entries; `--kind` filters by effect name (e.g. `run`, `send`, `pr_action`). Exits 4 when there is no demo |
+| `demo tick [N]` | Advance the running demo's fake core servers by `N` ticks (default `1`), useful with `--clock manual` |
+| `demo set AGENT STATE` | Force a named demo agent or chat into `working`, `blocked`, `idle`, `done`, or `failed` |
+| `demo stats` | Print tick count, sent/missed terminal output events, and journal entry count for the running demo |
+
+To drive a running demo, run any other command in its profile's environment:
+`env -i HOME=P/home XDG_STATE_HOME=P/state XDG_CONFIG_HOME=P/config sheprd
+tab list`, where `P` is the profile `demo status` prints. `just test-demo`
+does that for every panel and tab, and fails if the demo started a process or
+opened a network socket.
+
 ### The app's own tabs
 
 | Command | What it does |
@@ -149,20 +183,21 @@ Sheprd** entry, which both Windows installers add, runs this command through
 | `browser back\|forward ID` | |
 | `browser zoom ID +\|-\|reset\|PERCENT` | Zoom a page tab a step, back to 100%, or to 50-300%; the tab keeps it |
 | `browser text ID` | Read the page’s text in the background |
-| `browser screenshot ID PATH` | Capture the page without selecting the tab, at most 2000 px a side (macOS). Both screenshot and text report busy if an inactive Mac window would need to create the page |
+| `browser screenshot ID PATH` | Capture the page without selecting the tab, at most 2000 px a side (macOS and Linux X11/XWayland). Both screenshot and text report busy if an inactive Mac window would need to create the page |
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
-| `machine [open [NAME]]` | The virtual Mac called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves it (Apple silicon Macs) |
+| `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves or gracefully shuts it down (Apple silicon Macs and Linux KVM hosts) |
 | `machine start NAME` | Start it without a tab, resuming it if it was saved; `machine agent` tells when it is ready |
 | `machine claim NAME [--wait S]` | Atomically reserve for the calling pane/terminal for 15 idle minutes; repeat to renew. Busy exits 6. `--wait` (1–600 seconds) retries with progress on stderr every five seconds, preserving JSON stdout |
 | `machine release NAME` | Release your own reservation when finished; another owner gets exit 6 |
-| `machine list` | Sheprd VM slots in use, total limit, and slots available, followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use, which counts blocks shared with its image. Exits 4 when there are none |
+| `machine list` | Sheprd VM slots in use, total limit, and slots available (2 on macOS; RAM-bounded on Linux KVM), followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use. Exits 4 when there are none |
 | `machine set NAME [--cpus N] [--memory GB] [--display fit\|WxH]` | What it boots with next, after it next shuts down |
-| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown |
+| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend) |
 | `machine delete NAME` | Add a notice to review deletion in Settings and free its disk; the user confirms there |
-| `machine new NAME --from IMAGE` | Make a machine from an image: an APFS clone that takes no real space until it changes, with its own identity, so several can run at once (macOS allows 2) |
-| `machine new [NAME]` | Add a notice that the user can click to open Virtual Macs settings and confirm downloading Apple's newest macOS for this Mac (over 20 GB) and installing it on a new machine, `NAME` or `default`; it then opens with its setup guide. Exits 2 when `NAME` exists |
+| `machine new\|create NAME --from IMAGE` | Make a machine from an image: a sparse/reflink clone with its own identity so several can run at once |
+| `machine new\|create NAME --os linux\|windows\|custom [--iso PATH]` | On Linux KVM: provision a pinned Ubuntu Wayland VM (`--os linux`), a Windows 11 Secure Boot + TPM 2.0 VM (`--os windows --iso PATH`), or a Bring-Your-Own Custom QEMU VM (`--os custom`, writes editable `qemu.json`) |
+| `machine new [NAME]` | Add a notice that the user can click to open Virtual Machines settings and confirm creating a new VM (`NAME` or `default`). Exits 2 when `NAME` exists |
 | `machine image [list]` | The images machines can start from. Exits 4 when there are none |
 | `machine image save MACHINE IMAGE` | Keep a shut down machine as an image. Exits 6 while it runs or is suspended |
 | `machine image delete IMAGE` | Add a notice to review deletion in Settings; the user confirms there. Machines made from it stay |
@@ -215,10 +250,11 @@ share at least two of its keywords and were not shown yet in that chat.
 | `progress busy\|done [--label TEXT]`, `progress failed [PERCENT] [--label TEXT]` | Work with no known end, finished work (cleared after 8 seconds), or work that stopped short. A report nobody updates for 30 minutes goes by itself |
 | `progress [status]`, `progress clear` | What your space shows now, or remove it |
 | `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker. A workspace on a main checkout another one already uses gets a fifth column, `shared:checkout`, or `shared:contended` while agents work in both; JSON has it as `shared_checkout` |
+| `space create [DIR] [--label NAME] [--backend BACKEND] [--focus\|--no-focus]` | Create a new space (workspace) in the background on the caller's host, or on the selected host outside a workspace. Without `--backend`, picks the backend you used last (`herdr`, `herdr-core`, or `tmux`) when the host can run it, else the backend with the most open spaces, else your terminal backend setting. Pass `--backend herdr`, `herdr-core`, or `tmux` to override (and remember it as your last-used backend). `DIR` defaults to the caller's or frontmost workspace folder (relative paths are resolved here, and local paths are checked off the UI thread); `--label` sets its display name; `--focus` switches the window to the new space (`--no-focus` is accepted for compatibility). Waits until the space's first terminal starts and opens its tab (returning the failure and cleaning up the workspace if the backend refuses); prints tab-separated `host`, `workspace`, `backend`, `label`, `path`, and `pane` (pass `pane` to `sheprd chat new --pane ID` on Herdr 1, Herdr 2, or tmux); `--json` returns `{host, workspace, backend, label, path, pane?}` |
 | `space closed [list] [--repo PATH] [--gone] [--merged]` | The closed spaces the window's hosts keep: the dotted Spaces rows of folders whose last tab closed, kept so they can reopen. One tab-separated line each: ID, folder state (`exists`, `gone`, or `unknown` off this computer), last pull request (`#328 merged`), branch, label, and folder; JSON has `id`, `host`, `label`, `path`, `exists`, `branch`, `repository` (the Git directory), `linked`, and `pr` (`number`, `state`, `url`); an answer too long for one message keeps the first spaces and counts the rest in `omitted`. A `--repo` naming one space's folder stands for that space's whole repository. `--repo` keeps one repository's spaces (its main checkout, its Git directory, or a space's folder; relative paths are resolved here), `--gone` those whose folder no longer exists, `--merged` those whose pull request was merged; filters narrow together. Folders are checked off the UI thread. Exits 4 when none match |
 | `space closed forget ID... \| --gone \| --merged \| --repo PATH \| --all [--dry-run]` | Forget closed spaces so their rows leave every window's sidebar: those named by ID (all must exist, else exit 5 and nothing goes), those matching every filter given, or with `--all` every one. Only the reopen entry goes: no folder, branch, or terminal is touched, which is why nothing asks to confirm, as the sidebar's Remove Project does not. `--dry-run` prints what would go. Rows of linked worktrees whose checkout was removed also go by themselves while the app runs |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
-| `worktree create [BRANCH] [--backend BACKEND] [--base BRANCH] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer. Host identity follows the caller, including SSH, cloud and WSL devices |
+| `worktree create [BRANCH] [--backend BACKEND] [--base BRANCH] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer and, through the managed shim, from a Herdr 2 terminal on an SSH host, which waits up to 120 seconds for the answer. Host identity follows the caller, including SSH, cloud and WSL devices |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
 | `checkpoint [list]` | Checkpoints of the current directory's checkout, newest first (no app needed) |
 | `checkpoint create [LABEL]` | Take one now (no app needed) |
@@ -259,7 +295,7 @@ not take it either.
 | --- | --- |
 | `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`); show another one |
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
-| `host pause\|resume HOST \| --tag TAG` | Pause a saved SSH or cloud host by ID or label, as its menu's **Pause device** does, or every saved host carrying `TAG`, as a sidebar tag section's pause button does: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, or a tag with no pausable hosts |
+| `host pause\|resume HOST \| --tag TAG \| --all` | Pause a saved SSH or cloud host by ID or label, as its menu's **Pause device** does, every saved host carrying `TAG`, as a sidebar tag section's pause button does, or with `--all` every saved remote host while leaving Local connected, as the sidebar heading's **Pause all but local** button and Local's context menu do: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, a tag with no pausable hosts, or `--all` when no remote host can be paused |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
 | `host setup` | Open the app's window that sets up every other host like this computer: herdr-core, `sheprd-acp`, the coding agents installed here, and the repositories the window shows here (see [Setting up every host](#setting-up-every-host)). Nothing installs until the user confirms there. Prints the hosts it reads; brings up the window already open instead of another |
 | `host update [HOST \| --all]` | Ask in the app to update the Sheprd app running on an SSH or cloud host, by ID or label (default: your workspace's host), as its header's Update pill does, or with `--all` across every connected host running Sheprd and this computer; the user confirms once there (see [Updating Sheprd on other machines](#updating-sheprd-on-other-machines)). Exits 4 with the reason when nothing can update, 5 when no connected host has that name, 6 while a dialog is open, 8 for this computer without `--all`, which `update` covers |
@@ -470,7 +506,7 @@ inside a running virtual Mac through Sheprd Agent, a small app in the guest
 that answers the app over the machine's vsock device: no network, and
 nothing outside the machine can reach it. A new machine's tab shows a
 setup guide beside it that walks through what follows and checks each
-step through the agent; `machine setup NAME` or Settings > Virtual Macs >
+step through the agent; `machine setup NAME` or Settings > Virtual machines >
 Set up for agents shows it again. Every machine boots with a
 read-only disk from the app, Sheprd Agent, which shows on its desktop.
 Install the agent once by double-clicking Install Sheprd Agent.pkg there:
@@ -569,9 +605,10 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone guide TEXT [--highlight TARGET]` | Replace the persistent top banner, optionally highlighting a control; maximum three lines including the source |
 | `phone guide --clear` | Clear this computer's banner and highlight; tapping the banner also dismisses both and opens the caller's chat, and its close button only dismisses |
 | `phone show TEXT` | A note on the phone, from this computer's agent (at most 500 characters); tapping it opens the caller's chat |
+| `phone paste [TEXT]` | Put TEXT, else the text piped in, on the phone's clipboard (up to 16 KiB, kept as it is), with a note saying so that does not repeat it. The iOS app must be active to accept the paste. It stays on that phone only, not on the person's other devices, for 10 minutes. Pipe a secret, such as a token, rather than putting it on the command line; a terminal on standard input is refused |
 | `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
 | `phone luau DIR --reset` | Back to the bundled Luau of that screen |
-| `phone share FILE` | Publish a private copy on this computer and print its seven-day iOS chat link. With `--json`, read the `url` field |
+| `phone share FILE` | Publish a private copy on this computer and print its seven-day chat link. With `--json`, read the `url` field. For an iOS (`.ipa`) or Android (`.apk`) app, also open its install link on a relay that serves them and print its page; `--json` adds `install` (`page`, `install`, `title`, `version`), or `install_error` |
 | `phone links [COMPUTER]` | How the phone reaches each paired computer: status, why it is offline, the address in use, and when it was last seen. With COMPUTER (its name on the phone or device id there), also each address's last try (trying, answered, or failed and why) in the order the phone tries them, then the relay, and the phone's recent link log. Only this computer's own entry names its addresses, device id, and log; another computer's gives each try by kind of address (Tailscale, Local network, relay) and its result. Refused while the app is locked |
 | `phone retry [COMPUTER]` | The phone retries every link not online at once, or reconnects COMPUTER's. Works while the app is locked, where COMPUTER is ignored so the answer never says which computers are paired |
 | `phone open computer COMPUTER` | Show a paired computer's page, with its addresses and their last tries |
@@ -597,7 +634,7 @@ example, `phone guide "This controls push delivery" --highlight push-relay
 --device ID` opens Notifications and highlights the push-relay switch. Guides
 remain until cleared or dismissed, or the phone backgrounds, locks, or revokes
 that computer's permission. Repeating `guide` updates the existing banner.
-Run from a Herdr pane, `show`, `guide`, and `highlight` name the caller's pane
+Run from a Herdr pane, `show`, `paste`, `guide`, and `highlight` name the caller's pane
 (`HERDR_PANE_ID`), so a tap on the note brings the person back to that agent's
 chat, or its terminal; from outside a pane, or for a pane the phone does not
 list, the tap only dismisses it. Opening, highlighting, and guiding do not
@@ -608,7 +645,7 @@ use those row IDs. Desktop guidance is scoped to the caller's main window and
 shared with its Settings window.
 
 Exits 1 when the phone refuses (locked, or agents turned off for this
-computer) or a name is two phones', 2 for a blank or overlong note, 5 for
+computer) or a name is two phones', 2 for a blank or overlong note or paste, 5 for
 a pane or workspace not on this computer, and 7 when the phone does not
 answer within a few seconds, as when it went to the background. `--json`
 gives the daemon's answer: `{"answer": "phones", "phones": [{"device",
@@ -621,6 +658,7 @@ of `locked`, `not_found`, `off`, or `other`.
 sheprd phone open
 sheprd phone open changes
 sheprd phone show "Tests pass; the PR is ready for review"
+pass show relay/listen-token | sheprd phone paste --device ID
 sheprd phone luau ios/Luau/pull-requests --watch
 sheprd phone snapshot --out /tmp/phone.jpg
 sheprd phone state --json
@@ -912,17 +950,19 @@ do them.
 
 ## Links
 
-`sheprd URL`, with a `herdr-gpui://` link as the only argument, hands the
-link to the running app, or starts the app and follows it once it is
-connected. On Windows the installer registers the scheme, so the shell runs
-this for jump list entries, notification clicks, and links in other apps.
+`sheprd URL`, with a `sheprd://` (or legacy `herdr-gpui://`) link as the only
+argument, hands the link to the running app, or starts the app and follows it
+once it is connected. On Windows the installer registers both schemes; on Linux
+`org.sheprd.Sheprd.desktop` registers `x-scheme-handler/sheprd` and
+`x-scheme-handler/herdr-gpui` with `Exec=sheprd %u`, so desktop launchers,
+browsers, and notification clicks invoke this directly.
 
 | Link | What the app does |
 | --- | --- |
-| `herdr-gpui://open?path=PATH` | Focus the workspace showing the Git checkout or worktree at `PATH`, or ask in the window before opening one there |
-| `herdr-gpui://device?id=ID` | Show the device `host list` names `ID` |
-| `herdr-gpui://notification?tag=TAG` | Open the pane of a notification this app posted |
-| `herdr-gpui://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
+| `sheprd://open?path=PATH` | Focus the workspace showing the Git checkout or worktree at `PATH`, or ask in the window before opening one there |
+| `sheprd://device?id=ID` | Show the device `host list` names `ID` |
+| `sheprd://notification?tag=TAG` | Open the pane of a notification this app posted |
+| `sheprd://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
 
 A link is untrusted input, checked by the command and again by the app: only
 those shapes, each parameter once, bounded lengths, no control characters, and

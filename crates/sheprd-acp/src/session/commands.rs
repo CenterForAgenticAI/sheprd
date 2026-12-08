@@ -97,6 +97,9 @@ impl<R: FnMut(Update)> Session<R> {
             } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
+            Command::StartAuth { method_id } => self.start_auth(method_id),
+            Command::SubmitAuthCode { value } => self.submit_auth_code(value),
+            Command::CancelAuth => self.cancel_auth(),
             // Taken by `LoadHistory` or `guest_command` above.
             Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }

@@ -217,7 +217,10 @@ impl<R: FnMut(Update)> Session<R> {
         self.explain_sign_in_at = None;
         match result {
             Ok(value) => match serde_json::from_value::<wire::AuthenticateResponse>(value) {
-                Ok(_) => self.open_session(load_session),
+                Ok(_) => {
+                    self.set_auth_prompt(None);
+                    self.open_session(load_session);
+                }
                 Err(error) => self.fail(&format!(
                     "{} returned an invalid authentication response: {error}",
                     self.config.agent
@@ -225,6 +228,7 @@ impl<R: FnMut(Update)> Session<R> {
             },
             Err(error) => {
                 let message = self.auth_failed_message(&error);
+                self.offer_agent_auth(message.clone());
                 self.fail(&message);
             }
         }
@@ -312,6 +316,7 @@ impl<R: FnMut(Update)> Session<R> {
                         return;
                     }
                     let message = self.auth_failed_message(&error);
+                    self.offer_agent_auth(message.clone());
                     return self.fail(&message);
                 }
                 return self.fail(&format!("Could not start the session: {}", error.message));
@@ -673,28 +678,29 @@ impl<R: FnMut(Update)> Session<R> {
         self.resolve_all();
         self.projector.close();
         let tokens = result.as_ref().ok().and_then(project::tokens);
-        let (end, tokens, error) = match result.map(serde_json::from_value::<wire::PromptResponse>)
-        {
-            Ok(Ok(response)) => {
-                let end = match response.stop_reason {
-                    wire::StopReason::EndTurn => TurnEnd::Done,
-                    wire::StopReason::Cancelled => TurnEnd::Cancelled,
-                    wire::StopReason::MaxTokens | wire::StopReason::MaxTurnRequests => {
-                        TurnEnd::Limit
-                    }
-                    wire::StopReason::Refusal => TurnEnd::Refused,
-                    _ => TurnEnd::Other,
-                };
-                (end, tokens, None)
-            }
-            Ok(Err(_)) => (TurnEnd::Other, None, None),
-            Err(error) if error.code == wire::Error::auth_required().code => (
-                TurnEnd::Failed,
-                None,
-                Some(self.auth_failed_message(&error)),
-            ),
-            Err(error) => (TurnEnd::Failed, None, Some(error.message)),
-        };
+        let (end, tokens, error, needs_auth) =
+            match result.map(serde_json::from_value::<wire::PromptResponse>) {
+                Ok(Ok(response)) => {
+                    let end = match response.stop_reason {
+                        wire::StopReason::EndTurn => TurnEnd::Done,
+                        wire::StopReason::Cancelled => TurnEnd::Cancelled,
+                        wire::StopReason::MaxTokens | wire::StopReason::MaxTurnRequests => {
+                            TurnEnd::Limit
+                        }
+                        wire::StopReason::Refusal => TurnEnd::Refused,
+                        _ => TurnEnd::Other,
+                    };
+                    (end, tokens, None, false)
+                }
+                Ok(Err(_)) => (TurnEnd::Other, None, None, false),
+                Err(error) if error.code == wire::Error::auth_required().code => (
+                    TurnEnd::Failed,
+                    None,
+                    Some(self.auth_failed_message(&error)),
+                    true,
+                ),
+                Err(error) => (TurnEnd::Failed, None, Some(error.message), false),
+            };
         let ended =
             self.projector
                 .direct_turn_ended(&self.transcript, now_ms(), end == TurnEnd::Done);
@@ -703,6 +709,9 @@ impl<R: FnMut(Update)> Session<R> {
         // carried, so the next prompt carries it again.
         self.thread.turn_ended(error.is_some());
         if let Some(error) = error {
+            if needs_auth {
+                self.offer_agent_auth(error.clone());
+            }
             let notice = self.projector.notice(NoticeLevel::Error, error);
             self.emit(notice);
         }

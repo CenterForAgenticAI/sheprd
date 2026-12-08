@@ -184,7 +184,7 @@ impl SheprdWindow {
         chat: &ChatPane,
         layout: Layout,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> crate::terminal::GridOverlay {
         let bounds = pane_bounds(
             layout.divider,
             self.cell_width,
@@ -200,11 +200,8 @@ impl SheprdWindow {
         let bar = div()
             .id(SharedString::from(format!("chat-terminal-input-{pane}")))
             .debug_selector(|| "chat-terminal-input".into())
-            .absolute()
-            .left(bounds.origin.x)
-            .top(bounds.origin.y)
-            .w(bounds.size.width)
-            .h(bounds.size.height)
+            .relative()
+            .size_full()
             .occlude()
             .overflow_hidden()
             .flex()
@@ -264,8 +261,11 @@ impl SheprdWindow {
                         this.redraw_terminal(cx);
                     })),
             );
-        self.resizable_chat_input(bar, chat, layout, cx)
-            .into_any_element()
+        crate::terminal::GridOverlay::fill(
+            bounds,
+            false,
+            self.resizable_chat_input(bar, chat, layout, cx),
+        )
     }
 
     pub(super) fn focus_existing_chat_input(

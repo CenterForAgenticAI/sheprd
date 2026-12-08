@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_talk_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:data="herdr-remote://voice"
+            android:data="sheprd://voice"
             android:targetPackage="org.sheprd.remote"
             android:targetClass="org.sheprd.remote.MainActivity" />
     </shortcut>
@@ -20,7 +20,7 @@
         android:shortcutLongLabel="@string/shortcut_new_ws_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:data="herdr-remote://new-workspace"
+            android:data="sheprd://new-workspace"
             android:targetPackage="org.sheprd.remote"
             android:targetClass="org.sheprd.remote.MainActivity" />
     </shortcut>

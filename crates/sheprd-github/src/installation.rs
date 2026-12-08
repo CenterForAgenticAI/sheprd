@@ -224,6 +224,17 @@ fn get<T: serde::de::DeserializeOwned>(
     token: &SecretString,
     url: &str,
 ) -> Result<T> {
+    if let Some(transport) = crate::transport::transport() {
+        let root = crate::Server::GitHub.rest_root();
+        let path = url.strip_prefix(root.as_str()).unwrap_or(url);
+        let reply = transport.send(crate::transport::TransportRequest {
+            method: crate::transport::TransportMethod::Get,
+            server: &crate::Server::GitHub,
+            path,
+            body: None,
+        })?;
+        return crate::transport::parse_response(context, &reply);
+    }
     response(
         context,
         agent(&crate::Server::GitHub, Duration::from_secs(15))

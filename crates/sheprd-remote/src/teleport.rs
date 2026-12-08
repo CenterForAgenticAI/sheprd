@@ -23,6 +23,8 @@ pub mod marks;
 pub mod provision;
 pub mod remote;
 mod sessions;
+mod terminals;
+mod tmux;
 pub use sheprd_client::herdr::snapshot;
 mod warning;
 

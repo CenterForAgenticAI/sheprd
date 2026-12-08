@@ -39,14 +39,17 @@ const PAGE: Page = Page {
 struct Board {
     environment: Host,
     metrics: Arc<Metrics>,
+    platforms: &'static str,
     source: Source,
 }
 
 /// The numbers the page draws.
 #[derive(Debug, Serialize)]
 pub struct Stats {
-    /// The APNs environment this relay serves: `production` or `sandbox`.
+    /// The push environment this relay serves: `production` or `sandbox`.
     pub environment: &'static str,
+    /// Which upstream push platforms this relay serves: `apns`, `fcm`, or `apns+fcm`.
+    pub platforms: &'static str,
     pub totals: Totals,
     pub version: &'static str,
 }
@@ -68,6 +71,7 @@ impl Site for Board {
                 Host::Production => "production",
                 Host::Sandbox => "sandbox",
             },
+            platforms: self.platforms,
             totals: self.metrics.totals(web::now_ms() / 1000),
             version: env!("CARGO_PKG_VERSION"),
         }
@@ -87,6 +91,7 @@ struct Scrape {
 pub fn router(
     metrics: Arc<Metrics>,
     environment: Host,
+    platforms: &'static str,
     source: Source,
     account: Account,
 ) -> Router {
@@ -94,6 +99,7 @@ pub fn router(
     let board = Board {
         environment,
         metrics,
+        platforms,
         source,
     };
     let scrape = Router::new()

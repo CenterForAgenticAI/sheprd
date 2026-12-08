@@ -434,6 +434,9 @@ fn download(agent: &ureq::Agent, url: &str) -> Option<Arc<Image>> {
 /// Downloads one picture, checked, with its bytes for the disk cache. The
 /// caller has checked `url`.
 fn fetch(agent: &ureq::Agent, url: &str) -> Option<(Arc<Image>, Vec<u8>)> {
+    if crate::demo::active() {
+        return None;
+    }
     let mut response = agent.get(url).call().ok()?;
     if !response.status().is_success() {
         return None;

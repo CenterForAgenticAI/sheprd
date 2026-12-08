@@ -14,6 +14,7 @@ impl Localize for Error {
             #[cfg(feature = "azure")]
             Self::CloudHostUnsupported => fl!("error-vcs-cloud-host-unsupported"),
             Self::CodeIndex(error) => error.localize(),
+            Self::DemoHost => fl!("error-vcs-demo-host"),
             Self::Git(error) => error.localize(),
             Self::GitHub(error) => error.localize(),
             // keep-sorted end

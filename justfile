@@ -109,6 +109,12 @@ test-sidebar:
     cargo test --locked -p sheprd-gpui --features integration-test --test live_gui native_sidebar -- --ignored --nocapture --test-threads=1
 
 # Native hover/scroll CPU scene budget in milliseconds, calibrated for this machine.
+# Opens a demo in a private state folder, shows every panel and tab, and
+# fails if it started a process or opened a network socket. Needs a desktop.
+test-demo:
+    cargo build --locked -p sheprd-gpui
+    bash scripts/demo-check.sh target/debug/sheprd
+
 test-perf budget="30":
     cargo build --locked --release -p sheprd-gpui --features integration-test
     HERDR_PERF_P95_MS="{{budget}}" target/release/sheprd --performance-test
@@ -333,6 +339,11 @@ ios-testflight: ios-fleet-ffi
     echo "Credentials ready (key $ASC_KEY_ID, team $APPLE_TEAM_ID)."
     sh ios/tools/testflight.sh
 
+# Build Sheprd for the team's devices and share it with paired phones, to
+# install over the air through a relay that serves install links.
+ios-ota: ios-fleet-ffi
+    sh ios/tools/ota.sh
+
 # Render the native screen mockups in a headless simulator.
 ios-mockups appearance="dark" round="2":
     ios/Mockups/render.sh {{appearance}} {{round}}
@@ -345,9 +356,14 @@ android-fleet-ffi:
 android-test:
     cd android && ./gradlew :core-tunnel:test :core-model:test :core-nearby:test :core-relay:test :core-terminal:test :core-github:test :core-voice:test :core-fleet-log:test
 
-# Assemble the Android debug APK.
+# Assemble the Android direct (sideload / OTA) debug APK.
 android-build:
-    cd android && ./gradlew :app:assembleDebug
+    cd android && ./gradlew :app:assembleDirectDebug
+
+# Build the Android direct APK and share it with paired phones for over-the-air
+# install (encrypted in-app download + temporary relay install page).
+android-ota:
+    bash android/tools/ota.sh
 
 test-mockup-wait:
     python3 .claude/skills/gpui-mockup/scripts/test_wait.py

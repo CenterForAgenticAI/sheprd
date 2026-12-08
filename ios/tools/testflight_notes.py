@@ -183,16 +183,16 @@ def write_notes(build_id: str, text: str, bearer: str) -> None:
             "relationships": {"build": {"data": {"type": "builds", "id": build_id}}},
         }
     }
-    asc.send("POST", "betaBuildLocalizations", body, bearer)
+    asc.send("POST", "betaBuildLocalizations", body, bearer, attempts=1)
 
 
-def retryable(error: urllib.error.URLError) -> bool:
+def retryable(error: BaseException) -> bool:
     """Whether waiting can help: a build still processing answers 409, and
     Apple's service and the network fail briefly. A refused key will not
     start working."""
     if isinstance(error, urllib.error.HTTPError):
         return error.code in (404, 409, 429) or error.code >= 500
-    return True
+    return isinstance(error, asc.REQUEST_ERRORS)
 
 
 def publish(bundle_id: str, build: str, text: str, sleep=time.sleep, clock=time.monotonic) -> None:
@@ -216,7 +216,7 @@ def publish(bundle_id: str, build: str, text: str, sleep=time.sleep, clock=time.
                     sys.exit(f"testflight-notes: build {build} is {state}; no notes set")
                 write_notes(found[0]["id"], text, bearer)
                 return
-        except urllib.error.URLError as error:
+        except asc.REQUEST_ERRORS as error:
             if not retryable(error):
                 raise
         if clock() >= deadline:
@@ -245,6 +245,8 @@ def main() -> None:
         sys.exit(f"testflight-notes: {missing.args[0]} is not set")
     except urllib.error.HTTPError as error:
         sys.exit(f"testflight-notes: App Store Connect answered {error.code}: {error.read()[:500]!r}")
+    except asc.REQUEST_ERRORS as error:
+        sys.exit(f"testflight-notes: App Store Connect request failed: {error}")
 
 
 if __name__ == "__main__":

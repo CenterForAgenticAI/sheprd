@@ -36,7 +36,9 @@ struct SharedFileViewer: View {
     var body: some View {
         NavigationStack {
             Group {
-                if let download {
+                if file.isApp {
+                    AppInstallView(file: file, device: device)
+                } else if let download {
                     if UTType(filenameExtension: download.url.pathExtension)?.conforms(to: .movie) == true {
                         MoviePreview(url: download.url)
                     } else if QLPreviewController.canPreview(download.url as NSURL) {
@@ -67,6 +69,8 @@ struct SharedFileViewer: View {
             }
         }
         .task(id: attempt) {
+            // An app is installed, not downloaded and previewed.
+            guard !file.isApp else { return }
             problem = nil
             do {
                 let copy = try await model.fleet.call(device) { [file] client, token in
