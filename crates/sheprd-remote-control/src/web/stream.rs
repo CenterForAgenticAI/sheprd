@@ -169,13 +169,8 @@ async fn follow_chat(state: &Shared, pane: &str, sender: &mpsc::Sender<Sse>) {
             return;
         };
         let view = link.view();
-        let machine =
-            super::fragments::active_machine_for(state, &current.boot, pane, &workspace.id);
-        let display = if machine.is_none() {
-            super::fragments::active_display_for(state, &current.boot, pane)
-        } else {
-            None
-        };
+        let (machine, display) =
+            super::fragments::active_live_for(state, &current.boot, pane, &workspace.id);
         let mut patch = Patch {
             regions: render::chat_patches_with_live(
                 workspace,

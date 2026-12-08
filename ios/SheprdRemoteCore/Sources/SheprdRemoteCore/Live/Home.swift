@@ -64,9 +64,19 @@ public struct Home: Codable, Hashable, Sendable {
         activeDisplays.first(where: { $0.panes.contains(pane) })
     }
 
-    /// Resolves either the active Sheprd VM or the bound remote/Android display for `pane`.
+    /// Resolves either the active Sheprd VM or the bound remote/Android display for `pane`,
+    /// preferring direct pane bindings before falling back to a VM open in `workspace`.
     public func liveTarget(forPane pane: String, workspace: String?) -> Machine? {
-        machine(forPane: pane, workspace: workspace) ?? display(forPane: pane)?.asLiveMachine()
+        if let directMachine = activeMachines.first(where: { $0.panes.contains(pane) }) {
+            return directMachine
+        }
+        if let directDisplay = display(forPane: pane) {
+            return directDisplay.asLiveMachine()
+        }
+        if let workspace, let inSpace = activeMachines.first(where: { $0.workspaces.contains(workspace) }) {
+            return inSpace
+        }
+        return nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -175,6 +185,32 @@ public struct Home: Codable, Hashable, Sendable {
                 lastAction: lastAction,
                 displayId: id
             )
+        }
+
+        public init(
+            id: String,
+            target: String,
+            kind: String,
+            label: String,
+            state: String,
+            host: String? = nil,
+            hostId: String? = nil,
+            model: String? = nil,
+            panes: [String] = [],
+            actionSeq: UInt64 = 0,
+            lastAction: String? = nil
+        ) {
+            self.id = id
+            self.target = target
+            self.kind = kind
+            self.label = label
+            self.state = state
+            self.host = host
+            self.hostId = hostId
+            self.model = model
+            self.panes = panes
+            self.actionSeq = actionSeq
+            self.lastAction = lastAction
         }
 
         public init(from decoder: Decoder) throws {

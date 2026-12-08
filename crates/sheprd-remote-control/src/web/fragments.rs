@@ -81,12 +81,7 @@ pub(super) async fn chat(
     let (workspace, row) = layout.chat(&pane).ok_or(ApiError::NotFound)?;
     let link = state.hub.chat(&pane).ok_or(ApiError::NotFound)?;
     state.mark_opened(&layout, &pane);
-    let machine = active_machine_for(&state, &layout.boot, &pane, &workspace.id);
-    let display = if machine.is_none() {
-        active_display_for(&state, &layout.boot, &pane)
-    } else {
-        None
-    };
+    let (machine, display) = active_live_for(&state, &layout.boot, &pane, &workspace.id);
     Ok(Html(
         render::chat_with_live(
             workspace,
@@ -98,6 +93,42 @@ pub(super) async fn chat(
         )
         .into_string(),
     ))
+}
+
+/// Resolves the live target for `pane`, preferring direct pane bindings (VM or
+/// remote/Android display) before falling back to a VM open in `workspace_id`.
+pub(super) fn active_live_for(
+    state: &Shared,
+    boot: &str,
+    pane: &str,
+    workspace_id: &str,
+) -> (
+    Option<crate::control::machines::MachineSession>,
+    Option<crate::control::displays::DisplaySession>,
+) {
+    let machines = state.machines.borrow();
+    if machines.boot_id == boot
+        && let Some(direct) = machines
+            .machines
+            .iter()
+            .find(|m| m.panes.iter().any(|p| p == pane))
+            .cloned()
+    {
+        return (Some(direct), None);
+    }
+    if let Some(display) = active_display_for(state, boot, pane) {
+        return (None, Some(display));
+    }
+    if machines.boot_id == boot
+        && let Some(workspace_vm) = machines
+            .machines
+            .iter()
+            .find(|m| m.workspaces.iter().any(|w| w == workspace_id))
+            .cloned()
+    {
+        return (Some(workspace_vm), None);
+    }
+    (None, None)
 }
 
 pub(super) fn active_display_for(
@@ -113,29 +144,6 @@ pub(super) fn active_display_for(
         .displays
         .iter()
         .find(|d| d.panes.iter().any(|p| p == pane))
-        .cloned()
-}
-
-pub(super) fn active_machine_for(
-    state: &Shared,
-    boot: &str,
-    pane: &str,
-    workspace_id: &str,
-) -> Option<crate::control::machines::MachineSession> {
-    let sessions = state.machines.borrow();
-    if sessions.boot_id != boot {
-        return None;
-    }
-    sessions
-        .machines
-        .iter()
-        .find(|m| m.panes.iter().any(|p| p == pane))
-        .or_else(|| {
-            sessions
-                .machines
-                .iter()
-                .find(|m| m.workspaces.iter().any(|w| w == workspace_id))
-        })
         .cloned()
 }
 

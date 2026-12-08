@@ -44,7 +44,9 @@ data class Home(
         displays.firstOrNull { pane in it.panes }
 
     fun liveTargetFor(pane: String, workspaceId: String?): Machine? =
-        machineFor(pane, workspaceId) ?: displayFor(pane)?.asLiveMachine()
+        machines.firstOrNull { pane in it.panes }
+            ?: displayFor(pane)?.asLiveMachine()
+            ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
 
     @Serializable
     data class Machine(

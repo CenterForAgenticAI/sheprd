@@ -212,3 +212,34 @@ fn bounded_command_enforces_stdout_cap_and_wall_timeout() {
         "expected timeout/cancel, got {err:?}"
     );
 }
+
+#[test]
+fn portrait_display_transcode_scales_longest_edge_for_eco() {
+    use image::{ImageFormat, RgbImage, codecs::jpeg::JpegEncoder};
+
+    // Simulate a 1080x2400 Android screen streamed at desktop preview size 432x960.
+    let img = RgbImage::new(432, 960);
+    let mut src_jpeg = Vec::new();
+    JpegEncoder::new_with_quality(&mut src_jpeg, 75)
+        .encode_image(&img)
+        .expect("encode source jpeg");
+
+    let eco = crate::machine::remote::frame::transcode_jpeg_longest_edge(
+        &src_jpeg,
+        (1080, 2400),
+        "frame-1",
+        480,
+        45,
+        None,
+    )
+    .expect("transcode portrait eco");
+    assert_eq!(eco.width, 1080);
+    assert_eq!(eco.height, 2400);
+    assert_eq!(eco.hash, "frame-1-480-45");
+
+    let out_bytes = eco.jpeg.expect("eco jpeg bytes");
+    let decoded = image::load_from_memory_with_format(&out_bytes, ImageFormat::Jpeg)
+        .expect("decode transcoded jpeg");
+    assert_eq!(decoded.width(), 216);
+    assert_eq!(decoded.height(), 480);
+}

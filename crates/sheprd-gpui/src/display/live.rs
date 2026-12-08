@@ -587,7 +587,7 @@ pub(crate) fn capture(
             }
             let bg = cx.background_executor().clone();
             let transcoded = bg.spawn(async move {
-                crate::machine::remote::frame::transcode_jpeg(
+                crate::machine::remote::frame::transcode_jpeg_longest_edge(
                     &streamed.jpeg,
                     (streamed.width, streamed.height),
                     &streamed.hash,

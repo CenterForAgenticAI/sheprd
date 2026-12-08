@@ -5,7 +5,7 @@ use super::*;
 use crate::control::{
     Request, Response,
     displays::{DisplaySession, DisplaySessions},
-    machines::{FrameAnswer, FrameFailure},
+    machines::{FrameAnswer, FrameFailure, MachineSession, MachineSessions},
 };
 use base64::Engine as _;
 
@@ -159,4 +159,59 @@ async fn publishes_displays_and_serves_conditional_jpeg_frames() {
     .await;
     responder.await.unwrap();
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn direct_bound_display_wins_over_workspace_vm() {
+    let dir = tempfile::Builder::new()
+        .prefix("displays-order")
+        .tempdir()
+        .unwrap();
+    let state = state(dir.path());
+    let boot = state.hub.layout().boot.clone();
+    state.machines.send_replace(Arc::new(MachineSessions {
+        boot_id: boot.clone(),
+        machines: vec![MachineSession {
+            name: "workspace-vm".into(),
+            os: "linux".into(),
+            state: "running".into(),
+            host: None,
+            host_id: None,
+            panes: vec!["w1:vm-pane".into()],
+            workspaces: vec!["w1".into()],
+            action_seq: 0,
+            last_action: None,
+        }],
+    }));
+    state.displays.send_replace(Arc::new(DisplaySessions {
+        boot_id: boot.clone(),
+        displays: vec![DisplaySession {
+            id: "dsp-pixel".into(),
+            target: "android:emulator-5554".into(),
+            kind: "android_device".into(),
+            label: "Pixel 9".into(),
+            state: "device".into(),
+            host: None,
+            host_id: None,
+            model: Some("Pixel 9".into()),
+            panes: vec!["w1:android-pane".into()],
+            action_seq: 1,
+            last_action: None,
+        }],
+    }));
+
+    // Chat bound directly to the Android display must not be hidden by the workspace VM.
+    let (vm, display) = fragments::active_live_for(&state, &boot, "w1:android-pane", "w1");
+    assert!(vm.is_none());
+    assert_eq!(display.as_ref().map(|d| d.id.as_str()), Some("dsp-pixel"));
+
+    // Chat bound directly to the VM still resolves to the VM.
+    let (vm, display) = fragments::active_live_for(&state, &boot, "w1:vm-pane", "w1");
+    assert_eq!(vm.as_ref().map(|m| m.name.as_str()), Some("workspace-vm"));
+    assert!(display.is_none());
+
+    // Unbound chat in the same workspace falls back to the workspace VM.
+    let (vm, display) = fragments::active_live_for(&state, &boot, "w1:other", "w1");
+    assert_eq!(vm.as_ref().map(|m| m.name.as_str()), Some("workspace-vm"));
+    assert!(display.is_none());
 }
