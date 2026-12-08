@@ -18,32 +18,40 @@ pub struct View {
     pub login: String,
 }
 
+/// What a checkout lookup resolved to: either no pull request, a reference to
+/// the single canonical [`StoredPullRequest`] in [`Store::pull_requests`], or
+/// an inline value when a synthetic fixture has an empty URL.
+pub(super) enum EntryValue {
+    None,
+    Url(String),
+    Inline(Box<PullRequest>),
+}
+
+/// One pull request's latest state for a `(view, branch, canonical_url)`,
+/// stored once so every checkout entry for that branch resolving to the same
+/// pull request reads the same status.
+pub(super) struct StoredPullRequest {
+    pub(super) view: View,
+    pub(super) branch: String,
+    pub(super) url: String,
+    pub(super) value: PullRequest,
+    pub(super) checked: Instant,
+}
+
+fn canonical_url(url: &str) -> Option<String> {
+    (!url.is_empty()).then(|| url.to_ascii_lowercase())
+}
+
 pub(super) struct Entry {
     pub(super) view: View,
     pub(super) input: Input,
-    pub(super) value: Option<PullRequest>,
+    pub(super) value: EntryValue,
     pub(super) message: Option<String>,
     pub(super) checked: Instant,
     pub(super) due: Instant,
     pub(super) used: Instant,
     /// Asked for explicitly, so an idle window does not stretch its wait.
     pub(super) urgent: bool,
-}
-
-impl Entry {
-    /// Whether a branch ending at `head` has work no pull request carries.
-    /// Only a settled answer says so: no entry yet, or a failed lookup (which
-    /// is every checkout not on GitHub), must not suggest opening one. A
-    /// merged or closed pull request carries its own head, and a branch that
-    /// moved past it needs a new one; an open one receives what is pushed.
-    pub(super) fn unopened(&self, head: &str) -> bool {
-        self.message.is_none()
-            && self.value.as_ref().is_none_or(|pr| {
-                pr.state != super::State::Open
-                    && !pr.head_ref_oid.is_empty()
-                    && pr.head_ref_oid != head
-            })
-    }
 }
 
 /// A repository GitHub would not show this credential, paused as a whole so
@@ -66,6 +74,7 @@ pub(super) struct Pause {
 #[derive(Default)]
 pub struct Store {
     pub(super) entries: Vec<Entry>,
+    pub(super) pull_requests: Vec<StoredPullRequest>,
     pub(super) hidden: Vec<HiddenRepository>,
     pub(super) pauses: Vec<Pause>,
     /// Checkouts some window is asking about, so another does not ask too.
@@ -90,6 +99,92 @@ impl Store {
         self.entries
             .iter_mut()
             .find(|entry| &entry.view == view && &entry.input == input)
+    }
+
+    /// Resolves an entry's pull request from the single canonical store.
+    pub(super) fn value<'a>(&'a self, entry: &'a Entry) -> Option<&'a PullRequest> {
+        match &entry.value {
+            EntryValue::None => None,
+            EntryValue::Url(url) => self
+                .pull_requests
+                .iter()
+                .find(|stored| {
+                    stored.view == entry.view
+                        && stored.branch == entry.input.branch
+                        && stored.url == *url
+                })
+                .map(|stored| &stored.value),
+            EntryValue::Inline(pr) => Some(pr.as_ref()),
+        }
+    }
+
+    /// The freshest cached pull request at `url` across views.
+    pub(super) fn by_url(&self, url: &str) -> Option<&PullRequest> {
+        let key = canonical_url(url)?;
+        self.pull_requests
+            .iter()
+            .filter(|stored| stored.url == key)
+            .max_by_key(|stored| stored.checked)
+            .map(|stored| &stored.value)
+    }
+
+    /// Whether a branch ending at `head` has work no pull request carries.
+    /// Only a settled answer says so: no entry yet, or a failed lookup (which
+    /// is every checkout not on GitHub), must not suggest opening one. A
+    /// merged or closed pull request carries its own head, and a branch that
+    /// moved past it needs a new one; an open one receives what is pushed.
+    pub(super) fn entry_unopened(&self, entry: &Entry, head: &str) -> bool {
+        entry.message.is_none()
+            && self.value(entry).is_none_or(|pr| {
+                pr.state != super::State::Open
+                    && !pr.head_ref_oid.is_empty()
+                    && pr.head_ref_oid != head
+            })
+    }
+
+    fn store_value(
+        &mut self,
+        view: &View,
+        branch: &str,
+        pr: Option<PullRequest>,
+        now: Instant,
+    ) -> EntryValue {
+        let Some(pr) = pr else {
+            return EntryValue::None;
+        };
+        let Some(url) = canonical_url(&pr.url) else {
+            return EntryValue::Inline(Box::new(pr));
+        };
+        if let Some(stored) = self
+            .pull_requests
+            .iter_mut()
+            .find(|stored| stored.view == *view && stored.branch == branch && stored.url == url)
+        {
+            stored.value = pr;
+            stored.checked = now;
+        } else {
+            self.pull_requests.push(StoredPullRequest {
+                view: view.clone(),
+                branch: branch.to_owned(),
+                url: url.clone(),
+                value: pr,
+                checked: now,
+            });
+        }
+        EntryValue::Url(url)
+    }
+
+    /// Drops pull requests no checkout entry still points to, keeping
+    /// `pull_requests` bounded by `entries.len() <= CACHE_LIMIT`.
+    pub(super) fn prune_pull_requests(&mut self) {
+        let entries = &self.entries;
+        self.pull_requests.retain(|stored| {
+            entries.iter().any(|entry| {
+                entry.view == stored.view
+                    && entry.input.branch == stored.branch
+                    && matches!(&entry.value, EntryValue::Url(url) if *url == stored.url)
+            })
+        });
     }
 
     pub(super) fn asking(&self, view: &View, input: &Input) -> bool {
@@ -142,6 +237,7 @@ impl Store {
             self.asking.len(),
         );
         self.entries.retain(|entry| entry.view.login != login);
+        self.prune_pull_requests();
         self.hidden.retain(|hidden| hidden.view.login != login);
         self.pauses
             .retain(|pause| !accounts.contains(&pause.login.as_str()));
@@ -171,16 +267,22 @@ impl Store {
         (now, due): (Instant, Instant),
     ) {
         self.changed();
+        let new_value = value.map(|value| self.store_value(view, &input.branch, value, now));
         if let Some(entry) = self.entry_mut(view, &input) {
-            if let Some(value) = value {
-                entry.value = value;
+            let replaced = new_value.is_some();
+            if let Some(new_value) = new_value {
+                entry.value = new_value;
             }
             entry.message = message;
             entry.checked = now;
             entry.due = due;
             entry.urgent = false;
+            if replaced {
+                self.prune_pull_requests();
+            }
             return;
         }
+        let mut evicted = false;
         if self.entries.len() >= CACHE_LIMIT {
             let least_used = |due_only: bool| {
                 self.entries
@@ -192,18 +294,22 @@ impl Store {
             };
             if let Some(index) = least_used(true).or_else(|| least_used(false)) {
                 self.entries.remove(index);
+                evicted = true;
             }
         }
         self.entries.push(Entry {
             view: view.clone(),
             input,
-            value: value.flatten(),
+            value: new_value.unwrap_or(EntryValue::None),
             message,
             checked: now,
             due,
             used: now,
             urgent: false,
         });
+        if evicted {
+            self.prune_pull_requests();
+        }
     }
 
     /// Holds a checkout whose account is paused until `until`, saying why,
