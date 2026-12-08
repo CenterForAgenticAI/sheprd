@@ -62,8 +62,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.sheprd.model.ChatStart
+import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewWorkspaceRequest
@@ -104,8 +107,10 @@ class ShareTargetActivity : FragmentActivity() {
             var loadingImages by remember(initialUris) { mutableStateOf(initialUris.isNotEmpty()) }
             var selectedDevice by remember { mutableStateOf(prefs.getString("device", "").orEmpty()) }
             var optionsByDevice by remember { mutableStateOf<Map<String, NewOptions>>(emptyMap()) }
+            var workspacesByDevice by remember { mutableStateOf<Map<String, List<Home.Workspace>>>(emptyMap()) }
             val options = optionsByDevice[selectedDevice]
             var loadingOptions by remember { mutableStateOf(false) }
+            var loadingWorkspaces by remember { mutableStateOf(false) }
             var projectPath by remember { mutableStateOf(prefs.getString("project", "").orEmpty()) }
             var selectedWorkspaceId by remember { mutableStateOf(prefs.getString("workspace", "").orEmpty()) }
             var worktreeQuery by remember { mutableStateOf("") }
@@ -165,8 +170,14 @@ class ShareTargetActivity : FragmentActivity() {
                 if (!unlocked || selectedDevice.isEmpty()) return@LaunchedEffect
                 val targetDevice = selectedDevice
                 loadingOptions = true
+                loadingWorkspaces = true
                 error = null
-                app.fleet.newOptions(targetDevice).onSuccess { loaded ->
+                val (optionsResult, homeResult) = coroutineScope {
+                    val optionsDeferred = async { app.fleet.newOptions(targetDevice) }
+                    val homeDeferred = async { app.fleet.fetchHome(targetDevice) }
+                    optionsDeferred.await() to homeDeferred.await()
+                }
+                optionsResult.onSuccess { loaded ->
                     optionsByDevice = optionsByDevice + (targetDevice to loaded)
                     if (selectedDevice != targetDevice) return@onSuccess
                     if (projectPath.isEmpty() || projectPath !in loaded.folders) {
@@ -192,12 +203,24 @@ class ShareTargetActivity : FragmentActivity() {
                         }
                     }
                 }.onFailure { err ->
-                    if (selectedDevice == targetDevice && optionsByDevice[targetDevice] == null) {
+                    if (selectedDevice == targetDevice && optionsByDevice[targetDevice] == null && worktreeMode == AndroidWorktreeMode.CREATE_NEW) {
+                        error = err.message
+                    }
+                }
+                homeResult.onSuccess { home ->
+                    workspacesByDevice = workspacesByDevice + (targetDevice to home.workspaces)
+                    if (selectedDevice == targetDevice && (selectedWorkspaceId.isEmpty() || home.workspaces.none { it.id == selectedWorkspaceId })) {
+                        selectedWorkspaceId = home.workspaces.firstOrNull()?.id.orEmpty()
+                    }
+                }.onFailure { err ->
+                    val hasFallback = fleetState.machines.firstOrNull { it.computer.device == targetDevice }?.home?.workspaces?.isNotEmpty() == true
+                    if (selectedDevice == targetDevice && workspacesByDevice[targetDevice].isNullOrEmpty() && !hasFallback && worktreeMode == AndroidWorktreeMode.CHOOSE_EXISTING) {
                         error = err.message
                     }
                 }
                 if (selectedDevice == targetDevice) {
                     loadingOptions = false
+                    loadingWorkspaces = false
                 }
             }
 
@@ -270,7 +293,7 @@ class ShareTargetActivity : FragmentActivity() {
 
                 val hasContent = prompt.isNotBlank() || images.isNotEmpty()
                 val selectedMachine = fleetState.machines.firstOrNull { it.computer.device == selectedDevice }
-                val hostWorkspaces = selectedMachine?.home?.workspaces.orEmpty()
+                val hostWorkspaces = workspacesByDevice[selectedDevice] ?: selectedMachine?.home?.workspaces.orEmpty()
                 val effectiveWorkspaceId = if (hostWorkspaces.any { it.id == selectedWorkspaceId }) {
                     selectedWorkspaceId
                 } else {
@@ -504,6 +527,7 @@ class ShareTargetActivity : FragmentActivity() {
                                     worktreeMode = worktreeMode,
                                     onSelectWorktreeMode = { worktreeMode = it },
                                     workspaces = hostWorkspaces,
+                                    loadingWorkspaces = loadingWorkspaces,
                                     selectedWorkspaceId = effectiveWorkspaceId,
                                     onSelectWorkspace = { selectedWorkspaceId = it },
                                     worktreeQuery = worktreeQuery,

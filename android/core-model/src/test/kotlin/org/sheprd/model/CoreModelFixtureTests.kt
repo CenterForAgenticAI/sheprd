@@ -2,6 +2,7 @@ package org.sheprd.model
 
 import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -281,7 +282,7 @@ class CoreModelFixtureTests {
             labels = listOf("mobile", "android"),
             branch = "feat/share-sheets",
             cwd = "/Users/me/code/sheprd-wt",
-            worktree = Home.Worktree(key = "/repo", label = "sheprd", isLinkedWorktree = true),
+            worktree = Home.Worktree(key = "/repo", label = "sheprd", linked = true),
             pullRequest = Home.PullRequest(
                 number = 2048L,
                 url = "https://github.com/sheprd-labs/sheprd/pull/2048",

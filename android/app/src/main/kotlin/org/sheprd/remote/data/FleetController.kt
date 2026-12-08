@@ -677,6 +677,18 @@ class FleetController(
         }
     }
 
+    suspend fun fetchHome(device: String): Result<Home> {
+        if (DemoData.owns(device)) {
+            val demoHome = _state.value.machines.firstOrNull { it.computer.device == device }?.home
+            return if (demoHome != null) Result.success(demoHome)
+            else Result.failure(IllegalStateException("Demo home unavailable"))
+        }
+        return runCatching {
+            val (client, bearer) = sessionFor(device)
+            client.getHome(bearer)
+        }
+    }
+
     suspend fun newSources(device: String, cwd: String): NewSources? {
         if (DemoData.owns(device)) return NewSources(branches = listOf("main", "feat/chart-legend"))
         return runCatching {

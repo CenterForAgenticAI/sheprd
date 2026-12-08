@@ -20,15 +20,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -49,6 +53,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +70,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +80,7 @@ import org.sheprd.model.AgentChoice
 import org.sheprd.model.Home
 import org.sheprd.model.NewOptions
 import org.sheprd.remote.data.MachineState
+import org.sheprd.remote.ui.components.PullRequestPill
 
 internal enum class AndroidWorktreeMode(val prefValue: String, val label: String) {
     CREATE_NEW("new", "Create New"),
@@ -174,6 +182,7 @@ internal fun ScreenshotPreviewStrip(
     onRemove: (String) -> Unit,
 ) {
     if (images.isEmpty()) return
+    var previewed by remember { mutableStateOf<SharedImageItem?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             if (images.size == 1) "1 Screenshot Attached" else "${images.size} Screenshots Attached",
@@ -191,6 +200,7 @@ internal fun ScreenshotPreviewStrip(
                 ScreenshotPreviewTile(
                     item = item,
                     enabled = enabled,
+                    onPreview = { previewed = item },
                     onRemove = onRemove,
                     modifier = Modifier
                         .heightIn(max = 260.dp)
@@ -209,8 +219,46 @@ internal fun ScreenshotPreviewStrip(
                     ScreenshotPreviewTile(
                         item = item,
                         enabled = enabled,
+                        onPreview = { previewed = item },
                         onRemove = onRemove,
                         modifier = Modifier.size(width = tileW.dp, height = tileH.dp),
+                    )
+                }
+            }
+        }
+    }
+
+    previewed?.let { current ->
+        Dialog(
+            onDismissRequest = { previewed = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.94f))
+                    .clickable { previewed = null },
+            ) {
+                Image(
+                    bitmap = current.preview,
+                    contentDescription = "Full-screen screenshot preview",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                )
+                IconButton(
+                    onClick = { previewed = null },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(16.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f)),
+                ) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = "Close preview",
+                        tint = Color.White,
                     )
                 }
             }
@@ -222,6 +270,7 @@ internal fun ScreenshotPreviewStrip(
 private fun ScreenshotPreviewTile(
     item: SharedImageItem,
     enabled: Boolean,
+    onPreview: () -> Unit,
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -232,7 +281,8 @@ private fun ScreenshotPreviewTile(
                 1.dp,
                 MaterialTheme.colorScheme.outlineVariant,
                 RoundedCornerShape(14.dp),
-            ),
+            )
+            .clickable(enabled = enabled) { onPreview() },
     ) {
         Image(
             bitmap = item.preview,
@@ -269,6 +319,7 @@ internal fun ShareWorktreeForm(
     worktreeMode: AndroidWorktreeMode,
     onSelectWorktreeMode: (AndroidWorktreeMode) -> Unit,
     workspaces: List<Home.Workspace>,
+    loadingWorkspaces: Boolean,
     selectedWorkspaceId: String,
     onSelectWorkspace: (String) -> Unit,
     worktreeQuery: String,
@@ -350,6 +401,7 @@ internal fun ShareWorktreeForm(
             if (worktreeMode == AndroidWorktreeMode.CHOOSE_EXISTING) {
                 ExistingWorktreeSearchPicker(
                     workspaces = workspaces,
+                    loading = loadingWorkspaces,
                     selectedWorkspaceId = selectedWorkspaceId,
                     onSelectWorkspace = onSelectWorkspace,
                     query = worktreeQuery,
@@ -562,127 +614,223 @@ internal fun ShareWorktreeForm(
     Spacer(Modifier.height(4.dp))
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExistingWorktreeSearchPicker(
     workspaces: List<Home.Workspace>,
+    loading: Boolean,
     selectedWorkspaceId: String,
     onSelectWorkspace: (String) -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
     enabled: Boolean,
 ) {
-    val filtered = remember(workspaces, query) {
-        workspaces.filter { it.matchesShareQuery(query) }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            enabled = enabled,
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    IconButton(onClick = { onQueryChange("") }, enabled = enabled) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear search")
-                    }
-                }
-            } else null,
-            placeholder = { Text("Search worktrees, branches, or PR #") },
-            modifier = Modifier.fillMaxWidth(),
-        )
+    var sheetOpen by remember { mutableStateOf(false) }
+    val selected = workspaces.firstOrNull { it.id == selectedWorkspaceId }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Worktree", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            if (loading && workspaces.isEmpty()) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+            }
+        }
         if (workspaces.isEmpty()) {
             Text(
-                "No open worktrees found on this host yet.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else if (filtered.isEmpty()) {
-            Text(
-                "No matching worktrees or PRs.",
+                if (loading) "Loading worktrees…" else "No open worktrees found on this host yet.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                filtered.take(12).forEach { ws ->
-                    val selected = ws.id == selectedWorkspaceId
-                    Surface(
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
                         shape = RoundedCornerShape(12.dp),
-                        tonalElevation = if (selected) 4.dp else 0.dp,
-                        color = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(12.dp),
-                            )
-                            .clickable(enabled = enabled) { onSelectWorkspace(ws.id) },
+                    )
+                    .clickable(enabled = enabled) { sheetOpen = true },
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (selected != null) {
+                        WorktreeRowContent(ws = selected, emphasized = true, modifier = Modifier.weight(1f))
+                    } else {
+                        Text(
+                            "Search worktrees, branches, or PR #",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Icon(
+                        Icons.Default.ChevronRight,
+                        contentDescription = "Choose worktree",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    if (sheetOpen) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val filtered = remember(workspaces, query) {
+            workspaces.filter { it.matchesShareQuery(query) }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { sheetOpen = false },
+            sheetState = sheetState,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Choose Worktree",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "${filtered.size} of ${workspaces.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    } else null,
+                    placeholder = { Text("Search worktrees, branches, or PR #") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (filtered.isEmpty()) {
+                    Text(
+                        "No matching worktrees or PRs.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 16.dp),
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        ws.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                        items(filtered, key = { it.id }) { ws ->
+                            val isSelected = ws.id == selectedWorkspaceId
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                tonalElevation = if (isSelected) 4.dp else 0.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surface
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(12.dp),
                                     )
-                                    ws.pullRequest?.let { pr ->
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer,
-                                        ) {
-                                            Text(
-                                                "#${pr.number}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontFamily = FontFamily.Monospace,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                            )
-                                        }
+                                    .clickable {
+                                        onSelectWorkspace(ws.id)
+                                        sheetOpen = false
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    WorktreeRowContent(ws = ws, emphasized = isSelected, modifier = Modifier.weight(1f))
+                                    if (isSelected) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = "Selected",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
                                     }
                                 }
-                                val meta = listOfNotNull(
-                                    ws.worktree?.label?.takeIf { it.isNotEmpty() },
-                                    ws.branch?.takeIf { it.isNotEmpty() },
-                                ).joinToString(" · ")
-                                if (meta.isNotEmpty()) {
-                                    Text(
-                                        meta,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            if (selected) {
-                                Icon(
-                                    Icons.Default.Check,
-                                    contentDescription = "Selected",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun WorktreeRowContent(
+    ws: Home.Workspace,
+    emphasized: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                ws.label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            ws.pullRequest?.let { pr ->
+                PullRequestPill(pr)
+            }
+        }
+        val meta = listOfNotNull(
+            ws.worktree?.label?.takeIf { it.isNotEmpty() },
+            ws.branch?.takeIf { it.isNotEmpty() },
+        ).joinToString(" · ")
+        if (meta.isNotEmpty()) {
+            Text(
+                meta,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (ws.cwd.isNotEmpty()) {
+            Text(
+                ws.cwd,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
