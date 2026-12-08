@@ -59,6 +59,7 @@ final class MacShareModel {
     var prompt: String = ""
     var catalog: ShareCatalog = ShareCatalog()
     var loadingCatalog = true
+    var loadingSharedItems = false
     var liveConnected = false
 
     // Target selections (New Worktree)
@@ -96,6 +97,7 @@ final class MacShareModel {
     init(items: [NSExtensionItem], finish: @escaping (Bool) -> Void) {
         self.items = items
         self.finish = finish
+        self.loadingSharedItems = !items.isEmpty
         self.selectedHostId = defaults.string(forKey: "sheprd.share.host") ?? ""
         self.selectedProjectPath = defaults.string(forKey: "sheprd.share.project") ?? ""
         self.selectedAgentId = defaults.string(forKey: "sheprd.share.agent") ?? "claude"
@@ -137,7 +139,7 @@ final class MacShareModel {
     }
 
     var canSend: Bool {
-        guard !sending else { return false }
+        guard !sending, !loadingSharedItems else { return false }
         let hasContent = !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !screenshots.isEmpty
         guard hasContent else { return false }
         switch mode {
@@ -157,6 +159,7 @@ final class MacShareModel {
         async let extracted: Void = loadSharedItems()
         async let liveFetch: ShareCatalog? = try? await SheprdBridge.fetchLiveCatalog()
         await extracted
+        loadingSharedItems = false
         if let live = await liveFetch {
             liveConnected = true
             applyCatalog(live)
@@ -165,7 +168,10 @@ final class MacShareModel {
     }
 
     func selectHost(_ hostId: String) {
+        guard selectedHostId != hostId else { return }
         selectedHostId = hostId
+        usingCustomProject = false
+        customProjectPath = ""
         defaults.set(hostId, forKey: "sheprd.share.host")
         reconcileHostDefaults()
     }

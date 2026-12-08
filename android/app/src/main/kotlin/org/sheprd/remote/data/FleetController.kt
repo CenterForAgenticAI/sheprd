@@ -702,15 +702,54 @@ class FleetController(
         }
     }
 
-    suspend fun startWorktreeFromShare(device: String, req: NewWorkspaceRequest, images: List<ByteArray>): Result<Unit> =
+    suspend fun startWorktreeFromShare(
+        device: String,
+        req: NewWorkspaceRequest,
+        images: List<ByteArray>,
+        onStep: (String) -> Unit = {},
+    ): Result<Unit> =
         if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
             val (client, bearer) = sessionFor(device)
             val ids = images.map { client.uploadImage(it, bearer) }
             val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
-            try { client.startCreation(built, bearer); Unit } catch (e: org.sheprd.remote.net.RemoteStatusException) {
-                if (e.statusCode == 404) { client.createWorkspace(built, bearer); Unit } else throw e
+            val expectsPrompt = built.prompt.isNotBlank() || ids.isNotEmpty()
+            val created = try {
+                val accepted = client.startCreation(built, bearer)
+                onStep(accepted.step)
+                awaitCreation(client, bearer, accepted.id, onStep)
+            } catch (e: org.sheprd.remote.net.RemoteStatusException) {
+                if (e.statusCode == 404) client.createWorkspace(built, bearer) else throw e
+            }
+            if (expectsPrompt && !created.prompted) {
+                throw IllegalStateException(
+                    "Worktree was created, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+                )
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+
+    private suspend fun awaitCreation(
+        client: RemoteClient,
+        bearer: String,
+        id: String,
+        onStep: (String) -> Unit,
+    ): org.sheprd.model.Created {
+        val deadlineMs = System.currentTimeMillis() + 90_000L
+        var lastStep: String? = null
+        while (System.currentTimeMillis() < deadlineMs) {
+            val status = client.creationStatus(id, bearer)
+            if (status.step != lastStep) {
+                lastStep = status.step
+                onStep(status.step)
+            }
+            when (status.step) {
+                "done" -> return status.created
+                    ?: throw IllegalStateException("Worktree creation finished without workspace details.")
+                "failed" -> throw IllegalStateException(status.error ?: "Worktree creation failed.")
+                else -> delay(500L)
             }
         }
+        throw IllegalStateException("Timed out waiting for the worktree and agent to start.")
+    }
 
     suspend fun startChat(device: String, workspaceId: String, req: NewChatRequest): Result<PaneKey?> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))

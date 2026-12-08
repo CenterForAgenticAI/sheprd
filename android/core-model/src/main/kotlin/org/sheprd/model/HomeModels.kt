@@ -464,6 +464,14 @@ data class CreationAccepted(
 )
 
 @Serializable
+data class CreationStatus(
+    val step: String,
+    @SerialName("elapsed_ms") val elapsedMs: Long = 0,
+    val created: Created? = null,
+    val error: String? = null,
+)
+
+@Serializable
 data class Created(
     val workspace: String? = null,
     val pane: String? = null,

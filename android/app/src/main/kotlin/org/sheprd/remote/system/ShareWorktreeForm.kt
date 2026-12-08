@@ -72,24 +72,66 @@ internal data class SharedImageItem(
     val jpegBytes: ByteArray,
 )
 
+private const val MAX_RAW_IMAGE_BYTES = 16 * 1024 * 1024
+private const val MAX_IMAGE_DIM = 2048
+
 /**
- * Decodes a shared content [Uri] into a preview thumbnail and a bounded JPEG
- * payload (<= 3.2 MiB, matching the daemon's `MAX_UPLOAD` limit).
+ * Reads at most [maxBytes] from [stream], returning `null` if the stream
+ * exceeds that limit so an untrusted intent cannot exhaust process memory.
+ */
+private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    var total = 0
+    while (true) {
+        val n = stream.read(buf)
+        if (n < 0) break
+        total += n
+        if (total > maxBytes) return null
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
+/**
+ * Decodes a shared content [Uri] safely with a 16 MiB input cap, header-only
+ * dimension probing, and power-of-two `inSampleSize` downsampling before
+ * allocating pixels, then encodes a bounded JPEG (<= 3.2 MiB, matching the
+ * daemon's `MAX_UPLOAD` limit).
  */
 internal suspend fun prepareSharedImage(context: Context, uri: Uri): SharedImageItem? =
     withContext(Dispatchers.IO) {
         runCatching {
-            val raw = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-            val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: return@runCatching null
-            val maxDim = 2048
-            val scaled = if (decoded.width > maxDim || decoded.height > maxDim) {
-                val scale = maxDim.toFloat() / maxOf(decoded.width, decoded.height)
-                Bitmap.createScaledBitmap(
+            val raw = context.contentResolver.openInputStream(uri)?.use {
+                readBoundedBytes(it, MAX_RAW_IMAGE_BYTES)
+            } ?: return@runCatching null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            val srcW = bounds.outWidth
+            val srcH = bounds.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching null
+
+            var sampleSize = 1
+            while ((srcW / sampleSize) > MAX_IMAGE_DIM || (srcH / sampleSize) > MAX_IMAGE_DIM) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts)
+                ?: return@runCatching null
+            val scaled = if (decoded.width > MAX_IMAGE_DIM || decoded.height > MAX_IMAGE_DIM) {
+                val scale = MAX_IMAGE_DIM.toFloat() / maxOf(decoded.width, decoded.height)
+                val resized = Bitmap.createScaledBitmap(
                     decoded,
                     (decoded.width * scale).toInt().coerceAtLeast(1),
                     (decoded.height * scale).toInt().coerceAtLeast(1),
                     true,
                 )
+                if (resized !== decoded) decoded.recycle()
+                resized
             } else {
                 decoded
             }

@@ -8,7 +8,12 @@ use sheprd_chat_protocol::{
     Agent, AgentInfo, ConfigOption, HostAgents, OptionCategory, OptionKind,
 };
 use std::{
+    io::Read as _,
     process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,6 +21,9 @@ use std::{
 const INSTALLED_WAIT: Duration = Duration::from_secs(2);
 /// How often that search is checked on.
 const INSTALLED_POLL: Duration = Duration::from_millis(10);
+/// Upper bound on bytes read from `sheprd-acp agents --json` (enough for every
+/// agent's cached model/option catalog while guarding against runaway output).
+const MAX_INVENTORY_BYTES: usize = 2 * 1024 * 1024;
 
 /// One selectable value of an agent setting (a model, thinking level, or mode).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -164,6 +172,15 @@ pub(crate) fn list_agents(program: &std::path::Path, wait: Duration) -> Option<V
 }
 
 fn run_acp(program: &std::path::Path, args: &[&str], wait: Duration) -> Option<Vec<u8>> {
+    run_bounded(program, args, wait, MAX_INVENTORY_BYTES)
+}
+
+fn run_bounded(
+    program: &std::path::Path,
+    args: &[&str],
+    wait: Duration,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
     let mut command = sheprd_client::new_command(program);
     // A user service's `PATH` is bare; the login shell's finds the agents
     // the user's own shell runs, wherever their profile puts them.
@@ -175,21 +192,51 @@ fn run_acp(program: &std::path::Path, args: &[&str], wait: Duration) -> Option<V
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let overflowed = Arc::new(AtomicBool::new(false));
+    let reader_overflowed = overflowed.clone();
+    // Drain stdout while the child runs so large JSON catalogs (> OS pipe buffer)
+    // never deadlock waiting for the parent to read.
+    let reader = std::thread::spawn(move || -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => return Some(out),
+                Ok(n) => {
+                    if out.len().saturating_add(n) > max_bytes {
+                        reader_overflowed.store(true, Ordering::Release);
+                        return None;
+                    }
+                    out.extend_from_slice(&chunk[..n]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+    });
+
     let deadline = Instant::now() + wait;
-    // The listing fits the pipe until it is read.
-    loop {
+    let status = loop {
+        if overflowed.load(Ordering::Acquire) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = reader.join();
+            return None;
+        }
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(INSTALLED_POLL),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return None;
             }
         }
-    }
-    let output = child.wait_with_output().ok()?;
-    output.status.success().then_some(output.stdout)
+    };
+    let output = reader.join().ok()??;
+    status.success().then_some(output)
 }
 
 /// One agent name a line; a name this daemon does not know is skipped.

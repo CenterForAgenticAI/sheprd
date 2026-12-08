@@ -10,7 +10,7 @@ pub(super) mod sources;
 
 pub(crate) use inventory::AgentChoice;
 #[cfg(test)]
-pub(super) use inventory::{list_agents, offered, parse_agents};
+pub(super) use inventory::{list_agents, list_inventory, offered, parse_agents};
 pub(crate) use sources::{Error as SourceError, new_sources};
 
 use crate::hub;

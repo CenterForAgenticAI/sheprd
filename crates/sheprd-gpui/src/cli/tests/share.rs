@@ -1,6 +1,6 @@
 use super::*;
 use crate::cli::control::{ControlCommand, ShareCommand};
-use crate::control::protocol::share::{DispatchRequest, DispatchTarget};
+use crate::control::protocol::share::{DispatchRequest, DispatchTarget, NewWorktreeTarget};
 
 #[test]
 fn share_catalog_parses_default_and_explicit_verb() {
@@ -47,8 +47,8 @@ fn share_dispatch_parses_worktree_and_existing_chat_targets() {
     };
     assert_eq!(
         inv.command,
-        ControlCommand::Share(ShareCommand::Dispatch(DispatchRequest {
-            target: DispatchTarget::NewWorktree {
+        ControlCommand::Share(ShareCommand::Dispatch(Box::new(DispatchRequest {
+            target: DispatchTarget::NewWorktree(Box::new(NewWorktreeTarget {
                 host_id: "studio".into(),
                 project_path: "/srv/app".into(),
                 branch: "fix/header".into(),
@@ -61,11 +61,11 @@ fn share_dispatch_parses_worktree_and_existing_chat_targets() {
                 mode: Some("plan".into()),
                 mode_option: None,
                 auto_accept: true,
-            },
+            })),
             prompt: "Align the icons".into(),
             attachments: vec![],
             focus: false,
-        }))
+        })))
     );
 
     let existing =
@@ -75,7 +75,7 @@ fn share_dispatch_parses_worktree_and_existing_chat_targets() {
     };
     assert_eq!(
         inv.command,
-        ControlCommand::Share(ShareCommand::Dispatch(DispatchRequest {
+        ControlCommand::Share(ShareCommand::Dispatch(Box::new(DispatchRequest {
             target: DispatchTarget::ExistingChat {
                 host_id: crate::endpoint::LOCAL.into(),
                 pane_id: "p42".into(),
@@ -83,7 +83,7 @@ fn share_dispatch_parses_worktree_and_existing_chat_targets() {
             prompt: "Check this".into(),
             attachments: vec![],
             focus: true,
-        }))
+        })))
     );
 }
 

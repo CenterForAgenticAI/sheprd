@@ -21,7 +21,7 @@ pub enum ShareOp {
     Catalog,
     /// Creates a new worktree + ACP agent (or prompts an existing chat)
     /// with the shared prompt and screenshot files.
-    Dispatch(DispatchRequest),
+    Dispatch(Box<DispatchRequest>),
 }
 
 impl ShareOp {
@@ -53,40 +53,41 @@ fn default_true() -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewWorktreeTarget {
+    /// Endpoint / host ID (e.g. `"local"` or an SSH/cloud endpoint ID).
+    pub host_id: String,
+    /// Absolute path to the repository or folder on `host_id`.
+    pub project_path: String,
+    /// Branch for the new worktree; empty generates a worktree slug.
+    #[serde(default)]
+    pub branch: String,
+    /// Optional workspace label / title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// ACP provider name (`"claude"`, `"codex"`, `"gemini"`, ...).
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_option: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_option: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode_option: Option<String>,
+    #[serde(default)]
+    pub auto_accept: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DispatchTarget {
-    NewWorktree {
-        /// Endpoint / host ID (e.g. `"local"` or an SSH/cloud endpoint ID).
-        host_id: String,
-        /// Absolute path to the repository or folder on `host_id`.
-        project_path: String,
-        /// Branch for the new worktree; empty generates a worktree slug.
-        #[serde(default)]
-        branch: String,
-        /// Optional workspace label / title.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        title: Option<String>,
-        /// ACP provider name (`"claude"`, `"codex"`, `"gemini"`, ...).
-        agent: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        model: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        model_option: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        thought_level: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        thought_option: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mode: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        mode_option: Option<String>,
-        #[serde(default)]
-        auto_accept: bool,
-    },
-    ExistingChat {
-        host_id: String,
-        pane_id: String,
-    },
+    NewWorktree(Box<NewWorktreeTarget>),
+    ExistingChat { host_id: String, pane_id: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,8 +200,8 @@ mod tests {
 
         let dispatch = Request::Share(Call {
             caller: Caller::default(),
-            op: ShareOp::Dispatch(DispatchRequest {
-                target: DispatchTarget::NewWorktree {
+            op: ShareOp::Dispatch(Box::new(DispatchRequest {
+                target: DispatchTarget::NewWorktree(Box::new(NewWorktreeTarget {
                     host_id: "local".into(),
                     project_path: "/Users/me/code/sheprd".into(),
                     branch: "fix/button-spacing".into(),
@@ -213,13 +214,17 @@ mod tests {
                     mode: Some("default".into()),
                     mode_option: None,
                     auto_accept: false,
-                },
+                })),
                 prompt: "Fix the alignment shown in the screenshot".into(),
                 attachments: vec!["/tmp/shot.png".into()],
                 focus: true,
-            }),
+            })),
         });
         let text = serde_json::to_string(&dispatch).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["op"]["op"], "dispatch");
+        assert_eq!(value["op"]["target"]["kind"], "new_worktree");
+        assert_eq!(value["op"]["target"]["host_id"], "local");
         assert_eq!(serde_json::from_str::<Request>(&text).unwrap(), dispatch);
         assert_eq!(dispatch.wait_seconds(), DISPATCH_WAIT_SECONDS);
 

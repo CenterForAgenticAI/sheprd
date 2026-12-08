@@ -76,6 +76,7 @@ final class ShareModel {
     /// workspaces are what the app lock hides.
     private(set) var chats: [WidgetSummary.Chat] = []
     private(set) var unlocked = false
+    var loadingSharedItems = false
     var problem: String?
     var statusText: String?
     var sending = false
@@ -90,6 +91,7 @@ final class ShareModel {
     init(items: [NSExtensionItem], finish: @escaping (Bool) -> Void) {
         self.items = items
         self.finish = finish
+        self.loadingSharedItems = !items.isEmpty
     }
 
     var selectedComputer: Computer? {
@@ -115,7 +117,7 @@ final class ShareModel {
     }
 
     var canSend: Bool {
-        guard unlocked, !sending else { return false }
+        guard unlocked, !sending, !loadingSharedItems else { return false }
         let hasContent = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pictures.isEmpty
         guard hasContent else { return false }
         switch destination {
@@ -185,15 +187,16 @@ final class ShareModel {
         if !parts.isEmpty {
             text = parts.joined(separator: "\n")
         }
+        loadingSharedItems = false
     }
 
     func selectComputer(_ fingerprint: String) {
         guard selectedComputerId != fingerprint else { return }
         selectedComputerId = fingerprint
         problem = nil
+        customProjectPath = ""
         if optionsByComputer[fingerprint] == nil {
             selectedProjectPath = ""
-            customProjectPath = ""
         }
         reconcileOptionsDefaults()
         refreshOptionsForSelectedComputer()
@@ -300,7 +303,19 @@ final class ShareModel {
                     try await BackgroundCommands.startWorktreeFromShare(
                         request,
                         pictures: jpegs,
-                        computer: computerId
+                        computer: computerId,
+                        onStep: { [weak self] step in
+                            let label: String = switch step {
+                            case .fetching: "Fetching branch…"
+                            case .checkingOut: "Creating Git worktree…"
+                            case .opening: "Opening workspace…"
+                            case .startingChat: "Starting agent & sending prompt…"
+                            case .done: "Sent to agent"
+                            case .failed: "Creation failed"
+                            case .working: "Working…"
+                            }
+                            Task { @MainActor in self?.statusText = label }
+                        }
                     )
                     finish(true)
                 } catch {

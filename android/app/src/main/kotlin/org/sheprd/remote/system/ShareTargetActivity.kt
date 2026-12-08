@@ -98,6 +98,8 @@ class ShareTargetActivity : FragmentActivity() {
             var mode by remember { mutableStateOf(AndroidShareMode.NEW_WORKTREE) }
             var prompt by remember { mutableStateOf(sharedText) }
             var images by remember { mutableStateOf<List<SharedImageItem>>(emptyList()) }
+            var imagesLoaded by remember(initialUris) { mutableStateOf(initialUris.isEmpty()) }
+            var loadingImages by remember(initialUris) { mutableStateOf(initialUris.isNotEmpty()) }
             var selectedDevice by remember { mutableStateOf(prefs.getString("device", "").orEmpty()) }
             var optionsByDevice by remember { mutableStateOf<Map<String, NewOptions>>(emptyMap()) }
             val options = optionsByDevice[selectedDevice]
@@ -122,8 +124,25 @@ class ShareTargetActivity : FragmentActivity() {
             var lockMessage by remember { mutableStateOf<String?>(null) }
             val lifecycleOwner = LocalLifecycleOwner.current
 
-            LaunchedEffect(initialUris) {
-                images = initialUris.mapNotNull { prepareSharedImage(this@ShareTargetActivity, it) }
+            LaunchedEffect(initialUris, unlocked) {
+                if (!unlocked || imagesLoaded) return@LaunchedEffect
+                loadingImages = true
+                var failedCount = 0
+                val loaded = mutableListOf<SharedImageItem>()
+                for (uri in initialUris) {
+                    val prepared = prepareSharedImage(this@ShareTargetActivity, uri)
+                    if (prepared != null) loaded.add(prepared) else failedCount += 1
+                }
+                images = loaded
+                if (failedCount > 0) {
+                    error = if (failedCount == 1) {
+                        "1 shared image could not be loaded (unsupported or over 16 MiB)."
+                    } else {
+                        "$failedCount shared images could not be loaded (unsupported or over 16 MiB)."
+                    }
+                }
+                imagesLoaded = true
+                loadingImages = false
             }
 
             LaunchedEffect(fleetState.machines) {
@@ -247,7 +266,7 @@ class ShareTargetActivity : FragmentActivity() {
 
                 val hasContent = prompt.isNotBlank() || images.isNotEmpty()
                 val selectedChat = fleetState.chatItems.firstOrNull { it.id == selectedChatId }
-                val canSend = !sending && hasContent && when (mode) {
+                val canSend = !sending && !loadingImages && hasContent && when (mode) {
                     AndroidShareMode.NEW_WORKTREE -> selectedDevice.isNotEmpty() && projectPath.isNotBlank() && selectedAgent.isNotBlank() && plausibleBranch(branch)
                     AndroidShareMode.EXISTING_CHAT -> selectedChat != null
                 }
@@ -335,7 +354,21 @@ class ShareTargetActivity : FragmentActivity() {
                                                             start = start,
                                                             title = title.trim().ifEmpty { null },
                                                         )
-                                                        app.fleet.startWorktreeFromShare(selectedDevice, req, jpegs)
+                                                        app.fleet.startWorktreeFromShare(
+                                                            selectedDevice,
+                                                            req,
+                                                            jpegs,
+                                                            onStep = { step ->
+                                                                statusMessage = when (step) {
+                                                                    "fetching" -> "Fetching branch…"
+                                                                    "checking_out" -> "Creating Git worktree…"
+                                                                    "opening" -> "Opening workspace…"
+                                                                    "starting_chat" -> "Starting agent & sending prompt…"
+                                                                    "done" -> "Sent to agent"
+                                                                    else -> "Working…"
+                                                                }
+                                                            },
+                                                        )
                                                             .onSuccess { finish() }
                                                             .onFailure {
                                                                 error = it.message ?: "Failed to start worktree"
@@ -377,6 +410,19 @@ class ShareTargetActivity : FragmentActivity() {
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (loadingImages) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text(
+                                    "Preparing shared screenshots…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                         ScreenshotPreviewStrip(
                             images = images,
                             enabled = !sending,

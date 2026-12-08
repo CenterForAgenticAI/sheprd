@@ -462,3 +462,60 @@ fn new_options_carries_models_thought_levels_and_modes_from_inventory() {
     assert_eq!(claude.default_thought.as_deref(), Some("high"));
     assert_eq!(claude.thought_levels.len(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn large_inventory_drains_pipe_without_deadlock() {
+    use sheprd_chat_protocol::{
+        Agent, AgentInfo, Choice, ConfigOption, HostAgents, OptionCategory, OptionKind,
+    };
+    use std::os::unix::fs::PermissionsExt as _;
+
+    // Build a >128 KiB JSON inventory (larger than the 64 KiB OS pipe buffer).
+    let long_desc = "x".repeat(4096);
+    let choices: Vec<Choice> = (0..40)
+        .map(|i| Choice {
+            description: Some(long_desc.clone()),
+            group: None,
+            id: format!("model-{i}"),
+            name: format!("Model {i}"),
+        })
+        .collect();
+    let inventory = HostAgents {
+        agents: vec![AgentInfo {
+            agent: Agent::Claude,
+            modes: None,
+            options: vec![ConfigOption {
+                category: OptionCategory::Model,
+                description: None,
+                id: "model".into(),
+                kind: OptionKind::Select {
+                    choices,
+                    current: "model-0".into(),
+                },
+                name: "Model".into(),
+            }],
+            picked: None,
+        }],
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let payload_path = dir.path().join("agents.json");
+    let json = serde_json::to_vec(&inventory).unwrap();
+    assert!(json.len() > 128 * 1024);
+    std::fs::write(&payload_path, &json).unwrap();
+
+    let script = dir.path().join("fake-acp.sh");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\ncat '{}'\n", payload_path.display()),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&script).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&script, perms).unwrap();
+
+    let loaded = super::super::create::list_inventory(&script, Duration::from_secs(2))
+        .expect("large inventory should drain without hitting pipe deadlock");
+    assert_eq!(loaded.agents.len(), 1);
+    assert_eq!(loaded.agents[0].agent, Agent::Claude);
+}

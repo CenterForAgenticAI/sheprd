@@ -278,6 +278,15 @@ class RemoteClient(
             timeoutSec = 15,
         )
 
+    /** Polls a background workspace creation job (`GET /api/v2/creations/{id}`). */
+    suspend fun creationStatus(id: String, bearer: String): org.sheprd.model.CreationStatus =
+        send(
+            "GET",
+            "/api/v2/creations/${seg(id)}",
+            bearer = bearer,
+            timeoutSec = 10,
+        )
+
     suspend fun startChat(req: NewChatRequest, workspace: String, bearer: String): Created =
         send(
             "POST",

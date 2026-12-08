@@ -2,9 +2,11 @@
 //! macOS Share Sheet extension (`macos/sheprd-share`).
 
 mod catalog;
+mod inbox;
 #[cfg(test)]
 mod tests;
 
+use self::inbox::{DispatchSink, StagedInbox};
 use super::{Watches, in_window, main_windows, not_found, socket, window_for, work::bring_forward};
 use crate::{
     SheprdWindow,
@@ -12,7 +14,7 @@ use crate::{
         Call, Caller, ErrorCode, Response,
         share::{
             DISPATCH_WAIT_SECONDS, DispatchRequest, DispatchTarget, MAX_SHARE_ATTACHMENTS,
-            MAX_SHARE_PROMPT, Reply, ShareOp,
+            MAX_SHARE_PROMPT, NewWorktreeTarget, Reply, ShareOp,
         },
     },
 };
@@ -64,8 +66,9 @@ pub(super) struct TickState {
     last_local_scan: Option<Instant>,
     local_scan_running: Arc<AtomicBool>,
     last_inbox: Option<Instant>,
+    inbox_recovered: bool,
     inbox_running: Arc<AtomicBool>,
-    inbox_queue: Arc<Mutex<Vec<DispatchRequest>>>,
+    inbox_queue: Arc<Mutex<Vec<StagedInbox>>>,
     last_upload_prune: Option<Instant>,
 }
 
@@ -172,11 +175,16 @@ fn poll_inbox_async(state: &mut TickState, cx: &mut App) {
         return;
     }
     let inbox = dir.join(catalog::INBOX_DIR);
+    let recover = !state.inbox_recovered;
+    state.inbox_recovered = true;
     let running = state.inbox_running.clone();
     let queue = state.inbox_queue.clone();
     cx.background_executor()
         .spawn(async move {
-            let loaded = read_inbox_files(&inbox);
+            if recover {
+                inbox::recover_inflight(&inbox);
+            }
+            let loaded = inbox::claim_inbox_files(&inbox);
             if !loaded.is_empty() {
                 queue
                     .lock()
@@ -188,46 +196,25 @@ fn poll_inbox_async(state: &mut TickState, cx: &mut App) {
         .detach();
 }
 
-fn read_inbox_files(inbox: &Path) -> Vec<DispatchRequest> {
-    let Ok(entries) = std::fs::read_dir(inbox) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .collect();
-    files.sort();
-    let mut requests = Vec::new();
-    for file in files.into_iter().take(4) {
-        let Ok(bytes) = std::fs::read(&file) else {
-            let _ = std::fs::remove_file(&file);
-            continue;
-        };
-        let _ = std::fs::remove_file(&file);
-        match serde_json::from_slice::<DispatchRequest>(&bytes) {
-            Ok(request) => requests.push(request),
-            Err(_) => {
-                tracing::warn!(path = %file.display(), "Ignoring malformed share inbox file");
-            }
-        }
-    }
-    requests
-}
-
 fn dispatch_queued_inbox(state: &mut TickState, watches: &mut Watches, cx: &mut App) {
     if main_windows(cx).is_empty() {
         return;
     }
-    let pending: Vec<DispatchRequest> = {
+    let pending: Vec<StagedInbox> = {
         let mut queue = state.inbox_queue.lock().unwrap_or_else(|e| e.into_inner());
         if queue.is_empty() {
             return;
         }
         std::mem::take(&mut *queue)
     };
-    for request in pending {
-        dispatch_background(request, watches, cx);
+    for staged in pending {
+        let _ = start_dispatch(
+            Caller::default(),
+            staged.request,
+            DispatchSink::Inbox(staged.inflight_path),
+            watches,
+            cx,
+        );
     }
 }
 
@@ -254,40 +241,26 @@ pub(super) fn serve(
             incoming.respond(response);
         }
         ShareOp::Dispatch(request) => {
-            dispatch_incoming(caller, request, incoming, watches, cx);
+            let _ = start_dispatch(
+                caller,
+                *request,
+                DispatchSink::Socket(incoming),
+                watches,
+                cx,
+            );
         }
-    }
-}
-
-/// Dispatches an inbox request with no live socket caller waiting on it.
-fn dispatch_background(request: DispatchRequest, watches: &mut Watches, cx: &mut App) {
-    let _ = start_dispatch(Caller::default(), request, None, watches, cx);
-}
-
-fn dispatch_incoming(
-    caller: Caller,
-    request: DispatchRequest,
-    incoming: socket::Incoming,
-    watches: &mut Watches,
-    cx: &mut App,
-) {
-    if let Err(error) = start_dispatch(caller, request, Some(incoming), watches, cx) {
-        // Error already sent if incoming was consumed, otherwise unreachable.
-        let _ = error;
     }
 }
 
 fn start_dispatch(
     caller: Caller,
     request: DispatchRequest,
-    mut incoming: Option<socket::Incoming>,
+    sink: DispatchSink,
     watches: &mut Watches,
     cx: &mut App,
 ) -> Result<(), ()> {
     if let Err(response) = validate_request(&request) {
-        if let Some(inc) = incoming.take() {
-            inc.respond(response);
-        }
+        sink.finish(response, cx);
         return Err(());
     }
     let paths: Vec<PathBuf> = request.attachments.iter().map(PathBuf::from).collect();
@@ -300,32 +273,31 @@ fn start_dispatch(
                 request.prompt,
                 paths,
                 request.focus,
-                incoming,
+                sink,
                 watches,
                 cx,
             );
         }
-        DispatchTarget::NewWorktree {
-            host_id,
-            project_path,
-            branch,
-            title,
-            agent,
-            model,
-            model_option,
-            thought_level,
-            thought_option,
-            mode,
-            mode_option,
-            auto_accept,
-        } => {
+        DispatchTarget::NewWorktree(boxed) => {
+            let NewWorktreeTarget {
+                host_id,
+                project_path,
+                branch,
+                title,
+                agent,
+                model,
+                model_option,
+                thought_level,
+                thought_option,
+                mode,
+                mode_option,
+                auto_accept,
+            } = *boxed;
             let Ok(parsed_agent) = agent.trim().parse::<Agent>() else {
-                if let Some(inc) = incoming.take() {
-                    inc.respond(Response::error(
-                        ErrorCode::InvalidRequest,
-                        format!("Unknown agent: {agent}"),
-                    ));
-                }
+                sink.finish(
+                    Response::error(ErrorCode::InvalidRequest, format!("Unknown agent: {agent}")),
+                    cx,
+                );
                 return Err(());
             };
             let branch = branch.trim().to_owned();
@@ -337,12 +309,10 @@ fn start_dispatch(
                     });
                 crate::worktree::generated_branch_slug(seed)
             } else if let Err(error) = crate::worktree::validate_branch(&branch) {
-                if let Some(inc) = incoming.take() {
-                    inc.respond(Response::error(
-                        ErrorCode::InvalidRequest,
-                        error.to_string(),
-                    ));
-                }
+                sink.finish(
+                    Response::error(ErrorCode::InvalidRequest, error.to_string()),
+                    cx,
+                );
                 return Err(());
             } else {
                 branch
@@ -370,7 +340,7 @@ fn start_dispatch(
                     attachments: paths,
                     focus: request.focus,
                 },
-                incoming,
+                sink,
                 watches,
                 cx,
             );
@@ -530,7 +500,7 @@ fn dispatch_existing_chat(
     prompt: String,
     attachments: Vec<PathBuf>,
     focus: bool,
-    incoming: Option<socket::Incoming>,
+    sink: DispatchSink,
     watches: &mut Watches,
     cx: &mut App,
 ) {
@@ -550,9 +520,7 @@ fn dispatch_existing_chat(
     let target = match target_lookup {
         Ok(target) => target,
         Err(response) => {
-            if let Some(inc) = incoming {
-                inc.respond(response);
-            }
+            sink.finish(response, cx);
             return;
         }
     };
@@ -566,9 +534,7 @@ fn dispatch_existing_chat(
             .collect();
         let response =
             send_to_existing_chat(&caller, &host_id, &pane_id, prompt, resolved, focus, cx);
-        if let Some(inc) = incoming {
-            inc.respond(response);
-        }
+        sink.finish(response, cx);
         return;
     }
 
@@ -609,29 +575,7 @@ fn dispatch_existing_chat(
         }
     };
 
-    if let Some(inc) = incoming {
-        watches.add(
-            inc,
-            Duration::from_secs(DISPATCH_WAIT_SECONDS),
-            step,
-            Response::error(ErrorCode::Timeout, "Timed out uploading screenshots"),
-            cx,
-        );
-    } else {
-        // Offline inbox dispatch: wait for remote upload and send on the UI executor.
-        let timer = cx.background_executor().clone();
-        let deadline = Instant::now() + Duration::from_secs(DISPATCH_WAIT_SECONDS);
-        cx.spawn(async move |cx| {
-            while Instant::now() < deadline {
-                timer.timer(Duration::from_millis(100)).await;
-                let finished = cx.update(|cx| step(cx).is_some());
-                if finished {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
+    drive_async_dispatch(sink, step, "Timed out uploading screenshots", watches, cx);
 }
 
 fn send_to_existing_chat(
@@ -697,7 +641,7 @@ enum WorktreeStage {
 
 fn dispatch_new_worktree(
     job: NewWorktreeJob,
-    incoming: Option<socket::Incoming>,
+    sink: DispatchSink,
     watches: &mut Watches,
     cx: &mut App,
 ) {
@@ -714,9 +658,7 @@ fn dispatch_new_worktree(
     let target = match target_lookup {
         Ok(target) => target,
         Err(response) => {
-            if let Some(inc) = incoming {
-                inc.respond(response);
-            }
+            sink.finish(response, cx);
             return;
         }
     };
@@ -744,7 +686,7 @@ fn dispatch_new_worktree(
         .detach();
 
     let mut stage = WorktreeStage::WaitingGit { git_result };
-    let mut step = move |cx: &mut App| -> Option<Response> {
+    let step = move |cx: &mut App| -> Option<Response> {
         match &mut stage {
             WorktreeStage::WaitingGit { git_result } => {
                 let outcome = git_result
@@ -768,6 +710,8 @@ fn dispatch_new_worktree(
                         bring_forward(window, cx);
                     }
                     view.new_kept_chat_workspace_with_settings(
+                        &job.host_id,
+                        &target,
                         job.agent,
                         Some(&label),
                         PathBuf::from(&worktree_path),
@@ -867,31 +811,51 @@ fn dispatch_new_worktree(
         }
     };
 
-    if let Some(inc) = incoming {
-        watches.add(
-            inc,
-            Duration::from_secs(DISPATCH_WAIT_SECONDS),
-            step,
-            Response::error(
-                ErrorCode::Timeout,
-                "The new worktree or agent chat did not come up in time",
-            ),
-            cx,
-        );
-    } else {
-        // Offline inbox dispatch: poll on the UI executor until done or timeout.
-        let timer = cx.background_executor().clone();
-        let deadline = Instant::now() + Duration::from_secs(DISPATCH_WAIT_SECONDS);
-        cx.spawn(async move |cx| {
-            while Instant::now() < deadline {
-                timer.timer(Duration::from_millis(100)).await;
-                let finished = cx.update(|cx| step(cx).is_some());
-                if finished {
-                    break;
+    drive_async_dispatch(
+        sink,
+        step,
+        "The new worktree or agent chat did not come up in time",
+        watches,
+        cx,
+    );
+}
+
+fn drive_async_dispatch(
+    sink: DispatchSink,
+    mut step: impl FnMut(&mut App) -> Option<Response> + 'static,
+    timeout_message: &'static str,
+    watches: &mut Watches,
+    cx: &mut App,
+) {
+    match sink {
+        DispatchSink::Socket(inc) => {
+            watches.add(
+                inc,
+                Duration::from_secs(DISPATCH_WAIT_SECONDS),
+                step,
+                inbox::timeout_response(timeout_message),
+                cx,
+            );
+        }
+        DispatchSink::Inbox(inflight_path) => {
+            let timer = cx.background_executor().clone();
+            let deadline = Instant::now() + Duration::from_secs(DISPATCH_WAIT_SECONDS);
+            cx.spawn(async move |cx| {
+                while Instant::now() < deadline {
+                    timer.timer(Duration::from_millis(100)).await;
+                    let outcome = cx.update(|cx| step(cx));
+                    if let Some(response) = outcome {
+                        cx.update(|cx| DispatchSink::Inbox(inflight_path).finish(response, cx));
+                        return;
+                    }
                 }
-            }
-        })
-        .detach();
+                cx.update(|cx| {
+                    DispatchSink::Inbox(inflight_path)
+                        .finish(inbox::timeout_response(timeout_message), cx);
+                });
+            })
+            .detach();
+        }
     }
 }
 

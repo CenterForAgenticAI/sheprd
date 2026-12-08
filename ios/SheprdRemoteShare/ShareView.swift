@@ -120,10 +120,10 @@ struct ShareView: View {
                             Text("Project")
                             Spacer()
                             VStack(alignment: .trailing, spacing: 2) {
-                                Text(folderTitle(model.selectedProjectPath))
-                                    .foregroundStyle(model.selectedProjectPath.isEmpty ? .secondary : .primary)
-                                if !model.selectedProjectPath.isEmpty {
-                                    Text(model.selectedProjectPath)
+                                Text(folderTitle(model.effectiveProjectPath))
+                                    .foregroundStyle(model.effectiveProjectPath.isEmpty ? .secondary : .primary)
+                                if !model.effectiveProjectPath.isEmpty {
+                                    Text(model.effectiveProjectPath)
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)

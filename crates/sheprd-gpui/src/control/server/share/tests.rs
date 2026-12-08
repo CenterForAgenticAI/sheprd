@@ -148,7 +148,9 @@ fn persist_catalog_writes_private_atomic_file_and_reads_inbox() {
         assert_eq!(mode, 0o600);
     }
 
-    // Inbox reader loads valid JSON files, ignores malformed ones, and removes consumed files.
+    // Inbox claims valid JSON into inflight/, quarantines malformed JSON into failed/,
+    // removes delivered jobs only on completion, preserves failed jobs in failed/, and
+    // recovers leftover inflight/ files after restart.
     let inbox = dir.path().join(catalog::INBOX_DIR);
     std::fs::create_dir_all(&inbox).expect("mkdir inbox");
     let valid_req = DispatchRequest {
@@ -160,19 +162,51 @@ fn persist_catalog_writes_private_atomic_file_and_reads_inbox() {
         attachments: vec![],
         focus: true,
     };
+    let fail_req = DispatchRequest {
+        target: DispatchTarget::ExistingChat {
+            host_id: "local".into(),
+            pane_id: "p2".into(),
+        },
+        prompt: "Will fail".into(),
+        attachments: vec![],
+        focus: true,
+    };
     std::fs::write(
         inbox.join("001-valid.json"),
         serde_json::to_vec(&valid_req).expect("encode"),
     )
     .expect("write valid");
     std::fs::write(inbox.join("002-bad.json"), b"{not json").expect("write bad");
+    std::fs::write(
+        inbox.join("003-fail.json"),
+        serde_json::to_vec(&fail_req).expect("encode fail"),
+    )
+    .expect("write fail");
     std::fs::write(inbox.join("ignore.txt"), b"keep").expect("write txt");
 
-    let drained = read_inbox_files(&inbox);
-    assert_eq!(drained, vec![valid_req]);
-    assert!(!inbox.join("001-valid.json").exists());
-    assert!(!inbox.join("002-bad.json").exists());
+    let claimed = inbox::claim_inbox_files(&inbox);
+    assert_eq!(claimed.len(), 2);
+    assert_eq!(claimed[0].request, valid_req);
+    assert_eq!(claimed[1].request, fail_req);
+    // Valid files are staged in inflight/, malformed file is preserved in failed/.
+    assert!(claimed[0].inflight_path.exists());
+    assert!(claimed[1].inflight_path.exists());
+    assert!(inbox.join(inbox::FAILED_DIR).join("002-bad.json").exists());
     assert!(inbox.join("ignore.txt").exists());
+
+    // Delivery success removes the inflight file; failure moves it to failed/.
+    inbox::complete_delivered(&claimed[0].inflight_path);
+    assert!(!claimed[0].inflight_path.exists());
+    let quarantined = inbox::quarantine_failed(&claimed[1].inflight_path).expect("quarantine");
+    assert!(quarantined.exists());
+    assert!(!claimed[1].inflight_path.exists());
+
+    // Simulate a crash leaving a file in inflight/ and verify recovery moves it back.
+    let crashed = inbox.join(inbox::INFLIGHT_DIR).join("004-crash.json");
+    std::fs::write(&crashed, serde_json::to_vec(&valid_req).expect("encode")).expect("write");
+    inbox::recover_inflight(&inbox);
+    assert!(!crashed.exists());
+    assert!(inbox.join("004-crash.json").exists());
 }
 
 #[test]

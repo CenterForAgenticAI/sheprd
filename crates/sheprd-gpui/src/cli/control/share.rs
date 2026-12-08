@@ -2,7 +2,9 @@
 use super::{Args, CliError, unknown};
 use crate::{
     cli::args::utf8,
-    control::protocol::share::{DispatchRequest, DispatchTarget, MAX_SHARE_ATTACHMENTS},
+    control::protocol::share::{
+        DispatchRequest, DispatchTarget, MAX_SHARE_ATTACHMENTS, NewWorktreeTarget,
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,7 +13,7 @@ pub enum ShareCommand {
     Catalog,
     /// Creates a new worktree + ACP chat (or prompts an existing chat) with
     /// optional screenshot attachments and a prompt.
-    Dispatch(DispatchRequest),
+    Dispatch(Box<DispatchRequest>),
 }
 
 pub(super) fn share(args: &mut Args) -> Result<ShareCommand, CliError> {
@@ -82,7 +84,7 @@ fn dispatch(args: &mut Args) -> Result<ShareCommand, CliError> {
             } else {
                 project_path
             };
-            DispatchTarget::NewWorktree {
+            DispatchTarget::NewWorktree(Box::new(NewWorktreeTarget {
                 host_id,
                 project_path,
                 branch,
@@ -95,7 +97,7 @@ fn dispatch(args: &mut Args) -> Result<ShareCommand, CliError> {
                 mode,
                 mode_option,
                 auto_accept,
-            }
+            }))
         }
         (None, None) => {
             return Err(CliError::MissingArgument {
@@ -104,10 +106,10 @@ fn dispatch(args: &mut Args) -> Result<ShareCommand, CliError> {
             });
         }
     };
-    Ok(ShareCommand::Dispatch(DispatchRequest {
+    Ok(ShareCommand::Dispatch(Box::new(DispatchRequest {
         target,
         prompt,
         attachments,
         focus: !no_focus,
-    }))
+    })))
 }
