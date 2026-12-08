@@ -39,9 +39,10 @@ pub(crate) mod scrub;
 mod store;
 pub(crate) mod suspensions;
 
-pub use cli::{run_admit, run_apply, run_ask, run_checkpoint, run_scrub};
+pub(crate) use checkpoint::RetainedRemoval;
 #[cfg(all(test, unix))]
 use cli::{loopback_client_port, scrub_with};
+pub use cli::{run_admit, run_apply, run_ask, run_checkpoint, run_scrub};
 pub use error::{Error, Result};
 
 use crate::control::fleet::{
@@ -226,6 +227,13 @@ pub(crate) struct Inner {
     /// Highest sequence number this computer has signed in the fleet, so
     /// adopting a peer's checkpoint never reuses a sequence number.
     pub(crate) last_seq: u64,
+    /// Unacknowledged `Body::Remove` proofs retained across checkpoint pruning
+    /// so offline computers and plain hosts still receive them.
+    pub(crate) retained_removals: BTreeMap<OpId, RetainedRemoval>,
+    /// Retained `Body::Admit` proofs for live members that have not signed yet
+    /// (`seq == 0`), so delayed joins still verify their join signature across
+    /// checkpoints.
+    pub(crate) retained_admissions: BTreeMap<MemberId, Op>,
 }
 
 impl Fleet {
@@ -361,10 +369,10 @@ impl Fleet {
     /// keeps it. Blocking: it writes the log.
     pub(crate) fn sign(&self, body: Body, now_ms: u64) -> Result<Op> {
         let mut inner = self.inner();
-        let log = inner.log.as_ref().ok_or(Error::NoFleet)?;
-        let mut draft = log.clone();
+        let before = inner.log.as_ref().ok_or(Error::NoFleet)?.clone();
+        let mut draft = before.clone();
         let mut last_seq = inner.last_seq;
-        checkpoint::ensure_room_before_sign(
+        let pruned = checkpoint::ensure_room_before_sign(
             &mut draft,
             std::slice::from_ref(&body),
             self.me,
@@ -377,6 +385,11 @@ impl Fleet {
         match draft.insert(op.clone(), now_ms)? {
             Inserted::Applied | Inserted::Known => {}
             Inserted::Pending => return Err(Error::NotApplied),
+        }
+        if pruned {
+            checkpoint::retain_before_prune(&mut inner, &before, &draft, self.me);
+        } else {
+            checkpoint::gc_retained(&mut inner, &draft, self.me);
         }
         inner.last_seq = last_seq.max(op.unsigned().seq);
         inner.log = Some(draft);
@@ -399,12 +412,13 @@ impl Fleet {
         bodies: impl FnOnce(&Log) -> Vec<Body>,
     ) -> Result<Vec<Op>> {
         let mut inner = self.inner();
-        let (bodies, mut draft) = {
+        let (bodies, before) = {
             let log = inner.log.as_ref().ok_or(Error::NoFleet)?;
             (bodies(log), log.clone())
         };
+        let mut draft = before.clone();
         let mut last_seq = inner.last_seq;
-        checkpoint::ensure_room_before_sign(
+        let pruned = checkpoint::ensure_room_before_sign(
             &mut draft,
             &bodies,
             self.me,
@@ -423,12 +437,21 @@ impl Fleet {
             last_seq = last_seq.max(op.unsigned().seq);
             signed.push(op);
         }
+        let kept_removals = inner.retained_removals.clone();
+        let kept_admissions = inner.retained_admissions.clone();
+        if pruned {
+            checkpoint::retain_before_prune(&mut inner, &before, &draft, self.me);
+        } else {
+            checkpoint::gc_retained(&mut inner, &draft, self.me);
+        }
         let kept = inner.log.replace(draft);
         let kept_seq = std::mem::replace(&mut inner.last_seq, last_seq);
         if let Err(error) = self.save(&inner) {
             // Unsaved, so not kept: what is held matches the file.
             inner.log = kept;
             inner.last_seq = kept_seq;
+            inner.retained_removals = kept_removals;
+            inner.retained_admissions = kept_admissions;
             return Err(error);
         }
         drop(inner);
@@ -505,7 +528,7 @@ impl Fleet {
     /// [`Fleet::receive`] with an optional pruned checkpoint snapshot.
     pub(crate) fn receive_with_checkpoint(
         &self,
-        checkpoint: Option<(Op, Vec<u8>)>,
+        checkpoint: Option<sync::DecodedCheckpoint>,
         ops: Vec<Op>,
         now_ms: u64,
     ) -> Result<usize> {
@@ -537,7 +560,7 @@ impl Fleet {
     /// Returns `(refused, capacity_refused)`.
     fn receive_from(
         &self,
-        checkpoint: Option<(Op, Vec<u8>)>,
+        checkpoint: Option<sync::DecodedCheckpoint>,
         ops: Vec<Op>,
         caller: &[OpId],
         rejoin: Option<FleetId>,
@@ -561,8 +584,9 @@ impl Fleet {
                 return Err(Error::NoFleet);
             };
             let (results, full) = log.insert_all_checked(ops, now_ms);
-            let refused =
-                cp_refused + results.iter().filter(|(_, result)| result.is_err()).count();
+            let log_clone = log.clone();
+            checkpoint::gc_retained(&mut inner, &log_clone, self.me);
+            let refused = cp_refused + results.iter().filter(|(_, result)| result.is_err()).count();
             (refused, full)
         } else {
             let Some((log, refused)) =
@@ -587,7 +611,8 @@ impl Fleet {
         let after = inner.log.as_ref().map(|log| log.heads().to_vec());
         let after_root = inner.log.as_ref().and_then(|log| log.root().map(Op::id));
         // A suspension lifted or checkpoint adopted is a change too.
-        let changed = after != before || after_root != before_root || kept != Suspensions::of(&inner);
+        let changed =
+            after != before || after_root != before_root || kept != Suspensions::of(&inner);
         if changed || !inner.unconfirmed.is_empty() || !inner.folded.is_empty() || self.is_unsaved()
         {
             // What changed takes effect even if the write fails, which the
@@ -631,13 +656,13 @@ impl Fleet {
         }
         let heads = apply.heads()?;
         let ops = apply.ops()?;
-        let checkpoint = apply.checkpoint()?;
+        let checkpoint = apply.checkpoint_with_admissions()?;
         let peer = apply.peer.as_deref().map(sync::host).transpose()?;
         let named = match &apply.fleet {
             Some(named) => Some(sync::fleet(named)?),
             None => checkpoint
                 .as_ref()
-                .map(|(op, _)| op.unsigned().fleet)
+                .map(|cp| cp.op.unsigned().fleet)
                 .or_else(|| ops.first().map(joining::fleet_of)),
         };
         // With no log yet, a caller naming a fleet hands over that fleet
@@ -645,7 +670,7 @@ impl Fleet {
         // once signed a join for, say, never becomes this computer's log.
         let (checkpoint, ops) = match (&apply.fleet, named) {
             (Some(_), Some(named)) if self.inner().log.is_none() => (
-                checkpoint.filter(|(op, _)| op.unsigned().fleet == named),
+                checkpoint.filter(|cp| cp.op.unsigned().fleet == named),
                 ops.into_iter()
                     .filter(|op| joining::fleet_of(op) == named)
                     .collect(),
@@ -679,7 +704,12 @@ impl Fleet {
                 .map(|joining| &joining.log)
                 .ok_or(Error::NoFleet)?,
         };
-        Ok(sync::answer(log, &heads, refused).with_full(full))
+        let mut applied = sync::answer(log, &heads, refused).with_full(full);
+        if let Some(cp) = applied.checkpoint.take() {
+            applied.checkpoint =
+                Some(cp.with_admissions(checkpoint::encoded_admissions(&inner, log)));
+        }
+        Ok(applied)
     }
 
     /// Ages what waits on time alone, at `now_ms`: removals waiting for
@@ -819,12 +849,14 @@ impl Fleet {
             log,
             held,
             held_also,
+            retained_removals,
             ..
         } = &mut *inner;
         let Some(log) = log.as_ref() else {
             return Ok(());
         };
-        let ids: BTreeSet<OpId> = ids.into_iter().filter(|id| log.get(id).is_some()).collect();
+        let known_removal = |id: &OpId| log.get(id).is_some() || retained_removals.contains_key(id);
+        let ids: BTreeSet<OpId> = ids.into_iter().filter(known_removal).collect();
         if let Holder::Host(host) = peer {
             let kept = held_also.entry(host).or_default();
             for (id, member) in also.into_iter().filter(|(id, _)| ids.contains(id)) {
@@ -833,7 +865,7 @@ impl Fleet {
         }
         held.entry(peer).or_default().extend(ids);
         held.retain(|peer, ids| {
-            ids.retain(|id| log.get(id).is_some());
+            ids.retain(|id| log.get(id).is_some() || retained_removals.contains_key(id));
             while ids.len() > MAX_HELD_PER_PEER {
                 ids.pop_last();
             }
@@ -856,6 +888,9 @@ impl Fleet {
             });
             !kept.is_empty()
         });
+        if let Some(log_clone) = inner.log.clone() {
+            checkpoint::gc_retained(&mut inner, &log_clone, self.me);
+        }
         self.save(&inner)
     }
 

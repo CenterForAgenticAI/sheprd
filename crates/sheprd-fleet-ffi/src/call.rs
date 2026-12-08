@@ -403,12 +403,25 @@ fn decode(ops: &[String], max: usize) -> Result<Vec<Op>> {
     Ok(sync::decode_ops(ops)?)
 }
 
-/// What a peer whose heads are `heads` lacks: at most what one sync
-/// carries, and `more` when there is more.
+/// What a peer whose heads are `heads` lacks: an optional pruned checkpoint
+/// snapshot when the peer's heads predate our root, plus at most one sync's
+/// worth of operations, and `more` when there is more.
 fn missing(log: &Log, heads: &[OpId]) -> Value {
     let mut ops = Vec::new();
-    let mut bytes = 0;
+    let mut bytes = 0usize;
     let mut more = false;
+    let checkpoint = if log.needs_checkpoint_for(heads) {
+        if let Ok(Some((root, state))) = log.checkpoint_snapshot() {
+            bytes = bytes
+                .saturating_add(root.encode().len())
+                .saturating_add(state.len());
+            Some(sync::Checkpoint::encode(&root, &state))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     for op in log.missing_for(heads) {
         let encoded = op.encode();
         if ops.len() == MAX_SYNC_OPS || bytes + encoded.len() > sync::MAX_ANSWER_BYTES {
@@ -418,7 +431,13 @@ fn missing(log: &Log, heads: &[OpId]) -> Value {
         bytes += encoded.len();
         ops.push(sync::text(&encoded));
     }
-    json!({ "ops": ops, "more": more })
+    let mut out = json!({ "ops": ops, "more": more });
+    if let Some(checkpoint) = checkpoint
+        && let Ok(value) = serde_json::to_value(checkpoint)
+    {
+        out["checkpoint"] = value;
+    }
+    out
 }
 
 fn body(draft: Draft) -> Result<Body> {

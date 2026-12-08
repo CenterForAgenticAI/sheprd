@@ -1,11 +1,24 @@
-//! Automatic and on-demand fleet log checkpointing, pruning, and safe
-//! checkpoint adoption for the daemon.
+//! Automatic and on-demand fleet log checkpointing, pruning, retained removal
+//! and admission proofs, and safe checkpoint adoption (with atomic rebasing of
+//! this computer's own unseen operations) for the daemon.
 
-use super::{Error, Fleet, Inner, Result, suspensions};
+use super::{Error, Fleet, Holder, Inner, MAX_HELD_PER_PEER, Result, removals, suspensions};
 use crate::control::fleet::{
-    Body, Inserted, Kind, Log, MAX_CHECKPOINTS_PER_SIGNER, MemberId, Op, Unsigned,
+    Body, HostKind, Inserted, Kind, Log, MAX_CHECKPOINTS_PER_SIGNER, MAX_OPS, MemberId, Op,
+    Unsigned, access, sync,
 };
 use p256::ecdsa::SigningKey;
+use std::collections::BTreeSet;
+
+/// A signed `Body::Remove` operation retained after checkpoint pruning until
+/// every live computer member and plain host has acknowledged it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RetainedRemoval {
+    pub(crate) op: Op,
+    /// Additional members removed alongside the explicitly named targets, for
+    /// plain hosts' agents (`Message::Also`).
+    pub(crate) also: BTreeSet<MemberId>,
+}
 
 /// Whether `me` is a live computer member in `log` and therefore permitted to
 /// sign a checkpoint.
@@ -67,7 +80,8 @@ pub(super) fn checkpoint_log(
 /// Prepares `draft` before signing `bodies`: when `draft` is at capacity for
 /// `bodies` (or past the proactive threshold for a non-removal write) and this
 /// computer is a live computer member, checkpoints and prunes `draft` first so
-/// the newly signed operations land after the checkpoint root.
+/// the newly signed operations land after the checkpoint root. Returns whether
+/// `draft` was pruned.
 pub(super) fn ensure_room_before_sign(
     draft: &mut Log,
     bodies: &[Body],
@@ -75,24 +89,186 @@ pub(super) fn ensure_room_before_sign(
     key: &SigningKey,
     now_ms: u64,
     last_seq: &mut u64,
-) -> Result<()> {
+) -> Result<bool> {
     let all_removals = bodies.iter().all(|body| matches!(body, Body::Remove(_)));
     if all_removals || !can_checkpoint(draft, me) {
-        return Ok(());
+        return Ok(false);
     }
     if draft.would_overflow_for(bodies) || draft.needs_checkpoint() {
-        let _ = checkpoint_log(draft, me, key, now_ms, last_seq)?;
+        return checkpoint_log(draft, me, key, now_ms, last_seq);
     }
+    Ok(false)
+}
+
+/// Captures unacknowledged `Body::Remove` operations and pending-join
+/// `Body::Admit` proofs from `before` before replacing `inner.log` with a
+/// pruned log, then drops any retained entries that are already settled.
+pub(super) fn retain_before_prune(inner: &mut Inner, before: &Log, after: &Log, me: MemberId) {
+    let removed_by = before.removed_by().unwrap_or_default();
+    for op in before.ops() {
+        match op.body() {
+            Body::Remove(_) => {
+                if inner.retained_removals.len() >= MAX_HELD_PER_PEER
+                    && !inner.retained_removals.contains_key(&op.id())
+                {
+                    continue;
+                }
+                let also: BTreeSet<MemberId> = access::also(&removed_by, std::slice::from_ref(op))
+                    .into_iter()
+                    .map(|(_, member)| member)
+                    .collect();
+                inner
+                    .retained_removals
+                    .entry(op.id())
+                    .or_insert_with(|| RetainedRemoval {
+                        op: op.clone(),
+                        also,
+                    });
+            }
+            Body::Admit(admit) => {
+                let id = admit.bundle.id();
+                if after.state().members.get(&id).is_some_and(|m| m.seq == 0) {
+                    inner
+                        .retained_admissions
+                        .entry(id)
+                        .or_insert_with(|| op.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    gc_retained(inner, after, me);
+}
+
+/// Drops retained admission proofs whose member is no longer live or has
+/// already signed, and retained removal proofs that every live computer member
+/// and plain host has acknowledged.
+pub(super) fn gc_retained(inner: &mut Inner, log: &Log, me: MemberId) {
+    let state = log.state();
+    inner
+        .retained_admissions
+        .retain(|id, _| state.members.get(id).is_some_and(|member| member.seq == 0));
+    let live_members: Vec<Holder> = state
+        .members
+        .iter()
+        .filter(|(id, member)| **id != me && member.bundle.host.is_some())
+        .map(|(id, _)| Holder::Member(*id))
+        .collect();
+    let plain_hosts: Vec<_> = state
+        .hosts
+        .iter()
+        .filter(|(_, host)| host.intro.kind == HostKind::Agent)
+        .map(|(id, _)| *id)
+        .collect();
+    inner.retained_removals.retain(|id, retained| {
+        let member_needs = live_members
+            .iter()
+            .any(|holder| inner.held.get(holder).is_none_or(|held| !held.contains(id)));
+        if member_needs {
+            return true;
+        }
+        if retained.op.signer() != me || !access::for_agents(state, &retained.op) {
+            return false;
+        }
+        plain_hosts.iter().any(|host| {
+            let holder = Holder::Host(*host);
+            let missing_op = inner
+                .held
+                .get(&holder)
+                .is_none_or(|held| !held.contains(id));
+            let missing_also = !retained.also.is_empty()
+                && retained.also.iter().any(|member| {
+                    !inner
+                        .held_also
+                        .get(host)
+                        .and_then(|kept| kept.get(id))
+                        .is_some_and(|kept| kept.contains(member))
+                });
+            missing_op || missing_also
+        })
+    });
+}
+
+/// Verified retained `Body::Admit` operations to attach when sending a pruned
+/// checkpoint snapshot.
+pub(super) fn encoded_admissions(inner: &Inner, log: &Log) -> Vec<String> {
+    let state = log.state();
+    let ops: Vec<&Op> = inner
+        .retained_admissions
+        .iter()
+        .filter(|(id, _)| state.members.get(*id).is_some_and(|m| m.seq == 0))
+        .take(sync::MAX_CHECKPOINT_ADMISSIONS)
+        .map(|(_, op)| op)
+        .collect();
+    sync::encode_ops(ops)
+}
+
+/// Merges verified retained `Body::Admit` proofs carried alongside a checkpoint
+/// snapshot into `inner.retained_admissions`.
+pub(super) fn merge_admissions(inner: &mut Inner, log: &Log, admissions: Vec<Op>) {
+    for op in admissions {
+        let Body::Admit(admit) = op.body() else {
+            continue;
+        };
+        let id = admit.bundle.id();
+        if log.state().members.get(&id).is_some_and(|m| m.seq == 0)
+            && sync::admits_with_evidence(log, &id, std::slice::from_ref(&op))
+        {
+            inner.retained_admissions.entry(id).or_insert(op);
+        }
+    }
+}
+
+/// Re-signs one of this computer's own unseen operations onto `draft` after
+/// adopting a peer's checkpoint, skipping operations already superseded by
+/// `draft`'s state.
+fn rebase_own_op(
+    draft: &mut Log,
+    body: &Body,
+    me: MemberId,
+    key: &SigningKey,
+    now_ms: u64,
+    last_seq: &mut u64,
+) -> Result<()> {
+    let state = draft.state();
+    let skip = match body {
+        Body::Checkpoint(_) => true,
+        Body::HostRemove(host) => !state.hosts.contains_key(host),
+        Body::Admit(admit) => {
+            let id = admit.bundle.id();
+            state.members.contains_key(&id) || state.tombstones.contains(&id)
+        }
+        Body::Remove(remove) => remove.targets().all(|t| state.tombstones.contains(t)),
+        Body::HostSeen(seen) => state
+            .hosts
+            .get(&seen.record.host)
+            .is_none_or(|host| host.record.rev >= seen.record.rev),
+        Body::HostAdd(intro) => intro
+            .id()
+            .ok()
+            .is_some_and(|id| state.hosts.contains_key(&id)),
+        Body::Access(access) => {
+            !state.hosts.contains_key(&access.host) || !state.members.contains_key(&access.member)
+        }
+        Body::Link(link) => !state.hosts.contains_key(&link.host),
+        Body::Found(_) => true,
+        Body::Rotate(_) => false,
+    };
+    if skip {
+        return Ok(());
+    }
+    let op = draft_with_floor(draft, me, now_ms, body.clone(), *last_seq).sign(key)?;
+    match draft.insert(op.clone(), now_ms)? {
+        Inserted::Applied | Inserted::Known => {}
+        Inserted::Pending => return Err(Error::NotApplied),
+    }
+    *last_seq = (*last_seq).max(op.unsigned().seq);
     Ok(())
 }
 
 /// Highest sequence number `me` has used in `log`, across both `state` and `ops`.
 fn highest_seq(log: &Log, me: MemberId) -> u64 {
-    let from_state = log
-        .state()
-        .members
-        .get(&me)
-        .map_or(0, |member| member.seq);
+    let from_state = log.state().members.get(&me).map_or(0, |member| member.seq);
     let from_ops = log
         .ops()
         .filter(|op| op.signer() == me)
@@ -103,6 +279,12 @@ fn highest_seq(log: &Log, me: MemberId) -> u64 {
 }
 
 impl Fleet {
+    /// Encoded retained `Body::Admit` proofs to attach alongside a pruned
+    /// checkpoint snapshot.
+    pub(crate) fn retained_admissions_encoded(&self, inner: &Inner, log: &Log) -> Vec<String> {
+        encoded_admissions(inner, log)
+    }
+
     /// Signs a checkpoint covering the current log, prunes superseded history,
     /// and persists it. Returns `Ok(true)` if pruned, `Ok(false)` if the log
     /// already had no operations to compact. Blocking.
@@ -117,11 +299,19 @@ impl Fleet {
         if !pruned {
             return Ok(false);
         }
+        let kept_removals = inner.retained_removals.clone();
+        let kept_admissions = inner.retained_admissions.clone();
         let kept_log = inner.log.replace(draft);
         let kept_seq = std::mem::replace(&mut inner.last_seq, next_seq);
+        if let (Some(before), Some(after)) = (kept_log.as_ref(), inner.log.as_ref()) {
+            let after_clone = after.clone();
+            retain_before_prune(&mut inner, before, &after_clone, self.me);
+        }
         if let Err(error) = self.save(&inner) {
             inner.log = kept_log;
             inner.last_seq = kept_seq;
+            inner.retained_removals = kept_removals;
+            inner.retained_admissions = kept_admissions;
             return Err(error);
         }
         drop(inner);
@@ -141,10 +331,19 @@ impl Fleet {
         if suspensions::suspended(inner, log, now_ms).contains(&self.me) {
             return false;
         }
+        // While unacknowledged removals are still in-log and the log is not
+        // critically close to capacity, let `removals::flood` deliver them with
+        // full history first; once critically full (or on demand), pruning
+        // still retains the removal proofs in `retained_removals`.
+        if log.counted_ops().0 < MAX_OPS - 64 && removals::has_owed_in_log(inner, log, self.me) {
+            return false;
+        }
+        let before = log.clone();
         let mut draft = log.clone();
         let mut next_seq = inner.last_seq.max(highest_seq(&draft, self.me));
         match checkpoint_log(&mut draft, self.me, &self.key, now_ms, &mut next_seq) {
             Ok(true) => {
+                retain_before_prune(inner, &before, &draft, self.me);
                 inner.log = Some(draft);
                 inner.last_seq = next_seq;
                 true
@@ -158,17 +357,25 @@ impl Fleet {
     }
 
     /// Attempts to adopt an incoming checkpoint snapshot into an existing log.
-    /// Refuses checkpoints signed by currently suspended members and records
-    /// `inner.last_seq` before adoption so this computer never reuses a
-    /// sequence number. Returns `1` if the checkpoint was refused, `0`
-    /// otherwise.
+    ///
+    /// Refuses checkpoints signed by suspended members or that would drop any
+    /// other live member's verified operations (`Rotate`, `Access`,
+    /// `HostRemove`, `HostAdd`, `Link`, `Admit`, `Remove`). If only this
+    /// computer (`self.me`) has unseen operations in `log.ops()`, atomically
+    /// re-signs them onto the adopted checkpoint so no local change or access
+    /// denial is ever lost. Returns `1` if refused, `0` otherwise.
     pub(super) fn apply_incoming_checkpoint(
         &self,
         inner: &mut Inner,
-        checkpoint: Option<(Op, Vec<u8>)>,
+        checkpoint: Option<sync::DecodedCheckpoint>,
         now_ms: u64,
     ) -> usize {
-        let Some((cp, state)) = checkpoint else {
+        let Some(sync::DecodedCheckpoint {
+            op: cp,
+            state,
+            admissions,
+        }) = checkpoint
+        else {
             return 0;
         };
         let Some(log) = inner.log.as_ref() else {
@@ -177,17 +384,50 @@ impl Fleet {
         if suspensions::suspended(inner, log, now_ms).contains(&cp.signer()) {
             return 1;
         }
-        let our_seq = highest_seq(log, self.me);
-        let Some(log) = inner.log.as_mut() else {
+        // If we already hold this checkpoint in our DAG, prune locally if
+        // possible without touching concurrent operations.
+        if log.root().is_some_and(|root| root.id() == cp.id()) {
+            let log_clone = log.clone();
+            merge_admissions(inner, &log_clone, admissions);
             return 0;
-        };
-        match log.adopt_checkpoint(cp, &state, now_ms) {
-            Ok(true) => {
-                inner.last_seq = inner.last_seq.max(our_seq);
-                0
-            }
-            Ok(false) => 0,
-            Err(_) => 1,
         }
+        if log.get(&cp.id()).is_some() {
+            let before = log.clone();
+            let mut draft = log.clone();
+            if draft.prune(&cp.id()).is_ok() {
+                retain_before_prune(inner, &before, &draft, self.me);
+                merge_admissions(inner, &draft, admissions);
+                inner.log = Some(draft);
+            }
+            return 0;
+        }
+        let our_seq = highest_seq(log, self.me);
+        let plan = match log.plan_checkpoint_adoption(cp, &state, Some(self.me), now_ms) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return 0,
+            Err(_) => return 1,
+        };
+        let (mut next, own_ops) = plan;
+        let mut next_seq = inner.last_seq.max(our_seq);
+        for op in &own_ops {
+            if rebase_own_op(
+                &mut next,
+                op.body(),
+                self.me,
+                &self.key,
+                now_ms,
+                &mut next_seq,
+            )
+            .is_err()
+            {
+                return 1;
+            }
+        }
+        let before = log.clone();
+        retain_before_prune(inner, &before, &next, self.me);
+        merge_admissions(inner, &next, admissions);
+        inner.last_seq = next_seq;
+        inner.log = Some(next);
+        0
     }
 }

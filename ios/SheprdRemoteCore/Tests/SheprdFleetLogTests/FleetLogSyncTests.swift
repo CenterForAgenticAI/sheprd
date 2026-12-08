@@ -30,21 +30,29 @@ struct FleetLogSyncTests {
                     guard request.fleet == replica.fleet else { throw URLError(.badServerResponse) }
                     let now = Date(timeIntervalSince1970: 1_800_000_000)
                     if !self.ignoring.withLock({ $0 }) {
-                        replica = try replica.applying(request.ops, at: now)
+                        replica = try replica.applying(request.ops, checkpoint: request.checkpoint, at: now)
                     }
                     // The answer to a post is lost on its way back.
                     if self.offline.withLock({ $0 }) { throw URLError(.networkConnectionLost) }
                     let missing = try replica.missing(for: request.heads, at: now)
-                    let answer: [String: Any] = [
+                    var answer: [String: Any] = [
                         "fleet": replica.fleet, "heads": replica.status.heads, "ops": missing.ops,
                         "refused": replica.refused, "more": missing.more,
                     ]
+                    if let cp = missing.checkpoint {
+                        answer["checkpoint"] = ["op": cp.op, "state": cp.state]
+                    }
                     return try JSONSerialization.data(withJSONObject: answer)
                 }
             }
         }
 
-        struct Posted: Decodable { let fleet: String; let heads: [String]; let ops: [String] }
+        struct Posted: Decodable {
+            let fleet: String
+            let heads: [String]
+            let ops: [String]
+            let checkpoint: API.FleetCheckpoint?
+        }
     }
 
     @Test func aPhoneWithNoCopyStartsOneFromAnyComputer() async throws {

@@ -65,7 +65,7 @@ const MAX_SYNC_ROUNDS: usize = 32;
 pub(super) enum Asked {
     /// Answered for our fleet and proved with its CA to be one of our hosts
     /// (live or removed).
-    Fleet(Applied, String),
+    Fleet(Box<Applied>, String),
     /// Answered with no fleet yet, and proved with its CA to be one of our
     /// live hosts (never a removed one): its initial handover never landed.
     MissingLog(String),
@@ -111,7 +111,7 @@ pub(super) fn classify_answer_with(
     if theirs.fleet == fleet {
         let host = prove(&theirs, nonce, live_hosts).or_else(|| prove(&theirs, nonce, removed));
         return Ok(match host {
-            Some(host) => Asked::Fleet(theirs, host),
+            Some(host) => Asked::Fleet(Box::new(theirs), host),
             None => Asked::Unproven,
         });
     }
@@ -189,7 +189,7 @@ pub(super) fn follow_up_asked(
     proven: &str,
 ) -> Result<Result<Applied, Standing>, Error> {
     match result {
-        Ok(Asked::Fleet(next, again)) if again == proven => Ok(Ok(next)),
+        Ok(Asked::Fleet(next, again)) if again == proven => Ok(Ok(*next)),
         Ok(Asked::Fleet(_, _)) | Ok(Asked::MissingLog(_)) | Err(Error::NotInFleet) => {
             Ok(Err(Standing::Outside))
         }
@@ -651,7 +651,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     };
                     return Ok((standing, Vec::new(), Vec::new()));
                 }
-                Ok(Asked::Fleet(theirs, proven)) => (theirs, proven),
+                Ok(Asked::Fleet(theirs, proven)) => (*theirs, proven),
                 Err(error) => return Err(error),
             };
             proven_as = Some(proven.clone());

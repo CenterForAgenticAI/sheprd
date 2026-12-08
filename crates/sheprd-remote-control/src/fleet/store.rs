@@ -105,6 +105,22 @@ struct Peers {
     /// adopting a peer's checkpoint never causes a sequence number reuse.
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     last_seq: u64,
+    /// Unacknowledged `Body::Remove` operations retained across checkpoint
+    /// pruning so offline peers still receive them via background flood.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    retained_removals: BTreeMap<String, RetainedRemovalKept>,
+    /// Retained `Body::Admit` proofs for live members with `seq == 0` so
+    /// delayed joins can still complete after checkpoints prune the original
+    /// admission op.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    retained_admissions: BTreeMap<String, String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RetainedRemovalKept {
+    op: String,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    also: BTreeSet<String>,
 }
 
 /// `proven` holds only keys a session proved with the member's fleet key
@@ -284,6 +300,34 @@ pub(super) fn load(state_dir: &Path, now_ms: u64) -> Result<Inner> {
         folded_pending: BTreeSet::new(),
         unconfirmed: unconfirmed(&peers.unconfirmed)?,
         last_seq: peers.last_seq,
+        retained_removals: peers
+            .retained_removals
+            .iter()
+            .take(super::MAX_HELD_PER_PEER)
+            .filter_map(|(id, kept)| {
+                let id = OpId::from_hex(id)?;
+                let op = Op::decode(&sync::bytes(&kept.op).ok()?).ok()?;
+                if op.id() != id {
+                    return None;
+                }
+                let also = kept
+                    .also
+                    .iter()
+                    .filter_map(|m| MemberId::from_hex(m))
+                    .collect();
+                Some((id, super::RetainedRemoval { op, also }))
+            })
+            .collect(),
+        retained_admissions: peers
+            .retained_admissions
+            .iter()
+            .take(sync::MAX_CHECKPOINT_ADMISSIONS)
+            .filter_map(|(member, text)| {
+                let member = MemberId::from_hex(member)?;
+                let op = Op::decode(&sync::bytes(text).ok()?).ok()?;
+                Some((member, op))
+            })
+            .collect(),
     })
 }
 
@@ -728,6 +772,24 @@ fn write_peers(state_dir: &Path, inner: &Inner, suspensions: &Suspensions) -> Re
             .collect(),
         proven_version: PROVEN_VERSION,
         last_seq: inner.last_seq,
+        retained_removals: inner
+            .retained_removals
+            .iter()
+            .map(|(id, kept)| {
+                (
+                    id.to_string(),
+                    RetainedRemovalKept {
+                        op: sync::text(&kept.op.encode()),
+                        also: kept.also.iter().map(ToString::to_string).collect(),
+                    },
+                )
+            })
+            .collect(),
+        retained_admissions: inner
+            .retained_admissions
+            .iter()
+            .map(|(member, op)| (member.to_string(), sync::text(&op.encode())))
+            .collect(),
     };
     let json = serde_json::to_vec(&peers).map_err(|_| crate::desktop::Error::RecordFormat)?;
     write_private(&path(state_dir, PEERS), &json)?;
@@ -789,6 +851,7 @@ fn load_joining(state_dir: &Path, now_ms: u64) -> Result<BTreeMap<FleetId, Joini
                 Joining {
                     log,
                     touched_ms: now_ms,
+                    admissions: Vec::new(),
                 },
             );
         }

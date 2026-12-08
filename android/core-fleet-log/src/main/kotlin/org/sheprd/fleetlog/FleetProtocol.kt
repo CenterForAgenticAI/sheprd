@@ -130,12 +130,14 @@ data class FleetSyncRequest(
     val fleet: String,
     val heads: List<String> = emptyList(),
     val ops: List<String> = emptyList(),
+    val checkpoint: FleetCheckpoint? = null,
 )
 
 @Serializable
 data class FleetCheckpoint(
     val op: String,
     val state: String,
+    val admissions: List<String> = emptyList(),
 )
 
 @Serializable

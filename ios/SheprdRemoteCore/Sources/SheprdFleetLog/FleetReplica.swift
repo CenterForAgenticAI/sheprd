@@ -76,12 +76,15 @@ public struct FleetReplica: Sendable {
         return (merged, waiting)
     }
 
-    /// What a computer whose heads are `heads` lacks: one sync's worth,
-    /// and whether there is more.
-    public func missing(for heads: [String], at now: Date) throws -> (ops: [String], more: Bool) {
+    /// What a computer whose heads are `heads` lacks: an optional pruned
+    /// checkpoint snapshot when `heads` predate this copy's root, one sync's
+    /// worth of operations, and whether there is more.
+    public func missing(
+        for heads: [String], at now: Date
+    ) throws -> (ops: [String], more: Bool, checkpoint: API.FleetCheckpoint?) {
         let request = Request.Missing(fleet: fleet, log: Base64URL.encode(log), heads: heads, nowMs: Self.milliseconds(now))
         let answer = try JSONDecoder().decode(Missing.self, from: FleetLogFFI.call(request))
-        return (answer.ops, answer.more)
+        return (answer.ops, answer.more, answer.checkpoint)
     }
 
     /// Drafts one operation per body on this copy's own heads and this
@@ -161,7 +164,11 @@ public struct FleetReplica: Sendable {
     }
 
     private struct Removed: Decodable { let removed: Bool }
-    private struct Missing: Decodable { let ops: [String]; let more: Bool }
+    private struct Missing: Decodable {
+        let ops: [String]
+        let more: Bool
+        let checkpoint: API.FleetCheckpoint?
+    }
     private struct Salvaged: Decodable { let ops: [String] }
     private struct Drafts: Decodable { let drafts: [FleetDrafted] }
 

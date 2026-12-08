@@ -10,10 +10,16 @@ use super::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 
+pub use super::sync_checkpoint::{
+    Checkpoint, DecodedCheckpoint, MAX_CHECKPOINT_ADMISSIONS, admits_with_evidence,
+};
+
 /// The most operation bytes one answer carries before saying `more`.
 pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
-/// Base64url headroom for a single pruned checkpoint snapshot (`op` + `state`).
-const MAX_CHECKPOINT_WIRE_BYTES: usize = super::MAX_STATE / 3 * 4 + super::MAX_OP / 3 * 4 + 1024;
+/// Base64url headroom for a single pruned checkpoint snapshot (`op` + `state`
+/// + retained admission proofs).
+const MAX_CHECKPOINT_WIRE_BYTES: usize =
+    super::MAX_STATE / 3 * 4 + (MAX_CHECKPOINT_ADMISSIONS + 1) * (super::MAX_OP / 3 * 4 + 4) + 1024;
 /// The largest `fleet apply` request or answer read, including a checkpoint
 /// snapshot when a peer catches up from a pruned log.
 pub const MAX_REQUEST_BYTES: usize = MAX_CHECKPOINT_WIRE_BYTES + 2 * MAX_ANSWER_BYTES + 64 * 1024;
@@ -34,47 +40,6 @@ pub const MAX_SYNC_HEADS: usize = 64;
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
-}
-
-/// A pruned checkpoint operation and the canonical state bytes it commits to,
-/// both base64url-encoded, carried when a caller's heads predate the sender's
-/// pruned root.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct Checkpoint {
-    pub op: String,
-    pub state: String,
-}
-
-impl Checkpoint {
-    /// Encodes a checkpoint operation and its canonical state bytes.
-    #[must_use]
-    pub fn encode(root: &Op, state: &[u8]) -> Self {
-        Self {
-            op: URL_SAFE_NO_PAD.encode(root.encode()),
-            state: URL_SAFE_NO_PAD.encode(state),
-        }
-    }
-
-    /// Decodes the checkpoint operation and canonical state bytes, enforcing
-    /// [`super::MAX_OP`] and [`super::MAX_STATE`] before allocation.
-    pub fn decode(&self) -> Result<(Op, Vec<u8>)> {
-        if self.op.len() > super::MAX_OP / 3 * 4 + 4
-            || self.state.len() > super::MAX_STATE / 3 * 4 + 4
-        {
-            return Err(Error::Bounds);
-        }
-        let op_bytes = URL_SAFE_NO_PAD
-            .decode(&self.op)
-            .map_err(|_| Error::Encoding)?;
-        let op = Op::decode(&op_bytes)?;
-        let state = URL_SAFE_NO_PAD
-            .decode(&self.state)
-            .map_err(|_| Error::Encoding)?;
-        if state.len() > super::MAX_STATE {
-            return Err(Error::Bounds);
-        }
-        Ok((op, state))
-    }
 }
 
 /// One `fleet apply`: the caller's heads, so the answer carries what it
@@ -241,6 +206,23 @@ impl Apply {
     /// The checkpoint snapshot, read when present.
     pub fn checkpoint(&self) -> Result<Option<(Op, Vec<u8>)>> {
         self.checkpoint.as_ref().map(Checkpoint::decode).transpose()
+    }
+
+    /// The checkpoint snapshot and any retained admission proofs, read when
+    /// present.
+    pub fn checkpoint_with_admissions(&self) -> Result<Option<DecodedCheckpoint>> {
+        self.checkpoint
+            .as_ref()
+            .map(|cp| {
+                let (op, state) = cp.decode()?;
+                let admissions = cp.decode_admissions()?;
+                Ok(DecodedCheckpoint {
+                    op,
+                    state,
+                    admissions,
+                })
+            })
+            .transpose()
     }
 }
 

@@ -109,7 +109,10 @@ impl Log {
         let mut unsigned = self.draft(signer, issued_ms, Body::Checkpoint([0; 32]));
         let hash = if self.heads.len() <= MAX_PARENTS
             && unsigned.parents.len() == self.heads.len()
-            && self.heads.iter().all(|head| unsigned.parents.contains(head))
+            && self
+                .heads
+                .iter()
+                .all(|head| unsigned.parents.contains(head))
         {
             self.state.hash()?
         } else {
@@ -148,11 +151,14 @@ impl Log {
     }
 
     /// Safely adopts a peer's pruned checkpoint `(checkpoint, state)` at
-    /// `now_ms`. Returns `Ok(true)` if the log moved to the checkpoint,
-    /// `Ok(false)` if the checkpoint is already held, stale, or loses a
-    /// deterministic concurrent-checkpoint tie-break, and `Err(_)` if the
-    /// checkpoint is invalid, untrusted, resurrects a tombstone, or drops a
-    /// live removal.
+    /// `now_ms`.
+    ///
+    /// Adoption succeeds (`Ok(true)`) only when `checkpoint` is strictly newer
+    /// for its signer and its state causally covers every live member's state,
+    /// every held operation of every member still live in `checkpoint`, every
+    /// tombstone, every equivocation flag, and every live or verified-pending
+    /// removal held here—guaranteeing no verified `Access`, `Rotate`,
+    /// `HostAdd`, `HostRemove`, `Link`, `Admit`, or `Remove` is ever dropped.
     pub fn adopt_checkpoint(&mut self, checkpoint: Op, state: &[u8], now_ms: u64) -> Result<bool> {
         let id = checkpoint.id();
         if self.root.as_ref().is_some_and(|root| root.id() == id) {
@@ -164,6 +170,49 @@ impl Log {
                 Err(Error::Checkpoint) => Ok(false),
                 Err(error) => Err(error),
             };
+        }
+        let Some((next, _)) = self.validate_checkpoint_adoption(checkpoint, state, None, now_ms)?
+        else {
+            return Ok(false);
+        };
+        *self = next;
+        Ok(true)
+    }
+
+    /// Validates adopting `(checkpoint, state)` while allowing `rebase_signer`
+    /// (this computer itself) to have unseen operations in `self.ops` that the
+    /// caller will atomically re-sign on top of the returned `Log`.
+    ///
+    /// Every other member's operations, `self.base` (for all members including
+    /// `rebase_signer`), tombstones, equivocations, and live/verified-pending
+    /// removals must already be covered by `checkpoint`.
+    ///
+    /// Returns:
+    /// - `Ok(None)` when already at this root or stale (`seq <= our_signer.seq`),
+    /// - `Ok(Some((next, own_unseen_ops)))` with `rebase_signer`'s unseen
+    ///   non-checkpoint operations in topological order ready to re-sign, or
+    /// - `Err(_)` when the checkpoint is invalid, untrusted, or would drop
+    ///   unreconcilable state.
+    pub fn plan_checkpoint_adoption(
+        &self,
+        checkpoint: Op,
+        state: &[u8],
+        rebase_signer: Option<MemberId>,
+        now_ms: u64,
+    ) -> Result<Option<(Log, Vec<Op>)>> {
+        self.validate_checkpoint_adoption(checkpoint, state, rebase_signer, now_ms)
+    }
+
+    fn validate_checkpoint_adoption(
+        &self,
+        checkpoint: Op,
+        state: &[u8],
+        rebase_signer: Option<MemberId>,
+        now_ms: u64,
+    ) -> Result<Option<(Log, Vec<Op>)>> {
+        let id = checkpoint.id();
+        if self.root.as_ref().is_some_and(|root| root.id() == id) {
+            return Ok(None);
         }
         if checkpoint.unsigned().issued_ms > now_ms.saturating_add(MAX_SKEW_MS) {
             return Err(Error::Future);
@@ -185,35 +234,16 @@ impl Log {
         }
         root.verify(&our_signer.bundle.verifying_key()?)?;
         if root.unsigned().seq <= our_signer.seq {
-            return Ok(false);
-        }
-        if let Some(current_root) = self.root.as_ref() {
-            let saw_current = next
-                .base
-                .members
-                .get(&current_root.signer())
-                .is_some_and(|member| member.seq >= current_root.unsigned().seq)
-                || next.base.tombstones.contains(&current_root.signer());
-            if !saw_current {
-                let next_rank = (
-                    next.base.tombstones.len(),
-                    root.unsigned().issued_ms,
-                    root.id(),
-                );
-                let current_rank = (
-                    self.state.tombstones.len(),
-                    current_root.unsigned().issued_ms,
-                    current_root.id(),
-                );
-                if next_rank <= current_rank {
-                    return Ok(false);
-                }
-            }
+            return Ok(None);
         }
         // Never resurrect any tombstoned member.
         if self.state.tombstones.iter().any(|tombstone| {
             !next.state.tombstones.contains(tombstone) || next.state.members.contains_key(tombstone)
         }) {
+            return Err(Error::Checkpoint);
+        }
+        // Never clear an equivocation flag.
+        if !self.state.equivocating.is_subset(&next.state.equivocating) {
             return Err(Error::Checkpoint);
         }
         // Never drop an in-log or verified-pending removal signed by a member
@@ -235,7 +265,87 @@ impl Log {
         }) {
             return Err(Error::Checkpoint);
         }
-        *self = next;
-        Ok(true)
+        // Never drop any operation baked into `self.base` (which is no longer
+        // in `self.ops` and therefore cannot be rebased) or any live member's
+        // state other than `rebase_signer`.
+        for (member_id, base_member) in &self.base.members {
+            if next.state.tombstones.contains(member_id) {
+                continue;
+            }
+            let Some(next_member) = next.state.members.get(member_id) else {
+                return Err(Error::Checkpoint);
+            };
+            if next_member.seq < base_member.seq {
+                return Err(Error::Checkpoint);
+            }
+        }
+        for (member_id, our_member) in &self.state.members {
+            if next.state.tombstones.contains(member_id) {
+                continue;
+            }
+            let Some(next_member) = next.state.members.get(member_id) else {
+                // Allow a member admitted offline by `rebase_signer` that has
+                // not signed anything yet, provided its `Body::Admit` is still
+                // in `self.ops` and will be re-signed onto `next`.
+                let rebasable_admit = rebase_signer.is_some()
+                    && our_member.seq == 0
+                    && our_member.admitted_by == rebase_signer
+                    && self.ops.values().any(|op| {
+                        Some(op.signer()) == rebase_signer
+                            && matches!(op.body(), Body::Admit(admit) if admit.bundle.id() == *member_id)
+                    });
+                if rebasable_admit {
+                    continue;
+                }
+                return Err(Error::Checkpoint);
+            };
+            if Some(*member_id) != rebase_signer && next_member.seq < our_member.seq {
+                return Err(Error::Checkpoint);
+            }
+        }
+        // Check `access_rev` floor across `self.base` and every non-rebased
+        // operation so no third member's `Access` revision is ever rolled back.
+        let mut required_access_rev = self.base.access_rev;
+        for op in self.ops.values() {
+            if let Body::Access(access) = op.body()
+                && Some(op.signer()) != rebase_signer
+                && !next.state.tombstones.contains(&op.signer())
+            {
+                required_access_rev = required_access_rev.max(access.rev);
+            }
+        }
+        if next.state.access_rev < required_access_rev {
+            return Err(Error::Checkpoint);
+        }
+        // Collect every held operation not yet covered by `next`: any unseen
+        // operation from a live member other than `rebase_signer` refuses
+        // adoption; `rebase_signer`'s own unseen non-checkpoint operations are
+        // returned in graph order so the daemon can re-sign them atomically on
+        // top of `next`.
+        let mut own_unseen = Vec::new();
+        for op in self.missing_for(&[]) {
+            let signer = op.signer();
+            if next.state.tombstones.contains(&signer) {
+                continue;
+            }
+            let Some(next_member) = next.state.members.get(&signer) else {
+                // Signer is neither live nor tombstoned in `next`: only safe
+                // if this op was already voided / signer wasn't live in `self`.
+                if self.state.members.contains_key(&signer) {
+                    return Err(Error::Checkpoint);
+                }
+                continue;
+            };
+            if op.unsigned().seq <= next_member.seq {
+                continue;
+            }
+            if Some(signer) != rebase_signer {
+                return Err(Error::Checkpoint);
+            }
+            if !matches!(op.body(), Body::Checkpoint(_)) {
+                own_unseen.push(op.clone());
+            }
+        }
+        Ok(Some((next, own_unseen)))
     }
 }

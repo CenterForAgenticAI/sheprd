@@ -47,6 +47,7 @@ mod routes;
 pub mod saved;
 mod state;
 pub mod sync;
+mod sync_checkpoint;
 mod view;
 mod wire;
 

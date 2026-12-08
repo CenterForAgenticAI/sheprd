@@ -72,7 +72,10 @@ async fn full_log_auto_checkpoints_before_admit_and_joiner_syncs_from_checkpoint
     assert_eq!(a.ask(Ask::Found), Answer::Done);
     let now = now_ms();
     fill_log_to(&a, MAX_OPS, now);
-    assert_eq!(a.fleet.inner().log.as_ref().unwrap().counted_ops().0, MAX_OPS);
+    assert_eq!(
+        a.fleet.inner().log.as_ref().unwrap().counted_ops().0,
+        MAX_OPS
+    );
 
     // Admitting `b` onto a completely full 2,048-op log automatically
     // checkpoints & prunes BEFORE signing `Body::Admit`, so `Admit` lands
@@ -95,7 +98,11 @@ async fn full_log_auto_checkpoints_before_admit_and_joiner_syncs_from_checkpoint
         let inner = a.fleet.inner();
         let log = inner.log.as_ref().unwrap();
         assert!(log.root().is_some(), "full log should have been pruned");
-        assert_eq!(log.ops().count(), 1, "new Admit op must live after checkpoint root");
+        assert_eq!(
+            log.ops().count(),
+            1,
+            "new Admit op must live after checkpoint root"
+        );
     }
 
     // `b` joins by pulling from `a`'s pruned log via `Fleet::apply` (which
@@ -249,10 +256,7 @@ async fn suspended_signers_checkpoint_is_refused() {
 
     // `c` removes `a` on top of an op `b` does NOT have yet, so `b` holds
     // an unconfirmed suspension against `a`.
-    let missing_parent = c
-        .fleet
-        .sign(Body::HostAdd(plain_host(88)), now)
-        .unwrap();
+    let missing_parent = c.fleet.sign(Body::HostAdd(plain_host(88)), now).unwrap();
     let pending_removal = c
         .fleet
         .sign(
@@ -313,4 +317,272 @@ async fn run_checkpoint_works_offline_and_idempotently() {
 
     // Second call with 0 ops is a no-op (`false`).
     assert!(!run_checkpoint(&dir).unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn checkpoint_replay_preserves_local_changes_and_refuses_dropping_third_party_ops() {
+    let (a, b, c) = idle().await;
+    let now = now_ms();
+    let fleet_id = a.view().fleet;
+
+    // Add a shared host visible to all three peers.
+    let shared = plain_host(42);
+    let shared_id = shared.id().unwrap();
+    a.ask(Ask::AddHost {
+        intro: sync::text(&shared.to_bytes().unwrap()),
+        deny: Vec::new(),
+    });
+    for node in [&b, &c] {
+        node.fleet.receive(a.ops(), now).unwrap();
+    }
+
+    // While `a` does not see `b`, `b` denies `c` on `shared`, rotates its own
+    // SSH key, and adds a new host `offline_host`.
+    let offline_host = plain_host(43);
+    let offline_host_id = offline_host.id().unwrap();
+    b.ask(Ask::Access {
+        host: shared_id.to_string(),
+        member: c.me(),
+        allow: false,
+    });
+    let mut rotated = b.fleet.inner().log.as_ref().unwrap().state().members[&b.fleet.me()]
+        .bundle
+        .clone();
+    rotated.ssh = Some(format!(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{}",
+        "Z".repeat(43)
+    ));
+    let rotated_ssh = rotated.ssh.clone();
+    b.fleet.sign(Body::Rotate(rotated), now).unwrap();
+    b.ask(Ask::AddHost {
+        intro: sync::text(&offline_host.to_bytes().unwrap()),
+        deny: Vec::new(),
+    });
+
+    // `a` checkpoints without seeing `b`'s ops, and sends its checkpoint to `b`.
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    let (cp, state) = a
+        .fleet
+        .inner()
+        .log
+        .as_ref()
+        .unwrap()
+        .checkpoint_snapshot()
+        .unwrap()
+        .unwrap();
+    let applied = b
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                checkpoint: Some(sync::Checkpoint::encode(&cp, &state)),
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(applied.refused, 0);
+    {
+        let inner = b.fleet.inner();
+        let log = inner.log.as_ref().unwrap();
+        assert_eq!(log.root().map(Op::id), Some(cp.id()));
+        // Every single local change of `b` survived on top of `a`'s checkpoint!
+        assert!(!log.state().allowed(&shared_id, &c.fleet.me()));
+        assert_eq!(log.state().members[&b.fleet.me()].bundle.ssh, rotated_ssh);
+        assert!(log.state().hosts.contains_key(&offline_host_id));
+    }
+
+    // Now test a third member's unseen op: `b` denies `a` on `shared` and sends
+    // that op to `c` (so `c` holds an unseen `Access` deny signed by `b`, whose
+    // key `c` does not have). When `a` sends `a`'s older checkpoint to `c`,
+    // `c` MUST refuse it and keep `b`'s deny intact.
+    let deny_a = b
+        .fleet
+        .sign(
+            Body::Access(crate::control::fleet::Access {
+                host: shared_id,
+                member: a.fleet.me(),
+                allow: false,
+                rev: 1,
+            }),
+            now,
+        )
+        .unwrap();
+    // Deliver a fresh `Access` deny signed by `b` on `c`'s pre-checkpoint log.
+    let (a2, b2, c2) = idle().await;
+    let h2 = plain_host(44);
+    let h2_id = h2.id().unwrap();
+    a2.ask(Ask::AddHost {
+        intro: sync::text(&h2.to_bytes().unwrap()),
+        deny: Vec::new(),
+    });
+    for node in [&b2, &c2] {
+        node.fleet.receive(a2.ops(), now).unwrap();
+    }
+    let _ = deny_a;
+    let b2_deny = b2
+        .fleet
+        .sign(
+            Body::Access(crate::control::fleet::Access {
+                host: h2_id,
+                member: a2.fleet.me(),
+                allow: false,
+                rev: 1,
+            }),
+            now,
+        )
+        .unwrap();
+    c2.fleet.receive(vec![b2_deny], now).unwrap();
+    assert!(
+        !c2.fleet
+            .inner()
+            .log
+            .as_ref()
+            .unwrap()
+            .state()
+            .allowed(&h2_id, &a2.fleet.me())
+    );
+
+    assert_eq!(a2.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    let (cp2, state2) = a2
+        .fleet
+        .inner()
+        .log
+        .as_ref()
+        .unwrap()
+        .checkpoint_snapshot()
+        .unwrap()
+        .unwrap();
+    let refused = c2
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(a2.view().fleet),
+                checkpoint: Some(sync::Checkpoint::encode(&cp2, &state2)),
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(refused.refused, 1);
+    assert!(c2.fleet.inner().log.as_ref().unwrap().root().is_none());
+    assert!(
+        !c2.fleet
+            .inner()
+            .log
+            .as_ref()
+            .unwrap()
+            .state()
+            .allowed(&h2_id, &a2.fleet.me())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn offline_computer_still_owed_removal_after_checkpoint_prunes_log() {
+    let (a, b, c) = idle().await;
+    let now = now_ms();
+
+    // `a` removes `c` while `b` is offline, then `a` checkpoints & prunes.
+    let removal = a
+        .fleet
+        .sign(
+            Body::Remove(Remove {
+                member: c.fleet.me(),
+                also_members: Vec::new(),
+                also_hosts: Vec::new(),
+                reason: Reason::Compromised,
+            }),
+            now,
+        )
+        .unwrap();
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    assert_eq!(a.fleet.inner().log.as_ref().unwrap().ops().count(), 0);
+
+    // Even with `log.ops()` empty, `removals::owed` STILL owes `removal` to `b`!
+    let owed = removals::owed(&a.fleet);
+    assert!(owed.iter().any(
+        |(holder, _, ops, _)| *holder == Holder::Member(b.fleet.me())
+            && ops.iter().any(|op| op.id() == removal.id())
+    ));
+
+    // Retained removal survives reloading from disk.
+    let reloaded = Fleet::load(a.dir.path(), now).unwrap();
+    let owed_reloaded = removals::owed(&reloaded);
+    assert!(owed_reloaded.iter().any(|(holder, _, ops, _)| *holder
+        == Holder::Member(b.fleet.me())
+        && ops.iter().any(|op| op.id() == removal.id())));
+
+    // Once `b` acknowledges the removal, it is garbage-collected.
+    a.fleet
+        .held(Holder::Member(b.fleet.me()), [removal.id()], [])
+        .unwrap();
+    assert!(removals::owed(&a.fleet).is_empty());
+    assert!(a.fleet.inner().retained_removals.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delayed_join_completes_after_multiple_checkpoints_prune_admit() {
+    let (http, _, _) = relay().await;
+    let (a, b) = (Node::new(http, 1).await, Node::new(http, 2).await);
+    assert_eq!(a.ask(Ask::Found), Answer::Done);
+    let now = now_ms();
+    let fleet_id = a.view().fleet;
+
+    // `a` admits `b`, then checkpoints TWICE before `b` ever receives the log,
+    // pruning `Body::Admit(b)` completely out of `a.ops()`.
+    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+        fleet: fleet_id.clone(),
+    }) else {
+        panic!("no bundle");
+    };
+    assert_eq!(
+        a.ask(Ask::Admit {
+            bundle,
+            signature,
+            method: Method::Ssh,
+        }),
+        Answer::Done
+    );
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    a.ask(Ask::AddHost {
+        intro: sync::text(&plain_host(91).to_bytes().unwrap()),
+        deny: Vec::new(),
+    });
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    assert_eq!(a.fleet.inner().log.as_ref().unwrap().ops().count(), 0);
+
+    // Delayed join: `b` pulls from `a`'s pruned log and completes joining via
+    // the retained `Body::Admit` proof carried on `checkpoint.admissions`.
+    let from_a = a
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert!(
+        from_a
+            .checkpoint
+            .as_ref()
+            .is_some_and(|cp| !cp.admissions.is_empty())
+    );
+    let applied = b
+        .fleet
+        .apply(
+            &Apply {
+                fleet: Some(fleet_id.clone()),
+                heads: from_a.heads,
+                ops: from_a.ops,
+                checkpoint: from_a.checkpoint,
+                ..Apply::default()
+            },
+            now,
+        )
+        .unwrap();
+    assert_eq!(applied.refused, 0);
+    assert_eq!(b.view().fleet, fleet_id);
+    assert!(b.view().members.iter().any(|m| m.id == b.me()));
 }

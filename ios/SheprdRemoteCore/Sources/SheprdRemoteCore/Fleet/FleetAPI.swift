@@ -262,6 +262,16 @@ extension API {
         public let fleet: String
         public let heads: [String]
         public let ops: [String]
+        /// Optional pruned checkpoint snapshot forwarded when the computer
+        /// lacks this phone's pruned root.
+        public let checkpoint: FleetCheckpoint?
+
+        public init(fleet: String, heads: [String], ops: [String], checkpoint: FleetCheckpoint? = nil) {
+            self.fleet = fleet
+            self.heads = heads
+            self.ops = ops
+            self.checkpoint = checkpoint
+        }
     }
 
     /// A pruned checkpoint operation and the canonical state bytes it commits
@@ -269,10 +279,12 @@ extension API {
     public struct FleetCheckpoint: Codable, Equatable, Sendable {
         public let op: String
         public let state: String
+        public let admissions: [String]?
 
-        public init(op: String, state: String) {
+        public init(op: String, state: String, admissions: [String]? = nil) {
             self.op = op
             self.state = state
+            self.admissions = admissions
         }
     }
 

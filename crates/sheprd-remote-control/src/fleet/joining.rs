@@ -7,7 +7,7 @@
 //! None grants anything until it admits this computer, or shares it as a
 //! host the fleet holds; then it becomes the log and the rest are dropped.
 
-use super::{Error, Fleet, Inner, Result, Scrubbed, store};
+use super::{Error, Fleet, Inner, Result, Scrubbed, checkpoint, store};
 use crate::control::fleet::{Body, FleetId, Log, Op, OpId, sync};
 use std::{collections::BTreeMap, sync::atomic::Ordering};
 
@@ -20,6 +20,10 @@ pub(crate) struct Joining {
     pub(crate) log: Log,
     /// When an operation last arrived for it, or the daemon loaded it.
     pub(crate) touched_ms: u64,
+    /// Retained `Body::Admit` operations received alongside a pruned
+    /// checkpoint snapshot while joining, so delayed joins still verify the
+    /// joiner's own signature.
+    pub(crate) admissions: Vec<Op>,
 }
 
 /// The fleet `op` belongs to: the one it founds, or the one it names.
@@ -34,6 +38,7 @@ pub(crate) fn fleet_of(op: &Op) -> FleetId {
 #[derive(Default)]
 struct FleetParts {
     checkpoint: Option<(Op, Vec<u8>)>,
+    admissions: Vec<Op>,
     ops: Vec<Op>,
 }
 
@@ -51,23 +56,38 @@ impl Fleet {
     pub(super) fn join_parts(
         &self,
         inner: &mut Inner,
-        checkpoint: Option<(Op, Vec<u8>)>,
+        checkpoint: Option<sync::DecodedCheckpoint>,
         ops: Vec<Op>,
         caller: &[OpId],
         rejoin: Option<FleetId>,
         now_ms: u64,
     ) -> Result<Option<(Log, usize)>> {
         let mut by_fleet: BTreeMap<FleetId, FleetParts> = BTreeMap::new();
-        if let Some((cp, state)) = checkpoint {
+        if let Some(sync::DecodedCheckpoint {
+            op: cp,
+            state,
+            admissions,
+        }) = checkpoint
+        {
             let fleet = cp.unsigned().fleet;
-            by_fleet.entry(fleet).or_default().checkpoint = Some((cp, state));
+            let entry = by_fleet.entry(fleet).or_default();
+            entry.checkpoint = Some((cp, state));
+            entry.admissions = admissions;
         }
         for op in ops {
             by_fleet.entry(fleet_of(&op)).or_default().ops.push(op);
         }
         let mut refused = BTreeMap::new();
         let mut approve_host = None;
-        for (fleet, FleetParts { checkpoint, ops }) in by_fleet {
+        for (
+            fleet,
+            FleetParts {
+                checkpoint,
+                admissions,
+                ops,
+            },
+        ) in by_fleet
+        {
             let explicit_host = rejoin == Some(fleet);
             let blocked = inner
                 .scrubbed
@@ -77,18 +97,33 @@ impl Fleet {
                 continue;
             }
             let count = ops.len() + usize::from(checkpoint.is_some());
-            let kept = inner.joining.remove(&fleet).map(|joining| joining.log);
+            let prev = inner.joining.remove(&fleet);
+            let mut kept_admissions = prev
+                .as_ref()
+                .map(|j| j.admissions.clone())
+                .unwrap_or_default();
+            let kept = prev.map(|joining| joining.log);
             match join(kept, checkpoint, ops, now_ms) {
                 Ok((log, failed)) => {
                     refused.insert(fleet, failed);
                     if explicit_host && blocked {
                         approve_host = Some(fleet);
                     }
+                    for op in admissions {
+                        if kept_admissions.len() < sync::MAX_CHECKPOINT_ADMISSIONS
+                            && !kept_admissions
+                                .iter()
+                                .any(|existing| existing.id() == op.id())
+                        {
+                            kept_admissions.push(op);
+                        }
+                    }
                     inner.joining.insert(
                         fleet,
                         Joining {
                             log,
                             touched_ms: now_ms,
+                            admissions: kept_admissions,
                         },
                     );
                 }
@@ -118,7 +153,9 @@ impl Fleet {
                     .scrubbed
                     .is_some_and(|scrubbed| scrubbed.blocks_member(**fleet))
             })
-            .find(|(_, joining)| sync::admits(&joining.log, &self.me))
+            .find(|(_, joining)| {
+                sync::admits_with_evidence(&joining.log, &self.me, &joining.admissions)
+            })
             .map(|(fleet, _)| (*fleet, false));
         let shared = || {
             inner
@@ -160,6 +197,7 @@ impl Fleet {
             store::save_hosted(&self.state_dir, &fleet.to_string())?;
             self.hosted.store(true, Ordering::SeqCst);
         }
+        checkpoint::merge_admissions(inner, &joining.log, joining.admissions);
         Ok(Some((
             joining.log,
             refused.get(&fleet).copied().unwrap_or(0),

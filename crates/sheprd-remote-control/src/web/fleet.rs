@@ -40,9 +40,9 @@ pub(super) const MAX_SYNC_OPS: usize = 64;
 pub(super) const MAX_SYNC_BYTES: usize = sync::MAX_ANSWER_BYTES;
 /// Heads one sync may name.
 pub(super) const MAX_HEADS: usize = sync::MAX_HEADS;
-/// The largest sync body: its operations in base64url, and JSON around
-/// them.
-pub(super) const MAX_SYNC_BODY: usize = MAX_SYNC_BYTES * 4 / 3 + 32 * 1024;
+/// The largest sync body: its operations (and an optional pruned checkpoint
+/// snapshot forwarded by a phone) in base64url, and JSON around them.
+pub(super) const MAX_SYNC_BODY: usize = sync::MAX_REQUEST_BYTES;
 /// The largest join body: one bundle and a signature.
 pub(super) const MAX_JOIN_BODY: usize = 2 * MAX_OP;
 
@@ -117,7 +117,9 @@ pub(super) async fn sync(
     }
     let heads = apply.heads().map_err(crate::fleet::Error::from)?;
     let ops = apply.ops().map_err(crate::fleet::Error::from)?;
-    let checkpoint = apply.checkpoint().map_err(crate::fleet::Error::from)?;
+    let checkpoint = apply
+        .checkpoint_with_admissions()
+        .map_err(crate::fleet::Error::from)?;
     if ops.iter().map(|op| op.encode().len()).sum::<usize>() > MAX_SYNC_BYTES {
         return Err(ApiError::Invalid("too many operations in one sync"));
     }
@@ -141,7 +143,12 @@ pub(super) async fn sync(
         }
         let inner = fleet.inner();
         let log = inner.log.as_ref().ok_or(crate::fleet::Error::NoFleet)?;
-        Ok(sync::answer(log, &heads, refused))
+        let mut applied = sync::answer(log, &heads, refused);
+        if let Some(cp) = applied.checkpoint.take() {
+            applied.checkpoint =
+                Some(cp.with_admissions(fleet.retained_admissions_encoded(&inner, log)));
+        }
+        Ok(applied)
     })
     .await
 }

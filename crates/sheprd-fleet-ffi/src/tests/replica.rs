@@ -416,4 +416,32 @@ fn a_phone_bootstraps_and_adopts_pruned_checkpoints() {
         "now_ms": NOW,
     }));
     assert_eq!(rejected["refused"], 1);
+
+    // 4. Phone can forward its pruned checkpoint + post-checkpoint ops to a
+    //    computer whose heads predate the checkpoint root via `Call::Missing`,
+    //    and omits the checkpoint once that computer names the root.
+    let old_heads: Vec<String> = old_replica["status"]["heads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h.as_str().unwrap().to_owned())
+        .collect();
+    let exported = ok(&json!({
+        "call": "missing",
+        "fleet": fleet.fleet(),
+        "log": log_of(&fresh),
+        "heads": old_heads,
+        "now_ms": NOW,
+    }));
+    assert!(exported["checkpoint"].is_object());
+    assert_eq!(exported["ops"].as_array().unwrap().len(), 1);
+    let exported_after_root = ok(&json!({
+        "call": "missing",
+        "fleet": fleet.fleet(),
+        "log": log_of(&fresh),
+        "heads": [cp_id.to_string()],
+        "now_ms": NOW,
+    }));
+    assert!(exported_after_root.get("checkpoint").is_none());
+    assert_eq!(exported_after_root["ops"].as_array().unwrap().len(), 1);
 }

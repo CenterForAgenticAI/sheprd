@@ -19,6 +19,8 @@ public enum FleetLogSync {
     public static let maxCheckpointOpText = 16 * 1024 / 3 * 4 + 4
     /// Maximum base64url length of a checkpoint state (`MAX_STATE = 8 MiB`).
     public static let maxCheckpointStateText = 8 * 1024 * 1024 / 3 * 4 + 4
+    /// Maximum retained admission proofs carried beside a checkpoint snapshot.
+    public static let maxCheckpointAdmissions = 32
 
     public struct Outcome: Sendable {
         public let replica: FleetReplica
@@ -125,10 +127,13 @@ public enum FleetLogSync {
         var pushFrontier = Frontier()
         pushFrontier.merge(heads)
         for _ in 0..<maxRounds {
-            let (ops, more) = try replica.missing(for: pushFrontier.bounded(), at: now())
-            guard !ops.isEmpty else { break }
-            let progressed = pushFrontier.advance(ops)
-            let answer = try await client.sync(ops, heads: replica.known, fleet: fleet)
+            let (ops, more, checkpoint) = try replica.missing(for: pushFrontier.bounded(), at: now())
+            guard !ops.isEmpty || checkpoint != nil else { break }
+            let cpProgressed = pushFrontier.advance(checkpoint: checkpoint)
+            let progressed = pushFrontier.advance(ops) || cpProgressed
+            let answer = try await client.sync(
+                ops, heads: replica.known, fleet: fleet, checkpoint: checkpoint
+            )
             try check(answer, fleet: fleet)
             refused += answer.refused
             replica = try replica.applying(answer.ops, checkpoint: answer.checkpoint, at: now())
@@ -141,9 +146,14 @@ public enum FleetLogSync {
         heads = try await pull(fleet: fleet, me: me, into: &pulled, from: client, now: now, rounds: maxRounds)
         let final = pulled ?? replica
         let left = try final.missing(for: heads, at: now())
-        let undelivered = left.more || left.ops.contains { text in
-            Base64URL.decode(text).flatMap { try? Fleet.Op.decode($0) }?.signer.hexString == me.lowercased()
+        let hasMine: ([String]) -> Bool = { list in
+            list.contains { text in
+                Base64URL.decode(text).flatMap { try? Fleet.Op.decode($0) }?.signer.hexString == me.lowercased()
+            }
         }
+        let undelivered = left.more
+            || hasMine(left.ops)
+            || (left.checkpoint != nil && hasMine((try? final.missing(for: [], at: now()).ops) ?? []))
         return Outcome(replica: final, heads: heads, refused: refused, undelivered: undelivered)
     }
 
@@ -188,8 +198,11 @@ public enum FleetLogSync {
               answer.ops.reduce(0, { $0 + $1.utf8.count }) <= maxAnswerText
         else { throw FleetLogSyncError.bounds }
         if let checkpoint = answer.checkpoint {
+            let admissions = checkpoint.admissions ?? []
             guard checkpoint.op.utf8.count <= maxCheckpointOpText,
-                  checkpoint.state.utf8.count <= maxCheckpointStateText
+                  checkpoint.state.utf8.count <= maxCheckpointStateText,
+                  admissions.count <= maxCheckpointAdmissions,
+                  admissions.allSatisfy({ $0.utf8.count <= maxCheckpointOpText })
             else { throw FleetLogSyncError.bounds }
         }
     }
