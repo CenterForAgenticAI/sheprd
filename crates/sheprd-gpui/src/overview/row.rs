@@ -150,9 +150,16 @@ impl SheprdWindow {
                     .children(status_hint),
             )
             .when(medium, |line| {
+                let place_width = if self.viewport_width >= 1100. {
+                    260.
+                } else if wide {
+                    210.
+                } else {
+                    150.
+                };
                 line.child(
                     div()
-                        .w(px(if wide { 210. } else { 150. }))
+                        .w(px(place_width))
                         .flex_none()
                         .overflow_hidden()
                         .text_size(look.small())
@@ -664,7 +671,8 @@ pub(super) fn place_parts(look: &Look, row: &Row, host: bool) -> Div {
         Some(Checkout::Linked(name)) => {
             line = line.child(separator()).child(
                 look.mono(name.clone())
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .text_color(rgb(theme.ink(theme.palette[4]))),
             );
         }

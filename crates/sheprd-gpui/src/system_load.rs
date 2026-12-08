@@ -36,9 +36,9 @@ pub(crate) use sample::Sample;
 // Tests elsewhere build samples with a GPU or disk.
 #[cfg(test)]
 pub(crate) use gpu::Gpu;
-#[cfg(test)]
+#[cfg(any(test, feature = "integration-test"))]
 pub(crate) use sample::Disk;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "integration-test")))]
 use sample::Disk;
 pub(crate) use sample::Memory;
 use sample::{Os, Ticks};
@@ -480,7 +480,7 @@ impl SystemLoad {
 
     /// Records `sample` for `host` as if its worker had answered; no worker
     /// is started for it.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "integration-test"))]
     pub fn record(&mut self, host: Host, sample: Sample) {
         self.monitors
             .entry(host)

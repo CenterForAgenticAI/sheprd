@@ -35,6 +35,8 @@ mod inputs;
 mod inspector;
 mod marks;
 mod model;
+#[cfg(feature = "integration-test")]
+pub(crate) mod native;
 mod notes;
 mod place;
 mod presets;
