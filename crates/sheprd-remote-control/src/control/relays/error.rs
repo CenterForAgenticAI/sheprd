@@ -8,6 +8,8 @@ pub enum Error {
         #[source]
         source: sheprd_relay::endpoint::Error,
     },
+    #[error("a listen token requires an https relay")]
+    InsecureToken,
     #[error("the source name is empty or too long")]
     Source,
     #[error("a relay's listen token is 16 to 255 characters, without spaces")]

@@ -1,6 +1,7 @@
 use crate::{
-    AgentStatus, CursorState, Error, FrameData, PaneSurfacePatchRow, Result, ScrollMetrics,
-    SurfaceGraphicsScene,
+    AgentStatus, CursorState, Error, FrameData, PaneSurfacePatchRow, ProgramStatus, PromptMark,
+    Result, ResumeReport, ScrollMetrics, SurfaceGraphicsScene, TerminalNotification,
+    TerminalProgress, WorkingDirectory,
 };
 use std::{collections::BTreeMap, fmt, path::PathBuf};
 
@@ -70,6 +71,14 @@ impl TerminalId {
                     _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
                 })
         })
+    }
+
+    /// Whether the address names a Rex block (`rex:<session_id>:<block_id>`),
+    /// independently of whether the `rex` feature is enabled in this build.
+    pub fn is_rex(&self) -> bool {
+        self.0
+            .strip_prefix("rex:")
+            .is_some_and(|rest| !rest.is_empty() && rest.contains(':'))
     }
 
     pub fn as_str(&self) -> &str {
@@ -196,6 +205,8 @@ pub enum SurfaceUpdate {
     /// The program set the clipboard (OSC 52): bounded UTF-8 text, never
     /// bytes or files. Only the latest of a burst is reported.
     Clipboard(String),
+    /// The shell reported its current working directory (OSC 7).
+    Cwd(WorkingDirectory),
     /// The program ended; no further updates follow.
     Ended(Exit),
     /// The whole visible screen.
@@ -208,6 +219,16 @@ pub enum SurfaceUpdate {
     /// Whether the program reads the mouse: presses and drags go to it,
     /// rather than selecting text, until it stops.
     MouseReporting(bool),
+    /// The program sent a bounded notification (OSC 9 / OSC 777).
+    Notification(TerminalNotification),
+    /// The program reported its execution status (OSC 7501).
+    ProgramStatus(ProgramStatus),
+    /// The program reported taskbar/tab progress (OSC 9;4).
+    Progress(TerminalProgress),
+    /// The shell emitted a semantic prompt boundary (OSC 133).
+    Prompt(PromptMark),
+    /// An authenticated OSC 7577 resume record update or clear.
+    Resume(ResumeReport),
     /// Rows changed since the last update, and where the cursor is now.
     Rows {
         cursor: Option<CursorState>,

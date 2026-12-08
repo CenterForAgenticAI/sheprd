@@ -92,6 +92,8 @@ pub(crate) use page_keys::bind as bind_page_keys;
 /// A page screenshot as PNG, for `browser screenshot`.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use snapshot::{Capture as PageCapture, png as page_png};
+#[cfg(feature = "rex")]
+pub(crate) use store::rex_space_id;
 pub(crate) use store::spaces as shared;
 pub(crate) use store::{
     ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, Tab, TabId,

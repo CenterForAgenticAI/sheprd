@@ -25,8 +25,18 @@ fn exact_screenshot_math_and_later_code_render_and_scrollback_recovers() {
     prepared.update(&transcript, &keys);
     let before = prepared.body(latest).unwrap();
     let formulas = [
-        VisualId::of(("math", rich::MathMode::Inline, "A, C, G, b")),
-        VisualId::of(("math", rich::MathMode::Inline, r"d4/\chi4/R2")),
+        VisualId::of((
+            "math",
+            rich::MathMode::Inline,
+            rich::Scale::ONE,
+            "A, C, G, b",
+        )),
+        VisualId::of((
+            "math",
+            rich::MathMode::Inline,
+            rich::Scale::ONE,
+            r"d4/\chi4/R2",
+        )),
     ];
     let code = VisualId::of(("code", "rust", "let recovered = 42;\n"));
     assert!(formulas.iter().all(|id| !prepared.visuals.wants(*id)));
@@ -56,11 +66,17 @@ fn exact_screenshot_math_and_later_code_render_and_scrollback_recovers() {
             !prepared.visuals.wants(VisualId::of((
                 "math",
                 rich::MathMode::Inline,
+                rich::Scale::ONE,
                 format!("x_{{{n}}}"),
             )))
         })
         .unwrap();
-    let old = VisualId::of(("math", rich::MathMode::Inline, format!("x_{{{missing}}}")));
+    let old = VisualId::of((
+        "math",
+        rich::MathMode::Inline,
+        rich::Scale::ONE,
+        format!("x_{{{missing}}}"),
+    ));
     prepared.visuals.begin_frame();
     prepared.request_visible(EntryId(missing as u64 + 1), false);
     let jobs = prepared.visuals.jobs(&styled(0xffffff));
@@ -135,6 +151,7 @@ fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_
     let source = Source::Math {
         source: "x".into(),
         mode: rich::MathMode::Inline,
+        scale: rich::Scale::ONE,
     };
     let ids: Vec<_> = (0..=capacity)
         .map(|n| VisualId::of(("budget", n)))
@@ -198,6 +215,7 @@ fn a_formula_past_the_whole_budget_evicts_nothing_and_is_not_retried() {
     let source = Source::Math {
         source: "x".into(),
         mode: rich::MathMode::Inline,
+        scale: rich::Scale::ONE,
     };
     let (small, huge) = (VisualId::of("small"), VisualId::of("huge"));
     visuals.want(small, source.clone());
@@ -315,7 +333,12 @@ fn idle_lazy_list_render_and_scroll_schedule_visible_jobs_without_new_agent_outp
         "This **F3/E1, \\(d4/\\chi4/R2\\)** seed.\n\n```rust\nlet visible = 1;\n```",
     ));
     let _stream = attach_with(&view, &program, snapshot(cursor(1, 0), entries), cx);
-    let latest = VisualId::of(("math", rich::MathMode::Inline, r"d4/\chi4/R2"));
+    let latest = VisualId::of((
+        "math",
+        rich::MathMode::Inline,
+        rich::Scale::ONE,
+        r"d4/\chi4/R2",
+    ));
     wait_until(|| {
         cx.run_until_parked();
         poll(&view, &program, cx);
@@ -338,12 +361,18 @@ fn idle_lazy_list_render_and_scroll_schedule_visible_jobs_without_new_agent_outp
                 !visuals.wants(VisualId::of((
                     "math",
                     rich::MathMode::Inline,
+                    rich::Scale::ONE,
                     format!("x_{{{n}}}"),
                 )))
             })
             .unwrap()
     });
-    let old = VisualId::of(("math", rich::MathMode::Inline, format!("x_{{{missing}}}")));
+    let old = VisualId::of((
+        "math",
+        rich::MathMode::Inline,
+        rich::Scale::ONE,
+        format!("x_{{{missing}}}"),
+    ));
     view.update(cx, |view, cx| {
         let pane = view.chats.pane_mut("w1:p1").unwrap();
         pane.list.scroll_to(gpui::ListOffset {
