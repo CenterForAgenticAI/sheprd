@@ -721,52 +721,6 @@ impl SettingsWindow {
             })
             .or_else(|| self.new_window_target.clone())
     }
-
-    pub(super) fn select_section(
-        &mut self,
-        section: Section,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let previous = self.section;
-        if self.switch_section(section, window, cx) && previous != section {
-            self.nav_back.push(previous);
-            self.nav_forward.clear();
-        }
-    }
-
-    pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let from_history = self.nav_back.last().copied();
-        let target = if let Some(prev) = from_history {
-            prev
-        } else if !self.section.is_pane_root() {
-            self.section.pane().root()
-        } else {
-            return;
-        };
-        let previous = self.section;
-        if self.switch_section(target, window, cx) {
-            if from_history.is_some() {
-                self.nav_back.pop();
-            }
-            if previous != target {
-                self.nav_forward.push(previous);
-            }
-        }
-    }
-
-    pub(super) fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(&next) = self.nav_forward.last() else {
-            return;
-        };
-        let previous = self.section;
-        if self.switch_section(next, window, cx) {
-            self.nav_forward.pop();
-            if previous != next {
-                self.nav_back.push(previous);
-            }
-        }
-    }
 }
 
 impl Render for SettingsWindow {

@@ -40,6 +40,7 @@ pub(crate) mod test_push;
 mod typed;
 mod update;
 mod uploads;
+pub(crate) mod usage;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -168,6 +169,8 @@ pub(crate) struct State {
     /// Where the app's updater stands, and a phone's request to run it.
     pub(crate) updates: Mutex<update::Relay>,
     pub(crate) uploads: Uploads,
+    /// Connected LLM providers and plan usage snapshots for phones.
+    pub(crate) usage: usage::Store,
 }
 
 impl State {
@@ -377,6 +380,8 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
+        .route("/api/v2/usage", get(usage::get))
+        .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",

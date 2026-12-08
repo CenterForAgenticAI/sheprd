@@ -48,6 +48,7 @@ import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
 import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
+import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.PushApiPayloads
 import org.sheprd.model.SearchAnswer
@@ -434,6 +435,9 @@ class RemoteClient(
 
     suspend fun computerUpdate(bearer: String): ComputerUpdate = send("GET", "/api/v2/update", bearer = bearer)
     suspend fun askToUpdate(bearer: String): ComputerUpdate = send("POST", "/api/v2/update", bodyJson = "{}", bearer = bearer)
+
+    suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
+    suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
 
     suspend fun registerWebPush(sub: ApiModels.WebPushSubscription, bearer: String) {
         sendUnit("POST", "/api/push", SheprdJson.encodeToString(ApiModels.WebPushSubscription.serializer(), sub), bearer)

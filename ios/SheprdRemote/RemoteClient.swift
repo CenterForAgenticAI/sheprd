@@ -380,6 +380,19 @@ final class RemoteClient: Sendable {
         try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
     }
 
+    // MARK: Provider Usage
+
+    /// Connected LLM providers and their plan usage windows on this computer.
+    /// An older computer answers 404.
+    func providerUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("GET", "/api/v2/usage", bearer: bearer, timeout: 30)
+    }
+
+    /// Asks this computer to refresh LLM provider usage now.
+    func refreshProviderUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.
