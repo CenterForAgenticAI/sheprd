@@ -109,8 +109,10 @@ pub(crate) struct Relays {
     labels: BTreeMap<String, RelayLabel>,
     /// Install links open now ([`install`]).
     installs: Mutex<install::Open>,
-    /// The relays listened on that serve install links, by endpoint.
-    install_relays: Mutex<std::collections::BTreeSet<String>>,
+    /// The relays listened on that serve install links, by endpoint, together
+    /// with the dial keys each relay has acknowledged (`None` when seeded
+    /// directly in unit tests without a listener session).
+    install_relays: Mutex<BTreeMap<String, Option<Vec<Key>>>>,
     /// The QUIC certificate pin `[remote] relays` gives a relay, by
     /// endpoint: its listener trusts only that certificate.
     pins: BTreeMap<String, [u8; 32]>,

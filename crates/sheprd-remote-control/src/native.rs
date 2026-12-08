@@ -13,6 +13,7 @@ pub(crate) mod frames;
 pub(crate) mod github;
 mod home_changes;
 mod live;
+pub(crate) mod machines;
 mod model;
 pub(crate) mod previews;
 pub(crate) mod project;
@@ -117,6 +118,7 @@ fn home(state: &Shared, device: &DeviceId) -> Home {
     });
     home.preview_terminals(&state.previews.current());
     home.list_browsers(&state.browser_tabs.borrow(), &layout.boot);
+    home.list_machines(&state.machines.borrow(), &layout.boot);
     home.github = Some(state.github.enabled());
     home.github_hosts = github::lent_hosts(state, device);
     home

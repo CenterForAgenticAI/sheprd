@@ -1,0 +1,42 @@
+# Baseline Profile for Sheprd for Android (AOT-compiled on install via Play Store / ProfileInstaller).
+# Covers cold startup, navigation shell, typography, and hot scrolling paths across Home, Workspaces,
+# Chat, GitHub, Terminal, Settings, and core serialization/tunnel models.
+
+HSPLorg/sheprd/remote/SheprdApp;->**(**)**
+Lorg/sheprd/remote/SheprdApp;
+HSPLorg/sheprd/remote/MainActivity;->**(**)**
+Lorg/sheprd/remote/MainActivity;
+HSPLorg/sheprd/remote/MainActivity$**;->**(**)**
+Lorg/sheprd/remote/MainActivity$**;
+
+# Fleet state, repositories, and transport hot paths
+HSPLorg/sheprd/remote/data/**;->**(**)**
+Lorg/sheprd/remote/data/**;
+HSPLorg/sheprd/remote/net/**;->**(**)**
+Lorg/sheprd/remote/net/**;
+
+# Compose UI shell, theme, typography, shared components, and primary tabs
+HSPLorg/sheprd/remote/ui/*;->**(**)**
+Lorg/sheprd/remote/ui/*;
+HSPLorg/sheprd/remote/ui/theme/**;->**(**)**
+Lorg/sheprd/remote/ui/theme/**;
+HSPLorg/sheprd/remote/ui/components/**;->**(**)**
+Lorg/sheprd/remote/ui/components/**;
+HSPLorg/sheprd/remote/ui/home/**;->**(**)**
+Lorg/sheprd/remote/ui/home/**;
+HSPLorg/sheprd/remote/ui/workspaces/**;->**(**)**
+Lorg/sheprd/remote/ui/workspaces/**;
+HSPLorg/sheprd/remote/ui/chat/**;->**(**)**
+Lorg/sheprd/remote/ui/chat/**;
+HSPLorg/sheprd/remote/ui/github/**;->**(**)**
+Lorg/sheprd/remote/ui/github/**;
+HSPLorg/sheprd/remote/ui/settings/**;->**(**)**
+Lorg/sheprd/remote/ui/settings/**;
+HSPLorg/sheprd/remote/ui/terminal/**;->**(**)**
+Lorg/sheprd/remote/ui/terminal/**;
+
+# Core model, Markdown/reducer, and GitHub decoders
+HSPLorg/sheprd/model/**;->**(**)**
+Lorg/sheprd/model/**;
+HSPLorg/sheprd/github/**;->**(**)**
+Lorg/sheprd/github/**;

@@ -47,13 +47,27 @@ pub(super) fn serve(caller: Caller, op: TabOp, incoming: socket::Incoming, cx: &
                     return refusal;
                 }
                 let capacity = survey.capacity(machine::capacity().in_use);
-                cx.default_global::<Reservations>().change(
+                let response = cx.default_global::<Reservations>().change(
                     &caller,
                     name.as_str(),
                     release,
                     Instant::now(),
                     machine::check_capacity_in(&name, capacity),
-                )
+                );
+                if matches!(response, Response::Done { .. }) {
+                    let pane = crate::control::origin(
+                        caller.pane_id.as_deref(),
+                        caller.terminal_id.as_deref(),
+                    )
+                    .map(std::borrow::Cow::into_owned);
+                    if release {
+                        machine::live::note_pane_release(pane, name.as_str(), cx);
+                    } else {
+                        machine::live::note_pane_use(pane, name.to_string(), None, true, cx);
+                    }
+                    cx.refresh_windows();
+                }
+                response
             }
             Ok(_) => Response::error(ErrorCode::NotFound, "No such virtual machine"),
             Err(error) => Response::error(ErrorCode::Failed, error.to_string()),

@@ -25,8 +25,8 @@ pub(super) enum Availability {
     Always,
     /// Only while the drafted theme follows the system as a light/dark pair.
     FollowingSystemTheme,
-    /// Only on Windows, which has the only platform code for it.
-    Windows,
+    /// Only on platforms with launch-at-login support (Windows and Linux).
+    LaunchAtLogin,
     /// Only while chats play message effects; Settings > Chat hides the
     /// rows that tune them otherwise.
     MessageEffects,
@@ -521,7 +521,7 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-general-launch-at-login",
         "settings-general-launch-at-login-description",
     )
-    .only(Availability::Windows),
+    .only(Availability::LaunchAtLogin),
     entry(
         Section::General,
         "general-auto-update",

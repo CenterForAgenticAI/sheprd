@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.fragment.app.FragmentActivity
 import org.sheprd.model.ChatLink
 import org.sheprd.model.PaneKey
+import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.ui.PendingDeepLink
 import org.sheprd.remote.ui.RootScreen
 import org.sheprd.remote.ui.theme.SheprdTheme
@@ -57,6 +58,9 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         val app = SheprdApp.from(this)
         app.fleet.onForeground()
+        if (app.fleet.settings.value.backgroundSync && !LiveSyncService.isRunning) {
+            LiveSyncService.setRunning(this, true)
+        }
         app.serverDeploy.onActivityResumed()
     }
     override fun onNewIntent(intent: Intent) {

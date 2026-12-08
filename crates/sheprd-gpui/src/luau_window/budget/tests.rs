@@ -54,6 +54,7 @@ fn search_row(id: usize, endpoint: &str) -> Value {
 
 fn agent_row(id: usize, workspace: &str, endpoint: &str) -> Value {
     json!({
+        "activity": Value::Null,
         "core": false,
         "drafted": false,
         "endpoint": endpoint,
@@ -216,4 +217,35 @@ fn focused_agents_survive_when_workspaces_alone_exceed_the_limit() {
         .filter_map(|agent| agent["pane"].as_str())
         .collect();
     assert_eq!(focused_agents, vec!["p0", "p999"]);
+}
+
+#[test]
+fn focused_agents_keep_title_and_activity_while_null_activity_is_stripped() {
+    let mut payload = fleet_payload(12, 60, 10);
+    let agents = payload["agents"].as_array_mut().unwrap();
+    let focused = agents
+        .iter_mut()
+        .find(|agent| agent["workspace"] == "w0" && agent["endpoint"] == "local")
+        .unwrap();
+    focused["title"] = json!("Improve details agents panel");
+    focused["activity"] = json!("Editing details/main.luau");
+
+    fit(&mut payload);
+    assert!(within_limits(&payload));
+
+    let agents = payload["agents"].as_array().unwrap();
+    let focused = agents
+        .iter()
+        .find(|agent| agent["workspace"] == "w0" && agent["endpoint"] == "local")
+        .unwrap();
+    assert_eq!(focused["title"], "Improve details agents panel");
+    assert_eq!(focused["activity"], "Editing details/main.luau");
+    for agent in agents {
+        if agent["pane"] != focused["pane"] {
+            assert!(
+                agent.as_object().unwrap().get("activity").is_none(),
+                "null activity must be stripped to stay within budget: {agent}"
+            );
+        }
+    }
 }

@@ -326,23 +326,30 @@ pub(super) fn machine(
             if let Err(error) = crate::machine::check_capacity(&name) {
                 return Some(Response::error(ErrorCode::Busy, error.to_string()));
             }
-            #[cfg(target_os = "macos")]
-            if setup {
-                crate::machine::guide::begin(&name, crate::machine::guide::Opening::Shown, cx);
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = setup;
-            let response =
-                background_tab(key.clone(), Location::Machine { name: name.clone() }, cx);
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            if matches!(response, Response::Tab { .. }) {
-                crate::machine::start(&name, cx);
-            }
-            Some(response)
+            Some(open_resolved_machine(key.clone(), name, setup, cx))
         },
         Response::error(ErrorCode::Timeout, "Machine name was not resolved in time"),
         cx,
     );
+}
+
+pub(super) fn open_resolved_machine(
+    key: (crate::browser::Scope, String),
+    name: crate::machine::Name,
+    setup: bool,
+    cx: &mut App,
+) -> Response {
+    let response = background_tab(key, Location::Machine { name: name.clone() }, cx);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if matches!(response, Response::Tab { .. }) {
+        if setup {
+            crate::machine::guide::begin(&name, crate::machine::guide::Opening::Shown, cx);
+        }
+        crate::machine::start(&name, cx);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let _ = setup;
+    response
 }
 
 /// The workspace's issues in the activity bar's Issues section, listing the

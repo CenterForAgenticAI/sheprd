@@ -949,17 +949,19 @@ do them.
 
 ## Links
 
-`sheprd URL`, with a `herdr-gpui://` link as the only argument, hands the
-link to the running app, or starts the app and follows it once it is
-connected. On Windows the installer registers the scheme, so the shell runs
-this for jump list entries, notification clicks, and links in other apps.
+`sheprd URL`, with a `sheprd://` (or legacy `herdr-gpui://`) link as the only
+argument, hands the link to the running app, or starts the app and follows it
+once it is connected. On Windows the installer registers both schemes; on Linux
+`org.sheprd.Sheprd.desktop` registers `x-scheme-handler/sheprd` and
+`x-scheme-handler/herdr-gpui` with `Exec=sheprd %u`, so desktop launchers,
+browsers, and notification clicks invoke this directly.
 
 | Link | What the app does |
 | --- | --- |
-| `herdr-gpui://open?path=PATH` | Focus the workspace showing the Git checkout or worktree at `PATH`, or ask in the window before opening one there |
-| `herdr-gpui://device?id=ID` | Show the device `host list` names `ID` |
-| `herdr-gpui://notification?tag=TAG` | Open the pane of a notification this app posted |
-| `herdr-gpui://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
+| `sheprd://open?path=PATH` | Focus the workspace showing the Git checkout or worktree at `PATH`, or ask in the window before opening one there |
+| `sheprd://device?id=ID` | Show the device `host list` names `ID` |
+| `sheprd://notification?tag=TAG` | Open the pane of a notification this app posted |
+| `sheprd://relay?endpoint=ENDPOINT&token=TOKEN` | Open Settings > Remote control offering the private relay `ENDPOINT` and its listen token, as sheprd.org/relay links a relay it deployed; nothing is saved until the user clicks Add |
 
 A link is untrusted input, checked by the command and again by the app: only
 those shapes, each parameter once, bounded lengths, no control characters, and

@@ -528,6 +528,40 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             return Response::Done;
         }
+        Request::Machines { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid virtual machine sessions".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            state.machine_frames.seen();
+            if state.machines.borrow().as_ref() != &snapshot {
+                state.machines.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
+        Request::MachineFrameAsks => {
+            return Response::MachineFrameAsks {
+                asks: state.machine_frames.take(control::ASK_WAIT),
+            };
+        }
+        Request::MachineFrameAnswer { id, answer } => {
+            if !answer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid virtual machine frame answer".into(),
+                };
+            }
+            state.machine_frames.answer(id, answer);
+            return Response::Done;
+        }
         Request::PullRequests { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {

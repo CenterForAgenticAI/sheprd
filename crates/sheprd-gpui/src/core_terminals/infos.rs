@@ -92,6 +92,18 @@ impl Infos {
         self.known.values()
     }
 
+    /// Order-independent fingerprint of every reported terminal's title.
+    pub(super) fn titles_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = 0u64;
+        for info in self.known.values() {
+            let mut hasher = DefaultHasher::new();
+            (info.id.as_str(), info.title.as_deref()).hash(&mut hasher);
+            stamp = stamp.wrapping_add(hasher.finish());
+        }
+        stamp
+    }
+
     /// Only records whose labels can be read or modified through herdr-core.
     pub(super) fn core_terminals(&self) -> impl Iterator<Item = &TerminalInfo> {
         self.all().filter(|info| !info.id.is_tmux())

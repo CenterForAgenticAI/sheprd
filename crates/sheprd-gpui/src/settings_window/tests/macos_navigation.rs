@@ -463,11 +463,11 @@ fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut Test
         "Fleet is a top-level pane, not a drill-down sub-page"
     );
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let machines_row = cx
             .debug_bounds(leak(Pane::Machines.selector()))
-            .unwrap_or_else(|| panic!("Virtual Macs pane in sidebar"))
+            .unwrap_or_else(|| panic!("Virtual machines pane in sidebar"))
             .center();
         cx.simulate_click(machines_row, Default::default());
         cx.run_until_parked();
@@ -475,7 +475,7 @@ fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut Test
         cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
         assert!(
             cx.debug_bounds("settings-breadcrumb-parent").is_none(),
-            "Virtual Macs is a top-level pane, not a drill-down sub-page"
+            "Virtual machines is a top-level pane, not a drill-down sub-page"
         );
     }
 }

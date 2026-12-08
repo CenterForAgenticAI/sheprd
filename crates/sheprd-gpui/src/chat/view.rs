@@ -21,6 +21,9 @@ mod jump;
 mod layout;
 mod loading;
 mod luau;
+mod machine;
+#[cfg(feature = "integration-test")]
+pub(super) use machine::seed_preview as seed_machine_preview;
 mod pane_menu;
 mod panels;
 mod pinned;
@@ -206,7 +209,7 @@ impl SheprdWindow {
         &self,
         surface: Option<&PaneSurfaceFrame>,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<crate::terminal::GridOverlay> {
         let Some(surface) = surface.filter(|surface| surface.popup.is_none()) else {
             return Vec::new();
         };
@@ -226,19 +229,21 @@ impl SheprdWindow {
                 }
                 let bounds = pane_bounds(pane.inner_rect, self.cell_width, cell_height);
                 if self.chats.raw(&pane.pane_id) {
-                    return vec![self.render_chat_switch(&pane.pane_id, Place::At(bounds), cx)];
+                    return vec![crate::terminal::GridOverlay::top_bar(
+                        bounds,
+                        pane.inner_rect.y == 0,
+                        self.render_chat_switch(&pane.pane_id, Place::At(bounds), cx),
+                    )];
                 }
                 if let Some(layout) = self.chat_terminal_layout(pane, surface) {
                     let mut views = Vec::with_capacity(2);
                     if layout.conversation.height > 0 {
-                        views.push(self.render_chat(
-                            chat,
-                            Place::At(pane_bounds(
-                                layout.conversation,
-                                self.cell_width,
-                                cell_height,
-                            )),
-                            cx,
+                        let conv_bounds =
+                            pane_bounds(layout.conversation, self.cell_width, cell_height);
+                        views.push(crate::terminal::GridOverlay::fill(
+                            conv_bounds,
+                            layout.conversation.y == 0,
+                            self.render_chat(chat, Place::At(conv_bounds), cx),
                         ));
                     }
                     if layout.divider.height > 0 {
@@ -246,7 +251,11 @@ impl SheprdWindow {
                     }
                     return views;
                 }
-                vec![self.render_chat(chat, Place::At(bounds), cx)]
+                vec![crate::terminal::GridOverlay::fill(
+                    bounds,
+                    pane.inner_rect.y == 0,
+                    self.render_chat(chat, Place::At(bounds), cx),
+                )]
             })
             .collect()
     }
@@ -262,11 +271,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let pane = pane_id.to_owned();
         let row = match place {
-            Place::At(bounds) => div()
-                .absolute()
-                .left(bounds.origin.x)
-                .top(bounds.origin.y)
-                .w(bounds.size.width),
+            Place::At(_) => div().w_full(),
             Place::Fill(_) => div().absolute().top_0().left_0().right_0(),
         };
         row.flex()
@@ -354,14 +359,9 @@ impl SheprdWindow {
                     .filter(|_| chat.input() == ChatInput::ReadOnly),
                 |view, focus| view.track_focus(focus),
             )
-            .absolute()
             .map(|view| match place {
-                Place::At(bounds) => view
-                    .left(bounds.origin.x)
-                    .top(bounds.origin.y)
-                    .w(bounds.size.width)
-                    .h(bounds.size.height),
-                Place::Fill(_) => view.inset_0(),
+                Place::At(_) => view.relative().size_full(),
+                Place::Fill(_) => view.absolute().inset_0(),
             })
             .occlude()
             .overflow_hidden()
@@ -381,7 +381,7 @@ impl SheprdWindow {
             })
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                 match place {
-                    Place::At(_) => this.drop_terminal_files(paths, window, cx),
+                    Place::At(_) => this.drop_chat_files(&drop_pane, paths, window, cx),
                     // A herdr-core pane's chat is not in Herdr's surface, so
                     // its files go straight to it.
                     Place::Fill(_) => {
@@ -450,6 +450,7 @@ impl SheprdWindow {
             .children(self.chat_ground())
             .children(self.chat_pages_check(chat))
             .child(self.render_chat_header(chat, rail::fits(bounds), cx))
+            .children(self.render_chat_machine_panel(chat, cx))
             .child(
                 div()
                     .flex_1()
@@ -862,7 +863,7 @@ impl SheprdWindow {
                     .items_center()
                     .gap(px(8.))
                     .px(px(12.))
-                    .h(px(38.))
+                    .h(px(32.))
                     .child(
                         svg()
                             .flex_none()
@@ -898,6 +899,7 @@ impl SheprdWindow {
                     .children(reconnecting)
                     .children(watching)
                     .children(usage)
+                    .children(self.render_chat_machine_control(chat, cx))
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)
