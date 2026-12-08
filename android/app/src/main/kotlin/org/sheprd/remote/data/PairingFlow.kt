@@ -53,8 +53,12 @@ internal class PairingFlow(
 
     suspend fun pairNearby(pc: NearbyComputer) {
         // Stop background discovery/info probes so the BLE pairing connection has exclusive access.
-        nearby.stopAll()
+        val closedGatts = nearby.stopAll()
         onState(PairingState.Claiming(pc.name))
+        if (closedGatts && pc.route is NearbyComputer.Route.Bluetooth) {
+            // Let Android's BtGatt stack finish closing any aborted info-probe before connecting.
+            delay(300)
+        }
 
         val sas = NearbySas.create()
         val result: NearbySas.Result

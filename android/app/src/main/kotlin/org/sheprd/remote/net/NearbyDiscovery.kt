@@ -270,10 +270,14 @@ class NearbyDiscovery(private val context: Context) {
                 val device = result.device ?: return
                 val addr = device.address ?: return
                 val now = System.currentTimeMillis()
+                val alreadyPairing = synchronized(discovered) {
+                    discovered.values.any { it.route == NearbyComputer.Route.Bluetooth(addr) && it.pairing }
+                }
+                val cooldown = if (alreadyPairing) BLE_RESOLVED_COOLDOWN_MS else BLE_PROBE_COOLDOWN_MS
                 val shouldProbe = synchronized(lastBleProbeMs) {
                     val inFlight = synchronized(activeGatts) { addr in activeGatts }
                     val last = lastBleProbeMs[addr] ?: 0L
-                    if (inFlight || now - last < BLE_PROBE_COOLDOWN_MS) {
+                    if (inFlight || now - last < cooldown) {
                         false
                     } else {
                         lastBleProbeMs[addr] = now
@@ -406,7 +410,7 @@ class NearbyDiscovery(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun stopBluetoothScan() {
+    fun stopBluetoothScan(): Boolean {
         val cb = bleCallback
         bleCallback = null
         if (cb != null) {
@@ -423,15 +427,17 @@ class NearbyDiscovery(private val context: Context) {
             runCatching { gatt.close() }
         }
         synchronized(lastBleProbeMs) { lastBleProbeMs.clear() }
+        return gatts.isNotEmpty()
     }
 
-    fun stopAll() {
+    fun stopAll(): Boolean {
         stopMdns()
-        stopBluetoothScan()
+        val closedGatts = stopBluetoothScan()
         synchronized(discovered) {
             discovered.clear()
             _computers.value = emptyList()
         }
+        return closedGatts
     }
 
     private fun publishLocked() {
@@ -455,6 +461,7 @@ class NearbyDiscovery(private val context: Context) {
     companion object {
         private const val TAG = "SheprdNearby"
         private const val BLE_PROBE_COOLDOWN_MS = 3_000L
+        private const val BLE_RESOLVED_COOLDOWN_MS = 15_000L
 
         fun requiredBluetoothPermissions(): Array<String> =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

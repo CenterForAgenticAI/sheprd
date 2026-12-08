@@ -13,6 +13,7 @@ import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -46,12 +47,35 @@ object NearbyPairingClient {
     private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
+    private class MissingPairingServiceException : IllegalStateException("Computer is not offering Bluetooth pairing.")
+
     @SuppressLint("MissingPermission")
     suspend fun exchangeOverBluetooth(
         context: Context,
         address: String,
         sas: NearbySas,
     ): NearbySas.Result = withTimeout(25_000L) {
+        var lastError: Throwable? = null
+        for (attempt in 1..2) {
+            try {
+                return@withTimeout exchangeOverBluetoothOnce(context, address, sas)
+            } catch (e: MissingPairingServiceException) {
+                lastError = e
+                if (attempt == 1) {
+                    Log.w(TAG, "BLE pairing service missing on attempt 1 (possible stale GATT cache); retrying")
+                    delay(450)
+                }
+            }
+        }
+        throw lastError ?: MissingPairingServiceException()
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun exchangeOverBluetoothOnce(
+        context: Context,
+        address: String,
+        sas: NearbySas,
+    ): NearbySas.Result {
         val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
             ?: error("Bluetooth is not available on this device.")
         val adapter = manager.adapter ?: error("Bluetooth is not available on this device.")
@@ -140,7 +164,8 @@ object NearbyPairingClient {
                 }
                 val pairChar = gatt.getService(SERVICE_UUID)?.getCharacteristic(PAIR_CHAR_UUID)
                 if (pairChar == null) {
-                    failAll(IllegalStateException("Computer is not offering Bluetooth pairing."))
+                    Log.w(TAG, "BLE services discovered (${gatt.services.size}) without Sheprd pair characteristic")
+                    failAll(MissingPairingServiceException())
                     return
                 }
                 if (!gatt.setCharacteristicNotification(pairChar, true)) {
@@ -249,7 +274,7 @@ object NearbyPairingClient {
             }.toString()
             val reveal = SheprdJson.decodeFromString<NearbySas.Reveal>(roundTrip(revealJson).decodeToString())
 
-            sas.finish(hello, reveal)
+            return sas.finish(hello, reveal)
         } finally {
             runCatching { gatt.disconnect() }
             runCatching { gatt.close() }
