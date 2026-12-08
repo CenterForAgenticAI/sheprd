@@ -180,6 +180,26 @@ fn tools_become_the_commands_they_are_named_after() {
             pinned: true
         })
     );
+    assert_eq!(
+        build("chat_providers", json!({ "pane": "w1:p2" })).unwrap(),
+        ControlCommand::Chat(crate::cli::control::ChatCommand::Switch {
+            agent: None,
+            model: None,
+            pane: Some("w1:p2".into()),
+        })
+    );
+    assert_eq!(
+        build(
+            "chat_switch",
+            json!({ "agent": "claude", "model": "opus", "pane": "w1:p2" })
+        )
+        .unwrap(),
+        ControlCommand::Chat(crate::cli::control::ChatCommand::Switch {
+            agent: Some(sheprd_chat_protocol::Agent::Claude),
+            model: Some("opus".into()),
+            pane: Some("w1:p2".into()),
+        })
+    );
 }
 
 #[test]
