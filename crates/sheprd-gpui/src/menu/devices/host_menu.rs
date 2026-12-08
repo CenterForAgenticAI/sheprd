@@ -34,6 +34,15 @@ enum Saved {
     },
 }
 
+/// Which control holds keyboard focus on `Page::Host`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Focus {
+    /// The header power switch (only reachable when `can_pause()`).
+    Pause,
+    /// An action row in `actions()`, by index.
+    Action(usize),
+}
+
 pub(crate) struct HostMenu {
     /// The endpoint, as the window and its account slots key it.
     id: String,
@@ -43,7 +52,7 @@ pub(crate) struct HostMenu {
     /// name. An empty new name falls back to it.
     target: String,
     session: String,
-    selected: Option<usize>,
+    selected: Option<Focus>,
     /// Also delete the device's own GitHub sign-in. Offered only when it has
     /// one, since its account panel disappears with the device.
     forget_github: bool,
@@ -88,6 +97,39 @@ impl HostMenu {
     /// Whether the device can be paused via the header power switch.
     pub(super) fn can_pause(&self) -> bool {
         !matches!(self.saved, Saved::Local)
+    }
+
+    fn step_focus(&mut self, forward: bool, via_tab: bool) {
+        let count = self.actions().len();
+        let pause = self.can_pause();
+        self.selected = Some(match (self.selected, forward, via_tab) {
+            // Arrow keys from unselected start on the action list so Down
+            // opens the first row and Up jumps to the last row.
+            (None, true, false) => Focus::Action(0),
+            (None, false, false) => Focus::Action(count - 1),
+            // Tab from unselected lands on the header power switch first.
+            (None, true, true) if pause => Focus::Pause,
+            (None, true, true) => Focus::Action(0),
+            (None, false, true) => Focus::Action(count - 1),
+            // Moving from the header power switch enters the action list.
+            (Some(Focus::Pause), true, _) => Focus::Action(0),
+            (Some(Focus::Pause), false, _) => Focus::Action(count - 1),
+            // Stepping inside the action list wraps through Pause when present.
+            (Some(Focus::Action(0)), false, _) if pause => Focus::Pause,
+            (Some(Focus::Action(0)), false, _) => Focus::Action(count - 1),
+            (Some(Focus::Action(i)), false, _) => Focus::Action(i - 1),
+            (Some(Focus::Action(i)), true, _) if i + 1 == count && pause => Focus::Pause,
+            (Some(Focus::Action(i)), true, _) if i + 1 == count => Focus::Action(0),
+            (Some(Focus::Action(i)), true, _) => Focus::Action(i + 1),
+        });
+    }
+
+    fn selected_action(&self) -> Option<Action> {
+        match self.selected? {
+            Focus::Pause if self.can_pause() => Some(Action::Pause),
+            Focus::Pause => None,
+            Focus::Action(index) => self.actions().get(index).map(|&(action, _)| action),
+        }
     }
 
     /// The catalog profile `[devices.<profile>]` settings are keyed by; a
@@ -618,6 +660,7 @@ impl SheprdWindow {
         }
         cx.stop_propagation();
         window.prevent_default();
+        let modifiers = event.keystroke.modifiers;
         match key {
             "escape" => {
                 tracing::info!(category = "device_remove", page = ?self.menu.page, "Host menu dismissed");
@@ -637,18 +680,27 @@ impl SheprdWindow {
                 cx.notify();
             }
             key @ ("up" | "down") if self.menu.page == Some(Page::Host) => {
-                let count = host.actions().len();
-                host.selected = Some(match (host.selected, key) {
-                    (None, "up") => count - 1,
-                    (None, _) => 0,
-                    (Some(i), "up") => (i + count - 1) % count,
-                    (Some(i), _) => (i + 1) % count,
-                });
+                host.step_focus(key == "down", false);
                 cx.notify();
             }
-            "enter" => {
-                if let Some(&(action, _)) =
-                    host.selected.and_then(|index| host.actions().get(index))
+            "tab"
+                if self.menu.page == Some(Page::Host)
+                    && !modifiers.control
+                    && !modifiers.platform
+                    && !modifiers.alt =>
+            {
+                host.step_focus(!modifiers.shift, true);
+                cx.notify();
+            }
+            "enter" if self.menu.page == Some(Page::Host) => {
+                if let Some(action) = host.selected_action() {
+                    self.activate_host_menu(action, window, cx);
+                }
+            }
+            "space" if self.menu.page == Some(Page::Host) => {
+                if let Some(action) = host
+                    .selected_action()
+                    .filter(|action| *action == Action::Pause || action.is_toggle())
                 {
                     self.activate_host_menu(action, window, cx);
                 }

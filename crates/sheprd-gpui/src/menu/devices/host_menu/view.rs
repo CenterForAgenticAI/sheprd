@@ -3,7 +3,7 @@
 //! live power switch for pausable devices, the grouped action rows with
 //! right-aligned switches, and the removal confirmation page.
 
-use super::{Action, HostMenu, removal_note, remove_label};
+use super::{Action, Focus, HostMenu, removal_note, remove_label};
 use crate::i18n::fl;
 use crate::{SheprdWindow, config::KeybindingSource, menu::Page};
 use gpui::{prelude::*, *};
@@ -88,7 +88,7 @@ impl SheprdWindow {
                         .when(action == Action::Remove, |row| {
                             row.text_color(crate::menu::danger(theme))
                         })
-                        .when(host.selected == Some(index), |row| {
+                        .when(host.selected == Some(Focus::Action(index)), |row| {
                             row.bg(rgb(theme.active))
                         })
                         .hover(|row| row.bg(rgb(theme.active)))
@@ -138,7 +138,7 @@ impl SheprdWindow {
                         )
                         .on_hover(cx.listener(move |this, hovered, _, cx| {
                             if *hovered && let Some(host) = &mut this.menu.host {
-                                host.selected = Some(index);
+                                host.selected = Some(Focus::Action(index));
                                 cx.notify();
                             }
                         }))
@@ -240,11 +240,20 @@ impl SheprdWindow {
                             fl!("host-menu-pause")
                         });
                         let (foreground, surface) = (theme.foreground, theme.surface);
+                        let pause_focused = host.selected == Some(Focus::Pause);
                         row.child(
                             div()
                                 .id("host-menu-pause-switch")
                                 .debug_selector(|| "host-menu-pause-switch".into())
                                 .flex_none()
+                                .rounded_full()
+                                .p(px(2.))
+                                .border_1()
+                                .border_color(if pause_focused {
+                                    rgb(theme.primary())
+                                } else {
+                                    rgba(0x0000_0000)
+                                })
                                 .cursor_pointer()
                                 .child(crate::toggles::switch_with_track(
                                     theme,
@@ -260,6 +269,12 @@ impl SheprdWindow {
                                     })
                                     .into()
                                 })
+                                .on_hover(cx.listener(|this, hovered, _, cx| {
+                                    if *hovered && let Some(host) = &mut this.menu.host {
+                                        host.selected = Some(Focus::Pause);
+                                        cx.notify();
+                                    }
+                                }))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.activate_host_menu(Action::Pause, window, cx)
                                 })),

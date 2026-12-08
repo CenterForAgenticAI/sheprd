@@ -151,3 +151,79 @@ fn header_power_switch_toggles_pause_for_remote_devices_and_not_local(cx: &mut T
         );
     });
 }
+
+#[gpui::test]
+fn keyboard_navigation_reaches_and_toggles_the_header_power_switch(cx: &mut TestAppContext) {
+    use super::super::Focus;
+
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        crate::bind_keys(cx);
+        let mut view = fixture_window(window, cx);
+        add_host(&mut view);
+        view
+    });
+    cx.simulate_resize(size(px(800.), px(600.)));
+
+    // Tab on a pausable device focuses the header power switch; Space pauses.
+    view.update_in(cx, |view, window, cx| {
+        view.open_host_menu(HOST, point(px(10.), px(10.)), window, cx);
+    });
+    cx.simulate_keystrokes("tab");
+    view.read_with(cx, |view, _| {
+        assert_eq!(host(view).selected, Some(Focus::Pause));
+    });
+    cx.simulate_keystrokes("space");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::Host));
+        assert_eq!(view.menu.pauses.last_wanted(HOST), Some(true));
+    });
+
+    // Moving down enters the action list; moving up from row 0 returns to the
+    // header switch, where Enter activates it too.
+    cx.simulate_keystrokes("down");
+    view.read_with(cx, |view, _| {
+        assert_eq!(host(view).selected, Some(Focus::Action(0)));
+    });
+    cx.simulate_keystrokes("up");
+    view.read_with(cx, |view, _| {
+        assert_eq!(host(view).selected, Some(Focus::Pause));
+    });
+    view.update(cx, |view, _| {
+        view.menu.pauses.clear();
+        view.endpoints[1].enabled = false;
+    });
+    cx.simulate_keystrokes("enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.pauses.last_wanted(HOST), Some(false));
+    });
+
+    // Space also toggles switch rows such as Mute notifications.
+    let mute_index = SSH_ACTIONS
+        .iter()
+        .position(|(action, _)| *action == Action::Mute)
+        .unwrap();
+    cx.simulate_keystrokes(&"down ".repeat(mute_index + 1));
+    view.read_with(cx, |view, _| {
+        assert_eq!(host(view).selected, Some(Focus::Action(mute_index)));
+    });
+    cx.simulate_keystrokes("space");
+    cx.update(|_, cx| {
+        assert!(crate::notification_mutes::Mutes::of(cx).is_some_and(|mutes| mutes.host(HOST)));
+    });
+
+    // Local is not pausable, so Tab goes straight to the first action row and
+    // Up wraps straight to the last action row without focusing Pause.
+    view.update_in(cx, |view, window, cx| {
+        view.dismiss_menu(window, cx);
+        view.open_host_menu(crate::endpoint::LOCAL, point(px(10.), px(10.)), window, cx);
+    });
+    cx.simulate_keystrokes("tab");
+    view.read_with(cx, |view, _| {
+        assert_eq!(host(view).selected, Some(Focus::Action(0)));
+    });
+    cx.simulate_keystrokes("up");
+    view.read_with(cx, |view, _| {
+        let last = host(view).actions().len() - 1;
+        assert_eq!(host(view).selected, Some(Focus::Action(last)));
+    });
+}
