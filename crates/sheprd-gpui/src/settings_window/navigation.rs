@@ -513,4 +513,131 @@ impl SettingsWindow {
                 .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
             )
     }
+
+    pub(super) fn select_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.section;
+        if self.switch_section(section, window, cx) && previous != section {
+            self.nav_back.push(previous);
+            self.nav_forward.clear();
+        }
+    }
+
+    pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let from_history = self.nav_back.last().copied();
+        let target = if let Some(prev) = from_history {
+            prev
+        } else if !self.section.is_pane_root() {
+            self.section.pane().root()
+        } else {
+            return;
+        };
+        let previous = self.section;
+        if self.switch_section(target, window, cx) {
+            if from_history.is_some() {
+                self.nav_back.pop();
+            }
+            if previous != target {
+                self.nav_forward.push(previous);
+            }
+        }
+    }
+
+    pub(super) fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(&next) = self.nav_forward.last() else {
+            return;
+        };
+        let previous = self.section;
+        if self.switch_section(next, window, cx) {
+            self.nav_forward.pop();
+            if previous != next {
+                self.nav_back.push(previous);
+            }
+        }
+    }
+
+    fn switch_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.hover_theme(None, cx);
+        self.drop_number_preview(cx);
+        if !self.finish_number_edit(true, cx) {
+            self.finish_number_edit(false, cx);
+        }
+        if !self.finish_hex_edit(true, cx) {
+            if self.busy() {
+                return false;
+            }
+            self.finish_hex_edit(false, cx);
+        }
+        if !self.finish_code_edit(true, cx) {
+            self.finish_code_edit(false, cx);
+        }
+        self.dropdown = None;
+        self.dismiss_control_font_picker(window, cx);
+        self.clear_search(cx);
+        if section == Section::Notifications {
+            crate::window::system_notifications::refresh_service_state(cx);
+        }
+        if self.section == Section::Voice {
+            self.dismiss_voice_sheet(cx);
+        }
+        self.section = section;
+        // A page opened from search or elsewhere shows in a short list too.
+        self.navigation_scroll.scroll_to_item(section.nav_item());
+        if section == Section::Code {
+            self.open_code_page(window, cx);
+            self.open_px0_settings(cx);
+        }
+        if section == Section::Chat {
+            self.open_chat_env_settings(cx);
+            self.open_chat_agents(cx);
+        }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if section == Section::Machines {
+            self.open_machines(cx);
+        }
+        if section == Section::Voice {
+            self.open_voice(cx);
+        }
+        if section == Section::TextShortcuts {
+            self.open_text_shortcuts_page(cx);
+        }
+        if section == Section::RemoteControl {
+            self.open_remote_control(cx);
+        } else {
+            self.close_remote_control();
+        }
+        if section == Section::ServerDeploy {
+            self.open_server_deploy(cx);
+        }
+        if section == Section::Fleet {
+            self.open_fleet(cx);
+        } else {
+            self.close_fleet();
+        }
+        self.body_scroll.set_offset(Point::default());
+        window.focus(&self.focus, cx);
+        if section == Section::Integrations {
+            let _ = self
+                .source
+                .update(cx, |source, cx| source.load_integrations(cx));
+        }
+        if matches!(section, Section::General | Section::Tabs) {
+            self.sync_remote_history(false, cx);
+        }
+        #[cfg(feature = "cloud")]
+        if section == Section::CloudDevices {
+            self.open_cloud_devices(cx);
+        }
+        cx.notify();
+        true
+    }
 }
