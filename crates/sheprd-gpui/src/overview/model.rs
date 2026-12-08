@@ -352,7 +352,7 @@ pub(crate) fn agent_rows(
 }
 
 /// The page's sections, each in the order rows arrived.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Sections {
     pub pinned: Vec<Row>,
     pub needs: Vec<Row>,

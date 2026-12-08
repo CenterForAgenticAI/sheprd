@@ -58,7 +58,7 @@ pub enum Placement {
 /// requested backend).
 /// 29: `demo` (`tick`, `set`, `stats`) and `TabKind::DemoJournal`.
 /// 30: `share` (`catalog` and `dispatch` for the macOS share sheet and CLI).
-pub const PROTOCOL_VERSION: u32 = 30;
+pub const PROTOCOL_VERSION: u32 = 31;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

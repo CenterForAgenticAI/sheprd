@@ -31,6 +31,8 @@ pub(in crate::settings_window) struct ChatAgentsState {
     /// Last main-window state observed by Settings > Chat > Agents so host
     /// switches, endpoint changes, and probe updates all trigger a redraw.
     seen: Option<ChatAgentsSnapshot>,
+    /// Per-host missing-agent installer and inline sign-in panel state.
+    pub(super) manage: super::agent_manage::AgentManageState,
 }
 
 struct ChatHost {
@@ -356,6 +358,7 @@ impl SettingsWindow {
             );
         }
 
+        let mut installed_for_missing: Option<Vec<Agent>> = None;
         match &selected.inventory {
             Some(inventory) if !inventory.agents.is_empty() => {
                 let installed: Vec<Agent> = inventory.agent_list();
@@ -367,14 +370,18 @@ impl SettingsWindow {
                         &installed,
                         allowed,
                         selected.key.clone(),
+                        selected.label.clone(),
+                        selected.endpoint_id.clone(),
                         enabled,
                         index + 1 == count,
                         cx,
                     );
                     card = card.child(row);
                 }
+                installed_for_missing = Some(installed);
             }
             Some(_) => {
+                installed_for_missing = Some(Vec::new());
                 card = card.child(
                     ui::row(
                         theme,
@@ -422,6 +429,8 @@ impl SettingsWindow {
                         Agent::ALL,
                         allowed,
                         selected.key.clone(),
+                        selected.label.clone(),
+                        selected.endpoint_id.clone(),
                         enabled,
                         index + 1 == count,
                         cx,
@@ -431,13 +440,33 @@ impl SettingsWindow {
             }
         }
 
-        div()
+        let mut container = div()
             .child(ui::section(
                 theme,
                 &fl!("settings-chat-section-agents"),
                 None,
             ))
-            .child(card)
+            .child(card);
+
+        if let Some(auth_panel) = self.render_chat_agent_auth_panel(selected.key.as_deref(), cx) {
+            container = container.child(auth_panel);
+        }
+
+        if let (Some(installed), Some(endpoint_id)) = (
+            installed_for_missing.as_deref(),
+            selected.endpoint_id.as_deref(),
+        ) && let Some(missing_card) = self.render_missing_chat_agents_card(
+            selected.key.clone(),
+            &selected.label,
+            endpoint_id,
+            installed,
+            enabled,
+            cx,
+        ) {
+            container = container.child(missing_card);
+        }
+
+        container
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -448,6 +477,8 @@ impl SettingsWindow {
         universe: &[Agent],
         allowed: &ChatAgents,
         host_key: Option<String>,
+        host_label: String,
+        endpoint_id: Option<String>,
         enabled: bool,
         last: bool,
         cx: &mut Context<Self>,
@@ -463,7 +494,7 @@ impl SettingsWindow {
             can,
         );
         if can {
-            let preference = match host_key {
+            let preference = match host_key.clone() {
                 None => Preference::ChatAgents(next),
                 Some(host) => Preference::ChatHostAgents { host, agents: next },
             };
@@ -481,6 +512,37 @@ impl SettingsWindow {
         }
         if last {
             row = row.last();
+        }
+        if let Some(endpoint_id) = endpoint_id
+            && !sheprd_client::agent_manage::auth::methods_for(agent).is_empty()
+        {
+            let mut sign_in = ui::button(
+                theme,
+                format!("chat-agents-{}-sign-in", agent.name()),
+                fl!("settings-chat-agent-sign-in"),
+                enabled,
+            );
+            if enabled {
+                let hk = host_key;
+                let hl = host_label;
+                sign_in = sign_in.on_click(cx.listener(move |this, _, _, cx| {
+                    this.open_chat_agent_auth(
+                        hk.clone(),
+                        hl.clone(),
+                        endpoint_id.clone(),
+                        agent,
+                        cx,
+                    );
+                }));
+            }
+            return row.control(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(sign_in)
+                    .child(switch),
+            );
         }
         row.switch(switch)
     }

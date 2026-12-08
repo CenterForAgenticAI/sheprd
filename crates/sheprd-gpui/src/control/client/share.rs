@@ -21,11 +21,12 @@ pub(super) fn run(command: ShareCommand, context: &Context) -> crate::Result<Out
             for host in &catalog.hosts {
                 let status = if host.online { "online" } else { "offline" };
                 lines.push(format!(
-                    "{} ({}, {}, {} projects, {} agents)",
+                    "{} ({}, {}, {} projects, {} worktrees, {} agents)",
                     host.label,
                     host.id,
                     status,
                     host.projects.len(),
+                    host.worktrees.len(),
                     host.agents.len()
                 ));
             }

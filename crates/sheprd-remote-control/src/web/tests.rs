@@ -147,6 +147,7 @@ pub(crate) fn state_lending(
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
         usage: Default::default(),
+        agents: Default::default(),
     })
 }
 

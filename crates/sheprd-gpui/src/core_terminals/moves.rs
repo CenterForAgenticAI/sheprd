@@ -336,6 +336,7 @@ impl SheprdWindow {
             return;
         };
         restored.saved = Some(location.clone());
+        restored.workspace = Some((stored.scope.clone(), stored.workspace_id.clone()));
         self.core_terminals.tabs.insert(tab, restored);
     }
 

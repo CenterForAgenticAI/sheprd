@@ -28,6 +28,7 @@ mod replies;
 mod reply_dialog;
 mod sections;
 mod selection;
+mod triage;
 
 use super::{Key, Open, Row, State, model::Pr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

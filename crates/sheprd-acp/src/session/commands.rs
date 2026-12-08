@@ -90,6 +90,11 @@ impl<R: FnMut(Update)> Session<R> {
             }
             Command::StopActivity { call_id } => self.stop_activity(&call_id),
             Command::SetAgent { agent } => self.set_agent(agent),
+            Command::SwitchAgent {
+                agent,
+                model,
+                when_idle,
+            } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),

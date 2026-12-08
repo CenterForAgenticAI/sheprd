@@ -191,3 +191,29 @@ fn a_queued_reply_shows_on_its_card_and_in_the_inspector(cx: &mut gpui::TestAppC
     );
     let _ = view;
 }
+
+#[gpui::test]
+fn inline_reply_in_peek_drawer_queues_without_opening_modal(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = fixture(cx);
+    let blocked = row(&view, cx, State::Blocked);
+    set_target(&view, cx, ConnectTarget::Local);
+    click(cx, format!("overview-row-{blocked}"));
+    cx.update(|_, cx| {
+        let input = view.read(cx).overview.inline_reply.clone();
+        input.update(cx, |field, cx| field.set_text_at("ship it", 7, cx));
+    });
+    draw(cx);
+    click(cx, "overview-inspector-reply");
+    assert!(cx.debug_bounds("overview-reply-dialog").is_none());
+    assert!(bounds(cx, "overview-reply-0").is_some());
+    assert_eq!(
+        cx.update(|_, cx| view
+            .read(cx)
+            .overview
+            .inline_reply
+            .read(cx)
+            .text()
+            .to_owned()),
+        ""
+    );
+}

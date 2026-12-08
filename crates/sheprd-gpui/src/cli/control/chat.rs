@@ -64,6 +64,14 @@ pub enum ChatCommand {
         /// The pane, else the caller's own.
         pane: Option<String>,
     },
+    /// List a chat's available ACP agents and models, or switch its agent
+    /// and/or model.
+    Switch {
+        agent: Option<sheprd_chat_protocol::Agent>,
+        model: Option<String>,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
 }
 
 /// Where `chat new` reads its brief from.
@@ -163,6 +171,21 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
             return Ok(ChatCommand::Convert {
                 pane: args.text_option("--pane")?,
             });
+        }
+        Some("switch") => {
+            let pane = args.text_option("--pane")?;
+            let model = args.text_option("--model")?;
+            if let Some(model) = &model
+                && !crate::control::protocol::chat::valid_model(model)
+            {
+                return Err(CliError::InvalidValue("MODEL"));
+            }
+            let agent = args
+                .optional_text()?
+                .map(|agent| agent.to_ascii_lowercase().parse())
+                .transpose()
+                .map_err(|_| CliError::InvalidValue("AGENT"))?;
+            return Ok(ChatCommand::Switch { agent, model, pane });
         }
         Some("show") => Switch::On,
         Some("hide") => Switch::Off,

@@ -8,7 +8,7 @@ use gpui::{Modifiers, TestAppContext};
 use sheprd_chat_protocol::{Tool, ToolKind, ToolStatus};
 use sheprd_client::ConnectTarget;
 
-fn read(id: u64) -> Entry {
+pub(super) fn read(id: u64) -> Entry {
     Entry {
         id: EntryId(id),
         kind: EntryKind::Tool(Tool {

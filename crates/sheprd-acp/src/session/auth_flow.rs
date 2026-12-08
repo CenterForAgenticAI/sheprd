@@ -95,12 +95,14 @@ impl<R: FnMut(Update)> Session<R> {
                 self.set_auth_prompt(Some(prompt));
                 Ok(())
             }
-            Err(message) => {
+            Err(error) => {
                 let prompt = AuthPrompt {
                     agent: agent.name().to_owned(),
                     agent_name: agent.display_name().to_owned(),
                     methods,
-                    state: AuthState::Failed { message },
+                    state: AuthState::Failed {
+                        message: error.to_string(),
+                    },
                 };
                 self.set_auth_prompt(Some(prompt));
                 Ok(())
@@ -129,23 +131,27 @@ impl<R: FnMut(Update)> Session<R> {
                     self.emit(notice);
                     self.restart_after_auth();
                 }
-                Err(message) => {
+                Err(error) => {
                     self.set_auth_prompt(Some(AuthPrompt {
                         agent: agent.name().to_owned(),
                         agent_name: agent.display_name().to_owned(),
                         methods: agent_auth::methods_for(agent),
-                        state: AuthState::Failed { message },
+                        state: AuthState::Failed {
+                            message: error.to_string(),
+                        },
                     }));
                 }
             }
             return Ok(());
         }
-        if let Err(message) = runner.send_input(value.trim()) {
+        if let Err(error) = runner.send_input(value.trim()) {
             self.set_auth_prompt(Some(AuthPrompt {
                 agent: agent.name().to_owned(),
                 agent_name: agent.display_name().to_owned(),
                 methods: agent_auth::methods_for(agent),
-                state: AuthState::Failed { message },
+                state: AuthState::Failed {
+                    message: error.to_string(),
+                },
             }));
         }
         Ok(())

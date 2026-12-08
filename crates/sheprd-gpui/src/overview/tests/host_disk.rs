@@ -30,6 +30,7 @@ fn host_card_draws_disk_space_within_its_column(cx: &mut gpui::TestAppContext) {
         })
     });
     draw(cx);
+    super::page::click(cx, format!("overview-host-{host}"));
     let card = bounds(cx, format!("overview-host-card-{host}")).unwrap();
     let disk = bounds(cx, format!("overview-host-disk-{host}")).unwrap();
     let bar = bounds(cx, format!("overview-host-disk-{host}-bar")).unwrap();

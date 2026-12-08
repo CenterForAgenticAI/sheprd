@@ -6,6 +6,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod agent_choice;
+pub mod agent_manage;
 mod catalog;
 pub mod clipboard;
 mod compat;
