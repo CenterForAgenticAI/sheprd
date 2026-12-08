@@ -23,10 +23,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
@@ -55,6 +57,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +121,8 @@ private sealed class WorkspaceListItem {
     data class EmptyMachine(
         val device: String,
         val message: String,
+        val hint: String? = null,
+        val action: EmptyMachineAction? = null,
         val isLastInCard: Boolean = true,
     ) : WorkspaceListItem() {
         override val key: String = "empty:$device"
@@ -199,6 +204,12 @@ fun WorkspacesScreen(
     var refreshing by remember { mutableStateOf(false) }
 
     val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
+    // A computer added while a tag hides it, like a server that just deployed, drops the filter.
+    var seenDevices by remember { mutableStateOf(state.machines.map { it.computer.device }.toSet()) }
+    LaunchedEffect(state.machines) {
+        if (tagHidesNewComputer(selectedTag, seenDevices, state.machines)) selectedTag = null
+        seenDevices = state.machines.map { it.computer.device }.toSet()
+    }
     val machines = remember(state.machines, selectedTag) {
         if (selectedTag == null) state.machines
         else state.machines.filter { selectedTag in it.computer.tags }
@@ -262,27 +273,25 @@ fun WorkspacesScreen(
 
                 val hostOffers = if (q.isEmpty()) state.hostLinksByDevice[device].orEmpty() else emptyList()
                 add(WorkspaceListItem.MachineHeader(machine, collapsed = false, isSingle = false))
+                val status = EmptyMachineStatus.of(machine)
+                val emptyRow = WorkspaceListItem.EmptyMachine(
+                    device = device,
+                    message = status.title,
+                    hint = status.subtitle,
+                    action = status.action,
+                    isLastInCard = false,
+                )
                 if (body.isEmpty() && hostOffers.isEmpty()) {
                     add(
-                        WorkspaceListItem.EmptyMachine(
-                            device = device,
-                            message = if (q.isNotEmpty() && groups.isNotEmpty()) {
-                                "No matching workspaces."
-                            } else {
-                                machine.diagnostic ?: "No open workspaces."
-                            },
-                            isLastInCard = true,
-                        ),
+                        if (q.isNotEmpty() && groups.isNotEmpty()) {
+                            WorkspaceListItem.EmptyMachine(device = device, message = "No matching workspaces.")
+                        } else {
+                            emptyRow.copy(isLastInCard = true)
+                        },
                     )
                 } else {
                     if (body.isEmpty()) {
-                        body.add(
-                            WorkspaceListItem.EmptyMachine(
-                                device = device,
-                                message = machine.diagnostic ?: "No open workspaces.",
-                                isLastInCard = false,
-                            ),
-                        )
+                        body.add(emptyRow)
                     }
                     if (hostOffers.isNotEmpty()) {
                         body.add(WorkspaceListItem.HostHeader(device))
@@ -479,11 +488,20 @@ fun WorkspacesScreen(
 
                         is WorkspaceListItem.EmptyMachine -> {
                             val shape = if (row.isLastInCard) CardBottomShape else RectangleShape
+                            val onTap: (() -> Unit)? = row.action?.let { action ->
+                                {
+                                    when (action) {
+                                        EmptyMachineAction.NEW_WORKSPACE -> onNewWorkspace(row.device, null)
+                                        EmptyMachineAction.OPEN_DETAILS -> onOpenComputer(row.device)
+                                    }
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(shape)
                                     .background(cardBg)
+                                    .then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier)
                                     .padding(
                                         start = 14.dp,
                                         end = 14.dp,
@@ -499,11 +517,29 @@ fun WorkspacesScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                     modifier = Modifier.size(18.dp),
                                 )
-                                Text(
-                                    row.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        row.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    row.hint?.let {
+                                        Text(
+                                            it,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (onTap != null) {
+                                    Icon(
+                                        Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    )
+                                }
                             }
                         }
 
@@ -723,7 +759,11 @@ private fun MachineHeaderItem(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(
+                if (machine.computer.isServer) Icons.Default.Dns else Icons.Default.Computer,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
             Text(
                 machine.computer.name,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
