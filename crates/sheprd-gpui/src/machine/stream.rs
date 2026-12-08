@@ -15,10 +15,15 @@ use gpui::ImageFormat;
 use gpui::{App, Global, Image};
 #[cfg(test)]
 use sheprd_chat_protocol::screen::FRAME_MAGIC;
+#[cfg(any(unix, test))]
+pub(crate) use sheprd_chat_protocol::screen::MAX_STREAM_JPEG_BYTES;
+#[cfg(any(target_os = "macos", test))]
+use sheprd_chat_protocol::screen::{
+    FLAG_HEARTBEAT, FrameHeader, HEADER_LEN, RateVerdict, StreamRateLimiter, decode_header,
+    encode_config,
+};
 pub(crate) use sheprd_chat_protocol::screen::{
-    FLAG_HEARTBEAT, FrameHeader, HEADER_LEN, MAX_SCREEN_DIMENSION, MAX_STREAM_JPEG_BYTES,
-    RateVerdict, StreamRateLimiter, StreamSpec, decode_header, encode_config,
-    validate_jpeg_dimensions,
+    MAX_SCREEN_DIMENSION, StreamSpec, validate_jpeg_dimensions,
 };
 use std::{
     collections::{HashMap, HashSet},

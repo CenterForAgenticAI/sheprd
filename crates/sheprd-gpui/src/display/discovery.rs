@@ -283,7 +283,7 @@ pub(crate) fn locate_local_acp() -> Option<std::path::PathBuf> {
 pub(crate) fn build_remote_command(
     target: &sheprd_client::ConnectTarget,
     script: &str,
-    stop: &AtomicBool,
+    #[cfg_attr(not(feature = "cloud"), allow(unused_variables))] stop: &AtomicBool,
 ) -> std::io::Result<std::process::Command> {
     match target {
         sheprd_client::ConnectTarget::Wsl { distro, .. } => {
