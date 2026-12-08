@@ -46,7 +46,7 @@ pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
 pub(crate) mod rail_state;
 mod reader;
-mod remote_route;
+pub(crate) mod remote_route;
 mod restore;
 mod results;
 pub(crate) mod resume;

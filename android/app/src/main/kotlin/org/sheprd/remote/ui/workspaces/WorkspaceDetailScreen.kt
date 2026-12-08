@@ -723,6 +723,14 @@ fun ComputerDetailScreen(
             }
             item { ComputerAddressesCard(fleet, machine) }
             item {
+                ComputerAgentsCard(
+                    fleet = fleet,
+                    device = pc.device,
+                    computerName = pc.name,
+                    online = machine.status == org.sheprd.remote.data.MachineLinkState.ONLINE,
+                )
+            }
+            item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     ListItem(
                         headlineContent = { Text("Hold Alerts at Desk") },
