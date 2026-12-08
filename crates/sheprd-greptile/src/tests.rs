@@ -8,7 +8,7 @@ use crate::{
     mcp::{decode_tool_result, parse_sse_json},
     model::{clean_https_url, clean_line},
     oauth::pkce_challenge,
-    store::{read_saved, resolve_with_env, save, validate_token},
+    store::{read_saved, resolve_fresh_with_env, resolve_with_env, save, validate_token},
 };
 use chrono::{TimeZone, Utc};
 use secrecy::SecretString;
@@ -678,4 +678,97 @@ fn trigger_code_review_and_code_review_polling_work_over_mcp() {
     let done = client.get_code_review("rev-run-99").unwrap();
     assert_eq!(done.status.as_deref(), Some("completed"));
     assert_eq!(done.confidence_score, Some(4));
+}
+
+fn expiring_oauth(token_endpoint: String) -> SavedCredential {
+    SavedCredential::OAuth {
+        access_token: SecretString::from("old_access_token".to_owned()),
+        refresh_token: Some(SecretString::from("refresh_me".to_owned())),
+        expires_at: Some(Utc::now() - chrono::Duration::minutes(5)),
+        client_id: Some("sheprd".into()),
+        token_endpoint: Some(token_endpoint),
+        tenant: None,
+        email: None,
+    }
+}
+
+#[test]
+fn token_renewal_saves_only_while_the_renewed_credential_is_still_saved() {
+    use secrecy::ExposeSecret;
+    let token_reply =
+        || json!({ "access_token": "new_access_token", "expires_in": 3600 }).to_string();
+
+    // A plain renewal replaces the saved token.
+    let dir = tempfile::tempdir().unwrap();
+    let base = spawn_mock_server(move |_, _, _| (200, "application/json", token_reply()));
+    save(
+        Store::File,
+        dir.path(),
+        Some(&expiring_oauth(format!("{base}/token"))),
+    )
+    .unwrap();
+    let fresh = resolve_fresh_with_env(Store::File, dir.path(), true, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fresh.credential.bearer().expose_secret(),
+        "new_access_token"
+    );
+    let saved = read_saved(Store::File, dir.path()).unwrap().unwrap();
+    assert_eq!(saved.bearer().expose_secret(), "new_access_token");
+
+    // Signing out while the renewal is in flight stays signed out.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_owned();
+    let base = spawn_mock_server(move |_, _, _| {
+        save(Store::File, &path, None).unwrap();
+        (200, "application/json", token_reply())
+    });
+    save(
+        Store::File,
+        dir.path(),
+        Some(&expiring_oauth(format!("{base}/token"))),
+    )
+    .unwrap();
+    assert!(
+        resolve_fresh_with_env(Store::File, dir.path(), true, None)
+            .unwrap()
+            .is_none()
+    );
+    assert!(read_saved(Store::File, dir.path()).unwrap().is_none());
+}
+
+#[test]
+fn server_error_messages_are_cleaned_and_capped_for_display() {
+    let base = spawn_mock_server(|_, _, body| {
+        let req: Value = serde_json::from_str(body).unwrap();
+        let id = req.get("id").cloned().unwrap_or(json!(1));
+        if req["method"] == "initialize" {
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "result": { "capabilities": {} } });
+            return (200, "application/json", reply.to_string());
+        }
+        if req["method"] == "notifications/initialized" {
+            return (202, "application/json", "{}".to_owned());
+        }
+        let message = format!("bad\u{202e}gnp.exe\nnext{}", "x".repeat(5_000));
+        let reply =
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message } });
+        (200, "application/json", reply.to_string())
+    });
+    let config = Config {
+        api_url: Some(base),
+        ..Config::default()
+    };
+    let cred = SavedCredential::ApiKey {
+        token: SecretString::from("grp_test_token".to_owned()),
+        organization: None,
+        label: None,
+    };
+    let mut client = Client::from_credential(&config, &cred).unwrap();
+    let Err(Error::Mcp { message, .. }) = client.get_me() else {
+        panic!("expected an MCP error");
+    };
+    assert!(!message.contains('\u{202e}'));
+    assert!(!message.contains('\n'));
+    assert!(message.chars().count() <= 241);
 }

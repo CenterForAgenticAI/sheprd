@@ -5,8 +5,7 @@ use sheprd_greptile::{FindingKind, FindingStatus, Severity};
 fn greptile_store_seeds_reads_and_invalidates_insights() {
     let mut store = GreptileStore::default();
     let key = InsightsKey {
-        repository: "acme/app".into(),
-        pr_numbers: vec![17],
+        pulls: vec![("acme/app".into(), 17)],
     };
     let finding = Finding {
         id: "sec-1".into(),
@@ -104,8 +103,7 @@ fn unified_findings_sorts_by_severity_then_security_first() {
 fn fetch_started_before_sign_out_does_not_refill_the_cache() {
     let mut store = GreptileStore::default();
     let key = InsightsKey {
-        repository: "acme/app".into(),
-        pr_numbers: vec![17],
+        pulls: vec![("acme/app".into(), 17)],
     };
     let insights = ChatInsights {
         repository: "acme/app".into(),
@@ -127,8 +125,7 @@ fn fetch_started_before_sign_out_does_not_refill_the_cache() {
 fn incomplete_insights_retry_on_the_error_cadence() {
     let mut store = GreptileStore::default();
     let key = InsightsKey {
-        repository: "acme/app".into(),
-        pr_numbers: vec![17],
+        pulls: vec![("acme/app".into(), 17)],
     };
     let partial = ChatInsights {
         repository: "acme/app".into(),
@@ -178,4 +175,18 @@ fn fix_prompt_keeps_forged_markers_and_fences_inside_the_untrusted_block() {
     // The suggested code's fence outruns the four backticks inside it.
     assert!(prompt.contains("\n`````\nlet x = 1;"));
     assert!(prompt.contains("````\n`````\n<<<END_GREPTILE_FINDING>>>"));
+}
+
+#[test]
+fn chats_with_another_primary_pull_request_do_not_share_insights() {
+    let first = InsightsKey {
+        pulls: vec![("acme/app".into(), 1), ("acme/app".into(), 2)],
+    };
+    let second = InsightsKey {
+        pulls: vec![("acme/app".into(), 2), ("acme/app".into(), 1)],
+    };
+    let mut store = GreptileStore::default();
+    store.seed(first.clone(), ChatInsights::default());
+    assert!(store.get(&second).is_none());
+    assert_eq!(second.repository(), "acme/app");
 }

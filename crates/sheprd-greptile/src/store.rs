@@ -8,7 +8,10 @@ use chrono::{DateTime, Utc};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use sheprd_credentials::{Entry, Store, read_entry, save_entry};
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 /// Environment variable checked ahead of saved credentials.
 pub const ENV_API_KEY: &str = "GREPTILE_API_KEY";
@@ -217,9 +220,26 @@ fn validate_record(secret: &SecretString) -> Result<()> {
     Ok(())
 }
 
+/// Serializes credential writes in this process, so a token renewal that
+/// ends after a sign-out or another sign-in cannot write the old account back.
+static WRITES: Mutex<()> = Mutex::new(());
+
+fn write_lock() -> MutexGuard<'static, ()> {
+    WRITES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Serializes and saves `credential` (or removes it when `None`) in `store`.
 /// Blocks on the OS keyring or disk; call from a background worker.
 pub fn save(store: Store, directory: &Path, credential: Option<&SavedCredential>) -> Result<()> {
+    let _writing = write_lock();
+    save_unlocked(store, directory, credential)
+}
+
+fn save_unlocked(
+    store: Store,
+    directory: &Path,
+    credential: Option<&SavedCredential>,
+) -> Result<()> {
     let encoded = match credential {
         Some(cred) => {
             validate_token(cred.bearer().expose_secret())?;
@@ -251,26 +271,53 @@ pub fn resolve(store: Store, directory: &Path) -> Result<Option<ResolvedCredenti
 /// [`resolve`], then renews an expiring OAuth access token and saves the
 /// renewed credential. A failed renewal keeps the old token, so the caller's
 /// request reports the server's answer rather than a refresh error.
+///
+/// The renewal is saved only while the stored credential is still the one it
+/// renewed: after a sign-out or another sign-in meanwhile, the caller gets
+/// what is stored now instead, so a background request never undoes either.
 pub fn resolve_fresh(
     store: Store,
     directory: &Path,
     custom_server: bool,
 ) -> Result<Option<ResolvedCredential>> {
-    let Some(mut resolved) = resolve(store, directory)? else {
+    resolve_fresh_with_env(
+        store,
+        directory,
+        custom_server,
+        std::env::var(ENV_API_KEY).ok().as_deref(),
+    )
+}
+
+pub(crate) fn resolve_fresh_with_env(
+    store: Store,
+    directory: &Path,
+    custom_server: bool,
+    env_key: Option<&str>,
+) -> Result<Option<ResolvedCredential>> {
+    let Some(mut resolved) = resolve_with_env(store, directory, env_key)? else {
         return Ok(None);
     };
-    if resolved.credential.needs_refresh(Utc::now())
-        && let Ok(refreshed) = crate::oauth::refresh(&resolved.credential, custom_server)
-    {
-        if let Err(error) = save(store, directory, Some(&refreshed)) {
-            tracing::debug!(
-                category = "greptile",
-                %error,
-                "Renewed Greptile token could not be saved"
-            );
-        }
-        resolved.credential = refreshed;
+    if !resolved.credential.needs_refresh(Utc::now()) {
+        return Ok(Some(resolved));
     }
+    let Ok(refreshed) = crate::oauth::refresh(&resolved.credential, custom_server) else {
+        return Ok(Some(resolved));
+    };
+    let _writing = write_lock();
+    let renewed = resolved.credential.bearer().expose_secret();
+    let unchanged = read_saved(store, directory)?
+        .is_some_and(|saved| saved.bearer().expose_secret() == renewed);
+    if !unchanged {
+        return resolve_with_env(store, directory, env_key);
+    }
+    if let Err(error) = save_unlocked(store, directory, Some(&refreshed)) {
+        tracing::debug!(
+            category = "greptile",
+            %error,
+            "Renewed Greptile token could not be saved"
+        );
+    }
+    resolved.credential = refreshed;
     Ok(Some(resolved))
 }
 

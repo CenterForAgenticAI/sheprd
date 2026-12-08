@@ -431,6 +431,10 @@ impl Client {
                         if finding.status != FindingStatus::Open {
                             continue;
                         }
+                        // The Security switch covers a PR's own findings too.
+                        if finding.is_security() && !include_security {
+                            continue;
+                        }
                         if seen_ids.insert(finding.id.clone()) {
                             if finding.is_security() {
                                 security_findings.push(finding);

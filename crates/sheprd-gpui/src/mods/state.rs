@@ -311,9 +311,8 @@ impl SheprdWindow {
             return String::new();
         };
         let insights = self.greptile.get(&key);
-        let primary_pr = insights
-            .and_then(|i| i.reviews.first().map(|r| r.pr_number))
-            .or_else(|| targets.first().map(|t| t.pr_number));
+        // The pull request Review queues, never another one's cached review.
+        let primary_pr = targets.first().map(|t| t.pr_number);
         [
             insights
                 .and_then(|i| i.best_confidence())
@@ -354,9 +353,8 @@ impl SheprdWindow {
         let (key, targets) = self.chat_greptile_scope(chat)?;
         let insights = self.greptile.get(&key);
         let has_content = insights.is_some_and(sheprd_greptile::ChatInsights::has_content);
-        let primary_pr = insights
-            .and_then(|i| i.reviews.first().map(|r| r.pr_number))
-            .or_else(|| targets.first().map(|t| t.pr_number));
+        // The pull request Review queues, never another one's cached review.
+        let primary_pr = targets.first().map(|t| t.pr_number);
         if !has_content && !(self.greptile.is_signed_in() && primary_pr.is_some()) {
             return None;
         }

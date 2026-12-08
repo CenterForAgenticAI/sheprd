@@ -795,13 +795,10 @@ impl SettingsWindow {
         .detach();
     }
 
+    /// Every main window checks the changed sign-in again, not only the
+    /// one that opened Settings. Deferred so it runs outside this update.
     fn refresh_main_greptile(&self, cx: &mut Context<Self>) {
-        if let Some(source) = self.source.upgrade() {
-            source.update(cx, |win, cx| {
-                win.greptile_invalidate();
-                cx.notify();
-            });
-        }
+        cx.defer(crate::SheprdWindow::greptile_invalidate_all);
     }
 }
 

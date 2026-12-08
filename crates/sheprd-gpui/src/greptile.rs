@@ -25,11 +25,20 @@ const ERROR_BACKOFF: Duration = Duration::from_secs(60);
 /// Maximum distinct repository/PR keys retained in memory per window.
 const MAX_CACHE: usize = 32;
 
-/// Key identifying a chat's Greptile query scope.
+/// Key identifying a chat's Greptile query scope: its pull requests as
+/// `(repository, number)`, primary first, in the order the chat lists them,
+/// so two chats share cached insights only when they would also send Review
+/// to the same pull request.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct InsightsKey {
-    pub(crate) repository: String,
-    pub(crate) pr_numbers: Vec<u64>,
+    pub(crate) pulls: Vec<(String, u64)>,
+}
+
+impl InsightsKey {
+    /// The repository of the primary pull request.
+    pub(crate) fn repository(&self) -> &str {
+        self.pulls.first().map_or("", |(repo, _)| repo)
+    }
 }
 
 struct CachedEntry {
@@ -150,7 +159,7 @@ impl GreptileStore {
             Err(error) => {
                 tracing::debug!(
                     category = "greptile",
-                    repo = %key.repository,
+                    repo = %key.repository(),
                     %error,
                     "Greptile chat insights fetch failed"
                 );
@@ -254,28 +263,25 @@ pub(crate) fn fresh_client(
     Client::from_credential(config, &resolved.credential)
 }
 
-fn infer_remote(url: &str) -> (&'static str, Option<String>) {
-    let Ok(parsed) = url::Url::parse(url) else {
-        return ("github", None);
-    };
-    let host = parsed.host_str().unwrap_or("");
-    if host.eq_ignore_ascii_case("github.com") {
-        ("github", None)
-    } else if host.eq_ignore_ascii_case("gitlab.com") {
-        ("gitlab", None)
-    } else if host.to_ascii_lowercase().contains("gitlab") {
-        ("gitlab", Some(format!("{}://{}", parsed.scheme(), host)))
-    } else if !host.is_empty() {
-        ("github", Some(format!("{}://{}", parsed.scheme(), host)))
-    } else {
-        ("github", None)
-    }
-}
-
 impl SheprdWindow {
     /// Clears cached Greptile state after auth or settings change.
     pub(crate) fn greptile_invalidate(&mut self) {
         self.greptile.invalidate();
+    }
+
+    /// A Greptile sign-in changed: every main window, each with its own
+    /// store, forgets what it cached and checks the credential again. Like
+    /// [`Self::refresh_all_orchestrators`], it runs outside any window's update.
+    pub(crate) fn greptile_invalidate_all(cx: &mut App) {
+        let windows: Vec<_> = crate::window::main_window::MainWindow::all(cx)
+            .into_iter()
+            .collect();
+        for handle in windows {
+            let _ = handle.update(cx, |window, _, cx| {
+                window.greptile_invalidate();
+                cx.notify();
+            });
+        }
     }
 
     /// Resolves the active chat's repository and pull request targets for Greptile.
@@ -288,12 +294,12 @@ impl SheprdWindow {
         }
         // Only the chat's own pull requests: the Git menu's PR belongs to
         // whichever workspace that menu last opened on, not to this chat.
+        // The transcript keeps github.com pull requests only, so GitLab merge
+        // requests reach Greptile through `sheprd pr greptile URL` instead.
         let pulls = &chat.session.transcript().pull_requests;
-        let primary_repo = pulls.last()?.repo.clone();
-        let mut pr_numbers = Vec::new();
+        let mut key = InsightsKey { pulls: Vec::new() };
         let mut targets = Vec::new();
         for pull in pulls.iter().rev().take(4) {
-            let (remote, remote_url) = infer_remote(&pull.url);
             let default_branch = self
                 .menu
                 .pr_cache
@@ -301,24 +307,19 @@ impl SheprdWindow {
                 .map(|pr| pr.base_ref_name.clone())
                 .filter(|b| !b.is_empty())
                 .unwrap_or_else(|| "main".to_owned());
-            pr_numbers.push(pull.number);
+            key.pulls.push((pull.repo.clone(), pull.number));
             targets.push(PullRequestTarget {
                 repository: pull.repo.clone(),
-                remote: remote.to_owned(),
+                remote: "github".to_owned(), // i18n: data
                 default_branch,
                 pr_number: pull.number,
-                remote_url,
+                remote_url: None,
             });
         }
-        pr_numbers.sort_unstable();
-        pr_numbers.dedup();
-        Some((
-            InsightsKey {
-                repository: primary_repo,
-                pr_numbers,
-            },
-            targets,
-        ))
+        if targets.is_empty() {
+            return None;
+        }
+        Some((key, targets))
     }
 
     /// Returns cached Greptile insights for `chat`, if available and enabled.
@@ -377,7 +378,7 @@ impl SheprdWindow {
         let config = self.config.greptile.clone();
         let store = select_store(config.allow_plaintext_credentials);
         let include_security = config.security_findings;
-        let repo = key.repository.clone();
+        let repo = key.repository().to_owned();
         let fetch_key = key.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -443,6 +444,10 @@ impl SheprdWindow {
             self.greptile.entries.remove(&key);
             self.greptile.failed_at.remove(&key);
             self.greptile.revision = self.greptile.revision.wrapping_add(1);
+        }
+        // A sign-in made since the last check counts: look again.
+        if self.greptile.signed_in == Some(false) {
+            self.greptile.signed_in = None;
         }
         self.poll_chat_greptile(pane_id, cx);
         cx.notify();

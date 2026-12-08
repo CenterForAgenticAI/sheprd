@@ -201,15 +201,18 @@ impl McpTransport {
         };
         if let Some(error) = envelope.get("error") {
             let code = error.get("code").and_then(Value::as_i64).unwrap_or(-1);
-            let message = error
+            let raw = error
                 .get("message")
                 .and_then(Value::as_str)
-                .unwrap_or("unknown MCP error")
-                .to_owned();
-            if is_tenant_required(&message, error) {
+                .unwrap_or("unknown MCP error");
+            if is_tenant_required(raw, error) {
                 return Err(Error::TenantRequired);
             }
-            return Err(Error::Mcp { code, message });
+            // Shown in flashes and banners: cleaned and capped like a tool error.
+            return Err(Error::Mcp {
+                code,
+                message: crate::model::clean_line(raw, 240),
+            });
         }
         Ok(envelope.get("result").cloned().unwrap_or(envelope))
     }
