@@ -42,6 +42,7 @@ import javax.net.ssl.X509TrustManager
  */
 object NearbyPairingClient {
     private const val TAG = "SheprdNearbyPair"
+    private const val MAX_HTTP_RESPONSE_BYTES = NearbyFraming.MAX_MESSAGE.toLong()
     private val SERVICE_UUID = UUID.fromString(NearbySas.BLE_SERVICE_UUID)
     private val PAIR_CHAR_UUID = UUID.fromString(NearbySas.BLE_PAIR_CHAR_UUID)
     private val CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
@@ -302,7 +303,7 @@ object NearbyPairingClient {
                 .post(body.toRequestBody(JSON_MEDIA))
                 .build()
             client.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
+                val text = readBoundedBody(resp.body, MAX_HTTP_RESPONSE_BYTES)
                 if (!resp.isSuccessful) {
                     if (resp.code == 409) {
                         error("Open Remote Control → Pair Device on the computer first.")
@@ -326,6 +327,15 @@ object NearbyPairingClient {
         val reveal = SheprdJson.decodeFromString<NearbySas.Reveal>(post("/api/nearby/reveal", revealBody))
 
         sas.finish(hello, reveal)
+    }
+
+    private fun readBoundedBody(body: okhttp3.ResponseBody?, maxBytes: Long): String {
+        if (body == null) return ""
+        val source = body.source()
+        if (source.request(maxBytes + 1) || source.buffer.size > maxBytes) {
+            error("Nearby pairing response exceeded $maxBytes bytes.")
+        }
+        return source.buffer.readUtf8()
     }
 
     fun formatOrigin(host: String, port: Int): String {
