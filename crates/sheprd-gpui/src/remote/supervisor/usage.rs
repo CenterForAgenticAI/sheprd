@@ -59,11 +59,6 @@ impl SheprdWindow {
             });
         }
         let entry = self.usage.entry(&Host::Local)?;
-        let tracking_local = self
-            .endpoints
-            .get(self.selected_endpoint)
-            .and_then(|endpoint| Host::of(&endpoint.connection.target))
-            == Some(Host::Local);
         let providers: Vec<ProviderReading> = entry
             .tabs(&self.config.usage)
             .into_iter()
@@ -73,7 +68,7 @@ impl SheprdWindow {
         Some(ProviderUsage {
             enabled: true,
             updated_ms: entry.updated.and_then(system_time_ms),
-            busy: tracking_local && self.usage.busy(),
+            busy: self.usage.busy_host(&Host::Local),
             error: entry
                 .error
                 .as_deref()

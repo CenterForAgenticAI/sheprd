@@ -23,6 +23,27 @@ final class ProviderUsageCache {
         return ProviderUsageSummary(snapshots: snapshots, at: now)
     }
 
+    func onlineKey(for model: AppModel) -> String {
+        model.shownComputers.map { computer in
+            "\(computer.device):\(Self.isOnline(computer, in: model))"
+        }.joined(separator: ",")
+    }
+
+    func needsInitialLoad(for model: AppModel) -> Bool {
+        model.shownComputers.contains { computer in
+            guard Self.isOnline(computer, in: model) else { return false }
+            let entry = entries[computer.device]
+            return entry?.usage == nil && entry?.tooOld != true && entry?.error == nil
+        }
+    }
+
+    static func isOnline(_ computer: Computer, in model: AppModel) -> Bool {
+        if DemoFleet.owns(computer.device) { return true }
+        let machine = model.fleet.machines.first { $0.id == computer.device }
+        if case .online = machine?.status { return true }
+        return false
+    }
+
     func loadAll(model: AppModel, forceRefresh: Bool) async {
         guard !refreshing else { return }
         refreshing = true
@@ -123,10 +144,8 @@ struct ProvidersSettingsRow: View {
                 }
             }
         }
-        .task(id: computers.map(\.device)) {
-            guard !computers.isEmpty else { return }
-            let hasAny = computers.contains { cache.entries[$0.device]?.usage != nil }
-            if !hasAny {
+        .task(id: cache.onlineKey(for: model)) {
+            if cache.needsInitialLoad(for: model) {
                 await cache.loadAll(model: model, forceRefresh: false)
             }
         }
@@ -170,7 +189,7 @@ struct ProvidersUsageView: View {
                                 .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
                                 .listRowBackground(Color.clear)
                         }
-                        if summary.overusing > 0 && summary.connected > summary.overusing {
+                        if (summary.overusing > 0 && summary.connected > summary.overusing) || filter == .overusing {
                             Section {
                                 Picker("Filter", selection: $filter) {
                                     ForEach(Filter.allCases) { option in
@@ -212,21 +231,20 @@ struct ProvidersUsageView: View {
             .task(id: onlineKey) {
                 await cache.loadAll(model: model, forceRefresh: false)
             }
+            .onChange(of: summary.overusing) { _, count in
+                if count == 0 && filter == .overusing {
+                    filter = .all
+                }
+            }
         }
     }
 
     private var onlineKey: String {
-        model.shownComputers.map { computer in
-            let online = isOnline(computer)
-            return "\(computer.device):\(online)"
-        }.joined(separator: ",")
+        cache.onlineKey(for: model)
     }
 
     private func isOnline(_ computer: Computer) -> Bool {
-        if DemoFleet.owns(computer.device) { return true }
-        let machine = model.fleet.machines.first { $0.id == computer.device }
-        if case .online = machine?.status { return true }
-        return false
+        ProviderUsageCache.isOnline(computer, in: model)
     }
 
     @ViewBuilder
@@ -276,6 +294,14 @@ struct ProvidersUsageView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             } else if let usage = entry?.usage {
+                if let refreshError = entry?.error {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text("Refresh failed: \(refreshError)")
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.orange)
+                }
                 if !usage.enabled {
                     Text("Plan usage is turned off on \(computerName). Turn on Usage in Sheprd Settings there.")
                         .font(.footnote)
@@ -345,8 +371,6 @@ struct ProvidersUsageView: View {
                 } else {
                     Text(updatedText)
                 }
-            } else if let error = entry?.error, entry?.usage != nil {
-                Text(error)
             }
         }
     }

@@ -1,4 +1,5 @@
 use super::*;
+use secrecy::ExposeSecret;
 
 fn desktop_snapshot(name: &str) -> ProviderUsage {
     ProviderUsage {
@@ -86,6 +87,77 @@ async fn falls_back_to_quiet_probe_when_desktop_is_absent_or_stale() {
     let later = now + DESKTOP_STALE + Duration::from_secs(1);
     let after_stale = store.read_with(later, stub_probe).await;
     assert_eq!(after_stale.providers[0].id, "codex");
+}
+
+#[tokio::test]
+async fn fallback_refresh_retires_older_desktop_snapshot_so_reads_do_not_revert() {
+    let store = Store::default();
+    let t0 = Instant::now();
+    store.report_desktop(desktop_snapshot("Claude"), t0);
+
+    // Desktop stopped reporting > DESKTOP_LIVE ago, but < DESKTOP_STALE.
+    let t_refresh = t0 + DESKTOP_LIVE + Duration::from_secs(30);
+    let refreshed = store.refresh_with(t_refresh, stub_probe).await;
+    assert_eq!(refreshed.providers[0].id, "codex");
+
+    // A subsequent GET must keep the fresh fallback reading rather than
+    // reverting to the older desktop snapshot.
+    let read = store
+        .read_with(t_refresh + Duration::from_secs(1), stub_probe)
+        .await;
+    assert_eq!(read.providers[0].id, "codex");
+}
+
+#[test]
+fn load_usage_config_merges_overrides_and_honors_show_hide_and_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("config-gpui.toml");
+    let local = dir.path().join("config-gpui.local.toml");
+    std::fs::write(
+        &base,
+        r#"
+[usage]
+show = true
+hide_providers = ["codex"]
+
+[usage.providers.openrouter]
+api_key = "base-key"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &local,
+        r#"
+[usage]
+show = false
+hide_providers = ["claude"]
+future_unknown_key = true
+
+[usage.providers.openrouter]
+api_key = "override-key"
+"#,
+    )
+    .unwrap();
+
+    let config = load_usage_config_from(&base);
+    assert!(!config.show);
+    let claude = registry::find("claude").unwrap();
+    let codex = registry::find("codex").unwrap();
+    let openrouter = registry::find("openrouter").unwrap();
+    assert!(config.hidden(claude));
+    assert!(!config.hidden(codex));
+    assert_eq!(
+        config
+            .settings(openrouter)
+            .and_then(|s| s.get("api_key"))
+            .map(ExposeSecret::expose_secret),
+        Some("override-key")
+    );
+
+    // When `show = false`, fallback skips all probes and returns `enabled: false`.
+    let disabled = read_quiet_local_with(&config);
+    assert!(!disabled.enabled);
+    assert!(disabled.providers.is_empty());
 }
 
 #[test]

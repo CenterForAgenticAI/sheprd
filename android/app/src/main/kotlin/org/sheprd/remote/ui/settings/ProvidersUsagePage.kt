@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,6 +56,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.sheprd.model.ProviderHealthStatus
 import org.sheprd.model.ProviderReading
@@ -68,46 +73,62 @@ import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.net.RemoteStatusException
 
-private data class ComputerUsageEntry(
+data class ComputerUsageEntry(
     val usage: ProviderUsage? = null,
     val tooOld: Boolean = false,
     val error: String? = null,
     val loading: Boolean = false,
 )
 
-private val WarningOrange = Color(0xFFE68A00)
-private val CriticalRed = Color(0xFFD93025)
-private val HealthyGreen = Color(0xFF1E8E3E)
+/**
+ * Shared provider usage cache retained across Settings hub and LLM Providers
+ * page so the Settings hub row shows connected/overusing counts on first visit
+ * without requiring the user to open LLM Providers first.
+ */
+object ProviderUsageStore {
+    private val _entries = MutableStateFlow<Map<String, ComputerUsageEntry>>(emptyMap())
+    val entries: StateFlow<Map<String, ComputerUsageEntry>> = _entries.asStateFlow()
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ProvidersUsagePage(
-    fleet: FleetController,
-    onSummaryChanged: (String?) -> Unit = {},
-) {
-    val state by fleet.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var entries by remember { mutableStateOf<Map<String, ComputerUsageEntry>>(emptyMap()) }
-    var refreshing by remember { mutableStateOf(false) }
-    var onlyOverusing by remember { mutableStateOf(false) }
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
 
-    suspend fun fetchAll(forceRefresh: Boolean) {
-        if (refreshing) return
-        refreshing = true
+    fun summary(machines: List<MachineState>, nowMs: Long = System.currentTimeMillis()): ProviderUsageSummary {
+        val current = _entries.value
+        val snapshots = machines.mapNotNull { current[it.computer.device]?.usage }
+        return ProviderUsageSummary.of(snapshots, nowMs)
+    }
+
+    fun needsInitialLoad(machines: List<MachineState>, demoMode: Boolean): Boolean {
+        val current = _entries.value
+        return machines.any { machine ->
+            val online = demoMode || machine.status == MachineLinkState.ONLINE
+            val entry = current[machine.computer.device]
+            online && entry?.usage == null && entry?.tooOld != true && entry?.error == null
+        }
+    }
+
+    suspend fun loadAll(fleet: FleetController, forceRefresh: Boolean) {
+        if (!_refreshing.compareAndSet(expect = false, update = true)) return
+        val state = fleet.state.value
+        val onlineDevices = state.machines.filter {
+            state.demoMode || it.status == MachineLinkState.ONLINE
+        }.map { it.computer.device }
+        if (onlineDevices.isEmpty()) {
+            _refreshing.value = false
+            return
+        }
         try {
-            val onlineDevices = state.machines.filter {
-                state.demoMode || it.status == MachineLinkState.ONLINE
-            }.map { it.computer.device }
-
-            entries = entries.toMutableMap().apply {
-                for (device in onlineDevices) {
-                    val prev = this[device] ?: ComputerUsageEntry()
-                    this[device] = prev.copy(loading = true, error = null)
+            _entries.update { current ->
+                current.toMutableMap().apply {
+                    for (device in onlineDevices) {
+                        val prev = this[device] ?: ComputerUsageEntry()
+                        this[device] = prev.copy(loading = true, error = null)
+                    }
                 }
             }
 
             suspend fun fetchOne(device: String, force: Boolean): Pair<String, ComputerUsageEntry> {
-                val prev = entries[device] ?: ComputerUsageEntry()
+                val prev = _entries.value[device] ?: ComputerUsageEntry()
                 val res = fleet.loadProviderUsage(device, forceRefresh = force)
                 return device to res.fold(
                     onSuccess = { prev.copy(usage = it, tooOld = false, error = null, loading = false) },
@@ -124,36 +145,77 @@ fun ProvidersUsagePage(
             val firstPass = coroutineScope {
                 onlineDevices.map { device -> async { fetchOne(device, forceRefresh) } }.awaitAll()
             }
-            entries = entries + firstPass
+            _entries.update { it + firstPass }
 
             if (forceRefresh) {
                 for (attempt in 0 until 5) {
-                    val busyDevices = onlineDevices.filter { entries[it]?.usage?.busy == true }
+                    val busyDevices = onlineDevices.filter { _entries.value[it]?.usage?.busy == true }
                     if (busyDevices.isEmpty()) break
                     delay(2000L)
                     val nextPass = coroutineScope {
                         busyDevices.map { device -> async { fetchOne(device, false) } }.awaitAll()
                     }
-                    entries = entries + nextPass
+                    _entries.update { it + nextPass }
                 }
             }
         } finally {
-            refreshing = false
+            _entries.update { current ->
+                current.toMutableMap().apply {
+                    for (device in onlineDevices) {
+                        val entry = this[device]
+                        if (entry != null && entry.loading) {
+                            this[device] = entry.copy(loading = false)
+                        }
+                    }
+                }
+            }
+            _refreshing.value = false
+        }
+    }
+}
+
+private val WarningOrange = Color(0xFFE68A00)
+private val CriticalRed = Color(0xFFD93025)
+private val HealthyGreen = Color(0xFF1E8E3E)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ProvidersUsagePage(
+    fleet: FleetController,
+) {
+    val state by fleet.state.collectAsState()
+    val entries by ProviderUsageStore.entries.collectAsState()
+    val refreshing by ProviderUsageStore.refreshing.collectAsState()
+    val scope = rememberCoroutineScope()
+    var onlyOverusing by remember { mutableStateOf(false) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // Minute clock so reset countdowns and overusing pace stay live while open.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val waitMs = 60_000L - (System.currentTimeMillis() % 60_000L)
+            delay(waitMs.coerceAtLeast(1_000L))
+            nowMs = System.currentTimeMillis()
         }
     }
 
     val onlineKey = state.machines.joinToString(",") { "${it.computer.device}:${it.status}" } + ":${state.demoMode}"
     LaunchedEffect(onlineKey) {
-        fetchAll(forceRefresh = false)
+        ProviderUsageStore.loadAll(fleet, forceRefresh = false)
+        nowMs = System.currentTimeMillis()
     }
 
-    val nowMs = System.currentTimeMillis()
-    val snapshots = state.machines.mapNotNull { entries[it.computer.device]?.usage }
-    val summary = remember(entries, state.machines) {
+    val snapshots = remember(entries, state.machines) {
+        state.machines.mapNotNull { entries[it.computer.device]?.usage }
+    }
+    val summary = remember(snapshots, nowMs) {
         ProviderUsageSummary.of(snapshots, nowMs)
     }
-    LaunchedEffect(summary) {
-        onSummaryChanged(summary.settingsValue)
+
+    LaunchedEffect(summary.overusing) {
+        if (summary.overusing == 0 && onlyOverusing) {
+            onlyOverusing = false
+        }
     }
 
     LazyColumn(
@@ -217,7 +279,7 @@ fun ProvidersUsagePage(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (summary.overusing > 0 && summary.connected > summary.overusing) {
+                if ((summary.overusing > 0 && summary.connected > summary.overusing) || onlyOverusing) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = !onlyOverusing,
@@ -235,7 +297,12 @@ fun ProvidersUsagePage(
                 }
                 FilledTonalButton(
                     enabled = !refreshing,
-                    onClick = { scope.launch { fetchAll(forceRefresh = true) } },
+                    onClick = {
+                        scope.launch {
+                            ProviderUsageStore.loadAll(fleet, forceRefresh = true)
+                            nowMs = System.currentTimeMillis()
+                        }
+                    },
                 ) {
                     if (refreshing) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -322,6 +389,7 @@ private fun ComputerUsageSection(
             entry?.tooOld == true -> NoticeCard("Update Sheprd on $computerName to see its LLM provider usage.")
             entry?.usage != null -> {
                 val usage = entry.usage
+                entry.error?.let { NoticeCard("Refresh failed: $it", isWarning = true) }
                 if (!usage.enabled) {
                     NoticeCard("Plan usage is turned off on $computerName. Turn on Usage in Sheprd Settings there.")
                 } else {

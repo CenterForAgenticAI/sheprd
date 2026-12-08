@@ -57,8 +57,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.sheprd.model.ActivityGrouping
 import org.sheprd.model.AppAppearance
@@ -119,7 +122,25 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember(initialPage) { mutableStateOf(initialPage) }
-    var providersSummary by remember { mutableStateOf<String?>(null) }
+    val providerEntries by ProviderUsageStore.entries.collectAsState()
+    var hubNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val waitMs = 60_000L - (System.currentTimeMillis() % 60_000L)
+            delay(waitMs.coerceAtLeast(1_000L))
+            hubNowMs = System.currentTimeMillis()
+        }
+    }
+    val providerOnlineKey = state.machines.joinToString(",") { "${it.computer.device}:${it.status}" } + ":${state.demoMode}"
+    LaunchedEffect(providerOnlineKey) {
+        if (ProviderUsageStore.needsInitialLoad(state.machines, state.demoMode)) {
+            ProviderUsageStore.loadAll(fleet, forceRefresh = false)
+            hubNowMs = System.currentTimeMillis()
+        }
+    }
+    val providersSummary = remember(providerEntries, state.machines, hubNowMs) {
+        ProviderUsageStore.summary(state.machines, hubNowMs).settingsValue
+    }
 
     fun update(transform: (UserSettings) -> UserSettings) {
         scope.launch { fleet.repository.updateSettings(transform) }
@@ -342,7 +363,7 @@ fun SettingsScreen(
             }
 
             SettingsPage.PROVIDERS -> {
-                ProvidersUsagePage(fleet = fleet, onSummaryChanged = { providersSummary = it })
+                ProvidersUsagePage(fleet = fleet)
             }
 
             SettingsPage.NOTIFICATIONS -> {

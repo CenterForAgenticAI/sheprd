@@ -1,7 +1,8 @@
 //! LLM provider plan usage for paired phones:
 //! - `GET /api/v2/usage`: returns the desktop app's latest snapshot while
 //!   Sheprd is open, or falls back to a quiet local probe via `sheprd-usage`
-//!   when the daemon runs without a GUI window (headless host or quit app).
+//!   (loading the saved `[usage]` settings) when the daemon runs without a GUI
+//!   window (headless host or quit app).
 //! - `POST /api/v2/usage/refresh`: asks the running desktop app to refresh on
 //!   its next poll, or runs a fresh quiet local probe when desktop is closed.
 
@@ -17,6 +18,7 @@ use sheprd_usage::{
     registry,
 };
 use std::{
+    path::{Path, PathBuf},
     sync::{Mutex, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -70,13 +72,16 @@ impl Store {
         std::mem::take(&mut inner.refresh_asked)
     }
 
-    /// Reads the current snapshot, using desktop's report when available and
-    /// falling back to `probe` when desktop has not reported recently.
+    /// Reads the current snapshot, preferring desktop's report while fresh and
+    /// newer than any fallback refresh, otherwise serving or running a quiet
+    /// fallback probe.
     async fn read_with(&self, now: Instant, probe: fn() -> ProviderUsage) -> ProviderUsage {
         {
             let inner = self.lock();
+            let fallback_at = inner.fallback.as_ref().map(|(at, _)| *at);
             if let Some((at, snapshot)) = &inner.desktop
                 && now.saturating_duration_since(*at) < DESKTOP_STALE
+                && fallback_at.is_none_or(|fb| *at >= fb)
             {
                 let mut out = snapshot.clone();
                 if inner.refresh_asked {
@@ -90,11 +95,12 @@ impl Store {
                 return snapshot.clone();
             }
         }
-        self.scan_fallback(false, probe).await
+        self.scan_fallback(now, false, probe).await
     }
 
     /// Triggers a refresh: hands it to desktop if desktop is live, otherwise
-    /// runs `probe` respecting [`MANUAL_SPACING`].
+    /// runs `probe` respecting [`MANUAL_SPACING`] and retires any stale
+    /// desktop snapshot so subsequent reads never revert to older numbers.
     async fn refresh_with(&self, now: Instant, probe: fn() -> ProviderUsage) -> ProviderUsage {
         {
             let mut inner = self.lock();
@@ -113,12 +119,16 @@ impl Store {
                 return snapshot.clone();
             }
         }
-        self.scan_fallback(true, probe).await
+        self.scan_fallback(now, true, probe).await
     }
 
-    async fn scan_fallback(&self, force: bool, probe: fn() -> ProviderUsage) -> ProviderUsage {
+    async fn scan_fallback(
+        &self,
+        now: Instant,
+        force: bool,
+        probe: fn() -> ProviderUsage,
+    ) -> ProviderUsage {
         let _guard = self.scan_lock.lock().await;
-        let now = Instant::now();
         {
             let mut inner = self.lock();
             if !force
@@ -145,9 +155,15 @@ impl Store {
                 error: Some("Could not read provider usage".into()),
                 providers: Vec::new(),
             });
-        let done = Instant::now();
+        let done = Instant::now().max(now);
         let mut inner = self.lock();
         inner.fallback = Some((done, snapshot.clone()));
+        // Retire any older desktop snapshot so a subsequent GET does not revert
+        // to pre-refresh numbers.
+        if inner.desktop.as_ref().is_some_and(|(at, _)| *at <= done) {
+            inner.desktop = None;
+            inner.refresh_asked = false;
+        }
         snapshot
     }
 }
@@ -173,15 +189,33 @@ pub(super) async fn refresh(State(state): State<Shared>, _device: Device) -> Jso
 }
 
 /// Standalone quiet probe on this host when Sheprd desktop is not running:
-/// reads only sign-ins that need no macOS Keychain prompt.
+/// loads saved `[usage]` settings (honoring `show`, `hide_providers`, and
+/// `[usage.providers]` credentials) and reads only sign-ins that need no macOS
+/// Keychain prompt.
 fn read_quiet_local() -> ProviderUsage {
-    let config = UsageConfig::default();
+    let config = load_usage_config();
+    read_quiet_local_with(&config)
+}
+
+fn read_quiet_local_with(config: &UsageConfig) -> ProviderUsage {
+    if !config.show {
+        return ProviderUsage {
+            enabled: false,
+            updated_ms: None,
+            busy: false,
+            error: None,
+            providers: Vec::new(),
+        };
+    }
     let mut providers = Vec::new();
     for provider in registry::all() {
         if providers.len() >= MAX_PROVIDERS {
             break;
         }
-        let Some(result) = sheprd_usage::read_quietly(provider, &config) else {
+        if config.hidden(provider) {
+            continue;
+        }
+        let Some(result) = sheprd_usage::read_quietly(provider, config) else {
             continue;
         };
         let meta = provider.service().meta();
@@ -217,6 +251,89 @@ fn read_quiet_local() -> ProviderUsage {
         busy: false,
         error: None,
         providers,
+    }
+}
+
+fn settings_path() -> Option<PathBuf> {
+    let dir = sheprd_client::local_path::config_dir().ok()?;
+    Some(dir.join("config-gpui.toml"))
+}
+
+fn load_usage_config() -> UsageConfig {
+    let Some(path) = settings_path() else {
+        return UsageConfig::default();
+    };
+    load_usage_config_from(&path)
+}
+
+/// Loads the `[usage]` table from `path` and its `.local.toml` overrides (with
+/// legacy `herdr/` fallback when neither exists under `sheprd/`), merging
+/// tables key by key just as the desktop app does.
+fn load_usage_config_from(path: &Path) -> UsageConfig {
+    fn read_table(path: &Path) -> Option<toml::Table> {
+        let text = sheprd_client::settings_files::read(path).ok()??;
+        text.parse().ok()
+    }
+    let overrides_path = sheprd_client::settings_files::overrides_path(path);
+    let new_exists = std::fs::symlink_metadata(&overrides_path).is_ok()
+        || std::fs::symlink_metadata(path).is_ok();
+    let (base, overrides) = if !new_exists
+        && let Some(legacy_dir) = path
+            .parent()
+            .and_then(sheprd_client::local_path::legacy_config_dir_for)
+    {
+        let legacy = legacy_dir.join("config-gpui.toml");
+        (
+            read_table(&legacy),
+            read_table(&sheprd_client::settings_files::overrides_path(&legacy)),
+        )
+    } else {
+        (read_table(path), read_table(&overrides_path))
+    };
+
+    let mut merged = toml::Table::new();
+    for source in [base, overrides].into_iter().flatten() {
+        if let Some(toml::Value::Table(usage)) = source.get("usage") {
+            merge_tables(&mut merged, usage);
+        }
+    }
+    if merged.is_empty() {
+        return UsageConfig::default();
+    }
+    let explicit_show = merged.get("show").and_then(toml::Value::as_bool);
+    // Keep only keys `UsageConfig` understands so a newer desktop's `[usage]`
+    // key does not cause `deny_unknown_fields` to discard saved settings.
+    const KNOWN_KEYS: &[&str] = &[
+        "show",
+        "topbar",
+        "inline",
+        "show_providers",
+        "hide_providers",
+        "browser_cookies",
+        "providers",
+    ];
+    merged.retain(|key, _| KNOWN_KEYS.contains(&key));
+    let mut config: UsageConfig = toml::Value::Table(merged).try_into().unwrap_or_else(|_| {
+        let mut fallback = UsageConfig::default();
+        if let Some(show) = explicit_show {
+            fallback.show = show;
+        }
+        fallback
+    });
+    config.retain_known();
+    config
+}
+
+fn merge_tables(target: &mut toml::Table, overlay: &toml::Table) {
+    for (key, value) in overlay {
+        match (target.get_mut(key), value) {
+            (Some(toml::Value::Table(existing)), toml::Value::Table(incoming)) => {
+                merge_tables(existing, incoming);
+            }
+            _ => {
+                target.insert(key.clone(), value.clone());
+            }
+        }
     }
 }
 

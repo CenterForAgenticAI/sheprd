@@ -196,6 +196,9 @@ pub struct Usage {
     entries: HashMap<Host, Entry>,
     worker: Option<Worker>,
     busy: Option<Host>,
+    /// One-shot explicit refresh target (e.g. local host requested by a paired
+    /// phone while the desktop window tracks another host or is unfocused).
+    queued: Option<Host>,
     minute: u64,
     revision: Option<u64>,
     /// The provider last picked in the panel, which leads the status bar on
@@ -251,6 +254,11 @@ impl Usage {
         self.host.is_some() && self.busy == self.host
     }
 
+    /// Whether `host` is currently being read or queued for an explicit refresh.
+    pub fn busy_host(&self, host: &Host) -> bool {
+        self.busy.as_ref() == Some(host) || self.queued.as_ref() == Some(host)
+    }
+
     /// The user pressed Allow for `provider`: read the tracked host on the
     /// next poll, even if it was just read, so macOS asks right away.
     pub fn allow(&mut self, provider: Provider, now: Instant) {
@@ -272,6 +280,18 @@ impl Usage {
         let Some(host) = self.host.clone() else {
             return;
         };
+        self.mark_refresh(host, now);
+    }
+
+    /// Reads `host` on the next poll even when another host is currently
+    /// tracked or the window is inactive, respecting [`MANUAL_SPACING`].
+    pub fn refresh_host(&mut self, host: Host, now: Instant) {
+        if self.mark_refresh(host.clone(), now) {
+            self.queued = Some(host);
+        }
+    }
+
+    fn mark_refresh(&mut self, host: Host, now: Instant) -> bool {
         let entry = self.entries.entry(host).or_default();
         if entry
             .requested
@@ -280,7 +300,9 @@ impl Usage {
             // Asked for by hand, so a rejected sign-in is tried again too.
             entry.rejected.clear();
             entry.due = Some(now);
+            return true;
         }
+        false
     }
 
     /// Follows `host` (None hides usage), takes finished answers, and starts
@@ -334,21 +356,32 @@ impl Usage {
                 .current()
                 .is_some_and(|entry| !entry.readings.is_empty());
         }
-        if active && self.busy.is_none() {
-            changed |= self.dispatch(config, granted, now);
+        if self.busy.is_none() {
+            if let Some(queued) = self.queued.take() {
+                if self.dispatch_host(queued.clone(), config, granted, now) {
+                    changed = true;
+                } else if self
+                    .entries
+                    .get(&queued)
+                    .and_then(|entry| entry.due)
+                    .is_none_or(|due| due <= now)
+                {
+                    self.queued = Some(queued);
+                }
+            } else if active && let Some(host) = self.host.clone() {
+                changed |= self.dispatch_host(host, config, granted, now);
+            }
         }
         changed
     }
 
-    fn dispatch(
+    fn dispatch_host(
         &mut self,
+        host: Host,
         config: &UsageConfig,
         granted: &HashSet<Provider>,
         now: Instant,
     ) -> bool {
-        let Some(host) = self.host.clone() else {
-            return false;
-        };
         if self
             .entries
             .get(&host)
