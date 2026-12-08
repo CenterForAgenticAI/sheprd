@@ -66,6 +66,7 @@ mod typed;
 mod unread;
 mod update;
 mod uploads;
+mod usage;
 mod workspace;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
@@ -145,6 +146,7 @@ pub(crate) fn state_lending(
         typed: Typed::default(),
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
+        usage: Default::default(),
     })
 }
 
