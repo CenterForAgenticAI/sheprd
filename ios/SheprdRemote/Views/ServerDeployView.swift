@@ -85,15 +85,15 @@ struct ServerDeployView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(deploy.isDeploying ? "Hide" : "Close") {
-                        if deploy.isDeploying {
-                            appModel.pendingTab = .workspaces
-                        }
-                        dismiss()
-                    }
+                    Button(deploy.isDeploying ? "Hide" : "Close") { dismiss() }
                 }
             }
             .task { await deploy.loadSavedTokenAndCatalog() }
+            // However the sheet closes (Hide or a swipe), a running deploy
+            // continues where Workspaces lists it.
+            .onDisappear {
+                if deploy.isDeploying { appModel.pendingTab = .workspaces }
+            }
             .sheet(isPresented: $showAllSizes) {
                 AllSizesSheet(
                     sizes: deploy.availableSizes,

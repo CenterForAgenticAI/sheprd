@@ -87,6 +87,21 @@ final class ServerDeployScrollTests: XCTestCase {
     /// before it has installed anything or paired.
     @MainActor
     func testHiddenDeployShowsInWorkspaces() {
+        startDeployThenClose(named: "Deploying server in Workspaces") { app in
+            app.navigationBars["Deploy Server"].buttons["Hide"].tap()
+        }
+    }
+
+    /// Swiping the sheet away lands on Workspaces too.
+    @MainActor
+    func testSwipedAwayDeployShowsInWorkspaces() {
+        startDeployThenClose(named: "Swiped deploy in Workspaces") { app in
+            app.navigationBars["Deploy Server"].swipeDown(velocity: .fast)
+        }
+    }
+
+    @MainActor
+    private func startDeployThenClose(named name: String, close: (XCUIApplication) -> Void) {
         let app = XCUIApplication()
         app.launchArguments = [
             "-demo", "YES",
@@ -106,7 +121,7 @@ final class ServerDeployScrollTests: XCTestCase {
         deployButton.tap()
         XCTAssertTrue(app.buttons["Cancel Deploy"].waitForExistence(timeout: 5))
 
-        app.navigationBars["Deploy Server"].buttons["Hide"].tap()
+        close(app)
 
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Creating DigitalOcean droplet"))
@@ -115,7 +130,7 @@ final class ServerDeployScrollTests: XCTestCase {
         XCTAssertTrue(row.isHittable)
 
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "Deploying server in Workspaces"
+        shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
     }

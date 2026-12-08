@@ -182,7 +182,7 @@ private sealed class WorkspaceListItem {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkspacesScreen(
+internal fun WorkspacesScreen(
     fleet: FleetController,
     scrollToTopTrigger: Int = 0,
     deploying: DeployingServerRow? = null,
