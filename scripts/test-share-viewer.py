@@ -139,6 +139,11 @@ async def exercise(page, ctx, dir, proc, origin, shots):
     await visit(origin + "/share/#" + fragment)
     await join()
     await state("version")
+    await page.goto(origin + "/share#" + fragment)
+    await state("join")
+    assert page.url == origin + "/share/", page.url
+    await join()
+    await state("version")
     await page.goto(origin + "/share/")
     await state("invalid")
     (dir / "finish-expiry").touch()

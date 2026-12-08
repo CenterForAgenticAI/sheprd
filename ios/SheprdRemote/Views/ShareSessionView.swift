@@ -155,8 +155,11 @@ struct ShareSessionView: View {
                 .lineLimit(3)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
-            if let url = URL(string: created.link) {
-                ShareLink(item: url) {
+            if !created.link.isEmpty {
+                // Share the verbatim string rather than a `URL` so iOS/Messages
+                // link presentation does not drop the `#fragment` secret or
+                // normalize `/share/` to `/share`.
+                ShareLink(item: created.link) {
                     Label("Share Link…", systemImage: "square.and.arrow.up")
                 }
             }

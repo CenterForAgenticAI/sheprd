@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -90,6 +91,7 @@ import org.sheprd.model.LinkOpening
 import org.sheprd.model.Permission
 import org.sheprd.model.PermissionKind
 import org.sheprd.model.PermissionOption
+import org.sheprd.model.RowText
 import org.sheprd.remote.R
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.system.BiometricGuard
@@ -473,12 +475,19 @@ fun AnswerCard(
     onOpenChat: () -> Unit,
     onAnswer: suspend (PermissionOption) -> String?,
     onAnswerQuestion: suspend (List<String>) -> String? = { "This question cannot be answered here." },
+    showsComputer: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     var sending by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     var chosenOptions by remember(question.id) { mutableStateOf<Set<String>>(emptySet()) }
     var customAnswer by remember(question.id) { mutableStateOf("") }
+    val placeParts = RowText.placeParts(
+        computerName = item.computer.name,
+        workspace = item.workspace,
+        showsWorkspace = true,
+        showsComputer = showsComputer,
+    )
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -486,28 +495,52 @@ fun AnswerCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.30f)),
         border = BorderStroke(1.dp, SheprdColors.StatusBlocked.copy(alpha = 0.40f)),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenChat),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(start = 6.dp, top = 12.dp, bottom = 12.dp),
             ) {
-                AgentBadgeIcon(agent = item.chat.agent, status = Home.AgentStatus.BLOCKED, asking = true, size = 32.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        item.chat.title.ifBlank { item.chat.agent ?: "Agent" },
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    PlaceLabel(
-                        computerName = item.computer.name,
-                        workspaceLabel = item.workspace.label,
-                        workspaceMerged = item.workspace.merged,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(3.5.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
+                        .background(SheprdColors.StatusBlocked),
+                )
             }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenChat),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = RowText.title(item),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = Home.AgentStatus.BLOCKED.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = SheprdColors.StatusBlocked,
+                            maxLines = 1,
+                        )
+                    }
+                    PlaceText(parts = placeParts)
+                }
 
             val tags = item.workspace.rowLabels(item.chat.labels)
             if (tags.isNotEmpty()) {
@@ -630,6 +663,7 @@ fun AnswerCard(
             }
             if (problem != null) {
                 Text(problem!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
             }
         }
     }

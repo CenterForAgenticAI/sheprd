@@ -364,6 +364,19 @@ final class RemoteClient: Sendable {
         try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
     }
 
+    // MARK: Provider Usage
+
+    /// Connected LLM providers and their plan usage windows on this computer.
+    /// An older computer answers 404.
+    func providerUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("GET", "/api/v2/usage", bearer: bearer, timeout: 30)
+    }
+
+    /// Asks this computer to refresh LLM provider usage now.
+    func refreshProviderUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.
@@ -703,6 +716,12 @@ final class RemoteClient: Sendable {
     /// through.
     func enrollRelay(_ keys: API.RelayKeys, bearer: String) async throws {
         let _: EmptyAnswer = try await send("POST", "/api/relay", body: keys, bearer: bearer)
+    }
+
+    /// Shares the private relays the person added on this phone, with
+    /// their listen tokens, whole; an empty list withdraws them.
+    func shareRelays(_ offer: PrivateRelayTokens.Offer, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("PUT", "/api/relay/shared", body: offer, bearer: bearer)
     }
 
     /// What was said in this computer's chats; nil from a daemon that

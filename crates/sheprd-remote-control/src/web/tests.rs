@@ -45,6 +45,7 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod relay_share;
 mod rename;
 mod routes;
 mod service_worker;
@@ -65,6 +66,7 @@ mod typed;
 mod unread;
 mod update;
 mod uploads;
+mod usage;
 mod workspace;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
@@ -144,6 +146,7 @@ pub(crate) fn state_lending(
         typed: Typed::default(),
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
+        usage: Default::default(),
     })
 }
 
