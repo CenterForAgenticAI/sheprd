@@ -82,4 +82,7 @@ elif tool == "hdiutil":
     assert (image / "Applications").is_symlink()
     assert os.readlink(image / "Applications") == "/Applications"
     assert (image / "Sheprd.app").is_dir()
-    Path(args[-1]).write_text("mock dmg")
+    dmg = Path(args[-1])
+    dmg.write_text("mock dmg")
+    if size := os.environ.get("MOCK_HDIUTIL_SIZE"):
+        os.truncate(dmg, int(size))

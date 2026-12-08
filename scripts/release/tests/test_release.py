@@ -566,7 +566,21 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse(update.exists())
         self.assertFalse(list(self.work.glob(".herdr-sign.*")))
+        (app / ("x" * 101)).unlink()
+        # A DMG above installed updaters' 256 MiB limit fails before notarization.
+        self.env["MOCK_HDIUTIL_SIZE"] = str(268435456 + 1)
+        result = self.run_script("sign-macos.sh", "20260920.3", app, self.work, success=False)
+        self.assertIn("256 MiB", result.stderr)
+        self.assertFalse(output.exists())
+        self.assertFalse(update.exists())
+        self.assertFalse(list(self.work.glob(".herdr-sign.*")))
+        del self.env["MOCK_HDIUTIL_SIZE"]
         calls = [json.loads(line) for line in (self.work / "log").read_text().splitlines()]
+        hdiutil_calls = [c for c in calls if c[:2] == ["hdiutil", "create"]]
+        self.assertTrue(hdiutil_calls)
+        for call in hdiutil_calls:
+            self.assertIn("-imagekey", call)
+            self.assertEqual(call[call.index("-imagekey") + 1], "zlib-level=9")
         restores = [c for c in calls if c[:5] == ["security", "list-keychains", "-d", "user", "-s"]]
         self.assertTrue(restores)
         originals = ["/mock/login keychain-db", "/mock/system.keychain"]
