@@ -450,7 +450,9 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     private static let cardID = "HomeCard"
 
     var style: HomeRowStyle {
-        if let currentStyle { return currentStyle }
+        if let currentStyle, currentStyle.serves(table.traitCollection, titleLines: lines.title, detailLines: lines.detail) {
+            return currentStyle
+        }
         let style = HomeRowStyle(traits: table.traitCollection, titleLines: lines.title, detailLines: lines.detail)
         currentStyle = style
         return style

@@ -9,6 +9,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod agent_manage;
 mod agents;
 pub(in crate::settings_window) use agents::ChatAgentsState;
 #[cfg(test)]

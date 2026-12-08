@@ -302,6 +302,27 @@ final class RemoteClient: Sendable {
         return answer.id
     }
 
+    /// Uploads a picture before its workspace or chat pane exists
+    /// (`POST /api/v2/uploads`), returning the opaque id attached to a
+    /// creation's first prompt.
+    func uploadImage(_ image: Data, bearer: String) async throws -> String {
+        struct Answer: Decodable { let id: String }
+        guard let url = URL(string: origin + "/api/v2/uploads") else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.upload(for: Self.tagged(request), from: image)
+        let answer: Answer = try decode(data, response)
+        return answer.id
+    }
+
+    /// The computer's open workspaces, chats, and pull requests.
+    func home(bearer: String) async throws -> Home {
+        try await send("GET", "/api/v2/home", bearer: bearer)
+    }
+
     /// The agents and folders a new workspace or chat may use.
     func newOptions(bearer: String) async throws -> NewOptions {
         try await send("GET", "/api/v2/new", bearer: bearer)
@@ -357,11 +378,63 @@ final class RemoteClient: Sendable {
         try await send("POST", "/api/v2/update", bearer: bearer)
     }
 
+    // MARK: Managed ACP Agents
+
+    /// Installed/missing ACP coding agents and auth status on this computer.
+    func computerAgents(bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("GET", "/api/v2/agents", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts installing a missing ACP agent on this computer.
+    func installComputerAgent(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/install", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts a headless sign-in flow for an installed ACP agent on this computer.
+    func startComputerAgentAuth(_ agentID: String, methodID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/start",
+            body: StartAgentAuthRequest(methodID: methodID),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Submits an authorization code or API key to an active agent sign-in flow.
+    func submitComputerAgentAuth(_ agentID: String, code: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/submit",
+            body: SubmitAgentAuthRequest(code: code),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Cancels an active agent sign-in flow on this computer.
+    func cancelComputerAgentAuth(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/auth/cancel", bearer: bearer, timeout: 15)
+    }
+
     // MARK: Load
 
     /// The computer's busy peaks over `range`. An older computer answers 404.
     func loadHistory(_ range: LoadHistory.Range, bearer: String) async throws -> LoadHistory {
         try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
+    }
+
+    // MARK: Provider Usage
+
+    /// Connected LLM providers and their plan usage windows on this computer.
+    /// An older computer answers 404.
+    func providerUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("GET", "/api/v2/usage", bearer: bearer, timeout: 30)
+    }
+
+    /// Asks this computer to refresh LLM provider usage now.
+    func refreshProviderUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
     }
 
     // MARK: Hosts

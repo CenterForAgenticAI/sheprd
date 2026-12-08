@@ -5,14 +5,20 @@
 //! the first prompt never runs in a mode the person did not pick.
 
 pub(crate) mod creations;
+mod inventory;
 pub(super) mod sources;
 
+pub(crate) use inventory::AgentChoice;
+#[cfg(all(test, unix))]
+pub(super) use inventory::list_inventory;
+#[cfg(test)]
+pub(super) use inventory::{list_agents, offered, parse_agents};
 pub(crate) use sources::{Error as SourceError, new_sources};
 
 use crate::hub;
 use crate::web::{
     ApiError, Device, Folders, NEW_CHAT_WAIT, Shared, TypedFrom, check_new_workspace, folders,
-    parse_agent,
+    now_ms, parse_agent,
 };
 use axum::{
     Json,
@@ -20,19 +26,14 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::{
-    Agent, Command, MAX_PROMPT_SIZE, OptionKind, OptionValue, Origin, Rejection, Transcript,
+    Agent, Attachment, Command, HostAgents, MAX_ATTACHMENTS, MAX_PROMPT_SIZE, OptionCategory,
+    OptionKind, OptionValue, Origin, Rejection, Transcript,
 };
 use std::{
     future::Future,
-    process::Stdio,
     time::{Duration, Instant},
 };
 
-/// How long the search for installed agents may run. It only looks at a few
-/// folders, so this bounds a stuck disk.
-const INSTALLED_WAIT: Duration = Duration::from_secs(2);
-/// How often that search is checked on.
-const INSTALLED_POLL: Duration = Duration::from_millis(10);
 /// How often a chat still coming up is asked again for what it starts with.
 const START_RETRY: Duration = Duration::from_millis(200);
 
@@ -52,32 +53,28 @@ pub(crate) struct NewOptions {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(crate) struct AgentChoice {
-    /// What a request names it by.
-    pub(crate) id: String,
-    pub(crate) name: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct Root {
     pub(crate) folders: Vec<String>,
     pub(crate) path: String,
 }
 
 impl NewOptions {
+    #[cfg(test)]
     pub(crate) fn new(agents: &[Agent], folders: Folders) -> Self {
+        Self::from_inventory(&HostAgents::from_agents(agents.iter().copied()), folders)
+    }
+
+    pub(crate) fn from_inventory(inventory: &HostAgents, folders: Folders) -> Self {
         let Folders {
             home,
             recent,
             roots,
         } = folders;
         Self {
-            agents: agents
+            agents: inventory
+                .agents
                 .iter()
-                .map(|agent| AgentChoice {
-                    id: agent.name().to_owned(),
-                    name: agent.display_name().to_owned(),
-                })
+                .map(AgentChoice::from_info)
                 .collect(),
             home,
             recent,
@@ -92,6 +89,9 @@ impl NewOptions {
 #[derive(Debug, Deserialize)]
 pub(crate) struct NewWorkspace {
     agent: String,
+    /// Opaque upload ids from `POST /api/v2/uploads`, attached to the first prompt.
+    #[serde(default)]
+    attachments: Vec<String>,
     #[serde(default)]
     branch: String,
     cwd: String,
@@ -132,13 +132,16 @@ pub(crate) enum Opens {
 #[derive(Debug, Deserialize)]
 pub(crate) struct NewChat {
     agent: String,
+    /// Opaque upload ids from `POST /api/v2/uploads`, attached to the first prompt.
+    #[serde(default)]
+    attachments: Vec<String>,
     #[serde(default)]
     prompt: String,
     #[serde(default)]
     start: Option<Start>,
 }
 
-/// What a new chat starts with, as last picked on the phone.
+/// What a new chat starts with, as picked on the phone or share sheet.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 pub(crate) struct Start {
     #[serde(default)]
@@ -150,37 +153,108 @@ pub(crate) struct Start {
     /// the older list of modes.
     #[serde(default)]
     pub(crate) option: Option<String>,
+    /// The model's choice id, if picked.
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    /// The agent's model setting id (defaults to `"model"` when absent).
+    #[serde(default)]
+    pub(crate) model_option: Option<String>,
+    /// The thinking / effort level choice id, if picked.
+    #[serde(default)]
+    pub(crate) thought_level: Option<String>,
+    /// The agent's thinking-level setting id (defaults to `"effort"` when absent).
+    #[serde(default)]
+    pub(crate) thought_option: Option<String>,
 }
 
 impl Start {
-    /// The command that picks the mode, if one was named.
-    fn mode_command(&self) -> Option<Command> {
-        let id = self.mode.clone()?;
-        Some(match self.option.clone() {
-            Some(option) => Command::SetOption {
-                id: option,
-                value: OptionValue::Choice { id },
-            },
-            None => Command::SetMode { id },
-        })
+    /// The commands that select model, thinking level, and mode, in order
+    /// (model before thinking level, as thinking levels follow the model).
+    fn selection_commands(&self) -> Vec<Command> {
+        let mut commands = Vec::new();
+        if let Some(id) = non_empty(&self.model) {
+            commands.push(Command::SetOption {
+                id: non_empty(&self.model_option).unwrap_or("model").to_owned(),
+                value: OptionValue::Choice { id: id.to_owned() },
+            });
+        }
+        if let Some(id) = non_empty(&self.thought_level) {
+            commands.push(Command::SetOption {
+                id: non_empty(&self.thought_option)
+                    .unwrap_or("effort")
+                    .to_owned(),
+                value: OptionValue::Choice { id: id.to_owned() },
+            });
+        }
+        if let Some(id) = non_empty(&self.mode) {
+            commands.push(match non_empty(&self.option) {
+                Some(option) => Command::SetOption {
+                    id: option.to_owned(),
+                    value: OptionValue::Choice { id: id.to_owned() },
+                },
+                None => Command::SetMode { id: id.to_owned() },
+            });
+        }
+        commands
     }
 
-    /// Whether `transcript` shows the mode this names as the current one.
+    /// Whether `transcript` shows every model, thinking level, and mode this
+    /// names as the current one.
     pub(crate) fn shown_in(&self, transcript: &Transcript) -> bool {
-        let Some(mode) = &self.mode else {
+        if let Some(model) = non_empty(&self.model)
+            && !option_shown(
+                transcript,
+                non_empty(&self.model_option),
+                OptionCategory::Model,
+                model,
+            )
+        {
+            return false;
+        }
+        if let Some(thought) = non_empty(&self.thought_level)
+            && !option_shown(
+                transcript,
+                non_empty(&self.thought_option),
+                OptionCategory::ThoughtLevel,
+                thought,
+            )
+        {
+            return false;
+        }
+        let Some(mode) = non_empty(&self.mode) else {
             return true;
         };
-        match &self.option {
+        match non_empty(&self.option) {
             Some(id) => transcript.options.iter().any(|option| {
-                &option.id == id
+                option.id == id
                     && matches!(&option.kind, OptionKind::Select { current, .. } if current == mode)
             }),
             None => transcript
                 .modes
                 .as_ref()
-                .is_some_and(|modes| &modes.current == mode),
+                .is_some_and(|modes| modes.current == mode),
         }
     }
+}
+
+fn non_empty(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn option_shown(
+    transcript: &Transcript,
+    id: Option<&str>,
+    category: OptionCategory,
+    wanted: &str,
+) -> bool {
+    transcript.options.iter().any(|option| {
+        let matches_option = match id {
+            Some(id) => option.id == id,
+            None => option.category == category,
+        };
+        matches_option
+            && matches!(&option.kind, OptionKind::Select { current, .. } if current == wanted)
+    })
 }
 
 /// A workspace the phone created.
@@ -214,72 +288,22 @@ pub(crate) async fn new_options(
     let folders = tokio::task::spawn_blocking(move || folders(&layout))
         .await
         .map_err(|_| ApiError::Folder)?;
-    let agents = if state.demo {
-        Agent::ALL.to_vec()
+    let inventory = if state.demo {
+        HostAgents::from_agents(Agent::ALL.iter().copied())
     } else {
-        offered(installed_agents(state.hub.program().as_deref()).await)
+        inventory::offered_inventory(
+            inventory::installed_inventory(state.hub.program().as_deref()).await,
+        )
     };
-    Ok(Json(NewOptions::new(&agents, folders)))
+    Ok(Json(NewOptions::from_inventory(&inventory, folders)))
 }
 
 /// What `sheprd-acp agents` lists, the same search that starts a chat, or
 /// `None` when it could not say.
-async fn installed_agents(program: Option<&std::path::Path>) -> Option<Vec<Agent>> {
-    let program = program?.to_owned();
-    tokio::task::spawn_blocking(move || list_agents(&program, INSTALLED_WAIT))
+pub(crate) async fn installed_agents(program: Option<&std::path::Path>) -> Option<Vec<Agent>> {
+    inventory::installed_inventory(program)
         .await
-        .ok()?
-}
-
-/// Runs the search for at most `wait`. One that overruns is killed and
-/// reaped here, so repeated form loads cannot pile up children or threads.
-pub(super) fn list_agents(program: &std::path::Path, wait: Duration) -> Option<Vec<Agent>> {
-    let mut command = sheprd_client::new_command(program);
-    // A user service's `PATH` is bare; the login shell's finds the agents
-    // the user's own shell runs, wherever their profile puts them.
-    sheprd_client::login_env::apply(&mut command);
-    let mut child = command
-        .arg("agents")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let deadline = Instant::now() + wait;
-    // The listing is a few short lines, which fit the pipe until it is read.
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(INSTALLED_POLL),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let output = child.wait_with_output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| parse_agents(&String::from_utf8_lossy(&output.stdout)))
-}
-
-/// One agent name a line; a name this daemon does not know is skipped.
-pub(super) fn parse_agents(listing: &str) -> Vec<Agent> {
-    listing
-        .lines()
-        .filter_map(|line| line.trim().parse().ok())
-        .collect()
-}
-
-/// The agents to offer: every one when none were found or the search
-/// failed, as an agent installed outside the searched folders can still
-/// start, and an empty form could start nothing.
-pub(super) fn offered(installed: Option<Vec<Agent>>) -> Vec<Agent> {
-    installed
-        .filter(|agents| !agents.is_empty())
-        .unwrap_or_else(|| Agent::ALL.to_vec())
+        .map(|inv| inv.agents.into_iter().map(|info| info.agent).collect())
 }
 
 /// `POST /api/v2/workspaces`: answers once the workspace is made and its
@@ -299,6 +323,7 @@ pub(crate) async fn create_workspace(
 /// A request that passed every check made before anything is created.
 pub(crate) struct Checked {
     agent: Agent,
+    attachments: Vec<Attachment>,
     branch: Option<String>,
     request: NewWorkspace,
     title: Option<String>,
@@ -313,11 +338,13 @@ pub(crate) async fn check(state: &Shared, request: NewWorkspace) -> Result<Check
             "demo mode does not fetch pull requests or checkouts",
         ));
     }
+    let attachments = resolve_attachments(state, &request.attachments)?;
     let title = check_title(&request.title)?.map(str::to_owned);
     let (agent, branch) =
         check_new_workspace(state, &request.cwd, &request.branch, &request.agent).await?;
     Ok(Checked {
         agent,
+        attachments,
         branch,
         request,
         title,
@@ -343,6 +370,7 @@ impl Checked {
     ) -> Result<CreatedWorkspace, ApiError> {
         let Self {
             agent,
+            attachments,
             mut branch,
             request,
             title,
@@ -404,7 +432,15 @@ impl Checked {
             });
         }
         step(creations::Step::StartingChat);
-        let opened = open(state, created.pane, request.start, request.prompt, origin).await;
+        let opened = open(
+            state,
+            created.pane,
+            request.start,
+            request.prompt,
+            attachments,
+            origin,
+        )
+        .await;
         Ok(CreatedWorkspace {
             pane: opened.pane,
             prompted: opened.prompted,
@@ -423,6 +459,7 @@ pub(crate) async fn start_chat(
     Json(request): Json<NewChat>,
 ) -> Result<Json<CreatedChat>, ApiError> {
     check_prompt(&request.prompt)?;
+    let attachments = resolve_attachments(&state, &request.attachments)?;
     let agent = parse_agent(&request.agent)?;
     let pane = state.hub.start_chat(&workspace, agent, None).await?;
     let opened = open(
@@ -430,6 +467,7 @@ pub(crate) async fn start_chat(
         pane,
         request.start,
         request.prompt,
+        attachments,
         TypedFrom::authenticated(origin, &device.0),
     )
     .await;
@@ -469,6 +507,19 @@ fn check_prompt(prompt: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Validates and resolves opaque upload ids from `POST /api/v2/uploads` into
+/// private image paths before creating a workspace or chat.
+fn resolve_attachments(state: &Shared, ids: &[String]) -> Result<Vec<Attachment>, ApiError> {
+    if ids.len() > MAX_ATTACHMENTS {
+        return Err(ApiError::Invalid("too many attachments"));
+    }
+    let raw: Vec<Attachment> = ids
+        .iter()
+        .map(|id| Attachment { path: id.clone() })
+        .collect();
+    Ok(state.uploads.resolve(&raw, now_ms())?)
+}
+
 /// The workspace name a request gives, trimmed: `None` when blank, and
 /// refused when longer than a workspace name may be or holding control
 /// characters, which no row could show.
@@ -494,15 +545,16 @@ struct Opened {
 }
 
 /// Waits for the chat in `pane` to be listed, gives it `start`, then sends
-/// `prompt` unless it is blank. A failure here is not an error: the
-/// workspace or chat exists either way, and the phone opens it to try
-/// again. A prompt is held back unless the chat shows it took `start`, so
-/// it cannot run in a mode the person did not pick.
+/// `prompt` and `attachments` unless both are empty. A failure here is not
+/// an error: the workspace or chat exists either way, and the phone opens it
+/// to try again. A prompt is held back unless the chat shows it took `start`,
+/// so it cannot run in a model or mode the person did not pick.
 async fn open(
     state: &Shared,
     pane: String,
     start: Option<Start>,
     prompt: String,
+    attachments: Vec<Attachment>,
     origin: Origin,
 ) -> Opened {
     if !state.hub.chat_ready(&pane, NEW_CHAT_WAIT).await {
@@ -529,7 +581,7 @@ async fn open(
         }
         None => true,
     };
-    if !started || prompt.trim().is_empty() {
+    if !started || (prompt.trim().is_empty() && attachments.is_empty()) {
         return Opened {
             pane: Some(pane),
             prompted: false,
@@ -542,7 +594,7 @@ async fn open(
             &pane,
             Command::Prompt {
                 text: prompt,
-                attachments: Vec::new(),
+                attachments,
                 origin: Some(origin),
             },
         )
@@ -555,10 +607,11 @@ async fn open(
 }
 
 /// Sends `start`'s commands through `send`, and says whether the chat took
-/// them all. Its acknowledgement of a mode only says the request went to
-/// the agent, which may still refuse it, so the mode counts once `shown`
-/// sees it in the transcript. Without its mode a chat does not auto-accept:
-/// that would run tools in a mode nobody picked. All of it shares `wait`.
+/// them all. Its acknowledgement of a model, thinking level, or mode only
+/// says the request went to the agent, which may still refuse it, so they
+/// count once `shown` sees them in the transcript. Without them a chat does
+/// not auto-accept: that would run tools in a mode nobody picked. All of it
+/// shares `wait`.
 pub(crate) async fn apply_start<F>(
     start: &Start,
     wait: Duration,
@@ -569,9 +622,12 @@ where
     F: Future<Output = hub::Result<Option<Rejection>>>,
 {
     let deadline = Instant::now() + wait;
-    if let Some(command) = start.mode_command() {
-        if !send_once_up(command, deadline, &mut send).await {
-            return false;
+    let commands = start.selection_commands();
+    if !commands.is_empty() {
+        for command in commands {
+            if !send_once_up(command, deadline, &mut send).await {
+                return false;
+            }
         }
         while !shown() {
             if Instant::now() >= deadline {

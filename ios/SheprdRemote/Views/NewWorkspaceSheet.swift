@@ -289,6 +289,9 @@ struct NewWorkspaceSheet: View {
         problem = nil
         do {
             let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
+            if let fp = model.fleet.machines.first(where: { $0.id == device })?.computer.fingerprint.hex {
+                ShareOptionsCache.recordOptions(loaded, forComputer: fp)
+            }
             options = loaded
             loadedFrom = device
             let home = model.fleet.machines.first { $0.id == device }?.home

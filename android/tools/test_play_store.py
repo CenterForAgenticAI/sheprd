@@ -4,6 +4,8 @@
 Uses only Python's standard library.
 """
 from pathlib import Path
+import re
+import struct
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -12,7 +14,15 @@ ANDROID = Path(__file__).resolve().parents[1]
 ROOT = ANDROID.parent
 LISTING = tomllib.loads((ANDROID / "PlayStore/metadata.toml").read_text())
 MANIFEST = ANDROID / "app/src/main/AndroidManifest.xml"
+APP_GRADLE = ANDROID / "app/build.gradle.kts"
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+
+
+def png_dimensions(path: Path) -> tuple[int, int]:
+    header = path.read_bytes()[:24]
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+        raise AssertionError(f"{path} is not a valid PNG file")
+    return struct.unpack(">II", header[16:24])
 
 # Google Play Console character limits.
 LIMITS = {
@@ -90,6 +100,30 @@ class PlayStoreListingTests(unittest.TestCase):
             if line.strip() and not line.strip().startswith("#")
         ]
         self.assertGreaterEqual(len(rules), 10)
+
+    def test_play_target_sdk_and_version_code_policy(self):
+        gradle = APP_GRADLE.read_text()
+        compile_match = re.search(r"\bcompileSdk\s*=\s*(\d+)", gradle)
+        target_match = re.search(r"\btargetSdk\s*=\s*(\d+)", gradle)
+        self.assertIsNotNone(compile_match)
+        self.assertIsNotNone(target_match)
+        self.assertGreaterEqual(int(compile_match.group(1)), 36)
+        self.assertGreaterEqual(int(target_match.group(1)), 36)
+        self.assertIn("ANDROID_PLAY_VERSION_CODE", gradle)
+
+    def test_store_graphics_and_screenshots_fit_play_requirements(self):
+        play_dir = ANDROID / "PlayStore"
+        self.assertEqual(png_dimensions(play_dir / "icon-512.png"), (512, 512))
+        self.assertEqual(png_dimensions(play_dir / "feature-graphic.png"), (1024, 500))
+        shots = sorted((play_dir / "screenshots").glob("*.png"))
+        self.assertGreaterEqual(len(shots), 2)
+        for shot in shots:
+            with self.subTest(screenshot=shot.name):
+                w, h = png_dimensions(shot)
+                self.assertGreaterEqual(min(w, h), 320)
+                self.assertLessEqual(max(w, h), 3840)
+                # Google Play requires the longest side to be at most 2x the shortest side.
+                self.assertLessEqual(max(w, h), 2 * min(w, h))
 
 
 if __name__ == "__main__":

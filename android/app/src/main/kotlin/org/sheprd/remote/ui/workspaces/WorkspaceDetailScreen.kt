@@ -84,21 +84,25 @@ import org.sheprd.model.AgentChoice
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChangedFile
+import org.sheprd.model.ChatItem
 import org.sheprd.model.DiffLine
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.RowLines
+import org.sheprd.model.TerminalItem
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineState
-import org.sheprd.remote.ui.components.AgentBadgeIcon
+import org.sheprd.remote.ui.components.ChatAgentRow
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
 import org.sheprd.remote.ui.components.MachineStatusBadge
 import org.sheprd.remote.ui.components.PullRequestPill
 import org.sheprd.remote.ui.components.TagPill
+import org.sheprd.remote.ui.components.TerminalAgentRow
 import org.sheprd.remote.ui.components.UncommittedMark
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -235,35 +239,69 @@ fun WorkspaceDetailScreen(
             }
 
             items(workspace.chats, key = { "c:${it.pane}" }, contentType = { "chat_row" }) { chat ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenChat(PaneKey(key.device, chat.pane), chat.title) },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AgentBadgeIcon(chat.agent, chat.status, asking = chat.summary?.question != null)
-                        Column(Modifier.weight(1f)) {
-                            Text(chat.title.ifBlank { chat.agent ?: "Chat" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(chat.summary?.lastText ?: chat.status.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
+                val item = ChatItem(machine.computer, workspace, chat)
+                ChatAgentRow(
+                    item = item,
+                    titleLines = RowLines.clamp(settings.titleLines),
+                    detailLines = RowLines.clamp(settings.detailLines),
+                    showsComputer = false,
+                    showsWorkspace = false,
+                    showsPullRequest = false,
+                    onClick = { onOpenChat(item.key, chat.title) },
+                    onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
+                    onSummarize = { fleet.summarizeChat(item.key) },
+                    onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
+                )
             }
 
             items(workspace.terminals, key = { "t:${it.tab}" }, contentType = { "term_row" }) { term ->
                 val pane = term.agentPane?.pane ?: return@items
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        if (term.agent?.opensAsChat == true) onOpenChat(PaneKey(key.device, pane), term.agent?.title ?: term.label)
-                        else onOpenTerm(PaneKey(key.device, pane), term.label)
-                    },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (term.agent != null) AgentBadgeIcon(term.agent!!.name, term.agent!!.status)
-                        else Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(32.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(term.agent?.title ?: term.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(term.agent?.preview ?: term.cwd ?: "Terminal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                if (term.agent != null) {
+                    val item = TerminalItem(machine.computer, workspace, term)
+                    val favPane = item.agent?.pane
+                    TerminalAgentRow(
+                        item = item,
+                        titleLines = RowLines.clamp(settings.titleLines),
+                        detailLines = RowLines.clamp(settings.detailLines),
+                        showsComputer = false,
+                        showsWorkspace = false,
+                        showsPullRequest = false,
+                        onClick = {
+                            val paneKey = PaneKey(key.device, pane)
+                            if (item.opensAsChat) onOpenChat(paneKey, item.title)
+                            else onOpenTerm(paneKey, item.title)
+                        },
+                        onToggleFavorite = favPane?.let { targetPane ->
+                            { fleet.setFavorite(PaneKey(key.device, targetPane), !item.favorite) }
+                        },
+                    )
+                } else {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenTerm(PaneKey(key.device, pane), term.label) },
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 15.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(term.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    term.cwd ?: "Terminal",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -684,6 +722,14 @@ fun ComputerDetailScreen(
                 }
             }
             item { ComputerAddressesCard(fleet, machine) }
+            item {
+                ComputerAgentsCard(
+                    fleet = fleet,
+                    device = pc.device,
+                    computerName = pc.name,
+                    online = machine.status == org.sheprd.remote.data.MachineLinkState.ONLINE,
+                )
+            }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     ListItem(

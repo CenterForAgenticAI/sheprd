@@ -110,7 +110,6 @@ import Testing
         let newer = try JSONDecoder().decode(CreationStatus.self, from: Data(#"{"step":"indexing","elapsed_ms":1}"#.utf8))
         #expect(newer.step == .working)
     }
-
     @Test func agentPreferencePicksCurrentThenRecentThenFallback() {
         let options = NewOptions(
             agents: [
@@ -134,5 +133,99 @@ import Testing
         // Empty agent list returns nil.
         let empty = NewOptions(agents: [], home: nil, recent: [], roots: [])
         #expect(empty.agent(preferring: ["", "codex", "claude"]) == nil)
+    }
+
+    @Test func agentChoiceReadsModelsThoughtLevelsAndModes() throws {
+        let json = Data("""
+        {
+          "id": "claude",
+          "name": "Claude",
+          "models": [{"id": "opus", "name": "Claude Opus", "description": "Deep"}],
+          "model_option": "model",
+          "default_model": "opus",
+          "thought_levels": [{"id": "high", "name": "High"}],
+          "thought_option": "effort",
+          "default_thought": "high",
+          "modes": [{"id": "plan", "name": "Plan"}],
+          "mode_option": "mode",
+          "default_mode": "plan"
+        }
+        """.utf8)
+        let choice = try JSONDecoder().decode(AgentChoice.self, from: json)
+        #expect(choice.models.map(\.id) == ["opus"])
+        #expect(choice.modelOption == "model")
+        #expect(choice.defaultModel == "opus")
+        #expect(choice.thoughtLevels.map(\.id) == ["high"])
+        #expect(choice.thoughtOption == "effort")
+        #expect(choice.defaultThought == "high")
+        #expect(choice.modes.map(\.id) == ["plan"])
+        #expect(choice.modeOption == "mode")
+        #expect(choice.defaultMode == "plan")
+
+        // Older computers omit model/thought/mode fields.
+        let legacy = try JSONDecoder().decode(AgentChoice.self, from: Data(#"{"id":"codex","name":"Codex"}"#.utf8))
+        #expect(legacy.models.isEmpty)
+        #expect(legacy.thoughtLevels.isEmpty)
+        #expect(legacy.modes.isEmpty)
+    }
+
+    @Test func newWorkspaceRequestEncodesModelThoughtAndAttachments() throws {
+        let req = NewWorkspaceRequest(
+            cwd: "/Users/me/code/app",
+            branch: "worktree/fix-ui",
+            agent: "claude",
+            prompt: "Fix button alignment",
+            attachments: ["up1", "up2"],
+            start: ChatStart(
+                mode: "default",
+                option: "mode",
+                autoAccept: false,
+                model: "opus",
+                modelOption: "model",
+                thoughtLevel: "high",
+                thoughtOption: "effort"
+            )
+        )
+        let encoded = try JSONEncoder().encode(req)
+        let decoded = try JSONDecoder().decode(NewWorkspaceRequest.self, from: encoded)
+        #expect(decoded == req)
+        #expect(decoded.attachments == ["up1", "up2"])
+        #expect(decoded.start?.model == "opus")
+        #expect(decoded.start?.thoughtLevel == "high")
+    }
+
+    @Test func worktreeSearchMatchesPrNumbersBranchesAndMultiTokens() {
+        let matches: (String) -> Bool = { query in
+            ShareWorktreeSearch.matches(
+                query: query,
+                label: "Share sheets",
+                branch: "feat/share-sheets",
+                repoLabel: "sheprd",
+                cwd: "/Users/me/code/sheprd-wt",
+                labels: ["mobile", "ios"],
+                prNumber: 2048
+            )
+        }
+        #expect(matches(""))
+        #expect(matches("   "))
+        #expect(matches("2048"))
+        #expect(matches("#2048"))
+        #expect(matches("PR#2048"))
+        #expect(matches("pr 2048"))
+        #expect(matches("204"))
+        #expect(matches("sheprd #2048"))
+        #expect(matches("feat/share mobile"))
+        #expect(matches("SHARE SHEETS"))
+        #expect(!matches("2049"))
+        #expect(!matches("#999"))
+        #expect(!matches("sheprd 2049"))
+        #expect(!ShareWorktreeSearch.matches(
+            query: "#2048",
+            label: "Main",
+            branch: "main",
+            repoLabel: "sheprd",
+            cwd: "/Users/me/code/sheprd",
+            prNumber: nil
+        ))
     }
 }

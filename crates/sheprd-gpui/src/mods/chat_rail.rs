@@ -35,6 +35,7 @@ const MAX_LOG: usize = 200;
 /// Where the Luau chat rail comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RailSource {
+    #[cfg_attr(not(test), allow(dead_code))]
     Builtin,
     Dir(PathBuf),
 }

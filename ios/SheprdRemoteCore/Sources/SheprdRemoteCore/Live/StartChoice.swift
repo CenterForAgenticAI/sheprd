@@ -30,16 +30,35 @@ public struct ChatStart: Codable, Hashable, Sendable {
     public var mode: String?
     public var option: String?
     public var autoAccept: Bool
+    public var model: String?
+    public var modelOption: String?
+    public var thoughtLevel: String?
+    public var thoughtOption: String?
 
     enum CodingKeys: String, CodingKey {
-        case mode, option
+        case mode, option, model
         case autoAccept = "auto_accept"
+        case modelOption = "model_option"
+        case thoughtLevel = "thought_level"
+        case thoughtOption = "thought_option"
     }
 
-    public init(mode: String? = nil, option: String? = nil, autoAccept: Bool = false) {
+    public init(
+        mode: String? = nil,
+        option: String? = nil,
+        autoAccept: Bool = false,
+        model: String? = nil,
+        modelOption: String? = nil,
+        thoughtLevel: String? = nil,
+        thoughtOption: String? = nil
+    ) {
         self.mode = mode
         self.option = option
         self.autoAccept = autoAccept
+        self.model = model
+        self.modelOption = modelOption
+        self.thoughtLevel = thoughtLevel
+        self.thoughtOption = thoughtOption
     }
 }
 

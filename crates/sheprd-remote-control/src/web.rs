@@ -9,6 +9,7 @@
 //! this computer's own origins, and the origins of apps its paired devices
 //! use, learned when the desktop approved them.
 
+pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
@@ -40,6 +41,7 @@ pub(crate) mod test_push;
 mod typed;
 mod update;
 mod uploads;
+pub(crate) mod usage;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -85,6 +87,8 @@ const BODY_LIMIT: usize = 320 * 1024;
 
 /// What every request reads.
 pub(crate) struct State {
+    /// Host-side ACP coding agent installer and headless sign-in coordinator.
+    pub(crate) agents: agents::Manager,
     /// How APNs pushes for the iOS companion leave: through the push relay,
     /// or not at all.
     pub(crate) apns: crate::apns::Delivery,
@@ -168,6 +172,8 @@ pub(crate) struct State {
     /// Where the app's updater stands, and a phone's request to run it.
     pub(crate) updates: Mutex<update::Relay>,
     pub(crate) uploads: Uploads,
+    /// Connected LLM providers and plan usage snapshots for phones.
+    pub(crate) usage: usage::Store,
 }
 
 impl State {
@@ -303,6 +309,23 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/term/{pane}/action", post(terminal::action))
         .route("/api/term/{pane}/rename", post(terminal::rename))
         .route("/api/stream", get(stream::stream))
+        .route("/api/v2/agents", get(agents::list))
+        .route(
+            "/api/v2/agents/{agent}/install",
+            post(agents::start_install),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/start",
+            post(agents::auth_start).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/submit",
+            post(agents::auth_submit).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/cancel",
+            post(agents::auth_cancel),
+        )
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
         .route(
             "/api/v2/chat/{pane}/summarize",
@@ -371,8 +394,14 @@ pub(crate) fn router(state: Shared) -> Router {
                 )),
         )
         .route("/api/v2/tags", get(tags::get).put(tags::put))
+        .route(
+            "/api/v2/uploads",
+            post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
+        )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
+        .route("/api/v2/usage", get(usage::get))
+        .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
@@ -602,6 +631,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Agent(#[from] crate::hub::row_summary::Error),
     #[error(transparent)]
+    Agents(#[from] agents::Error),
+    #[error(transparent)]
     App(#[from] crate::app::Error),
     #[error(transparent)]
     Auth(#[from] auth::Error),
@@ -647,6 +678,7 @@ impl IntoResponse for ApiError {
         let status = match &self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Agent(error) => error.status(),
+            Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::Project(error) => error.status(),

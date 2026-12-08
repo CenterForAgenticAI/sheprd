@@ -9,6 +9,10 @@
 use serde::Deserialize;
 use std::{cell::RefCell, collections::HashMap};
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "linux", test))]
+mod portal;
 #[cfg(test)]
 mod system_tests;
 #[cfg(windows)]
@@ -45,7 +49,8 @@ impl Contrast {
     }
 
     /// `High` while the system asks for more contrast (a Windows contrast
-    /// theme), whatever the config says; otherwise the configured level.
+    /// theme or Linux desktop High Contrast setting), whatever the config says;
+    /// otherwise the configured level.
     pub fn or_system(self) -> Self {
         self.or(system_high_contrast())
     }
@@ -55,13 +60,27 @@ impl Contrast {
     }
 }
 
+/// Follows the system High Contrast setting from now on on platforms where it
+/// is observed asynchronously (Linux via the freedesktop Settings portal).
+pub(crate) fn follow_system(cx: &mut gpui::App) {
+    #[cfg(target_os = "linux")]
+    linux::follow(cx);
+    #[cfg(not(target_os = "linux"))]
+    let _ = cx;
+}
+
 #[cfg(windows)]
 fn system_high_contrast() -> bool {
     windows::high_contrast()
 }
 
-/// No system-wide high contrast setting is read here yet.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn system_high_contrast() -> bool {
+    linux::high_contrast()
+}
+
+/// No system-wide high contrast setting is read on this platform yet.
+#[cfg(not(any(windows, target_os = "linux")))]
 fn system_high_contrast() -> bool {
     false
 }

@@ -10,12 +10,12 @@ struct SettingsView: View {
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(AppFont.key) private var appFont = AppFont.system
-    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
     @AppStorage(LinkOpening.key) private var linkOpening = LinkOpening.sheprd
     #if DEBUG
     @State private var showingComputers = false
     @State private var showingRelays = false
     @State private var showingGitHub = false
+    @State private var showingProviders = false
     @State private var showingNotifications = false
     #endif
 
@@ -44,6 +44,7 @@ struct SettingsView: View {
                 SettingsLink("Relays", symbol: "antenna.radiowaves.left.and.right", color: .teal,
                              value: "\(model.savedRelays.relays.count)", page: .relays)
                 GitHubSettingsRow()
+                ProvidersSettingsRow()
             }
             Section {
                 SettingsLink("Notifications", symbol: "bell.badge.fill", color: .red, page: .notifications)
@@ -61,7 +62,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 NavigationLink {
-                    FontSettingsView(appFont: $appFont, textSize: $textSize)
+                    FontSettingsView().makesRoomForConnectionToast()
                 } label: {
                     LabeledContent {
                         Text(appFont.title)
@@ -95,6 +96,8 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openRelays") { showingRelays = true } }
         .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openGitHub") { showingGitHub = true } }
+        .navigationDestination(isPresented: $showingProviders) { ProvidersUsageView().makesRoomForConnectionToast() }
+        .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
         #endif
@@ -173,8 +176,8 @@ private struct ProblemRow: View {
 
 /// Settings > Font & Text Size: live-previewed system & geek monospace fonts plus text scaling.
 private struct FontSettingsView: View {
-    @Binding var appFont: AppFont
-    @Binding var textSize: AppTextSize
+    @AppStorage(AppFont.key) private var appFont = AppFont.system
+    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
 
     var body: some View {
         List {

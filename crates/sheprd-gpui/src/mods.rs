@@ -323,13 +323,14 @@ impl SheprdWindow {
         }
     }
 
-    /// Whether the active `[chat] rail` setting runs a Luau rail worker.
-    /// A custom mod turned off via `[mods] enabled = false` or `[mods] disabled`
-    /// stops its worker and falls back to the classic native rail.
+    /// Whether the active `[chat] rail` setting runs a custom Luau rail worker.
+    /// Built-in modes (`"luau"` and `"classic"`) draw the native GPUI sidebar
+    /// (with drag-and-drop section ordering, rich GitHub stats, and interactive
+    /// agent panels); a custom mod turned off via `[mods] enabled = false` or
+    /// `[mods] disabled` stops its worker and falls back to the native rail.
     pub(crate) fn chat_rail_uses_luau(&self) -> bool {
         match &self.config.chat.rail {
-            crate::config::ChatRailMode::Classic => false,
-            crate::config::ChatRailMode::Luau => true,
+            crate::config::ChatRailMode::Classic | crate::config::ChatRailMode::Luau => false,
             crate::config::ChatRailMode::Mod(name) => {
                 self.config.mods.enabled && !self.config.mods.disabled.contains(name)
             }
@@ -344,8 +345,7 @@ impl SheprdWindow {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let source = match &self.config.chat.rail {
-            crate::config::ChatRailMode::Classic => None,
-            crate::config::ChatRailMode::Luau => Some(chat_rail::RailSource::Builtin),
+            crate::config::ChatRailMode::Classic | crate::config::ChatRailMode::Luau => None,
             crate::config::ChatRailMode::Mod(name) => {
                 if !self.config.mods.enabled || self.config.mods.disabled.contains(name) {
                     None
