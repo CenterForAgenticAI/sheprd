@@ -87,6 +87,10 @@ pub(crate) struct Link {
     retry_merge: bool,
     /// The host it last proved to be.
     host: Option<String>,
+    /// `(proven_host, verified_frontier_heads)` saved when a paginated pull
+    /// paused at `MAX_SYNC_ROUNDS` or hit a transient error mid-pull, so the
+    /// next retry resumes past already-verified pages instead of restarting.
+    pub(super) pull_resume: Option<(String, Vec<String>)>,
     pub(crate) standing: Standing,
     /// The fleet it is a member of, while this computer is in none.
     pub(crate) offer: Option<join::Offer>,
@@ -145,6 +149,7 @@ impl Link {
         self.standing = standing;
         self.heads = heads;
         self.synced = synced;
+        self.pull_resume = None;
     }
 
     /// Starts over, as for a machine never asked; a sync running for it

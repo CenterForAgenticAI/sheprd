@@ -365,7 +365,7 @@ impl Log {
                 return Err(Error::Invalid);
             }
             copy.ops.insert(id, op);
-            if let Some(error) = copy.settle(&[id], true)?.remove(&id) {
+            if let Some(error) = copy.settle(&[id], true)?.0.remove(&id) {
                 return Err(error);
             }
             drafted.push(unsigned);
@@ -435,6 +435,18 @@ impl Log {
     /// folding once. Says what each came to; one refused never stops the
     /// rest, though its descendants are refused with it.
     pub fn insert_all(&mut self, ops: Vec<Op>, now_ms: u64) -> Vec<(OpId, Result<Inserted>)> {
+        self.insert_all_checked(ops, now_ms).0
+    }
+
+    /// Like [`Log::insert_all`], also returning how many refused operations
+    /// passed signature verification and were rejected solely by log capacity
+    /// bounds (`over_caps` -> [`Error::Full`]), never forgeries or unverified
+    /// pending-pool evictions.
+    pub fn insert_all_checked(
+        &mut self,
+        ops: Vec<Op>,
+        now_ms: u64,
+    ) -> (Vec<(OpId, Result<Inserted>)>, usize) {
         let mut results = Vec::with_capacity(ops.len());
         let mut fresh = Vec::new();
         for op in ops {
@@ -468,20 +480,33 @@ impl Log {
             }
         }
         self.bound();
-        let refused = match self.settle(&added, false) {
-            Ok(refused) => refused,
-            Err(error) => {
-                // The log cannot take these at all (full): put it back as
-                // it was.
-                for id in &added {
-                    self.ops.remove(id);
+        let (refused, cap_refused) = if added.is_empty() {
+            (BTreeMap::new(), HashSet::new())
+        } else {
+            match self.settle(&added, false) {
+                Ok(settled) => settled,
+                Err(error) => {
+                    // The log cannot take these at all (full): put it back as
+                    // it was.
+                    for id in &added {
+                        self.ops.remove(id);
+                    }
+                    (
+                        added.iter().map(|id| (*id, error.clone())).collect(),
+                        HashSet::new(),
+                    )
                 }
-                added.iter().map(|id| (*id, error.clone())).collect()
             }
         };
+        let mut capacity_refused = 0;
         for id in fresh {
             let result = match refused.get(&id) {
-                Some(error) => Err(error.clone()),
+                Some(error) => {
+                    if cap_refused.contains(&id) {
+                        capacity_refused += 1;
+                    }
+                    Err(error.clone())
+                }
                 None if self.ops.contains_key(&id) => Ok(Inserted::Applied),
                 None if self.waiting(&id) => Ok(Inserted::Pending),
                 // Dropped to keep the pool for missing parents bounded.
@@ -489,7 +514,7 @@ impl Log {
             };
             results.push((id, result));
         }
-        results
+        (results, capacity_refused)
     }
 
     /// Every removal in effect among the operations held, with every
@@ -675,10 +700,16 @@ impl Log {
     }
 
     /// Checks the operations just `added`, removes those refused and their
-    /// descendants, and folds. Says why each was refused.
+    /// descendants, and folds. Says why each was refused, and which of those
+    /// passed signature verification and were refused solely due to capacity
+    /// bounds (`over_caps`) or orphaned by such a capacity refusal.
     /// With `presumed`, their signatures are taken as checked: only for
     /// [`Log::drafts`], on a copy that is dropped.
-    fn settle(&mut self, added: &[OpId], presumed: bool) -> Result<BTreeMap<OpId, Error>> {
+    fn settle(
+        &mut self,
+        added: &[OpId],
+        presumed: bool,
+    ) -> Result<(BTreeMap<OpId, Error>, HashSet<OpId>)> {
         let mut refused = if presumed {
             BTreeMap::new()
         } else {
@@ -691,8 +722,9 @@ impl Log {
             .collect();
         self.orphans(added, &mut refused);
         let over = self.over_caps(added, &refused);
+        let mut cap_refused: HashSet<OpId> = over.keys().copied().collect();
         refused.extend(over);
-        self.orphans(added, &mut refused);
+        cap_refused.extend(self.orphans(added, &mut refused));
         for id in refused.keys() {
             self.ops.remove(id);
         }
@@ -728,7 +760,7 @@ impl Log {
         self.checked = self.ops.keys().copied().collect();
         self.signed.clear();
         self.recompute()?;
-        Ok(refused)
+        Ok((refused, cap_refused))
     }
 
     /// The operations just `added` that no key of the member they name
@@ -822,8 +854,9 @@ impl Log {
     }
 
     /// Adds to `refused` every operation just `added` that builds on one
-    /// refused: it is refused with it.
-    fn orphans(&self, added: &[OpId], refused: &mut BTreeMap<OpId, Error>) {
+    /// refused: it is refused with it. Returns the newly added orphan ids.
+    fn orphans(&self, added: &[OpId], refused: &mut BTreeMap<OpId, Error>) -> Vec<OpId> {
+        let mut added_orphans = Vec::new();
         loop {
             let orphans: Vec<OpId> = added
                 .iter()
@@ -838,8 +871,9 @@ impl Log {
                 .copied()
                 .collect();
             if orphans.is_empty() {
-                return;
+                return added_orphans;
             }
+            added_orphans.extend_from_slice(&orphans);
             refused.extend(orphans.into_iter().map(|id| (id, Error::ParentMissing)));
         }
     }
