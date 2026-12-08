@@ -365,17 +365,17 @@ class NearbyDiscovery(private val context: Context) {
     @SuppressLint("MissingPermission")
     private fun expireSilentBluetooth() {
         val now = System.currentTimeMillis()
-        val staleAddresses = synchronized(bleLastSeenMs) {
+        val liveAddresses = synchronized(bleLastSeenMs) {
             val expired = bleLastSeenMs.entries
                 .filter { (_, seenAt) -> now - seenAt >= BLE_EXPIRY_MS }
                 .map { it.key }
             expired.forEach { bleLastSeenMs.remove(it) }
-            expired.toSet()
+            bleLastSeenMs.keys.toSet()
         }
         synchronized(lastBleProbeMs) {
             val cutoff = now - BLE_RESOLVED_COOLDOWN_MS
             val staleProbes = lastBleProbeMs.entries
-                .filter { (addr, probedAt) -> probedAt < cutoff || addr in staleAddresses }
+                .filter { (addr, probedAt) -> probedAt < cutoff || addr !in liveAddresses }
                 .map { it.key }
             staleProbes.forEach { lastBleProbeMs.remove(it) }
             while (bleProbeTimestamps.isNotEmpty() && now - bleProbeTimestamps.first() >= BLE_PROBE_WINDOW_MS) {
@@ -393,11 +393,10 @@ class NearbyDiscovery(private val context: Context) {
             runCatching { gatt.disconnect() }
             runCatching { gatt.close() }
         }
-        if (staleAddresses.isEmpty()) return
         synchronized(discovered) {
             val removed = discovered.values.removeAll { pc ->
                 val route = pc.route
-                route is NearbyComputer.Route.Bluetooth && route.address in staleAddresses
+                route is NearbyComputer.Route.Bluetooth && route.address !in liveAddresses
             }
             if (removed) publishLocked()
         }
