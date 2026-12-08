@@ -466,6 +466,7 @@ impl Fleet {
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn receive(&self, ops: Vec<Op>, now_ms: u64) -> Result<usize> {
         self.receive_from(ops, &[], None, now_ms)
+            .map(|(refused, _)| refused)
     }
 
     /// [`Fleet::receive`] into the fleet `fleet` only: what a removal
@@ -480,6 +481,7 @@ impl Fleet {
             return Err(Error::NoFleet);
         }
         self.receive_from(ops, &[], None, now_ms)
+            .map(|(refused, _)| refused)
     }
 
     /// [`Fleet::receive`], from a caller whose heads are `caller`: with no
@@ -488,13 +490,14 @@ impl Fleet {
     /// the `Access` denials signed with the share have arrived too.
     /// `rejoin` is set only by an explicit host share, allowing a scrubbed
     /// host to accept that shared-host handover.
+    /// Returns `(refused, capacity_refused)`.
     fn receive_from(
         &self,
         ops: Vec<Op>,
         caller: &[OpId],
         rejoin: Option<FleetId>,
         now_ms: u64,
-    ) -> Result<usize> {
+    ) -> Result<(usize, usize)> {
         let mut inner = self.inner();
         self.release_if_left(&mut inner)?;
         let before = inner.log.as_ref().map(|log| log.heads().to_vec());
@@ -506,12 +509,12 @@ impl Fleet {
             .as_mut()
             .map(|log| suspensions::waiting(log, now_ms))
             .unwrap_or_default();
-        let refused = match &mut inner.log {
-            Some(log) => log
-                .insert_all(ops, now_ms)
-                .iter()
-                .filter(|(_, result)| result.is_err())
-                .count(),
+        let (refused, full) = match &mut inner.log {
+            Some(log) => {
+                let (results, full) = log.insert_all_checked(ops, now_ms);
+                let refused = results.iter().filter(|(_, result)| result.is_err()).count();
+                (refused, full)
+            }
             None => {
                 let Some((log, refused)) =
                     self.join_parts(&mut inner, ops, caller, rejoin, now_ms)?
@@ -524,7 +527,7 @@ impl Fleet {
                 };
                 inner.log = Some(log);
                 inner.scrubbed = None;
-                refused
+                (refused, 0)
             }
         };
         let gone = inner
@@ -548,7 +551,7 @@ impl Fleet {
             }
             saved?;
         }
-        Ok(refused)
+        Ok((refused, full))
     }
 
     /// Takes what `fleet apply` carried and answers it from the log, or,
@@ -591,12 +594,12 @@ impl Fleet {
             _ => ops,
         };
         let rejoin = apply.rejoin.then_some(named).flatten();
-        let refused = match self.receive_from(ops, &heads, rejoin, now_ms) {
-            Ok(refused) => refused,
+        let (refused, full) = match self.receive_from(ops, &heads, rejoin, now_ms) {
+            Ok(counts) => counts,
             Err(Error::NotAdmitted)
                 if named.is_some_and(|named| self.inner().joining.contains_key(&named)) =>
             {
-                0
+                (0, 0)
             }
             Err(error) => return Err(error),
         };
@@ -617,7 +620,7 @@ impl Fleet {
                 .map(|joining| &joining.log)
                 .ok_or(Error::NoFleet)?,
         };
-        Ok(sync::answer(log, &heads, refused))
+        Ok(sync::answer(log, &heads, refused).with_full(full))
     }
 
     /// Ages what waits on time alone, at `now_ms`: removals waiting for

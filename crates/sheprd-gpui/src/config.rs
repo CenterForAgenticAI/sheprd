@@ -79,6 +79,7 @@ mod worktrees;
 mod zen;
 
 pub use accent::Accent;
+pub(crate) use accent::follow_system as follow_system_accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use automations::AutomationsConfig;

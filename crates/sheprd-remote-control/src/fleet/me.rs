@@ -73,13 +73,23 @@ pub(crate) fn record(state: &State, now_ms: u64) -> Result<(SelfRecord, [u8; 64]
     Ok((record, signature))
 }
 
+/// Whether two slices name the same distinct entries regardless of order.
+fn same_set(left: &[String], right: &[String]) -> bool {
+    use std::collections::BTreeSet;
+    let left: BTreeSet<&str> = left.iter().map(String::as_str).collect();
+    let right: BTreeSet<&str> = right.iter().map(String::as_str).collect();
+    left == right
+}
+
 /// The record this computer would publish now differs from what the fleet
 /// holds for it: relays, route, tunnel identity, or SSH host keys moved.
+/// Relay and host-key ordering are ignored so RTT jitter between equally near
+/// relays does not flood the fleet log with `HostSeen` operations.
 pub(crate) fn moved(held: &SelfRecord, now: &SelfRecord) -> bool {
     held.route != now.route
-        || held.relays != now.relays
+        || !same_set(&held.relays, &now.relays)
         || held.identity != now.identity
-        || held.ssh_host_keys != now.ssh_host_keys
+        || !same_set(&held.ssh_host_keys, &now.ssh_host_keys)
 }
 
 fn point(key: &p256::ecdsa::VerifyingKey) -> Result<[u8; 33]> {

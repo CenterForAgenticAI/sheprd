@@ -14,11 +14,24 @@ use serde::{Deserialize, Serialize};
 pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
 /// The largest `fleet apply` request read.
 pub const MAX_REQUEST_BYTES: usize = 2 * MAX_ANSWER_BYTES + 64 * 1024;
+/// The most heads one phone `/api/v2/fleet/sync` request may name.
+pub const MAX_HEADS: usize = 64;
+/// The most heads one daemon `fleet apply` request or desktop [`Frontier`]
+/// may name: matches [`super::MAX_OPS`] so wide forked histories can finish
+/// exchanging without hitting a head-list bound, while staying well inside
+/// [`MAX_REQUEST_BYTES`].
+pub const MAX_APPLY_HEADS: usize = super::MAX_OPS;
+/// The most distinct operation ids a [`Frontier`] tracks in one exchange.
+pub const MAX_FRONTIER_SEEN: usize = super::saved::MAX_HELD;
 /// Most ancestor locators a daemon emits for common-ancestor discovery.
 pub const MAX_LOCATORS: usize = 32;
 /// Most head/locator ids sent in one `Apply::heads` list, matching the
 /// HTTP sync endpoint's `MAX_HEADS` bound.
 pub const MAX_SYNC_HEADS: usize = 64;
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
 
 /// One `fleet apply`: the caller's heads, so the answer carries what it
 /// lacks, and the operations it believes the receiver lacks.
@@ -80,6 +93,11 @@ pub struct Applied {
     /// How many of the caller's operations were refused.
     #[serde(default)]
     pub refused: usize,
+    /// Subset of [`Self::refused`] whose signatures verified and that were
+    /// refused solely by log capacity bounds (`Error::Full`), so callers on
+    /// a full log can still paginate past them to receive later removals.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub full: usize,
     /// The answer stopped at [`MAX_ANSWER_BYTES`]: ask again.
     #[serde(default)]
     pub more: bool,
@@ -152,8 +170,11 @@ pub fn proven_host(applied: &Applied, nonce: &str, hosts: &[String]) -> Option<S
 }
 
 impl Apply {
-    /// The heads, read; one that is not an id fails the request.
+    /// The heads, read; too many or one that is not an id fails the request.
     pub fn heads(&self) -> Result<Vec<OpId>> {
+        if self.heads.len() > MAX_APPLY_HEADS {
+            return Err(Error::Bounds);
+        }
         self.heads
             .iter()
             .map(|head| OpId::from_hex(head).ok_or(Error::Encoding))
@@ -186,6 +207,7 @@ pub fn answer(log: &Log, caller_heads: &[OpId], refused: usize) -> Applied {
         heads: log.heads().iter().map(ToString::to_string).collect(),
         ops,
         refused,
+        full: 0,
         more,
         proof: None,
         locators: log
@@ -279,6 +301,29 @@ impl PageFrontier {
     }
 }
 
+impl Applied {
+    /// Records how many of [`Self::refused`] were signature-verified capacity
+    /// refusals (`Error::Full`).
+    #[must_use]
+    pub fn with_full(mut self, full: usize) -> Self {
+        self.full = full.min(self.refused);
+        self
+    }
+
+    /// Refused operations that were NOT signature-verified capacity refusals.
+    #[must_use]
+    pub fn unverified_refused(&self) -> usize {
+        self.refused.saturating_sub(self.full)
+    }
+}
+
+/// Bounds a head list to [`MAX_APPLY_HEADS`] so callers never exceed the
+/// request limit even on wide forked histories.
+#[must_use]
+pub fn bound_heads(heads: &[String]) -> Vec<String> {
+    heads.iter().take(MAX_APPLY_HEADS).cloned().collect()
+}
+
 /// Operations from base64url text.
 pub fn decode_ops(ops: &[String]) -> Result<Vec<Op>> {
     ops.iter()
@@ -295,6 +340,130 @@ pub fn encode_ops<'a>(ops: impl IntoIterator<Item = &'a Op>) -> Vec<String> {
     ops.into_iter()
         .map(|op| URL_SAFE_NO_PAD.encode(op.encode()))
         .collect()
+}
+
+/// Decoded `(op_id, parents)` pairs from one page of operations, used to
+/// advance a [`Frontier`] only after the daemon has verified the page.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct PageSummary {
+    ops: Vec<(OpId, Vec<OpId>)>,
+}
+
+/// Tracks the minimal DAG frontier of verified operations seen during a
+/// paginated `fleet apply` exchange so [`Log::missing_for`] advances past
+/// each chunk even when peers have diverged beyond [`MAX_ANSWER_BYTES`].
+///
+/// Bounded to at most [`MAX_APPLY_HEADS`] heads and [`MAX_FRONTIER_SEEN`]
+/// seen ids so wide accepted histories still converge while a hostile peer
+/// cannot grow the request or memory without limit.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Frontier {
+    heads: std::collections::BTreeSet<OpId>,
+    seen: std::collections::BTreeSet<OpId>,
+}
+
+impl Frontier {
+    /// Starts a frontier from hex head ids (at most [`MAX_APPLY_HEADS`]).
+    #[must_use]
+    pub fn from_hex(heads: &[String]) -> Self {
+        let mut frontier = Self::default();
+        frontier.merge_hex(heads);
+        frontier
+    }
+
+    /// Extracts `(id, parents)` from one base64url-encoded page before the
+    /// page is moved into a daemon `Apply` request, so the caller can advance
+    /// the frontier only after verification succeeds.
+    #[must_use]
+    pub fn summarize(ops: &[String]) -> PageSummary {
+        let mut summary = Vec::with_capacity(ops.len());
+        for text in ops {
+            let Ok(bytes) = URL_SAFE_NO_PAD.decode(text) else {
+                continue;
+            };
+            let Ok(op) = Op::decode(&bytes) else {
+                continue;
+            };
+            summary.push((op.id(), op.parents().to_vec()));
+        }
+        PageSummary { ops: summary }
+    }
+
+    /// Adds hex head ids that have not already been observed and superseded
+    /// in an earlier chunk, respecting [`MAX_APPLY_HEADS`].
+    pub fn merge_hex(&mut self, heads: &[String]) {
+        for head in heads {
+            if self.heads.len() >= MAX_APPLY_HEADS {
+                break;
+            }
+            if let Some(id) = OpId::from_hex(head)
+                && !self.seen.contains(&id)
+            {
+                self.heads.insert(id);
+            }
+        }
+    }
+
+    /// Folds one base64url-encoded page of operations (in graph order) into
+    /// the frontier, replacing each operation's parents with its own id.
+    ///
+    /// Returns `true` if `ops` contained at least one operation not already
+    /// seen in this exchange (within [`MAX_FRONTIER_SEEN`]), so callers stop
+    /// if a peer stalls or repeats a page.
+    pub fn advance(&mut self, ops: &[String]) -> bool {
+        let summary = Self::summarize(ops);
+        self.advance_summary(&summary)
+    }
+
+    /// Folds a pre-summarized verified page into the frontier.
+    pub fn advance_summary(&mut self, summary: &PageSummary) -> bool {
+        let mut progressed = false;
+        for (id, parents) in &summary.ops {
+            if self.seen.contains(id) {
+                continue;
+            }
+            if self.seen.len() >= MAX_FRONTIER_SEEN {
+                break;
+            }
+            self.seen.insert(*id);
+            progressed = true;
+            for parent in parents {
+                self.heads.remove(parent);
+            }
+            self.heads.insert(*id);
+            self.trim_heads();
+        }
+        progressed
+    }
+
+    /// Current frontier heads, hex-encoded, bounded to [`MAX_APPLY_HEADS`].
+    /// Observed heads (from pages already exchanged) come first so pagination
+    /// always keeps heads the peer is known to hold.
+    #[must_use]
+    pub fn heads(&self) -> Vec<String> {
+        let observed = self.heads.iter().filter(|id| self.seen.contains(*id));
+        let initial = self.heads.iter().filter(|id| !self.seen.contains(*id));
+        observed
+            .chain(initial)
+            .take(MAX_APPLY_HEADS)
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    fn trim_heads(&mut self) {
+        while self.heads.len() > MAX_APPLY_HEADS {
+            let drop_id = self
+                .heads
+                .iter()
+                .find(|id| !self.seen.contains(*id))
+                .or_else(|| self.heads.iter().next())
+                .copied();
+            let Some(id) = drop_id else {
+                break;
+            };
+            self.heads.remove(&id);
+        }
+    }
 }
 
 /// What Sheprd asks its daemon.

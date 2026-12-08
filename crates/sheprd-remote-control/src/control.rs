@@ -97,6 +97,17 @@ fn response_timeout(request: &Request) -> Duration {
         | Request::SharePreview {
             source: Some(_), ..
         } => SHARE_TIMEOUT,
+        Request::Fleet(ask)
+            if matches!(
+                ask.as_ref(),
+                fleet::sync::Ask::Apply(_)
+                    | fleet::sync::Ask::Admit { .. }
+                    | fleet::sync::Ask::AddHost { .. }
+                    | fleet::sync::Ask::Scrub { .. }
+            ) =>
+        {
+            SHARE_TIMEOUT
+        }
         _ => RESPONSE_TIMEOUT,
     }
 }
