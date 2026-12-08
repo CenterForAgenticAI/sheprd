@@ -10,7 +10,7 @@
 //! locked. Nothing here pairs, forgets, signs, or approves: those stay the
 //! person's, on the phone or the computer.
 
-use crate::control::DeviceId;
+use crate::control::{DeviceId, relays::ListenToken};
 
 mod links;
 mod luau;
@@ -159,6 +159,17 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
     },
+    /// Adds the relay at `endpoint` to the phone's relays. A private
+    /// relay's listen token goes with it, `token` or else this computer's
+    /// own for that relay, and the phone shares the two with each of its
+    /// computers, so they listen there too.
+    AddRelay {
+        endpoint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<ListenToken>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
     /// How the phone reaches each paired computer, or only `computer` in
     /// full: its addresses' last tries and recent link log.
     Links {
@@ -212,6 +223,16 @@ pub enum Drive {
     /// A phone that does not know it refuses it as `other`.
     Paste {
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Screen>,
+    },
+    /// `endpoint` as [`sheprd_relay::Endpoint`] writes it, and a listen
+    /// token only for an `https` one. Older phones that applied an add
+    /// immediately must refuse this request instead.
+    RequestRelay {
+        endpoint: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<ListenToken>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Screen>,
     },

@@ -49,7 +49,8 @@ link_plugins = []
 # more. Terminal output always keeps its program's colors.
 contrast = "standard"
 # The app's own accent (the current tab, selected rows): "theme" takes it from
-# the theme, "system" from Windows Settings > Personalization > Colors.
+# the theme, "system" from Windows Settings > Personalization > Colors or
+# Linux's Freedesktop Settings portal (org.freedesktop.appearance accent-color).
 # Other platforms keep the theme's. Terminal colors never change with it.
 accent = "theme"
 # The language of the app's own text: "system" follows the OS's preferred

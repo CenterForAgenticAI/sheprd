@@ -31,3 +31,5 @@ core-terminals-install-running = { $device }에 Herdr 2를 이미 설치하는 �
 core-terminals-install-failed = { $device }에 Herdr 2를 설치하지 못했습니다: { $reason }
 core-terminals-install-local = 이 컴퓨터는 Sheprd에 들어 있는 herdr-core를 씁니다
 core-terminals-tmux-disabled = 이 빌드는 tmux를 지원하지 않습니다.
+core-terminals-osc-notification = 터미널: { $message }
+core-terminals-osc-notification-source = 터미널 ({ $source }): { $message }

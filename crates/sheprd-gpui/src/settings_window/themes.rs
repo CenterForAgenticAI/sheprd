@@ -13,6 +13,8 @@ use gpui::{prelude::*, *};
 mod appearance;
 mod grid;
 mod system;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use system::refresh_system_accent;
 
 /// The theme value that uses Herdr's own theme. A config value, not text:
 /// the page shows `settings-theme-follow-herdr` for it.

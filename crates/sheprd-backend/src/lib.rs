@@ -3,6 +3,7 @@
 mod choice;
 mod error;
 mod history;
+mod osc;
 mod terminal;
 
 #[cfg(test)]
@@ -16,6 +17,10 @@ pub use error::{Error, Result};
 pub use history::{
     CopyMotion, History, HistoryAnswer, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Matches,
     ScrollMetrics, Search, SearchDirection, TextPoint, TextRange,
+};
+pub use osc::{
+    BlockedKind, ProgramState, ProgramStatus, ProgressState, PromptMark, ResumeCommand,
+    ResumeReport, TerminalNotification, TerminalProgress, WorkingDirectory,
 };
 pub use sheprd_protocol::{
     AgentStatus, ClientKeyCode, ClientKeyKind, ClientMouseButton, ClientMouseKind,

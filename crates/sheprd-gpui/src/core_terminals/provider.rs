@@ -4,12 +4,16 @@ use super::{CoreTerminals, Error, Host, worker};
 use crate::config::TerminalBackend;
 use sheprd_backend::{Backend, Role, Size, Spawn, TerminalId, TerminalInfo};
 use sheprd_core_client::CoreBackend;
+#[cfg(feature = "rex")]
+use sheprd_rex::RexBackend;
 #[cfg(feature = "tmux")]
 use sheprd_tmux::Tmux;
 
 #[derive(Clone)]
 pub(super) enum Provider {
     Core(CoreBackend),
+    #[cfg(feature = "rex")]
+    Rex(RexBackend),
     #[cfg(feature = "tmux")]
     Tmux(Tmux),
 }
@@ -42,12 +46,28 @@ impl CoreTerminals {
         self.backend_of(host).cloned().map(Provider::Core)
     }
 
+    #[cfg(feature = "rex")]
+    pub(super) fn rex_on(&self, host: &Host, scrollback: usize) -> Option<Provider> {
+        match host {
+            Host::Local => RexBackend::discover(scrollback).map(Provider::Rex),
+            Host::Remote(_) => None,
+        }
+    }
+
+    #[cfg(not(feature = "rex"))]
+    pub(super) fn rex_on(&self, _host: &Host, _scrollback: usize) -> Option<Provider> {
+        None
+    }
+
     pub(super) fn owner(
         &self,
         host: &Host,
         id: &TerminalId,
         scrollback: usize,
     ) -> Option<Provider> {
+        if id.is_rex() {
+            return self.rex_on(host, scrollback);
+        }
         self.provider(host, TerminalBackend::owner(id), scrollback)
     }
 }
@@ -56,6 +76,8 @@ impl Provider {
     pub(super) fn terminals(&self) -> Result<Vec<TerminalInfo>, Error> {
         match self {
             Self::Core(core) => Ok(core.terminals()?),
+            #[cfg(feature = "rex")]
+            Self::Rex(rex) => Ok(rex.terminals()?),
             #[cfg(feature = "tmux")]
             Self::Tmux(tmux) => Ok(tmux.terminals()?),
         }
@@ -88,6 +110,8 @@ impl Provider {
     pub(super) fn spawn(&self, spawn: &Spawn) -> Result<TerminalInfo, Error> {
         match self {
             Self::Core(core) => Ok(core.spawn(spawn)?),
+            #[cfg(feature = "rex")]
+            Self::Rex(rex) => Ok(rex.spawn(spawn)?),
             #[cfg(feature = "tmux")]
             Self::Tmux(tmux) => Ok(tmux.spawn(spawn)?),
         }
@@ -101,6 +125,8 @@ impl Provider {
     ) -> std::io::Result<worker::Link> {
         match self {
             Self::Core(core) => worker::spawn(core, id, size, role),
+            #[cfg(feature = "rex")]
+            Self::Rex(rex) => worker::spawn(rex, id, size, role),
             #[cfg(feature = "tmux")]
             Self::Tmux(tmux) => worker::spawn(tmux, id, size, role),
         }
@@ -109,6 +135,8 @@ impl Provider {
     pub(super) fn kill(&self, id: &TerminalId) -> Result<(), Error> {
         match self {
             Self::Core(core) => Ok(core.kill(id)?),
+            #[cfg(feature = "rex")]
+            Self::Rex(rex) => Ok(rex.kill(id)?),
             #[cfg(feature = "tmux")]
             Self::Tmux(tmux) => Ok(tmux.kill(id)?),
         }

@@ -120,7 +120,38 @@ impl CoreTerminals {
 
     /// Whether `host`'s core is connected now.
     pub(crate) fn answers(&self, host: &Host) -> bool {
-        self.backend_of(host).is_some() || self.infos_of(host).is_some_and(Infos::tmux_available)
+        #[cfg(feature = "rex")]
+        let rex = self.infos_of(host).is_some_and(Infos::rex_available);
+        #[cfg(not(feature = "rex"))]
+        let rex = false;
+        self.backend_of(host).is_some()
+            || self.infos_of(host).is_some_and(Infos::tmux_available)
+            || rex
+    }
+
+    /// What `host`'s backend last reported of `terminal`, while it answers. A
+    /// lost backend's last list may name agents that have since stopped, so
+    /// none is reported until it answers again.
+    pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
+        if terminal.is_tmux() {
+            self.infos_of(host)?.tmux_available().then_some(())?;
+        } else if terminal.is_rex() {
+            #[cfg(feature = "rex")]
+            self.infos_of(host)?.rex_available().then_some(())?;
+            #[cfg(not(feature = "rex"))]
+            return None;
+        } else {
+            self.backend_of(host)?;
+        }
+        self.listed(host, terminal)
+    }
+
+    /// `host`'s last list of `terminal`, found by its address or by its name.
+    /// A restart that finds the stand-in shell still live reuses it under the
+    /// name it was spawned with, so the window holds a name no address key
+    /// answers to; every other pane is held by the address the core gave it.
+    pub(super) fn listed(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
+        self.infos_of(host)?.named(terminal)
     }
 
     pub(super) fn infos_of(&self, host: &Host) -> Option<&Infos> {

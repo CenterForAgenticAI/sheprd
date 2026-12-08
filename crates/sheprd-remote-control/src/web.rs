@@ -71,7 +71,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use serde_json::json;
 use std::{
@@ -275,6 +275,11 @@ pub(crate) fn router(state: Shared) -> Router {
         )
         .route("/api/push/key", get(api::push_key))
         .route("/api/relay", get(relay::info).post(relay::enroll))
+        .route(
+            "/api/relay/shared",
+            // 16 relays, each with a token of up to 255 bytes.
+            put(relay::share).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route(
             "/api/apns",
             // 32 activities, each a token or a relay handle of up to 2 KiB.
@@ -628,6 +633,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Share(#[from] share::Error),
     #[error(transparent)]
+    SharedRelays(#[from] crate::relay::shared::Error),
+    #[error(transparent)]
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
@@ -687,6 +694,11 @@ impl IntoResponse for ApiError {
             Self::Fleet(error) => fleet_status(error),
             Self::Update(update::Error::AppClosed) => StatusCode::CONFLICT,
             Self::App(crate::app::Error::Favorites(_)) => StatusCode::BAD_REQUEST,
+            // An offer this computer cannot keep, such as a bad address or
+            // too many sources, is the phone's to change.
+            Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
+            Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
+            Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::App(_) | Self::Upload(uploads::Error::Write(_)) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }

@@ -17,6 +17,8 @@ pub enum Error {
     },
     #[error(transparent)]
     Offer(#[from] crate::control::relays::Error),
+    #[error("the phone is no longer paired")]
+    Revoked,
     #[error("the remote control daemon gave an answer of the wrong kind")]
     Unexpected,
     // keep-sorted end

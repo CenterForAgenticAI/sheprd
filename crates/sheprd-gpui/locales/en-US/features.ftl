@@ -32,5 +32,7 @@ features-moonframe-window = Moonframe window (beta)
 features-moonframe-window-description = Try the beta window laid out in Luau with Moonframe. Turn it off to return to the classic window. Takes effect the next time Sheprd starts. On macOS, hold ⌥ Option as Sheprd starts to open the other window once.
 features-qa-menu = QA menu
 features-qa-menu-description = Add a QA menu for checking the app by hand: sample toasts and dialogs, update progress, sounds, a test notification, the badge, and slowed animations.
+features-rex = Rex backend (experimental)
+features-rex-description = Connect to a local or remote Rex server and project its sessions, windows, and split layouts into Sheprd. Tracks Rex's unofficial client-server protocol.
 features-sidebar-hover-menu = Open space menus on hover
 features-sidebar-hover-menu-description = Open a space's menu when the pointer rests on its sidebar row, without a right click. Moving the pointer anywhere but into that menu closes it again.
