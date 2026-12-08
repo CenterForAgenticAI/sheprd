@@ -96,7 +96,9 @@ final class ServerDeployScrollTests: XCTestCase {
     @MainActor
     func testSwipedAwayDeployShowsInWorkspaces() {
         startDeployThenClose(named: "Swiped deploy in Workspaces") { app in
-            app.navigationBars["Deploy Server"].swipeDown(velocity: .fast)
+            // Drag the sheet by its title bar, as a person pulls it down.
+            let bar = app.navigationBars["Deploy Server"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            bar.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         }
     }
 
@@ -122,6 +124,11 @@ final class ServerDeployScrollTests: XCTestCase {
         XCTAssertTrue(app.buttons["Cancel Deploy"].waitForExistence(timeout: 5))
 
         close(app)
+        // The sheet shows the same step text, so it must be gone before the row counts.
+        XCTAssertTrue(
+            app.navigationBars["Deploy Server"].waitForNonExistence(timeout: 5),
+            "Closing the deploy sheet must dismiss it"
+        )
 
         let row = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Creating DigitalOcean droplet"))
