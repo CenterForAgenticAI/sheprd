@@ -74,6 +74,7 @@ import com.google.zxing.common.HybridBinarizer
 import org.sheprd.nearby.NearbyComputer
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.PairingState
+import org.sheprd.remote.net.NearbyDiscovery
 import org.sheprd.remote.ui.theme.SheprdColors
 import java.util.concurrent.Executors
 
@@ -95,13 +96,26 @@ fun PairSheet(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var hasBluetoothPermission by remember {
+        mutableStateOf(fleet.nearby.hasBluetoothPermissions())
+    }
+    var requestedBluetooth by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCameraPermission = granted
     }
+    val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        hasBluetoothPermission = fleet.nearby.hasBluetoothPermissions()
+        if (hasBluetoothPermission) {
+            fleet.nearby.startBluetoothScan()
+        }
+    }
 
     DisposableEffect(Unit) {
         fleet.nearby.startMdns()
+        if (fleet.nearby.hasBluetoothPermissions()) {
+            fleet.nearby.startBluetoothScan()
+        }
         onDispose {
             fleet.nearby.stopAll()
             fleet.resetPairing()
@@ -257,7 +271,41 @@ fun PairSheet(
                         }
 
                         2 -> {
-                            LaunchedEffect(Unit) { fleet.nearby.startBluetoothScan() }
+                            LaunchedEffect(hasBluetoothPermission) {
+                                if (hasBluetoothPermission) {
+                                    fleet.nearby.startBluetoothScan()
+                                } else if (!requestedBluetooth) {
+                                    requestedBluetooth = true
+                                    val perms = NearbyDiscovery.requiredBluetoothPermissions()
+                                    if (perms.isNotEmpty()) bluetoothLauncher.launch(perms)
+                                }
+                            }
+                            if (!hasBluetoothPermission) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Icon(Icons.Default.Bluetooth, contentDescription = null)
+                                        Column(Modifier.weight(1f)) {
+                                            Text("Allow Nearby Devices", style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                "Needed to discover nearby Macs over Bluetooth LE.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                        }
+                                        FilledTonalButton(onClick = {
+                                            val perms = NearbyDiscovery.requiredBluetoothPermissions()
+                                            if (perms.isNotEmpty()) bluetoothLauncher.launch(perms)
+                                        }) { Text("Allow") }
+                                    }
+                                }
+                            }
                             if (nearbyComputers.isEmpty()) {
                                 Text(
                                     "Looking over Wi-Fi (_herdr-remote._tcp) and Bluetooth LE… Keep the Pair Device dialog open on your computer.",
@@ -283,7 +331,12 @@ fun PairSheet(
                                                 )
                                                 Column(Modifier.weight(1f)) {
                                                     Text(pc.name, style = MaterialTheme.typography.titleSmall)
-                                                    Text("FP ${pc.fingerprintPrefix.take(8)}", style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
+                                                    val subtitle = if (pc.pairing) {
+                                                        "Ready to pair · FP ${pc.fingerprintPrefix.take(8)}"
+                                                    } else {
+                                                        "FP ${pc.fingerprintPrefix.take(8)}"
+                                                    }
+                                                    Text(subtitle, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
                                                 }
                                                 FilledTonalButton(onClick = { mode = 0 }) { Text("Scan QR") }
                                             }

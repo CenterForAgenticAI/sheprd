@@ -1,104 +1,262 @@
 package org.sheprd.remote.net
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
 import android.os.ParcelUuid
+import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import org.sheprd.model.SheprdJson
 import org.sheprd.nearby.NearbyComputer
 import org.sheprd.nearby.NearbySas
+import java.net.Inet4Address
 import java.util.UUID
+import java.util.concurrent.Executors
 
 /**
  * Discovers computers advertising Sheprd nearby over:
  * 1. LAN mDNS via Android `NsdManager` (`_herdr-remote._tcp.`)
- * 2. Bluetooth LE via `BluetoothLeScanner` (Service UUID `DD750B9A-9568-4FC3-B357-B7515AE46DED`)
+ * 2. Bluetooth LE via `BluetoothLeScanner` (Service UUID `DD750B9A-9568-4FC3-B357-B7515AE46DED`),
+ *    probing the `info` GATT characteristic (`820A3154-F1B2-47C2-B8BE-D89E812464A2`) for the
+ *    computer's real name and CA fingerprint prefix.
  */
 class NearbyDiscovery(private val context: Context) {
     private val _computers = MutableStateFlow<List<NearbyComputer>>(emptyList())
     val computers: StateFlow<List<NearbyComputer>> = _computers.asStateFlow()
 
     private val nsdManager: NsdManager? = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
+    private val callbackExecutor = Executors.newSingleThreadExecutor()
     private var nsdListener: NsdManager.DiscoveryListener? = null
+    private val serviceInfoCallbacks = LinkedHashMap<String, NsdManager.ServiceInfoCallback>()
+    private val legacyResolveQueue = ArrayDeque<NsdServiceInfo>()
+    private var legacyResolving = false
+
     private var bleCallback: ScanCallback? = null
+    private val lastBleProbeMs = HashMap<String, Long>()
+    private val activeGatts = LinkedHashMap<String, BluetoothGatt>()
     private val discovered = LinkedHashMap<String, NearbyComputer>()
+
+    fun hasBluetoothPermissions(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        return requiredBluetoothPermissions().all { perm ->
+            ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+        }
+    }
 
     fun startMdns() {
         if (nsdListener != null || nsdManager == null) return
         val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {}
-            override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { stopMdns() }
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) { stopMdns() }
+            override fun onDiscoveryStarted(regType: String) {
+                Log.d(TAG, "mDNS discovery started: $regType")
+            }
 
-            @Suppress("DEPRECATION")
+            override fun onDiscoveryStopped(serviceType: String) {
+                Log.d(TAG, "mDNS discovery stopped: $serviceType")
+            }
+
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.w(TAG, "mDNS startDiscovery failed: $errorCode")
+                stopMdns()
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                Log.w(TAG, "mDNS stopDiscovery failed: $errorCode")
+                stopMdns()
+            }
+
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                try {
-                    nsdManager.resolveService(
-                        serviceInfo,
-                        object : NsdManager.ResolveListener {
-                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
-                            override fun onServiceResolved(info: NsdServiceInfo) {
-                                val host = info.host?.hostAddress ?: return
-                                val txt = info.attributes.mapValues { (_, bytes) -> bytes?.decodeToString().orEmpty() }
-                                val pc = NearbyComputer.fromTxt(
-                                    record = txt,
-                                    name = info.serviceName,
-                                    route = NearbyComputer.Route.Network(host, info.port),
-                                ) ?: return
-                                synchronized(discovered) {
-                                    discovered[pc.id] = pc
-                                    _computers.value = discovered.values.toList()
-                                }
-                            }
-                        },
-                    )
-                } catch (_: Exception) {
-                }
+                Log.d(TAG, "mDNS service found: ${serviceInfo.serviceName}")
+                resolveMdnsService(serviceInfo)
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                Log.d(TAG, "mDNS service lost: ${serviceInfo.serviceName}")
+                unregisterServiceInfoCallback(serviceInfo.serviceName)
                 synchronized(discovered) {
                     discovered.values.removeAll {
                         it.route is NearbyComputer.Route.Network && it.name == serviceInfo.serviceName
                     }
-                    _computers.value = discovered.values.toList()
+                    publishLocked()
                 }
             }
         }
         nsdListener = listener
         try {
             nsdManager.discoverServices(NearbySas.MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "mDNS discoverServices threw", e)
             nsdListener = null
         }
     }
 
-    fun stopMdns() {
-        val listener = nsdListener ?: return
-        nsdListener = null
+    private fun resolveMdnsService(serviceInfo: NsdServiceInfo) {
+        val manager = nsdManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val serviceName = serviceInfo.serviceName
+            val cb = object : NsdManager.ServiceInfoCallback {
+                override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+                    Log.w(TAG, "mDNS callback registration failed for $serviceName: $errorCode")
+                    synchronized(serviceInfoCallbacks) {
+                        serviceInfoCallbacks.remove(serviceName)
+                    }
+                }
+
+                override fun onServiceUpdated(info: NsdServiceInfo) {
+                    val host = info.hostAddresses
+                        .firstOrNull { it is Inet4Address }?.hostAddress
+                        ?: info.hostAddresses.firstOrNull()?.hostAddress
+                        ?: return
+                    recordMdnsResolved(info, host)
+                }
+
+                override fun onServiceLost() {
+                    synchronized(discovered) {
+                        discovered.values.removeAll {
+                            it.route is NearbyComputer.Route.Network && it.name == serviceName
+                        }
+                        publishLocked()
+                    }
+                }
+
+                override fun onServiceInfoCallbackUnregistered() {}
+            }
+            val previous = synchronized(serviceInfoCallbacks) {
+                serviceInfoCallbacks.put(serviceName, cb)
+            }
+            if (previous != null) {
+                runCatching { manager.unregisterServiceInfoCallback(previous) }
+            }
+            try {
+                manager.registerServiceInfoCallback(serviceInfo, callbackExecutor, cb)
+            } catch (e: Exception) {
+                Log.w(TAG, "mDNS registerServiceInfoCallback threw for $serviceName", e)
+                synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(serviceName) }
+            }
+        } else {
+            synchronized(legacyResolveQueue) {
+                legacyResolveQueue.addLast(serviceInfo)
+                if (!legacyResolving) {
+                    legacyResolving = true
+                    drainLegacyResolveQueueLocked()
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun drainLegacyResolveQueueLocked() {
+        val next = legacyResolveQueue.removeFirstOrNull()
+        if (next == null) {
+            legacyResolving = false
+            return
+        }
+        val manager = nsdManager
+        if (manager == null) {
+            legacyResolveQueue.clear()
+            legacyResolving = false
+            return
+        }
         try {
-            nsdManager?.stopServiceDiscovery(listener)
-        } catch (_: Exception) {
+            manager.resolveService(
+                next,
+                object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                        Log.w(TAG, "mDNS resolve failed for ${info.serviceName}: $errorCode")
+                        synchronized(legacyResolveQueue) { drainLegacyResolveQueueLocked() }
+                    }
+
+                    override fun onServiceResolved(info: NsdServiceInfo) {
+                        val host = info.host?.hostAddress
+                        if (host != null) {
+                            recordMdnsResolved(info, host)
+                        }
+                        synchronized(legacyResolveQueue) { drainLegacyResolveQueueLocked() }
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "mDNS resolveService threw for ${next.serviceName}", e)
+            drainLegacyResolveQueueLocked()
+        }
+    }
+
+    private fun recordMdnsResolved(info: NsdServiceInfo, host: String) {
+        val txt = info.attributes.mapValues { (_, bytes) -> bytes?.decodeToString().orEmpty() }
+        val pc = NearbyComputer.fromTxt(
+            record = txt,
+            name = info.serviceName,
+            route = NearbyComputer.Route.Network(host, info.port),
+        ) ?: return
+        Log.d(TAG, "mDNS resolved: ${pc.name} fp=${pc.fingerprintPrefix} pairing=${pc.pairing} host=$host:${info.port}")
+        synchronized(discovered) {
+            // Drop any stale network route for this same service name before inserting the latest update.
+            discovered.values.removeAll {
+                it.route is NearbyComputer.Route.Network && it.name == pc.name
+            }
+            discovered[pc.id] = pc
+            publishLocked()
+        }
+    }
+
+    private fun unregisterServiceInfoCallback(serviceName: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        val cb = synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(serviceName) } ?: return
+        runCatching { nsdManager?.unregisterServiceInfoCallback(cb) }
+    }
+
+    fun stopMdns() {
+        val listener = nsdListener
+        nsdListener = null
+        if (listener != null) {
+            runCatching { nsdManager?.stopServiceDiscovery(listener) }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val callbacks = synchronized(serviceInfoCallbacks) {
+                serviceInfoCallbacks.values.toList().also { serviceInfoCallbacks.clear() }
+            }
+            callbacks.forEach { cb -> runCatching { nsdManager?.unregisterServiceInfoCallback(cb) } }
+        }
+        synchronized(legacyResolveQueue) {
+            legacyResolveQueue.clear()
+            legacyResolving = false
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun startBluetoothScan() {
-        if (bleCallback != null) return
-        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
-        val adapter: BluetoothAdapter = manager.adapter ?: return
-        if (!adapter.isEnabled) return
-        val scanner = adapter.bluetoothLeScanner ?: return
+    fun startBluetoothScan(): Boolean {
+        if (bleCallback != null) return true
+        if (!hasBluetoothPermissions()) {
+            Log.d(TAG, "BLE scan skipped: missing Bluetooth permissions")
+            return false
+        }
+        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return false
+        val adapter: BluetoothAdapter = manager.adapter ?: return false
+        if (!adapter.isEnabled) {
+            Log.d(TAG, "BLE scan skipped: Bluetooth disabled")
+            return false
+        }
+        val scanner = adapter.bluetoothLeScanner ?: return false
 
         val filter = ScanFilter.Builder()
             .setServiceUuid(ParcelUuid(UUID.fromString(NearbySas.BLE_SERVICE_UUID)))
@@ -110,42 +268,199 @@ class NearbyDiscovery(private val context: Context) {
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 val device = result.device ?: return
-                val name = result.scanRecord?.deviceName ?: device.name ?: "Sheprd Computer"
                 val addr = device.address ?: return
-                val fpPrefix = addr.replace(":", "").uppercase().padEnd(16, '0').take(16)
-                val pc = NearbyComputer(
-                    name = name,
-                    fingerprintPrefix = fpPrefix,
-                    pairing = true,
-                    route = NearbyComputer.Route.Bluetooth(addr),
-                )
-                synchronized(discovered) {
-                    discovered[pc.id] = pc
-                    _computers.value = discovered.values.toList()
+                val now = System.currentTimeMillis()
+                val shouldProbe = synchronized(lastBleProbeMs) {
+                    val inFlight = synchronized(activeGatts) { addr in activeGatts }
+                    val last = lastBleProbeMs[addr] ?: 0L
+                    if (inFlight || now - last < BLE_PROBE_COOLDOWN_MS) {
+                        false
+                    } else {
+                        lastBleProbeMs[addr] = now
+                        true
+                    }
                 }
+                if (!shouldProbe) return
+
+                Log.d(TAG, "BLE advertisement found ($addr); probing info characteristic")
+                probeBleInfo(device, addr)
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                Log.w(TAG, "BLE scan failed: $errorCode")
+                bleCallback = null
             }
         }
         bleCallback = callback
-        try {
+        return try {
             scanner.startScan(listOf(filter), settings, callback)
-        } catch (_: SecurityException) {
+            Log.d(TAG, "BLE scan started for ${NearbySas.BLE_SERVICE_UUID}")
+            true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "BLE scan SecurityException", e)
             bleCallback = null
+            false
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun stopBluetoothScan() {
-        val cb = bleCallback ?: return
-        bleCallback = null
-        try {
-            val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-            manager?.adapter?.bluetoothLeScanner?.stopScan(cb)
-        } catch (_: Exception) {
+    private fun probeBleInfo(device: BluetoothDevice, address: String) {
+        val serviceUuid = UUID.fromString(NearbySas.BLE_SERVICE_UUID)
+        val infoUuid = UUID.fromString(NearbySas.BLE_INFO_CHAR_UUID)
+        val gattCallback = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    closeGatt(address, gatt)
+                    return
+                }
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    runCatching { gatt.discoverServices() }.onFailure { closeGatt(address, gatt) }
+                }
+            }
+
+            override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    closeGatt(address, gatt)
+                    return
+                }
+                val infoChar = gatt.getService(serviceUuid)?.getCharacteristic(infoUuid)
+                if (infoChar == null) {
+                    closeGatt(address, gatt)
+                    return
+                }
+                runCatching { gatt.readCharacteristic(infoChar) }.onFailure { closeGatt(address, gatt) }
+            }
+
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                value: ByteArray,
+                status: Int,
+            ) {
+                handleInfoCharacteristic(address, gatt, characteristic.uuid, value, status)
+            }
+
+            @Suppress("DEPRECATION")
+            @Deprecated("Deprecated in API 33")
+            override fun onCharacteristicRead(
+                gatt: BluetoothGatt,
+                characteristic: BluetoothGattCharacteristic,
+                status: Int,
+            ) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    handleInfoCharacteristic(address, gatt, characteristic.uuid, characteristic.value ?: ByteArray(0), status)
+                }
+            }
         }
+        try {
+            val gatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+            if (gatt != null) {
+                synchronized(activeGatts) { activeGatts[address] = gatt }
+            }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "BLE connectGatt SecurityException for $address", e)
+        }
+    }
+
+    private fun handleInfoCharacteristic(
+        address: String,
+        gatt: BluetoothGatt,
+        uuid: UUID,
+        value: ByteArray,
+        status: Int,
+    ) {
+        if (uuid == UUID.fromString(NearbySas.BLE_INFO_CHAR_UUID) && status == BluetoothGatt.GATT_SUCCESS) {
+            val raw = value.decodeToString()
+            Log.d(TAG, "BLE info payload ($address): $raw")
+            val parsed = runCatching {
+                val obj = SheprdJson.decodeFromString<JsonObject>(raw)
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull
+                val fp = obj["fp"]?.jsonPrimitive?.contentOrNull
+                if (name != null && fp != null) {
+                    NearbyComputer.fromTxt(
+                        record = mapOf("v" to "1", "fp" to fp, "pairing" to "1"),
+                        name = name,
+                        route = NearbyComputer.Route.Bluetooth(address),
+                    )
+                } else {
+                    null
+                }
+            }.getOrNull()
+            synchronized(discovered) {
+                discovered.values.removeAll { it.route == NearbyComputer.Route.Bluetooth(address) }
+                if (parsed != null) {
+                    Log.d(TAG, "BLE pairing computer resolved: ${parsed.name} fp=${parsed.fingerprintPrefix} ($address)")
+                    discovered[parsed.id] = parsed
+                }
+                publishLocked()
+            }
+        }
+        closeGatt(address, gatt)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun closeGatt(address: String, gatt: BluetoothGatt) {
+        synchronized(activeGatts) { activeGatts.remove(address) }
+        runCatching { gatt.disconnect() }
+        runCatching { gatt.close() }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun stopBluetoothScan() {
+        val cb = bleCallback
+        bleCallback = null
+        if (cb != null) {
+            runCatching {
+                val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                manager?.adapter?.bluetoothLeScanner?.stopScan(cb)
+            }
+        }
+        val gatts = synchronized(activeGatts) {
+            activeGatts.values.toList().also { activeGatts.clear() }
+        }
+        gatts.forEach { gatt ->
+            runCatching { gatt.disconnect() }
+            runCatching { gatt.close() }
+        }
+        synchronized(lastBleProbeMs) { lastBleProbeMs.clear() }
     }
 
     fun stopAll() {
         stopMdns()
         stopBluetoothScan()
+        synchronized(discovered) {
+            discovered.clear()
+            _computers.value = emptyList()
+        }
+    }
+
+    private fun publishLocked() {
+        // Deduplicate by fingerprint prefix when both Wi-Fi and BLE see the same computer,
+        // preferring a pairing-ready route and then Network over Bluetooth.
+        val byFingerprint = LinkedHashMap<String, NearbyComputer>()
+        for (pc in discovered.values) {
+            val existing = byFingerprint[pc.fingerprintPrefix]
+            if (existing == null ||
+                (pc.pairing && !existing.pairing) ||
+                (pc.pairing == existing.pairing && pc.route is NearbyComputer.Route.Network && existing.route is NearbyComputer.Route.Bluetooth)
+            ) {
+                byFingerprint[pc.fingerprintPrefix] = pc
+            }
+        }
+        _computers.value = byFingerprint.values.sortedWith(
+            compareByDescending<NearbyComputer> { it.pairing }.thenBy { it.name.lowercase() },
+        )
+    }
+
+    companion object {
+        private const val TAG = "SheprdNearby"
+        private const val BLE_PROBE_COOLDOWN_MS = 3_000L
+
+        fun requiredBluetoothPermissions(): Array<String> =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                emptyArray()
+            }
     }
 }
