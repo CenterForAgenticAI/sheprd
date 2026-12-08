@@ -438,8 +438,27 @@ impl SheprdWindow {
         carry: Option<&Settings>,
         cx: &gpui::App,
     ) -> Result<(), super::StartError> {
+        self.start_core_chat_tab_tracked(agent, purpose, cwd, carry, cx)
+            .map(|_| ())
+    }
+
+    /// Starts a chat for `purpose` and returns the [`EndpointId`] the new
+    /// `sheprd-acp` process will advertise once it comes up.
+    pub(crate) fn start_core_chat_tab_tracked(
+        &mut self,
+        agent: Agent,
+        purpose: Purpose,
+        cwd: Option<std::path::PathBuf>,
+        carry: Option<&Settings>,
+        cx: &gpui::App,
+    ) -> Result<EndpointId, super::StartError> {
         let host = self.purpose_host(&purpose);
         let mut spawn = self.prepare_core_chat(agent, &host, carry)?;
+        let endpoint = spawn
+            .labels
+            .get(TOKEN)
+            .and_then(|value| value.parse::<EndpointId>().ok())
+            .ok_or(super::StartError::NotConnected)?;
         // A resumed session keeps the folder `prepare_core_chat` gave it.
         if self.chats.resume.is_none() {
             spawn.cwd = cwd;
@@ -448,7 +467,7 @@ impl SheprdWindow {
             return Err(super::StartError::SlotBusy);
         }
         self.chats.last_started = Some(agent);
-        Ok(())
+        Ok(endpoint)
     }
 
     pub(crate) fn prepare_core_chat(
