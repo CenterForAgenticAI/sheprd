@@ -83,83 +83,95 @@ internal fun SessionSettingsSheet(
     onDismiss: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
 ) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        SessionSettingsContent(transcript, canFavorite, isFavorite, onToggleFavorite, onCommand)
+    }
+}
+
+/** The sheet's content, apart from the sheet itself so previews can draw it. */
+@Composable
+internal fun SessionSettingsContent(
+    transcript: Transcript,
+    canFavorite: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onCommand: (ChatCommand) -> Unit,
+) {
     val layout = SessionSettingsLayout.of(transcript)
     // The one setting row whose choices are open; tapping another closes it.
     var expanded by remember { mutableStateOf<String?>(null) }
     val toggle: (String) -> Unit = { id -> expanded = if (expanded == id) null else id }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Session", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                if (canFavorite) {
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                            tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            ContextCard(transcript)
-
-            val harnesses = transcript.harnesses?.takeIf { it.available.size > 1 }
-            if (layout.rows.isNotEmpty() || harnesses != null) {
-                SectionLabel("Conversation")
-                SettingsCard {
-                    layout.rows.forEachIndexed { index, option ->
-                        if (index > 0) RowDivider()
-                        OptionRow(option, expanded == option.id, { toggle(option.id) }, onCommand)
-                    }
-                    harnesses?.let {
-                        if (layout.rows.isNotEmpty()) RowDivider()
-                        AgentRow(it, idle = !transcript.answering, expanded == AGENT_ROW, { toggle(AGENT_ROW) }, onCommand)
-                    }
-                }
-            }
-
-            layout.mode?.let { mode ->
-                SectionLabel("Mode")
-                ChoicePicker(
-                    names = mode.choices.map { it.id to it.name },
-                    current = mode.current,
-                    onPick = { onCommand(mode.command(it)) },
-                )
-                mode.choices.firstOrNull { it.id == mode.current }?.description?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+            Text("Session", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            if (canFavorite) {
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
+        }
 
-            layout.thinking?.let { thinking ->
-                SectionLabel(thinking.option.name)
-                ChoicePicker(
-                    names = thinking.choices.map { it.id to it.name },
-                    current = thinking.current,
-                    onPick = { if (it != thinking.current) onCommand(ChatCommand.SetOptionChoice(thinking.option.id, it)) },
+        ContextCard(transcript)
+
+        val harnesses = transcript.harnesses?.takeIf { it.available.size > 1 }
+        if (layout.rows.isNotEmpty() || harnesses != null) {
+            SectionLabel("Conversation")
+            SettingsCard {
+                layout.rows.forEachIndexed { index, option ->
+                    if (index > 0) RowDivider()
+                    OptionRow(option, expanded == option.id, { toggle(option.id) }, onCommand)
+                }
+                harnesses?.let {
+                    if (layout.rows.isNotEmpty()) RowDivider()
+                    AgentRow(it, idle = !transcript.answering, expanded == AGENT_ROW, { toggle(AGENT_ROW) }, onCommand)
+                }
+            }
+        }
+
+        layout.mode?.let { mode ->
+            SectionLabel("Mode")
+            ChoicePicker(
+                names = mode.choices.map { it.id to it.name },
+                current = mode.current,
+                onPick = { onCommand(mode.command(it)) },
+            )
+            mode.choices.firstOrNull { it.id == mode.current }?.description?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp, top = 6.dp),
                 )
             }
-
-            SectionLabel("Permissions")
-            AutoAcceptCard(transcript.autoAccept) { onCommand(ChatCommand.SetAutoAccept(it)) }
-
-            Spacer(Modifier.height(24.dp))
         }
+
+        layout.thinking?.let { thinking ->
+            SectionLabel(thinking.option.name)
+            ChoicePicker(
+                names = thinking.choices.map { it.id to it.name },
+                current = thinking.current,
+                onPick = { if (it != thinking.current) onCommand(ChatCommand.SetOptionChoice(thinking.option.id, it)) },
+            )
+        }
+
+        SectionLabel("Permissions")
+        AutoAcceptCard(transcript.autoAccept) { onCommand(ChatCommand.SetAutoAccept(it)) }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
 
