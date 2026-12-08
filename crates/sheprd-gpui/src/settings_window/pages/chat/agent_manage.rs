@@ -37,6 +37,7 @@ const REMOTE_SAVE_LIMITS: ScriptLimits = ScriptLimits {
 };
 
 struct ActiveDesktopAuth {
+    id: u64,
     host_key: Option<String>,
     host_label: String,
     endpoint_id: String,
@@ -62,9 +63,15 @@ impl Drop for ActiveDesktopAuth {
 pub(super) struct AgentManageState {
     installs: HashMap<(Option<String>, Agent), AgentInstallStatus>,
     auth: Option<ActiveDesktopAuth>,
+    next_auth_id: u64,
 }
 
 impl SettingsWindow {
+    fn next_chat_auth_id(&mut self) -> u64 {
+        self.chat_agents.manage.next_auth_id += 1;
+        self.chat_agents.manage.next_auth_id
+    }
+
     fn endpoint_target(&self, endpoint_id: &str, cx: &App) -> Option<ConnectTarget> {
         let source = self.source.upgrade()?;
         let source = source.read(cx);
@@ -84,7 +91,15 @@ impl SettingsWindow {
         agent: Agent,
         cx: &mut Context<Self>,
     ) {
-        if !install::is_installable(agent) {
+        let Some(target) = self.endpoint_target(&endpoint_id, cx) else {
+            return;
+        };
+        let supported = if target.is_remote() {
+            install::is_installable_unix(agent)
+        } else {
+            install::is_installable(agent)
+        };
+        if !supported {
             return;
         }
         let key = (host_key.clone(), agent);
@@ -97,9 +112,6 @@ impl SettingsWindow {
         {
             return;
         }
-        let Some(target) = self.endpoint_target(&endpoint_id, cx) else {
-            return;
-        };
         // Immediate synchronous feedback before spawning background work.
         self.chat_agents.manage.installs.insert(
             key.clone(),
@@ -107,12 +119,13 @@ impl SettingsWindow {
         );
         cx.notify();
 
+        let cannot_install_msg = fl!("settings-chat-agent-cannot-install");
         let job = cx.background_executor().spawn(async move {
             if !target.is_remote() {
                 install::install_agent_local(agent, |_| {}).map_err(|e| e.to_string())
             } else {
                 let script = install::unix_install_script(agent)
-                    .ok_or_else(|| "Agent cannot be installed automatically.".to_owned())?;
+                    .ok_or_else(|| cannot_install_msg.clone())?;
                 let cancelled = AtomicBool::new(false);
                 crate::chat::remote_route::with_command(&target, &script, &cancelled, |command| {
                     let mut out = Vec::new();
@@ -180,7 +193,9 @@ impl SettingsWindow {
                 host = host_label.as_str()
             ),
         );
+        let id = self.next_chat_auth_id();
         self.chat_agents.manage.auth = Some(ActiveDesktopAuth {
+            id,
             host_key,
             host_label,
             endpoint_id,
@@ -200,16 +215,25 @@ impl SettingsWindow {
     }
 
     fn start_chat_agent_auth_method(&mut self, method_id: String, cx: &mut Context<Self>) {
-        let Some(active) = self.chat_agents.manage.auth.as_mut() else {
+        let Some((agent, endpoint_id)) = self
+            .chat_agents
+            .manage
+            .auth
+            .as_ref()
+            .map(|active| (active.agent, active.endpoint_id.clone()))
+        else {
             return;
         };
-        let agent = active.agent;
-        let endpoint_id = active.endpoint_id.clone();
         let methods = auth::methods_for(agent);
         let Some(chosen) = methods.iter().find(|m| m.id == method_id) else {
             return;
         };
         let chosen_name = chosen.name.clone();
+        let attempt_id = self.next_chat_auth_id();
+        let Some(active) = self.chat_agents.manage.auth.as_mut() else {
+            return;
+        };
+        active.id = attempt_id;
         if let Some(runner) = active.runner.take() {
             runner.lock().unwrap_or_else(PoisonError::into_inner).stop();
         }
@@ -227,13 +251,13 @@ impl SettingsWindow {
                     method_id,
                     url: None,
                     user_code: None,
-                    instructions: format!(
-                        "Paste your API key for {}. It will be stored privately in ~/.herdr/agent-env/{}.env.",
-                        agent.display_name(),
-                        agent.name()
+                    instructions: fl!(
+                        "settings-chat-agent-auth-api-key-instructions",
+                        agent = agent.display_name(),
+                        id = agent.name()
                     ),
                     expects_code: true,
-                    code_label: Some("API key".to_owned()),
+                    code_label: Some(fl!("settings-chat-agent-auth-api-key-label")),
                 },
             };
             cx.notify();
@@ -243,6 +267,11 @@ impl SettingsWindow {
         let Some(target) = self.endpoint_target(&endpoint_id, cx) else {
             return;
         };
+        let code_label = fl!("settings-chat-agent-auth-code-label");
+        let no_login_msg = fl!(
+            "settings-chat-agent-auth-no-command",
+            agent = agent.display_name()
+        );
         let Some(active) = self.chat_agents.manage.auth.as_mut() else {
             return;
         };
@@ -254,9 +283,12 @@ impl SettingsWindow {
                 method_id: method_id.clone(),
                 url: None,
                 user_code: None,
-                instructions: format!("Starting {chosen_name}…"),
+                instructions: fl!(
+                    "settings-chat-agent-auth-starting",
+                    method = chosen_name.as_str()
+                ),
                 expects_code: false,
-                code_label: Some("Authorization code".to_owned()),
+                code_label: Some(code_label.clone()),
             },
         };
         cx.notify();
@@ -273,40 +305,22 @@ impl SettingsWindow {
                     .map_err(|e| e.to_string())
             } else {
                 let (script, expects_code) = auth::remote_login_script(agent, &method_for_bg)
-                    .ok_or_else(|| {
-                        format!(
-                            "No headless sign-in command available for {}",
-                            agent.display_name()
-                        )
-                    })?;
-                if let ConnectTarget::Ssh {
-                    target: ssh_host, ..
-                } = &target
-                {
-                    let command = sheprd_client::script_command(ssh_host, &script)
-                        .map_err(|e| e.to_string())?;
-                    AuthRunner::spawn_command(
-                        agent,
-                        &method_for_bg,
-                        command,
-                        expects_code,
-                        agent.name(),
-                    )
-                    .map_err(|e| e.to_string())
-                } else {
-                    let stop = AtomicBool::new(false);
-                    crate::chat::remote_route::with_command(&target, &script, &stop, |command| {
-                        AuthRunner::spawn_command(
-                            agent,
-                            &method_for_bg,
-                            command,
-                            expects_code,
-                            agent.name(),
-                        )
-                        .map_err(|e| e.to_string())
-                    })
-                    .map_err(|e| e.to_string())?
-                }
+                    .ok_or_else(|| no_login_msg.clone())?;
+                let program_label = agent.name().to_owned();
+                let err_program = program_label.clone();
+                Ok(AuthRunner::spawn_scoped(
+                    agent,
+                    &method_for_bg,
+                    expects_code,
+                    program_label,
+                    move |stop, run| {
+                        crate::chat::remote_route::with_command(&target, &script, stop, run)
+                            .map_err(|source| sheprd_client::agent_manage::Error::Spawn {
+                                program: err_program,
+                                source,
+                            })?
+                    },
+                ))
             }
         });
 
@@ -316,7 +330,7 @@ impl SettingsWindow {
                 Err(message) => {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(active) = this.chat_agents.manage.auth.as_mut()
-                            && active.agent == agent
+                            && active.id == attempt_id
                         {
                             active.prompt.state = AuthState::Failed { message };
                             cx.notify();
@@ -328,7 +342,7 @@ impl SettingsWindow {
             let attached = this
                 .update(cx, |this, _| {
                     if let Some(active) = this.chat_agents.manage.auth.as_mut()
-                        && active.agent == agent
+                        && active.id == attempt_id
                     {
                         active.runner = Some(Arc::clone(&runner));
                         true
@@ -358,7 +372,7 @@ impl SettingsWindow {
                         done = true;
                         return;
                     };
-                    if active.agent != agent {
+                    if active.id != attempt_id {
                         done = true;
                         return;
                     }
@@ -376,7 +390,7 @@ impl SettingsWindow {
                                     user_code,
                                     instructions,
                                     expects_code,
-                                    code_label: Some("Authorization code".to_owned()),
+                                    code_label: Some(code_label.clone()),
                                 };
                             }
                             AuthEvent::Succeeded => {
@@ -403,7 +417,9 @@ impl SettingsWindow {
             }
         });
 
-        if let Some(active) = self.chat_agents.manage.auth.as_mut() {
+        if let Some(active) = self.chat_agents.manage.auth.as_mut()
+            && active.id == attempt_id
+        {
             active._poll = Some(poll);
         }
     }
@@ -415,11 +431,12 @@ impl SettingsWindow {
         let value = active.code_input.read(cx).text().trim().to_owned();
         if value.is_empty() || value.len() > MAX_AUTH_CODE_BYTES || value.contains(['\n', '\r']) {
             active.prompt.state = AuthState::Failed {
-                message: "Enter a valid code or API key.".to_owned(),
+                message: fl!("settings-chat-agent-auth-invalid-code"),
             };
             cx.notify();
             return;
         }
+        let attempt_id = active.id;
         let agent = active.agent;
         let endpoint_id = active.endpoint_id.clone();
         let host_label = active.host_label.clone();
@@ -464,7 +481,7 @@ impl SettingsWindow {
                 let res = job.await;
                 let _ = this.update(cx, |this, cx| {
                     if let Some(active) = this.chat_agents.manage.auth.as_mut()
-                        && active.agent == agent
+                        && active.id == attempt_id
                     {
                         match res {
                             Ok(var_name) => {
@@ -685,10 +702,20 @@ impl SettingsWindow {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let is_remote = self
+            .endpoint_target(endpoint_id, cx)
+            .is_some_and(|target| target.is_remote());
         let missing: Vec<Agent> = Agent::ALL
             .iter()
             .copied()
-            .filter(|agent| install::is_installable(*agent) && !installed.contains(agent))
+            .filter(|agent| {
+                let installable = if is_remote {
+                    install::is_installable_unix(*agent)
+                } else {
+                    install::is_installable(*agent)
+                };
+                installable && !installed.contains(agent)
+            })
             .collect();
         if missing.is_empty() {
             return None;

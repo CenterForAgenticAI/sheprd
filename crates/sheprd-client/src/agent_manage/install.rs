@@ -1,10 +1,11 @@
 //! Cross-platform installation recipes and bounded local runner for ACP
-//! coding agents. Linux installs match `server_deploy::cloud_init`'s pinned
-//! SHA-256 artifacts and `--ignore-scripts` npm packages into `$HOME/.local`.
+//! coding agents. Every binary download is verified against a pinned SHA-256
+//! digest, and npm packages are pinned and installed with `--ignore-scripts`.
+//! No unpinned remote install script is ever piped into a shell.
 
 use std::{
     io::{BufRead, BufReader},
-    process::Stdio,
+    process::{Command, Stdio},
     sync::{Arc, Mutex, PoisonError},
     thread,
     time::{Duration, Instant},
@@ -21,8 +22,9 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 /// Prefix printed by install scripts to report structured step progress.
 const STEP_PREFIX: &str = "SHEPRD_STEP:";
 
-/// Whether Sheprd supports one-click installation of `agent`.
-pub fn is_installable(agent: Agent) -> bool {
+/// Whether Sheprd supports one-click installation of `agent` on a Unix host
+/// (Linux x64/arm64 or macOS arm64/x64).
+pub fn is_installable_unix(agent: Agent) -> bool {
     matches!(
         agent,
         Agent::Claude
@@ -35,11 +37,28 @@ pub fn is_installable(agent: Agent) -> bool {
     )
 }
 
+/// Whether Sheprd supports one-click installation of `agent` on the current
+/// host platform. On Windows, only the pinned npm-backed agents are supported.
+pub fn is_installable(agent: Agent) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(
+            agent,
+            Agent::Codex | Agent::Copilot | Agent::Gemini | Agent::Opencode | Agent::Pi
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        is_installable_unix(agent)
+    }
+}
+
 /// Self-contained POSIX shell script that installs `agent` into `$HOME/.local`
-/// without requiring `sudo`. Works on both Linux (pinned SHA-256 binaries +
-/// Node fallback) and macOS (official installers + npm/uv).
+/// without requiring `sudo`. Every native binary (Linux and macOS) is verified
+/// against a pinned SHA-256 checksum, and every npm package is pinned and
+/// installed with `--ignore-scripts`.
 pub fn unix_install_script(agent: Agent) -> Option<String> {
-    if !is_installable(agent) {
+    if !is_installable_unix(agent) {
         return None;
     }
     let preamble = r#"set -eu
@@ -47,9 +66,9 @@ export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.npm-global/bin:$HOME/.v
 mkdir -p "$HOME/.local/bin"
 OS="$(uname -s)"
 case "$(uname -m)" in
-  x86_64|amd64) ARCH="x64"; UV_TRIPLE="x86_64-unknown-linux-gnu" ;;
-  aarch64|arm64) ARCH="arm64"; UV_TRIPLE="aarch64-unknown-linux-gnu" ;;
-  *) ARCH=""; UV_TRIPLE="" ;;
+  x86_64|amd64) ARCH="x64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) ARCH="" ;;
 esac
 sha_check() {
   local sha="$1" file="$2"
@@ -81,11 +100,6 @@ ensure_npm() {
     trap - EXIT
     command -v npm >/dev/null 2>&1 && return 0
   fi
-  if command -v mise >/dev/null 2>&1; then
-    echo "SHEPRD_STEP:Installing Node.js via mise…"
-    mise use -g node@lts
-    command -v npm >/dev/null 2>&1 && return 0
-  fi
   echo "Node.js (npm) is required on this computer to install this agent." >&2
   return 1
 }
@@ -95,19 +109,30 @@ ensure_npm() {
         Agent::Claude => {
             r#"echo "SHEPRD_STEP:Installing Claude CLI…"
 if ! command -v claude >/dev/null 2>&1; then
-  if [ "$OS" = "Linux" ] && [ -n "$ARCH" ]; then
-    CLAUDE_SHA="$( [ "$ARCH" = "x64" ] && echo a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026 || echo 50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0 )"
-    TMP="$(mktemp)"
-    fetch_verified "https://downloads.claude.ai/claude-code-releases/2.1.332/linux-${ARCH}/claude" "$CLAUDE_SHA" "$TMP"
-    install -m 0755 "$TMP" "$HOME/.local/bin/claude"
-    rm -f "$TMP"
-  elif command -v curl >/dev/null 2>&1; then
-    installer="$(curl -fsSL https://claude.ai/install.sh)"
-    printf '%s\n' "$installer" | bash
+  CLAUDE_PLAT=""
+  CLAUDE_SHA=""
+  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
+    CLAUDE_PLAT="linux-x64"
+    CLAUDE_SHA="a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026"
+  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
+    CLAUDE_PLAT="linux-arm64"
+    CLAUDE_SHA="50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0"
+  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
+    CLAUDE_PLAT="darwin-arm64"
+    CLAUDE_SHA="5b8214f8f082f3187420b27b4063b9b4f4d9412cd66ea436d6d1966ad582700f"
+  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
+    CLAUDE_PLAT="darwin-x64"
+    CLAUDE_SHA="3ceb285194091d45b150561ac5d58ab5a58cddcdc6d086f883039a652c037cfa"
   else
-    echo "curl is required to install Claude." >&2
+    echo "No pinned Claude binary is available for ${OS}/${ARCH:-unknown}." >&2
     exit 1
   fi
+  TMP="$(mktemp)"
+  trap 'rm -f "$TMP"' EXIT
+  fetch_verified "https://downloads.claude.ai/claude-code-releases/2.1.332/${CLAUDE_PLAT}/claude" "$CLAUDE_SHA" "$TMP"
+  install -m 0755 "$TMP" "$HOME/.local/bin/claude"
+  rm -f "$TMP"
+  trap - EXIT
 fi
 if command -v npm >/dev/null 2>&1; then
   echo "SHEPRD_STEP:Installing Claude ACP adapter…"
@@ -142,39 +167,59 @@ npm install --ignore-scripts -g --prefix "$HOME/.local" @mariozechner/pi-coding-
         Agent::Opencode => {
             r#"echo "SHEPRD_STEP:Installing OpenCode…"
 if ! command -v opencode >/dev/null 2>&1; then
-  if [ "$OS" = "Linux" ] && [ -n "$ARCH" ]; then
-    OC_SHA="$( [ "$ARCH" = "x64" ] && echo 51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff || echo d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e )"
-    TMP="$(mktemp)"
-    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-${ARCH}.tar.gz" "$OC_SHA" "$TMP"
+  TMP="$(mktemp)"
+  trap 'rm -f "$TMP"' EXIT
+  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
+    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-x64.tar.gz" "51a439e5522d4dd05c2ac8e97cf3cfddeffdc3d4116f644acb901741d940fdff" "$TMP"
     tar -xzf "$TMP" -C "$HOME/.local/bin" opencode
-    rm -f "$TMP"
-  elif command -v curl >/dev/null 2>&1; then
-    installer="$(curl -fsSL https://opencode.ai/install)"
-    printf '%s\n' "$installer" | bash
+  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
+    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-linux-arm64.tar.gz" "d9728b00903624972871c9c19d5c66a1851f8499d532c93666acf5a465454a5e" "$TMP"
+    tar -xzf "$TMP" -C "$HOME/.local/bin" opencode
+  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
+    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-darwin-arm64.zip" "97077ee772f5ec5f6a5ab9c8365b1022c3fe83368f4aec83d38eb544dfb3400e" "$TMP"
+    unzip -o -j "$TMP" opencode -d "$HOME/.local/bin" >/dev/null
+    chmod 0755 "$HOME/.local/bin/opencode"
+  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
+    fetch_verified "https://github.com/anomalyco/opencode/releases/download/v2.4.5/opencode-darwin-x64.zip" "22dd67fc7d02acae1e9d0a3241fc39212aad43357bfee97bd2344f8da2bf1c86" "$TMP"
+    unzip -o -j "$TMP" opencode -d "$HOME/.local/bin" >/dev/null
+    chmod 0755 "$HOME/.local/bin/opencode"
   else
-    ensure_npm
-    npm install --ignore-scripts -g --prefix "$HOME/.local" opencode-ai
+    echo "No pinned OpenCode binary is available for ${OS}/${ARCH:-unknown}." >&2
+    exit 1
   fi
+  rm -f "$TMP"
+  trap - EXIT
 fi
 "#
         }
         Agent::Kimi => {
             r#"echo "SHEPRD_STEP:Installing Kimi CLI…"
 if ! command -v uv >/dev/null 2>&1; then
-  if [ "$OS" = "Linux" ] && [ -n "$UV_TRIPLE" ]; then
-    echo "SHEPRD_STEP:Installing uv…"
-    UV_SHA="$( [ "$ARCH" = "x64" ] && echo f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 || echo 0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e )"
-    TMP="$(mktemp)"
-    fetch_verified "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-${UV_TRIPLE}.tar.gz" "$UV_SHA" "$TMP"
-    tar -xzf "$TMP" -C "$HOME/.local/bin" --strip-components=1
-    rm -f "$TMP"
-  elif command -v brew >/dev/null 2>&1; then
-    echo "SHEPRD_STEP:Installing uv via Homebrew…"
-    brew install uv
+  UV_TRIPLE=""
+  UV_SHA=""
+  if [ "$OS" = "Linux" ] && [ "$ARCH" = "x64" ]; then
+    UV_TRIPLE="x86_64-unknown-linux-gnu"
+    UV_SHA="f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
+  elif [ "$OS" = "Linux" ] && [ "$ARCH" = "arm64" ]; then
+    UV_TRIPLE="aarch64-unknown-linux-gnu"
+    UV_SHA="0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
+  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ]; then
+    UV_TRIPLE="aarch64-apple-darwin"
+    UV_SHA="9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5"
+  elif [ "$OS" = "Darwin" ] && [ "$ARCH" = "x64" ]; then
+    UV_TRIPLE="x86_64-apple-darwin"
+    UV_SHA="3d03adbdd9f943190a6cc21042396d084f5389a2f2fdeea947616ed8f39d90f5"
   else
-    echo "uv is required to install Kimi CLI." >&2
+    echo "No pinned uv binary is available for ${OS}/${ARCH:-unknown}." >&2
     exit 1
   fi
+  echo "SHEPRD_STEP:Installing uv…"
+  TMP="$(mktemp)"
+  trap 'rm -f "$TMP"' EXIT
+  fetch_verified "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-${UV_TRIPLE}.tar.gz" "$UV_SHA" "$TMP"
+  tar -xzf "$TMP" -C "$HOME/.local/bin" --strip-components=1
+  rm -f "$TMP"
+  trap - EXIT
 fi
 uv tool install --python 3.12 'kimi-cli==1.52.0'
 "#
@@ -215,7 +260,7 @@ pub fn install_agent_local(
             Agent::Copilot => &["@github/copilot@1.0.121"],
             Agent::Gemini => &["@google/gemini-cli@0.72.0"],
             Agent::Pi => &["@mariozechner/pi-coding-agent@0.73.1", "pi-acp@0.0.35"],
-            Agent::Opencode => &["opencode-ai"],
+            Agent::Opencode => &["opencode-ai@1.19.6"],
             Agent::Claude | Agent::Kimi | Agent::Antigravity | Agent::Muse => {
                 return Err(Error::CannotInstall(agent.name()));
             }
@@ -227,16 +272,33 @@ pub fn install_agent_local(
     };
 
     crate::login_env::apply(&mut cmd);
-    cmd.env("PATH", &path)
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
+    cmd.env("PATH", &path).env("NO_COLOR", "1");
+
+    on_step(format!("Installing {}…", agent.display_name()));
+    run_bounded_command(cmd, agent.name(), INSTALL_TIMEOUT, on_step)
+}
+
+/// Runs `cmd` in its own process group (on Unix) with a hard wall-clock timeout
+/// so any stalled child process tree is killed cleanly without leaving stdout
+/// or stderr reader threads blocked.
+pub(crate) fn run_bounded_command(
+    mut cmd: Command,
+    program_label: &str,
+    timeout: Duration,
+    on_step: impl Fn(String) + Send + Sync + 'static,
+) -> Result<()> {
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    on_step(format!("Installing {}…", agent.display_name()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
 
     let mut child = cmd.spawn().map_err(|source| Error::Spawn {
-        program: agent.name().to_owned(),
+        program: program_label.to_owned(),
         source,
     })?;
 
@@ -287,18 +349,30 @@ pub fn install_agent_local(
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if started.elapsed() >= INSTALL_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(Error::InstallTimedOut(INSTALL_TIMEOUT.as_secs()));
+            Ok(None) if started.elapsed() >= timeout => {
+                kill_process_tree(&mut child);
+                break Err(Error::InstallTimedOut(timeout.as_secs()));
             }
-            Ok(None) => thread::sleep(Duration::from_millis(100)),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
             Err(source) => {
+                kill_process_tree(&mut child);
                 break Err(Error::Spawn {
-                    program: agent.name().to_owned(),
+                    program: program_label.to_owned(),
                     source,
                 });
             }
+        }
+    };
+
+    let exit = match status {
+        Ok(exit) => exit,
+        Err(error) => {
+            // Process tree was killed; detach reader threads if any grandchild
+            // outside the process group somehow inherited a pipe fd so we never
+            // stall an install slot.
+            drop(out_handle);
+            drop(err_handle);
+            return Err(error);
         }
     };
 
@@ -309,7 +383,6 @@ pub fn install_agent_local(
         let _ = h.join();
     }
 
-    let exit = status?;
     if exit.success() {
         Ok(())
     } else {
@@ -324,4 +397,15 @@ pub fn install_agent_local(
         };
         Err(Error::InstallFailed(message))
     }
+}
+
+fn kill_process_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(raw) = i32::try_from(child.id())
+        && let Some(pid) = rustix::process::Pid::from_raw(raw)
+    {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }

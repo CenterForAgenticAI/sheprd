@@ -97,3 +97,16 @@ fn rejects_unknown_agent_and_non_installable_agent() {
         Err(Error::UnsupportedMethod)
     ));
 }
+
+#[tokio::test]
+async fn abandoned_auth_expires_without_client_polling() {
+    let manager = Manager::with_auth_ttl(std::time::Duration::from_millis(40));
+    manager.start_auth(Agent::Claude, "api_key", false).unwrap();
+    assert!(manager.lock_auths().contains_key(&Agent::Claude));
+
+    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    assert!(
+        !manager.lock_auths().contains_key(&Agent::Claude),
+        "abandoned auth entry must be reaped automatically even without snapshot polling"
+    );
+}

@@ -14,7 +14,10 @@ pub(crate) use error::Error;
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -42,13 +45,18 @@ const MAX_CONCURRENT_INSTALLS: usize = 2;
 const AUTH_SESSION_TTL: Duration = Duration::from_secs(15 * 60);
 
 struct ActiveAuth {
+    id: u64,
     runner: Option<AuthRunner>,
     prompt: AuthPrompt,
     started: Instant,
+    expiry_task: Option<tokio::task::AbortHandle>,
 }
 
 impl Drop for ActiveAuth {
     fn drop(&mut self) {
+        if let Some(task) = self.expiry_task.take() {
+            task.abort();
+        }
         if let Some(mut runner) = self.runner.take() {
             runner.stop();
         }
@@ -56,13 +64,33 @@ impl Drop for ActiveAuth {
 }
 
 /// Host-side coordinator for agent installation jobs and headless sign-in flows.
-#[derive(Default)]
 pub(crate) struct Manager {
     installs: Arc<Mutex<HashMap<Agent, AgentInstallStatus>>>,
-    auths: Mutex<HashMap<Agent, ActiveAuth>>,
+    auths: Arc<Mutex<HashMap<Agent, ActiveAuth>>>,
+    next_auth_id: AtomicU64,
+    auth_ttl: Duration,
+}
+
+impl Default for Manager {
+    fn default() -> Self {
+        Self {
+            installs: Arc::new(Mutex::new(HashMap::new())),
+            auths: Arc::new(Mutex::new(HashMap::new())),
+            next_auth_id: AtomicU64::new(1),
+            auth_ttl: AUTH_SESSION_TTL,
+        }
+    }
 }
 
 impl Manager {
+    #[cfg(test)]
+    pub(super) fn with_auth_ttl(auth_ttl: Duration) -> Self {
+        Self {
+            auth_ttl,
+            ..Self::default()
+        }
+    }
+
     fn lock_installs(&self) -> std::sync::MutexGuard<'_, HashMap<Agent, AgentInstallStatus>> {
         self.installs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -71,57 +99,89 @@ impl Manager {
         self.auths.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn schedule_auth_expiry(&self, agent: Agent, auth_id: u64) -> Option<tokio::task::AbortHandle> {
+        let handle = tokio::runtime::Handle::try_current().ok()?;
+        let auths = Arc::clone(&self.auths);
+        let ttl = self.auth_ttl;
+        Some(
+            handle
+                .spawn(async move {
+                    tokio::time::sleep(ttl).await;
+                    let expired = {
+                        let mut guard = auths.lock().unwrap_or_else(PoisonError::into_inner);
+                        if guard.get(&agent).is_some_and(|active| active.id == auth_id) {
+                            guard.remove(&agent)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(mut expired) = expired {
+                        // Avoid aborting our own task inside Drop.
+                        expired.expiry_task = None;
+                        let _ = tokio::task::spawn_blocking(move || drop(expired)).await;
+                    }
+                })
+                .abort_handle(),
+        )
+    }
+
     fn poll_auths(&self) {
         let now = Instant::now();
-        let mut auths = self.lock_auths();
-        let mut finished = Vec::new();
-        for (&agent, active) in auths.iter_mut() {
-            if now.saturating_duration_since(active.started) >= AUTH_SESSION_TTL {
-                finished.push(agent);
-                continue;
-            }
-            let events = active
-                .runner
-                .as_ref()
-                .map(AuthRunner::drain)
-                .unwrap_or_default();
-            for event in events {
-                match event {
-                    AuthEvent::Progress {
-                        url,
-                        user_code,
-                        instructions,
-                        expects_code,
-                    } => {
-                        let method_id = active
-                            .runner
-                            .as_ref()
-                            .map(|r| r.method_id.clone())
-                            .unwrap_or_default();
-                        active.prompt.state = AuthState::InProgress {
-                            method_id,
+        let mut removed = Vec::new();
+        {
+            let mut auths = self.lock_auths();
+            let mut finished = Vec::new();
+            for (&agent, active) in auths.iter_mut() {
+                if now.saturating_duration_since(active.started) >= self.auth_ttl {
+                    finished.push(agent);
+                    continue;
+                }
+                let events = active
+                    .runner
+                    .as_ref()
+                    .map(AuthRunner::drain)
+                    .unwrap_or_default();
+                for event in events {
+                    match event {
+                        AuthEvent::Progress {
                             url,
                             user_code,
                             instructions,
                             expects_code,
-                            code_label: Some("Authorization code".to_owned()),
-                        };
-                    }
-                    AuthEvent::Succeeded => {
-                        finished.push(agent);
-                    }
-                    AuthEvent::Failed(message) => {
-                        if let Some(mut runner) = active.runner.take() {
-                            runner.stop();
+                        } => {
+                            let method_id = active
+                                .runner
+                                .as_ref()
+                                .map(|r| r.method_id.clone())
+                                .unwrap_or_default();
+                            active.prompt.state = AuthState::InProgress {
+                                method_id,
+                                url,
+                                user_code,
+                                instructions,
+                                expects_code,
+                                code_label: Some("Authorization code".to_owned()),
+                            };
                         }
-                        active.prompt.state = AuthState::Failed { message };
+                        AuthEvent::Succeeded => {
+                            finished.push(agent);
+                        }
+                        AuthEvent::Failed(message) => {
+                            if let Some(mut runner) = active.runner.take() {
+                                runner.stop();
+                            }
+                            active.prompt.state = AuthState::Failed { message };
+                        }
                     }
                 }
             }
+            for agent in finished {
+                if let Some(active) = auths.remove(&agent) {
+                    removed.push(active);
+                }
+            }
         }
-        for agent in finished {
-            auths.remove(&agent);
-        }
+        drop(removed);
     }
 
     pub(crate) fn snapshot(&self, installed: &[Agent], demo: bool) -> ManagedAgentsStatus {
@@ -230,8 +290,10 @@ impl Manager {
             .ok_or(Error::UnsupportedMethod)?;
 
         // Drop any previous runner before spawning a new one.
-        self.lock_auths().remove(&agent);
+        let prev = self.lock_auths().remove(&agent);
+        drop(prev);
 
+        let auth_id = self.next_auth_id.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
         if method_id == "api_key" {
             let prompt = AuthPrompt {
@@ -250,12 +312,16 @@ impl Manager {
                     code_label: Some("API key".to_owned()),
                 },
             };
-            self.lock_auths().insert(
+            let mut auths = self.lock_auths();
+            let expiry_task = self.schedule_auth_expiry(agent, auth_id);
+            auths.insert(
                 agent,
                 ActiveAuth {
+                    id: auth_id,
                     runner: Some(AuthRunner::api_key(agent)),
                     prompt,
                     started: now,
+                    expiry_task,
                 },
             );
             return Ok(());
@@ -266,8 +332,9 @@ impl Manager {
             .clone()
             .unwrap_or_else(|| std::path::PathBuf::from("/"));
         let path = search_path(std::env::var_os("PATH").as_deref(), home.as_deref());
-        let active = match AuthRunner::spawn_cli(agent, method_id, &cwd, Some(&path)) {
+        let mut active = match AuthRunner::spawn_cli(agent, method_id, &cwd, Some(&path)) {
             Ok(runner) => ActiveAuth {
+                id: auth_id,
                 runner: Some(runner),
                 prompt: AuthPrompt {
                     agent: agent.name().to_owned(),
@@ -283,8 +350,10 @@ impl Manager {
                     },
                 },
                 started: now,
+                expiry_task: None,
             },
             Err(error) => ActiveAuth {
+                id: auth_id,
                 runner: None,
                 prompt: AuthPrompt {
                     agent: agent.name().to_owned(),
@@ -295,9 +364,12 @@ impl Manager {
                     },
                 },
                 started: now,
+                expiry_task: None,
             },
         };
-        self.lock_auths().insert(agent, active);
+        let mut auths = self.lock_auths();
+        active.expiry_task = self.schedule_auth_expiry(agent, auth_id);
+        auths.insert(agent, active);
         Ok(())
     }
 
@@ -337,7 +409,8 @@ impl Manager {
     }
 
     pub(crate) fn cancel_auth(&self, agent: Agent) {
-        self.lock_auths().remove(&agent);
+        let removed = self.lock_auths().remove(&agent);
+        drop(removed);
     }
 }
 

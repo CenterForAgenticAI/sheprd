@@ -5,7 +5,7 @@ use super::{
         extract_device_code, extract_url_for_agent, is_authenticated_in, load_env_file,
         methods_for, save_api_key_to, strip_ansi,
     },
-    install::{is_installable, unix_install_script},
+    install::{is_installable, is_installable_unix, unix_install_script},
 };
 
 #[test]
@@ -110,19 +110,73 @@ fn passive_auth_detects_saved_env_and_cli_credentials() -> Result<(), Box<dyn st
         (k == "GEMINI_API_KEY").then(|| "AIza-test".to_owned())
     }));
 
+    // Kimi Code CLI default credentials location (~/.kimi-code/credentials/kimi-code.json).
+    assert!(!is_authenticated_in(Agent::Kimi, Some(home), no_env));
+    let kimi_default = home.join(".kimi-code").join("credentials");
+    std::fs::create_dir_all(&kimi_default)?;
+    std::fs::write(
+        kimi_default.join("kimi-code.json"),
+        "{\"access_token\":\"ok\"}",
+    )?;
+    assert!(is_authenticated_in(Agent::Kimi, Some(home), no_env));
+
+    // Kimi Code CLI respects KIMI_CODE_HOME override.
+    let custom_kimi = tmp.path().join("custom-kimi");
+    let custom_creds = custom_kimi.join("credentials");
+    std::fs::create_dir_all(&custom_creds)?;
+    std::fs::write(
+        custom_creds.join("kimi-code.json"),
+        "{\"access_token\":\"ok\"}",
+    )?;
+    let empty_home = tmp.path().join("empty-home");
+    std::fs::create_dir_all(&empty_home)?;
+    assert!(!is_authenticated_in(Agent::Kimi, Some(&empty_home), no_env));
+    assert!(is_authenticated_in(Agent::Kimi, Some(&empty_home), |k| {
+        (k == "KIMI_CODE_HOME").then(|| custom_kimi.to_string_lossy().into_owned())
+    }));
+
     Ok(())
 }
 
 #[test]
-fn install_scripts_exist_for_every_installable_agent() {
+fn install_scripts_are_pinned_and_never_pipe_remote_scripts_to_shell() {
     for agent in Agent::ALL {
-        if is_installable(*agent) {
+        if is_installable_unix(*agent) {
             let script = unix_install_script(*agent)
                 .unwrap_or_else(|| panic!("missing script for {}", agent.name()));
             assert!(script.contains("SHEPRD_STEP:"));
             assert!(script.contains("$HOME/.local/bin"));
+            assert!(
+                !script.contains("| bash")
+                    && !script.contains("| sh ")
+                    && !script.contains("| sh\n")
+                    && !script.ends_with("| sh"),
+                "script for {} must not pipe unpinned remote code into a shell",
+                agent.name()
+            );
         } else {
             assert!(unix_install_script(*agent).is_none());
+            assert!(!is_installable(*agent));
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn timed_out_install_kills_process_group_without_hanging_on_child_pipes() {
+    let mut cmd = crate::new_command("/bin/sh");
+    // Spawn a background child that inherits stdout/stderr pipes and sleeps.
+    cmd.args(["-c", "sleep 30 & wait"]);
+    let started = std::time::Instant::now();
+    let res = super::install::run_bounded_command(
+        cmd,
+        "timeout-test",
+        std::time::Duration::from_millis(200),
+        |_| {},
+    );
+    assert!(matches!(res, Err(super::Error::InstallTimedOut(_))));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(3),
+        "timed-out command hung waiting on child pipes"
+    );
 }
