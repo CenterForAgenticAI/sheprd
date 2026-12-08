@@ -1,12 +1,9 @@
 package org.sheprd.remote.ui.home
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,10 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DoneAll
@@ -33,12 +28,7 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarOutline
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,32 +52,24 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.launch
-import org.sheprd.model.AgentMessage
 import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatCommand
-import org.sheprd.model.ChatItem
-import org.sheprd.model.Home
 import org.sheprd.model.HomeRow
 import org.sheprd.model.PaneKey
 import org.sheprd.model.RowLines
-import org.sheprd.model.TerminalItem
+import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AgentBadgeIcon
 import org.sheprd.remote.ui.components.AnswerCard
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.TagPill
-import org.sheprd.remote.ui.components.UnopenedPrPill
-import org.sheprd.remote.ui.components.relativeTimeLabel
+import org.sheprd.remote.ui.components.ChatAgentRow
+import org.sheprd.remote.ui.components.TerminalAgentRow
 import org.sheprd.remote.ui.theme.SheprdColors
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     fleet: FleetController,
@@ -222,7 +204,7 @@ fun HomeScreen(
 
         // Filter chip bar (Material 3 expressive Android pattern)
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.demoMode) {
@@ -277,7 +259,7 @@ fun HomeScreen(
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
                 shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable(onClick = onOpenPair),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).clickable(onClick = onOpenPair),
             ) {
                 Row(
                     modifier = Modifier.padding(12.dp),
@@ -293,10 +275,16 @@ fun HomeScreen(
             }
         }
 
+        val placeVisibility = RowText.placeVisibility(
+            sort = settings.agentSort,
+            machineCount = state.machines.size,
+            filteredByDevice = selectedDevice != null,
+        )
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (sections.isEmpty()) {
                 item {
@@ -323,7 +311,7 @@ fun HomeScreen(
                 sections.forEach { section ->
                     item(key = "header:${section.id}") {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 0.dp, start = 4.dp, end = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
@@ -362,31 +350,44 @@ fun HomeScreen(
                                         onAnswerQuestion = { answers ->
                                             fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
                                         },
+                                        showsComputer = placeVisibility.showsComputer,
                                     )
                                 } else {
-                                    ChatListCard(
+                                    ChatAgentRow(
                                         item = row.item,
                                         titleLines = RowLines.clamp(settings.titleLines),
                                         detailLines = RowLines.clamp(settings.detailLines),
+                                        showsComputer = placeVisibility.showsComputer,
+                                        showsWorkspace = placeVisibility.showsWorkspace,
+                                        showsPullRequest = true,
                                         onClick = { onOpenChat(row.item.key, row.item.chat.title) },
                                         onToggleFavorite = { fleet.setFavorite(row.item.key, !row.item.favorite) },
                                         onSummarize = { fleet.summarizeChat(row.item.key) },
+                                        onMarkRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), true) },
                                         onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
                                     )
                                 }
                             }
 
                             is HomeRow.AgentTerminal -> {
-                                AgentTerminalCard(
+                                val favPane = row.item.agent?.pane
+                                TerminalAgentRow(
                                     item = row.item,
                                     titleLines = RowLines.clamp(settings.titleLines),
                                     detailLines = RowLines.clamp(settings.detailLines),
+                                    showsComputer = placeVisibility.showsComputer,
+                                    showsWorkspace = placeVisibility.showsWorkspace,
+                                    showsPullRequest = true,
                                     onClick = {
-                                        val pane = row.item.paneId ?: return@AgentTerminalCard
+                                        val pane = row.item.paneId ?: return@TerminalAgentRow
                                         val key = PaneKey(row.item.computer.device, pane)
                                         if (row.item.opensAsChat) onOpenChat(key, row.item.title)
                                         else onOpenTerm(key, row.item.title)
                                     },
+                                    onToggleFavorite = favPane?.let { pane ->
+                                        { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
+                                    },
+                                    onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
                                 )
                             }
                         }
@@ -394,153 +395,6 @@ fun HomeScreen(
                 }
             }
             item { Spacer(Modifier.height(72.dp)) }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ChatListCard(
-    item: ChatItem,
-    titleLines: Int,
-    detailLines: Int,
-    onClick: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onSummarize: () -> Unit,
-    onOpenWorkspace: () -> Unit,
-) {
-    val title = item.chat.title.trim().ifEmpty {
-        item.chat.summary?.firstPrompt?.trim().orEmpty().ifEmpty { item.chat.agent ?: "New chat" }
-    }
-    val detailText = when (val rs = item.chat.summary?.rowSummary) {
-        is Home.RowSummary.Ready -> "✨ ${rs.text}"
-        is Home.RowSummary.Pending -> "✨ Summarizing…"
-        is Home.RowSummary.Failed -> "⚠ ${rs.reason}"
-        else -> item.chat.summary?.lastText?.let { AgentMessage.rowLine(it) }?.takeIf { it.isNotBlank() }
-            ?: if (item.working) "Working…" else "No messages yet"
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box {
-                AgentBadgeIcon(agent = item.chat.agent, status = item.chat.status, asking = item.needsYou)
-                if (item.unread) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (item.unread) FontWeight.Bold else FontWeight.Medium,
-                        ),
-                        maxLines = titleLines,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val time = relativeTimeLabel(item.lastActivityMs)
-                    if (time.isNotEmpty()) {
-                        Text(
-                            text = time,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (item.unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                Text(
-                    text = "${item.computer.name} · ${item.workspace.label} · $detailText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (item.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = detailLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        item.workspace.pullRequest?.let { PullRequestPill(it) }
-                            ?: item.workspace.unopenedCommits?.takeIf { it > 0 }?.let { UnopenedPrPill(it) }
-                        item.workspace.rowLabels(item.chat.labels).forEach { TagPill(it) }
-                    }
-                    Row {
-                        IconButton(onClick = onSummarize, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = "Summarize", modifier = Modifier.size(16.dp))
-                        }
-                        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(28.dp)) {
-                            Icon(
-                                if (item.favorite) Icons.Default.Star else Icons.Default.StarOutline,
-                                contentDescription = "Favorite",
-                                tint = if (item.favorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AgentTerminalCard(
-    item: TerminalItem,
-    titleLines: Int,
-    detailLines: Int,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            AgentBadgeIcon(agent = item.agent?.name, status = item.agent?.status ?: Home.AgentStatus.UNKNOWN)
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    item.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = if (item.unread) FontWeight.Bold else FontWeight.Medium),
-                    maxLines = titleLines,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(
-                        "${item.computer.name} · ${item.workspace.label}${item.agent?.preview?.let { " · $it" }.orEmpty()}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = detailLines,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
     }
 }
