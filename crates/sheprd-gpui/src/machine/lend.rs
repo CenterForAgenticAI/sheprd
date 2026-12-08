@@ -21,7 +21,7 @@ const VM_PROCESS: &str = "com.apple.Virtualization.VirtualMachine";
 
 /// QEMU system emulator executables counted as VMs on Linux.
 #[cfg(target_os = "linux")]
-const LINUX_VM_PROCESSES: &[&str] = &["qemu-system-x86_64", "qemu-system-aarch64"];
+const LINUX_VM_PROCESSES: &[&str] = &["qemu-system-x86_64", "qemu-system-aarch64", "qemu-kvm"];
 
 /// What the computer runs and keeps, read once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

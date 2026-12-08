@@ -720,5 +720,5 @@ fn finish(staging: tempfile::TempDir, name: &Name, image: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests;

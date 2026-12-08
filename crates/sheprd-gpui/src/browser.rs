@@ -38,7 +38,7 @@ pub(crate) mod loopback;
 mod loopback_confirm;
 #[cfg(target_os = "linux")]
 mod machine_display;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod machine_guide;
 mod machine_tab;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
