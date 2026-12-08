@@ -195,6 +195,8 @@ impl SheprdWindow {
             catalog,
             cell_width: 9.,
             chat_drafts,
+            chat_rail_hidden: Vec::new(),
+            chat_rail_order: Vec::new(),
             chat_rail_width: crate::panel_resize::CHAT_RAIL,
             chat_turns: Default::default(),
             chats: Default::default(),

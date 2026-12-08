@@ -110,7 +110,7 @@ pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
 }
 
 /// The chat's next message, before `deadline`.
-fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
+pub(super) fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
     if Instant::now() >= deadline {
         return Err(Error::Timeout);
     }

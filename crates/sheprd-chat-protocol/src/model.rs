@@ -90,6 +90,9 @@ pub struct Transcript {
     /// Pull requests the agent worked on in this chat, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pull_requests: Vec<PullRequest>,
+    /// Agent-authored panels shown in the chat right sidebar (revision 9).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rail_panels: Vec<crate::RailPanel>,
     /// Prompts waiting for the current turn to end, oldest first.
     #[serde(default)]
     pub queued: Vec<Queued>,

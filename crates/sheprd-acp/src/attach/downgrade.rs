@@ -22,6 +22,8 @@ const DRAFTS: u32 = 7;
 /// The revision that added history pagination: `Command::LoadHistory` and
 /// `ServerMessage::History`.
 const HISTORY: u32 = 8;
+/// The revision that added agent-authored right-sidebar panels.
+const RAIL_PANELS: u32 = 9;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -68,6 +70,9 @@ impl Downgrade {
                 if !self.drafts {
                     transcript.draft = None;
                 }
+                if self.revision < RAIL_PANELS {
+                    transcript.rail_panels.clear();
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
@@ -110,6 +115,7 @@ fn since(change: &Change) -> u32 {
         Change::Brief { .. } => 4,
         Change::Thread { .. } => THREADS,
         Change::Draft { .. } => DRAFTS,
+        Change::RailPanelUpsert { .. } | Change::RailPanelRemove { .. } => RAIL_PANELS,
         _ => 0,
     }
 }

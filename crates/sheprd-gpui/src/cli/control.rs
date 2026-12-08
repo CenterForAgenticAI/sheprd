@@ -33,7 +33,7 @@ pub use crate::control::{
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
-pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
+pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatRailCommand};
 pub use demo::DemoCommand;
 pub use exec::ExecCommand;
 pub use fleet::FleetCommand;

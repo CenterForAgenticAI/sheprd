@@ -27,6 +27,7 @@ mod pictures;
 mod process;
 mod project;
 mod pull_requests;
+mod rail_mcp;
 mod relay;
 mod restore;
 mod resume;
@@ -121,6 +122,13 @@ fn main() -> ExitCode {
             }
         },
         Ok(cli::Parsed::ThreadMcp(id)) => match thread_mcp::run(id) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::RailMcp(id)) => match rail_mcp::run(id) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");

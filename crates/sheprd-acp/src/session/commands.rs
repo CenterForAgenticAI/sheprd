@@ -92,6 +92,8 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SetAgent { agent } => self.set_agent(agent),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
+            Command::UpsertRailPanel { panel } => self.upsert_rail_panel(panel),
+            Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             // Taken by `LoadHistory` or `guest_command` above.
             Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
@@ -497,6 +499,40 @@ impl<R: FnMut(Update)> Session<R> {
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
+        }
+        Ok(())
+    }
+
+    fn upsert_rail_panel(
+        &mut self,
+        panel: sheprd_chat_protocol::RailPanel,
+    ) -> Result<(), Rejection> {
+        if panel.validate().is_err() {
+            return Err(Rejection::InvalidRailPanel);
+        }
+        let exists = self
+            .transcript
+            .rail_panels
+            .iter()
+            .any(|known| known.id == panel.id);
+        if !exists && self.transcript.rail_panels.len() >= sheprd_chat_protocol::MAX_RAIL_PANELS {
+            return Err(Rejection::TooManyRailPanels);
+        }
+        self.emit(Change::RailPanelUpsert { panel });
+        Ok(())
+    }
+
+    fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+        if !sheprd_chat_protocol::rail::valid_id(id) {
+            return Err(Rejection::InvalidRailPanel);
+        }
+        if self
+            .transcript
+            .rail_panels
+            .iter()
+            .any(|panel| panel.id == id)
+        {
+            self.emit(Change::RailPanelRemove { id: id.to_owned() });
         }
         Ok(())
     }

@@ -109,6 +109,8 @@ error-chat-rejection-agent-fixed = the chat's agent cannot change while it is wo
 error-chat-rejection-agent-missing = that agent is not installed where the chat runs
 error-chat-rejection-invalid-pull-request = that is not a GitHub pull request address, such as https://github.com/OWNER/REPO/pull/7
 error-chat-rejection-too-many-pull-requests = the chat already lists { $count } pull requests
+error-chat-rejection-invalid-rail-panel = the right-sidebar panel is invalid or exceeds size and component limits
+error-chat-rejection-too-many-rail-panels = the chat already keeps { $count } right-sidebar panels
 # $count is the most files one prompt takes.
 error-chat-rejection-too-many-attachments = a prompt takes at most { $count } files
 error-chat-rejection-queue-full = too many prompts are waiting; wait for the turn to end

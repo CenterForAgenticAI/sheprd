@@ -17,9 +17,12 @@ pub const VERSION: u32 = 1;
 /// guests: `Permission::guest`, `EntryKind::User::guest`, and
 /// `Queued::guest`, 7 is drafts: `Change::Draft` and `Transcript::draft`,
 /// 8 is history pagination: `Command::LoadHistory` and
-/// `ServerMessage::History`. A program sends a client of an earlier revision
+/// `ServerMessage::History`, 9 is agent-authored right-sidebar panels:
+/// `Transcript::rail_panels`, `Change::RailPanelUpsert`,
+/// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
+/// `Command::RemoveRailPanel`. A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 8;
+pub const REVISION: u32 = 9;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -183,6 +186,14 @@ pub enum Command {
         #[serde(default)]
         limit: u32,
     },
+    /// Adds or replaces an agent-authored panel in the chat right sidebar (revision 9).
+    UpsertRailPanel {
+        panel: crate::RailPanel,
+    },
+    /// Removes an agent-authored panel from the chat right sidebar by id (revision 9).
+    RemoveRailPanel {
+        id: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -274,6 +285,10 @@ pub enum Rejection {
     InvalidPullRequest,
     #[error("the chat already lists {} pull requests", crate::MAX_PULL_REQUESTS)]
     TooManyPullRequests,
+    #[error("the rail panel is malformed or exceeds size and component limits")]
+    InvalidRailPanel,
+    #[error("the chat already keeps {} rail panels", crate::MAX_RAIL_PANELS)]
+    TooManyRailPanels,
     /// The person declined the guest's prompt.
     #[error("the person declined the guest's prompt")]
     Denied,
