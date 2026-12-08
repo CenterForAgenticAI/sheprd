@@ -6,8 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,12 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
@@ -50,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -113,7 +107,7 @@ private data class WorkspaceDetailSlice(
     val workspace: Home.Workspace? = null,
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceDetailScreen(
     fleet: FleetController,
@@ -148,7 +142,7 @@ fun WorkspaceDetailScreen(
     var newName by remember { mutableStateOf("") }
     var confirmingClose by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(key, machine?.status) {
@@ -309,71 +303,44 @@ fun WorkspaceDetailScreen(
 
             // Start new tab launcher
             item {
-                Text("Start a tab", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            scope.launch {
-                                fleet.startTerminal(key.device, key.workspace)
-                                    .onSuccess { onOpenTerm(it, "Terminal") }
-                                    .onFailure { error = it.message }
-                                busy = false
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Terminal")
-                    }
-                    agents.forEach { agent ->
-                        Button(
-                            enabled = !busy,
-                            onClick = {
-                                busy = true
-                                scope.launch {
-                                    fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
-                                        .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
-                                        .onFailure { error = it.message }
-                                    busy = false
-                                }
-                            },
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(agent.name)
+                WorkspaceLauncher(
+                    agents = agents,
+                    recentAgent = settings.recentAgent,
+                    enabled = starting == null,
+                    starting = starting,
+                    onTerminal = {
+                        starting = TERMINAL_LAUNCH_ID
+                        scope.launch {
+                            fleet.startTerminal(key.device, key.workspace)
+                                .onSuccess { onOpenTerm(it, "Terminal") }
+                                .onFailure { error = it.message }
+                            starting = null
                         }
-                    }
-                }
+                    },
+                    onAgent = { agent ->
+                        starting = agent.id
+                        scope.launch {
+                            fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
+                                .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
+                                .onFailure { error = it.message }
+                            starting = null
+                        }
+                    },
+                )
             }
 
             if (error != null) {
                 item { Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
 
-            // Danger zone: Close Workspace / Delete Linked Worktree
+            // Close Workspace / Delete Linked Worktree
             item {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { confirmingClose = true }, enabled = !busy) {
-                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Close Workspace")
-                    }
-                    if (workspace.worktree?.linked == true) {
-                        Button(
-                            onClick = { confirmingDelete = true },
-                            enabled = !busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Delete Worktree")
-                        }
-                    }
-                }
+                WorkspaceEndings(
+                    linked = workspace.worktree?.linked == true,
+                    enabled = starting == null,
+                    onClose = { confirmingClose = true },
+                    onDelete = { confirmingDelete = true },
+                )
             }
         }
     }
