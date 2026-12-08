@@ -137,6 +137,32 @@ impl CoreTerminals {
         }
     }
 
+    /// The user-assigned name of `terminal` in `tab`, if any.
+    pub(crate) fn pane_name(&self, tab: TabId, terminal: &TerminalId) -> Option<&str> {
+        self.tabs.get(&tab)?.names.get(terminal).map(String::as_str)
+    }
+
+    /// Cheap fingerprint of every reported herdr-core terminal title and saved
+    /// pane name across local and saved remote hosts, for invalidating hosted
+    /// agent summaries.
+    pub(crate) fn titles_stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut stamp = self.infos.titles_stamp();
+        for (scope, remote) in &self.remote {
+            let mut hasher = DefaultHasher::new();
+            (scope, remote.infos.titles_stamp()).hash(&mut hasher);
+            stamp = stamp.wrapping_add(hasher.finish());
+        }
+        for (tab, shown) in &self.tabs {
+            for (terminal, name) in &shown.names {
+                let mut hasher = DefaultHasher::new();
+                (tab.number(), terminal.as_str(), name.as_str()).hash(&mut hasher);
+                stamp = stamp.wrapping_add(hasher.finish());
+            }
+        }
+        stamp
+    }
+
     /// The core `tab`'s terminals run in; this computer's for a tab the
     /// window does not show.
     pub(crate) fn host_of(&self, tab: TabId) -> Host {
