@@ -79,15 +79,11 @@ pub(super) fn reorder(
         return false;
     }
     // Ensure every currently rendered section key is represented in `order`
-    // in its current visual order before moving `dragged`.
+    // in its current displayed order before moving `dragged`, so newly seen
+    // sections do not jump ahead of previously ordered ones.
     for key in present {
         if !order.iter().any(|existing| existing == key) {
-            let rank = default_rank(key);
-            let insert_at = order
-                .iter()
-                .position(|existing| default_rank(existing) > rank)
-                .unwrap_or(order.len());
-            order.insert(insert_at, key.clone());
+            order.push(key.clone());
         }
     }
     let Some(from) = order.iter().position(|existing| existing == dragged) else {

@@ -82,6 +82,12 @@ pub(super) fn parse_graphql(
         let review_threads = &pr["reviewThreads"];
         let review_threads_total = review_threads["totalCount"].as_u64().unwrap_or(0);
         let review_threads_nodes = review_threads["nodes"].as_array();
+        let review_comments_count = review_threads_nodes.map_or(0, |threads| {
+            threads
+                .iter()
+                .map(|thread| thread["comments"]["totalCount"].as_u64().unwrap_or(1))
+                .sum()
+        });
         let review_threads_unresolved = review_threads_nodes.map_or(0, |threads| {
             threads
                 .iter()
@@ -95,6 +101,7 @@ pub(super) fn parse_graphql(
         pr["commitsCount"] = serde_json::json!(commits_count);
         pr["commentsCount"] = serde_json::json!(comments_count);
         pr["reviewThreadsTotal"] = serde_json::json!(review_threads_total);
+        pr["reviewCommentsCount"] = serde_json::json!(review_comments_count);
         pr["reviewThreadsUnresolved"] = serde_json::json!(review_threads_unresolved);
         pr["reviewThreadsTruncated"] = serde_json::json!(review_threads_truncated);
     }

@@ -50,13 +50,14 @@ pub(super) fn github_stats(pr: &CachedPr) -> Vec<RailStat> {
             tone: RailTone::Normal,
         });
     }
-    let total_comments = pr.comments_count.saturating_add(pr.review_threads_total);
+    let review_comments = pr.review_comments_count.max(pr.review_threads_total);
+    let total_comments = pr.comments_count.saturating_add(review_comments);
     if total_comments > 0 || pr.review_threads_unresolved > 0 || pr.review_threads_truncated {
         let (label, tone) = if pr.review_threads_truncated {
             let label = if pr.review_threads_unresolved > 0 {
-                format!("{total_comments} ({}+ open)", pr.review_threads_unresolved)
+                format!("{total_comments}+ ({}+ open)", pr.review_threads_unresolved)
             } else {
-                format!("{total_comments} (100+ threads)")
+                format!("{total_comments}+ (100+ threads)")
             };
             (label, RailTone::Warning)
         } else if pr.review_threads_unresolved > 0 {

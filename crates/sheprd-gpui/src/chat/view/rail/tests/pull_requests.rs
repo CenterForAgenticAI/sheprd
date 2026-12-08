@@ -28,8 +28,22 @@ fn truncated_review_threads_keep_warning_and_signal_incomplete_count() {
     use sheprd_chat_protocol::RailTone;
 
     let mut pr = crate::pull_request::fixture().expect("pr fixture");
+    pr.comments_count = 0;
+    pr.review_threads_total = 1;
+    pr.review_comments_count = 5;
+    pr.review_threads_unresolved = 0;
+    pr.review_threads_truncated = false;
+    let stats = github_stats(&pr);
+    let comment_stat = stats
+        .iter()
+        .find(|s| s.icon.as_deref() == Some("💬"))
+        .expect("comment stat");
+    assert_eq!(comment_stat.label, "5 comments");
+    assert_eq!(comment_stat.tone, RailTone::Muted);
+
     pr.comments_count = 5;
     pr.review_threads_total = 120;
+    pr.review_comments_count = 140;
     pr.review_threads_unresolved = 0;
     pr.review_threads_truncated = true;
     let stats = github_stats(&pr);
@@ -37,7 +51,7 @@ fn truncated_review_threads_keep_warning_and_signal_incomplete_count() {
         .iter()
         .find(|s| s.icon.as_deref() == Some("💬"))
         .expect("comment stat");
-    assert_eq!(comment_stat.label, "125 (100+ threads)");
+    assert_eq!(comment_stat.label, "145+ (100+ threads)");
     assert_eq!(comment_stat.tone, RailTone::Warning);
 
     pr.review_threads_unresolved = 4;
@@ -46,6 +60,6 @@ fn truncated_review_threads_keep_warning_and_signal_incomplete_count() {
         .iter()
         .find(|s| s.icon.as_deref() == Some("💬"))
         .expect("comment stat");
-    assert_eq!(comment_stat.label, "125 (4+ open)");
+    assert_eq!(comment_stat.label, "145+ (4+ open)");
     assert_eq!(comment_stat.tone, RailTone::Warning);
 }

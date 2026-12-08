@@ -31,7 +31,7 @@ fragment PullRequestFields on PullRequest {
   } } } }
   mergeQueueEntry { state position estimatedTimeToMerge } isMergeQueueEnabled
   comments { totalCount }
-  reviewThreads(first: 100) { totalCount pageInfo { hasNextPage } nodes { isResolved } }
+  reviewThreads(first: 100) { totalCount pageInfo { hasNextPage } nodes { isResolved comments { totalCount } } }
   commits(last: 1) { totalCount nodes { commit { statusCheckRollup {
     contexts(first: 100) {
       pageInfo { hasNextPage }

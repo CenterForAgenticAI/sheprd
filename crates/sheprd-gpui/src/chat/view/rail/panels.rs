@@ -9,11 +9,7 @@ use super::{
     order::{DragPreview, RailSectionDrag, agent_panel_key},
 };
 use crate::{
-    SheprdWindow,
-    chat::{ChatInput, chats::ChatPane},
-    config::corners,
-    i18n::fl,
-    notifications::safe_text,
+    SheprdWindow, chat::chats::ChatPane, config::corners, i18n::fl, notifications::safe_text,
     window::Flash,
 };
 use gpui::{prelude::*, *};
@@ -127,34 +123,11 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         match action {
-            RailAction::Draft { prompt } => {
+            // Both `draft` and `send` place the agent-authored prompt in the
+            // composer so the user always sees and confirms the exact text
+            // before sending.
+            RailAction::Draft { prompt } | RailAction::Send { prompt } => {
                 self.add_chat_result(pane_id, prompt.clone(), window, cx);
-            }
-            RailAction::Send { prompt } => {
-                let Some(pane) = self.chats.pane(pane_id) else {
-                    return;
-                };
-                if pane.input() != ChatInput::Composer
-                    || !pane.attached()
-                    || !pane.session.transcript().status.accepts_prompts()
-                {
-                    self.show_flash(Flash::warning(fl!("chat-form-not-ready")), cx);
-                    return;
-                }
-                let Some(composer) = pane.composer.clone() else {
-                    return;
-                };
-                let existing = composer.read(cx).text().to_owned();
-                if !existing.trim().is_empty() || !pane.attachments.is_empty() || pane.uploading > 0
-                {
-                    self.show_flash(Flash::warning(fl!("chat-form-busy")), cx);
-                    return;
-                }
-                composer.update(cx, |input, cx| input.set_text_at(prompt, prompt.len(), cx));
-                let focus = composer.read(cx).focus.clone();
-                window.focus(&focus, cx);
-                self.send_chat_composer(pane_id, cx);
-                cx.notify();
             }
             RailAction::OpenUrl { url } => {
                 if url.starts_with("https://") {
@@ -163,7 +136,10 @@ impl SheprdWindow {
             }
             RailAction::Copy { text } => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                self.show_flash(Flash::success(fl!("chat-rail-copied")), cx);
+                self.show_flash(
+                    Flash::success(fl!("chat-rail-copied-text", text = safe_text(text, 80))),
+                    cx,
+                );
             }
         }
     }

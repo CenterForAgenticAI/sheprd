@@ -152,7 +152,8 @@ pub struct RailCheckItem {
 pub enum RailAction {
     /// Puts `prompt` into the chat composer without sending it.
     Draft { prompt: String },
-    /// Sends `prompt` via the ordinary chat prompt flow (only when draft is empty).
+    /// Requests sending `prompt`; clients draft it into the composer for user
+    /// review before sending so hidden agent text is never sent unseen.
     Send { prompt: String },
     /// Opens an `https://` URL in the user's browser.
     OpenUrl { url: String },

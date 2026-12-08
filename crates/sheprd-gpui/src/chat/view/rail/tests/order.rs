@@ -45,3 +45,15 @@ fn sort_position_places_ordered_keys_before_unordered_defaults() {
     assert!(sort_position(&order, "shells", 0) < sort_position(&order, "plan", 1));
     assert!(sort_position(&order, "plan", 1) < sort_position(&order, "pull_requests", 2));
 }
+
+#[core::prelude::v1::test]
+fn dragging_with_newly_seen_section_keeps_unrelated_sections_in_place() {
+    let mut order = vec!["shells".to_owned(), "pull_requests".to_owned()];
+    let present = vec![
+        "shells".to_owned(),
+        "pull_requests".to_owned(),
+        "plan".to_owned(),
+    ];
+    assert!(reorder(&mut order, &present, "pull_requests", None));
+    assert_eq!(order, ["shells", "plan", "pull_requests"]);
+}

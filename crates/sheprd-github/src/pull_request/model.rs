@@ -51,6 +51,10 @@ pub struct PullRequest {
     /// Total review threads on the pull request, when reported by GitHub.
     #[serde(default)]
     pub review_threads_total: u64,
+    /// Total review comments (including replies) summed across the sampled
+    /// review threads (up to the first 100 threads).
+    #[serde(default)]
+    pub review_comments_count: u64,
     /// Unresolved review threads on the pull request (up to the first 100).
     #[serde(default)]
     pub review_threads_unresolved: u64,
@@ -242,6 +246,7 @@ impl SavedPullRequest {
             commits_count: 0,
             comments_count: 0,
             review_threads_total: 0,
+            review_comments_count: 0,
             review_threads_unresolved: 0,
             review_threads_truncated: false,
             updated_at: String::new(),
