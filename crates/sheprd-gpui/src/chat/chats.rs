@@ -337,16 +337,20 @@ impl ChatPane {
         self.generation
     }
 
-    /// Queues `command` for the program. It waits for its acknowledgement
-    /// either way, so a command sent while reconnecting goes out with the
-    /// next connection.
-    pub(crate) fn send(&mut self, command: Command) -> Result<()> {
+    /// Queues `command` for the program and returns its correlation id. It
+    /// waits for its acknowledgement either way, so a command sent while
+    /// reconnecting goes out with the next connection.
+    pub(crate) fn send(&mut self, command: Command) -> Result<sheprd_chat_protocol::CommandId> {
         let message = self.session.submit(command)?;
+        let ClientMessage::Command { id, .. } = &message else {
+            return Err(Error::NotAttached);
+        };
+        let id = *id;
         let Some((_, link)) = &self.link else {
-            return Ok(());
+            return Ok(id);
         };
         match link.send(message) {
-            Err(Error::NotAttached) | Ok(()) => Ok(()),
+            Err(Error::NotAttached) | Ok(()) => Ok(id),
             Err(error) => Err(error),
         }
     }

@@ -92,3 +92,34 @@ fn valid_model_checks_empty_and_length_bounds() {
     assert!(valid_model(&"m".repeat(MAX_MODEL_NAME)));
     assert!(!valid_model(&"m".repeat(MAX_MODEL_NAME + 1)));
 }
+
+#[test]
+fn switch_wait_seconds_applies_only_to_mutating_switches() {
+    assert_eq!(
+        ChatOp::Switch {
+            agent: None,
+            model: None,
+            pane: None,
+        }
+        .wait_seconds(),
+        0
+    );
+    assert_eq!(
+        ChatOp::Switch {
+            agent: Some("claude".into()),
+            model: None,
+            pane: None,
+        }
+        .wait_seconds(),
+        SWITCH_WAIT_SECONDS
+    );
+    assert_eq!(
+        ChatOp::Switch {
+            agent: None,
+            model: Some("opus".into()),
+            pane: None,
+        }
+        .wait_seconds(),
+        SWITCH_WAIT_SECONDS
+    );
+}

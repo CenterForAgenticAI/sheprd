@@ -8,13 +8,16 @@ use sheprd_chat_protocol::{
     Change, ClientMessage, Command, CommandId, Cursor, EntryId, Rejection, ServerMessage,
     Transcript, VERSION,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// Connections a command reaches before it is given up: a program that
 /// drops the connection on a command it cannot read would otherwise get it
 /// again on every reconnect and never come back. Only connections the
 /// program greeted count, so an outage alone never drops a prompt.
 const SENDS: u8 = 2;
+/// Recent command acknowledgements kept for callers waiting on a specific
+/// `CommandId` (such as `sheprd chat switch`).
+const MAX_ACKS: usize = 64;
 
 /// A command sent and not yet acknowledged, resent on a new connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +44,8 @@ pub(crate) enum HistoryState {
 
 #[derive(Debug, Default)]
 pub(crate) struct Session {
+    /// Recent command acknowledgements, bounded by [`MAX_ACKS`].
+    acks: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent the program greeted with, until a transcript names one.
     agent: String,
     /// The last change applied, or `None` when the next connection must
@@ -167,6 +172,20 @@ impl Session {
         self.rejection
     }
 
+    /// Takes the acknowledgement recorded for `id`, once the program answered
+    /// (or after a resend gave up on it).
+    pub(crate) fn take_ack(&mut self, id: CommandId) -> Option<Option<Rejection>> {
+        let index = self.acks.iter().position(|(acked, _)| *acked == id)?;
+        self.acks.remove(index).map(|(_, rejected)| rejected)
+    }
+
+    fn record_ack(&mut self, id: CommandId, rejected: Option<Rejection>) {
+        if self.acks.len() >= MAX_ACKS {
+            self.acks.pop_front();
+        }
+        self.acks.push_back((id, rejected));
+    }
+
     pub(crate) fn snapshots(&self) -> u64 {
         self.snapshots
     }
@@ -218,10 +237,20 @@ impl Session {
     /// One that reached [`SENDS`] greeted connections, each of which ended
     /// without an answer, is given up and shown as refused.
     pub(crate) fn resend(&mut self) -> Vec<ClientMessage> {
-        let before = self.pending.len();
-        self.pending.retain(|pending| pending.sends < SENDS);
-        if self.pending.len() < before {
+        let mut dropped = Vec::new();
+        self.pending.retain(|pending| {
+            if pending.sends < SENDS {
+                true
+            } else {
+                dropped.push(pending.id);
+                false
+            }
+        });
+        if !dropped.is_empty() {
             self.rejection = Some(Rejection::Unsupported);
+            for id in dropped {
+                self.record_ack(id, Some(Rejection::Unsupported));
+            }
         }
         self.pending
             .iter()
@@ -343,6 +372,7 @@ impl Session {
                     return Ok(true);
                 }
                 self.pending.retain(|pending| pending.id != id);
+                self.record_ack(id, rejected);
                 // Another client answering first is how a race ends, not
                 // a failure worth showing.
                 let shown = rejected.filter(|rejection| *rejection != Rejection::UnknownPermission);

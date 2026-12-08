@@ -172,7 +172,16 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
-        ChatOp::Switch { agent, model, pane } => switch::serve(&caller, agent, model, pane, cx),
+        ChatOp::Switch {
+            agent: None,
+            model: None,
+            pane,
+        } => switch::list(&caller, pane, cx),
+        // Parked by `serve_parked` until the chat acknowledges the command.
+        ChatOp::Switch { .. } => Response::error(
+            ErrorCode::Failed,
+            "A switch is answered once the chat acknowledges it",
+        ),
         ChatOp::Voice { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             let pane = pane
                 .or_else(|| callers_pane(&caller))
@@ -365,6 +374,9 @@ pub(super) fn serve_parked(
             all,
         };
         return resume::serve(caller, asked, incoming, watches, cx);
+    }
+    if let ChatOp::Switch { agent, model, pane } = op {
+        return switch::serve_parked(caller, agent, model, pane, incoming, watches, cx);
     }
     let ChatOp::New {
         agent,

@@ -112,6 +112,10 @@ pub const MAX_BRIEF: usize = 96 * 1024;
 /// SSH login or a cloud machine.
 pub const BRIEF_WAIT_SECONDS: u64 = 90;
 
+/// How long `chat switch` waits for the target chat to acknowledge the switch
+/// command before timing out.
+pub const SWITCH_WAIT_SECONDS: u64 = 5;
+
 impl ChatOp {
     /// How long the request may take on purpose, beyond a plain answer.
     pub fn wait_seconds(&self) -> u64 {
@@ -119,6 +123,9 @@ impl ChatOp {
             Self::New {
                 prompt: Some(_), ..
             } => BRIEF_WAIT_SECONDS,
+            Self::Switch { agent: Some(_), .. } | Self::Switch { model: Some(_), .. } => {
+                SWITCH_WAIT_SECONDS
+            }
             _ => 0,
         }
     }
