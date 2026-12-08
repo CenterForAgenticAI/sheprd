@@ -110,6 +110,22 @@ final class ShareModel {
         self.loadingSharedItems = !items.isEmpty
     }
 
+    #if DEBUG
+    func seedForPreview(
+        computers: [Computer],
+        optionsByComputer: [String: NewOptions],
+        workspacesByComputer: [String: [ShareOptionsCache.CachedWorkspace]],
+        pictures: [SharedPicture]
+    ) {
+        self.computers = computers
+        self.optionsByComputer = optionsByComputer
+        self.workspacesByComputer = workspacesByComputer
+        self.pictures = pictures
+        self.unlocked = true
+        self.loadingSharedItems = false
+    }
+    #endif
+
     var selectedComputer: Computer? {
         computers.first { $0.fingerprint.hex == selectedComputerId } ?? computers.first
     }

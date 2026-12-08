@@ -467,17 +467,17 @@ private struct ShareProjectPicker: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(URL(filePath: path).lastPathComponent)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color(.label))
                     Text(path)
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(.secondaryLabel))
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
                 Spacer()
                 if selection == path {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
         }
@@ -506,7 +506,7 @@ private struct SharePullRequestPill: View {
     }
 
     var body: some View {
-        Text("#\(number)")
+        Text(verbatim: "#\(number)")
             .font(.caption2.monospaced().weight(.semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
@@ -515,11 +515,21 @@ private struct SharePullRequestPill: View {
     }
 }
 
-private struct ShareWorktreePicker: View {
+struct ShareWorktreePicker: View {
     let workspaces: [ShareOptionsCache.CachedWorkspace]
     @Binding var selection: String
     @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
+    @State private var query: String
+
+    init(
+        workspaces: [ShareOptionsCache.CachedWorkspace],
+        selection: Binding<String>,
+        initialQuery: String = ""
+    ) {
+        self.workspaces = workspaces
+        _selection = selection
+        _query = State(initialValue: initialQuery)
+    }
 
     private var filtered: [ShareOptionsCache.CachedWorkspace] {
         workspaces.filter { $0.matches(query: query) }
@@ -540,7 +550,7 @@ private struct ShareWorktreePicker: View {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(ws.label)
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Color(.label))
                                         .lineLimit(1)
                                     if let pr = ws.prNumber {
                                         SharePullRequestPill(number: pr, tone: ws.prTone)
@@ -553,14 +563,14 @@ private struct ShareWorktreePicker: View {
                                 if !meta.isEmpty {
                                     Text(meta)
                                         .font(.caption.monospaced())
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Color(.secondaryLabel))
                                         .lineLimit(1)
                                         .truncationMode(.middle)
                                 }
                                 if !ws.cwd.isEmpty {
                                     Text(ws.cwd)
                                         .font(.caption2.monospaced())
-                                        .foregroundStyle(.tertiary)
+                                        .foregroundStyle(Color(.tertiaryLabel))
                                         .lineLimit(1)
                                         .truncationMode(.head)
                                 }
@@ -568,7 +578,7 @@ private struct ShareWorktreePicker: View {
                             Spacer(minLength: 4)
                             if selection == ws.id {
                                 Image(systemName: "checkmark")
-                                    .foregroundStyle(.tint)
+                                    .foregroundStyle(Color.accentColor)
                             }
                         }
                     }

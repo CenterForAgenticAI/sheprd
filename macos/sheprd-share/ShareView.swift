@@ -88,8 +88,12 @@ struct MacShareView: View {
                 Spacer()
             }
             if model.screenshots.count == 1, let item = model.screenshots.first {
-                screenshotTile(item, maxWidth: nil, maxHeight: 220)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    screenshotTile(item, maxWidth: nil, maxHeight: 220)
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
@@ -431,7 +435,7 @@ struct MacShareView: View {
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                             if let pr = wt.prNumber {
-                                                Text("#\(pr)")
+                                                Text(verbatim: "#\(pr)")
                                                     .font(.caption2.monospaced().weight(.semibold))
                                                     .foregroundStyle(prColor(wt.prState))
                                                     .padding(.horizontal, 5)
