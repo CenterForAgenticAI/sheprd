@@ -72,6 +72,7 @@ import org.sheprd.model.PaneKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.system.AppLockSession
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.components.AgentBannerCard
 import org.sheprd.remote.ui.components.AgentGuideBar
@@ -151,12 +152,20 @@ fun RootScreen(
     // Each tab root and pushed screen keeps its own saved state (search, filters, scroll).
     val screenStates = rememberSaveableStateHolder()
     var tabRetapTick by remember { mutableIntStateOf(0) }
-    // Held in process memory, never in saved state: a rotation keeps the app unlocked,
-    // but a process restored after it died starts locked.
+    // A rotation keeps the app unlocked; a restore after process death, or turning
+    // the lock on, asks again (see AppLockSession).
+    val lockSession = AppLockSession.shared
     var unlocked by remember(settings.requireBiometricLock) {
-        mutableStateOf(!settings.requireBiometricLock || UnlockedSession.unlocked)
+        mutableStateOf(lockSession.startsUnlocked(settings.requireBiometricLock))
     }
-    LaunchedEffect(unlocked) { UnlockedSession.unlocked = unlocked }
+    LaunchedEffect(settings.requireBiometricLock) {
+        if (!settings.requireBiometricLock) lockSession.forget()
+    }
+    suspend fun authenticate(activity: FragmentActivity) {
+        val passed = BiometricGuard.confirm(activity, "Unlock Sheprd", "Verify your identity to access your computers.")
+        lockSession.checked(passed)
+        unlocked = passed
+    }
     var lockMessage by remember { mutableStateOf<String?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -166,7 +175,7 @@ fun RootScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && settings.requireBiometricLock && activity?.isChangingConfigurations != true) {
                 unlocked = false
-                UnlockedSession.unlocked = false
+                lockSession.forget()
                 fleet.driver.unlocked = false
             }
         }
@@ -245,7 +254,7 @@ fun RootScreen(
                     lockMessage = unavailable
                 } else {
                     lockMessage = null
-                    unlocked = BiometricGuard.confirm(activity, "Unlock Sheprd", "Verify your identity to access your computers.")
+                    authenticate(activity)
                 }
             }
         }
@@ -276,7 +285,7 @@ fun RootScreen(
                                 lockMessage = unavailable
                             } else {
                                 lockMessage = null
-                                unlocked = BiometricGuard.confirm(activity, "Unlock Sheprd", "Verify your identity to access your computers.")
+                                authenticate(activity)
                             }
                         }
                     }
@@ -497,11 +506,6 @@ fun RootScreen(
             NewProjectSheet(fleet = fleet, device = dev, onDismiss = { nav.newProjectDevice = null })
         }
     }
-}
-
-/** Whether the person passed app lock in this process; it dies with the process. */
-private object UnlockedSession {
-    @Volatile var unlocked = false
 }
 
 /** Material 3's navigation bar height, which a snackbar clears while the bar shows. */
