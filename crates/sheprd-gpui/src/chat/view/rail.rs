@@ -314,6 +314,7 @@ impl SheprdWindow {
                             if shown {
                                 pane.rail = false;
                                 pane.rail_state.pinned_open = false;
+                                pane.rail_state.customize_open = false;
                             } else {
                                 pane.rail = true;
                                 pane.rail_state.pinned_open = true;
