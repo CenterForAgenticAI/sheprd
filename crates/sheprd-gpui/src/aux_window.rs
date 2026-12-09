@@ -26,7 +26,7 @@ pub(crate) fn options(
 #[cfg(test)]
 mod tests {
     use super::options;
-    use gpui::{px, size, Bounds};
+    use gpui::{Bounds, px, size};
 
     /// The app id is what lets the compositor raise an already-open singleton,
     /// so dropping it silently breaks "bring to front" on Wayland.
