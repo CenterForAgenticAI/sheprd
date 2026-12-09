@@ -550,7 +550,7 @@ impl SheprdWindow {
                 return;
             }
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         *copied = true;
         let preview = remote_paths.first().cloned().unwrap_or_default();
         self.show_flash(

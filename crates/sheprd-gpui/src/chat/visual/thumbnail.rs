@@ -117,7 +117,7 @@ pub(super) fn refresh(file: &FileLink, previous: Option<Preview>) -> Preview {
         .as_ref()
         .ok_or_else(|| visual::Error::from(Error::Unavailable))
         .and_then(|version| {
-            visual::decode_bytes(generate(&version.path)?, image::ImageFormat::Png)
+            visual::decode_bytes(generate(&version.path)?, image::ImageFormat::Png, false)
         });
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let image = Err(Error::Unavailable.into());

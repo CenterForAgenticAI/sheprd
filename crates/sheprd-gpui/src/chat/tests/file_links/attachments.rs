@@ -213,3 +213,55 @@ fn file_card_reveal_action_sits_beside_open_and_reveals_the_file(cx: &mut TestAp
         false
     });
 }
+
+#[gpui::test]
+fn file_card_supports_downloading_and_copying_the_asset(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("report.pdf");
+    let contents = b"%PDF-1.4\nsynthetic asset bytes\n";
+    std::fs::write(&path, contents).unwrap();
+    let source = document_link("Report", &path);
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(cursor(1, 0), vec![agent(1, &source)]),
+        cx,
+    );
+    cx.run_until_parked();
+
+    // Copy puts the canonical local file path on the pasteboard.
+    let copy_button = cx.debug_bounds("chat-file-copy").unwrap();
+    cx.simulate_click(copy_button.center(), Modifiers::default());
+    wait_until(|| {
+        cx.run_until_parked();
+        cx.read_from_clipboard().is_some()
+    });
+    match cx.read_from_clipboard().unwrap().entries() {
+        [gpui::ClipboardEntry::ExternalPaths(paths)] => {
+            assert_eq!(
+                std::fs::canonicalize(&paths.paths()[0]).unwrap(),
+                std::fs::canonicalize(&path).unwrap()
+            );
+        }
+        other => panic!("expected copied file path, got {other:?}"),
+    }
+
+    // Download opens a save dialog and copies the file to the destination.
+    let dest_dir = tempfile::tempdir().unwrap();
+    let dest = dest_dir.path().join("downloaded-report.pdf");
+    let download_button = cx.debug_bounds("chat-file-download").unwrap();
+    cx.simulate_click(download_button.center(), Modifiers::default());
+    wait_until(|| {
+        cx.run_until_parked();
+        cx.did_prompt_for_new_path()
+    });
+    let chosen = dest.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    wait_until(|| {
+        cx.run_until_parked();
+        dest.exists()
+    });
+    assert_eq!(std::fs::read(&dest).unwrap(), contents);
+}

@@ -2,9 +2,9 @@
 //! waiting for their parents, and the state they compute.
 
 use super::{
-    Admit, Body, Bundle, Error, FleetId, MAX_CHECKPOINTS_PER_SIGNER, MAX_MEMBERSHIP_OPS, MAX_OPS,
-    MAX_PARENTS, MAX_PENDING, MAX_REMOVALS, MAX_REMOVALS_PER_SIGNER, MAX_SKEW_MS, MemberId, Op,
-    OpId, PENDING_TTL_MS, Result, State, Unsigned,
+    Admit, Body, Bundle, Error, FleetId, HostId, MAX_CHECKPOINTS_PER_SIGNER, MAX_MEMBERSHIP_OPS,
+    MAX_OPS, MAX_PARENTS, MAX_PENDING, MAX_REMOVALS, MAX_REMOVALS_PER_SIGNER, MAX_SKEW_MS,
+    MemberId, Op, OpId, PENDING_TTL_MS, Result, State, Unsigned,
     body::RawSignature,
     fold::fold,
     graph::{Bits, Graph},
@@ -26,21 +26,35 @@ pub enum Inserted {
 /// The fleet log.
 #[derive(Clone, Debug)]
 pub struct Log {
-    fleet: FleetId,
+    pub(super) fleet: FleetId,
     /// The checkpoint the log was pruned to, which every kept operation
     /// descends from, and the state it names.
-    root: Option<Op>,
-    base: State,
+    pub(super) root: Option<Op>,
+    pub(super) base: State,
     /// The checkpoint signer's sequence number in the state `root` names:
     /// `base` counts the checkpoint itself, the state it names does not.
     root_seq: u64,
-    ops: BTreeMap<OpId, Op>,
+    /// Verified phone-signed `Body::Link` proofs matching `root`'s committed
+    /// state, kept until `root` itself is replaced.
+    pub(super) root_links: BTreeMap<(MemberId, HostId), Op>,
+    /// Verified member-signed `Body::Rotate` proofs matching `root`'s
+    /// committed state, kept until `root` itself is replaced.
+    pub(super) root_rotations: BTreeMap<MemberId, Op>,
+    /// Verified `Body::HostRemove` / `Body::Remove { also_hosts }` proofs
+    /// retained for hosts still live in `root`'s committed state, kept until
+    /// `root` itself is replaced.
+    pub(super) root_host_removals: BTreeMap<HostId, Op>,
+    /// Compressed 33-byte SEC1 verifying keys for tombstoned signers of
+    /// [`Self::root_host_removals`], so retained host-removal proofs stay
+    /// verifiable after their signer is removed from `root`'s state.
+    pub(super) root_host_removal_keys: BTreeMap<MemberId, [u8; 33]>,
+    pub(super) ops: BTreeMap<OpId, Op>,
     /// Operations waiting for parents, with when each arrived.
     /// Keyed by signature as well as id, which does not cover it: a copy
     /// with a damaged signature cannot stand in for the genuine one.
     pending: BTreeMap<(OpId, RawSignature), (Op, u64)>,
-    state: State,
-    heads: Vec<OpId>,
+    pub(super) state: State,
+    pub(super) heads: Vec<OpId>,
     /// Operations whose check passed, which never changes.
     checked: HashSet<OpId>,
     /// Operations just added whose signature `forged` checked, while they
@@ -59,6 +73,10 @@ impl Log {
             root: None,
             base: State::default(),
             root_seq: 0,
+            root_links: BTreeMap::new(),
+            root_rotations: BTreeMap::new(),
+            root_host_removals: BTreeMap::new(),
+            root_host_removal_keys: BTreeMap::new(),
             ops: BTreeMap::from([(found.id(), found)]),
             pending: BTreeMap::new(),
             state: State::default(),
@@ -101,6 +119,10 @@ impl Log {
         Ok(Self {
             fleet: checkpoint.unsigned().fleet,
             root_seq,
+            root_links: BTreeMap::new(),
+            root_rotations: BTreeMap::new(),
+            root_host_removals: BTreeMap::new(),
+            root_host_removal_keys: BTreeMap::new(),
             heads: vec![checkpoint.id()],
             root: Some(checkpoint),
             state: base.clone(),
@@ -580,6 +602,7 @@ impl Log {
         }
         let folder = self.folder(&graph)?;
         let mut base = fold(&folder, &graph.ancestors[position], &self.base);
+        let pre_root = base.clone();
         let root_seq = counted(&mut base, graph.order[position]);
         let dropped: Vec<OpId> = graph.ancestors[position]
             .iter()
@@ -587,12 +610,18 @@ impl Log {
             .collect();
         drop(folder);
         drop(graph);
+        let (root_links, root_rotations, root_host_removals, root_host_removal_keys) =
+            self.collect_pruned_proofs(&pre_root, &dropped);
         for ancestor in dropped {
             self.ops.remove(&ancestor);
         }
         self.root = self.ops.remove(id);
         self.base = base;
         self.root_seq = root_seq;
+        self.root_links = root_links;
+        self.root_rotations = root_rotations;
+        self.root_host_removals = root_host_removals;
+        self.root_host_removal_keys = root_host_removal_keys;
         self.recompute()
     }
 
@@ -895,11 +924,11 @@ impl Log {
         Ok(())
     }
 
-    fn graph(&self) -> Result<Graph<'_>> {
+    pub(super) fn graph(&self) -> Result<Graph<'_>> {
         Graph::new(&self.ops, self.root.as_ref().map(Op::id))
     }
 
-    fn folder<'g, 'a>(&'g self, graph: &'g Graph<'a>) -> Result<Folder<'g, 'a>> {
+    pub(super) fn folder<'g, 'a>(&'g self, graph: &'g Graph<'a>) -> Result<Folder<'g, 'a>> {
         Folder::new(graph, &self.base, self.fleet, &self.checked, &self.signed)
     }
 }

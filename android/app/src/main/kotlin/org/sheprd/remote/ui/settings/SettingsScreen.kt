@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
@@ -90,6 +91,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.UserSettings
+import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.push.PushUiState
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.design.SettingsBannerCard
@@ -102,6 +104,8 @@ import org.sheprd.remote.ui.design.SettingsSectionHeader
 import org.sheprd.remote.ui.design.SettingsStatusPill
 import org.sheprd.remote.ui.design.SettingsSwitchRow
 import org.sheprd.remote.ui.design.catalog.CatalogIcon
+import org.sheprd.remote.ui.settings.vault.VaultSettingsPage
+import org.sheprd.remote.vault.VaultPhase
 import org.sheprd.remote.ui.theme.SheprdColors
 
 enum class SettingsPage(val title: String) {
@@ -119,12 +123,14 @@ enum class SettingsPage(val title: String) {
     SOUNDS("Sounds & Haptics"),
     FONT("Font & Text Size"),
     PRIVACY("Privacy & Storage"),
+    VAULT("Vault"),
     ;
 
     /** The page as agents name it (`control::phone::SettingsPage`); null for the hub and pages iOS lacks. */
     val agentPage: AgentSettingsPage?
         get() = when (this) {
-            HUB, FONT -> null
+            // The vault is not an agent-visible page: agents must not browse it.
+            HUB, FONT, VAULT -> null
             COMPUTERS -> AgentSettingsPage.COMPUTERS
             FLEET -> AgentSettingsPage.FLEET
             RELAYS -> AgentSettingsPage.RELAYS
@@ -172,6 +178,10 @@ fun SettingsScreen(
     val settings by fleet.settings.collectAsState()
     val pushUi by fleet.push.ui.collectAsState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val vault = remember(context) { SheprdApp.from(context).vault }
+    val vaultState by vault.state.collectAsState()
+    LaunchedEffect(vault) { vault.load() }
     var page by remember(initialPage) { mutableStateOf(initialPage) }
     // The root view follows the page, for agents asking which is in front.
     LaunchedEffect(page) { onPageChange(page) }
@@ -272,6 +282,13 @@ fun SettingsScreen(
                     onUpdate = ::update,
                     onOpenPair = onOpenPair,
                     onExitDemo = { fleet.exitDemo() },
+                    vaultSummary = when (vaultState.phase) {
+                        VaultPhase.Loading -> ""
+                        VaultPhase.Absent -> "Not set up"
+                        VaultPhase.Ready -> vaultState.file.entries.size.let { if (it == 1) "1 secret" else "$it secrets" }
+                        is VaultPhase.Invalidated -> "Needs reset"
+                        is VaultPhase.Broken -> "Can't be read"
+                    },
                 )
 
                 SettingsPage.COMPUTERS -> ComputersSettingsPage(
@@ -354,6 +371,13 @@ fun SettingsScreen(
                     settings = settings,
                     onUpdate = ::update,
                 )
+
+                SettingsPage.VAULT -> VaultSettingsPage(
+                    controller = vault,
+                    activity = activity,
+                    machines = state.machines,
+                    appLockOn = settings.requireBiometricLock,
+                )
             }
         }
     }
@@ -371,6 +395,7 @@ private fun SettingsHubPage(
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
     onOpenPair: () -> Unit,
     onExitDemo: () -> Unit,
+    vaultSummary: String,
 ) {
     val listState = rememberLazyListState()
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
@@ -716,6 +741,14 @@ private fun SettingsHubPage(
                     badgeColor = SheprdColors.StatusIdle,
                     position = SettingsItemPosition.FIRST,
                     onClick = { onNavigate(SettingsPage.PRIVACY) },
+                )
+                SettingsNavRow(
+                    icon = Icons.Rounded.Key,
+                    tint = SettingsAccents.Privacy,
+                    title = "Vault",
+                    subtitle = vaultSummary,
+                    position = SettingsItemPosition.MIDDLE,
+                    onClick = { onNavigate(SettingsPage.VAULT) },
                 )
                 SettingsCardItem(position = SettingsItemPosition.LAST) {
                     Row(

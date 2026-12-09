@@ -71,6 +71,17 @@ fn fleet_status_and_admit_parse() {
         parse(args(&["fleet", "admit", "--fleet", FLEET])),
         Err(ParseError::Unknown(_))
     ));
+    assert_eq!(
+        parse(args(&["fleet", "checkpoint", "--state-dir", "/tmp/s"])).unwrap(),
+        Invocation::Fleet {
+            state_dir: Some("/tmp/s".into()),
+            action: FleetAction::Checkpoint,
+        }
+    );
+    assert!(matches!(
+        parse(args(&["fleet", "checkpoint", "--fleet", FLEET])),
+        Err(ParseError::Unknown(_))
+    ));
 }
 
 #[test]
@@ -97,6 +108,6 @@ fn fleet_refuses_what_it_does_not_take() {
     ));
     assert_eq!(
         parse(args(&["fleet"])).unwrap_err(),
-        ParseError::Missing("apply, bundle, intro, scrub, status, or admit")
+        ParseError::Missing("apply, bundle, checkpoint, intro, scrub, status, or admit")
     );
 }

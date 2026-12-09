@@ -56,7 +56,7 @@ fn first_address(text: &str) -> Option<&str> {
 /// arrives opens nothing with no feedback, so the copy keeps the click useful.
 /// One definition, so no surface can hand an address over without it.
 pub(crate) fn open_and_copy(url: &str, cx: &mut App) {
-    cx.write_to_clipboard(ClipboardItem::new_string(url.to_owned()));
+    crate::window::clipboard::write::write_item(ClipboardItem::new_string(url.to_owned()), cx);
     cx.open_url(url);
 }
 

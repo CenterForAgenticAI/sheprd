@@ -43,5 +43,5 @@ pub(super) fn fetch(url: &WebUrl) -> Result<Drawn> {
             )
         })
         .ok_or(Error::NotAnImage)?;
-    decode_bytes(bytes, format)
+    decode_bytes(bytes, format, true)
 }
