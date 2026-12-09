@@ -61,6 +61,13 @@ fn a_bubble_written_on_one_line_leaves_only_its_text() {
         without_directives(":::slam ```text\n:::\n```\n:::\nAfter"),
         "```text\n:::\n```\nAfter"
     );
+    // Inline code beside the name is no fence: what follows still counts.
+    assert_eq!(
+        without_directives(":::slam ```git status``` is clean\n:::\nAfter"),
+        "```git status``` is clean\nAfter"
+    );
+    assert!(wizzes(":::slam ```git status```\n:::\n::wizz"));
+    assert!(wizzes("```inline``` code\n::wizz"));
     // A name no reader knows stays as written, as the chat shows it.
     assert_eq!(without_directives("::sparkles\nHi"), "::sparkles\nHi");
 }

@@ -208,6 +208,24 @@ fn a_code_fence_opened_beside_a_bubbles_name_is_code_in_terminals() {
 }
 
 #[test]
+fn inline_code_beside_a_bubbles_name_is_shown_not_taken_for_a_fence() {
+    let entry = Entry {
+        id: EntryId(7),
+        kind: EntryKind::Agent {
+            text: ":::slam ```git status``` is clean\n:::\nAfter".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    assert!(
+        shown.iter().any(|line| line.contains("git status")),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&"After"), "{shown:?}");
+    assert!(!shown.iter().any(|line| line.contains(":::")), "{shown:?}");
+}
+
+#[test]
 fn a_suggested_next_message_is_never_shown_in_terminals() {
     let entry = Entry {
         id: EntryId(3),

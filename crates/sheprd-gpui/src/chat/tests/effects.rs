@@ -120,6 +120,11 @@ fn a_code_fence_opened_beside_the_effect_name_closes_inside_the_bubble() {
         shape(":::slam ```text\n:::\n```\n:::\nAfter"),
         ["bubble:slam", "text:After"]
     );
+    // Inline code with three backticks opens no fence.
+    assert_eq!(
+        shape(":::slam ```git status``` is clean\n:::\nAfter"),
+        ["bubble:slam", "text:After"]
+    );
 }
 
 /// A transcript of agent messages, prepared, with its keys.
