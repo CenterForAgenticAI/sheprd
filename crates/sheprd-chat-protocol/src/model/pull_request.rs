@@ -1,9 +1,11 @@
-//! Pull requests the agent worked on in this chat: found in its tool calls
+//! Pull requests the agent worked on or looked at in this chat: found in its tool calls
 //! by the chat program, or named by the agent with `sheprd chat pr add`.
 //! Only GitHub's own pull request pages are kept, each once, by the address
 //! [`PullRequest::url`] rebuilds from the repository and number.
 
 use serde::{Deserialize, Serialize};
+
+use super::Transcript;
 
 /// The most pull requests a transcript keeps; a new one past it is refused.
 pub const MAX_PULL_REQUESTS: usize = 64;
@@ -43,6 +45,8 @@ pub enum PullRequestAction {
     Merged,
     Closed,
     Reopened,
+    /// Only read, as `gh pr view` does.
+    Viewed,
     /// An action from a newer program.
     #[serde(other)]
     Other,
@@ -120,6 +124,11 @@ impl PullRequest {
         self.number == other.number && self.repo.eq_ignore_ascii_case(&other.repo)
     }
 
+    /// Whether the agent read it and did nothing else to it.
+    pub fn only_viewed(&self) -> bool {
+        self.actions == [PullRequestAction::Viewed]
+    }
+
     /// Adds `actions` it does not have yet; whether any was new.
     pub fn record(&mut self, actions: &[PullRequestAction]) -> bool {
         let before = self.actions.len();
@@ -129,6 +138,23 @@ impl PullRequest {
             }
         }
         self.actions.len() != before
+    }
+}
+
+impl Transcript {
+    /// The pull requests the agent worked on, oldest first: those it only
+    /// read are not the chat's own.
+    pub fn worked_pull_requests(&self) -> impl DoubleEndedIterator<Item = &PullRequest> {
+        self.pull_requests.iter().filter(|pull| !pull.only_viewed())
+    }
+
+    /// The pull requests as a list shows them: those the agent worked on,
+    /// newest first, then those it only read.
+    pub fn listed_pull_requests(&self) -> impl Iterator<Item = &PullRequest> {
+        let viewed = self.pull_requests.iter().rev();
+        self.worked_pull_requests()
+            .rev()
+            .chain(viewed.filter(|pull| pull.only_viewed()))
     }
 }
 

@@ -1,7 +1,8 @@
 //! The rail's Pull requests section: each pull request the agent worked on
 //! in this chat, newest first, colored as its badge is when a lookup of the
 //! app's knows it, plus compact GitHub stats (commits, comments, unresolved
-//! review threads, CI checks, and diff size) when cached.
+//! review threads, CI checks, and diff size) when cached. Those it only
+//! read come last, muted and without stats.
 
 use super::{
     Heading, LINE, ROWS, chat_rail_badge, chat_section_rows, components::render_stat_strip,
@@ -140,24 +141,29 @@ impl SheprdWindow {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let pulls = &chat.session.transcript().pull_requests;
+        let transcript = chat.session.transcript();
+        let pulls = &transcript.pull_requests;
         if pulls.is_empty() {
             return None;
         }
         let theme = &self.theme;
         let hues = super::super::Hues::of(theme);
         let small = self.chat_small_text();
-        let rows = pulls
-            .iter()
-            .rev()
+        let rows = transcript
+            .listed_pull_requests()
             .take(ROWS)
             .enumerate()
             .map(|(index, pull)| {
-                let cached = self.menu.pr_cache.by_url(&pull.url);
+                let viewed = pull.only_viewed();
+                let cached = (!viewed)
+                    .then(|| self.menu.pr_cache.by_url(&pull.url))
+                    .flatten();
                 let known = self.chat_pull_request_known(pull, cx);
-                let color = known
-                    .tone
-                    .map_or(theme.subtext(), |tone| tone_color(tone, theme));
+                let color = match known.tone {
+                    _ if viewed => theme.muted,
+                    Some(tone) => tone_color(tone, theme),
+                    None => theme.subtext(),
+                };
                 let url = pull.url.clone();
                 let label = known.title.unwrap_or_else(|| pull.repo.clone());
                 let title_row = div()
@@ -185,6 +191,7 @@ impl SheprdWindow {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .when(viewed, |label| label.text_color(rgb(color)))
                             .child(safe_text(&label, 200)),
                     )
                     .child(chat_rail_badge(

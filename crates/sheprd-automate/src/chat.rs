@@ -213,9 +213,10 @@ pub(crate) fn handshake_stream(
         match read_server_message(&mut stream, endpoint, until)? {
             ServerMessage::Welcome { .. } => {}
             ServerMessage::Snapshot { transcript, .. } => {
+                // An agent that only read a pull request is not the one
+                // working on it.
                 let pull_requests = transcript
-                    .pull_requests
-                    .iter()
+                    .worked_pull_requests()
                     .map(|pr| (pr.repo.clone(), pr.number))
                     .collect();
                 let state = ChatState {

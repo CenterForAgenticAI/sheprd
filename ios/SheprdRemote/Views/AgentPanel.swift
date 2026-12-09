@@ -124,7 +124,7 @@ struct AgentPanel: View {
                         VStack(spacing: 8) {
                             ForEach(transcript.changedFiles) { DiffBlock(path: $0.path, old: $0.old, new: $0.new) }
                         }
-                    case .pullRequests: ChatPullRequestList(pulls: transcript.pullRequests)
+                    case .pullRequests: ChatPullRequestList(pulls: transcript.listedPullRequests)
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))

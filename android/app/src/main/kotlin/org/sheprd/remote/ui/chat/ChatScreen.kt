@@ -83,6 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -818,8 +819,12 @@ private fun AgentActivityPanelSheet(
 
             if (transcript.pullRequests.isNotEmpty()) {
                 item { Text("Pull Requests", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(transcript.pullRequests, key = { it.url }) { pr ->
-                    Text("${pr.repo}#${pr.number}", style = MaterialTheme.typography.bodyMedium)
+                items(transcript.listedPullRequests, key = { it.url }) { pr ->
+                    Text(
+                        "${pr.repo}#${pr.number}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (pr.onlyViewed) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                    )
                 }
             }
         }

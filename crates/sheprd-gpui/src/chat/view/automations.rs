@@ -72,7 +72,7 @@ impl SheprdWindow {
         let pane_id = chat.target.pane_id.clone();
         let scope = self.automations.chats.scope(&pane_id);
         let busy = self.chat_automation_busy(&machine);
-        let pull = chat.session.transcript().pull_requests.last();
+        let pull = chat.session.transcript().worked_pull_requests().next_back();
         let title = pull.map_or_else(
             || fl!("chat-automations-no-pr"),
             |pull| fl!("chat-automations-pr", number = pull.number),

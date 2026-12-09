@@ -274,7 +274,7 @@ that chat.
 | `chat shortcuts` | Your text shortcuts, the prompts every chat's composer offers (type `/`, or use the shortcuts button beside +), with pinned shortcuts first and the rest ordered by `most_used` (default) or `manual`: each label and its text. `--json` adds each one's `id`, `title`, `uses`, and `pinned`, the list's `sort` and `updated_ms`, and `complete`, false when the list holds more text than one answer carries. The list is the same on this computer, every connected SSH host with `sheprd-remote-control`, and the phones paired with them; Settings > Text Shortcuts edits it. The phones' issue worktree prompt template, kept in the same list, is left out. Exits 4 when there are none |
 | `chat favorite [on\|off\|toggle] [--pane ID]` | Star or unstar the agent in your pane (or ID, else the focused one; default: toggle). Favorites are listed first in the agents panel and on paired phones whatever the sort. Each host's `sheprd-remote-control` keeps its own agents' favorites, so every desktop and phone reaching it shows the same stars. From a Herdr 2 pane, your pane is your terminal, `core:` and its id. Exits 5 when the pane runs no agent the window can star |
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
-| `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
+| `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
 | `chat rail [list] [--worktree] [--cwd PATH]` | List structured panels in the chat's right sidebar. Without `--worktree`, lists the calling chat tab's panels over `SHEPRD_CHAT_ENDPOINT`. With `--worktree` (or `--cwd PATH`), lists worktree-shared panels visible across every chat tab in that worktree. Exits 4 when there are none |
 | `chat rail upsert [--worktree] [--cwd PATH] JSON\|-\|@FILE` | Create or replace a structured panel in the chat right sidebar by stable `id` (supports `progress`, `score`, `stat_strip`, `checklist`, `list`, `grid`, `metric`, `kv`, `callout`, `group`, `choice`, `toggle`, `actions`, `table`, `log`, `text`, `divider`). Pass `--worktree` (or `--cwd PATH`) to share the panel across every chat tab in the worktree (works from ACP chats, terminals, and automation `sh` steps) |
@@ -1057,14 +1057,31 @@ can hold.
 
 ## Pull requests in a chat's rail
 
-A `sheprd-acp` chat lists the pull requests its agent worked on in the
+A `sheprd-acp` chat lists the pull requests its agent worked on or read in the
 **Pull requests** section of its side rail, beside the plan and the changed
 files, on every client attached to it. The chat program reads them from the
 agent's finished commands: `gh pr create`, `edit`, `merge`, `comment`,
 `review`, `ready`, `close`, and `reopen`, `gh api` writes to
 `repos/OWNER/REPO/pulls/N`, and `git push` output that links to a pull
-request. Commands that only read, such as `gh pr view`, list nothing. Only
-`https://github.com/OWNER/REPO/pull/N` addresses are kept, at most 64 a chat.
+request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
+most 64 a chat.
+
+`gh pr view`, `diff`, `checks`, and `checkout`, and a `gh api` `GET` of
+`repos/OWNER/REPO/pulls/N`, list a pull request as `viewed`: below those the
+agent worked on, muted, and only while the chat has fewer than 32. Reading one
+the chat already lists changes nothing. One only read is not the chat's own:
+automations, Greptile, and the phone's "finished" notification leave it out.
+`gh pr list` and `gh pr status` list nothing.
+
+A read names its pull request by address, by number with `--repo`, or by what
+it printed. A bare number, such as `gh pr diff 2882`, or the `number` of
+`gh pr view --json`, belongs to the repository `gh` would pick in the folder
+the command ran in (the call's own folder, else the chat's, then any plain
+`cd` before it), read from that checkout's Git configuration: the
+`gh repo set-default` choice, else the `upstream`, `github`, or `origin`
+remote, when it is on github.com. A read that gives no number and prints none,
+such as `gh pr diff` for the current branch, lists nothing.
+
 For a pull request changed another way, the agent runs
 `sheprd chat pr add URL`; the note sent ahead of the first prompt tells it
 so when a `sheprd` command is beside the chat program.

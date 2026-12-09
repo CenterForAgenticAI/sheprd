@@ -226,9 +226,7 @@ impl SheprdWindow {
                 })
                 .collect(),
             pull_requests: transcript
-                .pull_requests
-                .iter()
-                .rev()
+                .listed_pull_requests()
                 .take(MAX_CHAT_ITEMS)
                 .map(|pull| {
                     let known = self.chat_pull_request_known(pull, cx);
@@ -238,7 +236,11 @@ impl SheprdWindow {
                         title: safe_text(&title, 200),
                         repo: safe_text(&pull.repo, 200),
                         url: pull.url.clone(),
-                        tone: known.tone.map(pr_tone_name),
+                        tone: if pull.only_viewed() {
+                            Some("muted".to_owned()) // i18n: data
+                        } else {
+                            known.tone.map(pr_tone_name)
+                        },
                     }
                 })
                 .collect(),

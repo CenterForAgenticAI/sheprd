@@ -80,6 +80,7 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
         |number, actions: &[PullRequestAction]| PullRequest::new(REPO, number, actions.to_vec());
     transcript.pull_requests = [
         PullRequest::new(FORK, 1436, vec![PullRequestAction::Reviewed]),
+        pull(1431, &[PullRequestAction::Viewed]),
         pull(1440, &[PullRequestAction::Commented]),
         pull(1452, &[PullRequestAction::Merged]),
         pull(

@@ -169,3 +169,32 @@ fn pull_requests_read_from_older_and_newer_programs() {
         }
     );
 }
+
+#[test]
+fn pull_requests_only_read_are_listed_last_and_are_not_the_chats_own() {
+    let mut transcript = Transcript::new("Claude");
+    for pull in [
+        pull("o/r", 1, &[PullRequestAction::Viewed]),
+        pull("o/r", 2, &[PullRequestAction::Pushed]),
+        pull("o/r", 3, &[]),
+        pull("o/r", 4, &[PullRequestAction::Viewed]),
+    ] {
+        add(&mut transcript, pull).unwrap();
+    }
+    fn numbers<'a>(pulls: impl Iterator<Item = &'a PullRequest>) -> Vec<u64> {
+        pulls.map(|pull| pull.number).collect()
+    }
+    assert_eq!(numbers(transcript.listed_pull_requests()), [3, 2, 4, 1]);
+    assert_eq!(numbers(transcript.worked_pull_requests()), [2, 3]);
+    // Doing something to one makes it the chat's own, in its place.
+    add(
+        &mut transcript,
+        pull("o/r", 1, &[PullRequestAction::Reviewed]),
+    )
+    .unwrap();
+    assert_eq!(numbers(transcript.listed_pull_requests()), [3, 2, 1, 4]);
+    assert_eq!(
+        serde_json::to_value(PullRequestAction::Viewed).unwrap(),
+        "viewed"
+    );
+}

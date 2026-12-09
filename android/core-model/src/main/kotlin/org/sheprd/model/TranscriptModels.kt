@@ -70,6 +70,13 @@ data class Transcript(
     val hasActivityPanel: Boolean
         get() = activities.isNotEmpty() || plan.isNotEmpty() || changedFiles.isNotEmpty() || pullRequests.isNotEmpty()
 
+    /**
+     * The pull requests as a list shows them, as the desktop rail's: those the
+     * agent worked on, newest first, then those it only read.
+     */
+    val listedPullRequests: List<ChatPullRequest>
+        get() = pullRequests.asReversed().partition { !it.onlyViewed }.let { (worked, viewed) -> worked + viewed }
+
     fun entry(id: Long): Entry? = positionOf(id)?.let { entries[it] }
 
     fun brief(id: Long): Brief? = briefs.firstOrNull { it.entry == id }
@@ -629,6 +636,9 @@ data class ChatPullRequest(
             return if (parts.size == 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty()) parts[0] to parts[1] else null
         }
 
+    /** Whether the agent read it and did nothing else to it. */
+    val onlyViewed: Boolean get() = actions == listOf(Action.VIEWED)
+
     fun isSameAs(other: ChatPullRequest): Boolean =
         number == other.number && repo.equals(other.repo, ignoreCase = true)
 
@@ -636,7 +646,7 @@ data class ChatPullRequest(
     enum class Action(val wire: String) {
         CREATED("created"), PUSHED("pushed"), EDITED("edited"), COMMENTED("commented"),
         REVIEWED("reviewed"), READY("ready"), MERGED("merged"), CLOSED("closed"),
-        REOPENED("reopened"), OTHER("other");
+        REOPENED("reopened"), VIEWED("viewed"), OTHER("other");
 
         object Serializer : KSerializer<Action> {
             override val descriptor = PrimitiveSerialDescriptor("ChatPullRequestAction", PrimitiveKind.STRING)

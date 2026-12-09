@@ -3,19 +3,21 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// The panel's Pull requests section, as the desktop rail's: each pull
-/// request the agent worked on in this chat, newest first. A tap opens it
+/// request the agent worked on in this chat, newest first, then those it
+/// only read, dimmed. A tap opens it
 /// in the app's pull request screen. Its title and state come from the
 /// phone's own lists when they know it: what the agent did says it was
 /// merged, but not whether a pull request it closed or reopened is closed
 /// now.
 struct ChatPullRequestList: View {
+    /// In the order shown: `Transcript.listedPullRequests`.
     let pulls: [ChatPullRequest]
 
     private var direct: GitHubDirect { GitHubDirect.shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(pulls.reversed().enumerated()), id: \.element.id) { index, pull in
+            ForEach(Array(pulls.enumerated()), id: \.element.id) { index, pull in
                 if index > 0 { Divider().padding(.leading, 46) }
                 if let route = Self.route(pull) {
                     NavigationLink(value: route) { row(pull, listed: direct.listed(route)) }
@@ -41,7 +43,8 @@ struct ChatPullRequestList: View {
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title ?? "#\(pull.number)")
-                    .font(.subheadline.weight(.medium))
+                    .font(.subheadline.weight(pull.onlyViewed ? .regular : .medium))
+                    .foregroundStyle(pull.onlyViewed ? .secondary : .primary)
                     .lineLimit(2)
                 Text(Self.caption(pull, titled: title != nil))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -69,7 +72,8 @@ struct ChatPullRequestList: View {
     /// already, then what the agent did.
     static func caption(_ pull: ChatPullRequest, titled: Bool) -> String {
         let name = titled ? "\(pull.repo) #\(pull.number)" : pull.repo
-        let did = pull.actions.filter { $0 != .other }.map(\.word)
+        // A read goes without saying once the agent did more.
+        let did = pull.actions.filter { $0 != .other && ($0 != .viewed || pull.onlyViewed) }.map(\.word)
         return did.isEmpty ? name : "\(name) · \(did.joined(separator: ", "))"
     }
 
@@ -95,6 +99,7 @@ private extension ChatPullRequest.Action {
         case .merged: "merged"
         case .closed: "closed"
         case .reopened: "reopened"
+        case .viewed: "viewed"
         case .other: ""
         }
     }

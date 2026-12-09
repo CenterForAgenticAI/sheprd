@@ -29,6 +29,13 @@ struct ChatPullRequestsTests {
         #expect(transcript.pullRequests.first?.ownerAndName?.owner == "o")
     }
 
+    @Test func pullRequestsOnlyReadAreListedLast() throws {
+        let json = #"{"agent":"Claude","pull_requests":[{"number":1,"repo":"o/r","url":"https://github.com/o/r/pull/1","actions":["viewed","merged"]},{"number":2,"repo":"o/r","url":"https://github.com/o/r/pull/2"},{"number":3,"repo":"o/r","url":"https://github.com/o/r/pull/3","actions":["viewed"]}]}"#
+        let transcript = try JSONDecoder().decode(Transcript.self, from: Data(json.utf8))
+        #expect(transcript.listedPullRequests.map(\.number) == [2, 1, 3])
+        #expect(transcript.listedPullRequests.map(\.onlyViewed) == [false, false, true])
+    }
+
     @Test func refusesWhatTheReducerRefuses() {
         var transcript = Transcript(agent: "Claude")
         #expect(throws: ChangeError.pullRequest) { try transcript.apply(.pullRequest(ChatPullRequest(repo: "norepo", number: 1))) }

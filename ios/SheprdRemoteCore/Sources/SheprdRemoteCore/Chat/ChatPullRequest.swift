@@ -1,6 +1,6 @@
 import Foundation
 
-/// A pull request the agent worked on in this chat:
+/// A pull request the agent worked on or read in this chat:
 /// `sheprd_chat_protocol::PullRequest`, kept by GitHub repository and
 /// number.
 public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
@@ -49,6 +49,9 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
         return (String(parts[0]), String(parts[1]))
     }
 
+    /// Whether the agent read it and did nothing else to it.
+    public var onlyViewed: Bool { actions == [.viewed] }
+
     /// Whether `other` is the same pull request: GitHub reads owners and
     /// repositories in any case.
     public func isSame(as other: Self) -> Bool {
@@ -58,6 +61,8 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
     /// Something the agent did to a pull request.
     public enum Action: String, Codable, Hashable, Sendable {
         case created, pushed, edited, commented, reviewed, ready, merged, closed, reopened
+        /// Only read, as `gh pr view` does.
+        case viewed
         /// An action from a newer program.
         case other
 
@@ -68,6 +73,13 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension Transcript {
+    /// The pull requests as a list shows them, as the desktop rail's: those
+    /// the agent worked on, newest first, then those it only read.
+    public var listedPullRequests: [ChatPullRequest] {
+        let newest = pullRequests.reversed()
+        return newest.filter { !$0.onlyViewed } + newest.filter(\.onlyViewed)
+    }
+
     /// Adds `pull`, or the actions it does not have yet to the one already
     /// kept: `add_pull_request` in `change.rs`.
     mutating func record(_ pull: ChatPullRequest) throws(ChangeError) {

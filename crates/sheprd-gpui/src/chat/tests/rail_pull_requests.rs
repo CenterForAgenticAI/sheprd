@@ -199,3 +199,41 @@ fn pull_requests_lead_the_rail_above_the_changed_files(cx: &mut TestAppContext) 
         "pull requests {pulls:?} lead the changed files {files:?}"
     );
 }
+
+#[gpui::test]
+fn a_pull_request_only_read_comes_after_those_worked_on(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Read it.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    const READ: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1500";
+    let pull = |url, action| {
+        let mut pull = PullRequest::parse(url).unwrap();
+        pull.actions = vec![action];
+        pull
+    };
+    transcript.pull_requests = vec![
+        pull(URL, PullRequestAction::Created),
+        pull(READ, PullRequestAction::Viewed),
+    ];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    for (row, url) in [
+        ("chat-rail-pull-request-0", URL),
+        ("chat-rail-pull-request-1", READ),
+    ] {
+        let row = cx.debug_bounds(row).expect("row");
+        cx.simulate_click(row.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        assert_eq!(cx.opened_url().as_deref(), Some(url));
+    }
+}
