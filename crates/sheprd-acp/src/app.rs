@@ -5,7 +5,7 @@ use std::{path::PathBuf, thread};
 
 use anyhow::Context as _;
 use crossbeam_channel::{Sender, bounded};
-use sheprd_chat_protocol::{EndpointId, NoticeLevel};
+use sheprd_chat_protocol::{EndpointId, NoticeLevel, PiProgram};
 
 use crate::{
     agents::Launch,
@@ -58,6 +58,7 @@ fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server
                 adapter(options),
                 cwd,
                 servers,
+                options.pi_program,
             );
             built.start.args.extend(extra.iter().cloned());
             if let Some(name) = &options.name {
@@ -97,21 +98,24 @@ fn in_session(servers: &[crate::mcp::Server]) -> crate::mcp::Given {
 
 /// A built-in agent, continuing its session `load` when set, given
 /// `servers`, the one reading its thread among them, when its harness
-/// takes MCP servers.
+/// takes MCP servers. `pi_program` starts a Pi chat with the program a
+/// restore's record names, ahead of this process's environment.
 fn builtin(
     agent: crate::agents::Agent,
     load: Option<&str>,
     adapter: bool,
     cwd: &std::path::Path,
     servers: &[crate::mcp::Server],
+    pi_program: Option<PiProgram>,
 ) -> Agent {
     use crate::mcp::Given;
     let path = search_path();
     let mut env = Vec::new();
     let mut history = None;
     let mut given = Given::Not;
+    let selected = pi_program.or_else(crate::pi::selected);
     let (program, args, reach): (_, _, Box<dyn Reach>) =
-        match crate::agents::launch(agent, Some(&path), adapter, crate::pi::selected()) {
+        match crate::agents::launch(agent, Some(&path), adapter, selected) {
             Launch::Native(program) => {
                 let (args, reach, launched) = native(agent, load, servers);
                 if launched {
@@ -732,7 +736,14 @@ pub(crate) fn run_owned(
                             session.launch_failed(&error);
                             continue;
                         }
-                        let mut next = builtin(agent, load.as_deref(), adapter, &cwd, &servers);
+                        let mut next = builtin(
+                            agent,
+                            load.as_deref(),
+                            adapter,
+                            &cwd,
+                            &servers,
+                            options.pi_program,
+                        );
                         next.start.args.extend(relaunch.args(agent));
                         match start(
                             next.start,
