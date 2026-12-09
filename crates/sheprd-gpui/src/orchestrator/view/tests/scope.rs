@@ -174,20 +174,57 @@ fn azure_matches_the_reader_by_identity_not_name(cx: &mut gpui::TestAppContext) 
             let mut namesake = item(Provider::Azure, "9", "Namesake", "2026-10-03T00:00:00Z");
             namesake.assignee = Some("Dev One".into());
             namesake.author = Some("Dev Two".into());
+            // A bead beside them goes by name: Azure DevOps's identities
+            // are only its own items'.
+            let mut bead = item(Provider::Beads, "hg-1", "Bead", "2026-10-01T00:00:00Z");
+            bead.assignee = Some("Dev One".into());
             let (mine_key, namesake_key) = (mine.key.canonical(), namesake.key.canonical());
+            let bead_key = bead.key.canonical();
             let repo = &mut view.repos[0];
-            repo.snapshot.items = Arc::new(vec![mine, namesake]);
+            repo.snapshot.items = Arc::new(vec![mine, namesake, bead]);
             repo.snapshot.viewer = Some("Dev One".into());
             repo.snapshot.assigned = Arc::new(HashSet::from([mine_key.clone()]));
             repo.snapshot.authored = Arc::new(HashSet::from([namesake_key.clone()]));
             view.tab = Tab::Issues;
             view.refresh_rows();
-            assert_eq!(view.keys(), [mine_key]);
-            assert_eq!(view.scope_counts, [1, 1, 0, 2]);
+            assert_eq!(view.keys(), [mine_key, bead_key]);
+            assert_eq!(view.scope_counts, [2, 1, 0, 3]);
 
             view.scope = Some(Scope::Opened);
             view.refresh_rows();
             assert_eq!(view.keys(), [namesake_key]);
+        })
+    });
+}
+
+#[gpui::test]
+fn a_scope_counts_an_issue_any_of_its_checkouts_puts_there(cx: &mut gpui::TestAppContext) {
+    use crate::orchestrator::view::{RepoSpec, repo::Repo};
+    let (_dir, view, cx) = empty::open(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let mut shared = item(Provider::Github, "1", "Shared", "2026-10-02T00:00:00Z");
+            shared.assignee = Some("penso".into());
+            let key = shared.key.canonical();
+            let mut request = view.repos[0].request.clone();
+            request.checkout.push_str("-twin");
+            view.repos.push(Repo::start(RepoSpec {
+                key: "twin".into(),
+                host: "remote".into(),
+                request,
+            }));
+            // The same repository read as another account first, then as
+            // the one it is assigned to.
+            for (repo, login) in view.repos.iter_mut().zip(["grace", "penso"]) {
+                repo.snapshot.error = Some(Arc::new(Error::NoDataDirectory));
+                repo.snapshot.items = Arc::new(vec![shared.clone()]);
+                repo.login = Some(login.into());
+            }
+            view.tab = Tab::Issues;
+            view.refresh_rows();
+            assert_eq!(view.scope_counts[0], 1);
+            assert_eq!(view.scope(), Scope::Assigned);
+            assert_eq!(view.keys(), [key]);
         })
     });
 }

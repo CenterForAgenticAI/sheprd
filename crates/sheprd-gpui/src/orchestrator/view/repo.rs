@@ -172,17 +172,24 @@ impl Repo {
             .is_some_and(|remote| remote.source.provider == crate::orchestrator::Provider::Azure)
     }
 
-    /// Whether the reader opened `item`, where that is known by identity.
+    /// Whether the reader opened `item`, where that is known by identity:
+    /// an Azure DevOps item. Others, such as beads beside it, go by name.
     pub(super) fn opened_by_identity(&self, item: &Item) -> Option<bool> {
-        self.reads_azure()
+        self.by_identity(item)
             .then(|| self.snapshot.authored.contains(&item.key.canonical()))
     }
 
     /// Whether the reader is assigned `item`, where that is known by
-    /// identity.
+    /// identity, as [`Self::opened_by_identity`].
     pub(super) fn assigned_by_identity(&self, item: &Item) -> Option<bool> {
-        self.reads_azure()
+        self.by_identity(item)
             .then(|| self.snapshot.assigned.contains(&item.key.canonical()))
+    }
+
+    /// Whether `item` is matched to the reader by identity: Azure DevOps's
+    /// own, which only its listing matched.
+    fn by_identity(&self, item: &Item) -> bool {
+        self.reads_azure() && item.key.source.provider == crate::orchestrator::Provider::Azure
     }
 
     /// Whether it has a Beads database.

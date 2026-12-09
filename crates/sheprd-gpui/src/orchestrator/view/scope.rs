@@ -97,25 +97,27 @@ impl OrchestratorView {
             })
     }
 
-    /// Counts what each scope holds, every matching issue once as the
-    /// pills narrow the list, then narrows each repository's Issues rows to
+    /// Counts what each scope holds, as the pills narrow the list: each
+    /// issue once, when any repository listing it puts it there, as the
+    /// narrowed list then shows it. Then narrows each repository's Issues rows to
     /// the scope: each match on its own line, whatever its parent and
     /// whether that parent is folded. The open item's row stays.
     pub(super) fn apply_scope(&mut self, revealed: Option<&str>) {
-        let mut seen = HashSet::new();
-        let mut counts = ScopeCounts::default();
+        let mut held: [HashSet<String>; 4] = Default::default();
         for repo in &self.repos {
             for row in &repo.issue_matches {
                 let item = &repo.snapshot.items[row.item];
-                if !self.pills_keep(repo, item) || !seen.insert(item.key.canonical()) {
+                if !self.pills_keep(repo, item) {
                     continue;
                 }
                 for scope in Scope::ALL {
-                    counts[scope.index()] += usize::from(repo.in_scope(scope, item));
+                    if repo.in_scope(scope, item) {
+                        held[scope.index()].insert(item.key.canonical());
+                    }
                 }
             }
         }
-        self.scope_counts = counts;
+        self.scope_counts = held.map(|keys| keys.len());
         let scope = self.scope();
         if scope == Scope::Everyone {
             return;

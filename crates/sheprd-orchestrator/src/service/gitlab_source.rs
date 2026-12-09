@@ -36,13 +36,15 @@ impl Worker {
     }
 
     /// Asks GitLab whom the token signs in as, once per token looked up,
-    /// so the lists can tell the reader's own issues. A failure leaves the
-    /// reader unknown until the token is looked up again.
-    fn read_gitlab_viewer(&mut self, api: &gitlab::Api) {
+    /// so the lists can tell the reader's own issues. Without a token, or
+    /// when GitLab does not answer, the reader stays unknown until the token
+    /// is looked up again.
+    pub(super) fn read_gitlab_viewer(&mut self, api: &gitlab::Api) {
         if self.gitlab_viewer_read {
             return;
         }
         self.gitlab_viewer_read = true;
+        self.snapshot.viewer = None;
         let Some(found) = self
             .gitlab_token
             .as_ref()
@@ -70,7 +72,9 @@ impl Worker {
             cancelled.load(Ordering::Relaxed)
         });
         self.gitlab_token = Some((instance.to_owned(), token));
+        // The reader of a token replaced or gone is no longer this one.
         self.gitlab_viewer_read = false;
+        self.snapshot.viewer = None;
     }
 
     fn read_gitlab(
