@@ -22,7 +22,25 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
             }
             texts(&popover.content, found);
         }
+        Node::List(list) => {
+            for row in &list.rows {
+                texts(row, found);
+            }
+        }
         _ => {}
+    }
+}
+
+fn has_list(node: &Node, id: &str) -> bool {
+    match node {
+        Node::List(list) => list.id == id,
+        Node::Stack(stack) => stack.children.iter().any(|c| has_list(c, id)),
+        Node::Split(split) => split
+            .panes
+            .iter()
+            .flat_map(|p| &p.children)
+            .any(|c| has_list(c, id)),
+        _ => false,
     }
 }
 
@@ -111,6 +129,14 @@ fn fleet_table_switches_between_one_two_and_three_rows_per_agent() {
     };
 
     // Default: 1 row per agent, with top-bar 1 / 2 / 3 selector buttons.
+    let table_view = workspace
+        .slot("fleet_table")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing fleet_table view"));
+    assert!(
+        has_list(table_view, "fleet-rows"),
+        "expected fleet_table to virtualize agent rows with ui.list"
+    );
     let one = collect(&workspace);
     for expected in [
         "FLEET TABLE",

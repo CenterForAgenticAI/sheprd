@@ -153,60 +153,72 @@ return mod {
 		end
 		local active_host = if state.host and by_host[state.host] then state.host else (selected_host or order[1])
 
-		local host_rows = {}
-		for _, id in ipairs(order) do
+		local function host_row_height(i)
+			local h = by_host[order[i]]
+			local load = h and h.load
+			local has_load = load and (type(load.cpu) == "number" or type(load.memory) == "number")
+			return if has_load then 82 else 64
+		end
+
+		local function render_host_row(i)
+			local id = order[i]
 			local h = by_host[id]
 			local sel = id == active_host
 			local load = h.load
 			local cpu_txt = if load and type(load.cpu) == "number" then `CPU {math.floor(load.cpu + 0.5)}%` else nil
 			local mem_txt = if load and type(load.memory) == "number" then `MEM {math.floor(load.memory + 0.5)}%` else nil
 			local backends_tag = if #h.backend_list > 1 then table.concat(h.backend_list, "·") else nil
-			table.insert(host_rows, ui.column {
+			return ui.column {
+				key = `host_{i}`,
+				grow = true,
 				gap = "none",
-				shrink = false,
-				cursor = "pointer",
-				msg = { host = id },
-				style = {
-					padding = { x = 9, y = 8 },
-					radius = 10,
-					border = "all",
-					border_color = if sel then theme.accent else theme.active,
-					background = if sel then theme.active else theme.surface,
-				},
-				ui.row {
-					align = "center",
-					gap = "small",
-					ui.row {
-						width = 7,
-						height = 7,
-						shrink = false,
-						style = {
-							radius = 4,
-							background = if h.connected then (theme.success or "#22c55e") else theme.muted,
-						},
+				style = { padding = { bottom = 6 } },
+				ui.column {
+					grow = true,
+					gap = "none",
+					msg = { host = id },
+					style = {
+						padding = { x = 9, y = 8 },
+						radius = 10,
+						border = "all",
+						border_color = if sel then theme.accent else theme.active,
+						background = if sel then theme.active else theme.surface,
 					},
-					ui.text { h.label, weight = "bold", truncate = true },
+					ui.row {
+						align = "center",
+						gap = "small",
+						ui.row {
+							width = 7,
+							height = 7,
+							shrink = false,
+							style = {
+								radius = 4,
+								background = if h.connected then (theme.success or "#22c55e") else theme.muted,
+							},
+						},
+						ui.text { h.label, weight = "bold", truncate = true },
+					},
+					if cpu_txt or mem_txt then ui.row {
+						gap = "small",
+						style = { padding = { top = 3 } },
+						if cpu_txt then ui.text { cpu_txt, size = "small", tone = "muted", style = { color = load.cpu_color } } else false,
+						if mem_txt then ui.text { mem_txt, size = "small", tone = "muted", style = { color = load.memory_color } } else false,
+					} else false,
+					ui.row {
+						gap = "small",
+						style = { padding = { top = 3 } },
+						ui.text { `{#h.items} wt`, size = "small", tone = "muted" },
+						if backends_tag then ui.text { backends_tag, size = "small", tone = "muted" } else false,
+						if h.blocked > 0 then ui.text { `{h.blocked} blocked`, size = "small", weight = "bold", style = { color = theme.danger } } else false,
+						if h.working > 0 then ui.text { `{h.working} live`, size = "small", weight = "semibold", style = { color = theme.warning } } else false,
+						if h.done > 0 then ui.text { `{h.done} done`, size = "small", style = { color = theme.success } } else false,
+					},
 				},
-				if cpu_txt or mem_txt then ui.row {
-					gap = "small",
-					style = { padding = { top = 3 } },
-					if cpu_txt then ui.text { cpu_txt, size = "small", tone = "muted", style = { color = load.cpu_color } } else false,
-					if mem_txt then ui.text { mem_txt, size = "small", tone = "muted", style = { color = load.memory_color } } else false,
-				} else false,
-				ui.row {
-					gap = "small",
-					style = { padding = { top = 3 } },
-					ui.text { `{#h.items} wt`, size = "small", tone = "muted" },
-					if backends_tag then ui.text { backends_tag, size = "small", tone = "muted" } else false,
-					if h.blocked > 0 then ui.text { `{h.blocked} blocked`, size = "small", weight = "bold", style = { color = theme.danger } } else false,
-					if h.working > 0 then ui.text { `{h.working} live`, size = "small", weight = "semibold", style = { color = theme.warning } } else false,
-					if h.done > 0 then ui.text { `{h.done} done`, size = "small", style = { color = theme.success } } else false,
-				},
-			})
+			}
 		end
 
 		local agents_by_ws = index_agents(sheprd)
-		local wt_rows = {}
+		local wt_items = {}
 		local chosen = active_host and by_host[active_host]
 		local active_backend = if chosen and state.backend ~= "all" and chosen.backend_set[state.backend] then state.backend else "all"
 		if chosen then
@@ -219,57 +231,70 @@ return mod {
 					or (state.mode == "worktrees" and ws.linked == true))
 					and (active_backend == "all" or ws.backend_label == active_backend)
 				if keep then
-					local title, used_note, is_quiet = smart_ws_title(ws, primary_agent)
-					local proj_label = ws.project_name or ws.repo
-					local st_col = (theme.status and theme.status[ws.agent_status]) or theme.muted
-					table.insert(wt_rows, ui.column {
-						gap = "none",
-						shrink = false,
-						cursor = "pointer",
-						msg = { focus_workspace = ws.id, endpoint = ws.endpoint or chosen.id },
-						to = SHEPRD,
-						context = { menu = "workspace", workspace = ws.id, endpoint = ws.endpoint or chosen.id },
-						style = {
-							padding = { x = 10, y = 8 },
-							radius = 10,
-							border = "all",
-							border_color = if ws.focused then theme.accent elseif ws.agent_status == "blocked" then theme.danger else theme.active,
-							background = if ws.focused then theme.active else theme.surface,
-						},
-						ui.row {
-							align = "center",
-							gap = "small",
-							ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
-							if proj_label and proj_label ~= "" and proj_label ~= title then
-								ui.text { proj_label, size = "small", weight = "semibold", tone = "muted", truncate = true }
-							else false,
-							ui.spacer(),
-							if ag and ag.count > 1 then ui.text { `{ag.count}×`, size = "small", tone = "muted" } else false,
-							if ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
-						},
-						ui.text {
-							title,
-							size = if is_quiet then "small" else nil,
-							weight = if is_quiet then "medium" else "bold",
-							tone = if is_quiet then "muted" else nil,
-							truncate = true,
-							style = { padding = { top = 2 } },
-						},
-						ui.row {
-							style = { padding = { top = 3 } },
-							meta_row {
-								ws = ws,
-								agent = primary_agent,
-								multi = false,
-								show_host = false,
-								theme = theme,
-								show_pr = false,
-								skip_note = used_note,
-							},
-						},
-					})
+					table.insert(wt_items, { ws = ws, ag = ag, primary_agent = primary_agent })
 				end
 			end
+		end
+
+		local function render_wt_row(i)
+			local entry = wt_items[i]
+			local ws = entry.ws
+			local ag = entry.ag
+			local primary_agent = entry.primary_agent
+			local title, used_note, is_quiet = smart_ws_title(ws, primary_agent)
+			local proj_label = ws.project_name or ws.repo
+			local st_col = (theme.status and theme.status[ws.agent_status]) or theme.muted
+			return ui.column {
+				key = `hwt_{i}`,
+				grow = true,
+				gap = "none",
+				style = { padding = { bottom = 6 } },
+				ui.column {
+					grow = true,
+					gap = "none",
+					msg = { focus_workspace = ws.id, endpoint = ws.endpoint or chosen.id },
+					to = SHEPRD,
+					context = { menu = "workspace", workspace = ws.id, endpoint = ws.endpoint or chosen.id },
+					style = {
+						padding = { x = 10, y = 8 },
+						radius = 10,
+						border = "all",
+						border_color = if ws.focused then theme.accent elseif ws.agent_status == "blocked" then theme.danger else theme.active,
+						background = if ws.focused then theme.active else theme.surface,
+					},
+					ui.row {
+						align = "center",
+						gap = "small",
+						ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
+						if proj_label and proj_label ~= "" and proj_label ~= title then
+							ui.text { proj_label, size = "small", weight = "semibold", tone = "muted", truncate = true }
+						else false,
+						ui.spacer(),
+						if ag and ag.count > 1 then ui.text { `{ag.count}×`, size = "small", tone = "muted" } else false,
+						if ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
+					},
+					ui.text {
+						title,
+						size = if is_quiet then "small" else nil,
+						weight = if is_quiet then "medium" else "bold",
+						tone = if is_quiet then "muted" else nil,
+						truncate = true,
+						style = { padding = { top = 2 } },
+					},
+					ui.row {
+						style = { padding = { top = 3 } },
+						meta_row {
+							ws = ws,
+							agent = primary_agent,
+							multi = false,
+							show_host = false,
+							theme = theme,
+							show_pr = false,
+							skip_note = used_note,
+						},
+					},
+				},
+			}
 		end
 
 		local function mode_btn(id, label)
@@ -277,7 +302,6 @@ return mod {
 			return ui.row {
 				grow = true,
 				justify = "center",
-				cursor = "pointer",
 				msg = { mode = id },
 				style = { padding = { x = 6, y = 4 }, radius = 7, background = if on then theme.surface else nil },
 				ui.text { label, size = "small", weight = if on then "bold" else nil, tone = if on then nil else "muted" },
@@ -302,9 +326,15 @@ return mod {
 						ui.spacer(),
 						ui.text { `{#order}`, size = "small", tone = "muted" },
 					},
-					ui.column { grow = true, scroll = true, gap = "small", style = { padding = { bottom = 8 } }, table.unpack(host_rows) },
+					ui.list {
+						id = "hd-hosts",
+						grow = true,
+						count = #order,
+						row_height = host_row_height,
+						row = render_host_row,
+						style = { padding = { bottom = 8 } },
+					},
 					ui.row {
-						cursor = "pointer",
 						msg = { devices_overview = true },
 						to = SHEPRD,
 						justify = "center",
@@ -326,7 +356,7 @@ return mod {
 						ui.text { (chosen and chosen.label) or "Host", weight = "bold", truncate = true },
 						if chosen then ui.badge { if chosen.connected then "Online" else "Offline" } else false,
 						ui.spacer(),
-						ui.text { `{#wt_rows}`, size = "small", tone = "muted" },
+						ui.text { `{#wt_items}`, size = "small", tone = "muted" },
 					},
 					ui.row {
 						gap = "none",
@@ -339,7 +369,6 @@ return mod {
 						local chips = {
 							ui.row {
 								shrink = false,
-								cursor = "pointer",
 								msg = { backend = "all" },
 								style = {
 									padding = { x = 7, y = 2 },
@@ -355,7 +384,6 @@ return mod {
 							local on = active_backend == b
 							table.insert(chips, ui.row {
 								shrink = false,
-								cursor = "pointer",
 								msg = { backend = b },
 								style = {
 									padding = { x = 7, y = 2 },
@@ -369,7 +397,13 @@ return mod {
 						end
 						return ui.row { scroll = "x", gap = "small", shrink = false, table.unpack(chips) }
 					end)() else false,
-					ui.column { grow = true, scroll = true, gap = "small", table.unpack(wt_rows) },
+					ui.list {
+						id = "hd-worktrees",
+						grow = true,
+						count = #wt_items,
+						row_height = 84,
+						row = render_wt_row,
+					},
 				},
 			},
 		}

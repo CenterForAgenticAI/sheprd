@@ -22,6 +22,11 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
             }
             texts(&popover.content, found);
         }
+        Node::List(list) => {
+            for row in &list.rows {
+                texts(row, found);
+            }
+        }
         _ => {}
     }
 }
@@ -57,6 +62,10 @@ fn find_text_lines(node: &Node, needle: &str) -> Option<Option<u8>> {
             .iter()
             .find_map(|child| find_text_lines(child, needle))
             .or_else(|| find_text_lines(&popover.content, needle)),
+        Node::List(list) => list
+            .rows
+            .iter()
+            .find_map(|row| find_text_lines(row, needle)),
         _ => None,
     }
 }
@@ -74,12 +83,21 @@ fn has_icon(node: &Node, needle: &str) -> bool {
             popover.anchor.iter().any(|child| has_icon(child, needle))
                 || has_icon(&popover.content, needle)
         }
+        Node::List(list) => list.rows.iter().any(|row| has_icon(row, needle)),
         _ => false,
     }
 }
 
 fn scroll_column_keyed_children(node: &Node) -> Vec<String> {
     match node {
+        Node::List(list) => list
+            .rows
+            .iter()
+            .filter_map(|child| match child {
+                Node::Stack(s) => s.key.clone(),
+                _ => None,
+            })
+            .collect(),
         Node::Stack(stack) if stack.frame.scroll != moonframe::moonframe_core::Scroll::No => stack
             .children
             .iter()
@@ -97,6 +115,59 @@ fn scroll_column_keyed_children(node: &Node) -> Vec<String> {
             })
             .unwrap_or_default(),
         _ => Vec::new(),
+    }
+}
+
+fn find_list<'a>(node: &'a Node, id: &str) -> Option<&'a moonframe::moonframe_core::List> {
+    match node {
+        Node::List(list) if list.id == id => Some(list),
+        Node::Stack(stack) => stack.children.iter().find_map(|c| find_list(c, id)),
+        Node::Split(split) => split
+            .panes
+            .iter()
+            .flat_map(|p| &p.children)
+            .find_map(|c| find_list(c, id)),
+        _ => None,
+    }
+}
+
+fn count_pointer_and_popovers(node: &Node) -> (usize, usize) {
+    match node {
+        Node::Stack(stack) => {
+            let mut ptr = usize::from(stack.pointer.is_some());
+            let mut pop = 0;
+            for child in &stack.children {
+                let (c_ptr, c_pop) = count_pointer_and_popovers(child);
+                ptr += c_ptr;
+                pop += c_pop;
+            }
+            (ptr, pop)
+        }
+        Node::List(list) => list.rows.iter().fold((0, 0), |(p, q), row| {
+            let (rp, rq) = count_pointer_and_popovers(row);
+            (p + rp, q + rq)
+        }),
+        Node::Popover(popover) => {
+            let (mut p, mut q) = (0, 1);
+            for child in &popover.anchor {
+                let (cp, cq) = count_pointer_and_popovers(child);
+                p += cp;
+                q += cq;
+            }
+            let (cp, cq) = count_pointer_and_popovers(&popover.content);
+            (p + cp, q + cq)
+        }
+        Node::Split(split) => {
+            split
+                .panes
+                .iter()
+                .flat_map(|pane| &pane.children)
+                .fold((0, 0), |(p, q), child| {
+                    let (cp, cq) = count_pointer_and_popovers(child);
+                    (p + cp, q + cq)
+                })
+        }
+        _ => (0, 0),
     }
 }
 
@@ -349,6 +420,21 @@ fn three_pane_keeps_native_left_sidebar_and_shows_ios_style_scoped_agents() {
         .slot("settled_agents")
         .and_then(|s| s.view())
         .unwrap_or_else(|| panic!("missing settled_agents view"));
+    let list = find_list(agents_view, "settled-3p")
+        .unwrap_or_else(|| panic!("expected 3-pane agent feed to use virtualized ui.list"));
+    assert_eq!(
+        list.count, 4,
+        "expected virtualized list to contain all 4 active agents"
+    );
+    let (pointer_nodes, popover_nodes) = count_pointer_and_popovers(agents_view);
+    assert_eq!(
+        pointer_nodes, 0,
+        "3-pane agent cards must not attach pointer/hover Luau handlers that fire while scrolling"
+    );
+    assert_eq!(
+        popover_nodes, 0,
+        "closed context menus must not allocate ui.popover subtrees on every card"
+    );
     assert!(
         has_icon(agents_view, "pencil"),
         "expected drafted agent to show a pencil icon instead of Draft text"
@@ -513,6 +599,15 @@ fn three_pane_keeps_native_left_sidebar_and_shows_ios_style_scoped_agents() {
         )]),
     );
     workspace.flush();
+    let menu_view = workspace
+        .slot("settled_agents")
+        .and_then(|s| s.view())
+        .unwrap_or_else(|| panic!("missing settled_agents view with open menu"));
+    assert_eq!(
+        count_pointer_and_popovers(menu_view).1,
+        1,
+        "opening a context menu should construct a popover only for the targeted card"
+    );
     workspace.send(
         "settled_agents",
         "settled_agents",

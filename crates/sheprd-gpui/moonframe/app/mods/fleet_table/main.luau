@@ -170,7 +170,7 @@ return mod {
 			ws_by[`{ws.endpoint or "local"}/{ws.id}`] = ws
 		end
 
-		local rows = {}
+		local filtered = {}
 		for _, a in sheprd.agents or {} do
 			local ws = ws_by[`{a.endpoint or "local"}/{a.workspace or ""}`]
 			local proj = (ws and ws.project_name) or a.project_name or (ws and ws.repo) or "—"
@@ -189,136 +189,166 @@ return mod {
 			local ok_s = state.status == "all" or st == state.status
 
 			if ok_q and ok_s then
-				local st_col = (theme.status and theme.status[st]) or theme.muted
-				local primary_row = ui.row {
+				table.insert(filtered, {
+					a = a,
+					ws = ws,
+					proj = proj,
+					title = title,
+					harness = harness,
+					raw_branch = raw_branch,
+					random_branch = random_branch,
+					branch_display = branch_display,
+					base_host = base_host,
+					backend_raw = backend_raw,
+					host = host,
+					st = st,
+				})
+			end
+		end
+
+		local function render_row(i)
+			local r = filtered[i]
+			local a = r.a
+			local ws = r.ws
+			local proj = r.proj
+			local title = r.title
+			local harness = r.harness
+			local raw_branch = r.raw_branch
+			local random_branch = r.random_branch
+			local branch_display = r.branch_display
+			local base_host = r.base_host
+			local backend_raw = r.backend_raw
+			local host = r.host
+			local st = r.st
+			local st_col = (theme.status and theme.status[st]) or theme.muted
+			local primary_row = ui.row {
+				align = "center",
+				gap = "small",
+				shrink = false,
+				ui.row { width = 92, shrink = false, align = "center", gap = "small",
+					ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
+					ui.text { st, size = "small", weight = "semibold", style = { color = st_col } },
+				},
+				ui.row { width = 124, shrink = false, ui.text { proj, size = "small", weight = "semibold", truncate = true } },
+				ui.row {
+					grow = true,
+					align = "center",
+					gap = "small",
+					if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,
+					ui.row { grow = true, ui.text { title, size = "small", weight = if a.unread or a.focused then "bold" else nil, truncate = true } },
+					if a.drafted then ui.text { "Draft", size = "small", weight = "semibold", style = { color = theme.accent } } else false,
+				},
+				ui.row {
+					width = 180,
+					shrink = false,
+					ui.text { branch_display, size = "small", tone = "muted", truncate = true, style = if random_branch then { opacity = 0.45 } else nil },
+				},
+				ui.row { width = 100, shrink = false, ui.text { harness, size = "small", tone = "muted", truncate = true } },
+				ui.row { width = 80, shrink = false, ui.text { host, size = "small", tone = "muted", truncate = true } },
+				ui.row { width = 120, shrink = false, gap = "small", align = "center",
+					if ws and ws.added then ui.text { fmt_diff(ws.added, "+"), size = "small", style = { color = theme.added or theme.success } } elseif ws and ws.dirty then ui.text { "● dirty", size = "small", style = { color = theme.warning } } else ui.text { "—", size = "small", tone = "muted" },
+					if ws and ws.removed then ui.text { fmt_diff(ws.removed, "-"), size = "small", style = { color = theme.removed or theme.danger } } else false,
+					if ws and type(ws.ahead) == "number" and ws.ahead > 0 then ui.text { `↑{ws.ahead}`, size = "small", tone = "muted" } else false,
+				},
+				ui.row { width = 72, shrink = false, justify = "end",
+					if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else ui.text { "—", size = "small", tone = "muted" },
+				},
+			}
+
+			local row_children = { primary_row }
+			if row_lines >= 2 then
+				local line2_text, line3_text = secondary_lines(a, ws, title, harness, proj)
+				local state_sub = if a.state and a.state ~= "" and string.lower(a.state) ~= st then a.state
+					elseif ws and ws.linked then "worktree"
+					else "main"
+				local ws_lbl = (ws and ws.label) or a.workspace_label or ""
+				local clean_tab = if a.tab and not is_redundant_with(a.tab, title, harness) then a.tab else nil
+				local proj_sub = if ws_lbl ~= "" and ws_lbl ~= proj and not is_random_slug(ws_lbl) and not is_redundant_with(ws_lbl, title, harness) then ws_lbl
+					elseif clean_tab then clean_tab
+					else ""
+				local branch_sub = git_sub_label(ws, raw_branch, random_branch)
+				local harness_sub = backend_raw or (if a.core then "H2" else "H1")
+				local host_sub = if a.endpoint and a.endpoint ~= "" and string.lower(a.endpoint) ~= string.lower(base_host) then a.endpoint else ""
+				local flags = {}
+				if a.unread then table.insert(flags, "unread") end
+				if a.drafted then table.insert(flags, "draft") end
+				if ws and ws.muted then table.insert(flags, "muted") end
+				if ws and ws.dormant then table.insert(flags, "dormant") end
+				if ws and ws.teleported then table.insert(flags, "teleported") end
+				local flag_text = table.concat(flags, " · ")
+
+				table.insert(row_children, ui.row {
 					align = "center",
 					gap = "small",
 					shrink = false,
-					ui.row { width = 92, shrink = false, align = "center", gap = "small",
-						ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
-						ui.text { st, size = "small", weight = "semibold", style = { color = st_col } },
+					style = { opacity = 0.82 },
+					ui.row { width = 92, shrink = false, ui.text { state_sub, size = "small", tone = "muted", truncate = true } },
+					ui.row { width = 124, shrink = false, ui.text { proj_sub, size = "small", tone = "muted", truncate = true } },
+					ui.row { grow = true, ui.text { line2_text, size = "small", tone = "muted", truncate = true } },
+					ui.row { width = 180, shrink = false, ui.text { branch_sub, size = "small", tone = "muted", truncate = true } },
+					ui.row { width = 100, shrink = false, ui.text { harness_sub, size = "small", tone = "muted", truncate = true } },
+					ui.row { width = 80, shrink = false, ui.text { host_sub, size = "small", tone = "muted", truncate = true } },
+					ui.row { width = 192, shrink = false, justify = "end",
+						ui.text { flag_text, size = "small", tone = "muted", truncate = true },
 					},
-					ui.row { width = 124, shrink = false, ui.text { proj, size = "small", weight = "semibold", truncate = true } },
-					ui.row {
-						grow = true,
-						align = "center",
-						gap = "small",
-						if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,
-						ui.row { grow = true, ui.text { title, size = "small", weight = if a.unread or a.focused then "bold" else nil, truncate = true } },
-						if a.drafted then ui.text { "Draft", size = "small", weight = "semibold", style = { color = theme.accent } } else false,
-					},
-					ui.row {
-						width = 180,
-						shrink = false,
-						ui.text { branch_display, size = "small", tone = "muted", truncate = true, style = if random_branch then { opacity = 0.45 } else nil },
-					},
-					ui.row { width = 100, shrink = false, ui.text { harness, size = "small", tone = "muted", truncate = true } },
-					ui.row { width = 80, shrink = false, ui.text { host, size = "small", tone = "muted", truncate = true } },
-					ui.row { width = 120, shrink = false, gap = "small", align = "center",
-						if ws and ws.added then ui.text { fmt_diff(ws.added, "+"), size = "small", style = { color = theme.added or theme.success } } elseif ws and ws.dirty then ui.text { "● dirty", size = "small", style = { color = theme.warning } } else ui.text { "—", size = "small", tone = "muted" },
-						if ws and ws.removed then ui.text { fmt_diff(ws.removed, "-"), size = "small", style = { color = theme.removed or theme.danger } } else false,
-						if ws and type(ws.ahead) == "number" and ws.ahead > 0 then ui.text { `↑{ws.ahead}`, size = "small", tone = "muted" } else false,
-					},
-					ui.row { width = 72, shrink = false, justify = "end",
-						if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else ui.text { "—", size = "small", tone = "muted" },
-					},
-				}
+				})
 
-				local row_children = { primary_row }
-				if row_lines >= 2 then
-					local line2_text, line3_text = secondary_lines(a, ws, title, harness, proj)
-					local state_sub = if a.state and a.state ~= "" and string.lower(a.state) ~= st then a.state
-						elseif ws and ws.linked then "worktree"
-						else "main"
-					local ws_lbl = (ws and ws.label) or a.workspace_label or ""
-					local clean_tab = if a.tab and not is_redundant_with(a.tab, title, harness) then a.tab else nil
-					local proj_sub = if ws_lbl ~= "" and ws_lbl ~= proj and not is_random_slug(ws_lbl) and not is_redundant_with(ws_lbl, title, harness) then ws_lbl
-						elseif clean_tab then clean_tab
+				if row_lines >= 3 then
+					local focus_sub = if a.focused then "focused"
+						elseif a.unread then "new reply"
+						elseif ws and ws.dirty then "uncommitted"
 						else ""
-					local branch_sub = git_sub_label(ws, raw_branch, random_branch)
-					local harness_sub = backend_raw or (if a.core then "H2" else "H1")
-					local host_sub = if a.endpoint and a.endpoint ~= "" and string.lower(a.endpoint) ~= string.lower(base_host) then a.endpoint else ""
-					local flags = {}
-					if a.unread then table.insert(flags, "unread") end
-					if a.drafted then table.insert(flags, "draft") end
-					if ws and ws.muted then table.insert(flags, "muted") end
-					if ws and ws.dormant then table.insert(flags, "dormant") end
-					if ws and ws.teleported then table.insert(flags, "teleported") end
-					local flag_text = table.concat(flags, " · ")
+					local backend_long = if backend_raw == "tmux" then "tmux"
+						elseif a.core then "Herdr 2"
+						else "Herdr 1"
+					local tab_or_backend = if clean_tab and clean_tab ~= proj_sub then `tab: {clean_tab}` else backend_long
+					local branch_line3 = if raw_branch ~= "" and raw_branch ~= branch_display and raw_branch ~= branch_sub then raw_branch
+						elseif ws and ws.shared_checkout then `shared ({ws.shared_checkout})`
+						else ""
+					local pane_sub = if a.pane and a.pane ~= "" then a.pane else ""
+					local diff_line3 = if ws and type(ws.behind) == "number" and ws.behind > 0 then `↓{ws.behind} behind`
+						elseif ws and ws.local_counts then "local diff"
+						else ""
 
 					table.insert(row_children, ui.row {
 						align = "center",
 						gap = "small",
 						shrink = false,
-						style = { opacity = 0.82 },
-						ui.row { width = 92, shrink = false, ui.text { state_sub, size = "small", tone = "muted", truncate = true } },
-						ui.row { width = 124, shrink = false, ui.text { proj_sub, size = "small", tone = "muted", truncate = true } },
-						ui.row { grow = true, ui.text { line2_text, size = "small", tone = "muted", truncate = true } },
-						ui.row { width = 180, shrink = false, ui.text { branch_sub, size = "small", tone = "muted", truncate = true } },
-						ui.row { width = 100, shrink = false, ui.text { harness_sub, size = "small", tone = "muted", truncate = true } },
-						ui.row { width = 80, shrink = false, ui.text { host_sub, size = "small", tone = "muted", truncate = true } },
+						style = { opacity = 0.66 },
+						ui.row { width = 92, shrink = false, ui.text { focus_sub, size = "small", tone = "muted", truncate = true } },
+						ui.row { width = 124, shrink = false, ui.text { tab_or_backend, size = "small", tone = "muted", truncate = true } },
+						ui.row { grow = true, ui.text { line3_text, size = "small", tone = "muted", truncate = true } },
+						ui.row { width = 180, shrink = false, ui.text { branch_line3, size = "small", tone = "muted", truncate = true } },
+						ui.row { width = 100, shrink = false, ui.text { pane_sub, size = "small", tone = "muted", truncate = true } },
+						ui.row { width = 80, shrink = false, ui.text { "", size = "small", tone = "muted", truncate = true } },
 						ui.row { width = 192, shrink = false, justify = "end",
-							ui.text { flag_text, size = "small", tone = "muted", truncate = true },
+							ui.text { diff_line3, size = "small", tone = "muted", truncate = true },
 						},
 					})
-
-					if row_lines >= 3 then
-						local focus_sub = if a.focused then "focused"
-							elseif a.unread then "new reply"
-							elseif ws and ws.dirty then "uncommitted"
-							else ""
-						local backend_long = if backend_raw == "tmux" then "tmux"
-							elseif a.core then "Herdr 2"
-							else "Herdr 1"
-						local tab_or_backend = if clean_tab and clean_tab ~= proj_sub then `tab: {clean_tab}` else backend_long
-						local branch_line3 = if raw_branch ~= "" and raw_branch ~= branch_display and raw_branch ~= branch_sub then raw_branch
-							elseif ws and ws.shared_checkout then `shared ({ws.shared_checkout})`
-							else ""
-						local pane_sub = if a.pane and a.pane ~= "" then a.pane else ""
-						local diff_line3 = if ws and type(ws.behind) == "number" and ws.behind > 0 then `↓{ws.behind} behind`
-							elseif ws and ws.local_counts then "local diff"
-							else ""
-
-						table.insert(row_children, ui.row {
-							align = "center",
-							gap = "small",
-							shrink = false,
-							style = { opacity = 0.66 },
-							ui.row { width = 92, shrink = false, ui.text { focus_sub, size = "small", tone = "muted", truncate = true } },
-							ui.row { width = 124, shrink = false, ui.text { tab_or_backend, size = "small", tone = "muted", truncate = true } },
-							ui.row { grow = true, ui.text { line3_text, size = "small", tone = "muted", truncate = true } },
-							ui.row { width = 180, shrink = false, ui.text { branch_line3, size = "small", tone = "muted", truncate = true } },
-							ui.row { width = 100, shrink = false, ui.text { pane_sub, size = "small", tone = "muted", truncate = true } },
-							ui.row { width = 80, shrink = false, ui.text { "", size = "small", tone = "muted", truncate = true } },
-							ui.row { width = 192, shrink = false, justify = "end",
-								ui.text { diff_line3, size = "small", tone = "muted", truncate = true },
-							},
-						})
-					end
 				end
-
-				table.insert(rows, ui.column {
-					gap = "none",
-					shrink = false,
-					cursor = "pointer",
-					msg = { open_agent = { pane = a.pane, endpoint = a.endpoint } },
-					style = {
-						gap = if row_lines > 1 then 2 else 0,
-						padding = { x = 12, y = if row_lines == 3 then 8 else 7 },
-						background = if a.focused then theme.active else nil,
-						border = "bottom",
-						border_color = theme.active,
-					},
-					table.unpack(row_children),
-				})
 			end
+
+			return ui.column {
+				key = `fl_{i}`,
+				grow = true,
+				gap = "none",
+				msg = { open_agent = { pane = a.pane, endpoint = a.endpoint } },
+				style = {
+					gap = if row_lines > 1 then 2 else 0,
+					padding = { x = 12, y = if row_lines == 3 then 8 else 7 },
+					background = if a.focused then theme.active else nil,
+					border = "bottom",
+					border_color = theme.active,
+				},
+				table.unpack(row_children),
+			}
 		end
+		local row_h = if row_lines == 1 then 34 elseif row_lines == 2 then 54 else 74
 
 		local function pill(id, lbl)
 			local on = state.status == id
 			return ui.row {
 				shrink = false,
-				cursor = "pointer",
 				msg = { status = id },
 				style = { padding = { x = 9, y = 4 }, radius = 7, background = if on then theme.accent else theme.surface, border = "all", border_color = if on then theme.accent else theme.active },
 				ui.text { lbl, size = "small", weight = "semibold", style = { color = if on then theme.on_accent else theme.foreground } },
@@ -329,7 +359,6 @@ return mod {
 			local on = row_lines == n
 			return ui.row {
 				shrink = false,
-				cursor = "pointer",
 				msg = { row_lines = n },
 				tooltip = if n == 1 then "1 row per agent (compact)"
 					elseif n == 2 then "2 rows per agent (with context)"
@@ -373,7 +402,7 @@ return mod {
 					row_pill(3),
 				},
 				ui.spacer(),
-				ui.text { `{#rows} rows`, size = "small", tone = "muted" },
+				ui.text { `{#filtered} rows`, size = "small", tone = "muted" },
 			},
 			ui.row {
 				align = "center",
@@ -389,7 +418,13 @@ return mod {
 				ui.row { width = 120, shrink = false, ui.text { "DIFF", size = "small", tone = "muted", weight = "semibold" } },
 				ui.row { width = 72, shrink = false, justify = "end", ui.text { "PR", size = "small", tone = "muted", weight = "semibold" } },
 			},
-			ui.column { grow = true, scroll = true, gap = "none", table.unpack(rows) },
+			ui.list {
+				id = "fleet-rows",
+				grow = true,
+				count = #filtered,
+				row_height = row_h,
+				row = render_row,
+			},
 		}
 	end,
 }

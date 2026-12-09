@@ -25,7 +25,25 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
             }
             texts(&popover.content, found);
         }
+        Node::List(list) => {
+            for row in &list.rows {
+                texts(row, found);
+            }
+        }
         _ => {}
+    }
+}
+
+fn has_list(node: &Node, id: &str) -> bool {
+    match node {
+        Node::List(list) => list.id == id,
+        Node::Stack(stack) => stack.children.iter().any(|c| has_list(c, id)),
+        Node::Split(split) => split
+            .panes
+            .iter()
+            .flat_map(|p| &p.children)
+            .any(|c| has_list(c, id)),
+        _ => false,
     }
 }
 
@@ -762,6 +780,10 @@ fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_s
         .slot("project_dock")
         .and_then(|slot| slot.view())
         .unwrap_or_else(|| panic!("missing project_dock view"));
+    assert!(
+        has_list(dock_view, "pd-projects") && has_list(dock_view, "pd-worktrees"),
+        "expected project_dock columns to use virtualized ui.list"
+    );
     let mut dock_texts = Vec::new();
     texts(dock_view, &mut dock_texts);
     assert!(
@@ -919,6 +941,10 @@ fn host_dock_and_host_matrix_keep_hosts_separate_even_when_merge_hosts_is_on() {
         .slot("host_dock")
         .and_then(|slot| slot.view())
         .unwrap_or_else(|| panic!("missing host_dock view"));
+    assert!(
+        has_list(dock_view, "hd-hosts") && has_list(dock_view, "hd-worktrees"),
+        "expected host_dock columns to use virtualized ui.list"
+    );
     let mut dock_texts = Vec::new();
     texts(dock_view, &mut dock_texts);
     assert!(

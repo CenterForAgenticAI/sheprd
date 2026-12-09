@@ -10,18 +10,35 @@
 local SHEPRD = "provider:sheprd"
 local meta_row = use "sheprd-meta-row"
 
-local function card_context_menu(props, child)
-	local theme = props.theme
+local ACTIVE_MENU_ITEMS = {
+	{ id = "settle", label = "Settle", icon = "check" },
+	{ id = "reveal", label = "Show in Spaces", icon = "folder" },
+	{ id = "open", label = "Open Agent", icon = "external-link" },
+	"separator",
+	{ id = "pane_menu", label = "Agent Actions…", icon = "ellipsis" },
+}
+
+local SETTLED_MENU_ITEMS = {
+	{ id = "wake", label = "Move to Active", icon = "arrow-up" },
+	{ id = "reveal", label = "Show in Spaces", icon = "folder" },
+	{ id = "open", label = "Open Agent", icon = "external-link" },
+	"separator",
+	{ id = "pane_menu", label = "Agent Actions…", icon = "ellipsis" },
+}
+
+local function card_context_menu(open: boolean, theme, ctx, items, child)
+	-- Fast path: skip building the popover and menu items until right-clicked
+	-- so scrolling never allocates hundreds of closed menu nodes.
+	if not open then
+		return ui.column { grow = true, gap = "none", context = ctx, child }
+	end
 	local rows = {}
-	for _, entry in ipairs(props.items or {}) do
+	for _, entry in ipairs(items) do
 		if entry == "separator" then
 			table.insert(rows, ui.row { height = 1, shrink = false, style = { background = theme.active, margin = { y = 3 } } })
 		else
 			table.insert(rows, ui.row {
-				align = "center",
-				gap = "small",
-				shrink = false,
-				cursor = "pointer",
+				align = "center", gap = "small", shrink = false,
 				msg = { menu_pick = entry.id },
 				style = { padding = { x = 8, y = 5 }, radius = 6 },
 				if entry.icon then ui.icon { entry.icon, size = "small", tone = "muted" } else false,
@@ -30,7 +47,7 @@ local function card_context_menu(props, child)
 		end
 	end
 	return ui.popover {
-		open = props.open == true,
+		open = true,
 		dismiss = { close_menu = true },
 		side = "bottom",
 		align = "end",
@@ -39,21 +56,10 @@ local function card_context_menu(props, child)
 		keys = { escape = { close_menu = true } },
 		content = ui.column {
 			gap = "none",
-			style = {
-				padding = { x = 4, y = 4 },
-				radius = 9,
-				background = theme.surface,
-				border = "all",
-				border_color = theme.active,
-			},
+			style = { padding = { x = 4, y = 4 }, radius = 9, background = theme.surface, border = "all", border_color = theme.active },
 			table.unpack(rows),
 		},
-		ui.column {
-			grow = true,
-			gap = "none",
-			context = props.context,
-			child,
-		},
+		ui.column { grow = true, gap = "none", context = ctx, child },
 	}
 end
 
@@ -264,7 +270,6 @@ return mod {
 			sort = clamp_sort(previous and previous.sort),
 			menu_key = nil,
 			menu_target = nil,
-			last_hovered_ws = nil,
 		}
 	end,
 
@@ -278,10 +283,6 @@ return mod {
 				state.scope = nil
 				state.menu_key = nil
 				state.menu_target = nil
-				if state.last_hovered_ws ~= nil then
-					state.last_hovered_ws = nil
-					return state, { { to = SHEPRD, msg = { clear_reveal_workspace = true } } }
-				end
 			end
 		elseif msg.set_scope ~= nil then
 			if type(msg.set_scope) == "table" and msg.set_scope.kind and msg.set_scope.kind ~= "all" then
@@ -342,35 +343,17 @@ return mod {
 					{ to = SHEPRD, msg = { menu = "agent", pane = target.pane, endpoint = target.endpoint } },
 				}
 			end
-		elseif msg.card_hover then
-			local h = msg.card_hover
-			if msg.phase == "hover" then
-				local ws_id = `{h.endpoint or "local"}/{h.workspace or ""}`
-				if state.last_hovered_ws ~= ws_id then
-					state.last_hovered_ws = ws_id
-					return state, {
-						{ to = SHEPRD, msg = { reveal_workspace = h.workspace, endpoint = h.endpoint } },
-					}
-				end
-			elseif msg.phase == "leave" then
-				if state.last_hovered_ws ~= nil then
-					state.last_hovered_ws = nil
-					return state, { { to = SHEPRD, msg = { clear_reveal_workspace = true } } }
-				end
-			end
 		elseif msg.select_agent then
 			local pick = msg.select_agent
 			state.settled[pick.key] = nil
 			state.menu_key = nil
 			state.menu_target = nil
-			state.last_hovered_ws = nil
 			return state, {
 				{ to = SHEPRD, msg = { clear_reveal_workspace = true } },
 				{ to = SHEPRD, msg = { focus_pane = pick.pane, endpoint = pick.endpoint } },
 			}
 		elseif msg.focus_and_wake then
 			state.settled[msg.focus_and_wake.key] = nil
-			state.last_hovered_ws = nil
 			return state, {
 				{ to = SHEPRD, msg = { clear_reveal_workspace = true } },
 				{ to = SHEPRD, msg = { focus_pane = msg.focus_and_wake.pane, endpoint = msg.focus_and_wake.endpoint } },
@@ -397,7 +380,6 @@ return mod {
 			table.insert(chips, ui.row {
 				class = "mf-chip",
 				shrink = false,
-				cursor = "pointer",
 				msg = { project = "all" },
 				style = {
 					padding = { x = 8, y = 3 },
@@ -416,7 +398,6 @@ return mod {
 						align = "center",
 						gap = "small",
 						shrink = false,
-						cursor = "pointer",
 						msg = { project = proj.id },
 						style = {
 							padding = { x = 7, y = 3 },
@@ -513,10 +494,80 @@ return mod {
 			end
 		end
 
-		local cards = {}
+		local entries = {}
 
 		if is_3p then
-			local function render_3p_card(item)
+			local sections = build_ios_sections(active_items, sort_mode)
+			for _, sec in ipairs(sections) do
+				if sec.title then
+					table.insert(entries, { kind = "section", sec = sec, height = 28 })
+				end
+				for _, item in ipairs(sec.items) do
+					local has_preview = item.preview ~= nil and item.preview ~= ""
+					local sub_text = if has_preview then `{item.host} · {item.preview}` else item.host
+					local title_rows = if #item.title <= 24 then 1 else 2
+					local sub_rows = if not has_preview then 1 elseif #sub_text <= 34 then 2 else 3
+					local height = 26 + title_rows * 19 + sub_rows * 16
+					table.insert(entries, {
+						kind = "card_3p",
+						item = item,
+						sub_text = sub_text,
+						sub_lines = if has_preview then 3 else 1,
+						height = height,
+					})
+				end
+			end
+		else
+			table.sort(active_items, function(a, b)
+				local pa = PRIORITY[a.agent.status or "unknown"] or 4
+				local pb = PRIORITY[b.agent.status or "unknown"] or 4
+				if pa ~= pb then return pa < pb end
+				if a.agent.unread ~= b.agent.unread then return a.agent.unread == true end
+				return a.title < b.title
+			end)
+			for _, item in ipairs(active_items) do
+				table.insert(entries, { kind = "card_2p", item = item, height = 82 })
+			end
+		end
+
+		if #entries == 0 then
+			table.insert(entries, {
+				kind = if scope and scope.kind == "workspace" then "empty_ws" else "empty",
+				height = if scope and scope.kind == "workspace" then 84 else 48,
+			})
+		end
+
+		-- Settled section (always shown in standalone; shown in 3-Pane when any settled items exist)
+		if (not is_3p) or #settled_items > 0 then
+			sort_newest_first(settled_items)
+			table.insert(entries, { kind = "settled_header", height = 36 })
+			if not state.settled_folded then
+				for _, item in ipairs(settled_items) do
+					table.insert(entries, {
+						kind = if is_3p then "settled_3p" else "settled_2p",
+						item = item,
+						height = 32,
+					})
+				end
+			end
+		end
+
+		local function render_entry(entry)
+			if entry.kind == "section" then
+				local sec = entry.sec
+				return ui.row {
+					key = plain_key("sec", sec.id),
+					align = "center",
+					gap = "small",
+					shrink = false,
+					style = { padding = { x = 12, top = 6, bottom = 2 } },
+					if sec.status then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = status_color(sec.status, theme, false) } } else false,
+					ui.text { sec.title, size = "small", weight = "semibold", tone = "muted", truncate = true },
+					ui.spacer(),
+					ui.text { tostring(#sec.items), size = "small", tone = "muted" },
+				}
+			elseif entry.kind == "card_3p" then
+				local item = entry.item
 				local a = item.agent
 				local st = a.status or "idle"
 				local is_blocked = st == "blocked"
@@ -524,14 +575,11 @@ return mod {
 				local muted_dot = st == "idle" and not a.unread
 				local border_col = if a.focused then theme.accent elseif is_blocked then (theme.danger or "#dc3545") else theme.active
 				local bg_col = if a.focused then theme.active else theme.surface
-
-				local sub_text = if item.preview and item.preview ~= "" then `{item.host} · {item.preview}` else item.host
 				local inner = ui.row {
 					class = "mf-agent-card",
+					grow = true,
 					align = "center",
 					gap = "small",
-					shrink = false,
-					cursor = "pointer",
 					msg = {
 						select_agent = {
 							pane = a.pane,
@@ -548,9 +596,8 @@ return mod {
 						radius = 9,
 						border = "all",
 						border_color = border_col,
-						padding = { x = 10, y = 8 },
+						padding = { x = 10, y = 7 },
 					},
-					-- Vertically centered simple color status dot
 					ui.row {
 						width = 8,
 						height = 8,
@@ -561,7 +608,6 @@ return mod {
 							opacity = if muted_dot then 0.4 else 1,
 						},
 					},
-					-- iOS-style layout: Title + time on top, muted `host · preview text` below (no worktree name)
 					ui.column {
 						grow = true,
 						gap = "none",
@@ -586,79 +632,28 @@ return mod {
 							} else false,
 						},
 						ui.text {
-							sub_text,
+							entry.sub_text,
 							size = "small",
 							tone = "muted",
-							lines = 3,
+							lines = entry.sub_lines,
 						},
 					},
 				}
-
-				local hover_wrapped = ui.column {
-					gap = "none",
-					shrink = false,
-					pointer = { card_hover = { endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id } },
-					hover = true,
-					inner,
-				}
-
 				return ui.column {
 					key = plain_key("ag", item.key),
+					grow = true,
 					gap = "none",
-					shrink = false,
-					card_context_menu({
-						open = state.menu_key == item.key,
-						theme = theme,
-						context = {
-							open_menu = {
-								key = item.key,
-								pane = a.pane,
-								endpoint = item.ep,
-								workspace = a.workspace,
-								project_id = item.proj_id,
-								settled = false,
-							},
-						},
-						items = {
-							{ id = "settle", label = "Settle", icon = "check" },
-							{ id = "reveal", label = "Show in Spaces", icon = "folder" },
-							{ id = "open", label = "Open Agent", icon = "external-link" },
-							"separator",
-							{ id = "pane_menu", label = "Agent Actions…", icon = "ellipsis" },
-						},
-					}, hover_wrapped),
+					style = { padding = { x = 8, y = 3 } },
+					card_context_menu(
+						state.menu_key == item.key,
+						theme,
+						{ open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = false } },
+						ACTIVE_MENU_ITEMS,
+						inner
+					),
 				}
-			end
-
-			local sections = build_ios_sections(active_items, sort_mode)
-			for _, sec in ipairs(sections) do
-				if sec.title then
-					table.insert(cards, ui.row {
-						key = plain_key("sec", sec.id),
-						align = "center",
-						gap = "small",
-						shrink = false,
-						style = { padding = { x = 4, top = 4, bottom = 2 } },
-						if sec.status then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = status_color(sec.status, theme, false) } } else false,
-						ui.text { sec.title, size = "small", weight = "semibold", tone = "muted", truncate = true },
-						ui.spacer(),
-						ui.text { tostring(#sec.items), size = "small", tone = "muted" },
-					})
-				end
-				for _, item in ipairs(sec.items) do
-					table.insert(cards, render_3p_card(item))
-				end
-			end
-		else
-			-- Standalone 2-Pane Settled Stream: unchanged card rendering
-			table.sort(active_items, function(a, b)
-				local pa = PRIORITY[a.agent.status or "unknown"] or 4
-				local pb = PRIORITY[b.agent.status or "unknown"] or 4
-				if pa ~= pb then return pa < pb end
-				if a.agent.unread ~= b.agent.unread then return a.agent.unread == true end
-				return a.title < b.title
-			end)
-			for _, item in ipairs(active_items) do
+			elseif entry.kind == "card_2p" then
+				local item = entry.item
 				local a = item.agent
 				local ws = item.ws
 				local st = a.status or "unknown"
@@ -666,68 +661,66 @@ return mod {
 				local is_blocked = st == "blocked"
 				local border_col = if a.focused then theme.accent elseif is_blocked then (theme.danger or "#dc3545") else theme.active
 				local bg_col = if a.focused then theme.active else theme.surface
-
-				table.insert(cards, ui.column {
-					class = "mf-agent-card",
+				return ui.column {
+					key = plain_key("ag2", item.key),
+					grow = true,
 					gap = "none",
-					shrink = false,
-					cursor = "pointer",
-					msg = { focus_pane = a.pane, endpoint = a.endpoint },
-					to = SHEPRD,
-					context = { menu = "agent", pane = a.pane, endpoint = a.endpoint },
-					style = {
-						background = bg_col,
-						radius = 10,
-						border = "all",
-						border_color = border_col,
-						padding = { x = 9, y = 7 },
+					style = { padding = { x = 8, y = 3 } },
+					ui.column {
+						class = "mf-agent-card",
+						grow = true,
+						gap = "none",
+						msg = { focus_pane = a.pane, endpoint = a.endpoint },
+						to = SHEPRD,
+						context = { menu = "agent", pane = a.pane, endpoint = a.endpoint },
+						style = {
+							background = bg_col,
+							radius = 10,
+							border = "all",
+							border_color = border_col,
+							padding = { x = 9, y = 7 },
+						},
+						ui.row {
+							align = "center",
+							gap = "small",
+							if ws and ws.repo_tile then ui.row { width = 7, height = 7, shrink = false, style = { radius = 2, background = ws.repo_tile.background } } else false,
+							ui.text { item.proj, size = "small", tone = "muted", weight = "semibold", truncate = true },
+							if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } elseif ws and ws.origin and ws.origin.identifier then ui.text { ws.origin.identifier, size = "small", weight = "semibold", style = { color = theme.accent } } else false,
+							ui.spacer(),
+							if st == "done" or st == "idle" then ui.row {
+								class = "mf-settle-btn",
+								msg = { settle = item.key },
+								tooltip = "Collapse into Settled",
+								style = { padding = { x = 5, y = 1 }, radius = 5, border = "all", border_color = theme.active, background = theme.sidebar },
+								ui.text { "Settle ✓", size = "small", tone = "muted" },
+							} else false,
+							ui.text { status_label(a), size = "small", weight = "semibold", style = { color = st_col } },
+						},
+						ui.row {
+							align = "center",
+							gap = "small",
+							style = { padding = { top = 2, bottom = 3 } },
+							if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,
+							ui.text { item.title, weight = "bold", truncate = true },
+						},
+						meta_row {
+							ws = ws,
+							agent = a,
+							multi = sheprd.multi == true,
+							theme = theme,
+							show_pr = false,
+							skip_note = item.used_note,
+						},
 					},
-					ui.row {
-						align = "center",
-						gap = "small",
-						if ws and ws.repo_tile then ui.row { width = 7, height = 7, shrink = false, style = { radius = 2, background = ws.repo_tile.background } } else false,
-						ui.text { item.proj, size = "small", tone = "muted", weight = "semibold", truncate = true },
-						if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } elseif ws and ws.origin and ws.origin.identifier then ui.text { ws.origin.identifier, size = "small", weight = "semibold", style = { color = theme.accent } } else false,
-						ui.spacer(),
-						if st == "done" or st == "idle" then ui.row {
-							class = "mf-settle-btn",
-							cursor = "pointer",
-							msg = { settle = item.key },
-							tooltip = "Collapse into Settled",
-							style = { padding = { x = 5, y = 1 }, radius = 5, border = "all", border_color = theme.active, background = theme.sidebar },
-							ui.text { "Settle ✓", size = "small", tone = "muted" },
-						} else false,
-						ui.text { status_label(a), size = "small", weight = "semibold", style = { color = st_col } },
-					},
-					ui.row {
-						align = "center",
-						gap = "small",
-						style = { padding = { top = 2, bottom = 3 } },
-						if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,
-						ui.text { item.title, weight = "bold", truncate = true },
-					},
-					meta_row {
-						ws = ws,
-						agent = a,
-						multi = sheprd.multi == true,
-						theme = theme,
-						show_pr = false,
-						skip_note = item.used_note,
-					},
-				})
-			end
-		end
-
-		if #cards == 0 then
-			if scope and scope.kind == "workspace" then
-				table.insert(cards, ui.column {
+				}
+			elseif entry.kind == "empty_ws" then
+				return ui.column {
 					align = "center",
 					gap = "small",
 					padding = "normal",
 					ui.text { "No active agents in this worktree", size = "small", tone = "muted" },
 					ui.row {
 						shrink = false,
-						cursor = "pointer",
 						msg = { focus_workspace = scope.workspace, endpoint = scope.endpoint },
 						to = SHEPRD,
 						style = {
@@ -739,103 +732,87 @@ return mod {
 						},
 						ui.text { "Open workspace", size = "small", weight = "semibold" },
 					},
-				})
-			else
-				table.insert(cards, ui.row {
+				}
+			elseif entry.kind == "empty" then
+				return ui.row {
 					padding = "normal",
 					justify = "center",
 					ui.text { "All clear — zero active agents match filter", size = "small", tone = "muted" },
-				})
-			end
-		end
-
-		-- Settled section (always shown in standalone; shown in 3-Pane when any settled items exist)
-		if (not is_3p) or #settled_items > 0 then
-			sort_newest_first(settled_items)
-			table.insert(cards, ui.row {
-				align = "center",
-				gap = "small",
-				cursor = "pointer",
-				msg = { toggle_settled_fold = true },
-				style = {
-					padding = { top = 10, bottom = 4, x = 4 },
-					margin = { top = 4 },
-					border = "top",
-					border_color = theme.active,
-				},
-				ui.text { "Settled", size = "small", weight = "semibold", tone = "muted" },
-				ui.spacer(),
-				ui.text { `{#settled_items} {if state.settled_folded then "▸" else "▾"}`, size = "small", tone = "muted" },
-			})
-
-			if not state.settled_folded then
-				for _, item in ipairs(settled_items) do
-					local a = item.agent
-					local ws = item.ws
-					if is_3p then
-						local row_el = ui.row {
-							class = "mf-settled-row",
-							align = "center",
-							gap = "small",
-							shrink = false,
-							cursor = "pointer",
-							msg = { focus_and_wake = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id } },
-							style = {
-								padding = { x = 8, y = 5 },
-								radius = 7,
-								background = if a.focused then theme.active else nil,
-							},
-							ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.muted, opacity = 0.45 } },
-							ui.row { grow = true, ui.text { item.title, size = "small", tone = if a.focused then nil else "muted", weight = if a.focused then "semibold" else nil, truncate = true } },
-							ui.text { item.host, size = "small", tone = "muted", style = { opacity = 0.65 } },
-						}
-						table.insert(cards, card_context_menu({
-							open = state.menu_key == item.key,
-							theme = theme,
-							context = {
-								open_menu = {
-									key = item.key,
-									pane = a.pane,
-									endpoint = item.ep,
-									workspace = a.workspace,
-									project_id = item.proj_id,
-									settled = true,
-								},
-							},
-							items = {
-								{ id = "wake", label = "Move to Active", icon = "arrow-up" },
-								{ id = "reveal", label = "Show in Spaces", icon = "folder" },
-								{ id = "open", label = "Open Agent", icon = "external-link" },
-								"separator",
-								{ id = "pane_menu", label = "Agent Actions…", icon = "ellipsis" },
-							},
-						}, ui.column {
-							gap = "none",
-							shrink = false,
-							pointer = { card_hover = { endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id } },
-							hover = true,
-							row_el,
-						}))
-					else
-						table.insert(cards, ui.row {
-							class = "mf-settled-row",
-							align = "center",
-							gap = "small",
-							shrink = false,
-							cursor = "pointer",
-							msg = { focus_and_wake = { key = item.key, pane = a.pane, endpoint = a.endpoint } },
-							context = { menu = "agent", pane = a.pane, endpoint = a.endpoint },
-							style = {
-								padding = { x = 8, y = 5 },
-								radius = 7,
-								background = if a.focused then theme.active else nil,
-							},
-							if ws and ws.repo_tile then ui.row { width = 6, height = 6, shrink = false, style = { radius = 2, background = ws.repo_tile.background } } else false,
-							ui.row { grow = true, ui.text { item.title, size = "small", tone = if a.focused then nil else "muted", weight = if a.focused then "semibold" else nil, truncate = true } },
-							ui.text { harness_name(a), size = "small", tone = "muted" },
-						})
-					end
-				end
+				}
+			elseif entry.kind == "settled_header" then
+				return ui.column {
+					key = "settled_header",
+					gap = "none",
+					style = { padding = { x = 8, top = 6, bottom = 2 } },
+					ui.row {
+						align = "center",
+						gap = "small",
+						msg = { toggle_settled_fold = true },
+						style = {
+							padding = { top = 8, bottom = 4, x = 4 },
+							border = "top",
+							border_color = theme.active,
+						},
+						ui.text { "Settled", size = "small", weight = "semibold", tone = "muted" },
+						ui.spacer(),
+						ui.text { `{#settled_items} {if state.settled_folded then "▸" else "▾"}`, size = "small", tone = "muted" },
+					},
+				}
+			elseif entry.kind == "settled_3p" then
+				local item = entry.item
+				local a = item.agent
+				local row_el = ui.row {
+					class = "mf-settled-row",
+					align = "center",
+					gap = "small",
+					shrink = false,
+					msg = { focus_and_wake = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id } },
+					style = {
+						padding = { x = 8, y = 5 },
+						radius = 7,
+						background = if a.focused then theme.active else nil,
+					},
+					ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.muted, opacity = 0.45 } },
+					ui.row { grow = true, ui.text { item.title, size = "small", tone = if a.focused then nil else "muted", weight = if a.focused then "semibold" else nil, truncate = true } },
+					ui.text { item.host, size = "small", tone = "muted", style = { opacity = 0.65 } },
+				}
+				return ui.column {
+					key = plain_key("set", item.key),
+					gap = "none",
+					style = { padding = { x = 8, y = 1 } },
+					card_context_menu(
+						state.menu_key == item.key,
+						theme,
+						{ open_menu = { key = item.key, pane = a.pane, endpoint = item.ep, workspace = a.workspace, project_id = item.proj_id, settled = true } },
+						SETTLED_MENU_ITEMS,
+						row_el
+					),
+				}
+			else
+				local item = entry.item
+				local a = item.agent
+				local ws = item.ws
+				return ui.column {
+					key = plain_key("set2", item.key),
+					gap = "none",
+					style = { padding = { x = 8, y = 1 } },
+					ui.row {
+						class = "mf-settled-row",
+						align = "center",
+						gap = "small",
+						shrink = false,
+						msg = { focus_and_wake = { key = item.key, pane = a.pane, endpoint = a.endpoint } },
+						context = { menu = "agent", pane = a.pane, endpoint = a.endpoint },
+						style = {
+							padding = { x = 8, y = 5 },
+							radius = 7,
+							background = if a.focused then theme.active else nil,
+						},
+						if ws and ws.repo_tile then ui.row { width = 6, height = 6, shrink = false, style = { radius = 2, background = ws.repo_tile.background } } else false,
+						ui.row { grow = true, ui.text { item.title, size = "small", tone = if a.focused then nil else "muted", weight = if a.focused then "semibold" else nil, truncate = true } },
+						ui.text { harness_name(a), size = "small", tone = "muted" },
+					},
+				}
 			end
 		end
 
@@ -843,7 +820,6 @@ return mod {
 			local on = sort_mode == id
 			return ui.row {
 				shrink = false,
-				cursor = "pointer",
 				msg = { set_sort = id },
 				style = {
 					padding = { x = 8, y = 3 },
@@ -884,7 +860,6 @@ return mod {
 				ui.row {
 					class = "mf-chip",
 					shrink = false,
-					cursor = "pointer",
 					msg = { toggle_unread = true },
 					tooltip = "Show unread & blocked only",
 					style = {
@@ -899,7 +874,6 @@ return mod {
 				ui.row {
 					class = "mf-chip",
 					shrink = false,
-					cursor = "pointer",
 					msg = { command = "new_worktree" },
 					to = SHEPRD,
 					tooltip = "New worktree + agent",
@@ -946,7 +920,6 @@ return mod {
 					},
 					ui.row {
 						shrink = false,
-						cursor = "pointer",
 						msg = { clear_scope = true, clear_seq = pick_seq },
 						tooltip = "Show all agents",
 						style = {
@@ -966,13 +939,14 @@ return mod {
 				style = { padding = { x = 8, bottom = 8 }, border = "bottom", border_color = theme.active },
 				table.unpack(chips),
 			},
-			-- Scrollable cards + Settled history
-			ui.column {
+			-- Virtualized scrollable cards + Settled history
+			ui.list {
+				id = if is_3p then "settled-3p" else "settled-2p",
 				grow = true,
-				scroll = true,
-				gap = "small",
-				padding = "small",
-				table.unpack(cards),
+				count = #entries,
+				row_height = function(i) return entries[i].height end,
+				row = function(i) return render_entry(entries[i]) end,
+				style = { padding = { y = 4 } },
 			},
 			-- Compact footer summary
 			ui.row {
