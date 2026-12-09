@@ -124,6 +124,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.components.JumpToLatestFab
 import org.sheprd.remote.ui.components.WorkingOrbit
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -573,6 +574,12 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
+                if (transcript != null) {
+                    JumpToLatestFab(
+                        listState = listState,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 8.dp),
+                    )
                 }
             }
 
