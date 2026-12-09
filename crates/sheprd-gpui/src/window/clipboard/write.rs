@@ -150,7 +150,7 @@ pub(crate) fn write_linux_ordered(
     });
     cx.spawn(async move |cx| {
         let raw = job.await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let (current, replay) = COORDINATOR.finish_external(ticket);
             if let Some(item) = replay {
                 cx.write_to_clipboard(item);
