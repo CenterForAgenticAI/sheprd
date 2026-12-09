@@ -98,3 +98,18 @@ async fn usage_routes_require_auth_and_serve_desktop_snapshot_with_refresh() {
         }
     );
 }
+
+#[tokio::test]
+async fn usage_activity_requires_auth_and_checks_its_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    let (status, _, _) = send(&state, get("/api/v2/usage/activity?range=7d")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, token) = signed_in(&state, 1);
+    let (status, _, _) = send(
+        &state,
+        terminal::authorized(get("/api/v2/usage/activity?range=1y"), &token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

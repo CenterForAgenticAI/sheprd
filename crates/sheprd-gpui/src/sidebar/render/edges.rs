@@ -1,6 +1,11 @@
 //! The sidebar's resizable edges: its width on the end edge, and the split
 //! between the spaces and agents sections.
-use super::super::{DEVICE_FOOTER_HEIGHT, SidebarDrag, sidebar_width};
+use super::super::{
+    DEVICE_FOOTER_HEIGHT, SidebarDrag,
+    device_drag::DeviceDrop,
+    reorder::{self, MoveBlock},
+    sidebar_width,
+};
 use crate::{SheprdWindow, config::Theme, direction::Logical, panel_resize::Grip};
 use gpui::{prelude::*, *};
 
@@ -101,5 +106,78 @@ impl SheprdWindow {
                 ),
         )
         .dragging(matches!(self.sidebar_drag, Some(SidebarDrag::Width { .. })))
+    }
+
+    /// Captures pointer motion and release globally across the sidebar for
+    /// resize handles and workspace/device/tab drags.
+    pub(super) fn sidebar_drag_overlay(
+        view: WeakEntity<Self>,
+        drop_rows: Vec<(usize, usize, Pixels)>,
+        drop_requests: Vec<Option<MoveBlock>>,
+        drop_dragged: usize,
+        device_drop: Option<DeviceDrop>,
+    ) -> AnyElement {
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let moving = view.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = moving.update(cx, |this, cx| {
+                            let scroll = this.sidebar_scroll[0].clone();
+                            if this.move_nested_tab_drag(
+                                event.position,
+                                event.pressed_button == Some(MouseButton::Left),
+                                cx,
+                            ) || this.move_workspace_drag(
+                                event.position,
+                                event.pressed_button == Some(MouseButton::Left),
+                                |lift| {
+                                    reorder::resolve(
+                                        &drop_rows,
+                                        &drop_requests,
+                                        drop_dragged,
+                                        &scroll,
+                                        lift,
+                                    )
+                                },
+                                cx,
+                            ) || this.move_device_drag(
+                                event.position,
+                                event.pressed_button == Some(MouseButton::Left),
+                                device_drop.as_ref(),
+                                cx,
+                            ) {
+                                cx.stop_propagation();
+                            } else if let Some(drag) = this.sidebar_drag {
+                                this.follow_sidebar_edge(drag, event.position, bounds, window);
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+                let released = view.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        let _ = released.update(cx, |this, cx| {
+                            if this.release_nested_tab_drag(event.position, cx)
+                                || this.release_workspace_drag(cx)
+                                || this.release_device_drag(cx)
+                            {
+                                cx.stop_propagation();
+                            } else if this.sidebar_drag.take().is_some() {
+                                this.save_chrome();
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+        .into_any_element()
     }
 }

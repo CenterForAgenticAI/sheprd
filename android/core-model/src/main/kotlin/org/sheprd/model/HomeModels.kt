@@ -32,11 +32,20 @@ data class Home(
     @SerialName("shortcuts_ms") val shortcutsMs: Long? = null,
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
     val machines: List<Machine> = emptyList(),
+    val displays: List<Display> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
 
     fun machineFor(pane: String, workspaceId: String?): Machine? =
         machines.firstOrNull { pane in it.panes }
+            ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
+
+    fun displayFor(pane: String): Display? =
+        displays.firstOrNull { pane in it.panes }
+
+    fun liveTargetFor(pane: String, workspaceId: String?): Machine? =
+        machines.firstOrNull { pane in it.panes }
+            ?: displayFor(pane)?.asLiveMachine()
             ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
 
     @Serializable
@@ -50,8 +59,41 @@ data class Home(
         val workspaces: List<String> = emptyList(),
         @SerialName("action_seq") val actionSeq: Long = 0L,
         @SerialName("last_action") val lastAction: String? = null,
+        val displayId: String? = null,
     ) {
-        val isRunning: Boolean get() = state == "running"
+        val isRunning: Boolean get() = state == "running" || state == "ready" || state == "device"
+        val isAndroid: Boolean get() = os == "android"
+    }
+
+    @Serializable
+    data class Display(
+        val id: String,
+        val target: String,
+        val kind: String,
+        val label: String,
+        val state: String,
+        val host: String? = null,
+        @SerialName("host_id") val hostId: String? = null,
+        val model: String? = null,
+        val panes: List<String> = emptyList(),
+        @SerialName("action_seq") val actionSeq: Long = 0L,
+        @SerialName("last_action") val lastAction: String? = null,
+    ) {
+        val isAndroid: Boolean get() = kind == "android_device"
+        val isOnline: Boolean get() = state == "device" || state == "ready"
+
+        fun asLiveMachine(): Machine = Machine(
+            name = label,
+            os = if (isAndroid) "android" else "desktop",
+            state = state,
+            host = host,
+            hostId = hostId,
+            panes = panes,
+            workspaces = emptyList(),
+            actionSeq = actionSeq,
+            lastAction = lastAction,
+            displayId = id,
+        )
     }
 
     @Serializable
@@ -126,6 +168,32 @@ data class Home(
         fun rowLabels(agent: List<String>?): List<String> {
             val seen = HashSet<String>()
             return ((agent.orEmpty()) + (labels.orEmpty())).filter { seen.add(it.lowercase()) }
+        }
+
+        /**
+         * Multi-token search matcher for choosing an existing worktree in the
+         * Share Sheet. Searches worktree name, branch, repository name, path,
+         * labels, and PR numbers (e.g. `2048`, `#2048`, `pr#2048`, `pr 2048`).
+         */
+        fun matchesShareQuery(query: String): Boolean {
+            val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return true
+            val haystack = buildList {
+                add(label.lowercase())
+                add(cwd.lowercase())
+                branch?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                worktree?.label?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                labels.orEmpty().filter { it.isNotEmpty() }.forEach { add(it.lowercase()) }
+                pullRequest?.number?.let { num ->
+                    val digits = num.toString()
+                    add(digits)
+                    add("#$digits")
+                    add("pr$digits")
+                    add("pr#$digits")
+                    add("pr")
+                }
+            }
+            return tokens.all { token -> haystack.any { it.contains(token) } }
         }
     }
 

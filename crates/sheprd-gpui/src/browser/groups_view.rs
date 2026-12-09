@@ -791,12 +791,14 @@ impl SheprdWindow {
             self.create_page(&tab, window, cx);
         }
         self.sync_address(group, Some(&tab), true, window, cx);
-        if tab.location.is_none() && !tab.place.is_editor() {
-            let focus = self.group_address(group, cx).read(cx).focus.clone();
-            window.focus(&focus, cx);
-        }
-        if let Some(Location::CoreTerminal { .. }) = &tab.location {
-            self.focus_core_terminal(id, window, cx);
+        if self.menu.page.is_none() && self.menu.application.is_none() {
+            if tab.location.is_none() && !tab.place.is_editor() {
+                let focus = self.group_address(group, cx).read(cx).focus.clone();
+                window.focus(&focus, cx);
+            }
+            if let Some(Location::CoreTerminal { .. }) = &tab.location {
+                self.focus_core_terminal(id, window, cx);
+            }
         }
         cx.notify();
     }

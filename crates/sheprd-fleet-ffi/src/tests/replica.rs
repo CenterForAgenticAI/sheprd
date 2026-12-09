@@ -306,3 +306,290 @@ fn the_phone_names_shared_history_beside_heads_a_computer_lacks() {
         .collect();
     assert!(fleet.log.missing_for(&heads).is_empty());
 }
+
+#[test]
+fn a_phone_bootstraps_and_adopts_pruned_checkpoints() {
+    let mut fleet = Fleet::new();
+    let old_replica = fleet.replica();
+
+    // Computer `a` checkpoints, prunes, and signs a new host addition after.
+    let cp = fleet
+        .log
+        .checkpoint_draft(fleet.a.id(), NOW)
+        .unwrap()
+        .sign(&fleet.a.key)
+        .unwrap();
+    let cp_id = cp.id();
+    fleet.log.insert(cp, NOW).unwrap();
+    fleet.log.prune(&cp_id).unwrap();
+    let extra_host = sheprd_host(77, HostKind::Sheprd);
+    let extra_host_id = extra_host.id().unwrap().to_string();
+    let post_op = act(&mut fleet.log, &fleet.a.clone(), Body::HostAdd(extra_host));
+    let (root, state) = fleet.log.checkpoint_snapshot().unwrap().unwrap();
+    let checkpoint = sync::Checkpoint::encode(&root, &state);
+
+    // 1. Fresh phone (`log: None`) refuses checkpoint bootstrap without a
+    //    separately trusted signer, and refuses a rogue computer's self-signed
+    //    snapshot claiming the expected fleet id.
+    let untrusted = refused(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": sync::encode_ops([&post_op]),
+        "checkpoint": checkpoint,
+        "now_ms": NOW,
+    }));
+    assert_eq!(untrusted["kind"], "unfounded");
+
+    // A rogue paired computer outside the fleet fabricates a self-signed
+    // checkpoint claiming `fleet.fleet()`: refused when only `fleet.a` is trusted.
+    let rogue = computer(11);
+    let mut invented = fleet.log.state().clone();
+    invented.members.insert(
+        rogue.id(),
+        sheprd_remote_control::control::fleet::Member {
+            bundle: rogue.bundle.clone(),
+            admitted_by: None,
+            seq: 1,
+            rotated: 0,
+        },
+    );
+    let invented_bytes = invented.encode().unwrap();
+    let invented_cp = Unsigned {
+        fleet: fleet.log.fleet(),
+        signer: rogue.id(),
+        seq: 2,
+        issued_ms: NOW,
+        parents: vec![sheprd_remote_control::control::fleet::OpId([9; 32])],
+        body: Body::Checkpoint(invented.hash().unwrap()),
+    }
+    .sign(&rogue.key)
+    .unwrap();
+    let invented_snapshot = sync::Checkpoint::encode(&invented_cp, &invented_bytes);
+    let rogue_err = refused(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": [],
+        "checkpoint": invented_snapshot,
+        "trusted_signers": [fleet.a.hex()],
+        "now_ms": NOW,
+    }));
+    assert_eq!(rogue_err["kind"], "unfounded");
+
+    // Fresh phone (`log: None`) bootstraps cleanly when `fleet.a` is trusted.
+    let fresh = ok(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": sync::encode_ops([&post_op]),
+        "checkpoint": checkpoint,
+        "trusted_signers": [fleet.a.hex()],
+        "now_ms": NOW,
+    }));
+    assert_eq!(fresh["refused"], 0);
+    assert_eq!(fresh["status"]["join"], "member");
+    assert!(
+        fresh["status"]["view"]["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["id"] == extra_host_id.as_str())
+    );
+    let known: Vec<String> = serde_json::from_value(fresh["known"].clone()).unwrap();
+    assert!(
+        known.contains(&cp_id.to_string()),
+        "known must include checkpoint root id so computer does not resend it"
+    );
+
+    // 2. Existing unpruned phone adopts the pruned checkpoint + post-checkpoint op.
+    let updated = ok(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "log": log_of(&old_replica),
+        "ops": sync::encode_ops([&post_op]),
+        "checkpoint": checkpoint,
+        "now_ms": NOW,
+    }));
+    assert_eq!(updated["refused"], 0);
+    assert!(
+        updated["status"]["view"]["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|h| h["id"] == extra_host_id.as_str())
+    );
+
+    // 3. Another fleet's checkpoint is refused on bootstrap (`other_fleet`)
+    //    and counted as refused on an existing replica (`refused == 1`).
+    let stranger = computer(9);
+    let found = Unsigned {
+        fleet: FleetId([0; 32]),
+        signer: stranger.id(),
+        seq: 1,
+        issued_ms: NOW,
+        parents: Vec::new(),
+        body: Body::Found(stranger.bundle.clone()),
+    }
+    .sign(&stranger.key)
+    .unwrap();
+    let mut other = Log::found(found).unwrap();
+    let other_cp = other
+        .checkpoint_draft(stranger.id(), NOW)
+        .unwrap()
+        .sign(&stranger.key)
+        .unwrap();
+    let other_cp_id = other_cp.id();
+    other.insert(other_cp, NOW).unwrap();
+    other.prune(&other_cp_id).unwrap();
+    let (other_root, other_state) = other.checkpoint_snapshot().unwrap().unwrap();
+    let bad_cp = sync::Checkpoint::encode(&other_root, &other_state);
+
+    let err = refused(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": [],
+        "checkpoint": bad_cp,
+        "trusted_signers": [stranger.hex()],
+        "now_ms": NOW,
+    }));
+    assert_eq!(err["kind"], "other_fleet");
+
+    let rejected = ok(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "log": log_of(&old_replica),
+        "ops": [],
+        "checkpoint": bad_cp,
+        "now_ms": NOW,
+    }));
+    assert_eq!(rejected["refused"], 1);
+
+    // 4. Phone can forward its pruned checkpoint + post-checkpoint ops to a
+    //    computer whose heads predate the checkpoint root via `Call::Missing`,
+    //    and omits the checkpoint once that computer names the root.
+    let old_heads: Vec<String> = old_replica["status"]["heads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h.as_str().unwrap().to_owned())
+        .collect();
+    let exported = ok(&json!({
+        "call": "missing",
+        "fleet": fleet.fleet(),
+        "log": log_of(&fresh),
+        "heads": old_heads,
+        "now_ms": NOW,
+    }));
+    assert!(exported["checkpoint"].is_object());
+    assert_eq!(exported["ops"].as_array().unwrap().len(), 1);
+    let exported_after_root = ok(&json!({
+        "call": "missing",
+        "fleet": fleet.fleet(),
+        "log": log_of(&fresh),
+        "heads": [cp_id.to_string()],
+        "now_ms": NOW,
+    }));
+    assert!(exported_after_root.get("checkpoint").is_none());
+    assert_eq!(exported_after_root["ops"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn phone_preserves_and_forwards_checkpoint_link_and_rotation_proofs() {
+    let mut fleet = Fleet::new();
+    let computer_b_pre = fleet.log.clone();
+    let old_replica = fleet.replica();
+    let host_id = fleet.a.bundle.host.as_ref().unwrap().id().unwrap();
+
+    // Phone signs a link and computer `a` rotates its SSH key BEFORE `a`
+    // checkpoints & prunes — neither is seen by `computer_b_pre` yet.
+    let device_key = signing_key(88)
+        .verifying_key()
+        .to_sec1_point(false)
+        .as_bytes()
+        .to_vec();
+    let p = fleet.p.clone();
+    act(
+        &mut fleet.log,
+        &p,
+        Body::Link(sheprd_remote_control::control::fleet::Link {
+            host: host_id,
+            device_key: device_key.clone(),
+        }),
+    );
+    let mut rotated_a = fleet.a.bundle.clone();
+    rotated_a.ssh = Some("ssh-ed25519 AAAArotatedviaffi".into());
+    let expected_ssh = rotated_a.ssh.clone();
+    let a = fleet.a.clone();
+    act(&mut fleet.log, &a, Body::Rotate(rotated_a));
+    let cp = fleet
+        .log
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    let cp_id = cp.id();
+    fleet.log.insert(cp, NOW).unwrap();
+    fleet.log.prune(&cp_id).unwrap();
+    let extra_host = sheprd_host(78, HostKind::Sheprd);
+    let post_op = act(&mut fleet.log, &a, Body::HostAdd(extra_host));
+
+    let (checkpoint, _) = sync::Checkpoint::encode_from_log(&fleet.log)
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkpoint.links.len(), 1);
+    assert_eq!(checkpoint.rotations.len(), 1);
+
+    // Phone adopts the checkpoint into its existing replica (and also test
+    // bootstrapping a fresh phone replica from it).
+    let updated = ok(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "log": log_of(&old_replica),
+        "ops": sync::encode_ops([&post_op]),
+        "checkpoint": checkpoint,
+        "now_ms": NOW,
+    }));
+    assert_eq!(updated["refused"], 0);
+
+    // Phone exports `Call::Missing` for `computer_b_pre`'s old heads: the
+    // forwarded checkpoint MUST still carry the link and rotation proofs!
+    let b_heads: Vec<String> = computer_b_pre
+        .heads()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    let exported = ok(&json!({
+        "call": "missing",
+        "fleet": fleet.fleet(),
+        "log": log_of(&updated),
+        "heads": b_heads,
+        "now_ms": NOW,
+    }));
+    let forwarded: sync::Checkpoint =
+        serde_json::from_value(exported["checkpoint"].clone()).unwrap();
+    assert_eq!(forwarded.links.len(), 1);
+    assert_eq!(forwarded.rotations.len(), 1);
+
+    // `computer_b_pre` adopts the phone-forwarded checkpoint and post-root op!
+    let decoded = forwarded.decode_full().unwrap();
+    let mut computer_b = computer_b_pre;
+    assert_eq!(
+        computer_b.adopt_checkpoint_with_proofs(
+            decoded.op.clone(),
+            &decoded.state,
+            decoded.proofs(),
+            NOW,
+        ),
+        Ok(true)
+    );
+    assert_eq!(
+        computer_b.state().links.get(&(p.id(), host_id)),
+        Some(&device_key)
+    );
+    assert_eq!(computer_b.state().members[&a.id()].bundle.ssh, expected_ssh);
+}

@@ -405,10 +405,11 @@ async fn take_log(
         let part = executor
             .spawn(async move { remote::apply(&target, &ask, &AtomicBool::new(false)) })
             .await?;
-        if part.ops.is_empty() {
+        if part.ops.is_empty() && part.checkpoint.is_none() {
             return Ok(());
         }
         let more = part.more;
+        pulled.record_checkpoint(part.checkpoint.as_deref());
         pulled.record_encoded(&part.ops);
         let kept = applied(
             client,
@@ -416,6 +417,7 @@ async fn take_log(
                 fleet: Some(fleet.to_owned()),
                 heads: part.heads,
                 ops: part.ops,
+                checkpoint: part.checkpoint,
                 ..Apply::default()
             },
         )

@@ -92,7 +92,36 @@ pub struct Chat {
     pub tasks: Vec<ChatActivity>,
     pub changed: Vec<ChatChangedFile>,
     pub pull_requests: Vec<ChatPullRequest>,
+    pub greptile: Option<ChatGreptile>,
     pub labels: ChatLabels,
+}
+
+/// Greptile code review and Greptile Security findings for the chat's repo/PRs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatGreptile {
+    pub confidence_score: Option<u8>,
+    pub pr_number: Option<u64>,
+    /// True while a `trigger_code_review` request is currently in flight.
+    pub triggering: bool,
+    /// Some finding reads failed: an empty list is not a clean review.
+    pub incomplete: bool,
+    /// Unified severity-sorted feed (P0..P2/Info, security prioritized per tier).
+    pub findings: Vec<ChatGreptileFinding>,
+    pub review_findings: Vec<ChatGreptileFinding>,
+    pub security_findings: Vec<ChatGreptileFinding>,
+}
+
+/// One Greptile finding rendered in a chat rail mod.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatGreptileFinding {
+    pub id: String,
+    pub title: String,
+    pub severity: String,
+    pub tone: String,
+    pub location: Option<String>,
+    pub rule: Option<String>,
+    pub url: Option<String>,
+    pub is_security: bool,
 }
 
 /// Localized labels supplied by the host for chat rail sections and statuses.
@@ -126,6 +155,13 @@ pub struct ChatLabels {
     pub monitors_more: String,
     pub tasks_more: String,
     pub changed_more: String,
+    pub greptile_issues: String,
+    pub greptile_open_count: String,
+    pub greptile_footer: String,
+    pub greptile_refresh: String,
+    pub greptile_trigger: String,
+    pub greptile_triggering: String,
+    pub greptile_more: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -378,8 +414,41 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
             Ok(frozen(row))
         })?,
     )?;
+    if let Some(greptile) = &chat.greptile {
+        let g = lua.create_table()?;
+        g.raw_set("confidence_score", greptile.confidence_score)?;
+        g.raw_set("pr_number", greptile.pr_number)?;
+        g.raw_set("triggering", greptile.triggering)?;
+        g.raw_set("incomplete", greptile.incomplete)?;
+        g.raw_set(
+            "findings",
+            list(lua, &greptile.findings, chat_greptile_finding)?,
+        )?;
+        g.raw_set(
+            "review_findings",
+            list(lua, &greptile.review_findings, chat_greptile_finding)?,
+        )?;
+        g.raw_set(
+            "security_findings",
+            list(lua, &greptile.security_findings, chat_greptile_finding)?,
+        )?;
+        table.raw_set("greptile", frozen(g))?;
+    }
     table.raw_set("labels", chat_labels(lua, &chat.labels)?)?;
     Ok(frozen(table))
+}
+
+fn chat_greptile_finding(lua: &Lua, item: &ChatGreptileFinding) -> mlua::Result<Table> {
+    let row = lua.create_table()?;
+    row.raw_set("id", item.id.as_str())?;
+    row.raw_set("title", item.title.as_str())?;
+    row.raw_set("severity", item.severity.as_str())?;
+    row.raw_set("tone", item.tone.as_str())?;
+    row.raw_set("location", item.location.as_deref())?;
+    row.raw_set("rule", item.rule.as_deref())?;
+    row.raw_set("url", item.url.as_deref())?;
+    row.raw_set("is_security", item.is_security)?;
+    Ok(frozen(row))
 }
 
 fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
@@ -412,6 +481,13 @@ fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
     table.raw_set("monitors_more", labels.monitors_more.as_str())?;
     table.raw_set("tasks_more", labels.tasks_more.as_str())?;
     table.raw_set("changed_more", labels.changed_more.as_str())?;
+    table.raw_set("greptile_issues", labels.greptile_issues.as_str())?;
+    table.raw_set("greptile_open_count", labels.greptile_open_count.as_str())?;
+    table.raw_set("greptile_footer", labels.greptile_footer.as_str())?;
+    table.raw_set("greptile_refresh", labels.greptile_refresh.as_str())?;
+    table.raw_set("greptile_trigger", labels.greptile_trigger.as_str())?;
+    table.raw_set("greptile_triggering", labels.greptile_triggering.as_str())?;
+    table.raw_set("greptile_more", labels.greptile_more.as_str())?;
     Ok(frozen(table))
 }
 

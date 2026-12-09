@@ -12,7 +12,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var tab = RootTab.home
     @State private var homePath: [Route] = []
-    @State private var workspacesPath = NavigationPath()
+    @State private var workspacesPath: [Route] = []
+    @State private var gitHubPath = NavigationPath()
     @State private var workspacesQuery = ""
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
@@ -22,7 +23,8 @@ struct RootView: View {
     private struct Place: Equatable {
         var tab: RootTab
         var home: [Route]
-        var workspaces: NavigationPath
+        var workspaces: [Route]
+        var gitHub: NavigationPath
         var selection: Route?
     }
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -63,7 +65,7 @@ struct RootView: View {
         }
         // Any move counts, even within a tab's stack, so a workspace made
         // in the background opens by itself only if the person stayed put.
-        .countsMoves(Place(tab: tab, home: homePath, workspaces: workspacesPath, selection: selection))
+        .countsMoves(Place(tab: tab, home: homePath, workspaces: workspacesPath, gitHub: gitHubPath, selection: selection))
         // Folding or unfolding keeps the open chat or terminal open.
         .onChange(of: wide) { _, nowWide in
             if nowWide {
@@ -117,6 +119,8 @@ struct RootView: View {
         .onDisappear { model.bluetooth.look(false, for: window) }
         #if DEBUG
         .task { await followLaunchArguments() }
+        // The Design Catalog over the window (`-catalog YES`).
+        .catalogOnLaunch()
         #endif
         // The microphone never stays open behind the app, or its lock.
         .onChange(of: scenePhase) { _, phase in
@@ -129,7 +133,7 @@ struct RootView: View {
             model.talk(saying: talk.words)
         }
         // Forgetting the last computer leaves only Home, which offers pairing.
-        .onChange(of: model.hasComputers) { _, has in
+        .onChange(of: showsTabs) { _, has in
             if !has { tab = .home }
         }
         .onChange(of: model.pendingTab) { _, wanted in
@@ -138,8 +142,9 @@ struct RootView: View {
             if model.pendingTabRoot {
                 switch wanted {
                 case .home: homePath = []
-                case .workspaces: workspacesPath = NavigationPath()
-                case .pullRequests, .settings: break
+                case .workspaces: workspacesPath = []
+                case .pullRequests: gitHubPath = NavigationPath()
+                case .settings: break
                 }
                 model.pendingTabRoot = false
             }
@@ -203,6 +208,10 @@ struct RootView: View {
         ).looking
     }
 
+    private var showsTabs: Bool {
+        model.hasComputers || model.serverDeploy.hasWorkspaceEntry
+    }
+
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
@@ -210,18 +219,23 @@ struct RootView: View {
                     HomeTab(pairing: $window.pairing).makesRoomForConnectionToast().withRoutes()
                 }
                 .environment(\.workspaceDestination, .pending)
+                .pushesRoutes(onto: $homePath)
                 // No tabs until there is something to show in them.
-                .slidesTabBar(hidden: !homePath.isEmpty || !model.hasComputers)
+                .slidesTabBar(hidden: !homePath.isEmpty || !showsTabs)
                 .connectionToast(pairing: $window.pairing)
             }
             .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 NavigationStack(path: $workspacesPath) { WorkspacesTab(query: $workspacesQuery).makesRoomForConnectionToast().withRoutes() }
+                    .pushesRoutes(onto: $workspacesPath)
                     .slidesTabBar(hidden: !workspacesPath.isEmpty)
                     .connectionToast(pairing: $window.pairing)
             }
             Tab("GitHub", image: "GitHubMark", value: RootTab.pullRequests) {
-                NavigationStack { PullRequestsTab().makesRoomForConnectionToast() }
+                // A workspace opened from a pull request's menu goes on the
+                // path, with the tabs it opens in turn.
+                NavigationStack(path: $gitHubPath) { PullRequestsTab().makesRoomForConnectionToast().withRoutes() }
+                    .pushesRoutes(onto: $gitHubPath)
                     .connectionToast(pairing: $window.pairing)
             }
             Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
@@ -334,7 +348,7 @@ extension RootView {
             try? await Task.sleep(for: .seconds(2))
             if let machine = model.fleet.machines.first(where: { $0.home?.workspaces.contains { $0.id == workspace } == true }) {
                 tab = .workspaces
-                workspacesPath.append(WorkspaceKey(device: machine.id, workspace: workspace))
+                workspacesPath.append(.workspace(WorkspaceKey(device: machine.id, workspace: workspace)))
             }
         }
         if defaults.string(forKey: "sampleChat") == "activity" {

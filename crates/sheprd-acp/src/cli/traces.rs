@@ -12,18 +12,25 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         (false, false, None, DEFAULT_LIMIT, DEFAULT_DAYS);
     let mut at = None;
     let mut host = None;
+    let mut range = sheprd_traces::usage::summary::Range::default();
     while let Some(arg) = args.next() {
         match (action.as_str(), arg.to_str()) {
-            ("index" | "watch" | "list" | "activity" | "overlap" | "peers", Some("--json")) => {
-                json = true
-            }
+            (
+                "index" | "watch" | "list" | "activity" | "overlap" | "peers" | "usage",
+                Some("--json"),
+            ) => json = true,
             ("exchange", Some("--stream")) => stream = true,
             ("list" | "overlap", Some("--agent")) => {
                 let name = utf8(args.next(), "--agent")?;
                 agent = Some(AgentKind::parse(&name).ok_or(Error::UnknownAgent(name))?);
             }
             ("list", Some("--limit")) => limit = number(args.next(), "--limit")?,
-            ("overlap", Some("--host")) => host = Some(utf8(args.next(), "--host")?),
+            ("overlap" | "usage", Some("--host")) => host = Some(utf8(args.next(), "--host")?),
+            ("usage", Some("--range")) => {
+                let name = utf8(args.next(), "--range")?;
+                range = sheprd_traces::usage::summary::Range::parse(&name)
+                    .ok_or(Error::MissingValue("--range"))?;
+            }
             ("overlap", Some("--at")) => at = Some(number(args.next(), "--at")?),
             ("activity" | "overlap", Some("--days")) => days = number(args.next(), "--days")?,
             _ => return Err(Error::UnknownOption(arg)),
@@ -43,6 +50,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
             json,
         },
         "activity" => Command::Activity { days, json },
+        "usage" => Command::Usage { range, host, json },
         _ => return Err(Error::UnknownOption(action.into())),
     };
     Ok(Parsed::Traces(command))

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.File
 import java.security.KeyStore
@@ -43,7 +44,8 @@ data class UserSettings(
     val appearance: AppAppearance = AppAppearance.SYSTEM,
     val appFont: AppFont = AppFont.SYSTEM,
     val textSize: AppTextSize = AppTextSize.STANDARD,
-    val dynamicColor: Boolean = true,
+    // Off by default: the brand palette shows unless the user opts into wallpaper colors.
+    val dynamicColor: Boolean = false,
     val linkOpening: LinkOpening = LinkOpening.IN_APP,
     val liveStyle: LiveActivityStyle = LiveActivityStyle.STANDARD,
     val activityGrouping: ActivityGrouping = ActivityGrouping.ONE_PER_HOST,
@@ -70,6 +72,8 @@ data class UserSettings(
     val githubLogin: String = "",
     val githubSection: String = "pullRequests",
     val recentAgent: String = "",
+    /** Computer device ids folded in the Workspaces list. */
+    val collapsedComputers: Set<String> = emptySet(),
 ) {
     companion object {
         val defaultRelays = listOf(
@@ -92,7 +96,7 @@ class AppRepository(private val context: Context) {
             appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
             appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
             textSize = p[KEY_TEXT_SIZE]?.let { runCatching { AppTextSize.valueOf(it) }.getOrNull() } ?: AppTextSize.STANDARD,
-            dynamicColor = p[KEY_DYNAMIC_COLOR] ?: true,
+            dynamicColor = p[KEY_DYNAMIC_COLOR] ?: false,
             linkOpening = p[KEY_LINK_OPENING]?.let { runCatching { LinkOpening.valueOf(it) }.getOrNull() } ?: LinkOpening.IN_APP,
             liveStyle = p[KEY_LIVE_STYLE]?.let { runCatching { LiveActivityStyle.valueOf(it) }.getOrNull() } ?: LiveActivityStyle.STANDARD,
             activityGrouping = p[KEY_GROUPING]?.let { runCatching { ActivityGrouping.valueOf(it) }.getOrNull() } ?: ActivityGrouping.ONE_PER_HOST,
@@ -120,6 +124,7 @@ class AppRepository(private val context: Context) {
             githubLogin = p[KEY_GH_LOGIN] ?: "",
             githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
             recentAgent = p[KEY_RECENT_AGENT] ?: "",
+            collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
         )
     }
 
@@ -129,7 +134,7 @@ class AppRepository(private val context: Context) {
                 appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
                 appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
                 textSize = p[KEY_TEXT_SIZE]?.let { runCatching { AppTextSize.valueOf(it) }.getOrNull() } ?: AppTextSize.STANDARD,
-                dynamicColor = p[KEY_DYNAMIC_COLOR] ?: true,
+                dynamicColor = p[KEY_DYNAMIC_COLOR] ?: false,
                 linkOpening = p[KEY_LINK_OPENING]?.let { runCatching { LinkOpening.valueOf(it) }.getOrNull() } ?: LinkOpening.IN_APP,
                 liveStyle = p[KEY_LIVE_STYLE]?.let { runCatching { LiveActivityStyle.valueOf(it) }.getOrNull() } ?: LiveActivityStyle.STANDARD,
                 activityGrouping = p[KEY_GROUPING]?.let { runCatching { ActivityGrouping.valueOf(it) }.getOrNull() } ?: ActivityGrouping.ONE_PER_HOST,
@@ -157,6 +162,7 @@ class AppRepository(private val context: Context) {
                 githubLogin = p[KEY_GH_LOGIN] ?: "",
                 githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
                 recentAgent = p[KEY_RECENT_AGENT] ?: "",
+                collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
             )
             val next = transform(current)
             p[KEY_APPEARANCE] = next.appearance.name
@@ -189,6 +195,7 @@ class AppRepository(private val context: Context) {
             p[KEY_GH_LOGIN] = next.githubLogin
             p[KEY_GH_SECTION] = next.githubSection
             p[KEY_RECENT_AGENT] = next.recentAgent
+            p[KEY_COLLAPSED_COMPUTERS] = next.collapsedComputers
         }
     }
 
@@ -303,5 +310,6 @@ class AppRepository(private val context: Context) {
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
         private val KEY_GH_SECTION = stringPreferencesKey("github_section")
         private val KEY_RECENT_AGENT = stringPreferencesKey("recent_agent")
+        private val KEY_COLLAPSED_COMPUTERS = stringSetPreferencesKey("collapsed_computers")
     }
 }

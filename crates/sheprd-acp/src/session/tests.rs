@@ -49,9 +49,11 @@ mod sent_notes;
 mod settings;
 mod steering;
 mod streaming;
+mod switch;
 mod thread_read;
 mod threads;
 mod watchdog;
+mod worktree_rail;
 
 type Reports = Rc<RefCell<Vec<Activity>>>;
 type Prompts = Rc<RefCell<Vec<String>>>;

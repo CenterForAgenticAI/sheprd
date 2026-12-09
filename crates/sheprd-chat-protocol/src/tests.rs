@@ -8,6 +8,7 @@ mod assist;
 mod auto_accept;
 mod briefs;
 mod change;
+mod directive;
 mod display;
 mod drafts;
 mod endpoint;
@@ -26,8 +27,10 @@ mod rail;
 mod revisions;
 mod sent_notes;
 mod settings;
+mod switch;
 mod threads;
 mod wire;
+mod worktree_rail;
 
 fn text(id: u64, kind: fn(String) -> EntryKind, value: &str) -> Entry {
     Entry {

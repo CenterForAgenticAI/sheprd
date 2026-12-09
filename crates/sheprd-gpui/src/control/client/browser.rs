@@ -72,6 +72,12 @@ fn open(
             }
         }
         Response::Opened {
+            opened_in: OpenedIn::Elsewhere,
+            ..
+        } => format!(
+            "Asked the Sheprd window you were using last, on another computer showing this terminal, to open {shown} in a browser tab; it cannot confirm the page showed"
+        ),
+        Response::Opened {
             opened_in: OpenedIn::SystemBrowser,
             ..
         } => format!(
@@ -84,14 +90,23 @@ fn open(
 
 fn reload() -> crate::Result<Output> {
     match send(&Request::Reload(caller(None)?))? {
-        Response::Reloaded { tabs: 0 } => Err(crate::control::Error::Rejected {
+        Response::Reloaded {
+            tabs: 0,
+            forwarded: false,
+        } => Err(crate::control::Error::Rejected {
             code: ErrorCode::InvalidRequest,
             message: "This pane has no browser tabs open".into(),
         }
         .into()),
-        Response::Reloaded { tabs } => Output::data(
-            format!("Reloaded {tabs} browser tab(s)"),
-            &serde_json::json!({ "tabs": tabs }),
+        Response::Reloaded { tabs, forwarded } => Output::data(
+            if forwarded {
+                format!(
+                    "Reloaded {tabs} browser tab(s) here and asked Sheprd windows on other computers showing this terminal to reload theirs"
+                )
+            } else {
+                format!("Reloaded {tabs} browser tab(s)")
+            },
+            &serde_json::json!({ "tabs": tabs, "forwarded": forwarded }),
         ),
         response => Err(rejected(response)),
     }

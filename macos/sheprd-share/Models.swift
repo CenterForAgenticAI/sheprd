@@ -68,12 +68,83 @@ struct ShareProject: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+struct ShareWorktree: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var label: String
+    var branch: String?
+    var cwd: String
+    var repoLabel: String?
+    var prNumber: UInt64?
+    var prState: String?
+    var labels: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case id, label, branch, cwd, labels
+        case repoLabel = "repo_label"
+        case prNumber = "pr_number"
+        case prState = "pr_state"
+    }
+
+    init(
+        id: String,
+        label: String,
+        branch: String? = nil,
+        cwd: String,
+        repoLabel: String? = nil,
+        prNumber: UInt64? = nil,
+        prState: String? = nil,
+        labels: [String] = []
+    ) {
+        self.id = id
+        self.label = label
+        self.branch = branch
+        self.cwd = cwd
+        self.repoLabel = repoLabel
+        self.prNumber = prNumber
+        self.prState = prState
+        self.labels = labels
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decode(String.self, forKey: .label)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch)
+        cwd = try c.decode(String.self, forKey: .cwd)
+        repoLabel = try c.decodeIfPresent(String.self, forKey: .repoLabel)
+        prNumber = try c.decodeIfPresent(UInt64.self, forKey: .prNumber)
+        prState = try c.decodeIfPresent(String.self, forKey: .prState)
+        labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
+    }
+
+    func matches(query: String) -> Bool {
+        let tokens = query
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .split(whereSeparator: \.isWhitespace)
+            .map(String.init)
+        guard !tokens.isEmpty else { return true }
+        var haystack = [label.lowercased(), cwd.lowercased()]
+        if let branch, !branch.isEmpty { haystack.append(branch.lowercased()) }
+        if let repoLabel, !repoLabel.isEmpty { haystack.append(repoLabel.lowercased()) }
+        for tag in labels where !tag.isEmpty { haystack.append(tag.lowercased()) }
+        if let prNumber {
+            let digits = String(prNumber)
+            haystack.append(contentsOf: [digits, "#\(digits)", "pr\(digits)", "pr#\(digits)", "pr"])
+        }
+        return tokens.allSatisfy { token in
+            haystack.contains { $0.contains(token) }
+        }
+    }
+}
+
 struct ShareHost: Codable, Hashable, Identifiable, Sendable {
     var id: String
     var label: String
     var kind: String
     var online: Bool
     var projects: [ShareProject]
+    var worktrees: [ShareWorktree]
     var agents: [ShareAgent]
 
     init(from decoder: Decoder) throws {
@@ -83,6 +154,7 @@ struct ShareHost: Codable, Hashable, Identifiable, Sendable {
         kind = try c.decode(String.self, forKey: .kind)
         online = try c.decode(Bool.self, forKey: .online)
         projects = try c.decodeIfPresent([ShareProject].self, forKey: .projects) ?? []
+        worktrees = try c.decodeIfPresent([ShareWorktree].self, forKey: .worktrees) ?? []
         agents = try c.decodeIfPresent([ShareAgent].self, forKey: .agents) ?? []
     }
 }
@@ -153,12 +225,25 @@ enum DispatchTarget: Encodable, Sendable {
         modeOption: String?,
         autoAccept: Bool
     )
+    case existingWorktree(
+        hostId: String,
+        workspaceId: String,
+        agent: String,
+        model: String?,
+        modelOption: String?,
+        thoughtLevel: String?,
+        thoughtOption: String?,
+        mode: String?,
+        modeOption: String?,
+        autoAccept: Bool
+    )
     case existingChat(hostId: String, paneId: String)
 
     enum CodingKeys: String, CodingKey {
         case kind, branch, title, agent, model, mode
         case hostId = "host_id"
         case projectPath = "project_path"
+        case workspaceId = "workspace_id"
         case modelOption = "model_option"
         case thoughtLevel = "thought_level"
         case thoughtOption = "thought_option"
@@ -179,6 +264,21 @@ enum DispatchTarget: Encodable, Sendable {
             try c.encode(projectPath, forKey: .projectPath)
             try c.encode(branch, forKey: .branch)
             try c.encodeIfPresent(title, forKey: .title)
+            try c.encode(agent, forKey: .agent)
+            try c.encodeIfPresent(model, forKey: .model)
+            try c.encodeIfPresent(modelOption, forKey: .modelOption)
+            try c.encodeIfPresent(thoughtLevel, forKey: .thoughtLevel)
+            try c.encodeIfPresent(thoughtOption, forKey: .thoughtOption)
+            try c.encodeIfPresent(mode, forKey: .mode)
+            try c.encodeIfPresent(modeOption, forKey: .modeOption)
+            try c.encode(autoAccept, forKey: .autoAccept)
+        case let .existingWorktree(
+            hostId, workspaceId, agent, model, modelOption,
+            thoughtLevel, thoughtOption, mode, modeOption, autoAccept
+        ):
+            try c.encode("existing_worktree", forKey: .kind)
+            try c.encode(hostId, forKey: .hostId)
+            try c.encode(workspaceId, forKey: .workspaceId)
             try c.encode(agent, forKey: .agent)
             try c.encodeIfPresent(model, forKey: .model)
             try c.encodeIfPresent(modelOption, forKey: .modelOption)

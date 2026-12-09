@@ -1,5 +1,5 @@
 use super::{
-    Bubble, Pose, Screen,
+    Bubble, Look as _, Pose, Poses as _, Screen,
     scene::{Mark, Rect, WIZZ_AMPLITUDE, Words, scene, speck, wizz_shake},
 };
 

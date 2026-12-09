@@ -74,7 +74,7 @@ struct NewChatSheet: View {
             }
             .task {
                 do {
-                    let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
+                    let loaded = try await model.fleet.newOptions(device)
                     guard !Task.isCancelled else { return }
                     agents = loaded.agents
                     agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""

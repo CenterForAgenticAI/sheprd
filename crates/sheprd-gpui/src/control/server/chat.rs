@@ -59,16 +59,16 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
         ChatOp::Shortcuts => in_window(&caller, cx, |_, _, cx| {
             let list = crate::text_shortcuts::Store::current(cx);
             let (shortcuts, complete) =
-                crate::control::protocol::chat::bounded_shortcuts(list.shortcuts.iter().map(
-                    |shortcut| crate::control::protocol::chat::ShortcutInfo {
+                crate::control::protocol::chat::bounded_shortcuts(list.visible().map(|shortcut| {
+                    crate::control::protocol::chat::ShortcutInfo {
                         id: shortcut.id.clone(),
                         label: shortcut.label(),
                         title: shortcut.title.clone(),
                         text: shortcut.text.clone(),
                         uses: shortcut.uses,
                         pinned: shortcut.pinned,
-                    },
-                ));
+                    }
+                }));
             Response::Chat {
                 reply: Reply::Shortcuts {
                     shortcuts,
@@ -172,6 +172,16 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                 },
             }
         }),
+        ChatOp::Switch {
+            agent: None,
+            model: None,
+            pane,
+        } => switch::list(&caller, pane, cx),
+        // Parked by `serve_parked` until the chat acknowledges the command.
+        ChatOp::Switch { .. } => Response::error(
+            ErrorCode::Failed,
+            "A switch is answered once the chat acknowledges it",
+        ),
         ChatOp::Voice { switch, pane } => in_window(&caller, cx, |view, window, cx| {
             let pane = pane
                 .or_else(|| callers_pane(&caller))
@@ -365,6 +375,9 @@ pub(super) fn serve_parked(
         };
         return resume::serve(caller, asked, incoming, watches, cx);
     }
+    if let ChatOp::Switch { agent, model, pane } = op {
+        return switch::serve_parked(caller, agent, model, pane, incoming, watches, cx);
+    }
     let ChatOp::New {
         agent,
         pane,
@@ -526,6 +539,7 @@ fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
 
 mod brief_copy;
 mod resume;
+mod switch;
 
 mod info {
     use crate::{

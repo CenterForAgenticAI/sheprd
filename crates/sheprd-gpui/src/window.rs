@@ -8,7 +8,7 @@ mod annotate;
 mod announcement;
 mod app_tab;
 mod backdrop;
-mod backend_label;
+pub(crate) mod backend_label;
 mod body;
 pub(crate) mod chrome_focus;
 pub(crate) mod clipboard;
@@ -275,6 +275,9 @@ pub(crate) struct SheprdWindow {
     /// Where the titlebar's Git button last painted. The window owns it so a
     /// shortcut and a click open the Git menu at the same place.
     pub(crate) git_anchor: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
+    /// Native Greptile review and security findings cache for ACP chat rails.
+    #[cfg(feature = "greptile")]
+    pub(crate) greptile: crate::greptile::GreptileStore,
     /// Unknown keys in the GUI config, ignored but reported; follows `config`.
     pub(crate) gui_config_diagnostic: crate::config_diagnostic::ConfigDiagnostic,
     pub(crate) held_keys: crate::terminal::HeldKeys,
@@ -451,6 +454,8 @@ pub(crate) struct SheprdWindow {
     /// Whether the last spaces list render was folded to its headers for a
     /// lifted device, whose geometry the next frame must not pin from.
     pub(crate) sidebar_folded: std::cell::Cell<bool>,
+    /// Cross-pane selection and hover-reveal state shared with 3-Pane Moonframe layouts.
+    pub(crate) sidebar_link: sidebar::hosted::SidebarLink,
     pub(crate) sidebar_modified: bool,
     pub(crate) sidebar_nested_reveal: sidebar::NestedReveal,
     pub(crate) sidebar_nested_tab_reorder: sidebar::NestedTabReorder,
@@ -528,9 +533,12 @@ pub(crate) struct SheprdWindow {
     pub(crate) update_preview: Option<updater::State>,
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
+    pub(crate) usage_activity: crate::usage::activity::Activity,
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
+    /// Where the person is, for pages agents elsewhere ask for.
+    pub(crate) viewer: crate::remote_browser::presence::Viewer,
     /// The window's width at its last render, which caps side panels.
     pub(crate) viewport_width: f32,
     /// Tells a sleep from the clocks, so connections are checked on waking.
@@ -825,6 +833,9 @@ impl SheprdWindow {
             self.discard_composition(cx);
         }
         self.poll_github(window, cx);
+        if self.apply_reported_pull_requests(cx) {
+            cx.notify();
+        }
         if self.poll_gitlab_avatars() {
             cx.notify();
         }
@@ -856,6 +867,9 @@ impl SheprdWindow {
         self.publish_remote_usage(cx);
         if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
             self.poll_machines(false);
+            if self.usage_activity_shown() {
+                self.poll_usage_activity(cx);
+            }
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);

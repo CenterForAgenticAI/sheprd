@@ -1,16 +1,9 @@
 package org.sheprd.remote.ui.settings
 
+import android.content.Intent
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -32,11 +25,13 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
@@ -65,28 +60,46 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentSettingsPage
 import org.sheprd.model.AppAppearance
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.ProviderUsageSummary
 import org.sheprd.remote.BuildConfig
+import org.sheprd.remote.MainActivity
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.UserSettings
+import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.push.PushUiState
+import org.sheprd.remote.ui.navigation.PushStackHost
 import org.sheprd.remote.ui.components.ScrollToTopEffect
+import org.sheprd.remote.ui.design.SettingsBannerCard
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsNavRow
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsStatusPill
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.catalog.CatalogIcon
+import org.sheprd.remote.ui.settings.vault.VaultSettingsPage
+import org.sheprd.remote.vault.VaultPhase
 import org.sheprd.remote.ui.theme.SheprdColors
 
 enum class SettingsPage(val title: String) {
@@ -95,14 +108,52 @@ enum class SettingsPage(val title: String) {
     FLEET("Fleet"),
     RELAYS("Relays"),
     GITHUB("GitHub"),
-    PROVIDERS("LLM Providers"),
+    PROVIDERS("Usage"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
+    PROMPTS("Prompts"),
     VOICE("Voice"),
     TERMINAL_KEYS("Terminal Keys"),
     SOUNDS("Sounds & Haptics"),
     FONT("Font & Text Size"),
     PRIVACY("Privacy & Storage"),
+    VAULT("Vault"),
+    ;
+
+    /** The page as agents name it (`control::phone::SettingsPage`); null for the hub and pages iOS lacks. */
+    val agentPage: AgentSettingsPage?
+        get() = when (this) {
+            // The vault is not an agent-visible page: agents must not browse it.
+            HUB, FONT, VAULT -> null
+            COMPUTERS -> AgentSettingsPage.COMPUTERS
+            FLEET -> AgentSettingsPage.FLEET
+            RELAYS -> AgentSettingsPage.RELAYS
+            GITHUB -> AgentSettingsPage.GITHUB
+            PROVIDERS -> AgentSettingsPage.PROVIDERS
+            NOTIFICATIONS -> AgentSettingsPage.NOTIFICATIONS
+            CHATS, PROMPTS -> AgentSettingsPage.CHATS
+            VOICE -> AgentSettingsPage.VOICE
+            TERMINAL_KEYS -> AgentSettingsPage.TERMINAL_KEYS
+            SOUNDS -> AgentSettingsPage.SOUNDS
+            PRIVACY -> AgentSettingsPage.PRIVACY
+        }
+
+    companion object {
+        /** The page showing [page]; iOS's nested delivery and desk-hold pages are on Notifications here, its text shortcuts on Chats. */
+        fun of(page: AgentSettingsPage): SettingsPage = when (page) {
+            AgentSettingsPage.CHATS, AgentSettingsPage.TEXT_SHORTCUTS -> CHATS
+            AgentSettingsPage.COMPUTERS -> COMPUTERS
+            AgentSettingsPage.DELIVERY, AgentSettingsPage.DESK_HOLD, AgentSettingsPage.NOTIFICATIONS -> NOTIFICATIONS
+            AgentSettingsPage.FLEET -> FLEET
+            AgentSettingsPage.GITHUB -> GITHUB
+            AgentSettingsPage.PRIVACY -> PRIVACY
+            AgentSettingsPage.PROVIDERS -> PROVIDERS
+            AgentSettingsPage.RELAYS -> RELAYS
+            AgentSettingsPage.SOUNDS -> SOUNDS
+            AgentSettingsPage.TERMINAL_KEYS -> TERMINAL_KEYS
+            AgentSettingsPage.VOICE -> VOICE
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,12 +166,20 @@ fun SettingsScreen(
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit = {},
     onOpenComputer: (String) -> Unit,
+    onPageChange: (SettingsPage) -> Unit = {},
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val pushUi by fleet.push.ui.collectAsState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val vault = remember(context) { SheprdApp.from(context).vault }
+    val vaultState by vault.state.collectAsState()
+    LaunchedEffect(vault) { vault.load() }
     var page by remember(initialPage) { mutableStateOf(initialPage) }
+    val pageStates = rememberSaveableStateHolder()
+    // The root view follows the page, for agents asking which is in front.
+    LaunchedEffect(page) { onPageChange(page) }
     val providerEntries by ProviderUsageStore.entries.collectAsState()
     var hubNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -160,10 +219,6 @@ fun SettingsScreen(
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-    BackHandler(enabled = page != SettingsPage.HUB) {
-        page = SettingsPage.HUB
-    }
-
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Column(
@@ -192,16 +247,13 @@ fun SettingsScreen(
             )
         }
 
-        AnimatedContent(
-            targetState = page,
-            transitionSpec = {
-                val forward = targetState != SettingsPage.HUB && initialState == SettingsPage.HUB
-                val enter = slideInHorizontally(animationSpec = tween(220)) { if (forward) it / 8 else -it / 8 } +
-                    fadeIn(animationSpec = tween(160, delayMillis = 60))
-                val exit = slideOutHorizontally(animationSpec = tween(120)) { if (forward) -it / 12 else it / 12 } +
-                    fadeOut(animationSpec = tween(90))
-                enter togetherWith exit
-            },
+        // A page pushes over the hub like any stacked screen, and Back (or its
+        // predictive gesture) returns to the hub.
+        PushStackHost(
+            stack = if (page == SettingsPage.HUB) listOf(SettingsPage.HUB) else listOf(SettingsPage.HUB, page),
+            onPop = { page = SettingsPage.HUB },
+            stateHolder = pageStates,
+            stateKey = { it.name },
             label = "settings_page",
             modifier = Modifier
                 .fillMaxSize()
@@ -218,6 +270,13 @@ fun SettingsScreen(
                     onUpdate = ::update,
                     onOpenPair = onOpenPair,
                     onExitDemo = { fleet.exitDemo() },
+                    vaultSummary = when (vaultState.phase) {
+                        VaultPhase.Loading -> ""
+                        VaultPhase.Absent -> "Not set up"
+                        VaultPhase.Ready -> vaultState.file.entries.size.let { if (it == 1) "1 secret" else "$it secrets" }
+                        is VaultPhase.Invalidated -> "Needs reset"
+                        is VaultPhase.Broken -> "Can't be read"
+                    },
                 )
 
                 SettingsPage.COMPUTERS -> ComputersSettingsPage(
@@ -251,7 +310,7 @@ fun SettingsScreen(
                     onUpdate = ::update,
                 )
 
-                SettingsPage.PROVIDERS -> ProvidersUsagePage(
+                SettingsPage.PROVIDERS -> UsagePage(
                     fleet = fleet,
                 )
 
@@ -265,6 +324,11 @@ fun SettingsScreen(
                 )
 
                 SettingsPage.CHATS -> ChatsSettingsPage(
+                    settings = settings,
+                    onUpdate = ::update,
+                )
+
+                SettingsPage.PROMPTS -> PromptsSettingsPage(
                     settings = settings,
                     onUpdate = ::update,
                 )
@@ -295,6 +359,13 @@ fun SettingsScreen(
                     settings = settings,
                     onUpdate = ::update,
                 )
+
+                SettingsPage.VAULT -> VaultSettingsPage(
+                    controller = vault,
+                    activity = activity,
+                    machines = state.machines,
+                    appLockOn = settings.requireBiometricLock,
+                )
             }
         }
     }
@@ -312,6 +383,7 @@ private fun SettingsHubPage(
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
     onOpenPair: () -> Unit,
     onExitDemo: () -> Unit,
+    vaultSummary: String,
 ) {
     val listState = rememberLazyListState()
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
@@ -416,12 +488,12 @@ private fun SettingsHubPage(
                 val providersSubtitle = when {
                     providersSummary.connected == 1 -> "1 connected"
                     providersSummary.connected > 1 -> "${providersSummary.connected} connected"
-                    else -> "Connected plan limits"
+                    else -> "Cost, tokens, and plan limits"
                 }
                 SettingsNavRow(
                     icon = Icons.Rounded.DataUsage,
                     tint = SettingsAccents.GitHub,
-                    title = "LLM Providers",
+                    title = "Usage",
                     subtitle = providersSubtitle,
                     badgeText = if (providersSummary.overusing > 0) "${providersSummary.overusing} overusing" else null,
                     badgeColor = SettingsAccents.Warning,
@@ -451,6 +523,14 @@ private fun SettingsHubPage(
                     subtitle = SettingsFormatting.chatsSummary(settings),
                     position = SettingsItemPosition.MIDDLE,
                     onClick = { onNavigate(SettingsPage.CHATS) },
+                )
+                SettingsNavRow(
+                    icon = Icons.Rounded.EditNote,
+                    tint = SettingsAccents.Chats,
+                    title = "Prompts",
+                    subtitle = if (settings.shortcuts.hasCustomIssuePrompt) "Custom issue prompt" else "Default issue prompt",
+                    position = SettingsItemPosition.MIDDLE,
+                    onClick = { onNavigate(SettingsPage.PROMPTS) },
                 )
                 SettingsNavRow(
                     icon = Icons.Rounded.GraphicEq,
@@ -493,7 +573,7 @@ private fun SettingsHubPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(
+                            SettingsIconTile(
                                 icon = Icons.Rounded.Palette,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -547,8 +627,8 @@ private fun SettingsHubPage(
                     SettingsSwitchRow(
                         icon = Icons.Rounded.AutoAwesome,
                         tint = MaterialTheme.colorScheme.tertiary,
-                        title = "Material You Dynamic Color",
-                        subtitle = "Adapts app colors to your Android wallpaper.",
+                        title = "Use Wallpaper Colors",
+                        subtitle = "Replaces Sheprd's colors with ones from your wallpaper.",
                         checked = settings.dynamicColor,
                         position = SettingsItemPosition.MIDDLE,
                         onCheckedChange = { on -> onUpdate { it.copy(dynamicColor = on) } },
@@ -577,7 +657,7 @@ private fun SettingsHubPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(
+                            SettingsIconTile(
                                 icon = Icons.Rounded.OpenInBrowser,
                                 tint = SettingsAccents.Links,
                             )
@@ -614,6 +694,29 @@ private fun SettingsHubPage(
             }
         }
 
+        if (BuildConfig.DEBUG) {
+            item(key = "sec_debug_catalog") {
+                val context = LocalContext.current
+                SettingsSectionHeader(title = "Debug")
+                SettingsExpressiveGroup {
+                    SettingsNavRow(
+                        icon = CatalogIcon,
+                        tint = MaterialTheme.colorScheme.primary,
+                        title = "Design Catalog",
+                        subtitle = "Every design component and specimen screen",
+                        position = SettingsItemPosition.SINGLE,
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, MainActivity::class.java)
+                                    .putExtra(MainActivity.EXTRA_CATALOG, true)
+                                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
         item(key = "sec_privacy_about") {
             SettingsSectionHeader(title = "Security & About")
             SettingsExpressiveGroup {
@@ -627,6 +730,14 @@ private fun SettingsHubPage(
                     position = SettingsItemPosition.FIRST,
                     onClick = { onNavigate(SettingsPage.PRIVACY) },
                 )
+                SettingsNavRow(
+                    icon = Icons.Rounded.Key,
+                    tint = SettingsAccents.Privacy,
+                    title = "Vault",
+                    subtitle = vaultSummary,
+                    position = SettingsItemPosition.MIDDLE,
+                    onClick = { onNavigate(SettingsPage.VAULT) },
+                )
                 SettingsCardItem(position = SettingsItemPosition.LAST) {
                     Row(
                         modifier = Modifier
@@ -635,7 +746,7 @@ private fun SettingsHubPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(
+                        SettingsIconTile(
                             icon = Icons.Rounded.Info,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

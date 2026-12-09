@@ -84,6 +84,8 @@ async fn saved_and_daemon_owned_workspaces_answer_without_desktop_or_herdr_one()
         branch: "feature".into(),
         commits: 3,
     };
+    // Which workspaces have no pull request is the daemon's own finding too.
+    let own_absent = state.pull_requests.borrow().absent.clone();
     let response = crate::server::answer_for_tests(
         &state,
         &stop,
@@ -97,11 +99,17 @@ async fn saved_and_daemon_owned_workspaces_answer_without_desktop_or_herdr_one()
                     cwd: hint.cwd.clone(),
                     branch: hint.branch.clone(),
                 }],
+                absent: vec![crate::control::pull_requests::AbsentPullRequest {
+                    workspace_id: "core:saved".into(),
+                    cwd: cwd.into(),
+                    branch: "feature".into(),
+                }],
             },
         },
     );
     assert_eq!(response, crate::control::Response::Done);
     assert_eq!(state.pull_requests.borrow().unopened, vec![hint]);
+    assert_eq!(state.pull_requests.borrow().absent, own_absent);
     let (status, _, body) = send(&state, request(&token, "/api/v2/home")).await;
     assert_eq!(status, StatusCode::OK);
     let home: serde_json::Value = serde_json::from_str(&body).unwrap();

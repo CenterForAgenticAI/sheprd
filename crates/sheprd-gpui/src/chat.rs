@@ -46,7 +46,7 @@ pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
 pub(crate) mod rail_state;
 mod reader;
-mod remote_route;
+pub(crate) mod remote_route;
 mod restore;
 mod results;
 pub(crate) mod resume;
@@ -55,8 +55,9 @@ pub(crate) mod screen_link;
 mod selection;
 mod session;
 mod shortcuts;
-mod start;
+pub(crate) mod start;
 mod summary;
+pub(crate) mod switch;
 mod talk;
 mod terminal;
 mod text;
@@ -71,7 +72,7 @@ pub(crate) mod widgets;
 mod window;
 
 pub(crate) use auto_convert::Typed;
-pub(crate) use chats::{ChatInput, Chats, LauncherDeck, Toward};
+pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 pub(crate) use text::duration as format_duration;
 
 /// The wall clock in milliseconds since the Unix epoch, which the program

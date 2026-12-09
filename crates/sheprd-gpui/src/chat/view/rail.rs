@@ -6,9 +6,12 @@
 //! when the pane fits so the sidebar can be opened even on an empty chat.
 
 pub(crate) mod activity;
+mod automations;
 mod chrome;
 mod components;
 mod controls;
+#[cfg(feature = "greptile")]
+mod greptile;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;
@@ -17,7 +20,7 @@ use self::{
     activity::{Group, running_height},
     order::{
         DragPreview, RailSectionDrag, agent_panel_key, is_hidden, reorder, section_key,
-        sort_position,
+        sort_position, worktree_panel_key,
     },
 };
 use super::{
@@ -93,13 +96,27 @@ pub(crate) fn short_path(path: &str) -> &str {
 }
 
 impl SheprdWindow {
-    fn chat_rail_has_content(chat: &ChatPane) -> bool {
+    fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
         let transcript = chat.session.transcript();
+        let has_greptile = {
+            #[cfg(feature = "greptile")]
+            {
+                self.chat_greptile_insights(chat)
+                    .is_some_and(sheprd_greptile::ChatInsights::has_content)
+            }
+            #[cfg(not(feature = "greptile"))]
+            {
+                false
+            }
+        };
         !transcript.plan.is_empty()
             || !transcript.activities.is_empty()
             || !chat.prepared.changed().is_empty()
             || !transcript.pull_requests.is_empty()
             || !transcript.rail_panels.is_empty()
+            || !transcript.worktree_rail_panels.is_empty()
+            || self.chat_rail_has_automations(chat)
+            || has_greptile
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
@@ -112,15 +129,28 @@ impl SheprdWindow {
 
     fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
         if !self.chat_rail_uses_luau() {
-            return Self::chat_rail_has_content(chat);
+            return self.chat_rail_has_content(chat);
         }
-        if !chat.session.transcript().rail_panels.is_empty() {
+        let transcript = chat.session.transcript();
+        let has_worktree = transcript
+            .worktree_rail_panels
+            .iter()
+            .any(|entry| !is_hidden(&self.chat_rail_hidden, &worktree_panel_key(&entry.panel.id)));
+        let has_agent = transcript
+            .rail_panels
+            .iter()
+            .any(|panel| !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id)));
+        let has_automations = !is_hidden(
+            &self.chat_rail_hidden,
+            section_key(RailSection::Automations),
+        ) && self.chat_rail_has_automations(chat);
+        if has_agent || has_worktree || has_automations {
             return true;
         }
         match self.mods.chat_rail.tree(&chat.target.pane_id) {
             Some(Some(_)) => true,
             Some(None) => self.mods.chat_rail.error().is_some(),
-            None => Self::chat_rail_has_content(chat) || self.mods.chat_rail.error().is_some(),
+            None => self.chat_rail_has_content(chat) || self.mods.chat_rail.error().is_some(),
         }
     }
 
@@ -336,20 +366,46 @@ impl SheprdWindow {
         let pane_id = &chat.target.pane_id;
         let error = self.mods.chat_rail.error().map(ToString::to_string);
         let pending = self.mods.chat_rail.is_pending();
-        let agent_panels = &chat.session.transcript().rail_panels;
+        let transcript = chat.session.transcript();
+        let worktree_panels: Vec<_> = transcript
+            .worktree_rail_panels
+            .iter()
+            .filter(|entry| {
+                !is_hidden(&self.chat_rail_hidden, &worktree_panel_key(&entry.panel.id))
+            })
+            .collect();
+        let agent_panels: Vec<_> = transcript
+            .rail_panels
+            .iter()
+            .filter(|panel| !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id)))
+            .collect();
+        let busy = transcript.running().total() > 0;
+        let automations = (!is_hidden(
+            &self.chat_rail_hidden,
+            section_key(RailSection::Automations),
+        ))
+        .then(|| self.render_chat_rail_automations(chat, busy, cx))
+        .flatten();
+        let has_panels =
+            !worktree_panels.is_empty() || !agent_panels.is_empty() || automations.is_some();
         let body = match self.mods.chat_rail.tree(pane_id) {
             Some(Some(tree)) => Some(self.render_chat_rail_node(pane_id, tree, cx)),
-            Some(None)
-                if error.is_none() && agent_panels.is_empty() && !chat.rail_state.pinned_open =>
-            {
+            Some(None) if error.is_none() && !has_panels && !chat.rail_state.pinned_open => {
                 return None;
             }
             Some(None) | None => None,
         };
-        let rendered_panels: Vec<Div> = agent_panels
-            .iter()
-            .map(|panel| self.render_agent_rail_panel(chat, panel, cx))
-            .collect();
+        let mut rendered_panels: Vec<Div> =
+            Vec::with_capacity(worktree_panels.len() + agent_panels.len() + 1);
+        for entry in worktree_panels {
+            rendered_panels.push(self.render_worktree_rail_panel(chat, entry, cx));
+        }
+        if let Some(automations) = automations {
+            rendered_panels.push(automations);
+        }
+        for panel in agent_panels {
+            rendered_panels.push(self.render_agent_rail_panel(chat, panel, cx));
+        }
         let rail = div()
             .id("chat-rail")
             .debug_selector(|| "chat-rail".into())
@@ -408,6 +464,20 @@ impl SheprdWindow {
             sections.push((
                 section_key(RailSection::PullRequests).to_owned(),
                 pull_requests,
+            ));
+        }
+        #[cfg(feature = "greptile")]
+        if let Some(greptile) = self.render_chat_rail_greptile(chat, busy, cx) {
+            sections.push((section_key(RailSection::Greptile).to_owned(), greptile));
+        }
+        for entry in &transcript.worktree_rail_panels {
+            let key = worktree_panel_key(&entry.panel.id);
+            sections.push((key, self.render_worktree_rail_panel(chat, entry, cx)));
+        }
+        if let Some(automations) = self.render_chat_rail_automations(chat, busy, cx) {
+            sections.push((
+                section_key(RailSection::Automations).to_owned(),
+                automations,
             ));
         }
         for panel in &transcript.rail_panels {

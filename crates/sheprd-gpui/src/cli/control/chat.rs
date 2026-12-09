@@ -64,6 +64,14 @@ pub enum ChatCommand {
         /// The pane, else the caller's own.
         pane: Option<String>,
     },
+    /// List a chat's available ACP agents and models, or switch its agent
+    /// and/or model.
+    Switch {
+        agent: Option<sheprd_chat_protocol::Agent>,
+        model: Option<String>,
+        /// The pane, else the caller's own.
+        pane: Option<String>,
+    },
 }
 
 /// Where `chat new` reads its brief from.
@@ -97,16 +105,24 @@ pub enum ChatPrCommand {
     },
 }
 
-/// `chat rail`: list, upsert, or remove agent-authored right-sidebar panels.
+/// `chat rail`: list, upsert, or remove right-sidebar panels (for this chat
+/// tab, or shared across every chat in the worktree with `--worktree`/`--cwd`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatRailCommand {
-    List,
+    List {
+        worktree: bool,
+        cwd: Option<String>,
+    },
     Upsert {
         /// JSON string, `-` for stdin, or `@path` for a JSON file.
         source: String,
+        worktree: bool,
+        cwd: Option<String>,
     },
     Remove {
         id: String,
+        worktree: bool,
+        cwd: Option<String>,
     },
 }
 
@@ -164,6 +180,21 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 pane: args.text_option("--pane")?,
             });
         }
+        Some("switch") => {
+            let pane = args.text_option("--pane")?;
+            let model = args.text_option("--model")?;
+            if let Some(model) = &model
+                && !crate::control::protocol::chat::valid_model(model)
+            {
+                return Err(CliError::InvalidValue("MODEL"));
+            }
+            let agent = args
+                .optional_text()?
+                .map(|agent| agent.to_ascii_lowercase().parse())
+                .transpose()
+                .map_err(|_| CliError::InvalidValue("AGENT"))?;
+            return Ok(ChatCommand::Switch { agent, model, pane });
+        }
         Some("show") => Switch::On,
         Some("hide") => Switch::Off,
         Some("toggle") => Switch::Toggle,
@@ -212,21 +243,45 @@ fn pull_requests(args: &mut Args) -> Result<ChatPrCommand, CliError> {
 }
 
 fn rail_panels(args: &mut Args) -> Result<ChatRailCommand, CliError> {
+    let mut worktree = args.flag("--worktree");
+    let mut cwd = args.text_option("--cwd")?;
     let Some(verb) = args.verb() else {
-        return Ok(ChatRailCommand::List);
+        worktree |= cwd.is_some();
+        return Ok(ChatRailCommand::List { worktree, cwd });
     };
+    worktree |= args.flag("--worktree");
+    if cwd.is_none() {
+        cwd = args.text_option("--cwd")?;
+    }
     match verb.to_str() {
-        Some("list") => Ok(ChatRailCommand::List),
+        Some("list") => {
+            worktree |= args.flag("--worktree") || cwd.is_some();
+            Ok(ChatRailCommand::List { worktree, cwd })
+        }
         Some("upsert" | "set" | "add") => {
             let source = args.required_text("panel JSON, `-` for stdin, or `@FILE`")?;
-            Ok(ChatRailCommand::Upsert { source })
+            worktree |= args.flag("--worktree");
+            if cwd.is_none() {
+                cwd = args.text_option("--cwd")?;
+            }
+            worktree |= cwd.is_some();
+            Ok(ChatRailCommand::Upsert {
+                source,
+                worktree,
+                cwd,
+            })
         }
         Some("remove" | "rm" | "delete") => {
             let id = args.required_text("a panel id")?;
+            worktree |= args.flag("--worktree");
+            if cwd.is_none() {
+                cwd = args.text_option("--cwd")?;
+            }
+            worktree |= cwd.is_some();
             if !sheprd_chat_protocol::rail::valid_id(&id) {
                 return Err(CliError::InvalidValue("ID"));
             }
-            Ok(ChatRailCommand::Remove { id })
+            Ok(ChatRailCommand::Remove { id, worktree, cwd })
         }
         _ => Err(unknown("chat rail", verb)),
     }

@@ -22,6 +22,10 @@ impl SheprdWindow {
     /// signed in to their own accounts. Selected or not, so a device's rows
     /// keep the answers found while it was selected.
     pub(crate) fn endpoint_pr_view(&self, index: usize) -> Option<View> {
+        // A device that reports its own reads them with its own accounts.
+        if let Some(view) = self.reported_pr_view(index) {
+            return Some(view);
+        }
         let origin = self.endpoint_pr_origin(index)?;
         let tokens = self.tokens_over(self.endpoint_pr_profile(index));
         (!tokens.is_empty()).then(|| View {
@@ -61,7 +65,8 @@ impl SheprdWindow {
             .as_ref()
             .filter(|target| target.retained)
             .and_then(|target| target.retained_pr.clone());
-        if !self.pr_signed_in() {
+        let reported = self.reported_pr_view(self.selected_endpoint).is_some();
+        if !self.pr_signed_in() && !reported {
             if let Some(saved) = retained_pr {
                 self.menu.pr.value = Some(saved.to_pull_request());
             }
@@ -109,7 +114,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn sync_pr_scope(&mut self) -> bool {
+    pub(crate) fn sync_pr_scope(&mut self) -> bool {
         let endpoint = &self.endpoints[self.selected_endpoint];
         let same_connection = self
             .menu
@@ -122,6 +127,11 @@ impl SheprdWindow {
         if !same_connection {
             self.menu.pr_cache.suspend();
             self.menu.pr_cache_connection = Some(Arc::downgrade(&endpoint.connection.inbox));
+        }
+        // The device reports what its own accounts read: nothing is asked
+        // here, and the menus read its report.
+        if let Some(view) = self.reported_pr_view(self.selected_endpoint) {
+            return self.menu.pr_cache.show_reported(view) || !same_connection;
         }
         if let (Some(boot), Some(tokens), Some(origin)) =
             (self.pr_boot(), self.pr_tokens(), self.prefetch_pr_origin())
@@ -299,7 +309,10 @@ impl SheprdWindow {
 
     pub(crate) fn update_workspace_pr_with_closed(&mut self, closed: &[Input]) -> bool {
         let mut changed = false;
-        if !self.pr_signed_in() {
+        // A device that reports its own pull requests needs no account
+        // here: its answers stay, and nothing is asked of GitHub for it.
+        let reported = self.reported_pr_view(self.selected_endpoint).is_some();
+        if !self.pr_signed_in() && !reported {
             self.menu.pr_cache.clear();
             let keeping_retained = self
                 .menu
@@ -655,10 +668,12 @@ impl SheprdWindow {
                                 .truncate()
                                 .text_size(small)
                                 .text_color(rgb(theme.muted))
-                                .child(crate::sidebar::label_text(&format!(
-                                    "{} -> {}",
-                                    value.head_ref_name, value.base_ref_name
-                                ))),
+                                .child(crate::sidebar::label_text(&if value.has_details() {
+                                    format!("{} -> {}", value.head_ref_name, value.base_ref_name)
+                                } else {
+                                    // A host's report may not name the base.
+                                    value.head_ref_name.clone()
+                                })),
                         )
                         .child(
                             div()
@@ -673,8 +688,11 @@ impl SheprdWindow {
                                 .child(pill(value.review().into(), review))
                                 .child(
                                     div()
+                                        .debug_selector(|| "pr-menu-counts".into())
                                         .flex()
                                         .gap(px(6.))
+                                        // Nor how much it changes.
+                                        .when(!value.has_details(), |counts| counts.hidden())
                                         .child(
                                             div()
                                                 .text_color(rgb(theme.ink(theme.palette[2])))

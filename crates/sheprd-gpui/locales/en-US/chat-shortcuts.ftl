@@ -6,3 +6,5 @@ chat-shortcuts-empty = No shortcuts yet. Add text you send often, such as asking
 chat-shortcuts-no-match = No shortcuts match
 chat-shortcuts-edit = Edit Shortcuts…
 chat-shortcuts-pinned = Pinned
+chat-shortcuts-stage-macos = ⌘-click to add to draft
+chat-shortcuts-stage = Ctrl-click to add to draft

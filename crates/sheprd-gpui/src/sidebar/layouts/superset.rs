@@ -8,7 +8,7 @@ use super::{
     super::{
         agents::{icon_mark, status_style},
         cell::{AgentRow, RowContext, RowLayout, RowState, WorkspaceRow},
-        line_height,
+        line_height, monitors,
         row::{
             Elbow, RowIcon, RowKind, RowLift, RowTree, TokenLook, configured_status_style, guide,
             leading_status, removing_dot, token_column, workspace_name_color,
@@ -249,6 +249,7 @@ impl RowLayout for Superset {
             dormant,
             lines,
             progress,
+            monitors,
             ..
         } = row;
         let theme = cx.theme;
@@ -321,6 +322,14 @@ impl RowLayout for Superset {
                 &m,
                 cx,
             )
+        } else if monitors > 0
+            && progress.is_none()
+            && (lines.is_empty() || leading_status(&lines).is_some())
+        {
+            // The pulse takes the dot's corner, where the config shows one.
+            let diameter = (m.icon * 0.55).round();
+            slot(label, glyph, (status, None), &m, cx)
+                .child(monitors::corner(label, monitors, diameter, theme))
         } else {
             slot(label, glyph, slot_dot, &m, cx)
         };
