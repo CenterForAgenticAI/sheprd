@@ -10,6 +10,8 @@ mod automations;
 mod chrome;
 mod components;
 mod controls;
+#[cfg(feature = "greptile")]
+mod greptile;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;
@@ -96,6 +98,17 @@ pub(crate) fn short_path(path: &str) -> &str {
 impl SheprdWindow {
     fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
         let transcript = chat.session.transcript();
+        let has_greptile = {
+            #[cfg(feature = "greptile")]
+            {
+                self.chat_greptile_insights(chat)
+                    .is_some_and(sheprd_greptile::ChatInsights::has_content)
+            }
+            #[cfg(not(feature = "greptile"))]
+            {
+                false
+            }
+        };
         !transcript.plan.is_empty()
             || !transcript.activities.is_empty()
             || !chat.prepared.changed().is_empty()
@@ -103,6 +116,7 @@ impl SheprdWindow {
             || !transcript.rail_panels.is_empty()
             || !transcript.worktree_rail_panels.is_empty()
             || self.chat_rail_has_automations(chat)
+            || has_greptile
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
@@ -432,6 +446,10 @@ impl SheprdWindow {
                 section_key(RailSection::PullRequests).to_owned(),
                 pull_requests,
             ));
+        }
+        #[cfg(feature = "greptile")]
+        if let Some(greptile) = self.render_chat_rail_greptile(chat, busy, cx) {
+            sections.push((section_key(RailSection::Greptile).to_owned(), greptile));
         }
         for entry in &transcript.worktree_rail_panels {
             let key = worktree_panel_key(&entry.panel.id);

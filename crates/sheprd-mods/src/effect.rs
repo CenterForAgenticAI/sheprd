@@ -31,6 +31,12 @@ pub enum Effect {
     ChatStop(String),
     /// Opens an `https://` URL in the user's browser.
     OpenUrl(String),
+    /// Drafts a safe fix prompt for Greptile finding `finding_id` in the active chat.
+    ChatDraftGreptile(String),
+    /// Refreshes Greptile insights for the active chat.
+    ChatRefreshGreptile,
+    /// Triggers a new Greptile code review for the active chat's pull request.
+    ChatTriggerGreptile,
 }
 
 type Found<T> = Result<T, (String, Problem)>;
@@ -139,6 +145,17 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             }
             Effect::OpenUrl(url)
         }
+        Some(Data::String(kind)) if kind == "chat_draft_greptile" => {
+            let Some(Data::String(finding_id)) = map.remove("finding_id") else {
+                return Err((format!("{at}.finding_id"), Problem::Missing));
+            };
+            if finding_id.trim().is_empty() {
+                return Err((format!("{at}.finding_id"), Problem::Empty));
+            }
+            Effect::ChatDraftGreptile(finding_id)
+        }
+        Some(Data::String(kind)) if kind == "chat_refresh_greptile" => Effect::ChatRefreshGreptile,
+        Some(Data::String(kind)) if kind == "chat_trigger_greptile" => Effect::ChatTriggerGreptile,
         _ => return Err(expected(at, KINDS)),
     };
     if let Some(key) = map.into_keys().next() {

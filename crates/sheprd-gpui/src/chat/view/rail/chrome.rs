@@ -111,8 +111,10 @@ impl SheprdWindow {
         let theme = &self.theme;
         let small = self.chat_small_text();
         let active = theme.active;
-        let groups: [(&str, String); 10] = [
+        let groups = [
             ("pull_requests", fl!("chat-rail-pull-requests")),
+            #[cfg(feature = "greptile")]
+            ("greptile", fl!("greptile-rail-issues")),
             ("worktree", fl!("chat-rail-worktree-panels")),
             ("automations", fl!("chat-rail-automations")),
             ("agent", fl!("chat-rail-agent-panels")),

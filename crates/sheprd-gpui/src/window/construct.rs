@@ -251,6 +251,8 @@ impl SheprdWindow {
             front_watch: Default::default(),
             git: git::Git::default(),
             git_anchor: Default::default(),
+            #[cfg(feature = "greptile")]
+            greptile: Default::default(),
             gui_config_diagnostic,
             held_keys: Default::default(),
             host_drops: sidebar::HostDrops::default(),

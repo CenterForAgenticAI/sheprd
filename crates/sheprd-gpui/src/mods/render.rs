@@ -214,6 +214,42 @@ impl SheprdWindow {
                 }
             }
             Action::OpenUrl(url) => self.open_mod_external_url(url, cx),
+            Action::ChatDraftGreptile(finding_id) => {
+                #[cfg(feature = "greptile")]
+                {
+                    let target = pane
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane_id) = target {
+                        self.draft_greptile_fix_by_id(&pane_id, finding_id, cx);
+                        cx.notify();
+                    }
+                }
+                #[cfg(not(feature = "greptile"))]
+                let _ = finding_id;
+            }
+            Action::ChatRefreshGreptile => {
+                #[cfg(feature = "greptile")]
+                {
+                    let target = pane
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane_id) = target {
+                        self.refresh_chat_greptile(&pane_id, cx);
+                    }
+                }
+            }
+            Action::ChatTriggerGreptile => {
+                #[cfg(feature = "greptile")]
+                {
+                    let target = pane
+                        .map(str::to_owned)
+                        .or_else(|| self.focused_chat_pane_id(window, cx));
+                    if let Some(pane_id) = target {
+                        self.trigger_chat_greptile_review(&pane_id, cx);
+                    }
+                }
+            }
         }
     }
 
