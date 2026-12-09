@@ -133,6 +133,8 @@ pub(crate) struct Pages {
     /// Where each hidden page was before it was moved out of the window.
     #[cfg(target_os = "macos")]
     parked: HashMap<TabId, super::parking::Parked>,
+    /// What starts a new fetch budget for each host's page when it reloads.
+    host_loads: HashMap<TabId, PageLoads>,
     /// Reads local pages' files; started with the first page.
     preview: Option<Rc<Preview>>,
     /// The theme the kit serves local pages, and the colors it came from.
@@ -169,6 +171,7 @@ impl Default for Pages {
             delegates: HashMap::new(),
             #[cfg(target_os = "macos")]
             parked: HashMap::new(),
+            host_loads: HashMap::new(),
             preview: None,
             theme: Default::default(),
             light: None,
@@ -552,6 +555,9 @@ impl Pages {
             Some(Folder::Host(page)) => Some(page.loads()),
             Some(Folder::Local(_)) | None => None,
         };
+        if let Some(loads) = &loads {
+            self.host_loads.insert(id, loads.clone());
+        }
         let builder = with_handlers(
             wry::WebViewBuilder::new(),
             Source::Tab(id),
@@ -767,6 +773,7 @@ impl Pages {
             self.eval_ready.remove(&id);
         }
         self.building.remove(&id);
+        self.host_loads.remove(&id);
         self.shown.retain(|shown| *shown != id);
         self.drawn.borrow_mut().remove(&id);
         // Dropping the page hides it; the platform releases its view with
@@ -818,6 +825,11 @@ impl Pages {
     }
 
     pub(crate) fn reload(&self, id: TabId) {
+        // Before the page asks for its document again, so an exhausted
+        // budget cannot refuse it.
+        if let Some(loads) = self.host_loads.get(&id) {
+            loads.started();
+        }
         if let Some(page) = self.pages.get(&id)
             && let Some(view) = page.web()
             && let Err(error) = view.reload()

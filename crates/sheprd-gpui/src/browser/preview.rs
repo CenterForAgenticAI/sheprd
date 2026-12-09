@@ -120,9 +120,9 @@ impl PageLoads {
 }
 
 impl HostPage {
-    /// Fetches `path` within what is left of this load's budget.
-    fn fetch(&self, path: &str) -> Result<ServedFile, u16> {
-        let reserved = self.budget.reserve().ok_or(413_u16)?;
+    /// Fetches `path` within what is left of `load`'s budget.
+    fn fetch(&self, path: &str, load: u64) -> Result<ServedFile, u16> {
+        let reserved = self.budget.reserve(load)?;
         let max = reserved.bytes;
         let served = host_file::fetch(&self.target, &self.root, path, max, &self.closed);
         let used = served
@@ -136,6 +136,8 @@ impl HostPage {
 struct HostJob {
     page: Arc<HostPage>,
     path: String,
+    /// The page's load when the request was made, whose budget it spends.
+    load: u64,
     csp: Option<&'static str>,
     responder: RequestAsyncResponder,
 }
@@ -164,7 +166,7 @@ fn serve_host_jobs(queue: &Mutex<Receiver<HostJob>>) {
             respond(job.responder, 503, "text/plain", job.csp, Vec::new());
             continue;
         }
-        match job.page.fetch(&job.path) {
+        match job.page.fetch(&job.path, job.load) {
             Ok(served) => respond(
                 job.responder,
                 200,
@@ -315,6 +317,7 @@ impl Preview {
                 let job = HostJob {
                     page: page.0.clone(),
                     path,
+                    load: page.0.budget.load(),
                     csp,
                     responder,
                 };

@@ -78,8 +78,10 @@ validate its operations and preserve the app's confirmation requirements.
   with `..`, hidden components, or control characters never leave the
   window. A file is at most 16 MiB and one load of a page at most 128 MiB:
   each fetch reserves its share before it starts and gives back what it did
-  not use, and a top-level load or reload (wry's page-load start) begins a
-  new budget. Four fetches run at once, 64 more may wait, and the rest are
+  not use. A reload, or a committed top-level navigation (wry's page-load
+  start), begins a new budget; each request spends the budget of the load it
+  was made under, so what the previous load left queued never spends the new
+  one's, and requests from older loads are dropped. Four fetches run at once, 64 more may wait, and the rest are
   answered 503. Responses carry `no-store`, so `browser reload` refetches,
   and web origins are refused as for local pages. SSH and cloud hosts need a
   Linux or macOS desktop; a Windows desktop fetches from WSL only.

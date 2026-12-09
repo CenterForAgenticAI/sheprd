@@ -159,18 +159,35 @@ pub(crate) fn reachable(target: &ConnectTarget) -> bool {
     }
 }
 
-/// What one load of a host's page may still fetch. A fetch reserves the most
-/// it may take before it starts and gives back what it did not use, so
-/// fetches running at once never take more than [`MAX_PAGE_BYTES`] between
-/// them. A top-level load or reload of the page starts a new budget; what a
-/// fetch of an earlier load gives back is not counted against it.
+/// What each load of a host's page may still fetch. A request is counted
+/// against the load it was made under, which [`PageBudget::load`] names when
+/// it is queued: a reload starts a new budget, and requests the previous
+/// load left queued spend only what that load had left, never the new one's.
+/// Older loads' requests are dropped. A fetch reserves the most it may take
+/// before it starts and gives back what it did not use, so fetches running at
+/// once never take more than [`MAX_PAGE_BYTES`] of one load between them.
 #[derive(Debug, Default)]
-pub(crate) struct PageBudget(std::sync::Mutex<Spent>);
+pub(crate) struct PageBudget(std::sync::Mutex<Loads>);
 
 #[derive(Debug, Default)]
+struct Loads {
+    current: Spent,
+    previous: Option<Spent>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
 struct Spent {
     load: u64,
     bytes: u64,
+}
+
+impl Loads {
+    fn of(&mut self, load: u64) -> Option<&mut Spent> {
+        if self.current.load == load {
+            return Some(&mut self.current);
+        }
+        self.previous.as_mut().filter(|spent| spent.load == load)
+    }
 }
 
 /// Bytes a fetch may take, from one load's budget.
@@ -181,40 +198,45 @@ pub(crate) struct Reserved {
 }
 
 impl PageBudget {
-    fn spent(&self) -> std::sync::MutexGuard<'_, Spent> {
+    fn loads(&self) -> std::sync::MutexGuard<'_, Loads> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The page started loading again: at the top level, or reloaded.
-    pub(crate) fn start_load(&self) {
-        let mut spent = self.spent();
-        spent.load = spent.load.wrapping_add(1);
-        spent.bytes = 0;
+    /// The load a request made now belongs to.
+    pub(crate) fn load(&self) -> u64 {
+        self.loads().current.load
     }
 
-    /// Reserves up to one file's worth of what is left, or `None` when
-    /// nothing is.
-    pub(crate) fn reserve(&self) -> Option<Reserved> {
-        let mut spent = self.spent();
+    /// The page started loading again: at the top level, or reloaded.
+    pub(crate) fn start_load(&self) {
+        let mut loads = self.loads();
+        loads.previous = Some(loads.current);
+        loads.current = Spent {
+            load: loads.current.load.wrapping_add(1),
+            bytes: 0,
+        };
+    }
+
+    /// Reserves up to one file's worth of what `load` has left: 413 when it
+    /// has nothing left, 503 when it is older than the previous load.
+    pub(crate) fn reserve(&self, load: u64) -> Result<Reserved, u16> {
+        let mut loads = self.loads();
+        let spent = loads.of(load).ok_or(503_u16)?;
         let bytes = MAX_PAGE_BYTES
             .saturating_sub(spent.bytes)
             .min(MAX_FILE_BYTES);
         if bytes == 0 {
-            return None;
+            return Err(413);
         }
         spent.bytes += bytes;
-        Some(Reserved {
-            load: spent.load,
-            bytes,
-        })
+        Ok(Reserved { load, bytes })
     }
 
-    /// Gives back what a fetch reserved and did not use.
+    /// Gives back what a fetch reserved and did not use, to its own load.
     pub(crate) fn settle(&self, reserved: Reserved, used: u64) {
-        let mut spent = self.spent();
-        if spent.load == reserved.load {
+        if let Some(spent) = self.loads().of(reserved.load) {
             spent.bytes = spent
                 .bytes
                 .saturating_sub(reserved.bytes.saturating_sub(used));
