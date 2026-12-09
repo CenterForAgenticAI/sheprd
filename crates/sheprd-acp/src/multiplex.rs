@@ -44,7 +44,7 @@ pub(crate) fn run() -> Result<()> {
 
 /// Greets on `output`, then connects each stream opened on `input` to the
 /// chat `address` finds for it, until the client goes away.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn serve(
     input: impl Read + Send + 'static,
     output: impl Write + Send + 'static,
