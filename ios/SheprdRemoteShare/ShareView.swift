@@ -7,6 +7,7 @@ import SwiftUI
 struct ShareView: View {
     @Bindable var model: ShareModel
     @FocusState private var promptFocused: Bool
+    @State private var previewedPicture: SharedPicture?
 
     var body: some View {
         NavigationStack {
@@ -26,8 +27,8 @@ struct ShareView: View {
                         .pickerStyle(.segmented)
                         .labelsHidden()
                     }
-                    if model.destination == .newWorktree {
-                        newWorktreeSections
+                    if model.destination == .worktree {
+                        worktreeSections
                     } else {
                         existingChatSection
                     }
@@ -52,54 +53,84 @@ struct ShareView: View {
                         .disabled(model.sending)
                 }
             }
+            .sheet(item: $previewedPicture) { item in
+                NavigationStack {
+                    Image(uiImage: item.image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(.systemBackground))
+                        .navigationTitle("Screenshot")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { previewedPicture = nil }
+                            }
+                        }
+                }
+            }
         }
     }
 
     private var screenshotSection: some View {
         Section {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(model.pictures) { item in
-                        ZStack(alignment: .topTrailing) {
-                            Image(uiImage: item.image)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: model.pictures.count == 1 ? 220 : 108, height: 112)
-                                .clipShape(.rect(cornerRadius: 12))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .strokeBorder(.separator, lineWidth: 0.5)
-                                )
-                            Button {
-                                model.removePicture(item.id)
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.title3)
-                                    .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, .black.opacity(0.65))
-                            }
-                            .buttonStyle(.plain)
-                            .padding(6)
-                            .accessibilityLabel("Remove screenshot")
+            if model.pictures.count == 1, let item = model.pictures.first {
+                screenshotTile(item, maxWidth: nil, maxHeight: 280)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 2)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(model.pictures) { item in
+                            screenshotTile(item, maxWidth: 260, maxHeight: 168)
                         }
                     }
+                    .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
             }
         } header: {
             Text(model.pictures.count == 1 ? "Screenshot" : "\(model.pictures.count) Screenshots")
         }
     }
 
+    private func screenshotTile(_ item: SharedPicture, maxWidth: CGFloat?, maxHeight: CGFloat) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Image(uiImage: item.image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: maxWidth, maxHeight: maxHeight)
+                .clipShape(.rect(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(.separator, lineWidth: 0.5)
+                )
+                .contentShape(.rect(cornerRadius: 12))
+                .onTapGesture {
+                    previewedPicture = item
+                }
+            Button {
+                model.removePicture(item.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.65))
+            }
+            .buttonStyle(.plain)
+            .padding(6)
+            .accessibilityLabel("Remove screenshot")
+        }
+    }
+
     @ViewBuilder
-    private var newWorktreeSections: some View {
+    private var worktreeSections: some View {
         if model.computers.isEmpty {
             Section {
                 Text("Pair a computer in Sheprd first so its projects and agents appear here.")
                     .foregroundStyle(.secondary)
             }
         } else {
-            Section("Host & Project") {
+            Section("Host & Worktree") {
                 Picker("Host", selection: Binding(
                     get: { model.selectedComputerId },
                     set: { model.selectComputer($0) }
@@ -109,41 +140,106 @@ struct ShareView: View {
                     }
                 }
 
-                if let options = model.currentOptions, !options.folders.isEmpty {
-                    NavigationLink {
-                        ShareProjectPicker(options: options, selection: Binding(
-                            get: { model.selectedProjectPath },
-                            set: { model.selectProject($0) }
-                        ))
-                    } label: {
-                        HStack {
-                            Text("Project")
-                            Spacer()
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(folderTitle(model.effectiveProjectPath))
-                                    .foregroundStyle(model.effectiveProjectPath.isEmpty ? .secondary : .primary)
-                                if !model.effectiveProjectPath.isEmpty {
-                                    Text(model.effectiveProjectPath)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .truncationMode(.head)
+                Picker("Worktree Mode", selection: Binding(
+                    get: { model.worktreeMode },
+                    set: { mode in
+                        withAnimation { model.selectWorktreeMode(mode) }
+                    }
+                )) {
+                    ForEach(ShareWorktreeMode.allCases, id: \.self) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+
+                switch model.worktreeMode {
+                case .createNew:
+                    if let options = model.currentOptions, !options.folders.isEmpty {
+                        NavigationLink {
+                            ShareProjectPicker(options: options, selection: Binding(
+                                get: { model.selectedProjectPath },
+                                set: { model.selectProject($0) }
+                            ))
+                        } label: {
+                            HStack {
+                                Text("Project")
+                                Spacer()
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(folderTitle(model.effectiveProjectPath))
+                                        .foregroundStyle(model.effectiveProjectPath.isEmpty ? .secondary : .primary)
+                                    if !model.effectiveProjectPath.isEmpty {
+                                        Text(model.effectiveProjectPath)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.head)
+                                    }
                                 }
                             }
                         }
+                    } else if model.loadingOptions {
+                        HStack {
+                            Text("Loading projects & agents…")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            ProgressView()
+                        }
+                    } else {
+                        TextField("Project folder path", text: $model.customProjectPath)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
                     }
-                } else if model.loadingOptions {
-                    HStack {
-                        Text("Loading projects & agents…")
+                case .chooseExisting:
+                    if !model.currentWorkspaces.isEmpty {
+                        NavigationLink {
+                            ShareWorktreePicker(
+                                workspaces: model.currentWorkspaces,
+                                selection: Binding(
+                                    get: { model.selectedWorkspaceId },
+                                    set: { model.selectWorkspace($0) }
+                                )
+                            )
+                        } label: {
+                            HStack {
+                                Text("Worktree")
+                                Spacer()
+                                if let ws = model.selectedWorkspace {
+                                    VStack(alignment: .trailing, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            if let pr = ws.prNumber {
+                                                SharePullRequestPill(number: pr, tone: ws.prTone)
+                                            }
+                                            Text(ws.label)
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                        }
+                                        if let subtitle = worktreeSubtitle(ws) {
+                                            Text(subtitle)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+                                    }
+                                } else {
+                                    Text("Choose")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } else if model.loadingWorkspaces {
+                        HStack {
+                            Text("Loading worktrees…")
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            ProgressView()
+                        }
+                    } else {
+                        Text("No open worktrees found on this host yet.")
                             .foregroundStyle(.secondary)
-                        Spacer()
-                        ProgressView()
                     }
-                } else {
-                    TextField("Project folder path", text: $model.customProjectPath)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
                 }
             }
 
@@ -202,17 +298,19 @@ struct ShareView: View {
                 Toggle("Auto-accept tool calls", isOn: $model.autoAccept)
             }
 
-            Section("Worktree") {
-                HStack {
-                    Text("Branch")
-                        .foregroundStyle(.secondary)
-                    TextField("worktree/fix", text: $model.branch)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-                        .multilineTextAlignment(.trailing)
+            if model.worktreeMode == .createNew {
+                Section("New Worktree") {
+                    HStack {
+                        Text("Branch")
+                            .foregroundStyle(.secondary)
+                        TextField("worktree/fix", text: $model.branch)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .font(.body.monospaced())
+                            .multilineTextAlignment(.trailing)
+                    }
+                    TextField("Title (optional)", text: $model.title)
                 }
-                TextField("Title (optional)", text: $model.title)
             }
         }
     }
@@ -280,7 +378,7 @@ struct ShareView: View {
                     .background(model.canSend ? Color.accentColor : Color.secondary.opacity(0.4), in: Circle())
                 }
                 .disabled(!model.canSend)
-                .accessibilityLabel(model.destination == .newWorktree ? "Create worktree and start agent" : "Send to chat")
+                .accessibilityLabel(sendButtonLabel)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -289,9 +387,26 @@ struct ShareView: View {
         .overlay(alignment: .top) { Divider() }
     }
 
+    private var sendButtonLabel: String {
+        switch model.destination {
+        case .worktree:
+            model.worktreeMode == .createNew ? "Create worktree and start agent" : "Start agent in worktree"
+        case .existingChat:
+            "Send to chat"
+        }
+    }
+
     private func folderTitle(_ path: String) -> String {
         guard !path.isEmpty else { return "Choose" }
         return URL(filePath: path).lastPathComponent
+    }
+
+    private func worktreeSubtitle(_ ws: ShareOptionsCache.CachedWorkspace) -> String? {
+        let parts = [ws.repoLabel, ws.branch].compactMap { $0 }.filter { !$0.isEmpty }
+        if !parts.isEmpty {
+            return parts.joined(separator: " · ")
+        }
+        return ws.cwd.isEmpty ? nil : ws.cwd
     }
 }
 
@@ -352,17 +467,17 @@ private struct ShareProjectPicker: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(URL(filePath: path).lastPathComponent)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Color(.label))
                     Text(path)
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color(.secondaryLabel))
                         .lineLimit(1)
                         .truncationMode(.head)
                 }
                 Spacer()
                 if selection == path {
                     Image(systemName: "checkmark")
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(Color.accentColor)
                 }
             }
         }
@@ -372,5 +487,106 @@ private struct ShareProjectPicker: View {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return paths }
         return paths.filter { $0.localizedCaseInsensitiveContains(trimmed) }
+    }
+}
+
+private struct SharePullRequestPill: View {
+    let number: UInt64
+    let tone: Home.PullRequest.Tone?
+
+    private var tint: Color {
+        switch tone {
+        case .merged: .purple
+        case .ready: .green
+        case .attention: .red
+        case .queued, .waiting: .orange
+        case .held: .yellow
+        case .other, nil: .secondary
+        }
+    }
+
+    var body: some View {
+        Text(verbatim: "#\(number)")
+            .font(.caption2.monospaced().weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(tint.opacity(0.14), in: Capsule())
+    }
+}
+
+struct ShareWorktreePicker: View {
+    let workspaces: [ShareOptionsCache.CachedWorkspace]
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var query: String
+
+    init(
+        workspaces: [ShareOptionsCache.CachedWorkspace],
+        selection: Binding<String>,
+        initialQuery: String = ""
+    ) {
+        self.workspaces = workspaces
+        _selection = selection
+        _query = State(initialValue: initialQuery)
+    }
+
+    private var filtered: [ShareOptionsCache.CachedWorkspace] {
+        workspaces.filter { $0.matches(query: query) }
+    }
+
+    var body: some View {
+        List {
+            if filtered.isEmpty {
+                Text("No matching worktrees or PRs.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(filtered) { ws in
+                    Button {
+                        selection = ws.id
+                        dismiss()
+                    } label: {
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(ws.label)
+                                        .foregroundStyle(Color(.label))
+                                        .lineLimit(1)
+                                    if let pr = ws.prNumber {
+                                        SharePullRequestPill(number: pr, tone: ws.prTone)
+                                    }
+                                }
+                                let meta = [ws.repoLabel, ws.branch]
+                                    .compactMap { $0 }
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " · ")
+                                if !meta.isEmpty {
+                                    Text(meta)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(Color(.secondaryLabel))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                if !ws.cwd.isEmpty {
+                                    Text(ws.cwd)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(Color(.tertiaryLabel))
+                                        .lineLimit(1)
+                                        .truncationMode(.head)
+                                }
+                            }
+                            Spacer(minLength: 4)
+                            if selection == ws.id {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, prompt: "Search worktrees, branches, or PR #")
+        .navigationTitle("Worktree")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
