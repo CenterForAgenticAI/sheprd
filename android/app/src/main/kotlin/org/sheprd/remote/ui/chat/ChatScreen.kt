@@ -35,8 +35,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -49,7 +47,6 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -61,17 +58,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -644,61 +638,38 @@ fun ChatScreen(
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
-                    if (pickedImages.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${pickedImages.size} photo(s) ready", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            TextButton(onClick = { pickedImages = emptyList() }) { Text("Clear") }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconButton(onClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }) {
-                            Icon(Icons.Default.AttachFile, contentDescription = "Attach photos")
-                        }
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { next ->
-                                draft = if (next.endsWith(" ")) {
-                                    val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
-                                    if (matchedId != null) {
-                                        scope.launch {
-                                            fleet.repository.updateSettings { s ->
-                                                s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
-                                            }
+                    ChatComposerCard(
+                        draft = draft,
+                        onDraftChange = { next ->
+                            draft = if (next.endsWith(" ")) {
+                                val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
+                                if (matchedId != null) {
+                                    scope.launch {
+                                        fleet.repository.updateSettings { s ->
+                                            s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
                                         }
                                     }
-                                    "$expanded "
-                                } else {
-                                    next
                                 }
-                            },
-                            placeholder = { Text(if (transcript?.readOnly == true) "Send to terminal…" else "Message ${transcript?.agent ?: "agent"}…") },
-                            maxLines = 5,
-                            shape = MaterialTheme.shapes.large,
-                            modifier = Modifier.weight(1f).focusRequester(composerFocus),
-                        )
-                        if (transcript?.answering == true && draft.isBlank()) {
-                            FilledIconButton(
-                                onClick = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = SheprdColors.StatusBlocked),
-                            ) {
-                                Icon(Icons.Default.Stop, contentDescription = "Stop turn")
+                                "$expanded "
+                            } else {
+                                next
                             }
-                        } else {
-                            FilledIconButton(
-                                enabled = !sending && (draft.isNotBlank() || pickedImages.isNotEmpty()),
-                                onClick = {
-                                    submit(draft.trim(), pickedImages) {
-                                        draft = ""
-                                        pickedImages = emptyList()
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                        },
+                        placeholder = if (transcript?.readOnly == true) "Send to terminal" else "Message ${transcript?.agent ?: "agent"}",
+                        imageCount = pickedImages.size,
+                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
+                        canSend = !sending && !composerEmpty,
+                        onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onClearImages = { pickedImages = emptyList() },
+                        onSend = {
+                            submit(draft.trim(), pickedImages) {
+                                draft = ""
+                                pickedImages = emptyList()
                             }
-                        }
-                    }
+                        },
+                        onStop = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
+                        focusRequester = composerFocus,
+                    )
                 }
             }
         }
