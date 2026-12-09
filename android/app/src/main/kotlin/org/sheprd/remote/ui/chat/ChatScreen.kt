@@ -79,7 +79,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,15 +110,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.model.AgentActivityKind
-import org.sheprd.model.AgentInteraction
-import org.sheprd.model.AgentMessage
-import org.sheprd.model.BubbleEffect
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
-import org.sheprd.model.ChatTurns
-import org.sheprd.model.EntryKind
 import org.sheprd.model.Home
-import org.sheprd.model.MarkdownBlock
 import org.sheprd.model.NextStep
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
@@ -140,113 +133,6 @@ import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.WorkingOrbit
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.theme.SheprdColors
-
-@Immutable
-private sealed class ChatListItem {
-    abstract val key: String
-    abstract val contentType: String
-
-    data class Prompt(val turnId: Long, val text: String) : ChatListItem() {
-        override val key: String = "p:$turnId"
-        override val contentType: String = "prompt"
-    }
-
-    data class Tools(val turnId: Long, val tools: List<Tool>) : ChatListItem() {
-        override val key: String = "t:$turnId"
-        override val contentType: String = "tools"
-    }
-
-    data class MarkdownRow(val id: String, val block: MarkdownBlock) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = when (block) {
-            is MarkdownBlock.Paragraph -> "md_p"
-            is MarkdownBlock.Heading -> "md_h"
-            is MarkdownBlock.Code -> "md_code"
-            is MarkdownBlock.BulletList -> "md_list"
-            is MarkdownBlock.Quote -> "md_quote"
-            is MarkdownBlock.Table -> "md_table"
-            MarkdownBlock.Rule -> "md_rule"
-        }
-    }
-
-    data class BubbleRow(val id: String, val effect: BubbleEffect, val blocks: List<MarkdownBlock>) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "bubble"
-    }
-
-    data class InteractionRow(val id: String, val interaction: AgentInteraction) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "interaction"
-    }
-
-    data class ReplayEffectRow(val id: String, val effect: ScreenEffect) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "replay"
-    }
-
-    data class NoticeRow(val id: String, val text: String) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "notice"
-    }
-
-    data class TurnFooter(val turnId: Long, val text: String) : ChatListItem() {
-        override val key: String = "f:$turnId"
-        override val contentType: String = "footer"
-    }
-}
-
-private fun flattenChatTurns(entries: List<org.sheprd.model.Entry>, promptsOnly: Boolean): List<ChatListItem> {
-    val turns = ChatTurns.split(entries)
-    if (turns.isEmpty()) return emptyList()
-    return buildList(turns.size * 4) {
-        for (turn in turns) {
-            turn.prompt?.let { p ->
-                val userText = (p.kind as? EntryKind.User)?.text.orEmpty()
-                add(ChatListItem.Prompt(turn.id, userText))
-            }
-            if (promptsOnly) continue
-            val tools = turn.tools
-            if (tools.isNotEmpty()) {
-                add(ChatListItem.Tools(turn.id, tools))
-            }
-            for ((entryIdx, entry) in turn.entries.withIndex()) {
-                when (val kind = entry.kind) {
-                    is EntryKind.Agent -> {
-                        val parsed = cachedAgentMessage(kind.text)
-                        for ((partIdx, part) in parsed.parts.withIndex()) {
-                            when (part) {
-                                is AgentMessage.Part.Markdown -> {
-                                    for ((blockIdx, block) in part.blocks.withIndex()) {
-                                        add(ChatListItem.MarkdownRow("b:${turn.id}:$entryIdx:$partIdx:$blockIdx", block))
-                                    }
-                                }
-                                is AgentMessage.Part.Bubble -> {
-                                    add(ChatListItem.BubbleRow("bb:${turn.id}:$entryIdx:$partIdx", part.effect, part.blocks))
-                                }
-                                is AgentMessage.Part.Interaction -> {
-                                    add(ChatListItem.InteractionRow("ix:${turn.id}:$entryIdx:$partIdx", part.interaction))
-                                }
-                                is AgentMessage.Part.Cue -> {}
-                            }
-                        }
-                        parsed.screen?.let { effect ->
-                            add(ChatListItem.ReplayEffectRow("fx:${turn.id}:$entryIdx", effect))
-                        }
-                    }
-                    is EntryKind.NoticeEntry -> {
-                        add(ChatListItem.NoticeRow("n:${turn.id}:$entryIdx", kind.text))
-                    }
-                    else -> {}
-                }
-            }
-            turn.summary?.let { sum ->
-                val duration = formatTurnDuration(sum.durationMs)
-                val tok = sum.tokens?.let { " · ${formatCompactCount(it.total)} tokens" }.orEmpty()
-                add(ChatListItem.TurnFooter(turn.id, "$duration$tok · ${sum.end.wire}"))
-            }
-        }
-    }
-}
 
 private data class ChatScreenMeta(
     val item: ChatItem? = null,
@@ -316,6 +202,7 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
+    var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     var draft by remember { mutableStateOf("") }
     var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
@@ -630,6 +517,10 @@ fun ChatScreen(
                                         }
                                     }
 
+                                    is ChatListItem.PictureRow -> ChatPictureRow(row.picture) {
+                                        openedPicture = row.picture.entryId
+                                    }
+
                                     is ChatListItem.NoticeRow -> {
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -834,6 +725,10 @@ fun ChatScreen(
         )
     }
 
+    openedPicture?.let { entryId ->
+        val pictures = remember(flatItems) { chatPictures(flatItems) }
+        ChatPictureViewer(pictures, entryId, onDismiss = { openedPicture = null })
+    }
     activeSharedFile?.let { shared ->
         SharedFileSheet(
             fleet = fleet,
@@ -897,20 +792,6 @@ private fun ToolStepsCard(tools: List<Tool>) {
             }
         }
     }
-}
-
-private fun formatTurnDuration(durationMs: Long): String {
-    val totalSecs = durationMs / 1000.0
-    if (totalSecs < 60.0) return "%.1fs".format(totalSecs)
-    val mins = (totalSecs / 60).toLong()
-    val remSecs = (totalSecs % 60).toLong()
-    return "${mins}m ${remSecs}s"
-}
-
-private fun formatCompactCount(value: Long): String = when {
-    value >= 1_000_000L -> "%.1fM".format(value / 1_000_000.0)
-    value >= 1_000L -> "%.1fK".format(value / 1_000.0)
-    else -> value.toString()
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
