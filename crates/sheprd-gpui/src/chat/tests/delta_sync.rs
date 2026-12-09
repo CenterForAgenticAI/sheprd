@@ -130,8 +130,7 @@ fn session_recovers_from_mismatched_delta_base_seq_by_desyncing() {
 
 #[test]
 fn chat_pane_promotes_and_demotes_stream_priority_with_visibility() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("chat.sock");
+    let (_dir, socket) = address("delta-sync");
     let listener = Listener::bind(&socket).unwrap();
     let _server = std::thread::spawn(move || {
         while let Ok(conn) = listener.accept() {
