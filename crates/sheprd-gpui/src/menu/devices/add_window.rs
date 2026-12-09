@@ -21,11 +21,10 @@ pub(crate) fn key_bindings() -> [KeyBinding; 3] {
     } else {
         "cmd-w"
     };
-    let context = Some("AddDeviceWindow");
     [
-        KeyBinding::new(close, Close, context),
-        KeyBinding::new("ctrl-tab", NextSource, context),
-        KeyBinding::new("ctrl-shift-tab", PreviousSource, context),
+        KeyBinding::new(close, Close, Some("AddDeviceWindow")),
+        KeyBinding::new("ctrl-tab", NextSource, Some("AddDeviceWindow")),
+        KeyBinding::new("ctrl-shift-tab", PreviousSource, Some("AddDeviceWindow")),
     ]
 }
 
