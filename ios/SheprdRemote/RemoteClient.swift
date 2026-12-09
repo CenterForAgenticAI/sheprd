@@ -437,6 +437,15 @@ final class RemoteClient: Sendable {
         try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
     }
 
+    /// Token use and its estimated cost over `range`, in days that start at
+    /// the phone's midnight, of one machine or all of them. An older
+    /// computer answers 404.
+    func usageSummary(_ range: UsageSummary.Range, offsetMinutes: Int, host: String?, bearer: String) async throws -> UsageSummary {
+        var items = ["range": range.rawValue, "tz": String(offsetMinutes)]
+        if let host { items["host"] = host }
+        return try await send("GET", "/api/v2/usage/activity?\(Self.query(items))", bearer: bearer, timeout: 30)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.

@@ -342,6 +342,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
     /// The Usage section's Machines page, read while the section shows.
     pub(crate) machines: crate::usage::machines::Prepared,
+    pub(crate) usage_activity: crate::usage::activity::Activity,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -859,6 +860,9 @@ impl SheprdWindow {
         self.publish_remote_usage(cx);
         if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
             self.poll_machines(false);
+            if self.usage_activity_shown() {
+                self.poll_usage_activity(cx);
+            }
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);

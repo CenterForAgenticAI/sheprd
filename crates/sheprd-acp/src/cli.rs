@@ -247,6 +247,9 @@ Usage:
                         Recent count and daily peaks, or active sessions at an instant.
   sheprd-acp traces activity [--days N] [--json]
                         Sessions and messages per day and agent.
+  sheprd-acp traces usage [--range 24h|7d|30d|90d] [--host ID] [--json]
+                        Tokens and estimated API cost by agent, model, machine,
+                        and project, with the previous range for comparison.
   sheprd-acp traces peers [--json]
                         Last acknowledged replication progress for each host route.
   sheprd-acp traces exchange

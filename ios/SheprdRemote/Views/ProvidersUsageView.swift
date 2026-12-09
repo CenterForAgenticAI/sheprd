@@ -2,7 +2,7 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// Per-computer cached provider usage shared between Settings' summary row and
-/// the LLM Providers screen so returning to Settings keeps the latest numbers.
+/// the Usage screen so returning to Settings keeps the latest numbers.
 @MainActor
 @Observable
 final class ProviderUsageCache {
@@ -121,7 +121,7 @@ final class ProviderUsageCache {
     }
 }
 
-/// Settings hub row leading to Settings > LLM Providers, showing connected or
+/// Settings hub row leading to Settings > Usage, showing connected or
 /// overusing counts once read.
 struct ProvidersSettingsRow: View {
     @Environment(AppModel.self) private var model
@@ -138,7 +138,7 @@ struct ProvidersSettingsRow: View {
                 }
             } label: {
                 Label {
-                    Text("LLM Providers")
+                    Text("Usage")
                 } icon: {
                     SettingsIcon(symbol: "gauge.with.dots.needle.67percent", color: .purple)
                 }
@@ -152,10 +152,12 @@ struct ProvidersSettingsRow: View {
     }
 }
 
-/// Settings > LLM Providers: shows connected AI providers across paired
-/// computers with daily, weekly, session, and model limit windows, pace ticks,
-/// balances, and clear overusing indicators matching the desktop Usage view.
-struct ProvidersUsageView: View {
+/// Usage > Limits: shows connected AI providers across paired computers with
+/// daily, weekly, session, and model limit windows, pace ticks, balances, and
+/// clear overusing indicators matching the desktop Usage view. `header` comes
+/// first, for the Usage screen's own controls; the screen owns the title and
+/// the toolbar.
+struct ProvidersLimitsList<Header: View>: View {
     private enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
         case overusing = "Overusing"
@@ -165,6 +167,7 @@ struct ProvidersUsageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var filter: Filter = .all
+    @ViewBuilder let header: Header
     private var cache: ProviderUsageCache { ProviderUsageCache.shared }
 
     var body: some View {
@@ -173,6 +176,11 @@ struct ProvidersUsageView: View {
             let computers = model.shownComputers
             let summary = cache.summary(for: computers, at: now)
             List {
+                Section {
+                    header
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
                 if computers.isEmpty {
                     Section {
                         ContentUnavailableView(
@@ -210,23 +218,6 @@ struct ProvidersUsageView: View {
             }
             .refreshable {
                 await cache.loadAll(model: model, forceRefresh: true)
-            }
-            .navigationTitle("LLM Providers")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await cache.loadAll(model: model, forceRefresh: true) }
-                    } label: {
-                        if cache.refreshing {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }
-                    .disabled(cache.refreshing || computers.isEmpty)
-                    .accessibilityLabel("Refresh provider usage")
-                }
             }
             .task(id: onlineKey) {
                 await cache.loadAll(model: model, forceRefresh: false)
@@ -601,7 +592,7 @@ private struct UsageBalanceRow: View {
 
 /// Progress bar matching desktop's meter: shows filled usage percentage and an
 /// optional vertical tick where an even spend across the window would be.
-private struct UsageMeterBar: View {
+struct UsageMeterBar: View {
     let fillPercent: Double
     let paceMarkerPercent: Double?
     let color: Color
@@ -638,7 +629,7 @@ private func severityColor(_ severity: UsageSeverity) -> Color {
     }
 }
 
-private func windowBarColor(severity: UsageSeverity, overusing: Bool) -> Color {
+func windowBarColor(severity: UsageSeverity, overusing: Bool) -> Color {
     switch severity {
     case .critical: .red
     case .warning: .orange

@@ -2,12 +2,14 @@
 //! and the app need (sessions, events, activity).
 mod overlap;
 mod resume;
+pub(crate) mod usage;
 pub use overlap::{Overlap, OverlapCache, OverlapPoint};
 
 use crate::{
     Error, Host, Result,
     model::{Activity, Event, EventKind, Session, Visibility},
     parse::{Meta, Parser},
+    usage::Usage,
 };
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior, params,
@@ -19,7 +21,7 @@ use std::{
 };
 
 /// The newest schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 /// The most sessions or events one read returns.
 pub const MAX_LIMIT: usize = 1000;
 
@@ -120,6 +122,9 @@ pub(crate) struct Cursor {
     pub ident: String,
     pub offset: u64,
     pub parser: Parser,
+    /// Whether the file's usage was counted from its start; a cursor kept
+    /// before usage was recorded has its file's usage read once more.
+    pub counted: bool,
 }
 
 /// The index, open.
@@ -342,6 +347,9 @@ impl Store {
         if found < 3 {
             crate::sync::tags::migrate(&transaction)?;
         }
+        if found < 4 {
+            usage::migrate(&transaction)?;
+        }
         transaction.execute_batch(PERF_INDEXES)?;
         if found < SCHEMA_VERSION {
             transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
@@ -361,9 +369,11 @@ impl Store {
     }
 
     /// Lightweight check of `(ident, offset)` without decoding the parser state.
+    /// Only a cursor that counted its file's usage can skip the file.
     pub(crate) fn cursor_head(&self, host_id: &str, path: &str) -> Result<Option<(String, u64)>> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT ident, offset FROM file_cursors WHERE host_id = ?1 AND path = ?2",
+            "SELECT ident, offset FROM file_cursors
+             WHERE host_id = ?1 AND path = ?2 AND counted = 1",
         )?;
         let row = statement
             .query_row(params![host_id, path], |row| {
@@ -375,7 +385,7 @@ impl Store {
 
     pub(crate) fn cursor(&self, host_id: &str, path: &str) -> Result<Option<Cursor>> {
         let mut statement = self.connection.prepare_cached(
-            "SELECT session_id, ident, offset, parser FROM file_cursors
+            "SELECT session_id, ident, offset, parser, counted FROM file_cursors
              WHERE host_id = ?1 AND path = ?2",
         )?;
         let row = statement
@@ -385,15 +395,17 @@ impl Store {
                     row.get::<_, String>(1)?,
                     row.get::<_, i64>(2)?,
                     row.get::<_, String>(3)?,
+                    row.get::<_, bool>(4)?,
                 ))
             })
             .optional()?;
-        row.map(|(session_id, ident, offset, parser)| {
+        row.map(|(session_id, ident, offset, parser, counted)| {
             Ok(Cursor {
                 session_id,
                 ident,
                 offset: u64::try_from(offset).unwrap_or_default(),
                 parser: serde_json::from_str(&parser).map_err(Error::State)?,
+                counted,
             })
         })
         .transpose()
@@ -413,7 +425,9 @@ impl Store {
                 "DELETE FROM events WHERE session_id = ?1",
                 [update.cursor.session_id.as_str()],
             )?;
+            usage::delete(&transaction, &update.cursor.session_id)?;
         }
+        usage::insert(&transaction, &update.cursor.session_id, update.usage)?;
         let mut added = 0;
         {
             let mut insert = transaction.prepare_cached(
@@ -437,13 +451,14 @@ impl Store {
             update.host,
             &update.cursor.session_id,
             update.events,
+            update.usage,
             update.restart,
         )?;
         transaction.execute(
-            "INSERT INTO file_cursors (host_id, path, session_id, ident, offset, parser)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO file_cursors (host_id, path, session_id, ident, offset, parser, counted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)
              ON CONFLICT(host_id, path) DO UPDATE SET
-                session_id = ?3, ident = ?4, offset = ?5, parser = ?6",
+                session_id = ?3, ident = ?4, offset = ?5, parser = ?6, counted = 1",
             params![
                 update.host.id,
                 update.path,
@@ -584,6 +599,9 @@ pub(crate) struct Update<'a> {
     pub path: &'a str,
     pub cursor: &'a Cursor,
     pub events: &'a [Event],
+    /// What the file's new replies used; all of the file's after a restart
+    /// or when its usage is first counted.
+    pub usage: &'a [Usage],
     pub restart: bool,
 }
 

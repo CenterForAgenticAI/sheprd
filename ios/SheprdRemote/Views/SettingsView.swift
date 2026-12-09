@@ -96,7 +96,7 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openRelays") { showingRelays = true } }
         .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openGitHub") { showingGitHub = true } }
-        .navigationDestination(isPresented: $showingProviders) { ProvidersUsageView().makesRoomForConnectionToast() }
+        .navigationDestination(isPresented: $showingProviders) { UsageScreen().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
