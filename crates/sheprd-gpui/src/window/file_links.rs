@@ -597,6 +597,8 @@ fn copy_file_safely(source: &Path, target: &Path) -> std::io::Result<()> {
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     std::io::copy(&mut reader, &mut temp)?;
     std::io::Write::flush(&mut temp)?;
+    temp.as_file()
+        .set_permissions(reader.metadata()?.permissions())?;
     temp.persist(target).map_err(|error| error.error)?;
     Ok(())
 }

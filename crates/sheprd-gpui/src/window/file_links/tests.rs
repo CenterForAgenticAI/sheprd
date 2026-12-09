@@ -371,4 +371,17 @@ fn copy_file_safely_preserves_original_across_same_path_and_hard_links() {
     std::fs::write(&dest, b"old").unwrap();
     copy_file_safely(&src, &dest).unwrap();
     assert_eq!(std::fs::read(&dest).unwrap(), contents);
+
+    // Permissions (including execute bits on Unix) are preserved on the copy.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let script = dir.path().join("tool.sh");
+        std::fs::write(&script, b"#!/bin/sh\necho ok\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let copied = dir.path().join("tool-copy.sh");
+        copy_file_safely(&script, &copied).unwrap();
+        let mode = std::fs::metadata(&copied).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+    }
 }

@@ -148,6 +148,7 @@ impl EncodedImage {
         }
     }
 
+    #[cfg(not(all(target_os = "linux", not(test))))]
     pub(crate) fn to_gpui_image(&self) -> gpui::Image {
         gpui::Image::from_bytes(self.format, self.bytes.clone())
     }
