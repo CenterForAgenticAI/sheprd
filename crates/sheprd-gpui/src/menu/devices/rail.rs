@@ -170,6 +170,7 @@ impl SheprdWindow {
         match source {
             Source::Host => self
                 .menu
+                .add
                 .device_setup
                 .as_ref()
                 .filter(|setup| setup.discovery.is_some())
@@ -181,6 +182,7 @@ impl SheprdWindow {
                 .map_or(State::None, State::Nearby),
             Source::Nearby => self
                 .menu
+                .add
                 .nearby_setup
                 .as_ref()
                 .map(NearbySetup::found)
@@ -202,32 +204,30 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.menu.page.and_then(Source::of) == Some(source) {
+        if self.menu.add.page.and_then(Source::of) == Some(source) {
             return;
         }
-        self.menu.error = None;
+        self.menu.add.error = None;
         match source {
             Source::Nearby => {
-                if self.menu.nearby_setup.is_some() {
-                    self.menu.page = Some(Page::AddNearby);
-                    window.focus(&self.menu.focus.clone(), cx);
+                if self.menu.add.nearby_setup.is_some() {
+                    self.show_add_device_focused(Page::AddNearby, window, cx);
                 } else {
                     self.open_add_nearby(window, cx);
                 }
             }
             Source::Wsl => {
-                if self.menu.wsl_setup.is_some() {
-                    self.menu.page = Some(Page::AddWsl);
-                    window.focus(&self.menu.focus.clone(), cx);
+                if self.menu.add.wsl_setup.is_some() {
+                    self.show_add_device_focused(Page::AddWsl, window, cx);
                 } else {
                     self.open_add_wsl(window, cx);
                 }
             }
-            Source::Host => match &self.menu.device_setup {
+            Source::Host => match &self.menu.add.device_setup {
                 Some(setup) => {
                     let focus = setup.fields[0].read(cx).focus.clone();
-                    self.menu.page = Some(Page::AddDevice);
-                    window.focus(&focus, cx);
+                    self.show_add_device(Page::AddDevice, window, cx);
+                    self.focus_add_device(&focus, window, cx);
                 }
                 None => self.open_add_device(window, cx),
             },
@@ -241,10 +241,28 @@ impl SheprdWindow {
 
     /// Keyboard access to the rail: Ctrl-Tab and Ctrl-Shift-Tab step through
     /// it from any field, wrapping at the ends. Returns whether the key was
-    /// used. Cmd or Ctrl with a digit stay with the app-wide shortcuts.
+    /// used. Cmd or Ctrl with a digit stay with the app-wide shortcuts. The
+    /// window binds both keys too (`add_window::key_bindings`), so they win
+    /// over the app's own Ctrl-Tab; this handles them where nothing is bound.
     pub(in crate::menu) fn add_device_rail_key(
         &mut self,
         event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if key != "tab" || !modifiers.control || modifiers.alt || modifiers.platform {
+            return false;
+        }
+        self.step_add_device_source(modifiers.shift, window, cx)
+    }
+
+    /// Shows the next source in the rail, or with `back` the previous one,
+    /// wrapping at the ends. Whether the rail had another to show.
+    pub(in crate::menu) fn step_add_device_source(
+        &mut self,
+        back: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -253,18 +271,14 @@ impl SheprdWindow {
         if count < 2 {
             return false;
         }
-        let key = event.keystroke.key.as_str();
-        let modifiers = event.keystroke.modifiers;
         let current = self
             .menu
+            .add
             .page
             .and_then(Source::of)
             .and_then(|shown| sources.iter().position(|source| *source == shown))
             .unwrap_or(0);
-        if key != "tab" || !modifiers.control || modifiers.alt || modifiers.platform {
-            return false;
-        }
-        let index = if modifiers.shift {
+        let index = if back {
             (current + count - 1) % count
         } else {
             (current + 1) % count
@@ -287,16 +301,14 @@ impl SheprdWindow {
         if provider == crate::cloud::CloudProvider::Coder
             && self.cloud_providers().contains(&provider)
         {
-            if self.menu.coder.is_some() {
-                self.menu.page = Some(Page::AddCoder);
-                window.focus(&self.menu.focus.clone(), cx);
+            if self.menu.add.coder.is_some() {
+                self.show_add_device_focused(Page::AddCoder, window, cx);
             } else {
                 self.open_coder_setup(window, cx);
             }
             return;
         }
-        self.menu.page = Some(Page::AddCloud(provider));
-        window.focus(&self.menu.focus.clone(), cx);
+        self.show_add_device_focused(Page::AddCloud(provider), window, cx);
     }
 
     /// The whole dialog: the shared header, the rail, and `pane`, which draws
@@ -337,7 +349,7 @@ impl SheprdWindow {
                     .rounded(px(crate::config::corners::CONTROL))
                     .hover(|s| s.bg(rgb(theme.active)))
                     .child(fl!("add-device-close"))
-                    .on_click(cx.listener(|this, _, window, cx| this.dismiss_menu(window, cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.close_add_device(cx))),
             );
         let sources = self.rail_sources();
         let body = div().flex_1().min_h_0().flex();
@@ -374,7 +386,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = &self.theme;
-        let current = self.menu.page.and_then(Source::of);
+        let current = self.menu.add.page.and_then(Source::of);
         // A provider's pane opened from elsewhere, such as Coder's sign-in
         // falling back, belongs under Add provider while the rail omits it.
         #[cfg(feature = "cloud")]
@@ -512,8 +524,8 @@ impl SheprdWindow {
                                     .child(fl!("server-deploy-add-device")),
                             )
                         })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.dismiss_menu(window, cx);
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.close_add_device(cx);
                             crate::settings_window::open_server_deploy(cx.weak_entity(), cx);
                         })),
                 ),
@@ -568,7 +580,7 @@ impl SheprdWindow {
                             .child(div().font_weight(FontWeight::SEMIBOLD).child(name)),
                     )
                     .child(div().text_color(rgb(theme.subtext())).child(text))
-                    .children(self.menu.error.clone().map(|error| {
+                    .children(self.menu.add.error.clone().map(|error| {
                         div()
                             .debug_selector(|| "cloud-setup-error".into())
                             .text_color(super::super::danger(theme))
@@ -619,7 +631,7 @@ impl SheprdWindow {
     ) {
         match event.keystroke.key.as_str() {
             "enter" => self.open_provider_settings(provider, window, cx),
-            "escape" => self.dismiss_menu(window, cx),
+            "escape" => self.close_add_device(cx),
             _ => return,
         }
         cx.stop_propagation();

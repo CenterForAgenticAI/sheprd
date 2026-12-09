@@ -753,13 +753,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.menu.page == Some(Page::AddDevice) {
-            if !self.add_device_key(event, window, cx) {
-                return;
-            }
-        } else {
-            self.picker_key(event.keystroke.key.as_str(), window, cx);
-        }
+        self.picker_key(event.keystroke.key.as_str(), window, cx);
         cx.stop_propagation();
         window.prevent_default();
     }
