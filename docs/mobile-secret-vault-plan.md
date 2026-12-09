@@ -66,7 +66,7 @@ block stays in the transcript), in receipts, and in pushes.
 | A thief who knows the passcode | Open the app. | Open the vault: `.biometryCurrentSet` and `BIOMETRIC_STRONG` have no passcode fallback, and enrolling their own face or finger invalidates the key, which deletes the vault. This is the stolen-phone pattern iOS Stolen Device Protection targets. |
 | Device backups | | A device backup holds sealed values whose vault key is not in it: the iOS Keychain item is `ThisDeviceOnly`, and the Android key is wrapped by a Keystore key that never leaves the device, so they cannot be read; a restore to a new phone starts with an empty vault until recovery or sync fills it. |
 | Someone in the person's Apple or Google account | Download the recovery copy. | Open it without the recovery passphrase. Argon2id makes guessing a strong passphrase impractical; the app refuses weak ones. |
-| A compromised fleet member that stays in the fleet | Write updates for what it may write: delivery records for a headless computer; entries in its scope for a desktop vault. | Write entries outside its scope, jump ahead with a huge version, or delete and roll back values unnoticed: versions name their parent, deletions and rollbacks from another device need a tap on each phone, and every change shows who made it (Syncing between devices). |
+| A compromised fleet member that stays in the fleet | Propose entry changes (a desktop, for entries scoped to it alone), and report its own daemon's deliveries. | Change any entry on a phone without a tap there, create an entry for other computers, invent a delivery record for another computer (records need that daemon's signed receipt, and re-delivery rechecks scope), or jump ahead with a huge version (each version adds one to its parent) (Syncing between devices). |
 | A fleet member that is removed | Keep what it already received. | Receive later changes: removal drops it from every seal at once, and its key is never used again (`docs/relay-plan.md`, Fleet). |
 
 What the design cannot do, said plainly in the app:
@@ -360,22 +360,40 @@ rather than on a new service.
 
 ### Applying, and what a bad member can do
 
-- **Versions.** An entry update names the version it replaces as well as
-  its own: `(counter, member id)`, with the counter exactly one more than
-  the replaced version's. It applies only on top of the version it
-  names; a concurrent pair is settled by the higher member id, and the
-  loser is kept in the entry's history, not dropped silently. A member
-  cannot jump ahead with a huge counter, because nothing accepts an
-  update whose parent it has not seen.
-- **Who may write what.** Phones and desktop vaults, which have a vault
-  UI behind the biometric, may write entries. A headless computer, such as
-  a cloud VM, writes only delivery records for its own daemon, never an
-  entry, a scope, or a tombstone. A desktop may write only entries whose
-  scope includes it.
-- **Visible changes.** Every applied change shows on phones with the
-  device that made it. A deletion, or a value set back to one this device
-  held before, from any device other than this one asks for a tap on
-  each phone before it applies there.
+- **Versions form a tree per entry.** Every entry update names its parent
+  version and has the version `(counter, member id)`, with the counter
+  exactly one more than its parent's. A device keeps every version it has
+  seen, winners and losers alike, and applies an update on top of any of
+  them; one whose parent has not arrived yet waits for it (sequences make
+  sure it comes, Gaps). The current value is the **head** (a version no
+  other version names as parent) with the highest `(counter, member id)`.
+  Every device that has received the same updates holds the same tree,
+  whatever order they arrived in, so every device picks the same head.
+  Example: from version 1, phone A edits twice offline (versions 2 and 3
+  by A) and phone B once (version 2 by B); every device ends on A's
+  version 3, and B's edit stays as a visible losing head that the person
+  can pick on a phone, which writes a new version on top. A member cannot
+  jump ahead with a huge counter: each step adds exactly one, so getting
+  ahead means sending that many real updates, each shown (below).
+- **Who may write entries.** Phones, which hold the whole vault behind the
+  biometric, write any entry. A desktop vault writes only entries scoped
+  to that desktop alone (its own device id and nothing else), for
+  secrets it keeps for itself. A headless computer, such as a cloud VM,
+  writes no entry, scope, or tombstone.
+- **Changes from desktops wait for a tap.** Any entry change made on a
+  desktop (a new entry, a new value, a rename, a scope change, a
+  deletion) shows on each phone with the desktop's name and applies there
+  only after a tap; until then the phone keeps the version it had. Changes
+  made on a phone apply on the other phones directly and show with the
+  phone's name. A new entry whose name an existing entry already has is
+  never applied silently: the phone shows both and asks which to keep.
+- **Delivery records carry the daemon's receipt.** A delivery record is
+  accepted only with the receipt the named computer's daemon signed with
+  its device key (the key the fleet already knows) for that write or
+  removal. A desktop or VM cannot invent a record naming another
+  computer. Before any re-delivery ("update everywhere", rotation), the
+  phone checks each location against the entry's current scope, skips
+  any it no longer covers, and lists those as skipped.
 - **A member found bad** is removed from the fleet. Its later updates are
   dropped unopened, and phones offer to undo every change it made, from
   the entries' history, then flag those entries for rotation.
@@ -590,8 +608,13 @@ answer.
   a new device.
 - Tests: an update opens only for its recipients, and a received value
   is stored under the receiver's own key; a scoped-out computer never
-  receives an entry; an update whose parent is unknown or whose counter
-  skips is refused; a headless computer's entry update is refused;
+  receives an entry; branches made offline on two phones converge on the
+  same head in both arrival orders, with the loser kept; a counter that
+  skips is refused and an update waits for its parent; a headless
+  computer's entry update and a desktop's entry for other computers are
+  refused; a desktop's change waits for a tap on each phone; a delivery
+  record without a valid receipt is refused, and re-delivery skips a
+  location the scope no longer covers;
   concurrent delivery records to two computers both survive the merge;
   a sequence gap and an expired outbox lead to a resync; a tombstone
   outlives the outbox; a snapshot's manifest catches a missing entry; a
