@@ -232,8 +232,10 @@ the Git common directory every worktree of it shares. Each repository keeps
 at most 2000 entries; pinned ones stay, and the least recently used of the
 rest go first. Agents learn when to use it from the managed skill. In
 `sheprd-acp` chats, the note sent ahead of the first prompt also explains it
-and shows `memory index`, and each prompt after brings up to 3 entries that
-share at least two of its keywords and were not shown yet in that chat.
+and shows `memory index` and the chats started on this computer in the last
+6 hours (`memory recent`, at most 8), and each prompt after brings up to 3
+entries that share at least two of its keywords and were not shown yet in
+that chat.
 
 | Command | What it does |
 | --- | --- |
@@ -245,6 +247,7 @@ share at least two of its keywords and were not shown yet in that chat.
 | `memory index [--chars N]` | What an agent should see before it starts, within N characters (default 3000): pinned entries, the branch's own, then the most recently used, with how many more there are (no app needed) |
 | `memory get ID` | One entry with its details (no app needed) |
 | `memory add [--branch] [--kind KIND] [--name NAME] [--pin] [--details TEXT] TEXT` | Keep TEXT (at most 500 bytes; details up to 16 KiB) for the next agent in any worktree, tab, or chat of the repository, or with `--branch` for the current branch only. KIND is `fact` (default), `gotcha`, `command`, `decision`, `preference`, or `handoff`. With `--name`, a later add of that name updates the entry; the same text again only marks it used. Secrets, tokens, invisible characters, and prompt markup are refused (no app needed) |
+| `memory recent [--hours N] [--limit N]` | The chats the person started on this computer in the last N hours (default 6, 1 to 24), newest first: when, the repository (or folder) and branch, and the first prompt, flattened and cut to 300 characters. `sheprd-acp` keeps each new chat's first typed prompt (not a continued chat's, a guest's, a command, or one under 10 characters) for a day in the host's `recent.sqlite3`, most 200; prompts memory would refuse are not kept. Expired ones go when the next chat opens the file. A guest's first prompt is not shown the list. Exits 4 when there are none (no app needed) |
 | `memory pin\|unpin ID`, `memory forget ID` | Pin an entry (first in every listing, never dropped; at most 50), unpin it, or remove it; exits 5 when there is none (no app needed) |
 | `worktree [status]`, `worktree mute\|unmute` | JSON includes the worktree backend when known (`herdr`, `herdr-core`, `tmux`, or `mixed`). Reports whether your worktree's notifications are muted; silence them or let them through again |
 | `progress PERCENT [--label TEXT]` | Show how far your work has come (0 to 100, `15` or `15%`) on your space's row in the sidebar, with TEXT, at most 80 characters, such as `Running tests`. Each layout draws it its own way: Classic rows a bar under the label (normal) or a meter before the percent (compact), Minimal a fill behind the row, Superset a ring around the icon, Orca a bar along the card, and the folded rail a ring around the status dot. Report again as it moves. Reports stay in this app, in memory; nothing reaches the daemon. Works from SSH hosts' Herdr 2 terminals through the managed shim (Python 3). Exits 2 for a percent over 100 |
