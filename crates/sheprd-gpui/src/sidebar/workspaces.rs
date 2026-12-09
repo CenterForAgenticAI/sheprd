@@ -530,8 +530,10 @@ pub(super) fn workspace_badge_with_saved_pr(
         ),
     };
     let counts = match counts {
+        // A host's report may not say how much a pull request changes.
         ChangeCounts::PullRequest => pr
             .as_ref()
+            .filter(|pr| pr.has_details())
             .map(|pr| Counts::new(pr.additions, pr.deletions)),
         // Untracked files have no line counts; the dirty mark still shows them.
         ChangeCounts::Local => focused_counts

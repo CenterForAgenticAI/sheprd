@@ -13,6 +13,8 @@ use gpui::{prelude::*, *};
 use std::collections::HashMap;
 
 mod create;
+#[cfg(target_os = "linux")]
+mod custom;
 mod images;
 
 /// What waits for a second press before it is deleted.
@@ -352,6 +354,19 @@ impl SettingsWindow {
                 .stacked()
                 .control(display)
                 .into_div(),
+            )
+            .when(
+                cfg!(target_os = "linux") && listing.guest.os == machine::metadata::GuestOs::Custom,
+                |card| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        card.children(self.render_custom_controls(listing, cx))
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        card
+                    }
+                },
             )
             .when(later, |card| {
                 card.child(

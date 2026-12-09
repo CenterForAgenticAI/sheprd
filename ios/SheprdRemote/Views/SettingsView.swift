@@ -77,6 +77,13 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 SettingsLink("Privacy & Storage", symbol: "hand.raised.fill", color: .blue, page: .privacy)
+                // Not an `AgentSettingsPage`: agents do not open the vault.
+                NavigationLink {
+                    VaultView().makesRoomForConnectionToast()
+                } label: {
+                    Label { Text("Vault") } icon: { SettingsIcon(symbol: "lock.rectangle.stack.fill", color: .gray) }
+                }
+                .accessibilityIdentifier("vault")
             } footer: {
                 Text("Terminals stay dark in either appearance.")
             }
@@ -96,7 +103,7 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openRelays") { showingRelays = true } }
         .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openGitHub") { showingGitHub = true } }
-        .navigationDestination(isPresented: $showingProviders) { ProvidersUsageView().makesRoomForConnectionToast() }
+        .navigationDestination(isPresented: $showingProviders) { UsageScreen().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
@@ -114,20 +121,6 @@ struct SettingsView: View {
     }
 }
 
-/// A row icon in a colored rounded square, as the system's Settings draws.
-struct SettingsIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(color, in: RoundedRectangle(cornerRadius: 7))
-            .accessibilityHidden(true)
-    }
-}
 
 /// One of the hub's rows: an icon, a title, a value, and the page it opens.
 private struct SettingsLink: View {

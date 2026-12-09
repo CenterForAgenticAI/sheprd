@@ -19,6 +19,8 @@ use std::{
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// Maximum answer size read from the public API socket for a status reply.
 const MAX_ANSWER_BYTES: u64 = 64 * 1024;
+/// Maximum answer size for `pane.read` visible screen text.
+const MAX_READ_BYTES: u64 = 512 * 1024;
 /// Maximum display length kept from an endpoint error message.
 const MAX_ERROR_CHARS: usize = 200;
 
@@ -163,7 +165,50 @@ pub fn send_pane_input_on(
     exchange_json(stream, &request).map(|_| ())
 }
 
+/// Reads `pane_id`'s visible screen text through Herdr's public API
+/// (`pane.read`), without focusing or resizing the pane. Blocking: run off
+/// the UI thread.
+pub fn read_pane_visible(target: &ConnectTarget, pane_id: &str) -> Result<String> {
+    if let ConnectTarget::Wsl { distro, session } = target {
+        let mut bridge = crate::wsl_api_bridge(distro, session)?;
+        return read_pane_visible_on(bridge.stream_mut(), pane_id);
+    }
+    let client_socket = target.socket_path()?;
+    let api_socket = socket_for_client(&client_socket).ok_or(Error::NoLocalSocket)?;
+    let mut stream = Stream::connect(&api_socket)?;
+    read_pane_visible_on(&mut stream, pane_id)
+}
+
+/// Reads `pane_id`'s visible screen text over an already-connected public API
+/// stream (`pane.read`). Blocking: run off the UI thread.
+pub fn read_pane_visible_on(stream: &mut Stream, pane_id: &str) -> Result<String> {
+    let request = json!({
+        "id": "sheprd",
+        "method": "pane.read",
+        "params": {
+            "pane_id": pane_id,
+            "source": "visible",
+            "format": "ansi",
+        },
+    });
+    let result = exchange_json_bounded(stream, &request, MAX_READ_BYTES)?;
+    Ok(result
+        .get("read")
+        .and_then(|read| read.get("text"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned())
+}
+
 fn exchange_json(stream: &mut Stream, request: &serde_json::Value) -> Result<serde_json::Value> {
+    exchange_json_bounded(stream, request, MAX_ANSWER_BYTES)
+}
+
+fn exchange_json_bounded(
+    stream: &mut Stream,
+    request: &serde_json::Value,
+    max_bytes: u64,
+) -> Result<serde_json::Value> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut line = request.to_string();
@@ -173,13 +218,13 @@ fn exchange_json(stream: &mut Stream, request: &serde_json::Value) -> Result<ser
         .and_then(|()| stream.flush())
         .map_err(map_io)?;
     let mut answer = String::new();
-    let read = BufReader::new(stream.take(MAX_ANSWER_BYTES))
+    let read = BufReader::new(stream.take(max_bytes))
         .read_line(&mut answer)
         .map_err(map_io)?;
     if read == 0 {
         return Err(Error::SocketClosed);
     }
-    if !answer.ends_with('\n') && answer.len() as u64 >= MAX_ANSWER_BYTES {
+    if !answer.ends_with('\n') && answer.len() as u64 >= max_bytes {
         return Err(Error::ResponseLimit);
     }
     parse_result_envelope(&answer)

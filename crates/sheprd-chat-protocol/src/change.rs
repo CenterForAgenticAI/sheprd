@@ -112,6 +112,10 @@ pub enum Change {
     RailPanelRemove {
         id: String,
     },
+    /// The worktree's shared right-sidebar panels changed (revision 11).
+    WorktreeRailPanels {
+        panels: Vec<crate::WorktreeRailPanel>,
+    },
 }
 
 impl Transcript {
@@ -210,6 +214,15 @@ impl Transcript {
             Change::RailPanelUpsert { panel } => self.upsert_rail_panel(panel)?,
             Change::RailPanelRemove { id } => {
                 self.rail_panels.retain(|panel| panel.id != *id);
+            }
+            Change::WorktreeRailPanels { panels } => {
+                if panels.len() > crate::MAX_WORKTREE_RAIL_PANELS {
+                    return Err(Error::RailPanelLimit);
+                }
+                for entry in panels {
+                    entry.validate()?;
+                }
+                self.worktree_rail_panels.clone_from(panels);
             }
         }
         Ok(())

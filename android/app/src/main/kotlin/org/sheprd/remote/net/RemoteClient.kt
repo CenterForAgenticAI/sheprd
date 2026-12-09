@@ -148,20 +148,44 @@ class RemoteClient(
             .header("Authorization", "Bearer $bearer")
             .apply { if (!since.isNullOrEmpty()) header("If-None-Match", "\"$since\"") }
             .build()
+        executeFrameRequest(req, since)
+    }
+
+    suspend fun getDisplayFrame(
+        id: String,
+        width: Int,
+        quality: Int,
+        since: String?,
+        bearer: String,
+    ): MachineFrameResult = withContext(Dispatchers.IO) {
+        val qs = buildString {
+            append("width=").append(width).append("&quality=").append(quality)
+            if (!since.isNullOrEmpty()) append("&since=").append(seg(since))
+        }
+        val req = Request.Builder()
+            .url("$origin/api/v2/displays/${seg(id)}/frame?$qs")
+            .get()
+            .header("Authorization", "Bearer $bearer")
+            .apply { if (!since.isNullOrEmpty()) header("If-None-Match", "\"$since\"") }
+            .build()
+        executeFrameRequest(req, since)
+    }
+
+    private fun executeFrameRequest(req: Request, since: String?): MachineFrameResult {
         val callClient = client.newBuilder().readTimeout(15, TimeUnit.SECONDS).build()
         callClient.newCall(req).execute().use { resp ->
             val etag = (resp.header("ETag") ?: since.orEmpty()).trim().trim('"')
             val screenW = resp.header("X-Sheprd-Screen-Width")?.toIntOrNull() ?: 0
             val screenH = resp.header("X-Sheprd-Screen-Height")?.toIntOrNull() ?: 0
-            when (resp.code) {
+            return when (resp.code) {
                 304 -> MachineFrameResult.Unchanged(etag, screenW, screenH)
                 200 -> {
                     val bytes = resp.body?.bytes() ?: ByteArray(0)
-                    if (bytes.isEmpty()) throw RemoteStatusException(502, "Empty virtual machine frame")
+                    if (bytes.isEmpty()) throw RemoteStatusException(502, "Empty display frame")
                     MachineFrameResult.Image(bytes, etag, screenW, screenH)
                 }
                 401, 403 -> throw UnauthorizedDeviceException()
-                else -> throw RemoteStatusException(resp.code, "Couldn't load virtual machine frame (HTTP ${resp.code})")
+                else -> throw RemoteStatusException(resp.code, "Couldn't load display frame (HTTP ${resp.code})")
             }
         }
     }
@@ -471,6 +495,12 @@ class RemoteClient(
 
     suspend fun providerUsage(bearer: String): ProviderUsage = send("GET", "/api/v2/usage", bearer = bearer, timeoutSec = 30)
     suspend fun refreshProviderUsage(bearer: String): ProviderUsage = send("POST", "/api/v2/usage/refresh", bodyJson = "{}", bearer = bearer, timeoutSec = 30)
+
+    /** Token and cost activity over [range] (`GET /api/v2/usage/activity`), optionally for one fleet [host]. */
+    suspend fun usageActivity(bearer: String, range: String, tzMinutes: Int, host: String? = null): org.sheprd.model.UsageSummary {
+        val hostQuery = host?.takeIf { it.isNotBlank() }?.let { "&host=${q(it)}" }.orEmpty()
+        return send("GET", "/api/v2/usage/activity?range=${q(range)}&tz=$tzMinutes$hostQuery", bearer = bearer, timeoutSec = 30)
+    }
 
     suspend fun registerWebPush(sub: ApiModels.WebPushSubscription, bearer: String) {
         sendUnit("POST", "/api/push", SheprdJson.encodeToString(ApiModels.WebPushSubscription.serializer(), sub), bearer)

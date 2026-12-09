@@ -6,8 +6,8 @@
 
 use sheprd_remote_control::{
     app::{
-        enroll, favorites, presence, push_status, read, relay_enroll, relay_info, share, shortcuts,
-        tags,
+        enroll, favorites, presence, pull_requests, push_status, read, relay_enroll, relay_info,
+        share, shortcuts, tags,
     },
     control::{self, DeviceId},
     desktop, fleet,
@@ -41,6 +41,15 @@ fn main() -> ExitCode {
             return host(state_dir, |state_dir| match push_status::read(state_dir) {
                 Some(status) => print_json(&status),
                 None => Ok(()),
+            });
+        }
+        Ok(Invocation::PullRequests { state_dir }) => {
+            // As `push-status`: nothing printed when no daemon answers.
+            return host(state_dir, |state_dir| {
+                match pull_requests::read(state_dir) {
+                    Some(shown) => print_json(&shown),
+                    None => Ok(()),
+                }
             });
         }
         Ok(Invocation::RelayInfo { state_dir }) => {
@@ -163,6 +172,10 @@ fn main() -> ExitCode {
                 FleetAction::Scrub => {
                     fleet::run_scrub(state_dir)?;
                     print_json(&serde_json::json!({ "scrubbed": true }))
+                }
+                FleetAction::Checkpoint => {
+                    let pruned = fleet::run_checkpoint(state_dir)?;
+                    print_json(&serde_json::json!({ "pruned": pruned }))
                 }
             });
         }

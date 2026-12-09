@@ -367,6 +367,7 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     feature(Feature::Greptile),
     #[cfg(feature = "mcp")]
     feature(Feature::Mcp),
+    feature(Feature::MoonframeLayouts),
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
     feature(Feature::QaMenu),

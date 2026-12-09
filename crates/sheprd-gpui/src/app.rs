@@ -178,6 +178,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             crate::remote::nearby::desktop::install(cx);
         }
         crate::device_tags::DeviceTags::install(cx);
+        crate::remote::host_pull_requests::HostPullRequests::install(cx);
         crate::agent_favorites::AgentFavorites::install(cx);
         crate::agent_read::AgentRead::install(cx);
         if !demo {

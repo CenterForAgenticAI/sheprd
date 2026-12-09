@@ -142,12 +142,14 @@ public struct FleetClient: Sendable {
         return status
     }
 
-    /// Posts `ops` (base64url) for `fleet`, which a computer of another
-    /// fleet refuses; answers the computer's heads and what the phone
-    /// lacks after `heads`.
-    public func sync(_ ops: [String], heads: [String], fleet: String) async throws -> API.FleetApplied {
+    /// Posts `ops` (base64url) and an optional pruned `checkpoint` for
+    /// `fleet`, which a computer of another fleet refuses; answers the
+    /// computer's heads and what the phone lacks after `heads`.
+    public func sync(
+        _ ops: [String], heads: [String], fleet: String, checkpoint: API.FleetCheckpoint? = nil
+    ) async throws -> API.FleetApplied {
         guard ops.count <= Self.maxSyncOps, heads.count <= Self.maxSyncHeads else { throw FleetError.bounds }
-        let body = API.FleetSync(fleet: fleet, heads: heads, ops: ops)
+        let body = API.FleetSync(fleet: fleet, heads: heads, ops: ops, checkpoint: checkpoint)
         let data = try await send("POST", "/api/v2/fleet/sync", try JSONEncoder().encode(body))
         return try JSONDecoder().decode(API.FleetApplied.self, from: data)
     }

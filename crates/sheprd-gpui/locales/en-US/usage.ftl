@@ -3,8 +3,11 @@
 # shown as reported.
 
 usage-section-title = Usage
-# The section's two pages: agents' plan limits, and machines' CPU and memory.
-usage-section-plans = Plans
+# The section's pages: what agents cost and used, their plan limits, and
+# machines' CPU and memory.
+usage-section-cost = Cost
+usage-section-tokens = Tokens
+usage-section-limits = Limits
 usage-section-machines = Machines
 usage-refresh = Refresh
 usage-updating = Updating…

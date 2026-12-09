@@ -121,7 +121,7 @@ impl Bundle {
         Ok(bundle)
     }
 
-    pub(super) fn verifying_key(&self) -> Result<VerifyingKey> {
+    pub(crate) fn verifying_key(&self) -> Result<VerifyingKey> {
         VerifyingKey::from_sec1_bytes(&self.key).map_err(|_| Error::Invalid)
     }
 

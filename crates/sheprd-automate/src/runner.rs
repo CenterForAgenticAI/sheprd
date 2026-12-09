@@ -159,10 +159,25 @@ pub fn execute(
         // script, its own walker, and its own `{log_tail:N}` numbering.
         let label = pass.label();
         let pass_repo = pass.repo();
+        let pass_worktree_cwd = pass.worktree_cwd();
         // Repository-scoped scripts always run inside their own approved
         // repository (`job.repo`); only personal scripts (`job.repo == None`)
         // inherit the input item's repository.
         let effective_repo = job.repo.as_deref().or(pass_repo.as_deref());
+        let effective_worktree_cwd = pass_worktree_cwd.as_deref().or(effective_repo);
+        let progress_title = trigger
+            .title
+            .clone()
+            .or_else(|| trigger.name.clone())
+            .unwrap_or_else(|| job.source.name.clone());
+        let mut progress = crate::rail_progress::PassProgress::new(
+            paths.worktree_rail.clone(),
+            job.run,
+            progress_title,
+            job.source.name.clone(),
+            effective_worktree_cwd,
+            now,
+        );
         let (for_pr, for_space, for_pane, for_issue, for_repo, for_file, for_batch) = match pass {
             Pass::Once => (false, false, false, false, false, false, false),
             Pass::Pr(values) => {
@@ -203,6 +218,7 @@ pub fn execute(
             script_path: &job.path,
             script_name: &job.source.name,
             repo: effective_repo,
+            worktree_cwd: effective_worktree_cwd,
             worktree: job.worktree.as_ref(),
             stop: &job.stop,
             reserved: &reserved,
@@ -211,6 +227,7 @@ pub fn execute(
             now,
         };
         let mut walker = Walker::new(trigger);
+        let mut pass_steps_done = 0usize;
         let mut log_tails = Vec::<Option<String>>::new();
         let mut run_ids = Vec::<Option<String>>::new();
         let mut failure = None::<String>;
@@ -265,11 +282,29 @@ pub fn execute(
                     None => resolved.call.to_string(),
                 };
                 let kind = call.step.kind().name();
+                if call.step.kind() == Kind::RailPanel {
+                    progress.suppress();
+                } else {
+                    let total_steps = pass_steps_done.saturating_add(walker.remaining().max(1));
+                    progress.begin_step(
+                        position,
+                        &summary,
+                        pass_steps_done,
+                        total_steps,
+                        effective_worktree_cwd,
+                    );
+                }
                 let _ = store.start_step(job.run, position, kind, &summary, now());
                 let timeout = call
                     .timeout
                     .map_or(remaining, |timeout| timeout.min(remaining));
                 let result = steps::execute(&context, &resolved, position, timeout);
+                progress.finish_step(
+                    position,
+                    result.ok,
+                    result.worktree.as_deref().map(std::path::Path::new),
+                );
+                pass_steps_done = pass_steps_done.saturating_add(1);
                 // A start that failed before its row was recorded frees its slot.
                 drop(reserved.take());
                 let row = StepRow {

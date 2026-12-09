@@ -10,6 +10,7 @@ mod composer;
 mod copy;
 pub(crate) mod diagram;
 mod disclosure;
+mod display;
 mod earlier;
 mod effects;
 mod embeds;
@@ -41,7 +42,7 @@ mod summary;
 mod text;
 mod tool_pane;
 mod uploads;
-pub(super) mod viewer;
+pub(crate) mod viewer;
 mod widgets;
 mod working;
 
@@ -451,6 +452,7 @@ impl SheprdWindow {
             .children(self.chat_pages_check(chat))
             .child(self.render_chat_header(chat, rail::fits(bounds), cx))
             .children(self.render_chat_machine_panel(chat, cx))
+            .children(self.render_chat_display_panel(chat, cx))
             .child(
                 div()
                     .flex_1()
@@ -904,6 +906,7 @@ impl SheprdWindow {
                     .children(watching)
                     .children(usage)
                     .children(self.render_chat_machine_control(chat, cx))
+                    .children(self.render_chat_display_control(chat, cx))
                     .children(share)
                     .child(self.render_chat_sent_toggle(chat, cx))
                     .child(layout)

@@ -15,6 +15,7 @@ pub(crate) enum RailSection {
     Changed,
     PullRequests,
     Tasks,
+    Automations,
     #[cfg(feature = "greptile")]
     Greptile,
 }
@@ -31,6 +32,7 @@ impl RailSection {
         Self::Changed,
         Self::PullRequests,
         Self::Tasks,
+        Self::Automations,
         #[cfg(feature = "greptile")]
         Self::Greptile,
     ];
@@ -42,7 +44,12 @@ impl RailSection {
     /// Whether it shows on its own, with `busy` saying anything still runs.
     fn opens_by_itself(self, busy: bool) -> bool {
         match self {
-            Self::Plan | Self::Subagents | Self::Shells | Self::Monitors | Self::Tasks => true,
+            Self::Plan
+            | Self::Subagents
+            | Self::Shells
+            | Self::Monitors
+            | Self::Tasks
+            | Self::Automations => true,
             #[cfg(feature = "greptile")]
             Self::Greptile => true,
             Self::Changed | Self::PullRequests => !busy,

@@ -49,8 +49,8 @@ impl Completion<'_> {
     }
 }
 
-/// What the slash list offers for `text`: the person's shortcuts whose
-/// label or text holds what follows the slash, then the agent's commands
+/// What the slash list offers for `text`: the person's shortcuts (never a
+/// reserved one) whose label or text holds what follows the slash, then the agent's commands
 /// that name completes to, less any `/resume` of its own, then `/resume`
 /// when this window can `resume` a session and its name completes. It comes
 /// last so Tab still completes the agent's own command, as before it.
@@ -69,7 +69,7 @@ pub(crate) fn completions<'a>(
     let resume = resume && super::resume::offered(text);
     shortcuts
         .iter()
-        .filter(|shortcut| text_shortcuts::matches(shortcut, typed))
+        .filter(|shortcut| !shortcut.is_reserved() && text_shortcuts::matches(shortcut, typed))
         .take(SLASH_SHORTCUTS)
         .map(Completion::Shortcut)
         .chain(
@@ -82,14 +82,15 @@ pub(crate) fn completions<'a>(
         .collect()
 }
 
-/// The shortcuts the popover lists for `query`, most used first.
+/// The shortcuts the popover lists for `query`, most used first, never a
+/// reserved one.
 pub(crate) fn found<'a>(
     shortcuts: &'a [TextShortcut],
     query: &'a str,
 ) -> impl Iterator<Item = &'a TextShortcut> + 'a {
     shortcuts
         .iter()
-        .filter(move |shortcut| text_shortcuts::matches(shortcut, query))
+        .filter(move |shortcut| !shortcut.is_reserved() && text_shortcuts::matches(shortcut, query))
 }
 
 /// Where a shortcut was chosen.

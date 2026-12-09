@@ -12,6 +12,7 @@ pub mod app_update;
 pub mod browser_tabs;
 pub mod changes;
 pub mod desktop;
+pub mod displays;
 pub mod edited;
 pub mod favorites;
 pub mod fleet;
@@ -236,6 +237,18 @@ pub enum Request {
     BrowserTabs {
         snapshot: browser_tabs::BrowserTabs,
     },
+    /// Active remote host displays and ADB-connected Android devices, fenced
+    /// by daemon boot, so paired phones can stream them in chat sessions.
+    Displays {
+        snapshot: displays::DisplaySessions,
+    },
+    /// Long-polls up to [`ASK_WAIT`] for phones' on-demand live display frame requests.
+    DisplayFrameAsks,
+    /// Sheprd's answer to a phone's [`displays::DisplayFrameAsk`].
+    DisplayFrameAnswer {
+        id: changes::AskId,
+        answer: machines::FrameAnswer,
+    },
     /// The desktop's local LLM provider plan usage snapshot, for phones'
     /// Settings > LLM Providers screen. Answered with whether a phone asked to
     /// refresh it.
@@ -420,6 +433,11 @@ pub enum Request {
     /// went (`push`). Read-only, and it names no token, handle, or device.
     /// An older daemon closes without answering.
     PushStatus,
+    /// The pull request badges this daemon shows phones now, whether the
+    /// desktop's lookups or its own: what Sheprd on another computer shows
+    /// for this computer's workspaces, read with this computer's accounts.
+    /// Read-only. An older daemon closes without answering.
+    ShownPullRequests,
     /// Reserve a delegated chat on its coordinating Live Activity before its
     /// tab opens. An absent label withdraws a launch that failed.
     DelegatedLaunch {
@@ -597,6 +615,7 @@ pub enum Response {
         asks: Vec<github::LeaseAsk>,
     },
     PushStatus(push::PushStatus),
+    ShownPullRequests(pull_requests::PullRequests),
     TestPushed(push::TestPushes),
     Phone(phone::Answer),
     Shares {
@@ -607,6 +626,9 @@ pub enum Response {
     ShareRelayInfo {
         relay: String,
         static_share_max_secs: Option<u32>,
+    },
+    DisplayFrameAsks {
+        asks: Vec<displays::DisplayFrameAsk>,
     },
     MachineFrameAsks {
         asks: Vec<machines::FrameAsk>,

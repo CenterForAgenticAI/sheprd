@@ -1,6 +1,7 @@
 //! The activity bar's Usage section against a headless window.
 use crate::{
     SheprdWindow,
+    capacity::Page,
     sidebar::{
         ActivityPanel,
         layout_tests::{SidebarFixture, fixture_window, full_draw},
@@ -17,6 +18,7 @@ fn fixture(
             let mut view = fixture_window(window, cx);
             view.config.sidebar_style.activity_bar = true;
             view.config.usage.show = show;
+            view.machines.view.page = Page::Plans;
             view
         });
         cx.observe(&view, |_, _, cx| cx.notify()).detach();

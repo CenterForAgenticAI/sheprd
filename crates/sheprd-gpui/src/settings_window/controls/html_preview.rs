@@ -80,7 +80,12 @@ impl SettingsWindow {
             "fonts-html-copy",
             fl!("chat-copy-code-label"),
         )
-        .on_click(|_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(SAMPLE.to_owned())));
+        .on_click(|_, _, cx| {
+            crate::window::clipboard::write::write_item(
+                ClipboardItem::new_string(SAMPLE.to_owned()),
+                cx,
+            );
+        });
         div()
             .debug_selector(|| "fonts-html-preview".into())
             .mt(px(12.))
