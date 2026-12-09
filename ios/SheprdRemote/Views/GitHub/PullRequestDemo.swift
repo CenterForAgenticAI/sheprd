@@ -23,12 +23,25 @@ enum PullRequestDemo {
     /// The detail screen opens scrolled to its end for `detail-end`.
     static var anchor: UnitPoint? { mode == "detail-end" ? .bottom : nil }
 
+    /// The made-up pull request for `-githubDemo detail…`, and for any
+    /// pull request the `-gitHubDemo` lists open, under its own number
+    /// and title, as the demo issue detail is.
     static func reading(_ target: PullRequestTarget) async -> PullRequestReading? {
-        guard mode?.hasPrefix("detail") == true, target == Self.target else { return nil }
+        let route = PullRequestRoute(host: target.host, owner: target.owner, repo: target.repo, number: target.number, url: nil)
+        let lists = GitHubSample.lists
+        let listed = GitHubSample.enabled ? (lists.mine + lists.reviewRequested).first { $0.names(route) } : nil
+        guard (mode?.hasPrefix("detail") == true && target == Self.target) || listed != nil else { return nil }
         let api = GitHubAPI(transport: transport)
         let token = GitHubToken("demo")
-        guard let detail = try? await api.pullRequestDetail(host: target.host, owner: target.owner, repo: target.repo, number: target.number, token: token)
+        guard var detail = try? await api.pullRequestDetail(host: target.host, owner: target.owner, repo: target.repo, number: target.number, token: token)
         else { return nil }
+        if let listed {
+            detail.number = listed.number
+            detail.title = listed.title
+            detail.url = "https://\(target.host)/\(target.owner)/\(target.repo)/pull/\(target.number)"
+            detail.repository = "\(target.owner)/\(target.repo)"
+            detail.author = listed.author
+        }
         let files = try? await api.pullRequestFiles(host: target.host, owner: target.owner, repo: target.repo, number: target.number, token: token)
         return PullRequestReading(detail: detail, files: files)
     }

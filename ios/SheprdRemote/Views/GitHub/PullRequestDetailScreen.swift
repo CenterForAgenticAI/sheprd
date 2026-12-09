@@ -12,6 +12,7 @@ import UIKit
 struct PullRequestDetailScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     /// Where it lives; nil when the workspace names no GitHub repository.
     let target: PullRequestTarget?
     let summary: PullRequestSummary
@@ -158,6 +159,13 @@ struct PullRequestDetailScreen: View {
         let refreshToken = reactions.beginRefresh()
         let read = reads.begin()
         guard let target else {
+            tried = true
+            return
+        }
+        // The demo's own, which no GitHub account could read.
+        if let demo = DemoPullRequest.reading(target) {
+            guard reads.accepts(read) else { return }
+            applyRefresh(demo, token: refreshToken, signOuts: signOuts)
             tried = true
             return
         }
@@ -338,18 +346,14 @@ struct PullRequestDetailScreen: View {
 
     @ViewBuilder private var unavailable: some View {
         Section {
-            ContentUnavailableView {
-                Label("Not read from GitHub", systemImage: "lock")
-            } description: {
-                Text(target == nil
+            EmptyState(
+                symbol: "lock",
+                title: "Not read from GitHub",
+                message: target == nil
                     ? "This workspace's computer does not name its GitHub repository."
-                    : "Sign in to GitHub on this phone, or share a computer's GitHub sign-in with it, to read the conversation here.")
-            } actions: {
-                if let page {
-                    Link(destination: page) { Label("Open on GitHub", systemImage: "safari") }
-                        .buttonStyle(.glassProminent)
-                }
-            }
+                    : "Sign in to GitHub on this phone, or share a computer's GitHub sign-in with it, to read the conversation here.",
+                primary: page.map { page in SurfaceAction(label: "Open on GitHub") { openURL(page) } }
+            )
         }
     }
 

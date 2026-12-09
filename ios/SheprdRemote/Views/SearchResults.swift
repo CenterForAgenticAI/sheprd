@@ -6,6 +6,7 @@ import SwiftUI
 struct SearchResults: View {
     @Environment(AppModel.self) private var model
     @Environment(\.routeOpener) private var opener
+    @Environment(\.stackPush) private var stackPush
     let query: String
     /// Home's stack holds routes, while the Workspaces stacks hold
     /// workspace keys, so a workspace row pushes what its stack takes.
@@ -20,7 +21,7 @@ struct SearchResults: View {
             query: query,
             actions: SearchResultsController.Actions(
                 openWorkspace: { key in
-                    if workspacesAsRoutes {
+                    if workspacesAsRoutes || stackPush != nil {
                         open(.workspace(key))
                     } else {
                         openedWorkspace = key
@@ -42,6 +43,8 @@ struct SearchResults: View {
     private func open(_ route: Route) {
         if let opener {
             opener.open(route)
+        } else if let stackPush {
+            stackPush.push(route)
         } else {
             openedRoute = route
         }

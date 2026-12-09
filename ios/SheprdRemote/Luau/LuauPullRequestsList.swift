@@ -13,6 +13,7 @@ import SwiftUI
 struct LuauPullRequestsList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.stackPush) private var stackPush
     var section: Binding<GitHubTabSection>? = nil
     /// Made on the first draw, not in a task, so the first frame has the list.
     @State private var store = LuauScreenStore()
@@ -35,7 +36,10 @@ struct LuauPullRequestsList: View {
                 // store, which holds the provider, so capturing it would
                 // keep a switched-away screen alive.
                 let (opened, showingGitHub, openURL) = ($opened, $showingGitHub, openURL)
-                screen.provider.openWorkspace = { opened.wrappedValue = $0 }
+                // On the path, so the tabs it opens stack above it.
+                screen.provider.openWorkspace = { [stackPush] key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { opened.wrappedValue = key }
+                }
                 screen.provider.openPage = { openURL($0) }
                 screen.provider.openGitHubSettings = { showingGitHub.wrappedValue = true }
             }

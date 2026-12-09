@@ -11,6 +11,7 @@ import SwiftUI
 struct LuauIssuesList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.stackPush) private var stackPush
     var section: Binding<GitHubTabSection>? = nil
     @State private var store = LuauIssuesScreenStore()
     @State private var openedRoute: LuauRoute?
@@ -30,7 +31,10 @@ struct LuauIssuesList: View {
                 let (opened, creating, showingGitHub, filter, openURL) = (
                     $opened, $creatingWorktreeFor, $showingGitHub, $filter, openURL
                 )
-                screen.provider.openWorkspace = { opened.wrappedValue = $0 }
+                // On the path, so the tabs it opens stack above it.
+                screen.provider.openWorkspace = { [stackPush] key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { opened.wrappedValue = key }
+                }
                 screen.provider.openWorktree = { creating.wrappedValue = $0 }
                 screen.provider.openPage = { openURL($0) }
                 screen.provider.openGitHubSettings = { showingGitHub.wrappedValue = true }

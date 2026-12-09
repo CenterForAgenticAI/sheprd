@@ -8,6 +8,7 @@ import SwiftUI
 struct IssueDetailScreen: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     let target: IssueTarget
     let summary: IssueSummary
 
@@ -231,16 +232,12 @@ struct IssueDetailScreen: View {
 
     @ViewBuilder private var unavailable: some View {
         Section {
-            ContentUnavailableView {
-                Label("Not read from GitHub", systemImage: "lock")
-            } description: {
-                Text("Sign in to GitHub on this \(UIDevice.current.model), or share a computer's GitHub sign-in with it, to read the conversation here.")
-            } actions: {
-                if let page {
-                    Link(destination: page) { Label("Open on GitHub", systemImage: "safari") }
-                        .buttonStyle(.glassProminent)
-                }
-            }
+            EmptyState(
+                symbol: "lock",
+                title: "Not read from GitHub",
+                message: "Sign in to GitHub on this \(UIDevice.current.model), or share a computer's GitHub sign-in with it, to read the conversation here.",
+                primary: page.map { page in SurfaceAction(label: "Open on GitHub") { openURL(page) } }
+            )
         }
     }
 

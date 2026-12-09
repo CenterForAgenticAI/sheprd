@@ -79,3 +79,28 @@ struct StackLink<Label: View>: View {
         }
     }
 }
+
+/// Pushes a route onto the path of the stack a view is in, for what a UIKit
+/// table or a button opens rather than a `NavigationLink`. A screen shown
+/// with `navigationDestination(item:)` sits off the path, so the next route
+/// pushed by value, a `RouteLink` on that very screen, would go on the path
+/// beneath it and never show.
+struct StackPush: Sendable {
+    let push: @MainActor @Sendable (Route) -> Void
+}
+
+extension EnvironmentValues {
+    /// Set by a tab's stack that keeps its path; `nil` where a screen
+    /// still opens its own destination, as in the iPad's sidebar, whose
+    /// tabs open beside it.
+    @Entry var stackPush: StackPush?
+}
+
+extension View {
+    /// Sets `stackPush` for the `NavigationStack` this is called on, onto
+    /// its `path`: a route already on it is gone back to rather than
+    /// pushed again, as `Route.navigate` does.
+    func pushesRoutes(onto path: Binding<[Route]>) -> some View {
+        environment(\.stackPush, StackPush { Route.navigate($0, in: &path.wrappedValue) })
+    }
+}

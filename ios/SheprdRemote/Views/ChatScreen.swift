@@ -26,6 +26,7 @@ struct ChatScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
+    @Environment(\.stackPush) private var stackPush
 
     init(key: PaneKey, title: String) {
         self.key = key
@@ -288,10 +289,18 @@ struct ChatScreen: View {
             }
             .accessibilityLabel("Go to \(workspace.label)")
         case .push:
-            NavigationLink(value: Route.workspace(workspaceKey)) {
-                spacePillLabel(workspace)
+            if let stackPush {
+                // Back to the workspace when it is on the path below.
+                Button { stackPush.push(.workspace(workspaceKey)) } label: {
+                    spacePillLabel(workspace)
+                }
+                .accessibilityLabel("Go to \(workspace.label)")
+            } else {
+                NavigationLink(value: Route.workspace(workspaceKey)) {
+                    spacePillLabel(workspace)
+                }
+                .accessibilityLabel("Go to \(workspace.label)")
             }
-            .accessibilityLabel("Go to \(workspace.label)")
         }
     }
 
