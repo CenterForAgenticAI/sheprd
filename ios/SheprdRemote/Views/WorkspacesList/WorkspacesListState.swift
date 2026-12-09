@@ -594,16 +594,16 @@ final class WorkspacesStyle {
     }
 
     func pullRequestPill(_ pr: Home.PullRequest) -> UIImage {
-        art.pill("#\(pr.number)", font: pillFont, color: UIColor(pr.tone.color), horizontal: Tokens.Space.m, vertical: 2, symbol: pr.tone.symbol)
+        art.pill("#\(pr.number)", font: pillFont, color: UIColor(pr.tone.color), ink: UIColor(pr.tone.ink), horizontal: Tokens.Space.m, vertical: 2, symbol: pr.tone.symbol)
     }
 
     func unopenedPill() -> UIImage {
-        art.pill("+PR", font: pillFont, color: UIColor(Home.PullRequest.Tone.waiting.color), horizontal: Tokens.Space.m, vertical: 2)
+        art.pill("+PR", font: pillFont, color: UIColor(Home.PullRequest.Tone.waiting.color), ink: UIColor(Home.PullRequest.Tone.waiting.ink), horizontal: Tokens.Space.m, vertical: 2)
     }
 
     func tagPill(_ tag: String) -> UIImage {
         if let image = tagPills[tag] { return image }
-        let image = art.pill(tag, font: tagFont, color: UIColor(RepositoryAvatar.tint(tag)), horizontal: 7, vertical: 2)
+        let image = art.pill(tag, font: tagFont, color: UIColor(RepositoryAvatar.tint(tag)), ink: UIColor(Tokens.repoInk(for: tag)), horizontal: 7, vertical: 2)
         tagPills[tag] = image
         return image
     }

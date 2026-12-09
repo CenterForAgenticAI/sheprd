@@ -143,7 +143,7 @@ fun RepositoryAvatar(label: String, modifier: Modifier = Modifier, size: Dp = To
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(size * Tokens.Ratio.tileRadius))
-            .background(Tokens.repoTint(label)),
+            .background(Tokens.repoTint(label).current),
         contentAlignment = Alignment.Center,
     ) {
         Text(

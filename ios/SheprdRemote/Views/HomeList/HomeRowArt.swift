@@ -155,10 +155,13 @@ final class HomeRowArt {
 
     /// `text` on a capsule tinted with `color`, after `symbol` when given,
     /// as `PullRequestPill`, `UnopenedPill`, and `TagPill` draw it.
-    func pill(_ text: String, font: UIFont, color: UIColor, horizontal: CGFloat, vertical: CGFloat, symbol: String? = nil) -> UIImage {
-        let key = PillKey(text: text, color: color, font: font.fontName, size: font.pointSize, horizontal: horizontal, symbol: symbol)
+    /// A tinted capsule: `color` at `Tokens.Opacity.tint` under words and a
+    /// glyph in `ink`, the color's text shade (the color itself when nil).
+    func pill(_ text: String, font: UIFont, color: UIColor, ink: UIColor? = nil, horizontal: CGFloat, vertical: CGFloat, symbol: String? = nil) -> UIImage {
+        let key = PillKey(text: text, color: color, ink: ink, font: font.fontName, size: font.pointSize, horizontal: horizontal, symbol: symbol)
         if let pill = pills[key] { return pill }
-        let ink = color.resolvedColor(with: traits)
+        let tint = color.resolvedColor(with: traits)
+        let ink = (ink ?? color).resolvedColor(with: traits)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
         let measured = (text as NSString).size(withAttributes: attributes)
         let glyph = symbol.flatMap {
@@ -167,7 +170,7 @@ final class HomeRowArt {
         let glyphWidth = glyph.map { ceil($0.size.width) + 3 } ?? 0
         let size = CGSize(width: glyphWidth + ceil(measured.width) + horizontal * 2, height: ceil(font.lineHeight) + vertical * 2)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            ink.withAlphaComponent(Tokens.Opacity.tint).setFill()
+            tint.withAlphaComponent(Tokens.Opacity.tint).setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2).fill()
             if let glyph {
                 glyph.withTintColor(ink, renderingMode: .alwaysOriginal)
@@ -195,6 +198,7 @@ final class HomeRowArt {
     private struct PillKey: Hashable {
         let text: String
         let color: UIColor
+        let ink: UIColor?
         let font: String
         let size: CGFloat
         let horizontal: CGFloat

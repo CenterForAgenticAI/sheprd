@@ -102,7 +102,7 @@ final class HomeCardCell: UITableViewCell {
         title.font = style.cardTitle
         title.text = item.chat.title
         status.font = style.captionSemibold
-        status.textColor = UIColor(Home.AgentStatus.blocked.color)
+        status.textColor = UIColor(Home.AgentStatus.blocked.ink)
         subtitle.attributedText = HomeCardLayout.subtitleText(item, style: style)
         question.font = style.title
         question.text = asked.title
