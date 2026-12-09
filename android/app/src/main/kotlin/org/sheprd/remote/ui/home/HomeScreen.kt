@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
@@ -41,6 +40,7 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +53,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -222,7 +223,7 @@ fun HomeScreen(
     val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice/Add
+        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice (New workspace is the FAB)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -388,9 +389,6 @@ fun HomeScreen(
 
                 IconButton(onClick = onOpenVoice) {
                     Icon(Icons.Default.GraphicEq, contentDescription = "Talk to Sheprd")
-                }
-                IconButton(onClick = onNewWorkspace) {
-                    Icon(Icons.Default.Add, contentDescription = "New Workspace")
                 }
             } else {
                 Spacer(Modifier.weight(1f))
@@ -679,14 +677,24 @@ fun HomeScreen(
                         }
                     }
                 }
-                item(key = "home-spacer", contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
+                item(key = "home-spacer", contentType = "spacer") { Spacer(Modifier.height(88.dp)) }
             }
-            ScrollToTopFab(
-                listState = listState,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp),
-            )
+            // Material puts the screen's main create action in a FAB, as Gmail's Compose;
+            // it shrinks to its icon while the list is scrolled down.
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ScrollToTopFab(listState = listState)
+                val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
+                ExtendedFloatingActionButton(
+                    text = { Text("New workspace") },
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    expanded = atTop,
+                    onClick = onNewWorkspace,
+                )
+            }
         }
     }
 }
