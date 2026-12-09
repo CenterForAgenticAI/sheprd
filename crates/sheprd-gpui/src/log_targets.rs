@@ -15,6 +15,7 @@ pub(crate) const LOG_TARGETS: &[&str] = &[
     "sheprd_diagnostics",
     "sheprd_github",
     "sheprd_gpui",
+    "sheprd_greptile",
     "sheprd_i18n",
     "sheprd_luau",
     "sheprd_mcp",

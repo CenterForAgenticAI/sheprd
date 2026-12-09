@@ -106,6 +106,8 @@ impl SettingsWindow {
             catalog::Availability::MessageEffects => self.config.chat.message_effects,
             #[cfg(feature = "cloud")]
             catalog::Availability::CloudProviders => !crate::cloud::enabled().is_empty(),
+            #[cfg(feature = "greptile")]
+            catalog::Availability::Greptile => self.config.features.greptile,
         }
     }
 
@@ -189,6 +191,7 @@ impl SettingsWindow {
         cx.default_global::<RowBounds>().0.clear();
         self.select_section(entry.section, window, cx);
         let id = entry.id;
+        self.select_provider_for_row(id);
         cx.on_next_frame(window, move |_, window, cx| {
             cx.on_next_frame(window, move |this, _, cx| this.scroll_to_row(id, cx));
         });
