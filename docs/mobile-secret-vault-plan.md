@@ -121,6 +121,27 @@ One record per secret, on the phone:
 | `created`, `updated` | Updated drives the rotation prompt. |
 | `deliveries` | The phone's record of where it went (Audit). |
 
+### Format, version 1
+
+Every platform reads and writes the same format, so sync and backup can
+move records unchanged. Vectors live in
+`ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/vault/v1.json`,
+and the iOS and Android tests both check them.
+
+- **Value seal**: AES-256-GCM under the 32-byte vault key, with a random
+  12-byte nonce and associated data `sheprd.vault.value.v1` `0x00` id
+  `0x00` name (UTF-8), stored as standard base64 of nonce, ciphertext,
+  and tag. A value moved to another record or renamed fails to open, so
+  a rename re-seals.
+- **Records**: JSON in snake_case (`id`, `name`, `label`, `note`,
+  `scope` with `any_computer`, `computers`, and `repositories`,
+  `default_destination`, `created`, `updated` in Unix seconds, `sealed`),
+  in a file `{"version": 1, "entries": [...]}`. That file is itself
+  encrypted under the device's metadata key, which needs no biometric.
+- **Limits**: names `[A-Za-z_][A-Za-z0-9_]*` of 1 to 128 bytes, unique;
+  values non-blank text of at most 64 KiB; labels at most 200 characters;
+  notes at most 4 KiB; at most 1,000 entries.
+
 ## Scoping
 
 A scope is a list of allowances; an empty list means "ask me every time,
