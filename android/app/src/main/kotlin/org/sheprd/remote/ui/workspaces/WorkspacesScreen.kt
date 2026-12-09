@@ -23,10 +23,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
@@ -55,8 +57,10 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,8 +75,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.sheprd.fleetlog.HostLink
 import org.sheprd.fleetlog.HostState
 import org.sheprd.model.Computer
@@ -118,6 +124,8 @@ private sealed class WorkspaceListItem {
     data class EmptyMachine(
         val device: String,
         val message: String,
+        val hint: String? = null,
+        val action: EmptyMachineAction? = null,
         val isLastInCard: Boolean = true,
     ) : WorkspaceListItem() {
         override val key: String = "empty:$device"
@@ -177,9 +185,12 @@ private sealed class WorkspaceListItem {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WorkspacesScreen(
+internal fun WorkspacesScreen(
     fleet: FleetController,
     scrollToTopTrigger: Int = 0,
+    deploying: DeployingServerRow? = null,
+    onOpenDeployServer: () -> Unit = {},
+    onDismissFailedDeploy: () -> Unit = {},
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
     onNewProject: (String) -> Unit,
@@ -191,11 +202,42 @@ fun WorkspacesScreen(
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
     var query by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<String?>(null) }
-    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    val settings by fleet.settings.collectAsState()
+    // Local copy so a tap folds at once; persisted so folds survive leaving the tab or app.
+    // Each tap saves only its own change onto the latest stored set, and saved values are
+    // adopted only once no write is pending, so an older save never undoes a newer tap.
+    var collapsed by remember { mutableStateOf(settings.collapsedComputers) }
+    var pendingFoldWrites by remember { mutableIntStateOf(0) }
+    LaunchedEffect(settings.collapsedComputers, pendingFoldWrites) {
+        if (pendingFoldWrites == 0) collapsed = settings.collapsedComputers
+    }
+    fun setFolded(devices: Set<String>, fold: Boolean) {
+        collapsed = if (fold) collapsed + devices else collapsed - devices
+        pendingFoldWrites++
+        scope.launch {
+            try {
+                // Finish the save even if the person leaves the tab right after tapping.
+                withContext(NonCancellable) {
+                    fleet.repository.updateSettings {
+                        val saved = it.collapsedComputers
+                        it.copy(collapsedComputers = if (fold) saved + devices else saved - devices)
+                    }
+                }
+            } finally {
+                pendingFoldWrites--
+            }
+        }
+    }
     var forgetting by remember { mutableStateOf<Computer?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
     val allTags = remember(state.machines) { ComputerTags.all(state.machines.map { it.computer }) }
+    // A computer added while a tag hides it, like a server that just deployed, drops the filter.
+    var seenDevices by remember { mutableStateOf(state.machines.map { it.computer.device }.toSet()) }
+    LaunchedEffect(state.machines) {
+        if (tagHidesNewComputer(selectedTag, seenDevices, state.machines)) selectedTag = null
+        seenDevices = state.machines.map { it.computer.device }.toSet()
+    }
     val machines = remember(state.machines, selectedTag) {
         if (selectedTag == null) state.machines
         else state.machines.filter { selectedTag in it.computer.tags }
@@ -259,27 +301,25 @@ fun WorkspacesScreen(
 
                 val hostOffers = if (q.isEmpty()) state.hostLinksByDevice[device].orEmpty() else emptyList()
                 add(WorkspaceListItem.MachineHeader(machine, collapsed = false, isSingle = false))
+                val status = EmptyMachineStatus.of(machine)
+                val emptyRow = WorkspaceListItem.EmptyMachine(
+                    device = device,
+                    message = status.title,
+                    hint = status.subtitle,
+                    action = status.action,
+                    isLastInCard = false,
+                )
                 if (body.isEmpty() && hostOffers.isEmpty()) {
                     add(
-                        WorkspaceListItem.EmptyMachine(
-                            device = device,
-                            message = if (q.isNotEmpty() && groups.isNotEmpty()) {
-                                "No matching workspaces."
-                            } else {
-                                machine.diagnostic ?: "No open workspaces."
-                            },
-                            isLastInCard = true,
-                        ),
+                        if (q.isNotEmpty() && groups.isNotEmpty()) {
+                            WorkspaceListItem.EmptyMachine(device = device, message = "No matching workspaces.")
+                        } else {
+                            emptyRow.copy(isLastInCard = true)
+                        },
                     )
                 } else {
                     if (body.isEmpty()) {
-                        body.add(
-                            WorkspaceListItem.EmptyMachine(
-                                device = device,
-                                message = machine.diagnostic ?: "No open workspaces.",
-                                isLastInCard = false,
-                            ),
-                        )
+                        body.add(emptyRow)
                     }
                     if (hostOffers.isNotEmpty()) {
                         body.add(WorkspaceListItem.HostHeader(device))
@@ -338,11 +378,7 @@ fun WorkspacesScreen(
             if (query.isEmpty() && machines.isNotEmpty()) {
                 IconButton(
                     onClick = {
-                        collapsed = if (allCollapsed) {
-                            emptySet()
-                        } else {
-                            machines.mapTo(mutableSetOf()) { it.computer.device }
-                        }
+                        setFolded(machines.mapTo(mutableSetOf()) { it.computer.device }, fold = !allCollapsed)
                     },
                 ) {
                     Icon(
@@ -416,7 +452,19 @@ fun WorkspacesScreen(
                     }
                 }
 
-                if (flatItems.isEmpty()) {
+                val shownDeploy = deploying.takeIf { query.isEmpty() }
+                if (shownDeploy != null) {
+                    item(key = "ws-deploying", contentType = "deploying_server") {
+                        DeployingServerCard(
+                            row = shownDeploy,
+                            onOpen = onOpenDeployServer,
+                            onDismiss = onDismissFailedDeploy,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        )
+                    }
+                }
+
+                if (flatItems.isEmpty() && shownDeploy == null) {
                     item(key = "ws-empty-all", contentType = "empty_all") {
                         EmptyStateView(
                             title = if (selectedTag != null) "No computers with \"$selectedTag\"" else "No workspaces yet",
@@ -451,7 +499,7 @@ fun WorkspacesScreen(
                                 isSingle = row.isSingle,
                                 cardBg = cardBg,
                                 onToggleCollapse = {
-                                    collapsed = if (row.collapsed) collapsed - dev else collapsed + dev
+                                    setFolded(setOf(dev), fold = !row.collapsed)
                                 },
                                 onOpenComputer = { onOpenComputer(dev) },
                                 onNewProject = { onNewProject(dev) },
@@ -464,11 +512,20 @@ fun WorkspacesScreen(
 
                         is WorkspaceListItem.EmptyMachine -> {
                             val shape = if (row.isLastInCard) CardBottomShape else RectangleShape
+                            val onTap: (() -> Unit)? = row.action?.let { action ->
+                                {
+                                    when (action) {
+                                        EmptyMachineAction.NEW_WORKSPACE -> onNewWorkspace(row.device, null)
+                                        EmptyMachineAction.OPEN_DETAILS -> onOpenComputer(row.device)
+                                    }
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(shape)
                                     .background(cardBg)
+                                    .then(if (onTap != null) Modifier.clickable(onClick = onTap) else Modifier)
                                     .padding(
                                         start = 14.dp,
                                         end = 14.dp,
@@ -484,11 +541,29 @@ fun WorkspacesScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                     modifier = Modifier.size(18.dp),
                                 )
-                                Text(
-                                    row.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        row.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    row.hint?.let {
+                                        Text(
+                                            it,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                                if (onTap != null) {
+                                    Icon(
+                                        Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    )
+                                }
                             }
                         }
 
@@ -708,7 +783,11 @@ private fun MachineHeaderItem(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Icon(Icons.Default.Computer, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(
+                if (machine.computer.isServer) Icons.Default.Dns else Icons.Default.Computer,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
             Text(
                 machine.computer.name,
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),

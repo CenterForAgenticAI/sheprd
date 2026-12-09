@@ -133,6 +133,12 @@ class FleetController(
         onUpdateComputer = { device, transform -> updateComputer(device, transform) },
     )
 
+    private val shortcutSync = ShortcutSyncCoordinator(
+        scope = scope,
+        repository = repository,
+        sessionFor = { device -> sessionFor(device) },
+    )
+
     private val hostLinks = HostLinksCoordinator(
         scope = scope,
         computersProvider = { _state.value.machines.map { it.computer } },
@@ -343,6 +349,7 @@ class FleetController(
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
+        shortcutSync.offline(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         _state.update { st ->
@@ -409,6 +416,7 @@ class FleetController(
     /** Lets [device]'s agents drive this app (`sheprd phone`), or stops them. */
     fun setAgentsAllowed(device: String, allowed: Boolean) {
         updateComputer(device) { it.copy(agentsOff = !allowed) }
+        if (!allowed) driver.stopGuiding(device)
         activeLinks[device]?.send(LiveRequest.AgentControl(allowed))
     }
 
@@ -642,6 +650,21 @@ class FleetController(
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.renameWorkspace(workspaceId, label, bearer)
+        }
+    }
+
+    /**
+     * Closes a row's agent on its computer: a chat's pane, which stops its
+     * agent, or a terminal agent's whole tab. The next `home` drops the row
+     * on every device; a refusal shows as a notice.
+     */
+    fun closeAgent(key: PaneKey, wholeTab: Boolean) {
+        if (DemoData.owns(key.device)) return
+        scope.launch {
+            runCatching {
+                val (client, bearer) = sessionFor(key.device)
+                client.termAction(if (wholeTab) TermAction.CLOSE_TAB else TermAction.CLOSE_PANE, key.pane, bearer)
+            }.onFailure { err -> _state.update { it.copy(notice = err.message ?: "It did not close") } }
         }
     }
 
@@ -1056,6 +1079,9 @@ class FleetController(
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
+        if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
+            shortcutSync.offline(device)
+        }
         if (before != null && before.status != status) {
             driver.logStatus(before.computer, status, origin, diagnostic, attempts.state.value[device])
         }
@@ -1087,6 +1113,7 @@ class FleetController(
                     )
                 }
                 driver.seen(device)
+                if (!DemoData.owns(device)) shortcutSync.home(device, event.home.shortcutsMs)
                 if (!_state.value.demoMode && hadGitHubHosts) {
                     if (_state.value.pullRequests == null) {
                         refreshPullRequests(force = false)

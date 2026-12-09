@@ -275,6 +275,9 @@ pub(crate) struct SheprdWindow {
     /// Where the titlebar's Git button last painted. The window owns it so a
     /// shortcut and a click open the Git menu at the same place.
     pub(crate) git_anchor: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
+    /// Native Greptile review and security findings cache for ACP chat rails.
+    #[cfg(feature = "greptile")]
+    pub(crate) greptile: crate::greptile::GreptileStore,
     /// Unknown keys in the GUI config, ignored but reported; follows `config`.
     pub(crate) gui_config_diagnostic: crate::config_diagnostic::ConfigDiagnostic,
     pub(crate) held_keys: crate::terminal::HeldKeys,

@@ -15,6 +15,8 @@ pub(crate) enum RailSection {
     Changed,
     PullRequests,
     Tasks,
+    #[cfg(feature = "greptile")]
+    Greptile,
 }
 
 /// How many sections there are, for the folds kept per section.
@@ -29,6 +31,8 @@ impl RailSection {
         Self::Changed,
         Self::PullRequests,
         Self::Tasks,
+        #[cfg(feature = "greptile")]
+        Self::Greptile,
     ];
 
     pub(crate) const fn index(self) -> usize {
@@ -39,6 +43,8 @@ impl RailSection {
     fn opens_by_itself(self, busy: bool) -> bool {
         match self {
             Self::Plan | Self::Subagents | Self::Shells | Self::Monitors | Self::Tasks => true,
+            #[cfg(feature = "greptile")]
+            Self::Greptile => true,
             Self::Changed | Self::PullRequests => !busy,
         }
     }

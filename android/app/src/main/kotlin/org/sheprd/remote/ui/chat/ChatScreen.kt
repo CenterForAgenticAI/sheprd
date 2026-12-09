@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,8 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -49,7 +46,6 @@ import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -61,25 +57,19 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -111,15 +101,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.model.AgentActivityKind
-import org.sheprd.model.AgentInteraction
-import org.sheprd.model.AgentMessage
-import org.sheprd.model.BubbleEffect
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
-import org.sheprd.model.ChatTurns
-import org.sheprd.model.EntryKind
 import org.sheprd.model.Home
-import org.sheprd.model.MarkdownBlock
 import org.sheprd.model.NextStep
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
@@ -137,116 +121,10 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.components.JumpToLatestFab
 import org.sheprd.remote.ui.components.WorkingOrbit
 import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.theme.SheprdColors
-
-@Immutable
-private sealed class ChatListItem {
-    abstract val key: String
-    abstract val contentType: String
-
-    data class Prompt(val turnId: Long, val text: String) : ChatListItem() {
-        override val key: String = "p:$turnId"
-        override val contentType: String = "prompt"
-    }
-
-    data class Tools(val turnId: Long, val tools: List<Tool>) : ChatListItem() {
-        override val key: String = "t:$turnId"
-        override val contentType: String = "tools"
-    }
-
-    data class MarkdownRow(val id: String, val block: MarkdownBlock) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = when (block) {
-            is MarkdownBlock.Paragraph -> "md_p"
-            is MarkdownBlock.Heading -> "md_h"
-            is MarkdownBlock.Code -> "md_code"
-            is MarkdownBlock.BulletList -> "md_list"
-            is MarkdownBlock.Quote -> "md_quote"
-            is MarkdownBlock.Table -> "md_table"
-            MarkdownBlock.Rule -> "md_rule"
-        }
-    }
-
-    data class BubbleRow(val id: String, val effect: BubbleEffect, val blocks: List<MarkdownBlock>) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "bubble"
-    }
-
-    data class InteractionRow(val id: String, val interaction: AgentInteraction) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "interaction"
-    }
-
-    data class ReplayEffectRow(val id: String, val effect: ScreenEffect) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "replay"
-    }
-
-    data class NoticeRow(val id: String, val text: String) : ChatListItem() {
-        override val key: String = id
-        override val contentType: String = "notice"
-    }
-
-    data class TurnFooter(val turnId: Long, val text: String) : ChatListItem() {
-        override val key: String = "f:$turnId"
-        override val contentType: String = "footer"
-    }
-}
-
-private fun flattenChatTurns(entries: List<org.sheprd.model.Entry>, promptsOnly: Boolean): List<ChatListItem> {
-    val turns = ChatTurns.split(entries)
-    if (turns.isEmpty()) return emptyList()
-    return buildList(turns.size * 4) {
-        for (turn in turns) {
-            turn.prompt?.let { p ->
-                val userText = (p.kind as? EntryKind.User)?.text.orEmpty()
-                add(ChatListItem.Prompt(turn.id, userText))
-            }
-            if (promptsOnly) continue
-            val tools = turn.tools
-            if (tools.isNotEmpty()) {
-                add(ChatListItem.Tools(turn.id, tools))
-            }
-            for ((entryIdx, entry) in turn.entries.withIndex()) {
-                when (val kind = entry.kind) {
-                    is EntryKind.Agent -> {
-                        val parsed = cachedAgentMessage(kind.text)
-                        for ((partIdx, part) in parsed.parts.withIndex()) {
-                            when (part) {
-                                is AgentMessage.Part.Markdown -> {
-                                    for ((blockIdx, block) in part.blocks.withIndex()) {
-                                        add(ChatListItem.MarkdownRow("b:${turn.id}:$entryIdx:$partIdx:$blockIdx", block))
-                                    }
-                                }
-                                is AgentMessage.Part.Bubble -> {
-                                    add(ChatListItem.BubbleRow("bb:${turn.id}:$entryIdx:$partIdx", part.effect, part.blocks))
-                                }
-                                is AgentMessage.Part.Interaction -> {
-                                    add(ChatListItem.InteractionRow("ix:${turn.id}:$entryIdx:$partIdx", part.interaction))
-                                }
-                                is AgentMessage.Part.Cue -> {}
-                            }
-                        }
-                        parsed.screen?.let { effect ->
-                            add(ChatListItem.ReplayEffectRow("fx:${turn.id}:$entryIdx", effect))
-                        }
-                    }
-                    is EntryKind.NoticeEntry -> {
-                        add(ChatListItem.NoticeRow("n:${turn.id}:$entryIdx", kind.text))
-                    }
-                    else -> {}
-                }
-            }
-            turn.summary?.let { sum ->
-                val duration = formatTurnDuration(sum.durationMs)
-                val tok = sum.tokens?.let { " · ${formatCompactCount(it.total)} tokens" }.orEmpty()
-                add(ChatListItem.TurnFooter(turn.id, "$duration$tok · ${sum.end.wire}"))
-            }
-        }
-    }
-}
 
 private data class ChatScreenMeta(
     val item: ChatItem? = null,
@@ -316,6 +194,7 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
+    var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     var draft by remember { mutableStateOf("") }
     var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
@@ -630,6 +509,10 @@ fun ChatScreen(
                                         }
                                     }
 
+                                    is ChatListItem.PictureRow -> ChatPictureRow(row.picture) {
+                                        openedPicture = row.picture.entryId
+                                    }
+
                                     is ChatListItem.NoticeRow -> {
                                         Surface(
                                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -688,6 +571,12 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
+                if (transcript != null) {
+                    JumpToLatestFab(
+                        listState = listState,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 8.dp),
+                    )
                 }
             }
 
@@ -753,61 +642,38 @@ fun ChatScreen(
                             modifier = Modifier.padding(bottom = 8.dp),
                         )
                     }
-                    if (pickedImages.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${pickedImages.size} photo(s) ready", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            TextButton(onClick = { pickedImages = emptyList() }) { Text("Clear") }
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconButton(onClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }) {
-                            Icon(Icons.Default.AttachFile, contentDescription = "Attach photos")
-                        }
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { next ->
-                                draft = if (next.endsWith(" ")) {
-                                    val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
-                                    if (matchedId != null) {
-                                        scope.launch {
-                                            fleet.repository.updateSettings { s ->
-                                                s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
-                                            }
+                    ChatComposerCard(
+                        draft = draft,
+                        onDraftChange = { next ->
+                            draft = if (next.endsWith(" ")) {
+                                val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
+                                if (matchedId != null) {
+                                    scope.launch {
+                                        fleet.repository.updateSettings { s ->
+                                            s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
                                         }
                                     }
-                                    "$expanded "
-                                } else {
-                                    next
                                 }
-                            },
-                            placeholder = { Text(if (transcript?.readOnly == true) "Send to terminal…" else "Message ${transcript?.agent ?: "agent"}…") },
-                            maxLines = 5,
-                            shape = MaterialTheme.shapes.large,
-                            modifier = Modifier.weight(1f).focusRequester(composerFocus),
-                        )
-                        if (transcript?.answering == true && draft.isBlank()) {
-                            FilledIconButton(
-                                onClick = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
-                                colors = IconButtonDefaults.filledIconButtonColors(containerColor = SheprdColors.StatusBlocked),
-                            ) {
-                                Icon(Icons.Default.Stop, contentDescription = "Stop turn")
+                                "$expanded "
+                            } else {
+                                next
                             }
-                        } else {
-                            FilledIconButton(
-                                enabled = !sending && (draft.isNotBlank() || pickedImages.isNotEmpty()),
-                                onClick = {
-                                    submit(draft.trim(), pickedImages) {
-                                        draft = ""
-                                        pickedImages = emptyList()
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                        },
+                        placeholder = if (transcript?.readOnly == true) "Send to terminal" else "Message ${transcript?.agent ?: "agent"}",
+                        imageCount = pickedImages.size,
+                        action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
+                        canSend = !sending && !composerEmpty,
+                        onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onClearImages = { pickedImages = emptyList() },
+                        onSend = {
+                            submit(draft.trim(), pickedImages) {
+                                draft = ""
+                                pickedImages = emptyList()
                             }
-                        }
-                    }
+                        },
+                        onStop = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },
+                        focusRequester = composerFocus,
+                    )
                 }
             }
         }
@@ -834,6 +700,10 @@ fun ChatScreen(
         )
     }
 
+    openedPicture?.let { entryId ->
+        val pictures = remember(flatItems) { chatPictures(flatItems) }
+        ChatPictureViewer(pictures, entryId, onDismiss = { openedPicture = null })
+    }
     activeSharedFile?.let { shared ->
         SharedFileSheet(
             fleet = fleet,
@@ -895,113 +765,6 @@ private fun ToolStepsCard(tools: List<Tool>) {
                     }
                 }
             }
-        }
-    }
-}
-
-private fun formatTurnDuration(durationMs: Long): String {
-    val totalSecs = durationMs / 1000.0
-    if (totalSecs < 60.0) return "%.1fs".format(totalSecs)
-    val mins = (totalSecs / 60).toLong()
-    val remSecs = (totalSecs % 60).toLong()
-    return "${mins}m ${remSecs}s"
-}
-
-private fun formatCompactCount(value: Long): String = when {
-    value >= 1_000_000L -> "%.1fM".format(value / 1_000_000.0)
-    value >= 1_000L -> "%.1fK".format(value / 1_000.0)
-    else -> value.toString()
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun SessionSettingsSheet(
-    transcript: Transcript,
-    canFavorite: Boolean,
-    isFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
-    onDismiss: () -> Unit,
-    onCommand: (ChatCommand) -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Session Settings", style = MaterialTheme.typography.titleLarge)
-                if (canFavorite) {
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                            tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            ListItem(
-                headlineContent = { Text("Auto-accept tool calls") },
-                supportingContent = { Text("Automatically approves permission prompts in this chat.") },
-                trailingContent = {
-                    Switch(checked = transcript.autoAccept, onCheckedChange = { onCommand(ChatCommand.SetAutoAccept(it)) })
-                },
-            )
-
-            transcript.modes?.let { modes ->
-                Text("Mode", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    modes.available.forEach { mode ->
-                        FilterChip(
-                            selected = mode.id == modes.current,
-                            onClick = { onCommand(ChatCommand.SetMode(mode.id)) },
-                            label = { Text(mode.name) },
-                        )
-                    }
-                }
-            }
-
-            transcript.options.forEach { opt ->
-                Text(opt.name, style = MaterialTheme.typography.labelLarge)
-                when (val k = opt.kind) {
-                    is OptionKind.Select -> {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            k.choices.forEach { choice ->
-                                FilterChip(
-                                    selected = choice.id == k.current,
-                                    onClick = { onCommand(ChatCommand.SetOptionChoice(opt.id, choice.id)) },
-                                    label = { Text(choice.name) },
-                                )
-                            }
-                        }
-                    }
-
-                    is OptionKind.Toggle -> {
-                        Switch(checked = k.current, onCheckedChange = { onCommand(ChatCommand.SetOptionToggle(opt.id, it)) })
-                    }
-                }
-            }
-
-            transcript.harnesses?.takeIf { it.available.size > 1 }?.let { harnesses ->
-                Text("Switch Agent", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    harnesses.available.forEach { h ->
-                        FilterChip(
-                            selected = h == harnesses.current,
-                            enabled = !transcript.answering,
-                            onClick = { onCommand(ChatCommand.SetAgent(h)) },
-                            label = { Text(h.replaceFirstChar { it.uppercaseChar() }) },
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
         }
     }
 }
