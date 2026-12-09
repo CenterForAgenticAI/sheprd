@@ -89,6 +89,8 @@ mod minimal_pull_requests;
 #[cfg(test)]
 mod mod_places;
 #[cfg(test)]
+mod monitor_rows;
+#[cfg(test)]
 mod mutes;
 #[cfg(test)]
 mod nested_agent_tab_names;

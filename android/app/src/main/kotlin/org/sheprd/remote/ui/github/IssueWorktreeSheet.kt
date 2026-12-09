@@ -35,6 +35,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -100,7 +101,10 @@ fun IssueWorktreeSheet(
         mutableStateOf(startsInForm || activePlaces.isEmpty())
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Fully expanded only: a half-expanded sheet re-anchors and jumps when the
+    // form's height changes, such as when toggling the issue switch.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         if (!showForm && activePlaces.isNotEmpty()) {
             val totalCount = activePlaces.sumOf { it.workspaces.size }
             Column(
@@ -379,13 +383,12 @@ private fun IssueWorktreeFormContent(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Include issue #${worktrees.number}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        if (includeIssue) {
-                            Text(
-                                "Includes only the issue number and link, not its body.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        // Always shown so toggling never changes the form's height.
+                        Text(
+                            "Includes only the issue number and link, not its body.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Switch(
                         checked = includeIssue,
@@ -404,7 +407,8 @@ private fun IssueWorktreeFormContent(
                     value = prompt,
                     onValueChange = { prompt = it },
                     label = { Text("First prompt (optional)") },
-                    minLines = 2,
+                    // Fixed height: the seeded issue prompt fills it without resizing the sheet.
+                    minLines = 4,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )

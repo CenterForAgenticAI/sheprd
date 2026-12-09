@@ -121,11 +121,11 @@ fn status_width(cx: &RowContext<'_>) -> f32 {
 fn configured_status(
     lines: &[Vec<ResolvedToken>],
     status: AgentStatus,
-    removing: bool,
-    closed: bool,
+    (removing, closed): (bool, bool),
+    monitors: (&str, usize),
     cx: &RowContext<'_>,
 ) -> (Option<Div>, f32) {
-    match parts::configured_status(lines, status, removing, closed, cx) {
+    match parts::configured_status(lines, status, (removing, closed), monitors, cx) {
         Some(mark) => (
             Some(
                 status_column(mark, cx)
@@ -178,6 +178,7 @@ impl RowLayout for Orca {
             dormant,
             lines,
             progress,
+            monitors,
             ..
         } = row;
         let (theme, font) = (cx.theme, cx.font);
@@ -233,7 +234,8 @@ impl RowLayout for Orca {
                 .child(super::super::label_text(&fl!("sidebar-primary")))
         });
         if !lines.is_empty() {
-            let (mark, room) = configured_status(&lines, status, removing, closed, cx);
+            let (mark, room) =
+                configured_status(&lines, status, (removing, closed), (label, monitors), cx);
             let text = Line::new(width + room, GAP)
                 .when_some(worktree, |text, glyph| {
                     text.fixed(dirty_size, parts::first_line(dirty_size, glyph, cx))
@@ -379,7 +381,8 @@ impl RowLayout for Orca {
             .children(card_guide(label, tree, indent, padding, cx))
             .children(foot)
             .child({
-                let column = status_column(parts::status(status, removing, closed, cx), cx);
+                let mark = parts::workspace_status((label, monitors), status, removing, closed, cx);
+                let column = status_column(mark, cx);
                 if cx.indicators.centered() {
                     column.self_center()
                 } else {
@@ -423,7 +426,8 @@ impl RowLayout for Orca {
             theme.subtext()
         };
         if !agent.lines.is_empty() {
-            let (mark, room) = configured_status(&agent.lines, agent.status, false, false, cx);
+            let (mark, room) =
+                configured_status(&agent.lines, agent.status, (false, false), (key, 0), cx);
             let column = token_column(
                 key,
                 &agent.lines,

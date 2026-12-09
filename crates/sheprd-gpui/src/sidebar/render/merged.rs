@@ -127,6 +127,7 @@ impl SheprdWindow {
             endpoint: &'a Endpoint,
             selected: bool,
             session: sheprd_session::Session,
+            monitored: HashMap<String, usize>,
             silenced: HashSet<String>,
             entries: Vec<(usize, bool)>,
             backends: Vec<WorkspaceBackend>,
@@ -142,6 +143,11 @@ impl SheprdWindow {
             if sessions.is_empty() {
                 continue;
             }
+            let monitored: HashMap<String, usize> = self
+                .monitored_workspaces(index, &sessions)
+                .into_iter()
+                .map(|(workspace_id, count)| (workspace_id.to_owned(), count))
+                .collect();
             let session = sessions.merged().into_owned();
             let entries = workspace_entries(&session.workspaces);
             let live = if index == self.selected_endpoint {
@@ -176,6 +182,7 @@ impl SheprdWindow {
                 endpoint,
                 selected: index == self.selected_endpoint,
                 session,
+                monitored,
                 silenced,
                 entries,
                 backends,
@@ -467,6 +474,12 @@ impl SheprdWindow {
                         ),
                         status: workspace.status,
                         progress: super::super::progress::of(cx, &endpoint_id, &id),
+                        monitors: super::super::monitors::shown(
+                            host.monitored.get(id.as_str()).copied().unwrap_or(0),
+                            workspace.status,
+                            false,
+                            closed_project,
+                        ),
                         lines: Vec::new(),
                     })),
                     &row_cx,

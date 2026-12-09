@@ -329,15 +329,40 @@ pub(super) fn status(
     }
 }
 
+/// A workspace row's status slot: the pulse of the monitors its chats run,
+/// which `monitors::shown` leaves only where the slot has nothing more
+/// pressing, else [`status`].
+pub(super) fn workspace_status(
+    (key, monitors): (&str, usize),
+    status: AgentStatus,
+    removing: bool,
+    closed: bool,
+    cx: &RowContext<'_>,
+) -> Div {
+    match monitors {
+        0 => self::status(status, removing, closed, cx),
+        count => pulse(key, count, cx).mt_0(),
+    }
+}
+
+/// The pulse of `count` monitors, as wide as the status slot and offset onto
+/// the first line as a status mark is.
+fn pulse(key: &str, count: usize, cx: &RowContext<'_>) -> Div {
+    let width = cx.indicators.width(cx.font);
+    crate::sidebar::monitors::slot(key, count, width, cx.font, cx.theme)
+}
+
 /// What a configured row shows in its status slot: the removal pulse, the
 /// closed-folder ring, the mark its leading `state_icon` styles, or nothing.
 /// Both sit on the first line, so the slot suits a line whose pieces align to
 /// its top.
+/// A workspace's `monitors` take the slot as on an unconfigured row, though
+/// only where the config leads with the status.
 pub(super) fn configured_status(
     lines: &[Vec<ResolvedToken>],
     status: AgentStatus,
-    removing: bool,
-    closed: bool,
+    (removing, closed): (bool, bool),
+    (key, monitors): (&str, usize),
     cx: &RowContext<'_>,
 ) -> Option<Div> {
     if removing || closed {
@@ -347,7 +372,10 @@ pub(super) fn configured_status(
             cx,
         ));
     }
-    row::leading_status(lines).map(|token| row::configured_status(token, status, cx))
+    row::leading_status(lines).map(|token| match monitors {
+        0 => row::configured_status(token, status, cx),
+        count => pulse(key, count, cx),
+    })
 }
 
 /// `element` centered in a box one line tall, for pieces beside a block of

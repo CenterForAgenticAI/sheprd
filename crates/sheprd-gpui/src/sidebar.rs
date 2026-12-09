@@ -18,6 +18,7 @@ mod layout;
 mod layouts;
 pub(crate) mod merged_hosts;
 mod metrics;
+mod monitors;
 mod note_line;
 mod order;
 mod origin_line;

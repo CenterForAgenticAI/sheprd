@@ -309,6 +309,7 @@ impl SheprdWindow {
             // under it whichever backend keeps each.
             let merged = sessions.merged();
             let sharing = crate::shared_checkout::HostSharing::of_sessions([&*merged]);
+            let monitored = self.monitored_workspaces(endpoint_index, &sessions);
             let activity = (!multi || !endpoint.collapsed).then(|| {
                 self.device_activity(endpoint_index, endpoint, selected, &merged, kept_front, cx)
             });
@@ -675,6 +676,12 @@ impl SheprdWindow {
                         status: shown_status,
                         lines,
                         progress: super::progress::of(cx, &endpoint_id, &id),
+                        monitors: super::monitors::shown(
+                            monitored.get(id.as_str()).copied().unwrap_or(0),
+                            shown_status,
+                            removing_row,
+                            closed_project,
+                        ),
                     })),
                     &row_cx,
                 )
@@ -928,62 +935,20 @@ impl SheprdWindow {
             .filter(|_| device_plan.is_none() && !unfolding)
             .and_then(|pinned| self.pinned_host_row(pinned, look, width, cx));
         self.reveal_sidebar_row(0, highlighted, cover, headed, window);
-        let spaces = div()
-            .debug_selector(|| "spaces-section".into())
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            // With search on, the heading is its field. Beside it,
-            // the button that collapses every host.
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .child(
-                        searchable
-                            .then_some(super::search::Heading::Spaces)
-                            .or(tree_search.then_some(super::search::Heading::DeviceTree))
-                            .and_then(|heading| self.search_heading(heading, look, window, cx))
-                            .unwrap_or_else(|| {
-                                let (key, label) = if devices {
-                                    ("devices", fl!("sidebar-header-devices"))
-                                } else {
-                                    ("spaces", fl!("sidebar-header-spaces"))
-                                };
-                                header(key, &label, font, theme, look)
-                            })
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .children(self.sidebar_heading_buttons(look, cx))
-                    .children(self.merge_hosts_button(look, cx)),
-            )
-            .children(headed.then(|| self.tag_switch(cx)).flatten())
-            // The wrapper clips the pinned header as the next host's
-            // pushes it up, so it never paints over the title above.
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .map(|list| {
-                        if self.showing_host_drop_zones(cx) {
-                            list.child(self.render_host_drop_zones(look, cx))
-                        } else {
-                            match search {
-                                Some(results) => list.child(results),
-                                None => list
-                                    .child(spaces)
-                                    .children(pinned_host.map(crate::mark_layer::covering)),
-                            }
-                        }
-                    }),
-            );
+        let spaces = self.spaces_section(
+            header::SpacesFrame {
+                devices,
+                headed,
+                searchable,
+                tree_search,
+                look,
+            },
+            spaces,
+            search,
+            pinned_host,
+            window,
+            cx,
+        );
         let drag = Self::sidebar_drag_overlay(
             view,
             drop_rows,
