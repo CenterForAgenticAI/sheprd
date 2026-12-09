@@ -297,6 +297,9 @@ final class AppModel {
     /// DigitalOcean server deployment, shared across sheets and Workspaces so
     /// a VM being created stays visible immediately even when the sheet hides.
     let serverDeploy = ServerDeployModel()
+    /// The vault on this phone, shared by Settings > Vault and the chats'
+    /// `:::secret` cards, so its changes run one at a time.
+    let vault = VaultStore()
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
     /// This phone as a member of the person's fleet.
