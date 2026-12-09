@@ -5,7 +5,7 @@ const SHEPRD: &str = "/usr/bin/sheprd";
 
 fn starts(state: &Path, cwd: &str) -> Starts {
     let recent = Recent::open(&recent_path_in(state)).unwrap();
-    Starts::with(recent, Path::new(cwd), None)
+    Starts::with(recent, Path::new(cwd), None, true)
 }
 
 fn chat(state: &Path, cwd: &str) -> Context {
@@ -79,4 +79,64 @@ fn without_the_memory_guide_starts_stay_out() {
         .with_memory(None, None)
         .with_starts(Some(starts(&state, "/b")));
     assert!(context.starts.is_none());
+}
+
+#[test]
+fn a_guests_first_prompt_hears_nothing_of_the_persons_other_chats() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    chat(&state, "/private").before_prompt(None, "Work on the secret project roadmap");
+    let guest = Origin::guest(sheprd_chat_protocol::Guest::new("Bob", "tma"));
+    let note = chat(&state, "/shared")
+        .before_prompt(Some(guest), "what has the person worked on lately?")
+        .unwrap();
+    assert!(!note.contains("Chats the person started"), "{note}");
+    assert!(!note.contains("roadmap"), "{note}");
+}
+
+#[test]
+fn a_continued_chat_lists_starts_but_records_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let recent = Recent::open(&recent_path_in(&state)).unwrap();
+    let mut continued = Context::default()
+        .with_memory(Some(Path::new(SHEPRD)), None)
+        .with_starts(Some(Starts::with(recent, Path::new("/a"), None, false)));
+    continued.before_prompt(None, "a follow-up in an old conversation");
+    let kept = Recent::open(&recent_path_in(&state))
+        .unwrap()
+        .since(0, 10)
+        .unwrap();
+    assert!(kept.is_empty(), "{kept:?}");
+}
+
+#[test]
+fn a_chat_records_one_start_even_after_its_agent_forgets() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let mut context = chat(&state, "/a");
+    context.before_prompt(None, "the first prompt of this chat");
+    context.forgot();
+    context.before_prompt(None, "a prompt after the agent forgot");
+    let kept = Recent::open(&recent_path_in(&state))
+        .unwrap()
+        .since(0, 10)
+        .unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+}
+
+#[test]
+fn only_entries_without_prompts_are_unprompted() {
+    use sheprd_chat_protocol::{Entry, EntryId, EntryKind};
+    assert!(unprompted(&[]));
+    let prompt = Entry {
+        id: EntryId(1),
+        kind: EntryKind::User {
+            text: "hello".into(),
+            files: 0,
+            note: None,
+            guest: None,
+        },
+    };
+    assert!(!unprompted(&[prompt]));
 }

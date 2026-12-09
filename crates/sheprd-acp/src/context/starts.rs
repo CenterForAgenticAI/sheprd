@@ -24,18 +24,22 @@ pub(crate) struct Starts {
     /// The repository's name, or the folder's outside one.
     name: String,
     checkout: Option<Checkout>,
+    /// Whether this chat may still record its start: only a new chat, once.
+    recording: bool,
 }
 
 impl Starts {
     /// The host's recent starts, for a chat in `cwd`, in the checkout of
-    /// `recall` when there is one; `None` when they cannot be opened.
-    pub(crate) fn open(cwd: &Path, recall: Option<&super::Recall>) -> Option<Self> {
-        let recent = Recent::open(&sheprd_memory::recent::recent_path()?).ok()?;
+    /// `recall` when there is one, which records its start when `new`;
+    /// `None` when they cannot be opened. Opening drops expired starts.
+    pub(crate) fn open(cwd: &Path, recall: Option<&super::Recall>, new: bool) -> Option<Self> {
+        let mut recent = Recent::open(&sheprd_memory::recent::recent_path()?).ok()?;
+        let _ = recent.prune(now());
         let checkout = recall.map(|recall| recall.checkout().clone());
-        Some(Self::with(recent, cwd, checkout))
+        Some(Self::with(recent, cwd, checkout, new))
     }
 
-    pub(crate) fn with(recent: Recent, cwd: &Path, checkout: Option<Checkout>) -> Self {
+    pub(crate) fn with(recent: Recent, cwd: &Path, checkout: Option<Checkout>, new: bool) -> Self {
         let named = checkout
             .as_ref()
             .and_then(|checkout| checkout.common_dir.parent())
@@ -48,6 +52,7 @@ impl Starts {
                 |name| name.to_string_lossy().into_owned(),
             ),
             checkout,
+            recording: new,
         }
     }
 
@@ -58,9 +63,13 @@ impl Starts {
         (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
-    /// Keeps `prompt` as this chat's start, unless it is too short to say
-    /// anything or a command.
+    /// Keeps `prompt` as this chat's start, unless the chat was continued
+    /// or already recorded one, or `prompt` is too short to say anything or
+    /// is a command.
     pub(crate) fn record(&mut self, prompt: &str, now: i64) {
+        if !std::mem::take(&mut self.recording) {
+            return;
+        }
         let prompt = prompt.trim();
         if prompt.chars().count() < MIN_PROMPT || prompt.starts_with('/') {
             return;

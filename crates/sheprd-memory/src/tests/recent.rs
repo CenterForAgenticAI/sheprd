@@ -73,3 +73,39 @@ fn the_file_is_shared_by_each_open() {
         .unwrap();
     assert_eq!(Recent::open(&path).unwrap().since(0, 10).unwrap().len(), 1);
 }
+
+#[test]
+fn a_credential_cut_by_the_length_limit_is_still_refused() {
+    let mut recent = Recent::in_memory().unwrap();
+    // The token starts just before the cut, so the kept part would be too
+    // short to recognize.
+    let prompt = format!("{} ghp_abcdefghijklmnopqrstuvwxyz", "a".repeat(290));
+    assert!(!recent.record(&HERE, &prompt, NOW).unwrap());
+}
+
+#[test]
+fn prune_drops_expired_starts_without_a_new_one() {
+    let mut recent = Recent::in_memory().unwrap();
+    recent.record(&HERE, "yesterday's work", NOW).unwrap();
+    recent.prune(NOW + KEEP_SECONDS + 1).unwrap();
+    assert!(recent.since(0, 10).unwrap().is_empty());
+}
+
+#[test]
+fn read_only_opens_need_an_existing_file_and_take_no_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = crate::recent::recent_path_in(&dir.path().join("state"));
+    assert!(Recent::open_read_only(&path).unwrap().is_none());
+    assert!(!path.exists());
+    let mut writer = Recent::open(&path).unwrap();
+    writer.record(&HERE, "kept for the reader", NOW).unwrap();
+    // A writer holding its lock does not stop a reader.
+    writer
+        .connection_for_test()
+        .execute_batch("BEGIN IMMEDIATE")
+        .unwrap();
+    let reader = Recent::open_read_only(&path).unwrap().unwrap();
+    assert_eq!(reader.since(0, 10).unwrap().len(), 1);
+    // And opening an already migrated file for writing takes no lock.
+    assert!(Recent::open(&path).is_ok());
+}

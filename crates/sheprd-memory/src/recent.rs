@@ -10,7 +10,7 @@
 //! person's words but reach other agents' prompts, so each is cut, flattened,
 //! checked like a memory entry, and quoted when shown.
 use crate::{Result, model::cut, safety, store::enable_wal};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 use std::{
     path::{Path, PathBuf},
@@ -107,6 +107,32 @@ impl Recent {
         Self::with(connection)
     }
 
+    /// Opens an existing file strictly read-only, without creating it,
+    /// migrating it, or taking a write lock, so a listing never waits for a
+    /// writer. `Ok(None)` when it does not exist or was never migrated.
+    pub fn open_read_only(path: &Path) -> Result<Option<Self>> {
+        if !sheprd_client::private_file::check_existing(path)? {
+            return Ok(None);
+        }
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let connection = Connection::open_with_flags(path, flags)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        connection.pragma_update(None, "query_only", "ON")?;
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found > SCHEMA_VERSION {
+            return Err(crate::Error::NewerSchema {
+                found,
+                known: SCHEMA_VERSION,
+            });
+        }
+        Ok((found == SCHEMA_VERSION).then_some(Self { connection }))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connection_for_test(&self) -> &Connection {
+        &self.connection
+    }
+
     #[cfg(test)]
     pub(crate) fn in_memory() -> Result<Self> {
         Self::with(Connection::open_in_memory()?)
@@ -115,6 +141,11 @@ impl Recent {
     fn with(mut connection: Connection) -> Result<Self> {
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        // Only a file not yet migrated takes the write lock to migrate.
+        let found: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if found == SCHEMA_VERSION {
+            return Ok(Self { connection });
+        }
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let found: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         if found > SCHEMA_VERSION {
@@ -136,10 +167,12 @@ impl Recent {
     /// [`KEEP_SECONDS`] or beyond the most kept. Returns whether it was
     /// kept: an empty prompt, or one memory would refuse, is not.
     pub fn record(&mut self, place: &Place<'_>, prompt: &str, now: i64) -> Result<bool> {
+        // Checked whole, before the cut could split a credential into a
+        // fragment too short to recognize.
         let flat: Vec<&str> = prompt.split_whitespace().collect();
-        let prompt = cut(&flat.join(" "), MAX_PROMPT);
-        if prompt.is_empty()
-            || safety::check(&prompt).is_err()
+        let flat = flat.join(" ");
+        if flat.is_empty()
+            || safety::check(&flat).is_err()
             || safety::check(place.name).is_err()
             || place
                 .branch
@@ -147,6 +180,7 @@ impl Recent {
         {
             return Ok(false);
         }
+        let prompt = cut(&flat, MAX_PROMPT);
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -155,13 +189,21 @@ impl Recent {
              VALUES (?1, ?2, ?3, ?4, ?5)",
             params![now, place.folder, place.name, place.branch, prompt],
         )?;
-        transaction.execute(
-            "DELETE FROM starts WHERE created_at < ?1 OR id NOT IN \
-             (SELECT id FROM starts ORDER BY created_at DESC, id DESC LIMIT ?2)",
-            params![now - KEEP_SECONDS, MAX_STARTS],
-        )?;
+        prune(&transaction, now)?;
         transaction.commit()?;
         Ok(true)
+    }
+
+    /// Drops starts older than [`KEEP_SECONDS`] at `now`, or beyond the
+    /// most kept, so a day-old prompt goes the next time a chat opens the
+    /// file even when no new start is kept.
+    pub fn prune(&mut self, now: i64) -> Result<()> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        prune(&transaction, now)?;
+        transaction.commit()?;
+        Ok(())
     }
 
     /// At most `limit` starts made at or after `since`, newest first.
@@ -183,4 +225,13 @@ impl Recent {
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
+}
+
+fn prune(transaction: &Transaction<'_>, now: i64) -> Result<()> {
+    transaction.execute(
+        "DELETE FROM starts WHERE created_at < ?1 OR id NOT IN \
+         (SELECT id FROM starts ORDER BY created_at DESC, id DESC LIMIT ?2)",
+        params![now - KEEP_SECONDS, MAX_STARTS],
+    )?;
+    Ok(())
 }

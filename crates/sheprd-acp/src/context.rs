@@ -58,11 +58,19 @@ pub(crate) fn sheprd_executable() -> Option<PathBuf> {
     beside.filter(|path| path.is_file()).or_else(on_path)
 }
 
+/// Whether `entries` hold no prompt yet: a new chat, not a continued one.
+pub(crate) fn unprompted(entries: &[sheprd_chat_protocol::Entry]) -> bool {
+    !entries
+        .iter()
+        .any(|entry| matches!(entry.kind, sheprd_chat_protocol::EntryKind::User { .. }))
+}
+
 /// The memory of the repository `cwd` is in, and the host's recent
 /// starts, for a chat there; either is `None` when it cannot be opened.
-pub(crate) fn open_memory(cwd: &Path) -> (Option<Recall>, Option<Starts>) {
+/// Only a `new` chat, not a continued one, records its start.
+pub(crate) fn open_memory(cwd: &Path, new: bool) -> (Option<Recall>, Option<Starts>) {
     let recall = Recall::open(cwd);
-    let starts = Starts::open(cwd, recall.as_ref());
+    let starts = Starts::open(cwd, recall.as_ref(), new);
     (recall, starts)
 }
 
@@ -287,7 +295,13 @@ impl Context {
             })
             .map(|mut guide| {
                 let now = starts::now();
-                let lines = self.starts.as_ref().and_then(|starts| starts.lines(now));
+                // A guest was let in for their own words, not to hear what
+                // the person works on elsewhere.
+                let lines = self
+                    .starts
+                    .as_ref()
+                    .filter(|_| guest.is_none())
+                    .and_then(|starts| starts.lines(now));
                 if let Some(lines) = lines {
                     guide.push_str(&format!(
                         "\nChats the person started on this computer in the last few hours, \
@@ -297,8 +311,8 @@ impl Context {
                         note::escape(&lines)
                     ));
                 }
-                // A new conversation's first prompt, typed by the person,
-                // is a start the next chat hears of.
+                // A new chat's first prompt, typed by the person, is a start
+                // the next chat hears of; `Starts` keeps one per chat.
                 if guest.is_none()
                     && let Some(starts) = &mut self.starts
                 {

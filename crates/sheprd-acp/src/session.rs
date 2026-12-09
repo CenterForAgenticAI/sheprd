@@ -385,7 +385,8 @@ impl<R: FnMut(Update)> Session<R> {
         let direct = config.harness == Some(Agent::Antigravity);
         let may_annotate = !direct || config.choices.is_some();
         let (recall, starts) = if may_annotate && config.sheprd.is_some() {
-            crate::context::open_memory(&config.cwd)
+            let new = config.load.is_none() && crate::context::unprompted(&transcript.entries);
+            crate::context::open_memory(&config.cwd, new)
         } else {
             (None, None)
         };
