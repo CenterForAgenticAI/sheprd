@@ -58,8 +58,9 @@ impl Sort {
             Self::Updated => right.updated_at.cmp(&left.updated_at),
             Self::Newest => right.created_at.cmp(&left.created_at),
             Self::Oldest => left.created_at.cmp(&right.created_at),
-            // Beads' P0 is the most urgent; items without one go last.
-            Self::Priority => match (left.priority, right.priority) {
+            // P0 is the most urgent, a bead's or a label's; items without
+            // one go last.
+            Self::Priority => match (left.urgency(), right.urgency()) {
                 (Some(left), Some(right)) => left.cmp(&right),
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
@@ -763,7 +764,8 @@ pub(crate) fn pull_request_lines(rows: &[ItemRow], next: impl Fn(&ItemRow) -> Ne
     lines
 }
 
-/// Issues under their priority, hottest first and none last. A Beads child
+/// Issues under their priority, a bead's own or a label's such as `hp:P0`,
+/// hottest first and none last. A Beads child
 /// stays under its parent, in its parent's group.
 pub(crate) fn issue_lines<'a>(rows: &[ItemRow], item: impl Fn(&ItemRow) -> &'a Item) -> Vec<Line> {
     // Each top-level row with the children that follow it.
@@ -771,7 +773,7 @@ pub(crate) fn issue_lines<'a>(rows: &[ItemRow], item: impl Fn(&ItemRow) -> &'a I
     for row in rows {
         match blocks.last_mut() {
             Some((_, block)) if row.depth > 0 => block.push(*row),
-            _ => blocks.push((item(row).priority, vec![*row])),
+            _ => blocks.push((item(row).urgency(), vec![*row])),
         }
     }
     let mut priorities: Vec<Option<i64>> = blocks.iter().map(|(priority, _)| *priority).collect();

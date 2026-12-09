@@ -420,6 +420,13 @@ impl OrchestratorView {
         let merged = rows::merge(lists, |row| self.row_item(row), self.sort);
         let (merged, holders) = rows::dedupe(merged, |row| self.row_item(row).key.canonical());
         self.holders = holders;
+        let merged = if self.tab == Tab::Issues {
+            let (scoped, counts) = self.scoped(merged, revealed);
+            self.scope_counts = counts;
+            scoped
+        } else {
+            merged
+        };
         let lines = match self.tab {
             Tab::Issues | Tab::Tasks => rows::issue_lines(&merged, |row| self.row_item(row)),
             Tab::PullRequests => rows::pull_request_lines(&merged, |row| {
