@@ -4,9 +4,10 @@
 //! the account, or on everyone's while nothing is. Without an account they
 //! are hidden and everyone's issues are listed.
 
-use super::{OrchestratorView, rows::ItemRow, rows::Tab};
+use super::{OrchestratorView, repo::Repo, rows::ItemRow, rows::Tab};
 use crate::{config::corners, i18n::fl, orchestrator::Item};
 use gpui::{prelude::*, *};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
@@ -44,12 +45,20 @@ impl Scope {
     }
 
     /// Whether `item` is in this scope for the account `login` reading it.
-    /// `opened` answers who opened it where the forge tells people apart by
-    /// identity rather than name.
-    pub(crate) fn holds(self, item: &Item, login: Option<&str>, opened: Option<bool>) -> bool {
+    /// `opened` and `assigned` answer whether the reader opened it and is
+    /// assigned it where the forge tells people apart by identity rather
+    /// than name.
+    pub(crate) fn holds(
+        self,
+        item: &Item,
+        login: Option<&str>,
+        (opened, assigned): (Option<bool>, Option<bool>),
+    ) -> bool {
         match self {
             Self::Everyone => true,
-            Self::Assigned => login.is_some_and(|login| item.assigned_to(login)),
+            Self::Assigned => {
+                assigned.unwrap_or_else(|| login.is_some_and(|login| item.assigned_to(login)))
+            }
             Self::Opened => opened.unwrap_or_else(|| {
                 login.is_some_and(|login| {
                     item.author
@@ -88,35 +97,57 @@ impl OrchestratorView {
             })
     }
 
-    /// `rows` narrowed to the scope, and what each scope would hold. A row
-    /// kept without its parent stands on its own; the open item's row stays.
-    pub(super) fn scoped(
-        &self,
-        rows: Vec<ItemRow>,
-        revealed: Option<&str>,
-    ) -> (Vec<ItemRow>, ScopeCounts) {
-        let holds = |scope: Scope, row: &ItemRow| {
-            let repo = &self.repos[row.repo];
-            let item = self.row_item(row);
-            scope.holds(item, repo.reading_login(), repo.opened_by_identity(item))
-        };
-        let counts = Scope::ALL.map(|scope| rows.iter().filter(|row| holds(scope, row)).count());
-        let scope = self.scope_given(&counts);
-        if scope == Scope::Everyone {
-            return (rows, counts);
+    /// Counts what each scope holds, every matching issue once as the
+    /// pills narrow the list, then narrows each repository's Issues rows to
+    /// the scope: each match on its own line, whatever its parent and
+    /// whether that parent is folded. The open item's row stays.
+    pub(super) fn apply_scope(&mut self, revealed: Option<&str>) {
+        let mut seen = HashSet::new();
+        let mut counts = ScopeCounts::default();
+        for repo in &self.repos {
+            for row in &repo.issue_matches {
+                let item = &repo.snapshot.items[row.item];
+                if !self.pills_keep(repo, item) || !seen.insert(item.key.canonical()) {
+                    continue;
+                }
+                for scope in Scope::ALL {
+                    counts[scope.index()] += usize::from(repo.in_scope(scope, item));
+                }
+            }
         }
-        let kept = rows
-            .into_iter()
-            .filter(|row| {
-                holds(scope, row) || revealed == Some(self.row_item(row).key.canonical().as_str())
-            })
-            .map(|row| ItemRow {
-                depth: 0,
-                children: None,
-                ..row
-            })
-            .collect();
-        (kept, counts)
+        self.scope_counts = counts;
+        let scope = self.scope();
+        if scope == Scope::Everyone {
+            return;
+        }
+        for repo in &mut self.repos {
+            let items = &repo.snapshot.items;
+            let mut kept: Vec<ItemRow> = repo
+                .issue_matches
+                .iter()
+                .copied()
+                .filter(|row| repo.in_scope(scope, &items[row.item]))
+                .collect();
+            let open = revealed.and_then(|key| {
+                repo.issue_rows
+                    .iter()
+                    .find(|row| items[row.item].key.canonical() == key)
+            });
+            if let Some(open) = open.filter(|open| !kept.iter().any(|row| row.item == open.item)) {
+                kept.push(ItemRow {
+                    depth: 0,
+                    children: None,
+                    ..*open
+                });
+            }
+            repo.issue_rows = kept;
+        }
+    }
+
+    /// Whether the backend and project pills keep `item` of `repo`.
+    fn pills_keep(&self, repo: &Repo, item: &Item) -> bool {
+        (self.backends.is_empty() || self.backends.contains(&item.key.source.provider))
+            && self.picked(repo, item)
     }
 
     /// The scope tabs, each with how many issues it holds.
@@ -179,6 +210,21 @@ impl OrchestratorView {
                         .overflow_hidden()
                         .children(tabs),
                 ),
+        )
+    }
+}
+
+impl Repo {
+    /// Whether `item`, which this repository lists, is in `scope` for the
+    /// account reading it.
+    pub(super) fn in_scope(&self, scope: Scope, item: &Item) -> bool {
+        scope.holds(
+            item,
+            self.reading_login(),
+            (
+                self.opened_by_identity(item),
+                self.assigned_by_identity(item),
+            ),
         )
     }
 }

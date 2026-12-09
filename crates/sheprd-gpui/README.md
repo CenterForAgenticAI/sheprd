@@ -2941,7 +2941,10 @@ remote" when none of them has one.
   label; folded, the filters in use show as chips that clear them. Once an
   account reads a repository, scope tabs above the list show **Assigned to
   me**, **Opened by me**, **Unassigned**, and **Everyone**, each with its
-  count, matched to the GitHub or GitLab account reading each repository.
+  count, matched to the account reading each repository: its GitHub login,
+  the username GitLab says its token signs in as, or on Azure DevOps the
+  reader's identity, which namesakes do not share. Each tab lists every
+  matching issue on its own line, including children of folded beads.
   Until you pick one, the list opens on Assigned to me while anything is
   assigned to you, else on Everyone. Issues listed before an update show
   their assignees after the next full sync. Five sorts are offered. Search matches every word you type across title, id, author,

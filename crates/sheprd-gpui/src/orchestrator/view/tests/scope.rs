@@ -2,10 +2,11 @@
 //! as `hp:P0`.
 use super::*;
 use crate::orchestrator::{
-    Error,
+    Error, Repository,
+    repo::{Remote, RepoInfo},
     view::{list::Empty, scope::Scope},
 };
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 #[gpui::test]
 fn scope_tabs_narrow_issues_ranked_by_their_priority_labels(cx: &mut gpui::TestAppContext) {
@@ -85,6 +86,108 @@ fn scope_tabs_narrow_issues_ranked_by_their_priority_labels(cx: &mut gpui::TestA
             view.repos[0].snapshot.items = Arc::default();
             view.refresh_rows();
             assert_eq!(view.empty(), Empty::Nothing);
+        })
+    });
+}
+
+/// A settled repository whose remote is on `provider`.
+fn on_remote(view: &mut crate::orchestrator::view::OrchestratorView, provider: Provider) {
+    let repo = &mut view.repos[0];
+    repo.snapshot.error = Some(Arc::new(Error::NoDataDirectory));
+    repo.snapshot.repo = Some(RepoInfo {
+        repository: Repository::Local("/repo/.git".into()),
+        main_root: "/repo".into(),
+        beads: false,
+        beads_root: None,
+        remote: Some(Remote {
+            name: "origin".into(),
+            url: "https://example.test/penso/app".into(),
+            source: source(provider),
+        }),
+    });
+}
+
+#[gpui::test]
+fn an_assigned_child_under_a_folded_parent_is_counted_and_listed(cx: &mut gpui::TestAppContext) {
+    let (_dir, view, cx) = empty::open(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let parent = item(Provider::Beads, "hg-1", "Epic", "2026-10-02T00:00:00Z");
+            let mut child = item(Provider::Beads, "hg-1.1", "Child", "2026-10-03T00:00:00Z");
+            child.parent_id = Some("hg-1".into());
+            child.assignee = Some("penso".into());
+            let child_key = child.key.canonical();
+            view.collapsed = HashSet::from([parent.key.canonical()]);
+            let repo = &mut view.repos[0];
+            repo.snapshot.error = Some(Arc::new(Error::NoDataDirectory));
+            repo.snapshot.items = Arc::new(vec![parent, child]);
+            repo.login = Some("penso".into());
+            view.tab = Tab::Issues;
+            view.scope = Some(Scope::Everyone);
+            view.refresh_rows();
+            // Folded, Everyone shows the parent alone.
+            assert_eq!(view.keys().len(), 1);
+            assert_eq!(view.scope_counts, [1, 2, 1, 2]);
+
+            view.scope = Some(Scope::Assigned);
+            view.refresh_rows();
+            assert_eq!(view.keys(), [child_key]);
+        })
+    });
+}
+
+#[gpui::test]
+fn gitlab_matches_the_username_its_token_signs_in_as(cx: &mut gpui::TestAppContext) {
+    let (_dir, view, cx) = empty::open(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            on_remote(view, Provider::Gitlab);
+            let mut mine = item(Provider::Gitlab, "1", "Mine", "2026-10-02T00:00:00Z");
+            mine.assignee = Some("ada, penso".into());
+            let other = item(Provider::Gitlab, "2", "Other", "2026-10-03T00:00:00Z");
+            let mine_key = mine.key.canonical();
+            view.repos[0].snapshot.items = Arc::new(vec![mine, other]);
+            view.tab = Tab::Issues;
+            view.refresh_rows();
+            // Until GitLab says whom the token is, there are no scopes.
+            assert!(!view.scope_shown());
+            assert_eq!(view.keys().len(), 2);
+
+            view.repos[0].snapshot.viewer = Some("penso".into());
+            view.refresh_rows();
+            assert!(view.scope_shown());
+            assert_eq!(view.keys(), [mine_key]);
+        })
+    });
+}
+
+#[gpui::test]
+fn azure_matches_the_reader_by_identity_not_name(cx: &mut gpui::TestAppContext) {
+    let (_dir, view, cx) = empty::open(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            on_remote(view, Provider::Azure);
+            let mut mine = item(Provider::Azure, "4", "Mine", "2026-10-02T00:00:00Z");
+            mine.assignee = Some("Dev One".into());
+            mine.author = Some("Dev Two".into());
+            // A namesake's work item, created by the reader.
+            let mut namesake = item(Provider::Azure, "9", "Namesake", "2026-10-03T00:00:00Z");
+            namesake.assignee = Some("Dev One".into());
+            namesake.author = Some("Dev Two".into());
+            let (mine_key, namesake_key) = (mine.key.canonical(), namesake.key.canonical());
+            let repo = &mut view.repos[0];
+            repo.snapshot.items = Arc::new(vec![mine, namesake]);
+            repo.snapshot.viewer = Some("Dev One".into());
+            repo.snapshot.assigned = Arc::new(HashSet::from([mine_key.clone()]));
+            repo.snapshot.authored = Arc::new(HashSet::from([namesake_key.clone()]));
+            view.tab = Tab::Issues;
+            view.refresh_rows();
+            assert_eq!(view.keys(), [mine_key]);
+            assert_eq!(view.scope_counts, [1, 1, 0, 2]);
+
+            view.scope = Some(Scope::Opened);
+            view.refresh_rows();
+            assert_eq!(view.keys(), [namesake_key]);
         })
     });
 }

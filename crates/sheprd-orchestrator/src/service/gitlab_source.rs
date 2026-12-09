@@ -22,7 +22,7 @@ impl Worker {
         if !looked_up {
             self.look_up_gitlab_token(&api.instance);
         }
-        match self.read_gitlab(key, &api, previous) {
+        let listing = match self.read_gitlab(key, &api, previous) {
             // The token kept since may have expired, or been renewed or
             // replaced elsewhere: look again before asking to sign in.
             Err(Error::Gitlab(gitlab::Error::Authentication)) if looked_up => {
@@ -30,6 +30,33 @@ impl Worker {
                 self.read_gitlab(key, &api, previous)
             }
             result => result,
+        }?;
+        self.read_gitlab_viewer(&api);
+        Ok(listing)
+    }
+
+    /// Asks GitLab whom the token signs in as, once per token looked up,
+    /// so the lists can tell the reader's own issues. A failure leaves the
+    /// reader unknown until the token is looked up again.
+    fn read_gitlab_viewer(&mut self, api: &gitlab::Api) {
+        if self.gitlab_viewer_read {
+            return;
+        }
+        self.gitlab_viewer_read = true;
+        let Some(found) = self
+            .gitlab_token
+            .as_ref()
+            .and_then(|(_, token)| token.as_ref())
+        else {
+            return;
+        };
+        match gitlab::account::whoami(api, &found.token) {
+            Ok(user) => self.snapshot.viewer = Some(user.username),
+            Err(error) => tracing::warn!(
+                category = "orchestrator_gitlab",
+                %error,
+                "GitLab did not say whom its token signs in as"
+            ),
         }
     }
 
@@ -43,6 +70,7 @@ impl Worker {
             cancelled.load(Ordering::Relaxed)
         });
         self.gitlab_token = Some((instance.to_owned(), token));
+        self.gitlab_viewer_read = false;
     }
 
     fn read_gitlab(

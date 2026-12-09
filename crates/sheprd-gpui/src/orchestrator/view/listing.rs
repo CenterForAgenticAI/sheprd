@@ -243,7 +243,9 @@ impl OrchestratorView {
         if self.revealed.as_ref() != open {
             self.revealed = None;
         }
-        let revealed = self.revealed.as_deref();
+        // Owned, so the scopes can be applied while it is in hand.
+        let revealed = self.revealed.clone();
+        let revealed = revealed.as_deref();
         for (index, repo) in self.repos.iter_mut().enumerate() {
             let found = crate::orchestrator::naming::found_runs(
                 &repo.snapshot.items,
@@ -321,8 +323,13 @@ impl OrchestratorView {
             } else {
                 Vec::new()
             };
+            let mut matched = if self.tab == Tab::Issues {
+                rows::issue_matches(items, &runs, &self.query, self.filters, self.sort)
+            } else {
+                Vec::new()
+            };
             if let Some(label) = &self.label {
-                for rows in [&mut issues, &mut tasks] {
+                for rows in [&mut issues, &mut tasks, &mut matched] {
                     rows.retain(|row| items[row.item].labels.iter().any(|has| has == label));
                     // A child kept without its parent stands on its own.
                     for row in rows {
@@ -355,12 +362,21 @@ impl OrchestratorView {
                     }),
                 }
             }
-            for row in issues.iter_mut().chain(&mut pulls).chain(&mut tasks) {
+            for row in issues
+                .iter_mut()
+                .chain(&mut pulls)
+                .chain(&mut tasks)
+                .chain(&mut matched)
+            {
                 row.repo = index;
             }
+            repo.issue_matches = matched;
             repo.issue_rows = issues;
             repo.pull_request_rows = pulls;
             repo.task_rows = tasks;
+        }
+        if self.tab == Tab::Issues {
+            self.apply_scope(revealed);
         }
         // The backends and projects picked narrow what every repository
         // lists, then all of it is one list.
@@ -420,13 +436,6 @@ impl OrchestratorView {
         let merged = rows::merge(lists, |row| self.row_item(row), self.sort);
         let (merged, holders) = rows::dedupe(merged, |row| self.row_item(row).key.canonical());
         self.holders = holders;
-        let merged = if self.tab == Tab::Issues {
-            let (scoped, counts) = self.scoped(merged, revealed);
-            self.scope_counts = counts;
-            scoped
-        } else {
-            merged
-        };
         let lines = match self.tab {
             Tab::Issues | Tab::Tasks => rows::issue_lines(&merged, |row| self.row_item(row)),
             Tab::PullRequests => rows::pull_request_lines(&merged, |row| {
