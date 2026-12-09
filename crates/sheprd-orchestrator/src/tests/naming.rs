@@ -179,13 +179,13 @@ fn unique_branch_avoids_collisions_while_keeping_item_hash() {
     assert_ne!(second, first);
     assert!(second.contains("-2-"), "{second}");
     assert_eq!(
-        item_for_branch(&[pr.clone()], &second).map(|item| &item.key),
+        item_for_branch(std::slice::from_ref(&pr), &second).map(|item| &item.key),
         Some(&pr.key)
     );
     let third = unique_branch(first.clone(), |name| name == first || name == second);
     assert!(third.contains("-3-"), "{third}");
     assert_eq!(
-        item_for_branch(&[pr.clone()], &third).map(|item| &item.key),
+        item_for_branch(std::slice::from_ref(&pr), &third).map(|item| &item.key),
         Some(&pr.key)
     );
 }
