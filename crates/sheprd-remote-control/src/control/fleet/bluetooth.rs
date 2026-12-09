@@ -89,6 +89,10 @@ pub struct Joining {
     pub signature: String,
     /// Over [`binding_message`], base64url.
     pub binding: String,
+    /// What the joiner's build said it understands
+    /// ([`super::exchange::LEVEL`]): 0 from a build before levels.
+    #[serde(default)]
+    pub level: u8,
 }
 
 /// What an approved claim says about the fleet.
@@ -147,6 +151,7 @@ pub fn joining(
         bundle: sync::text(&bundle.to_bytes()?),
         signature: sync::text(&signature.to_bytes()),
         binding: bind(key, fleet, pairing, bundle)?,
+        level: super::exchange::LEVEL,
     })
 }
 

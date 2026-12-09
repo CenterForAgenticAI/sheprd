@@ -272,9 +272,10 @@ fn learn(shared: &mut Shared, members: &[(MemberId, u8)]) {
 /// Whether `body`, signed by this computer onto `log`, leaves the fleet
 /// within what every computer in it takes: a computer is admitted past
 /// [`LEGACY_MAX_COMPUTERS`] only once every other live computer said it
-/// runs a build that takes more, as an older one would refuse the
-/// admission and then everything signed after it.
-pub(crate) fn room_for(fleet: &Fleet, log: &Log, body: &Body) -> super::Result<()> {
+/// runs a build that takes more, and the joiner too (its `joiner` level,
+/// as it said when it handed its bundle), as an older one would refuse
+/// the admission and then everything signed after it.
+pub(crate) fn room_for(fleet: &Fleet, log: &Log, body: &Body, joiner: u8) -> super::Result<()> {
     let Body::Admit(admit) = body else {
         return Ok(());
     };
@@ -292,13 +293,16 @@ pub(crate) fn room_for(fleet: &Fleet, log: &Log, body: &Body) -> super::Result<(
         return Ok(());
     }
     let behind = fleet.peers.behind(computers.keys().copied());
-    if behind.is_empty() {
-        return Ok(());
-    }
-    let names: Vec<&str> = behind
+    let mut names: Vec<&str> = behind
         .iter()
         .filter_map(|id| computers.get(id).copied())
         .collect();
+    if joiner < exchange::LEVEL {
+        names.push(&admit.bundle.name);
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
     Err(super::Error::Outdated(names.join(", ")))
 }
 

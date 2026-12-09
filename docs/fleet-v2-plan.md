@@ -114,8 +114,11 @@ for MLS, whose commits need one orderer at a time.
   admission, and then everything signed after it. So `Hello` carries a
   level (`exchange::LEVEL`, 1), the tree passes on what each computer said
   (`Roster` down, `Below` up), and a daemon admits a computer past 16 only
-  once every other live computer said it runs level 1
-  (`spread::room_for`); until then it names the computers to update. A
+  once every other live computer said it runs level 1, and the joiner too
+  (`spread::room_for`): the joiner's build says its level beside the
+  bundle it hands over (`Answer::Bundle`, Bluetooth's `Joining`,
+  `Ask::Admit`, `fleet admit`), and one that says none is a build before
+  levels. Until then it names the computers to update. A
   computer just admitted counts too, so past 16 they join one at a time,
   each once the one before came online. A 17th computer is seated only
   when its admitter had seen 16, so had checked them: two admitted at once

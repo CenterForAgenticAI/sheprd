@@ -71,6 +71,10 @@ pub struct Apply {
 pub struct Admission {
     pub bundle: String,
     pub signature: String,
+    /// What the joiner's build said it understands
+    /// ([`super::exchange::LEVEL`]): 0 from a build before levels.
+    #[serde(default)]
+    pub level: u8,
 }
 
 /// An answering computer's proof that it is the host its certificate
@@ -496,6 +500,10 @@ pub enum Ask {
         bundle: String,
         signature: String,
         method: Method,
+        /// What the joiner's build said it understands
+        /// ([`super::exchange::LEVEL`]): 0 from a build before levels.
+        #[serde(default)]
+        level: u8,
     },
     /// Removes a member, and what goes with it.
     Remove {
@@ -581,6 +589,10 @@ pub enum Answer {
     Bundle {
         bundle: String,
         signature: String,
+        /// What this build understands ([`super::exchange::LEVEL`]), for
+        /// the member admitting it: missing from a build before levels.
+        #[serde(default)]
+        level: u8,
     },
     Applied(Applied),
     Done,

@@ -10,8 +10,28 @@ use std::time::Instant;
 
 /// `by` admits `joiner`, as [`join`] does, or says why not.
 fn admit(by: &Node, joiner: &Node) -> Result<()> {
+    admit_at(by, joiner, crate::control::fleet::exchange::LEVEL)
+}
+
+/// The name `node` joins with.
+fn name(node: &Node, fleet: &str) -> String {
+    let Answer::Bundle { bundle, .. } = node.ask(Ask::Bundle {
+        fleet: fleet.to_owned(),
+    }) else {
+        panic!("no bundle");
+    };
+    crate::control::fleet::Bundle::from_bytes(&sync::bytes(&bundle).unwrap())
+        .unwrap()
+        .name
+}
+
+/// [`admit`], for a joiner whose build said it runs `level`.
+fn admit_at(by: &Node, joiner: &Node, level: u8) -> Result<()> {
     let fleet = by.view().fleet;
-    let Answer::Bundle { bundle, signature } = joiner.ask(Ask::Bundle { fleet }) else {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = joiner.ask(Ask::Bundle { fleet })
+    else {
         panic!("no bundle");
     };
     ask::answer(
@@ -21,6 +41,7 @@ fn admit(by: &Node, joiner: &Node) -> Result<()> {
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level,
         },
         now_ms(),
     )?;
@@ -94,6 +115,16 @@ async fn thirty_two_computers_stay_in_step_through_their_anchor() {
     })
     .await;
     let sixteen = started.elapsed();
+    // Every computer in the fleet said it takes more, but a 17th on an
+    // older build would refuse its own admission: it waits, named.
+    let older = name(&nodes[LEGACY_MAX_COMPUTERS], &nodes[0].view().fleet);
+    until(60, || {
+        matches!(
+            admit_at(&nodes[0], &nodes[LEGACY_MAX_COMPUTERS], 0),
+            Err(Error::Outdated(names)) if names == older
+        )
+    })
+    .await;
     // Once every computer said it takes more, through its anchor, the
     // rest are admitted, each once the one before said so too.
     let grown = Instant::now();

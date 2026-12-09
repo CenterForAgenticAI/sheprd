@@ -30,10 +30,20 @@ fn fleet_requests_keep_their_wire_names() {
             bundle: "b".into(),
             signature: "s".into(),
             method: Method::Bluetooth,
+            level: crate::control::fleet::exchange::LEVEL,
         })))
         .unwrap(),
-        json!({"request": "fleet", "ask": "admit", "bundle": "b", "signature": "s", "method": "bluetooth"})
+        json!({"request": "fleet", "ask": "admit", "bundle": "b", "signature": "s", "method": "bluetooth", "level": 1})
     );
+    // From a Sheprd before levels, the joiner is taken to run none.
+    let older: Request = serde_json::from_value(
+        json!({"request": "fleet", "ask": "admit", "bundle": "b", "signature": "s", "method": "ssh"}),
+    )
+    .unwrap();
+    assert!(matches!(
+        older,
+        Request::Fleet(ask) if matches!(*ask, Ask::Admit { level: 0, .. })
+    ));
     let apply: Request = serde_json::from_value(json!({
         "request": "fleet", "ask": "apply", "heads": ["h"], "ops": []
     }))

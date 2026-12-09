@@ -160,6 +160,7 @@ async fn finish(
                     bundle: joining.bundle,
                     signature: joining.signature,
                     method: Method::Bluetooth,
+                    level: joining.level,
                 },
             )
             .await?;

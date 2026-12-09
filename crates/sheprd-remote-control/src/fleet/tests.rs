@@ -225,7 +225,10 @@ impl Node {
 /// fleet, `by` admits it, and `by`'s log is handed to it.
 fn join(by: &Node, joiner: &Node) {
     let fleet = by.view().fleet;
-    let Answer::Bundle { bundle, signature } = joiner.ask(Ask::Bundle { fleet }) else {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = joiner.ask(Ask::Bundle { fleet })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -233,6 +236,7 @@ fn join(by: &Node, joiner: &Node) {
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );

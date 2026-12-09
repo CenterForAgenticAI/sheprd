@@ -360,9 +360,24 @@ impl Fleet {
     /// Signs `body` as this computer, on everything the log holds, and
     /// keeps it. Blocking: it writes the log.
     pub(crate) fn sign(&self, body: Body, now_ms: u64) -> Result<Op> {
+        self.sign_for(body, 0, now_ms)
+    }
+
+    /// Signs `admit` as [`Self::sign`] does, for a joiner whose build said
+    /// it runs `level` ([`crate::control::fleet::exchange::LEVEL`]).
+    pub(crate) fn admit(
+        &self,
+        admit: crate::control::fleet::Admit,
+        level: u8,
+        now_ms: u64,
+    ) -> Result<Op> {
+        self.sign_for(Body::Admit(admit), level, now_ms)
+    }
+
+    fn sign_for(&self, body: Body, joiner: u8, now_ms: u64) -> Result<Op> {
         let mut inner = self.inner();
         let log = inner.log.as_mut().ok_or(Error::NoFleet)?;
-        spread::room_for(self, log, &body)?;
+        spread::room_for(self, log, &body, joiner)?;
         let op = log.draft(self.me, now_ms, body).sign(&self.key)?;
         match log.insert(op.clone(), now_ms)? {
             Inserted::Applied | Inserted::Known => {}
@@ -392,7 +407,7 @@ impl Fleet {
         let mut draft = log.clone();
         let mut signed = Vec::with_capacity(bodies.len());
         for body in bodies {
-            spread::room_for(self, &draft, &body)?;
+            spread::room_for(self, &draft, &body, 0)?;
             let op = draft.draft(self.me, now_ms, body).sign(&self.key)?;
             match draft.insert(op.clone(), now_ms)? {
                 Inserted::Applied | Inserted::Known => {}
