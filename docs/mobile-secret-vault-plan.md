@@ -8,8 +8,14 @@ computer. An agent that asks for a secret gets it in one tap, written into
 its worktree, and the value never enters a chat, a transcript, or the
 model's context. Read `AGENTS.md` first; its rules apply throughout.
 
-**Design only; nothing here is built.** Decisions marked *(proposed)*
-need the owner's confirmation before phase 1 starts.
+The same vault, managed the same way, also lives in Sheprd on the
+person's computers, so a desktop answers its own agents without the
+clipboard, and a Mac mini bought this morning is set up from the phone in
+a few taps.
+
+**Design only; nothing here is built.** The owner settled the first round
+of open questions (Decided); decisions still marked *(proposed)* need
+confirmation before their phase starts.
 
 ## Where things stand
 
@@ -21,17 +27,19 @@ need the owner's confirmation before phase 1 starts.
 | Phone deploy (`ServerDeployModel.swift`, `ServerCloudInit.swift`; Android `ServerDeployController.kt`, `core-model/.../deploy/ServerCloudInit.kt`) | `user_data` carries the phone's public enrollment (`enrollment.json`: device, dial, and tunnel public keys) and a random bootstrap bearer for `/bootstrap/info`. The VM starts `sheprd-remote-control` with the phone already in `devices.json`; the phone polls `/bootstrap/info`, then adds the computer. Steps: creating droplet, waiting for IP, booting and installing, waiting for server, connecting. | One more step, delivering secrets, after connecting. `user_data` stays secret-free. |
 | Phone storage | iOS: `Keychain.swift`, every item `AfterFirstUnlockThisDeviceOnly`, never synchronizable; Secure Enclave keys; `LAContext` already used for the fleet key and `OwnerCheck`. Android: AES-GCM under Keystore keys (`NotifyKeyStore`, `DigitalOceanTokenStore`), no user-auth-bound key yet; `BiometricGuard` for the app lock. | A user-auth-bound vault key on each platform. |
 | Phone ↔ computer | HTTPS API of `sheprd-remote-control` (`web.rs`), reached directly with the daemon's CA or through a relay inside the `sheprd-tunnel` Noise IKpsk2 + ML-KEM-768 tunnel. Each request is bound to a paired device by a challenge-signed session. `PUT /api/relay/shared` already lets a phone hand a credential (a relay listen token) to its computers. | New `/api/v2/vault/*` routes on the same channel. |
-| Phone ↔ phone | Nothing syncs but fleet operations, which phones post to any member daemon (`/api/v2/fleet/sync`). | Only an explicit, sealed transfer (Syncing between phones). |
+| Phone ↔ phone | Nothing syncs but fleet operations, which phones post to any member daemon (`/api/v2/fleet/sync`). | A vault key in each member's self-record and sealed updates carried like fleet operations (Syncing between devices). |
 
 ## Decisions
 
 | Question | Decision |
 | --- | --- |
 | Where secrets live | On the phone only, as the source of truth. Computers hold the copies they were sent, and the vault's job ends at delivery. There is no Sheprd server, account, or cloud copy. |
-| Encryption at rest | One random 256-bit vault key per phone. The values are sealed with AES-256-GCM, each with its own nonce and its record's id and name as associated data. iOS: the vault key is a Keychain item, `WhenPasscodeSetThisDeviceOnly`, app-only (`group: nil`, so extensions and widgets cannot read it), with `SecAccessControl` `.biometryCurrentSet`. Android: an AndroidKeyStore AES key with `setUserAuthenticationRequired(true)`, `BIOMETRIC_STRONG`, `setInvalidatedByBiometricEnrollment(true)`, StrongBox when present, used through `BiometricPrompt` with a `CryptoObject`. *(proposed; see Lost phone and the first open question)* |
+| Encryption at rest | One random 256-bit vault key per phone. The values are sealed with AES-256-GCM, each with its own nonce and its record's id and name as associated data. iOS: the vault key is a Keychain item, `WhenPasscodeSetThisDeviceOnly`, app-only (`group: nil`, so extensions and widgets cannot read it), with `SecAccessControl` `.biometryCurrentSet`. Android: an AndroidKeyStore AES key with `setUserAuthenticationRequired(true)`, `BIOMETRIC_STRONG`, `setInvalidatedByBiometricEnrollment(true)`, StrongBox when present, used through `BiometricPrompt` with a `CryptoObject`. **Biometrics only, no passcode fallback** (Decided). A phone with no enrolled biometric cannot open a vault; the app says so and offers enrollment. |
 | Unlock | One biometric prompt per user action, never per secret: answering a request, a deploy's secret step, or "update everywhere" reads every value it needs under one `LAContext` (iOS) or one authorized cipher (Android). Viewing a value in the app needs its own prompt and auto-hides after 30 seconds. |
 | Metadata | Names, labels, scopes, and the delivery record are kept apart from the values, encrypted under an ordinary device-bound key with no biometric gate, so the vault lists, matches requests, and shows where things went without a prompt. No value is ever in metadata. |
-| Sync between phones | None automatic. A person with two phones moves secrets with an explicit, end-to-end sealed transfer approved on both (phase 4). No iCloud Keychain: synchronizable items cannot carry a biometric access control or `ThisDeviceOnly`, it does not reach Android, and it puts the vault behind Apple ID recovery. |
+| Sync between devices | Through the fleet (Syncing between devices). Each member phone and computer publishes a vault key-agreement key in its fleet self-record; a change is sealed to every member that opted in and carried through member daemons as an opaque blob. iCloud Keychain does not carry the live vault: synchronizable items cannot hold a biometric access control or `ThisDeviceOnly`, and it does not reach Android or Linux. |
+| Backup | A recovery copy sealed under a recovery passphrase, kept in iCloud Keychain on iOS and macOS and in Google's Block Store on Android (Backup and recovery). The passphrase means the cloud account alone, or its recovery flow, does not open it. |
+| Desktops | Sheprd on a computer holds a vault too, with the same records, scopes, deliveries, audit, and sync (Desktop vault). |
 | Delivery channel | Only the paired channel to a computer's `sheprd-remote-control`, after its session check, inside TLS to the daemon's own CA or the Noise tunnel. Never cloud-init `user_data`, push, Live Activities, the clipboard, or a chat message. |
 | Who writes on the target | The daemon on the host that holds the worktree, with the same confined writer the desktop uses. The desktop app is not involved, so a headless VM works. |
 | Destinations | `env-file:REL` (upsert `KEY=value` in a `0600` dotenv file in the worktree), `file:REL` (the whole value as a `0600` file in the worktree, such as a key), `keychain:NAME` (the host's `sheprd-credentials` store), and `env` (computer scope: the daemon's own `0600` vault file, given to agents it starts; see Environment variables). Nothing outside the worktree or Sheprd's state directory. |
@@ -56,7 +64,9 @@ block stays in the transcript), in receipts, and in pushes.
 | A compromised computer or daemon | Everything sent to it. Raise fake requests in any chat on it. | Get secrets whose scope excludes it: the phone does not offer them and the daemon never sees them. Reach another computer's copies. |
 | A thief with the phone, locked | Nothing: values need the biometric. | |
 | A thief who knows the passcode | Open the app. | Open the vault: `.biometryCurrentSet` and `BIOMETRIC_STRONG` have no passcode fallback, and enrolling their own face or finger invalidates the key, which deletes the vault. This is the stolen-phone pattern iOS Stolen Device Protection targets. |
-| Backups | | A backup holds sealed values whose key is `ThisDeviceOnly` and never leaves the Secure Enclave or Keystore, so they cannot be read; a restore to a new phone starts with an empty vault. |
+| Device backups | | A device backup holds sealed values whose key is `ThisDeviceOnly` and never leaves the Secure Enclave or Keystore, so they cannot be read; a restore to a new phone starts with an empty vault until recovery or sync fills it. |
+| Someone in the person's Apple or Google account | Download the recovery copy. | Open it without the recovery passphrase. Argon2id makes guessing a strong passphrase impractical; the app refuses weak ones. |
+| A fleet member that is removed | Keep what it already received. | Receive later changes: removal drops it from every seal at once, and its key is never used again (`docs/relay-plan.md`, Fleet). |
 
 What the design cannot do, said plainly in the app:
 
@@ -79,8 +89,11 @@ What the design cannot do, said plainly in the app:
    audit log answers "what did that phone give us"
    (`sheprd secret log --from PHONE`), which is the rotation list. Sheprd
    marks those entries "from a removed phone, rotate".
-4. A new phone starts empty; the person re-enters or rotates (or receives a
-   transfer from a second phone).
+   Copies are kept and flagged, never deleted automatically (Decided):
+   deleting them would break agents and would not undo what they read.
+4. A new phone joins the fleet and receives the vault from another
+   member, or restores the recovery copy with the passphrase. Either way,
+   the flagged entries stay flagged until rotated.
 
 ### Related finding
 
@@ -162,9 +175,11 @@ and path, never the value, and never which phone answered.
 ### Environment variables
 
 An `env` (computer-scope) delivery is kept in the daemon's
-`STATE_DIR/vault/env` (`0600`, owner only) and given to agents the
-daemon or `sheprd-acp` starts afterwards, at the moment of spawn, by the
-starter adding it to the child process environment.
+`STATE_DIR/vault/env` (`0600`, owner only, on disk; Decided) and given to
+agents started afterwards, at the moment of spawn, by the starter adding
+it to the child process environment. This holds on every computer, not
+only cloud machines (Decided): the daemon, `sheprd-acp`, and the Sheprd
+app's own new terminals and chats all read the same file.
 
 It is **not** passed in herdr-core's spawn `env`
 (`sheprd-core-client` `wire::Run`): spawn records are kept for chat
@@ -196,6 +211,20 @@ If the app is backgrounded before step 3, the step resumes the next time
 the app opens, with the same progress row. Delivery is never attempted
 from a background task: it needs the biometric.
 
+### On a new computer
+
+The same flow, for a Mac mini (or any computer) the person just unboxed:
+
+1. Install Sheprd and pair the phone (QR, or nearby over Bluetooth), as
+   today.
+2. Right after approval, the phone shows **Set up this computer**: join
+   the fleet (a phone may admit a member), then the same Secrets list as a
+   deploy, with `env` and `keychain:` destinations.
+3. One biometric, then delivery with per-secret progress, as for a VM.
+4. When the computer joins the fleet and opts in, its own Desktop vault
+   receives the synced entries its scope allows, so it can answer its
+   agents with no phone at hand.
+
 ### Answering an agent
 
 The phone's `:::secret` card shows the computer's name, the worktree, the
@@ -226,6 +255,8 @@ Android gets the card it lacks today; iOS loses "handled on your Mac".
   phone, and lists the lease in `held`.
 - A computer removed from the fleet or unpaired loses nothing by itself;
   its copies are listed for rotation on the phone.
+- Delivery records sync with their entries (Syncing between devices), so
+  "update everywhere" from any device reaches copies another device sent.
 
 ## Audit trail
 
@@ -237,6 +268,96 @@ Android gets the card it lacks today; iOS loses "handled on your Mac".
 Neither holds a value or a hash of one. A hash of a short token is a
 dictionary target.
 
+## Syncing between devices
+
+The fleet (`docs/relay-plan.md`, Fleet) already lists the person's phones
+and computers, each with its own keys, and already carries signed
+operations between them through member daemons. The vault rides on it
+rather than on a new service.
+
+- **Keys.** Each member that turns on **Receive the vault** makes an
+  X25519 vault key on the device (iOS and macOS Keychain under the same
+  biometric access control as the vault key; Android Keystore-wrapped) and
+  publishes its public half in its fleet self-record. Adding the field to
+  the self-record is a fleet format change and needs the version-gated
+  rollout older state decoders require.
+- **Updates.** A change to an entry (value, metadata, scope, a delivery,
+  or a deletion as a tombstone) becomes an update with the entry id and a
+  version `(counter, member id)`. It is sealed with HPKE in auth mode
+  (`DHKEM(X25519)`, `HKDF-SHA256`, `ChaCha20-Poly1305`) once per
+  recipient, so each recipient knows which member wrote it and nothing
+  else can open it. Names are inside the seal.
+- **Who receives what.** Phones receive every entry. A computer receives
+  only entries whose scope includes it (Scoping), so a scoped-out secret
+  never reaches its disk, sealed or not.
+- **Carrying.** The writer posts sealed updates to any member daemon it
+  reaches (`POST /api/v2/vault/sync`); daemons keep them per recipient in
+  `STATE_DIR/vault/outbox` (bounded: 4 MiB and 30 days per recipient) and
+  pass them on the way fleet operations already travel. A recipient pulls
+  from whichever daemon it reaches. Daemons see sender, recipient, count,
+  and size; never names or values.
+- **Applying.** Updates wait sealed until the recipient next unlocks its
+  vault, then apply in version order; the highest version wins per entry,
+  and a tombstone beats an older value. An update from a member no longer
+  in the fleet is dropped unopened.
+- **Removal.** A removed member drops out of every later seal at once, and
+  its queued updates are deleted. What it already received stays with it,
+  so its entries are flagged for rotation (Lost phone).
+- **First sync.** A new member that turns on Receive the vault gets a full
+  snapshot from the next member that unlocks, after a confirmation there
+  naming the new device.
+
+Mixed households work: an iPhone, an Android phone, a Mac, and a Linux
+VM all share one vault this way.
+
+## Backup and recovery
+
+For a person with one phone, or whose devices are all lost at once:
+
+- A random backup key seals a full copy of the vault
+  (`XChaCha20-Poly1305`). The backup key is wrapped under a recovery
+  passphrase through Argon2id (memory-hard, parameters stored with the
+  blob) and kept with the copy. The device also keeps the backup key
+  inside its vault, so every change re-seals the copy without asking for
+  the passphrase.
+- **Where it is kept:** iOS and macOS, a synchronizable iCloud Keychain
+  item (end-to-end encrypted by Apple, chunked if large); Android, Google
+  Block Store with cloud backup, end-to-end encrypted when a screen lock
+  is set. Linux and Windows have no platform equivalent and rely on fleet
+  sync.
+- **The passphrase** is generated by the app (six words, shown once, with
+  a prompt to save it in a password manager). Chosen passphrases are
+  allowed only above a strength floor. It is never stored by Sheprd.
+- **Restore:** a new device that finds a copy asks for the passphrase,
+  then rebuilds the vault under its own device-bound, biometric key. The
+  restored device carries the flags of the old one.
+- Changing the passphrase rewraps the backup key; turning backup off
+  deletes the copy from the cloud store.
+
+## Desktop vault
+
+Sheprd on a computer keeps a vault managed the same way (Decided): same
+records, scopes, delivery records, audit, rotation, and sync, in the
+app's Settings > Vault.
+
+- **Storage.** A `vault` module in `sheprd-credentials`: sealed records in
+  the app's state directory (`0600`), the vault key in the platform store.
+  On macOS, the data protection keychain with `.biometryCurrentSet`
+  (Touch ID). On Windows, wrapped by a Windows Hello key.
+- **Biometrics only, everywhere.** A Mac with no Touch ID, such as a Mac
+  mini, and Linux, which has no platform biometric store, unlock through a
+  paired phone: the desktop's vault key is sealed to the phone's vault
+  key; unlocking sends it to the phone through the tunnel, the phone opens
+  it after Face ID or a fingerprint and returns it, and the desktop keeps
+  it in memory for that one action.
+- **Answering locally.** The desktop's `:::secret` card gains **Fill from
+  vault**, written with the shared writer, and the clipboard path becomes
+  **Paste once**, which clears the clipboard after reading.
+- **Delivering elsewhere.** A desktop delivers to its own daemon. Other
+  computers get entries through sync into their own vaults, not by one
+  desktop writing into another, which keeps writes on the host that owns
+  the worktree.
+
 ## Crates
 
 | Change | Crate |
@@ -246,7 +367,10 @@ dictionary target.
 | Route handlers, the pending-request index, `STATE_DIR/vault/`, the audit log, leases | `sheprd-remote-control` with `server` |
 | Giving computer-scope `env` to agents at spawn | `sheprd-acp` for chats, the daemon's create path (`hub/core/create.rs`) for terminals, reading the file through `sheprd-credentials` |
 | `sheprd secret …` commands and the desktop's forwarding of `modal secret` | `sheprd-control-protocol` (`protocol`), `sheprd-gpui` (`control/server`, `control/client`) |
-| Vault UI, storage, deploy step, request card | `ios/SheprdRemote` with model and parsing in `SheprdRemoteCore`; Android `app` with model in `core-model` |
+| Desktop vault store, sync updates (seal, open, version order), and the backup format | `sheprd-credentials` `vault` |
+| Vault key in the fleet self-record; the sync outbox and `POST /api/v2/vault/sync` | `sheprd-remote-control` (`control::fleet`, `control::vault`) |
+| Desktop Settings > Vault and the desktop card | `sheprd-gpui` |
+| Vault UI, storage, deploy and new-computer steps, request card, backup | `ios/SheprdRemote` with model and parsing in `SheprdRemoteCore`; Android `app` with model in `core-model` |
 
 Swift and Kotlin copies of the wire types are checked against JSON
 vectors written by the Rust tests, as the tunnel and relay already are.
@@ -255,12 +379,14 @@ vectors written by the Rust tests, as the tunnel and relay already are.
 
 Per the contract in `docs/engineering-guide.md` (Command Line): every
 command takes `--json` and `--window`, follows `docs/cli.md`'s exit
-codes, and **no command ever prints a value**. Adding, changing, and
-sending secrets happen on the phone only.
+codes, and **no command ever prints a value**. Values are entered only
+in the vault UI, on a phone or in the app, behind its biometric.
 
 | Command | What it does |
 | --- | --- |
-| `sheprd secret list [--worktree]` | What this computer holds: name, target, destination, from which phone, when, lease. Exits 4 when none. |
+| `sheprd secret list [--worktree]` | What this computer holds: name, target, destination, from which device, when, lease. Exits 4 when none. |
+| `sheprd secret vault` | The desktop vault's entries (names, scopes, sync state, rotation flags), no values. Exits 4 when there is no vault. |
+| `sheprd secret open [NAME]` | Show Settings > Vault, or one entry's page, where the person adds, edits, and sends. |
 | `sheprd secret log [--from PHONE] [--since TIME]` | The computer's audit log. |
 | `sheprd secret remove NAME [--worktree]` | Opens the app's dialog to remove this computer's copy; the person confirms there. |
 | `sheprd modal secret …` (existing) | Unchanged syntax; now also offered to phones that may answer it. |
@@ -297,49 +423,71 @@ answer.
   symlinks on the daemon, a value absent from receipts, logs, audit, and
   transcript, and a request answered on desktop clearing on the phone.
 
-### 3. Deploy and environment
+### 3. Deploy, new computers, and environment
 
 - The deploy sheet's Secrets row and **delivering secrets** step, resumable.
-- Computer-scope `env` at spawn in `sheprd-acp` and the daemon, never in
-  herdr-core's spawn record; `secret env`.
+- **Set up this computer** after pairing a new computer.
+- Computer-scope `env` at spawn in `sheprd-acp`, the daemon, and the app,
+  never in herdr-core's spawn record; `secret env`.
 - Rotation, remove everywhere, offline queue, leases.
 - Tests: cloud-init output names no vault entry; a deploy with secrets
   delivers after connecting and records the VM; a chat started after an
   `env` delivery sees the variable and herdr-core's recovery document does
   not.
 
-### 4. Second phone
+### 4. Sync and backup
 
-- Phone B shows a QR holding a fresh X25519 public key and a code. Phone
-  A scans it, picks entries, unlocks once, and seals them to that key
-  (HPKE, `DHKEM(X25519) + ChaCha20-Poly1305`); a daemon both reach holds
-  the opaque blob for at most 10 minutes. B confirms the code and imports.
-  Works across iOS and Android.
-- Tests: wrong key fails, expired blob refused, the daemon never stores
-  it past its expiry.
+- The vault key in fleet self-records (version-gated), sealed updates,
+  the daemons' outbox and `/api/v2/vault/sync`, first sync, removal.
+- Backup to iCloud Keychain and Block Store under a recovery passphrase;
+  restore on a new device.
+- Tests: an update opens only for its recipients; a scoped-out computer
+  never receives an entry; version order and tombstones; a removed
+  member's updates are dropped unopened; outbox bounds; backup round trip,
+  wrong passphrase, and Argon2id parameters read from the blob.
+
+### 5. Desktop vault
+
+- `sheprd-credentials` `vault` on macOS, Windows, and Linux; Settings >
+  Vault; Fill from vault and Paste once on the desktop card; unlock
+  through a paired phone where there is no platform biometric.
+- `sheprd secret vault|open`.
+- Tests: the desktop and phone stores share vectors; phone unlock keeps
+  the key in memory only; Paste once clears the clipboard.
+
+## Decided
+
+The owner's answers to the first round of open questions:
+
+1. **Biometrics only**, with no passcode fallback, on phones and desktops.
+   Desktops without a platform biometric unlock through a paired phone.
+2. **Encrypted backup: yes**, kept in iCloud Keychain on Apple devices and
+   Block Store on Android, under a recovery passphrase (Backup and
+   recovery).
+3. **Fleet-backed sync: yes**, through a vault key in each member's
+   self-record (Syncing between devices). It replaces the earlier
+   QR-only transfer between two phones.
+4. **Copies from a removed device are flagged for rotation**, not deleted.
+5. **Computer-scope `env` on every computer**, desktops included, so a
+   newly bought Mac mini is ready from the phone in a few taps (On a new
+   computer).
+6. **On disk is fine** for a VM's secrets (`0600`); no tmpfs mode.
+7. **Desktops hold a vault**, managed the same way as the phone's
+   (Desktop vault).
 
 ## Open questions
 
-1. **Biometry only, or passcode fallback?** `.biometryCurrentSet` without
-   a fallback stops a thief who has the passcode, but a person whose face
-   or fingerprint stops being enrolled loses the vault. Phones without
-   biometrics would need device-credential mode. Is that the right
-   default, with fallback as a setting?
-2. **Encrypted export.** Should there be a passphrase-encrypted export
-   file (Argon2id + XChaCha20-Poly1305) for people with one phone, or
-   does "re-issue at the provider" stay the recovery story?
-3. **Fleet-backed transfer.** Phase 4 uses a QR on the receiving phone.
-   Should phones instead publish a vault key in their fleet self-record,
-   so an admitted phone can receive without both phones in hand?
-4. **Copies from a removed phone.** Keep them and mark for rotation (as
-   proposed), or let the person choose "delete what it sent" when they
-   remove a phone as compromised?
-5. **Computer-scope `env` on desktops.** Is it wanted on the person's own
-   computers, or only on cloud machines, where the person has no other way
-   to set up a shell profile from the phone?
-6. **Memory-only secrets on VMs.** Keep a VM's computer-scope entries on
-   tmpfs so disk snapshots never hold them, at the cost of re-delivery
-   after each reboot?
-7. **Desktop-held vault.** Should Sheprd on a computer be able to hold
-   and answer from its own vault (it has the keychain via
-   `sheprd-credentials`), or is the phone the single source by design?
+1. **Block Store limits.** Block Store keeps small blobs; a large vault
+   (SSH keys, certificates) may not fit. Spike its limits; if they are too
+   small, keep the sealed copy in the app's Google Drive app data folder
+   and only the wrapped backup key in Block Store?
+2. **Windows.** Windows Hello where present and phone unlock otherwise, or
+   phone unlock always, for one code path?
+3. **What computers receive.** Only entries scoped to them (proposed), or
+   the whole vault on the person's own desktops, which then offer it to
+   any of their worktrees?
+4. **Sync on every change, or on demand?** Proposed: every change, to
+   every opted-in member. Is a per-entry "this phone only" flag wanted for
+   secrets that should never leave one device?
+5. **Leases.** Are "remove after a time" and "remove when the chat ends"
+   worth shipping in phase 3, or later?
