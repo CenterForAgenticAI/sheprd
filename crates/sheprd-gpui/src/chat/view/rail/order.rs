@@ -1,5 +1,5 @@
 //! Ordering, visibility, and drag-and-drop payload for chat right-sidebar
-//! sections. Built-in sections use fixed keys (`pull_requests`, `plan`,
+//! sections. Built-in sections use fixed keys (`main_ci`, `pull_requests`, `plan`,
 //! `subagents`, `shells`, `monitors`, `tasks`, `changed`), and agent-authored
 //! panels use `agent:<id>`.
 
@@ -12,6 +12,7 @@ use gpui::{prelude::*, *};
 /// Stable section key for a built-in [`RailSection`].
 pub(super) fn section_key(section: RailSection) -> &'static str {
     match section {
+        RailSection::MainCi => "main_ci",
         RailSection::PullRequests => "pull_requests",
         RailSection::Plan => "plan",
         RailSection::Subagents => "subagents",
@@ -39,20 +40,21 @@ pub(super) fn visibility_group(key: &str) -> &str {
 }
 
 /// Default vertical rank matching Sheprd's canonical rail order:
-/// Pull requests -> Greptile -> Agent panels -> Plan -> Work (Subagents,
+/// CI on the default branch -> Pull requests -> Greptile -> Agent panels -> Plan -> Work (Subagents,
 /// Shells, Monitors, Tasks) -> Changed.
 pub(super) fn default_rank(key: &str) -> usize {
     match key {
-        "pull_requests" => 0,
-        "greptile" => 1,
-        other if other.starts_with("agent:") => 2,
-        "plan" => 3,
-        "subagents" => 4,
-        "shells" => 5,
-        "monitors" => 6,
-        "tasks" => 7,
-        "changed" => 8,
-        _ => 9,
+        "main_ci" => 0,
+        "pull_requests" => 1,
+        "greptile" => 2,
+        other if other.starts_with("agent:") => 3,
+        "plan" => 4,
+        "subagents" => 5,
+        "shells" => 6,
+        "monitors" => 7,
+        "tasks" => 8,
+        "changed" => 9,
+        _ => 10,
     }
 }
 

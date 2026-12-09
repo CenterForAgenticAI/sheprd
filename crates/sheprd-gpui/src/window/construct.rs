@@ -255,6 +255,7 @@ impl SheprdWindow {
             greptile: Default::default(),
             gui_config_diagnostic,
             held_keys: Default::default(),
+            main_ci: Default::default(),
             host_drops: sidebar::HostDrops::default(),
             hosted: false,
             hosted_full_header: None,

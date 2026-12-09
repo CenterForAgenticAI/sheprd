@@ -357,6 +357,12 @@ impl SheprdWindow {
             }
         };
         let mut changed = self.mods.chat_rail.sync(source);
+        if !self.chat_rail_uses_luau() {
+            let focused = self.focused_chat_pane_id(window, cx);
+            for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
+                self.poll_chat_main_ci(&pane_id, cx);
+            }
+        }
         #[cfg(feature = "greptile")]
         if !self.chat_rail_uses_luau() {
             let focused = self.focused_chat_pane_id(window, cx);

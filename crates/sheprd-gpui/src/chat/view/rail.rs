@@ -11,6 +11,7 @@ mod components;
 mod controls;
 #[cfg(feature = "greptile")]
 mod greptile;
+mod main_ci;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;
@@ -418,6 +419,9 @@ impl SheprdWindow {
         let busy = transcript.running().total() > 0;
 
         let mut sections: Vec<(String, Div)> = Vec::new();
+        if let Some(main_ci) = self.render_chat_rail_main_ci(chat, busy, cx) {
+            sections.push((section_key(RailSection::MainCi).to_owned(), main_ci));
+        }
         if let Some(pull_requests) = self.render_chat_rail_pull_requests(chat, busy, cx) {
             sections.push((
                 section_key(RailSection::PullRequests).to_owned(),

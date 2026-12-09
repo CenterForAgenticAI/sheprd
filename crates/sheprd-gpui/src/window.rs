@@ -281,6 +281,8 @@ pub(crate) struct SheprdWindow {
     /// Unknown keys in the GUI config, ignored but reported; follows `config`.
     pub(crate) gui_config_diagnostic: crate::config_diagnostic::ConfigDiagnostic,
     pub(crate) held_keys: crate::terminal::HeldKeys,
+    /// Default-branch CI for local chats working on that branch.
+    pub(crate) main_ci: crate::chat::main_ci::MainCi,
     /// Sidebar host drop zones and inline row upload progress.
     pub(crate) host_drops: sidebar::HostDrops,
     /// Another app's window holds this view, and draws the sidebar, status bar

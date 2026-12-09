@@ -8,6 +8,7 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RailSection {
+    MainCi,
     Subagents,
     Shells,
     Monitors,
@@ -24,6 +25,7 @@ const SECTIONS: usize = RailSection::ALL.len();
 
 impl RailSection {
     const ALL: &[Self] = &[
+        Self::MainCi,
         Self::Subagents,
         Self::Shells,
         Self::Monitors,
@@ -42,7 +44,12 @@ impl RailSection {
     /// Whether it shows on its own, with `busy` saying anything still runs.
     fn opens_by_itself(self, busy: bool) -> bool {
         match self {
-            Self::Plan | Self::Subagents | Self::Shells | Self::Monitors | Self::Tasks => true,
+            Self::MainCi
+            | Self::Plan
+            | Self::Subagents
+            | Self::Shells
+            | Self::Monitors
+            | Self::Tasks => true,
             #[cfg(feature = "greptile")]
             Self::Greptile => true,
             Self::Changed | Self::PullRequests => !busy,

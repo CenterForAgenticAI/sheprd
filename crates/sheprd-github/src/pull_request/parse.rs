@@ -259,7 +259,7 @@ fn parse_with_owner(
 }
 
 /// Whether a check's link may be offered: remote text a phone opens.
-fn check_url(url: &str) -> bool {
+pub(super) fn check_url(url: &str) -> bool {
     url.len() <= 2048 && url.starts_with("https://") && !url.chars().any(char::is_control)
 }
 
