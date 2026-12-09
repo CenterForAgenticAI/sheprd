@@ -14,3 +14,5 @@ OpenIn=Open in %1
 ; %1 is the path of sheprd-automate.exe.
 AutomateDidNotStop=The automation daemon at %1 did not stop. Stop its runs with sheprd-automate stop, then run Setup again.
 AutomateStillRunning=The automation daemon at %1 is still running. Quit it, then run Setup again.
+; %1 is the path of herdr-core.exe.
+CoreNotMoved=Setup could not move the running Herdr daemon at %1 aside to replace it. Quit herdr-core, then run Setup again.
