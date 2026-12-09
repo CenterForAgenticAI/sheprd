@@ -108,3 +108,37 @@ fn rail_panel_and_remove_reject_invalid_shapes_and_ids() {
         assert!(err.is_err(), "expected refusal for `{script}`");
     }
 }
+
+#[test]
+fn approval_plan_surfaces_rail_panel_actions_and_links() {
+    let body = r#"
+sheprd.manual(function()
+  rail_panel {
+    id = "sec-actions",
+    title = "Security",
+    body = {
+      { type = "actions", buttons = {
+        { label = "Auto-fix", action = { kind = "send", prompt = "Fix the SSRF in proxy.rs" } },
+        { label = "Advisory", action = { kind = "open_url", url = "https://example.com/advisory/1" } },
+      }},
+      { type = "kv", rows = {
+        { key = "Docs", value = "Runbook", url = "https://example.com/runbook" },
+      }},
+    },
+  }
+end)
+"#;
+    let rendered = plan(body).to_string();
+    assert!(
+        rendered.contains("send action:") && rendered.contains("Fix the SSRF in proxy.rs"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("open url:") && rendered.contains("https://example.com/advisory/1"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("link:") && rendered.contains("https://example.com/runbook"),
+        "{rendered}"
+    );
+}

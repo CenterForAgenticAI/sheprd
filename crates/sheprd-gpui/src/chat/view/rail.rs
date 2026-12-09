@@ -132,10 +132,19 @@ impl SheprdWindow {
             return self.chat_rail_has_content(chat);
         }
         let transcript = chat.session.transcript();
-        if !transcript.rail_panels.is_empty()
-            || !transcript.worktree_rail_panels.is_empty()
-            || self.chat_rail_has_automations(chat)
-        {
+        let has_worktree = transcript
+            .worktree_rail_panels
+            .iter()
+            .any(|entry| !is_hidden(&self.chat_rail_hidden, &worktree_panel_key(&entry.panel.id)));
+        let has_agent = transcript
+            .rail_panels
+            .iter()
+            .any(|panel| !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id)));
+        let has_automations = !is_hidden(
+            &self.chat_rail_hidden,
+            section_key(RailSection::Automations),
+        ) && self.chat_rail_has_automations(chat);
+        if has_agent || has_worktree || has_automations {
             return true;
         }
         match self.mods.chat_rail.tree(&chat.target.pane_id) {
@@ -358,8 +367,18 @@ impl SheprdWindow {
         let error = self.mods.chat_rail.error().map(ToString::to_string);
         let pending = self.mods.chat_rail.is_pending();
         let transcript = chat.session.transcript();
-        let worktree_panels = &transcript.worktree_rail_panels;
-        let agent_panels = &transcript.rail_panels;
+        let worktree_panels: Vec<_> = transcript
+            .worktree_rail_panels
+            .iter()
+            .filter(|entry| {
+                !is_hidden(&self.chat_rail_hidden, &worktree_panel_key(&entry.panel.id))
+            })
+            .collect();
+        let agent_panels: Vec<_> = transcript
+            .rail_panels
+            .iter()
+            .filter(|panel| !is_hidden(&self.chat_rail_hidden, &agent_panel_key(&panel.id)))
+            .collect();
         let busy = transcript.running().total() > 0;
         let automations = (!is_hidden(
             &self.chat_rail_hidden,

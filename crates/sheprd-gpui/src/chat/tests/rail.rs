@@ -636,6 +636,9 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
     );
 
     let now = unix_now();
+    let mut prompted_detail = chat_fixtures::prompted();
+    prompted_detail.run.input = Some(sheprd_automation::report::RunInput::pr_pane("w1:p1"));
+    let prompted_summary = prompted_detail.run.clone();
     let status = AutoStatus {
         protocol: PROTOCOL,
         version: "0.1.0".into(),
@@ -691,7 +694,8 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
                 tokens_today: None,
             },
         ],
-        runs: Vec::new(),
+        // Include the same pane-targeted run in status.runs to verify dismissing does not resurrect it.
+        runs: vec![prompted_summary],
     };
     view.update(cx, |window, cx| {
         let Ok(host) = Host::new(&ConnectTarget::Local) else {
@@ -708,7 +712,7 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
         );
         window.automations.chats.runs.insert(
             "w1:p1".into(),
-            ChatRun::read_for_test(Machine::Local, "PR Gate", chat_fixtures::prompted()),
+            ChatRun::read_for_test(Machine::Local, "PR Gate", prompted_detail),
         );
         cx.notify();
     });
@@ -719,6 +723,10 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
     assert!(cx.debug_bounds("chat-rail-automations").is_some());
     assert!(cx.debug_bounds("chat-rail-automation-attached").is_some());
     assert!(
+        cx.debug_bounds("chat-rail-automation-pane-run-0").is_none(),
+        "active ChatRun must not be duplicated from status.runs"
+    );
+    assert!(
         cx.debug_bounds("chat-rail-automation-scheduled-0")
             .is_some()
     );
@@ -728,11 +736,15 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
     );
     assert!(cx.debug_bounds("chat-rail-automation-run-0").is_some());
 
-    // Dismissing the finished attached run removes the attached card while keeping scheduled rows.
+    // Dismissing the finished attached run removes it permanently (does not reappear from status.runs).
     let dismiss = cx.debug_bounds("chat-rail-automation-dismiss").unwrap();
     cx.simulate_click(dismiss.center(), Modifiers::default());
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail-automation-attached").is_none());
+    assert!(
+        cx.debug_bounds("chat-rail-automation-pane-run-0").is_none(),
+        "dismissed run must not reappear from status.runs"
+    );
     assert!(
         cx.debug_bounds("chat-rail-automation-scheduled-0")
             .is_some()

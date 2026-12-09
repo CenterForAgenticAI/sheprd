@@ -68,16 +68,18 @@ pub fn worktree_rail_dir() -> Option<PathBuf> {
 /// [`worktree_rail_dir`] with the environment supplied, for tests.
 pub fn worktree_rail_dir_with(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let var = |name| var(name).filter(|value| !value.is_empty());
-    #[cfg_attr(not(windows), allow(unused_mut))]
-    let mut root = var("XDG_STATE_HOME")
+    #[cfg(windows)]
+    let root = var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| var("LOCALAPPDATA").map(PathBuf::from))
+        .or_else(|| {
+            var("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local"))
+        })
+        .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local").join("state")));
+    #[cfg(not(windows))]
+    let root = var("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| var("HOME").map(|home| PathBuf::from(home).join(".local").join("state")));
-    #[cfg(windows)]
-    if root.is_none() {
-        root = var("LOCALAPPDATA").map(PathBuf::from).or_else(|| {
-            var("USERPROFILE").map(|home| PathBuf::from(home).join("AppData").join("Local"))
-        });
-    }
     Some(root?.join("herdr").join("acp").join("worktree-rail"))
 }
 
@@ -191,20 +193,35 @@ pub fn list_in(base: &Path, worktree_root: &Path) -> Result<Vec<WorktreeRailPane
     Ok(panels)
 }
 
+/// Acquires an exclusive advisory lock on `dir/.lock` so concurrent writers
+/// coordinate the [`MAX_WORKTREE_RAIL_PANELS`] count check and file insertion.
+fn lock_worktree_dir(dir: &Path) -> Result<fs::File> {
+    crate::private::create_dir(dir)?;
+    let lock_path = dir.join(".lock");
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&lock_path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Inserts or replaces `entry` for `worktree_root` under `base`.
 pub fn upsert_in(base: &Path, worktree_root: &Path, entry: &WorktreeRailPanel) -> Result<()> {
     entry.validate()?;
+    let bytes = serde_json::to_vec(entry)?;
+    if bytes.len() as u64 > MAX_STORED_BYTES {
+        return Err(Error::InvalidPanel(RailError::TooLarge));
+    }
     let dir = worktree_dir(base, worktree_root);
+    let _lock = lock_worktree_dir(&dir)?;
     let path = panel_path(&dir, &entry.panel.id);
     if !path.exists() {
         let existing = list_in(base, worktree_root)?;
         if existing.len() >= MAX_WORKTREE_RAIL_PANELS {
             return Err(Error::Limit);
         }
-    }
-    let bytes = serde_json::to_vec(entry)?;
-    if bytes.len() as u64 > MAX_STORED_BYTES {
-        return Err(Error::InvalidPanel(RailError::TooLarge));
     }
     crate::private::write(&dir, &path, &bytes)?;
     Ok(())
@@ -219,13 +236,13 @@ pub fn remove_in(base: &Path, worktree_root: &Path, panel_id: &str) -> Result<bo
         )));
     }
     let dir = worktree_dir(base, worktree_root);
+    if !dir.exists() {
+        return Ok(false);
+    }
+    let _lock = lock_worktree_dir(&dir)?;
     let path = panel_path(&dir, panel_id);
     match fs::remove_file(&path) {
-        Ok(()) => {
-            // Remove empty worktree directory best-effort.
-            let _ = fs::remove_dir(&dir);
-            Ok(true)
-        }
+        Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
     }
@@ -245,10 +262,12 @@ pub fn prune_runs_in(base: &Path, run_ids: &[i64], id_prefix: &str) {
         if !dir.is_dir() {
             continue;
         }
+        let Ok(_lock) = lock_worktree_dir(&dir) else {
+            continue;
+        };
         let Ok(files) = fs::read_dir(&dir) else {
             continue;
         };
-        let mut removed_any = false;
         for file in files.flatten().take(MAX_DIR_ENTRIES) {
             let path = file.path();
             let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
@@ -265,14 +284,9 @@ pub fn prune_runs_in(base: &Path, run_ids: &[i64], id_prefix: &str) {
             let Ok(parsed) = serde_json::from_slice::<WorktreeRailPanel>(&bytes) else {
                 continue;
             };
-            if parsed.run_id.is_some_and(|id| run_ids.contains(&id))
-                && fs::remove_file(&path).is_ok()
-            {
-                removed_any = true;
+            if parsed.run_id.is_some_and(|id| run_ids.contains(&id)) {
+                let _ = fs::remove_file(&path);
             }
-        }
-        if removed_any {
-            let _ = fs::remove_dir(&dir);
         }
     }
 }

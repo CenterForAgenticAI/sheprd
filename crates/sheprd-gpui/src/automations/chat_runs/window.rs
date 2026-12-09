@@ -119,9 +119,24 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Hides the strip of the chat over `pane_id`.
+    /// Hides the strip and rail card of the chat over `pane_id`.
     pub(crate) fn dismiss_chat_automation_run(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        self.automations.chats.runs.remove(pane_id);
+        if let Some(removed) = self.automations.chats.runs.remove(pane_id)
+            && let Some(run_id) = removed.run
+        {
+            self.automations.chats.dismiss(pane_id, run_id);
+        }
+        cx.notify();
+    }
+
+    /// Hides a finished daemon-reported run card on `pane_id`.
+    pub(crate) fn dismiss_pane_automation_run(
+        &mut self,
+        pane_id: &str,
+        run_id: i64,
+        cx: &mut Context<Self>,
+    ) {
+        self.automations.chats.dismiss(pane_id, run_id);
         cx.notify();
     }
 

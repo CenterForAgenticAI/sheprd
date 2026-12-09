@@ -168,26 +168,38 @@ pub(super) fn run_targets_pane(run: &RunSummary, pane: &str) -> bool {
 
 /// Active or newest-per-script recent runs in `status.runs` explicitly
 /// targeting `pane`, excluding `exclude_run` (already shown as the tab's
-/// composer-triggered run).
+/// composer-triggered run) and any user-dismissed run IDs. Running jobs are
+/// always selected before finished jobs fill remaining slots.
 pub(super) fn pane_runs_for_chat<'a>(
     status: &'a Status,
     pane: &str,
     exclude_run: Option<i64>,
+    dismissed: &[i64],
 ) -> Vec<&'a RunSummary> {
-    let mut seen_scripts: HashSet<&str> = HashSet::new();
-    let mut matched: Vec<&RunSummary> = Vec::new();
-    for run in &status.runs {
-        if Some(run.id) == exclude_run || !run_targets_pane(run, pane) {
-            continue;
-        }
-        if run.state == RunState::Running || seen_scripts.insert(run.script.as_str()) {
-            matched.push(run);
-            if matched.len() >= MAX_PANE_RUNS {
-                break;
+    let eligible = |run: &&RunSummary| {
+        Some(run.id) != exclude_run && !dismissed.contains(&run.id) && run_targets_pane(run, pane)
+    };
+    let mut matched: Vec<&RunSummary> = status
+        .runs
+        .iter()
+        .filter(|run| run.state == RunState::Running && eligible(run))
+        .take(MAX_PANE_RUNS)
+        .collect();
+    if matched.len() < MAX_PANE_RUNS {
+        let mut seen_scripts: HashSet<&str> = HashSet::new();
+        for run in status
+            .runs
+            .iter()
+            .filter(|run| run.state != RunState::Running && eligible(run))
+        {
+            if seen_scripts.insert(run.script.as_str()) {
+                matched.push(run);
+                if matched.len() >= MAX_PANE_RUNS {
+                    break;
+                }
             }
         }
     }
-    matched.sort_by_key(|run| run.state != RunState::Running);
     matched
 }
 
@@ -219,7 +231,8 @@ impl SheprdWindow {
             return false;
         };
         let pane_target = automate_pane(&chat.target);
-        if !pane_runs_for_chat(status, &pane_target, None).is_empty() {
+        let dismissed = self.automations.chats.dismissed(&chat.target.pane_id);
+        if !pane_runs_for_chat(status, &pane_target, None, dismissed).is_empty() {
             return true;
         }
         !scheduled_for_chat(status, chat_cwd(chat)).is_empty()
@@ -233,6 +246,7 @@ impl SheprdWindow {
     ) -> Option<Div> {
         let pane_id = &chat.target.pane_id;
         let attached = self.automations.chats.runs.get(pane_id);
+        let dismissed = self.automations.chats.dismissed(pane_id);
         let machine = machine_of(&chat.target.route);
         let status = machine
             .as_ref()
@@ -240,7 +254,14 @@ impl SheprdWindow {
             .and_then(|h| h.status());
         let pane_target = automate_pane(&chat.target);
         let pane_runs = status
-            .map(|status| pane_runs_for_chat(status, &pane_target, attached.and_then(|r| r.run)))
+            .map(|status| {
+                pane_runs_for_chat(
+                    status,
+                    &pane_target,
+                    attached.and_then(|r| r.run),
+                    dismissed,
+                )
+            })
             .unwrap_or_default();
         let scheduled = status
             .map(|status| scheduled_for_chat(status, chat_cwd(chat)))
@@ -350,7 +371,7 @@ impl SheprdWindow {
             }
             if let Some(machine) = &machine {
                 for (idx, run) in pane_runs.iter().enumerate() {
-                    body = body.child(self.render_rail_pane_run(idx, machine, run, cx));
+                    body = body.child(self.render_rail_pane_run(idx, pane_id, machine, run, cx));
                 }
             }
         }
@@ -622,6 +643,7 @@ impl SheprdWindow {
     fn render_rail_pane_run(
         &self,
         index: usize,
+        pane_id: &str,
         machine: &Machine,
         run: &RunSummary,
         cx: &mut Context<Self>,
@@ -662,6 +684,7 @@ impl SheprdWindow {
         let open_path = run.script.clone();
         let run_id = run.id;
         let stop_machine = machine.clone();
+        let pane_dismiss = pane_id.to_owned();
         let active = theme.active;
 
         div()
@@ -711,35 +734,55 @@ impl SheprdWindow {
                             .child(safe_text(&run.name, 80)),
                     )
                     .child(chat_rail_badge(badge, color, small * 0.9))
-                    .when(running, |row| {
-                        row.child(
-                            div()
-                                .id(("chat-rail-automation-pane-stop", index))
-                                .flex_none()
-                                .size(px(18.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(corners::SMALL))
-                                .cursor_pointer()
-                                .hover(move |b| b.bg(rgb(active)))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    cx.stop_propagation();
+                    .child(
+                        div()
+                            .id((
+                                if running {
+                                    "chat-rail-automation-pane-stop"
+                                } else {
+                                    "chat-rail-automation-pane-dismiss"
+                                },
+                                index,
+                            ))
+                            .debug_selector(move || {
+                                if running {
+                                    format!("chat-rail-automation-pane-stop-{index}")
+                                } else {
+                                    format!("chat-rail-automation-pane-dismiss-{index}")
+                                }
+                            })
+                            .flex_none()
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(corners::SMALL))
+                            .cursor_pointer()
+                            .hover(move |b| b.bg(rgb(active)))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                cx.stop_propagation();
+                                if running {
                                     this.automation_action(
                                         &stop_machine,
                                         Action::Stop { run: run_id },
                                         cx,
                                     );
-                                }))
-                                .child(
-                                    svg()
-                                        .path("icons/stop.svg")
-                                        .size(px(10.))
-                                        .text_color(rgb(theme.muted)),
-                                ),
-                        )
-                    }),
+                                } else {
+                                    this.dismiss_pane_automation_run(&pane_dismiss, run_id, cx);
+                                }
+                            }))
+                            .child(
+                                svg()
+                                    .path(if running {
+                                        "icons/stop.svg"
+                                    } else {
+                                        "icons/close.svg"
+                                    })
+                                    .size(px(10.))
+                                    .text_color(rgb(theme.muted)),
+                            ),
+                    ),
             )
             .children(progress_ratio.map(|ratio| {
                 div()

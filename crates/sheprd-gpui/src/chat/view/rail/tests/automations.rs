@@ -159,7 +159,46 @@ fn pane_runs_matches_pane_and_pr_pane_and_excludes_composer_run() {
             ),
         ],
     );
-    let found = pane_runs_for_chat(&status, "pane-a", Some(10));
+    let found = pane_runs_for_chat(&status, "pane-a", Some(10), &[]);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].id, 11);
+
+    // Dismissed run IDs stay excluded.
+    let found_dismissed = pane_runs_for_chat(&status, "pane-a", None, &[10, 11]);
+    assert!(found_dismissed.is_empty());
+}
+
+#[core::prelude::v1::test]
+fn pane_runs_prioritizes_older_running_job_over_newer_finished_jobs() {
+    let mk_run = |id, script: &str, state| RunSummary {
+        id,
+        script: script.into(),
+        name: script.into(),
+        trigger: 0,
+        trigger_name: None,
+        reason: Reason::Manual,
+        scheduled: None,
+        started_at: 1_000 + id,
+        finished_at: (state != RunState::Running).then_some(1_100 + id),
+        state,
+        detail: None,
+        steps: 3,
+        current_step: (state == RunState::Running).then_some(2),
+        agents: 1,
+        tokens: None,
+        input: Some(RunInput::panes(["pane-a".into()])),
+    };
+    // Status lists runs newest-ID first: three finished runs before one older running job.
+    let status = status_with(
+        Vec::new(),
+        vec![
+            mk_run(40, "done-3", RunState::Completed),
+            mk_run(39, "done-2", RunState::Completed),
+            mk_run(38, "done-1", RunState::Completed),
+            mk_run(30, "still-running", RunState::Running),
+        ],
+    );
+    let found = pane_runs_for_chat(&status, "pane-a", None, &[]);
+    let ids: Vec<i64> = found.iter().map(|r| r.id).collect();
+    assert_eq!(ids, [30, 40, 39]);
 }

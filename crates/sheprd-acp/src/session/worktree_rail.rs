@@ -55,6 +55,15 @@ impl Watcher {
         self.next_poll
     }
 
+    /// Reloads panels unconditionally from disk (refreshing the watcher's
+    /// fingerprint), used when the session replaces its transcript on agent
+    /// switch or restart.
+    pub(super) fn reload(&mut self) -> Option<Vec<WorktreeRailPanel>> {
+        let base = self.base.as_ref()?;
+        self.fingerprint = worktree_rail::fingerprint_in(base, &self.root);
+        Some(worktree_rail::list_in(base, &self.root).unwrap_or_default())
+    }
+
     /// Checks for directory changes when due; returns `Some(panels)` only when
     /// the directory fingerprint changed since the last check.
     pub(super) fn poll(&mut self, now: Instant) -> Option<Vec<WorktreeRailPanel>> {

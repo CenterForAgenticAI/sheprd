@@ -842,12 +842,66 @@ impl Call {
                 vec![("prompt", prompt.as_str())]
             }
             Step::Notify { text } if shorten(text, 60) != *text => vec![("text", text.as_str())],
+            Step::RailPanel { panel, .. } => rail_panel_full_texts(panel),
             Step::Sh { command } if shorten(command, 60) != *command => {
                 vec![("command", command.as_str())]
             }
             _ => Vec::new(),
         }
     }
+}
+
+fn push_rail_action<'a>(
+    out: &mut Vec<(&'static str, &'a str)>,
+    action: &'a sheprd_chat_protocol::RailAction,
+) {
+    use sheprd_chat_protocol::RailAction;
+    match action {
+        RailAction::Draft { prompt } => out.push(("draft action", prompt.as_str())),
+        RailAction::Send { prompt } => out.push(("send action", prompt.as_str())),
+        RailAction::OpenUrl { url } => out.push(("open url", url.as_str())),
+        RailAction::Copy { text } => out.push(("copy action", text.as_str())),
+    }
+}
+
+fn rail_panel_full_texts(panel: &sheprd_chat_protocol::RailPanel) -> Vec<(&'static str, &str)> {
+    use sheprd_chat_protocol::RailComponent;
+    let mut texts = Vec::new();
+    if shorten(&panel.title, 48) != panel.title {
+        texts.push(("title", panel.title.as_str()));
+    }
+    for component in &panel.body {
+        match component {
+            RailComponent::Text { text, .. } => texts.push(("text", text.as_str())),
+            RailComponent::Callout { title, text, .. } => {
+                if let Some(title) = title {
+                    texts.push(("callout title", title.as_str()));
+                }
+                texts.push(("callout", text.as_str()));
+            }
+            RailComponent::Actions { buttons } => {
+                for button in buttons {
+                    push_rail_action(&mut texts, &button.action);
+                }
+            }
+            RailComponent::List { items, .. } => {
+                for item in items {
+                    if let Some(action) = &item.action {
+                        push_rail_action(&mut texts, action);
+                    }
+                }
+            }
+            RailComponent::Kv { rows } => {
+                for row in rows {
+                    if let Some(url) = &row.url {
+                        texts.push(("link", url.as_str()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    texts
 }
 
 /// The first line of `text`, at most `limit` characters.

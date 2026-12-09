@@ -293,16 +293,34 @@ impl ChatRun {
     }
 }
 
-/// Each chat's Run scope and last run, by the chat's key in the window.
+/// Most dismissed run IDs remembered per chat pane so cleared cards stay hidden.
+const MAX_DISMISSED: usize = 64;
+
+/// Each chat's Run scope, last run, and dismissed run IDs, by the chat's key in the window.
 #[derive(Default)]
 pub(crate) struct ChatRuns {
     pub(crate) scope: HashMap<String, Scope>,
     pub(crate) runs: HashMap<String, ChatRun>,
+    pub(crate) dismissed: HashMap<String, Vec<i64>>,
 }
 
 impl ChatRuns {
     pub(crate) fn scope(&self, pane: &str) -> Scope {
         self.scope.get(pane).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn dismiss(&mut self, pane: &str, run_id: i64) {
+        let list = self.dismissed.entry(pane.to_owned()).or_default();
+        if !list.contains(&run_id) {
+            if list.len() >= MAX_DISMISSED {
+                list.remove(0);
+            }
+            list.push(run_id);
+        }
+    }
+
+    pub(crate) fn dismissed(&self, pane: &str) -> &[i64] {
+        self.dismissed.get(pane).map_or(&[], Vec::as_slice)
     }
 }
 

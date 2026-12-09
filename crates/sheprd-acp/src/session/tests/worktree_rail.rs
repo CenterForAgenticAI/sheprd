@@ -133,3 +133,102 @@ fn sibling_chats_in_same_worktree_share_panels_and_see_automation_updates() {
         "security-findings"
     );
 }
+
+#[test]
+fn worktree_rail_change_size_counts_panel_payload_bytes() {
+    let body_text = "x".repeat(8 * 1024);
+    let panel = WorktreeRailPanel {
+        panel: RailPanel {
+            id: "findings".into(),
+            title: "Findings".into(),
+            icon: None,
+            badge: None,
+            pinned: false,
+            below_header: None,
+            body: vec![RailComponent::Text {
+                text: body_text.clone(),
+                tone: RailTone::Normal,
+                bold: false,
+                mono: false,
+            }],
+        },
+        source: RailSource::Agent,
+        owner: Some("security-audit".into()),
+        run_id: None,
+        updated_at: Some(1),
+    };
+    let size = change_size(&Change::WorktreeRailPanels {
+        panels: vec![panel],
+    });
+    assert!(
+        size >= body_text.len(),
+        "expected change_size ({size}) to account for panel payload ({})",
+        body_text.len()
+    );
+}
+
+#[test]
+fn worktree_rail_panels_survive_agent_switch() {
+    let dir = TempDir::new().unwrap();
+    let wt = dir.path().join("wt");
+    std::fs::create_dir_all(wt.join(".git")).unwrap();
+    let store_dir = dir.path().join("worktree-rail");
+
+    let findings =
+        sample_worktree_panel("security-findings", "Security Findings", RailSource::Agent);
+    let wt_root = sheprd_chat_protocol::worktree_rail::resolve_worktree_root(&wt);
+    upsert_in(&store_dir, &wt_root, &findings).unwrap();
+
+    let mut cfg = config();
+    cfg.cwd = wt;
+    cfg.agent = "Gemini".into();
+    cfg.choices = Some(vec![Agent::Claude, Agent::Gemini]);
+    cfg.harness = Some(Agent::Gemini);
+    let mut harness = harness_with(cfg);
+    harness.session.keep_worktree_rail(store_dir);
+    harness.session.start();
+    let init = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init, json!({"protocolVersion": 1, "agentCapabilities": {}}));
+    let new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.respond(new, json!({"sessionId": "g1"}));
+    assert_eq!(harness.session.transcript().worktree_rail_panels.len(), 1);
+
+    let (tx, rx) = bounded(16);
+    harness.session.handle(Input::Attach(Attach {
+        conn: ConnId(1),
+        local: false,
+        outbox: tx,
+        since: None,
+    }));
+    let _ = rx.try_iter().count();
+
+    let cmd_id = CommandId::random();
+    harness.session.handle(Input::Command {
+        command: Command::SwitchAgent {
+            agent: Agent::Claude,
+            model: None,
+            when_idle: false,
+        },
+        conn: ConnId(1),
+        id: cmd_id,
+    });
+
+    assert_eq!(harness.session.transcript().worktree_rail_panels.len(), 1);
+    assert_eq!(
+        harness.session.transcript().worktree_rail_panels[0]
+            .panel
+            .id,
+        "security-findings"
+    );
+    let snapshot_kept = rx.try_iter().any(|msg| match msg {
+        ServerMessage::Snapshot { transcript, .. } => {
+            transcript.worktree_rail_panels.len() == 1
+                && transcript.worktree_rail_panels[0].panel.id == "security-findings"
+        }
+        _ => false,
+    });
+    assert!(
+        snapshot_kept,
+        "replacement Snapshot after agent switch must preserve worktree_rail_panels"
+    );
+}

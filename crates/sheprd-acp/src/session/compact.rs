@@ -7,7 +7,10 @@
 //! Clipping finished tools' text keeps the conversation's shape for much
 //! longer; whole entries are dropped only once that is not enough.
 
-use sheprd_chat_protocol::{Change, Draft, Entry, EntryKind, ToolContent, ToolStatus};
+use sheprd_chat_protocol::{
+    Change, Draft, Entry, EntryKind, RailAction, RailBadge, RailCell, RailCheckItem, RailComponent,
+    RailMetric, RailPanel, RailProgress, ToolContent, ToolStatus, WorktreeRailPanel,
+};
 
 use super::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT};
 
@@ -136,6 +139,133 @@ pub(super) fn change_size(change: &Change) -> usize {
         | Change::Draft {
             draft: Draft { text, .. },
         } => text.len(),
+        Change::RailPanelUpsert { panel } => 64usize.saturating_add(rail_panel_size(panel)),
+        Change::WorktreeRailPanels { panels } => {
+            64usize.saturating_add(panels.iter().map(worktree_rail_panel_size).sum::<usize>())
+        }
         _ => 64,
     }
+}
+
+fn opt_str_len(value: &Option<String>) -> usize {
+    value.as_ref().map_or(0, String::len)
+}
+
+fn badge_size(badge: &Option<RailBadge>) -> usize {
+    badge.as_ref().map_or(0, |b| b.text.len() + 16)
+}
+
+fn action_size(action: &RailAction) -> usize {
+    match action {
+        RailAction::Draft { prompt } | RailAction::Send { prompt } => prompt.len() + 16,
+        RailAction::OpenUrl { url } => url.len() + 16,
+        RailAction::Copy { text } => text.len() + 16,
+    }
+}
+
+fn progress_size(progress: &RailProgress) -> usize {
+    32 + opt_str_len(&progress.id)
+        + opt_str_len(&progress.label)
+        + opt_str_len(&progress.caption)
+        + progress
+            .segments
+            .iter()
+            .map(|seg| seg.label.len() + 16)
+            .sum::<usize>()
+}
+
+fn metric_size(metric: &RailMetric) -> usize {
+    24 + metric.label.len() + metric.value.len() + opt_str_len(&metric.delta)
+}
+
+fn check_item_size(item: &RailCheckItem) -> usize {
+    24 + item.id.len() + item.label.len() + opt_str_len(&item.detail) + badge_size(&item.badge)
+}
+
+fn component_size(component: &RailComponent) -> usize {
+    match component {
+        RailComponent::Text { text, .. } => 24 + text.len(),
+        RailComponent::Progress(progress) => progress_size(progress),
+        RailComponent::Score {
+            id, label, hint, ..
+        } => 24 + opt_str_len(id) + opt_str_len(label) + opt_str_len(hint),
+        RailComponent::StatStrip { items } => items
+            .iter()
+            .map(|s| 16 + opt_str_len(&s.icon) + s.label.len())
+            .sum(),
+        RailComponent::Checklist { id, items } => {
+            16 + opt_str_len(id) + items.iter().map(check_item_size).sum::<usize>()
+        }
+        RailComponent::List { id, items } => {
+            16 + opt_str_len(id)
+                + items
+                    .iter()
+                    .map(|item| {
+                        24 + item.title.len()
+                            + opt_str_len(&item.subtitle)
+                            + opt_str_len(&item.value)
+                            + badge_size(&item.badge)
+                            + item.action.as_ref().map_or(0, action_size)
+                    })
+                    .sum::<usize>()
+        }
+        RailComponent::Grid { items, .. } => 16 + items.iter().map(metric_size).sum::<usize>(),
+        RailComponent::Metric(metric) => metric_size(metric),
+        RailComponent::Kv { rows } => rows
+            .iter()
+            .map(|row| {
+                24 + row.key.len()
+                    + row.value.len()
+                    + opt_str_len(&row.url)
+                    + badge_size(&row.badge)
+            })
+            .sum(),
+        RailComponent::Callout { title, text, .. } => 24 + opt_str_len(title) + text.len(),
+        RailComponent::Group {
+            id,
+            title,
+            badge,
+            items,
+            ..
+        } => {
+            24 + opt_str_len(id)
+                + title.len()
+                + badge_size(badge)
+                + items.iter().map(check_item_size).sum::<usize>()
+        }
+        RailComponent::Choice { id, options, value } => {
+            24 + id.len() + options.iter().map(String::len).sum::<usize>() + opt_str_len(value)
+        }
+        RailComponent::Toggle { id, label, .. } => 24 + id.len() + label.len(),
+        RailComponent::Actions { buttons } => buttons
+            .iter()
+            .map(|btn| 16 + btn.label.len() + action_size(&btn.action))
+            .sum(),
+        RailComponent::Table { columns, rows } => {
+            24 + columns.iter().map(String::len).sum::<usize>()
+                + rows
+                    .iter()
+                    .flat_map(|row| row.iter())
+                    .map(|cell| match cell {
+                        RailCell::Text(text) => 8 + text.len(),
+                        RailCell::Badge(badge) => 16 + badge.text.len(),
+                    })
+                    .sum::<usize>()
+        }
+        RailComponent::Log { lines } => lines.iter().map(|line| 16 + line.text.len()).sum(),
+        RailComponent::Divider => 16,
+    }
+}
+
+fn rail_panel_size(panel: &RailPanel) -> usize {
+    64 + panel.id.len()
+        + panel.title.len()
+        + opt_str_len(&panel.icon)
+        + badge_size(&panel.badge)
+        + panel.below_header.as_ref().map_or(0, progress_size)
+        + panel.body.iter().map(component_size).sum::<usize>()
+}
+
+fn worktree_rail_panel_size(entry: &WorktreeRailPanel) -> usize {
+    32 + opt_str_len(&entry.owner) + rail_panel_size(&entry.panel)
 }

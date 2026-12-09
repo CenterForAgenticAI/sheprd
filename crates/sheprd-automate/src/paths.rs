@@ -47,7 +47,11 @@ impl Paths {
                 .and_then(|name| name.to_str())
                 .filter(|name| *name == "herdr-automate")
                 .and_then(|_| state.parent().map(worktree_rail_from_state_root))
-                .or_else(sheprd_chat_protocol::worktree_rail::worktree_rail_dir);
+                .or_else(|| {
+                    sheprd_chat_protocol::worktree_rail::worktree_rail_dir_with(|name| {
+                        var(name).map(PathBuf::into_os_string)
+                    })
+                });
             return Ok(Self {
                 state,
                 config,
@@ -60,11 +64,14 @@ impl Paths {
         let home = var("HOME")
             .or_else(|| var("USERPROFILE"))
             .ok_or(Error::NoHome)?;
+        let worktree_rail = sheprd_chat_protocol::worktree_rail::worktree_rail_dir_with(|name| {
+            var(name).map(PathBuf::into_os_string)
+        });
         if cfg!(windows) {
             let local = var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
             let roaming = var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming"));
             return Ok(Self {
-                worktree_rail: Some(worktree_rail_from_state_root(&local)),
+                worktree_rail,
                 state: local.join("herdr-automate"),
                 config: roaming.join("herdr-automate"),
             });
@@ -72,7 +79,7 @@ impl Paths {
         let state = var("XDG_STATE_HOME").unwrap_or_else(|| home.join(".local").join("state"));
         let config = var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
         Ok(Self {
-            worktree_rail: Some(worktree_rail_from_state_root(&state)),
+            worktree_rail,
             state: state.join("herdr-automate"),
             config: config.join("herdr-automate"),
         })

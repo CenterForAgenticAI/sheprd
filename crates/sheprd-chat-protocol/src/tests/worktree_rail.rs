@@ -166,3 +166,42 @@ fn transcript_applies_worktree_rail_panels_change_and_rejects_overflow() {
     let decoded: Command = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, cmd);
 }
+
+#[test]
+fn concurrent_upserts_enforce_max_worktree_panel_limit() {
+    let dir = TempDir::new().unwrap();
+    let base = dir.path().join("store");
+    let wt = dir.path().join("wt");
+    fs::create_dir_all(&wt).unwrap();
+
+    for idx in 0..(MAX_WORKTREE_RAIL_PANELS - 1) {
+        let panel = entry(&format!("base-{idx}"), "Base", RailSource::Agent);
+        upsert_in(&base, &wt, &panel).unwrap();
+    }
+
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+    let mut handles = Vec::new();
+    for idx in 0..4 {
+        let base = base.clone();
+        let wt = wt.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let panel = entry(&format!("racer-{idx}"), "Racer", RailSource::Agent);
+            barrier.wait();
+            upsert_in(&base, &wt, &panel)
+        }));
+    }
+
+    let mut ok_count = 0usize;
+    let mut limit_count = 0usize;
+    for handle in handles {
+        match handle.join().unwrap() {
+            Ok(()) => ok_count += 1,
+            Err(StoreError::Limit) => limit_count += 1,
+            Err(other) => panic!("unexpected upsert error: {other}"),
+        }
+    }
+    assert_eq!(ok_count, 1);
+    assert_eq!(limit_count, 3);
+    assert_eq!(list_in(&base, &wt).unwrap().len(), MAX_WORKTREE_RAIL_PANELS);
+}

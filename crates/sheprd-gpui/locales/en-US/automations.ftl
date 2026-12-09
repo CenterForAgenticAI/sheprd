@@ -60,6 +60,10 @@ automations-sample-nightly-ci-name = Nightly main CI fixer
 automations-sample-nightly-ci-category = Validation
 automations-sample-nightly-ci-schedule = mon-fri at 03:00
 automations-sample-nightly-ci-description = Fast-forwards main on weekday nights, runs the repository's validation command, and starts an agent chat in a fresh worktree with the failure tail whenever validation fails.
+automations-sample-security-check-name = Security check with worktree findings
+automations-sample-security-check-category = Security
+automations-sample-security-check-schedule = from a space or chat
+automations-sample-security-check-description = Runs on a selected space (or from any chat in the worktree). Displays a progress bar in the worktree's ACP right pane while opening a Claude chat tab that audits the branch for security issues and publishes findings to the shared worktree rail panel.
 automations-enable = Enable automations
 # $version is sheprd-automate's version, such as 0.4.2.
 automations-update-to = Update to { $version }
