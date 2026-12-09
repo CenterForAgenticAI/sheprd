@@ -80,8 +80,9 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
-import org.sheprd.remote.ui.components.AgentBadgeIcon
-import org.sheprd.remote.ui.components.RepositoryAvatar
+import org.sheprd.remote.ui.design.AgentIcon
+import org.sheprd.remote.ui.design.RepositoryAvatar
+import org.sheprd.remote.ui.design.Tokens
 
 internal data class FolderDisplay(
     val path: String,
@@ -534,7 +535,7 @@ private fun WorktreeTagPill(repo: String? = null) {
                 Icons.Default.AccountTree,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(11.dp),
+                modifier = Modifier.size(Tokens.Icon.xs),
             )
             Text(
                 repo ?: "worktree",
@@ -588,7 +589,7 @@ private fun AgentChoiceGrid(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            AgentBadgeIcon(agent = agent.id, status = Home.AgentStatus.IDLE, size = 30.dp)
+                            AgentIcon(agent = agent.id)
                             Text(
                                 agent.name,
                                 style = MaterialTheme.typography.labelMedium,

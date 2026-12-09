@@ -1,11 +1,6 @@
-package org.sheprd.remote.ui.components
+package org.sheprd.remote.ui.design
 
-import android.database.ContentObserver
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,22 +15,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MarkChatRead
-import androidx.compose.material.icons.filled.MarkChatUnread
-import androidx.compose.material.icons.filled.Pending
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarOutline
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MarkChatRead
+import androidx.compose.material.icons.rounded.MarkChatUnread
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -44,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -58,7 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,88 +66,8 @@ import org.sheprd.model.Home
 import org.sheprd.model.PlacePart
 import org.sheprd.model.RowText
 import org.sheprd.model.TerminalItem
+import org.sheprd.remote.ui.components.relativeTimeLabel
 import org.sheprd.remote.ui.theme.SheprdColors
-
-private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled"
-
-/**
- * Observes Android's system Color Correction accessibility setting so status
- * rails can swap to distinct shapes when color alone should not be relied on.
- */
-@Composable
-fun rememberDifferentiateWithoutColor(): Boolean {
-    val context = LocalContext.current
-    fun read(): Boolean = runCatching {
-        Settings.Secure.getInt(context.contentResolver, DALTONIZER_ENABLED, 0) == 1
-    }.getOrDefault(false)
-
-    var enabled by remember { mutableStateOf(read()) }
-    DisposableEffect(context) {
-        val resolver = context.contentResolver
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                enabled = read()
-            }
-        }
-        runCatching {
-            resolver.registerContentObserver(Settings.Secure.getUriFor(DALTONIZER_ENABLED), false, observer)
-        }
-        onDispose {
-            runCatching { resolver.unregisterContentObserver(observer) }
-        }
-    }
-    return enabled
-}
-
-/**
- * Slim leading status rail on an agent row: red when it needs you, amber while
- * working, teal when done, and hidden while idle or unknown. Draws distinct
- * symbols instead of a bare capsule when Color Correction is enabled.
- */
-@Composable
-fun StatusRail(
-    status: Home.AgentStatus,
-    asking: Boolean = false,
-    differentiateWithoutColor: Boolean = rememberDifferentiateWithoutColor(),
-    modifier: Modifier = Modifier,
-) {
-    val shown = RowText.railStatus(status, asking) ?: return
-    val color = SheprdColors.statusColor(shown)
-    if (differentiateWithoutColor) {
-        val icon = when (shown) {
-            Home.AgentStatus.BLOCKED -> Icons.Default.Error
-            Home.AgentStatus.WORKING -> Icons.Default.Pending
-            Home.AgentStatus.DONE -> Icons.Default.CheckCircle
-            Home.AgentStatus.IDLE, Home.AgentStatus.UNKNOWN -> return
-        }
-        Icon(
-            imageVector = icon,
-            contentDescription = shown.label,
-            tint = color,
-            modifier = modifier.size(12.dp),
-        )
-    } else {
-        Box(
-            modifier = modifier
-                .width(3.5.dp)
-                .clip(RoundedCornerShape(50))
-                .background(color)
-                .semantics { contentDescription = shown.label },
-        )
-    }
-}
-
-/** Compact unread dot paired with a row's trailing timestamp. */
-@Composable
-fun InlineUnreadDot(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(7.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary)
-            .semantics { contentDescription = "Unread" },
-    )
-}
 
 /** Live elapsed turn timer for a working chat row. */
 @Composable
@@ -298,7 +206,7 @@ private fun IconPrefixedPreview(
                 imageVector = icon,
                 contentDescription = null,
                 tint = color,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(Tokens.Icon.xs),
             )
         },
     )
@@ -417,8 +325,8 @@ fun ChatAgentRow(
     val hasMenu = onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
     val detail = RowText.chatDetail(item)
     val detailIcon = when (detail.kind) {
-        ChatDetailKind.SUMMARY -> Icons.Default.AutoAwesome
-        ChatDetailKind.SUMMARY_FAILED -> Icons.Default.Warning
+        ChatDetailKind.SUMMARY -> Icons.Rounded.AutoAwesome
+        ChatDetailKind.SUMMARY_FAILED -> Icons.Rounded.Warning
         ChatDetailKind.PLAIN -> null
     }
     val previewColor = if (item.unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
@@ -496,7 +404,7 @@ fun ChatAgentRow(
                         text = { Text(if (item.favorite) "Remove from Favorites" else "Add to Favorites") },
                         leadingIcon = {
                             Icon(
-                                if (item.favorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                if (item.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                 contentDescription = null,
                                 tint = if (item.favorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -510,7 +418,7 @@ fun ChatAgentRow(
                 if (onSummarize != null) {
                     DropdownMenuItem(
                         text = { Text("Summarize") },
-                        leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
                         onClick = {
                             menuOpen = false
                             onSummarize()
@@ -522,7 +430,7 @@ fun ChatAgentRow(
                         text = { Text(if (item.unread) "Mark as Read" else "Mark as Unread") },
                         leadingIcon = {
                             Icon(
-                                if (item.unread) Icons.Default.MarkChatRead else Icons.Default.MarkChatUnread,
+                                if (item.unread) Icons.Rounded.MarkChatRead else Icons.Rounded.MarkChatUnread,
                                 contentDescription = null,
                             )
                         },
@@ -535,7 +443,7 @@ fun ChatAgentRow(
                 if (showsWorkspace && onOpenWorkspace != null) {
                     DropdownMenuItem(
                         text = { Text("Open workspace") },
-                        leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null) },
                         onClick = {
                             menuOpen = false
                             onOpenWorkspace()
@@ -619,7 +527,7 @@ fun TerminalAgentRow(
             }
 
             IconPrefixedPreview(
-                icon = Icons.Default.Terminal,
+                icon = Icons.Rounded.Terminal,
                 text = preview,
                 color = previewColor,
                 maxLines = detailLines,
@@ -643,7 +551,7 @@ fun TerminalAgentRow(
                         text = { Text(if (item.favorite) "Remove from Favorites" else "Add to Favorites") },
                         leadingIcon = {
                             Icon(
-                                if (item.favorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                if (item.favorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                 contentDescription = null,
                                 tint = if (item.favorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -657,7 +565,7 @@ fun TerminalAgentRow(
                 if (showsWorkspace && onOpenWorkspace != null) {
                     DropdownMenuItem(
                         text = { Text("Open workspace") },
-                        leadingIcon = { Icon(Icons.Default.Layers, contentDescription = null) },
+                        leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null) },
                         onClick = {
                             menuOpen = false
                             onOpenWorkspace()

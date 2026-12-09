@@ -96,15 +96,15 @@ import org.sheprd.model.TerminalItem
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineState
-import org.sheprd.remote.ui.components.ChatAgentRow
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
 import org.sheprd.remote.ui.components.MachineStatusBadge
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.TagPill
-import org.sheprd.remote.ui.components.TerminalAgentRow
-import org.sheprd.remote.ui.components.UncommittedMark
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.ChatAgentRow
+import org.sheprd.remote.ui.design.PullRequestPill
+import org.sheprd.remote.ui.design.TagPill
+import org.sheprd.remote.ui.design.TerminalAgentRow
+import org.sheprd.remote.ui.design.UncommittedMark
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @Immutable

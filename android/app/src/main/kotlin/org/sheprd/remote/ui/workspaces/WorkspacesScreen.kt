@@ -87,15 +87,15 @@ import org.sheprd.remote.ui.components.FleetOfferCard
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
 import org.sheprd.remote.ui.components.MachineStatusBadge
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.RepositoryAvatar
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
-import org.sheprd.remote.ui.components.TagPill
-import org.sheprd.remote.ui.components.UncommittedMark
-import org.sheprd.remote.ui.components.UnopenedPrPill
-import org.sheprd.remote.ui.components.WorkspaceStatusMark
 import org.sheprd.remote.ui.components.shouldShowOfferCard
+import org.sheprd.remote.ui.design.PullRequestPill
+import org.sheprd.remote.ui.design.RepositoryAvatar
+import org.sheprd.remote.ui.design.TagPill
+import org.sheprd.remote.ui.design.UncommittedMark
+import org.sheprd.remote.ui.design.UnopenedPrPill
+import org.sheprd.remote.ui.design.WorkspaceMark
 
 private val CardTopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 private val CardBottomShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
@@ -803,7 +803,7 @@ private fun WorkspaceRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        WorkspaceStatusMark(ws)
+        WorkspaceMark(ws)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (showBranch) ws.branch!! else ws.label,

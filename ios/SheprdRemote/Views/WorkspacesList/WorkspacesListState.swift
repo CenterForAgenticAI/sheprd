@@ -402,7 +402,7 @@ final class WorkspacesStyle {
         outdatedIcon = art.painted("arrow.up.circle", font: machineTitle, color: .systemOrange)
         banIcon = art.painted("nosign", font: counts, color: .systemRed)
         uncommittedImage = Self.makeUncommitted(traits: traits)
-        onlineDot = Self.makeCircle(diameter: 8, fill: .systemGreen, stroke: nil, traits: traits)
+        onlineDot = Self.makeCircle(diameter: Tokens.Size.unreadDot, fill: UIColor(Home.AgentStatus.idle.color), stroke: nil, traits: traits)
 
         let vPad: CGFloat = 11
         let titleH = ceil(title.lineHeight)
@@ -435,11 +435,11 @@ final class WorkspacesStyle {
     }
 
     func pullRequestPill(_ pr: Home.PullRequest) -> UIImage {
-        art.pill("#\(pr.number)", font: pillFont, color: UIColor(pr.tone.color), horizontal: 7, vertical: 2)
+        art.pill("#\(pr.number)", font: pillFont, color: UIColor(pr.tone.color), horizontal: Tokens.Space.m, vertical: 2, symbol: pr.tone.symbol)
     }
 
     func unopenedPill() -> UIImage {
-        art.pill("+PR", font: pillFont, color: .systemYellow, horizontal: 7, vertical: 2)
+        art.pill("+PR", font: pillFont, color: UIColor(Home.PullRequest.Tone.waiting.color), horizontal: Tokens.Space.m, vertical: 2)
     }
 
     func tagPill(_ tag: String) -> UIImage {
@@ -555,7 +555,7 @@ final class WorkspacesStyle {
     private static func makeUncommitted(traits: UITraitCollection, side: CGFloat = 20) -> UIImage {
         let format = UIGraphicsImageRendererFormat(for: traits)
         format.opaque = false
-        let yellow = UIColor.systemYellow.resolvedColor(with: traits)
+        let yellow = UIColor(Home.PullRequest.Tone.waiting.color).resolvedColor(with: traits)
         let config = UIImage.SymbolConfiguration(pointSize: side * 0.55, weight: .semibold)
         let pencil = UIImage(systemName: "pencil", withConfiguration: config)
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in

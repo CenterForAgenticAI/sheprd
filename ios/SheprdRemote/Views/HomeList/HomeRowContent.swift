@@ -63,7 +63,15 @@ final class HomeRowContent {
         var color: UIColor {
             switch self {
             case let .pullRequest(_, tone): UIColor(tone.color)
-            case .unopened: .systemYellow
+            case .unopened: UIColor(Home.PullRequest.Tone.waiting.color)
+            }
+        }
+
+        /// The state's glyph before the number, as `PullRequestPill` draws it.
+        var symbol: String? {
+            switch self {
+            case let .pullRequest(_, tone): tone.symbol
+            case .unopened: nil
             }
         }
     }
@@ -465,11 +473,11 @@ struct HomeRowLayout {
 
     @MainActor
     static func pill(_ pill: HomeRowContent.Pill, _ style: HomeRowStyle) -> UIImage {
-        style.art.pill(pill.text, font: style.pill, color: pill.color, horizontal: 7, vertical: pillVertical)
+        style.art.pill(pill.text, font: style.pill, color: pill.color, horizontal: Tokens.Space.m, vertical: pillVertical, symbol: pill.symbol)
     }
 
     @MainActor
     static func tag(_ tag: String, _ style: HomeRowStyle) -> UIImage {
-        style.art.pill(tag, font: style.tag, color: UIColor(RepositoryAvatar.tint(tag.lowercased())), horizontal: 8, vertical: 3)
+        style.art.pill(tag, font: style.tag, color: UIColor(RepositoryAvatar.tint(tag.lowercased())), horizontal: Tokens.Space.m, vertical: 3)
     }
 }

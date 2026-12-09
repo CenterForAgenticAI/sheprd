@@ -32,8 +32,8 @@ import androidx.compose.ui.unit.dp
 import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatItem
 import org.sheprd.model.TerminalItem
-import org.sheprd.remote.ui.components.ChatAgentRow
-import org.sheprd.remote.ui.components.TerminalAgentRow
+import org.sheprd.remote.ui.design.ChatAgentRow
+import org.sheprd.remote.ui.design.TerminalAgentRow
 import org.sheprd.remote.ui.theme.SheprdColors
 
 internal enum class GroupRowPosition {

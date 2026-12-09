@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.settings
 
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -71,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,12 +83,23 @@ import org.sheprd.model.AppAppearance
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.ProviderUsageSummary
 import org.sheprd.remote.BuildConfig
+import org.sheprd.remote.MainActivity
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.push.PushUiState
 import org.sheprd.remote.ui.components.ScrollToTopEffect
+import org.sheprd.remote.ui.design.SettingsBannerCard
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsNavRow
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsStatusPill
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.catalog.CatalogIcon
 import org.sheprd.remote.ui.theme.SheprdColors
 
 enum class SettingsPage(val title: String) {
@@ -493,7 +506,7 @@ private fun SettingsHubPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(
+                            SettingsIconTile(
                                 icon = Icons.Rounded.Palette,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -547,8 +560,8 @@ private fun SettingsHubPage(
                     SettingsSwitchRow(
                         icon = Icons.Rounded.AutoAwesome,
                         tint = MaterialTheme.colorScheme.tertiary,
-                        title = "Material You Dynamic Color",
-                        subtitle = "Adapts app colors to your Android wallpaper.",
+                        title = "Use Wallpaper Colors",
+                        subtitle = "Replaces Sheprd's colors with ones from your wallpaper.",
                         checked = settings.dynamicColor,
                         position = SettingsItemPosition.MIDDLE,
                         onCheckedChange = { on -> onUpdate { it.copy(dynamicColor = on) } },
@@ -577,7 +590,7 @@ private fun SettingsHubPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(
+                            SettingsIconTile(
                                 icon = Icons.Rounded.OpenInBrowser,
                                 tint = SettingsAccents.Links,
                             )
@@ -614,6 +627,29 @@ private fun SettingsHubPage(
             }
         }
 
+        if (BuildConfig.DEBUG) {
+            item(key = "sec_debug_catalog") {
+                val context = LocalContext.current
+                SettingsSectionHeader(title = "Debug")
+                SettingsExpressiveGroup {
+                    SettingsNavRow(
+                        icon = CatalogIcon,
+                        tint = MaterialTheme.colorScheme.primary,
+                        title = "Design Catalog",
+                        subtitle = "Every design component and specimen screen",
+                        position = SettingsItemPosition.SINGLE,
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, MainActivity::class.java)
+                                    .putExtra(MainActivity.EXTRA_CATALOG, true)
+                                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
         item(key = "sec_privacy_about") {
             SettingsSectionHeader(title = "Security & About")
             SettingsExpressiveGroup {
@@ -635,7 +671,7 @@ private fun SettingsHubPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(
+                        SettingsIconTile(
                             icon = Icons.Rounded.Info,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

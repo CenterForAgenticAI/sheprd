@@ -114,20 +114,6 @@ struct SettingsView: View {
     }
 }
 
-/// A row icon in a colored rounded square, as the system's Settings draws.
-struct SettingsIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(color, in: RoundedRectangle(cornerRadius: 7))
-            .accessibilityHidden(true)
-    }
-}
 
 /// One of the hub's rows: an icon, a title, a value, and the page it opens.
 private struct SettingsLink: View {

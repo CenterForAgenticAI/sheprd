@@ -300,6 +300,16 @@ check-i18n:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_check_i18n.py
     python3 scripts/check-i18n.py
 
+# Fail when the generated mobile design tokens differ from
+# design/mobile-tokens.json (docs/mobile-design-system.md).
+check-mobile-tokens:
+    PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_mobile_tokens.py
+    python3 scripts/mobile-tokens.py --check
+
+# Regenerate the iOS and Android design tokens from design/mobile-tokens.json.
+mobile-tokens:
+    python3 scripts/mobile-tokens.py
+
 # Sort every `keep-sorted start`/`end` region in place.
 sort:
     python3 scripts/check-sorted.py --fix
@@ -361,6 +371,12 @@ ios-ota: ios-fleet-ffi
 # Render the native screen mockups in a headless simulator.
 ios-mockups appearance="dark" round="2":
     ios/Mockups/render.sh {{appearance}} {{round}}
+
+# Screenshot every Design Catalog page, dark and light, on an iOS simulator
+# and a running Android emulator (docs/mobile-design-system.md).
+mobile-catalog-shots:
+    sh ios/tools/catalog-shots.sh
+    bash android/tools/catalog-shots.sh
 
 # The Android app (android/README.md).
 android-fleet-ffi:
@@ -486,7 +502,7 @@ test-push-relay-deploy:
 test-relays:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_relays.py
 
-ci: format-check check-file-size check-sorted check-i18n check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays
+ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays
 
 # Tools are listed in scripts/setup-ci.sh; Docker for lint-linux is only checked.
 # Install the tools local CI-equivalent runs need, on macOS or Ubuntu.
