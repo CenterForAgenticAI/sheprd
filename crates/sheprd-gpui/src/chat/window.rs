@@ -140,6 +140,7 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
+        let monitors = self.running_monitor_counts();
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
         let mut changed = self.chats.reconcile_prioritized(
@@ -173,6 +174,10 @@ impl SheprdWindow {
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
         self.flush_chat_cache_writes(now, cx);
+        let flushed_uses = self.chats.take_flushed_shortcut_uses();
+        if !flushed_uses.is_empty() {
+            crate::text_shortcuts::Store::record_uses(cx, &flushed_uses);
+        }
         changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
@@ -333,6 +338,11 @@ impl SheprdWindow {
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
         changed |= self.poll_chat_rail(window, cx);
+        // Running-monitor counts feed the cached sidebar's workspace rows,
+        // which a terminal-only redraw deliberately skips.
+        if self.running_monitor_counts() != monitors {
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
+        }
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.
         if changed {
@@ -941,7 +951,16 @@ impl SheprdWindow {
             Ok(_) => {
                 pane.error = None;
                 pane.attachments.clear();
+                if pane.menu == Some(chats::Menu::Shortcuts) {
+                    pane.menu = None;
+                    pane.menu_search = None;
+                    pane.shortcuts.set(false, crate::motion::now(), false);
+                }
+                let used = std::mem::take(&mut pane.pending_shortcut_uses);
                 input.update(cx, |input, cx| input.clear(cx));
+                if !used.is_empty() {
+                    crate::text_shortcuts::Store::record_uses(cx, &used);
+                }
             }
             Err(error) => pane.error = Some(error.localize()),
         }

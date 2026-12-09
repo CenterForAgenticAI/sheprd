@@ -76,6 +76,16 @@ fn a_shortcut_joins_the_draft_a_space_apart() {
 }
 
 #[test]
+fn staging_a_shortcut_appends_a_trailing_newline() {
+    assert_eq!(drafted_line("", "carry on"), "carry on\n");
+    assert_eq!(drafted_line("  ", "carry on"), "carry on\n");
+    assert_eq!(drafted_line("carry on\n", "explain"), "carry on\nexplain\n");
+    assert_eq!(drafted_line("look at", "carry on"), "look at carry on\n");
+    assert_eq!(drafted_line("look at ", "carry on"), "look at carry on\n");
+    assert_eq!(drafted_line("", "already\n"), "already\n");
+}
+
+#[test]
 fn new_ids_are_ones_every_daemon_keeps() {
     let id = new_id();
     let kept = TextShortcuts::new([shortcut(&id, "", "text")], 1);

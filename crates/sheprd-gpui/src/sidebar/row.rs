@@ -523,6 +523,8 @@ pub(super) fn row(
     indicators: Indicators,
     removing: bool,
     closed: bool,
+    // Monitors whose pulse takes the status slot; zero keeps the status.
+    monitors: usize,
     dormant: bool,
     state: RowState,
     tree: RowTree,
@@ -720,6 +722,8 @@ pub(super) fn row(
                         .child(removing_dot("worktree-removing", font, theme))
                 } else if closed {
                     closed_mark(font, indicators, theme)
+                } else if monitors > 0 {
+                    super::monitors::slot(key, monitors, indicators.width(font), font, theme)
                 } else if let Some(token) = leading_icon {
                     configured_status(token, status, cx)
                 } else {

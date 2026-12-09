@@ -151,6 +151,9 @@ pub(crate) struct ChatPane {
     /// How much of the text shortcuts' popover shows, as it opens and
     /// closes with [`Menu::Shortcuts`].
     pub(crate) shortcuts: crate::motion::Toggle,
+    /// Shortcut IDs staged while the shortcuts popover stays open, recorded
+    /// once it closes so MostUsed ordering does not jump rows mid-selection.
+    pub(crate) pending_shortcut_uses: Vec<String>,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
     /// Showing a rested or disk-cached transcript while reconnecting live.
@@ -311,6 +314,7 @@ impl ChatPane {
             session: Session::default(),
             view_stale: false,
             shortcuts: Default::default(),
+            pending_shortcut_uses: Vec::new(),
             steps: Default::default(),
             syncing: false,
             tool_pane: Default::default(),
@@ -439,6 +443,8 @@ impl ChatPane {
         self.loading_shown = false;
         self.session.lost(error);
         self.menu = None;
+        self.menu_search = None;
+        self.shortcuts.set(false, crate::motion::now(), false);
         if error.permanent()
             || (self.target.existing.is_some()
                 && matches!(error, Error::Bye(sheprd_chat_protocol::ByeReason::Exiting)))
@@ -612,6 +618,9 @@ pub(crate) struct Chats {
     pub(crate) opened_pages: u64,
     /// Pages of panes no longer attached, for the window to close.
     closed_pages: Vec<crate::browser::TabId>,
+    /// Shortcut uses deferred by popovers on panes that were detached or rested,
+    /// ready for the window to record in `text_shortcuts::Store`.
+    flushed_shortcut_uses: Vec<String>,
     /// The chat pages the window presented this frame, for the check that
     /// asks for a frame when they moved.
     pub(crate) presented: std::rc::Rc<std::cell::RefCell<Vec<crate::browser::TabId>>>,
@@ -794,6 +803,18 @@ impl Chats {
     /// Chat pages whose panes went away.
     pub(crate) fn take_closed_pages(&mut self) -> Vec<crate::browser::TabId> {
         std::mem::take(&mut self.closed_pages)
+    }
+
+    /// Shortcut uses deferred by popovers that closed via detach, rest, or
+    /// connection loss, ready for the window to record in `text_shortcuts::Store`.
+    pub(crate) fn take_flushed_shortcut_uses(&mut self) -> Vec<String> {
+        let mut used = std::mem::take(&mut self.flushed_shortcut_uses);
+        for pane in &mut self.panes {
+            if pane.menu != Some(Menu::Shortcuts) && !pane.pending_shortcut_uses.is_empty() {
+                used.append(&mut pane.pending_shortcut_uses);
+            }
+        }
+        used
     }
 
     pub(crate) fn take_released(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {

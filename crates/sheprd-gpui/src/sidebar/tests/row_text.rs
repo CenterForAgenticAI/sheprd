@@ -184,6 +184,7 @@ fn cells_hand_their_state_and_data_to_the_layout() {
             status: snapshot.workspaces[0].status,
             lines: vec![],
             progress: None,
+            monitors: 0,
         }))
     };
     let _ = Cell::new(&recorder, workspace(), &cx).row();
