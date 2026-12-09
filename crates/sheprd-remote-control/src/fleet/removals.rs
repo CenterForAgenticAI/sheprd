@@ -452,6 +452,72 @@ pub(crate) fn acknowledged(sent: &[Op], held: Vec<OpId>) -> Vec<OpId> {
     held.into_iter().filter(|id| sent.contains(id)).collect()
 }
 
+impl Fleet {
+    /// Records that `peer`, a member's daemon or a plain host's agent,
+    /// holds the removals `ids`, of those the log holds, and forgets what
+    /// no longer matters: members no longer members, plain hosts no longer
+    /// in the fleet, and removals the log no longer holds. At most
+    /// [`super::MAX_HELD_PER_PEER`] per peer; one forgotten is only sent again.
+    /// For a plain host's agent, also the members beyond those each
+    /// removal names that it took with them (`also`), of the removals it
+    /// holds, at most [`super::MAX_HELD_PER_PEER`] per host. Blocking.
+    pub(crate) fn held(
+        &self,
+        peer: Holder,
+        ids: impl IntoIterator<Item = OpId>,
+        also: impl IntoIterator<Item = (OpId, MemberId)>,
+    ) -> super::Result<()> {
+        let mut inner = self.inner();
+        let super::Inner {
+            log,
+            held,
+            held_also,
+            retained_removals,
+            ..
+        } = &mut *inner;
+        let Some(log) = log.as_ref() else {
+            return Ok(());
+        };
+        let known_removal = |id: &OpId| log.get(id).is_some() || retained_removals.contains_key(id);
+        let ids: std::collections::BTreeSet<OpId> = ids.into_iter().filter(known_removal).collect();
+        if let Holder::Host(host) = peer {
+            let kept = held_also.entry(host).or_default();
+            for (id, member) in also.into_iter().filter(|(id, _)| ids.contains(id)) {
+                kept.entry(id).or_default().insert(member);
+            }
+        }
+        held.entry(peer).or_default().extend(ids);
+        held.retain(|peer, ids| {
+            ids.retain(|id| log.get(id).is_some() || retained_removals.contains_key(id));
+            while ids.len() > super::MAX_HELD_PER_PEER {
+                ids.pop_last();
+            }
+            let current = match peer {
+                Holder::Member(member) => log.is_member(member),
+                Holder::Host(host) => log.state().hosts.contains_key(host),
+            };
+            current && !ids.is_empty()
+        });
+        // What a host took with a removal goes with the removal: forgetting
+        // it only sends that removal again.
+        held_also.retain(|host, kept| {
+            let ids = held.get(&Holder::Host(*host));
+            kept.retain(|id, _| ids.is_some_and(|ids| ids.contains(id)));
+            let mut room = super::MAX_HELD_PER_PEER;
+            kept.retain(|_, members| {
+                let fits = members.len() <= room;
+                room = room.saturating_sub(members.len());
+                fits
+            });
+            !kept.is_empty()
+        });
+        if let Some(log_clone) = inner.log.clone() {
+            super::checkpoint::gc_retained(&mut inner, &log_clone, self.me);
+        }
+        self.save(&inner)
+    }
+}
+
 async fn read(io: &mut (impl AsyncRead + Unpin)) -> crate::control::fleet::Result<Message> {
     let mut length = [0; 4];
     io.read_exact(&mut length)

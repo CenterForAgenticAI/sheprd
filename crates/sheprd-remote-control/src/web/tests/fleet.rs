@@ -311,7 +311,13 @@ async fn a_phones_link_and_removal_go_through_sync() {
         "/api/v2/fleet/sync",
         json!({"ops": sync::encode_ops([&access])}),
     );
-    assert_eq!(call(&state, &token, request).await.1["refused"], 1);
+    let refused = call(&state, &token, request).await.1;
+    assert_eq!(refused["refused"], 1);
+    // The phone hears why, not just that it failed.
+    assert_eq!(
+        refused["reasons"],
+        json!(["a fleet member may not sign this operation"])
+    );
     let request = post(
         "/api/v2/fleet/sync",
         json!({"ops": sync::encode_ops([&remove])}),

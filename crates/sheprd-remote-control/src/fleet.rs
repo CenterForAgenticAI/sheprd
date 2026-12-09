@@ -530,8 +530,7 @@ impl Fleet {
     // fleet tests do, so a Windows test build sees it unused too.
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn receive(&self, ops: Vec<Op>, now_ms: u64) -> Result<usize> {
-        self.receive_from(None, ops, &[], None, now_ms)
-            .map(|(refused, _)| refused)
+        self.receive_with_checkpoint(None, ops, now_ms)
     }
 
     /// [`Fleet::receive`] with an optional pruned checkpoint snapshot.
@@ -541,8 +540,20 @@ impl Fleet {
         ops: Vec<Op>,
         now_ms: u64,
     ) -> Result<usize> {
-        self.receive_from(checkpoint, ops, &[], None, now_ms)
+        self.receive_explained(checkpoint, ops, now_ms)
             .map(|(refused, _)| refused)
+    }
+
+    /// [`Fleet::receive_with_checkpoint`], also saying why operations were
+    /// refused: each distinct rule that failed, for a phone to show. Blocking.
+    pub(crate) fn receive_explained(
+        &self,
+        checkpoint: Option<sync::DecodedCheckpoint>,
+        ops: Vec<Op>,
+        now_ms: u64,
+    ) -> Result<(usize, Vec<String>)> {
+        self.receive_from(checkpoint, ops, &[], None, now_ms)
+            .map(|(refused, _, reasons)| (refused, reasons))
     }
 
     /// [`Fleet::receive`] into the fleet `fleet` only: what a removal
@@ -557,7 +568,7 @@ impl Fleet {
             return Err(Error::NoFleet);
         }
         self.receive_from(None, ops, &[], None, now_ms)
-            .map(|(refused, _)| refused)
+            .map(|(refused, _, _)| refused)
     }
 
     /// [`Fleet::receive`], from a caller whose heads are `caller`: with no
@@ -566,7 +577,7 @@ impl Fleet {
     /// the `Access` denials signed with the share have arrived too.
     /// `rejoin` is set only by an explicit host share, allowing a scrubbed
     /// host to accept that shared-host handover.
-    /// Returns `(refused, capacity_refused)`.
+    /// Returns `(refused, capacity_refused, reasons)`.
     fn receive_from(
         &self,
         checkpoint: Option<sync::DecodedCheckpoint>,
@@ -574,7 +585,7 @@ impl Fleet {
         caller: &[OpId],
         rejoin: Option<FleetId>,
         now_ms: u64,
-    ) -> Result<(usize, usize)> {
+    ) -> Result<(usize, usize, Vec<String>)> {
         let mut inner = self.inner();
         self.release_if_left(&mut inner)?;
         let before = inner.log.as_ref().map(|log| log.heads().to_vec());
@@ -595,7 +606,7 @@ impl Fleet {
             .as_mut()
             .map(|log| suspensions::waiting(log, now_ms))
             .unwrap_or_default();
-        let (refused, full) = if inner.log.is_some() {
+        let (refused, full, reasons) = if inner.log.is_some() {
             let cp_refused = self.apply_incoming_checkpoint(&mut inner, checkpoint, now_ms);
             let Some(log) = inner.log.as_mut() else {
                 return Err(Error::NoFleet);
@@ -603,8 +614,18 @@ impl Fleet {
             let (results, full) = log.insert_all_checked(ops, now_ms);
             let log_clone = log.clone();
             checkpoint::gc_retained(&mut inner, &log_clone, self.me);
-            let refused = cp_refused + results.iter().filter(|(_, result)| result.is_err()).count();
-            (refused, full)
+            let errors = results
+                .iter()
+                .filter_map(|(_, result)| result.as_ref().err());
+            let mut reasons: BTreeSet<String> = errors.clone().map(ToString::to_string).collect();
+            if cp_refused > 0 {
+                reasons.insert(crate::control::fleet::Error::Checkpoint.to_string());
+            }
+            (
+                cp_refused + errors.count(),
+                full,
+                reasons.into_iter().collect(),
+            )
         } else {
             let Some((log, refused)) =
                 self.join_parts(&mut inner, checkpoint, ops, caller, rejoin, now_ms)?
@@ -617,7 +638,7 @@ impl Fleet {
             };
             inner.log = Some(log);
             inner.scrubbed = None;
-            (refused, 0)
+            (refused, 0, Vec::new())
         };
         let gone = inner
             .log
@@ -652,7 +673,7 @@ impl Fleet {
             }
             saved?;
         }
-        Ok((refused, full))
+        Ok((refused, full, reasons))
     }
 
     /// Takes what `fleet apply` carried and answers it from the log, or,
@@ -706,7 +727,7 @@ impl Fleet {
         };
         let rejoin = apply.rejoin.then_some(named).flatten();
         let (refused, full) = match self.receive_from(checkpoint, ops, &heads, rejoin, now_ms) {
-            Ok(counts) => counts,
+            Ok((refused, full, _)) => (refused, full),
             Err(Error::NotAdmitted)
                 if named.is_some_and(|named| self.inner().joining.contains_key(&named)) =>
             {
@@ -856,70 +877,6 @@ impl Fleet {
         drop(inner);
         self.bump();
         removed
-    }
-
-    /// Records that `peer`, a member's daemon or a plain host's agent,
-    /// holds the removals `ids`, of those the log holds, and forgets what
-    /// no longer matters: members no longer members, plain hosts no longer
-    /// in the fleet, and removals the log no longer holds. At most
-    /// [`MAX_HELD_PER_PEER`] per peer; one forgotten is only sent again.
-    /// For a plain host's agent, also the members beyond those each
-    /// removal names that it took with them (`also`), of the removals it
-    /// holds, at most [`MAX_HELD_PER_PEER`] per host. Blocking.
-    pub(crate) fn held(
-        &self,
-        peer: Holder,
-        ids: impl IntoIterator<Item = OpId>,
-        also: impl IntoIterator<Item = (OpId, MemberId)>,
-    ) -> Result<()> {
-        let mut inner = self.inner();
-        let Inner {
-            log,
-            held,
-            held_also,
-            retained_removals,
-            ..
-        } = &mut *inner;
-        let Some(log) = log.as_ref() else {
-            return Ok(());
-        };
-        let known_removal = |id: &OpId| log.get(id).is_some() || retained_removals.contains_key(id);
-        let ids: BTreeSet<OpId> = ids.into_iter().filter(known_removal).collect();
-        if let Holder::Host(host) = peer {
-            let kept = held_also.entry(host).or_default();
-            for (id, member) in also.into_iter().filter(|(id, _)| ids.contains(id)) {
-                kept.entry(id).or_default().insert(member);
-            }
-        }
-        held.entry(peer).or_default().extend(ids);
-        held.retain(|peer, ids| {
-            ids.retain(|id| log.get(id).is_some() || retained_removals.contains_key(id));
-            while ids.len() > MAX_HELD_PER_PEER {
-                ids.pop_last();
-            }
-            let current = match peer {
-                Holder::Member(member) => log.is_member(member),
-                Holder::Host(host) => log.state().hosts.contains_key(host),
-            };
-            current && !ids.is_empty()
-        });
-        // What a host took with a removal goes with the removal: forgetting
-        // it only sends that removal again.
-        held_also.retain(|host, kept| {
-            let ids = held.get(&Holder::Host(*host));
-            kept.retain(|id, _| ids.is_some_and(|ids| ids.contains(id)));
-            let mut room = MAX_HELD_PER_PEER;
-            kept.retain(|_, members| {
-                let fits = members.len() <= room;
-                room = room.saturating_sub(members.len());
-                fits
-            });
-            !kept.is_empty()
-        });
-        if let Some(log_clone) = inner.log.clone() {
-            checkpoint::gc_retained(&mut inner, &log_clone, self.me);
-        }
-        self.save(&inner)
     }
 
     /// Held while what the log grants is read and written.

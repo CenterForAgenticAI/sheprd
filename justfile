@@ -374,6 +374,44 @@ android-test:
 android-build:
     cd android && ./gradlew :app:assembleDirectDebug
 
+# Reads the `pass` entry ANDROID_DEBUG_KEY_PASS_ENTRY (default
+# sheprd/android-debug-keystore, stored base64) into ANDROID_DEBUG_KEYSTORE_PATH
+# (relative to android/app, as Gradle reads it) or
+# ~/.config/sheprd/android-debug.keystore. Refuses to replace a different key
+# there unless given `--force`.
+#
+# Restore the private shared Android debug signing key from `pass`.
+android-debug-key *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    entry="${ANDROID_DEBUG_KEY_PASS_ENTRY:-sheprd/android-debug-keystore}"
+    dest="${ANDROID_DEBUG_KEYSTORE_PATH:-$HOME/.config/sheprd/android-debug.keystore}"
+    # Gradle resolves a relative ANDROID_DEBUG_KEYSTORE_PATH against android/app.
+    case "$dest" in /*) ;; *) dest="$PWD/android/app/$dest" ;; esac
+    force=0
+    for flag in {{flags}}; do
+        case "$flag" in
+            --force) force=1 ;;
+            *) echo "unknown flag: $flag (expected --force)" >&2; exit 2 ;;
+        esac
+    done
+    command -v pass >/dev/null || { echo "pass is not installed" >&2; exit 1; }
+    mkdir -p "$(dirname "$dest")"
+    tmp="$(mktemp "$dest.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    pass show "$entry" | base64 -d > "$tmp"
+    [ -s "$tmp" ] || { echo "pass entry $entry decoded to an empty file" >&2; exit 1; }
+    chmod 600 "$tmp"
+    if [ -e "$dest" ]; then
+        if cmp -s "$tmp" "$dest"; then echo "$dest already holds the shared debug key"; exit 0; fi
+        if [ "$force" -ne 1 ]; then
+            echo "$dest holds a different key; rerun with --force to replace it" >&2; exit 1
+        fi
+    fi
+    mv "$tmp" "$dest"
+    trap - EXIT
+    echo "Restored the shared debug key to $dest"
+
 # Build the Android direct APK and share it with paired phones for over-the-air
 # install (encrypted in-app download + temporary relay install page).
 android-ota:
