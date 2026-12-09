@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +54,8 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -262,6 +267,7 @@ private fun ExpandableRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(enabled = enabled, role = Role.Button, onClick = onToggle)
+                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -279,12 +285,13 @@ private fun ExpandableRow(
             }
             Icon(
                 if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                contentDescription = if (expanded) "Hide choices" else "Show choices",
+                // The row says whether it is open; the chevron only draws it.
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         AnimatedVisibility(visible = expanded) {
-            Column(Modifier.padding(start = 46.dp, end = 8.dp, bottom = 8.dp), content = choices)
+            Column(Modifier.selectableGroup().padding(start = 46.dp, end = 8.dp, bottom = 8.dp), content = choices)
         }
     }
 }
@@ -306,7 +313,7 @@ private fun RadioChoice(name: String, description: String?, selected: Boolean, o
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(role = Role.RadioButton, onClick = onClick)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -345,7 +352,7 @@ private fun OptionRow(option: ConfigOption, expanded: Boolean, onToggle: () -> U
         is OptionKind.Toggle -> Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Switch) { onCommand(ChatCommand.SetOptionToggle(option.id, !kind.current)) }
+                .toggleable(value = kind.current, role = Role.Switch) { onCommand(ChatCommand.SetOptionToggle(option.id, it)) }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -408,7 +415,7 @@ private fun ChoicePicker(names: List<Pair<String, String>>, current: String, onP
         }
     } else {
         SettingsCard {
-            Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+            Column(Modifier.selectableGroup().padding(horizontal = 6.dp, vertical = 4.dp)) {
                 names.forEach { (id, name) -> RadioChoice(name, null, id == current) { onPick(id) } }
             }
         }
@@ -422,7 +429,7 @@ private fun AutoAcceptCard(on: Boolean, onChange: (Boolean) -> Unit) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Switch) { onChange(!on) }
+                .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
