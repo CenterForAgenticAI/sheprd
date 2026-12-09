@@ -113,6 +113,7 @@ pub(super) fn process_error(error: crate::Error) -> crate::Error {
 }
 
 mod error;
+pub mod host;
 #[cfg(test)]
 mod tests;
 

@@ -10,10 +10,12 @@ use sheprd_client::ConnectTarget;
 
 mod accounts;
 mod enterprise;
+mod host_login;
 mod installation;
 pub(super) use accounts::Adding;
 pub(crate) use accounts::AdditionalAccount;
 pub(super) use enterprise::EnterpriseForm;
+pub(crate) use host_login::HostLogin;
 
 #[cfg(test)]
 mod tests;
@@ -26,6 +28,9 @@ pub(super) enum Action {
     Copy,
     Open,
     GitHubCli,
+    /// Sign the shown SSH device's own GitHub CLI in, over SSH.
+    HostLogin,
+    CancelHostLogin,
     Start,
     /// Show the field for a pasted personal access token.
     Token,
@@ -51,6 +56,8 @@ impl Action {
             Self::Copy => "github-copy",
             Self::Open => "github-open",
             Self::GitHubCli => "github-cli",
+            Self::HostLogin => "github-host-login-start",
+            Self::CancelHostLogin => "github-host-login-cancel",
             Self::Start => "github-start",
             Self::Token => "github-token-open",
             Self::Add => "github-account-add-action",
@@ -171,6 +178,8 @@ impl SheprdWindow {
     /// Keep one account per saved SSH device. A removed device's account is
     /// dropped from memory; its saved credential stays until signed out, so
     /// re-adding the device finds it again.
+    /// Each keeps the device's SSH target, so it can read the GitHub CLI
+    /// signed in on that device.
     pub(crate) fn sync_github_hosts(&mut self) {
         let hosts = &mut self.menu.github_hosts;
         hosts.retain(|id, _| {
@@ -179,14 +188,22 @@ impl SheprdWindow {
                     && matches!(endpoint.connection.target, ConnectTarget::Ssh { .. })
             })
         });
+        for endpoint in &self.endpoints {
+            if let ConnectTarget::Ssh { target, .. } = &endpoint.connection.target
+                && let Some(auth) = hosts.get_mut(&endpoint.id)
+            {
+                auth.set_github_cli_host(Some(target));
+            }
+        }
         // Headless windows never touch saved credentials, like the main account.
         if self.avatars.is_none() {
             return;
         }
         for endpoint in &self.endpoints {
-            if !matches!(endpoint.connection.target, ConnectTarget::Ssh { .. })
-                || hosts.contains_key(&endpoint.id)
-            {
+            let ConnectTarget::Ssh { target, .. } = &endpoint.connection.target else {
+                continue;
+            };
+            if hosts.contains_key(&endpoint.id) {
                 continue;
             }
             let Some(account) =
@@ -195,14 +212,20 @@ impl SheprdWindow {
                 continue;
             };
             let mut auth = Auth::for_account(account);
+            // Before the first load, which reads a saved choice of the
+            // device's GitHub CLI on that device.
+            auth.set_github_cli_host(Some(target));
             auth.initialize(&self.config.github);
             hosts.insert(endpoint.id.clone(), auth);
         }
     }
 
-    /// Start the GitHub CLI's sign-in for the main account.
+    /// Start the GitHub CLI's sign-in for the account the page shows: this
+    /// computer's CLI for the main account, the device's own for an SSH
+    /// device's.
     fn use_github_cli(&mut self) {
-        self.menu.github.use_github_cli(&self.config.github);
+        let config = self.config.github.clone();
+        self.github_auth_mut().use_github_cli(&config);
     }
 
     pub(crate) fn poll_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -219,14 +242,14 @@ impl SheprdWindow {
         self.sync_github_accounts();
         self.prune_device_removals();
         self.prune_device_pauses();
-        // Only the main account's page offers the local GitHub CLI, and only
-        // a window that may touch credentials asks it.
+        // The main account's page offers this computer's GitHub CLI, and an
+        // SSH device's page the CLI on that device. Only a window that may
+        // touch credentials asks either.
         if self.avatars.is_some()
             && self.menu.page == Some(super::Page::GitHub)
-            && self.github_host().is_none()
             && self.menu.github_account.is_none()
         {
-            self.menu.github.probe_github_cli(now);
+            self.github_auth_mut().probe_github_cli(now);
         }
         if self.menu.page == Some(super::Page::GitHub) {
             let host = self.github_host().map(str::to_owned);
@@ -280,6 +303,9 @@ impl SheprdWindow {
         if self.menu.github_server.is_some() {
             return vec![Action::SubmitServer, Action::CancelServer, Action::Close];
         }
+        if let Some(login) = self.github_host_login() {
+            return self.github_host_login_actions(login);
+        }
         // The header's other tabs come first, as on their own pages.
         let mut actions = vec![Action::GitLab, Action::AzureDevOps];
         if auth.code().is_some() {
@@ -288,8 +314,12 @@ impl SheprdWindow {
             if self.github_enterprise_shown().is_some() {
                 actions.push(Action::Token);
             } else {
-                if self.github_host().is_none() && auth.github_cli_available() {
+                // Additional accounts have no GitHub CLI of their own.
+                if self.menu.github_account.is_none() && auth.github_cli_available() {
                     actions.push(Action::GitHubCli);
+                }
+                if self.offers_github_host_login() {
+                    actions.push(Action::HostLogin);
                 }
                 actions.extend([Action::Start, Action::Token]);
             }
@@ -338,15 +368,21 @@ impl SheprdWindow {
                 self.open_azure_page(window, cx);
             }
             Action::Copy => {
-                if let Some(code) = self.github_auth_mut().copy_code() {
+                let code = match self.github_host_login().and_then(HostLogin::code) {
+                    Some(code) => Some(code),
+                    None => self.github_auth_mut().copy_code().map(str::to_owned),
+                };
+                if let Some(code) = code {
                     crate::window::clipboard::write::write_item(
-                        ClipboardItem::new_string(code.to_owned()),
+                        ClipboardItem::new_string(code),
                         cx,
                     );
                 }
             }
             Action::Open => cx.open_url(crate::github::VERIFY_URL),
             Action::GitHubCli => self.use_github_cli(),
+            Action::HostLogin => self.start_github_host_login(cx),
+            Action::CancelHostLogin => self.cancel_github_host_login(),
             Action::Start => self.start_github(),
             Action::Token => self.open_github_token(window, cx),
             Action::Add => self.add_github_account(cx),
@@ -438,6 +474,7 @@ impl SheprdWindow {
                 "escape" if self.menu.github_token.is_some() => Some(Action::CancelToken),
                 "enter" if self.menu.github_token.is_some() => Some(Action::SubmitToken),
                 "escape" if self.menu.github_server.is_some() => Some(Action::CancelServer),
+                "escape" if self.github_host_login().is_some() => Some(Action::CancelHostLogin),
                 "enter" if self.menu.github_server.is_some() => Some(Action::SubmitServer),
                 "escape" => Some(Action::Close),
                 "a" => {
@@ -462,6 +499,7 @@ impl SheprdWindow {
                 "o" => Some(Action::Open),
                 "s" => Some(Action::Start),
                 "g" => Some(Action::GitHubCli),
+                "l" => Some(Action::HostLogin),
                 "d" => Some(Action::SignOut),
                 "enter" | "space" => self.menu.github_selected,
                 "up" | "down" | "pageup" | "pagedown" => {
@@ -507,6 +545,8 @@ impl SheprdWindow {
             | Action::AddEnterprise
             | Action::CancelServer
             | Action::CancelToken
+            | Action::HostLogin
+            | Action::CancelHostLogin
             | Action::SignOut
             | Action::Close => false,
         };
@@ -615,7 +655,10 @@ impl SheprdWindow {
             );
         }
         if let Some(label) = host {
+            let reported = self.reported_pr_view(self.selected_endpoint).is_some();
             let note = match (&auth.profile, &self.menu.github.profile) {
+                // The device's own daemon tells what its accounts read.
+                _ if reported => fl!("github-menu-host-reported", device = label),
                 (Some(_), _) => fl!("github-menu-host-own", device = label),
                 (None, Some(main)) => fl!(
                     "github-menu-host-main",
@@ -726,13 +769,18 @@ impl SheprdWindow {
                 fl!("github-menu-ready")
             } else if self.github_enterprise_shown().is_some() {
                 fl!("github-menu-enterprise-sign-in")
-            } else if host.is_none() && !additional && auth.github_cli_available() {
-                fl!("github-menu-cli-available")
+            } else if !additional && auth.github_cli_available() {
+                match host {
+                    Some(device) => fl!("github-menu-host-cli-available", device = device),
+                    None => fl!("github-menu-cli-available"),
+                }
             } else {
                 fl!("github-menu-sign-in-note")
             }
         });
-        if let Some(field) = self
+        if let Some(block) = host.and_then(|device| self.render_github_host_login(device, cx)) {
+            body = body.child(block);
+        } else if let Some(field) = self
             .render_github_token()
             .or_else(|| self.render_github_server(cx))
         {
@@ -759,7 +807,7 @@ impl SheprdWindow {
         if let Some(note) = auth
             .profile
             .as_ref()
-            .and_then(|profile| github_cli_note(profile, auth.store()))
+            .and_then(|profile| github_cli_note(profile, auth.store(), host))
         {
             body = body.child(
                 div()
@@ -806,7 +854,10 @@ impl SheprdWindow {
             }
             let label = match action {
                 Action::Open => fl!("github-menu-open"),
-                Action::GitHubCli => fl!("github-menu-use-cli"),
+                Action::GitHubCli => match host {
+                    Some(device) => fl!("github-menu-use-host-cli", device = device),
+                    None => fl!("github-menu-use-cli"),
+                },
                 Action::Start if auth.failed => fl!("github-menu-try-again"),
                 Action::Start if host.is_some() && self.menu.github.connected() => {
                     fl!("github-menu-use-another")
@@ -814,6 +865,11 @@ impl SheprdWindow {
                 Action::Start if additional => fl!("github-menu-sign-in-browser"),
                 Action::Start => fl!("github-menu-sign-in"),
                 Action::Token => fl!("github-menu-use-token"),
+                Action::HostLogin => fl!(
+                    "github-menu-host-cli-login",
+                    device = host.unwrap_or_default()
+                ),
+                Action::CancelHostLogin => fl!("github-menu-cancel-token"),
                 Action::Add => fl!("github-menu-add-account"),
                 Action::AddEnterprise => fl!("github-menu-add-enterprise"),
                 Action::SubmitServer => fl!("github-menu-add-enterprise-submit"),
@@ -850,11 +906,19 @@ impl SheprdWindow {
 }
 
 /// What a GitHub CLI session should say: that `gh` owns the token, and how to
-/// reach private repositories when its scopes leave them out.
-fn github_cli_note(profile: &Profile, store: crate::github::Store) -> Option<String> {
+/// reach private repositories when its scopes leave them out. `host` names
+/// the SSH device whose own `gh` an account reads.
+fn github_cli_note(
+    profile: &Profile,
+    store: crate::github::Store,
+    host: Option<&str>,
+) -> Option<String> {
     match profile.source {
         crate::github::Source::GitHubCli { repo_scope: false } => {
             Some(fl!("github-menu-cli-no-repo-scope"))
+        }
+        crate::github::Source::GitHubCli { .. } if host.is_some() => {
+            host.map(|device| fl!("github-menu-host-cli-keeps-token", device = device))
         }
         crate::github::Source::GitHubCli { .. } if store == crate::github::Store::Environment => {
             Some(fl!("github-menu-cli-session"))

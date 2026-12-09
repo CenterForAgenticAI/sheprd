@@ -217,11 +217,16 @@ fn write_preview_pages() {
                     number,
                     url: format!("https://github.com/sheprd-labs/sheprd/pull/{number}"),
                     tone,
+                    title: String::new(),
+                    state: Default::default(),
+                    details: None,
+                    head_oid: String::new(),
                 }
             })
             .collect(),
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     };
     let lists = Lists {
         pull_requests: Some(&pull_requests),
