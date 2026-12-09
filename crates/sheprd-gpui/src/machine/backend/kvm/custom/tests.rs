@@ -257,3 +257,249 @@ fn rejects_qemu_option_injection_in_drive_and_firmware_paths() {
     });
     assert!(bad_code.validate(dir.path()).is_err());
 }
+
+#[test]
+fn attach_and_eject_iso_updates_qemu_json_and_launch_args_preserving_fields() {
+    use crate::machine::{
+        Display, Settings,
+        backend::kvm::{
+            args::{self, RuntimePaths},
+            probe::{FirmwarePair, HostCapabilities},
+        },
+        configuration::{BootFiles, Bundle},
+        metadata::GuestMetadata,
+    };
+
+    let dir = tempfile::tempdir().ok();
+    let Some(dir) = dir else { return };
+    let folder = dir.path().join("vm");
+    assert!(fs::create_dir_all(&folder).is_ok());
+    assert!(fs::write(folder.join(store::DISK), b"").is_ok());
+
+    let mut starter = QemuCustomConfig::starter(GuestArch::X86_64, None);
+    starter.network = NetworkModel::Vmxnet3;
+    starter.tpm = true;
+    starter.extra_args = vec!["-smbios".to_owned(), "type=2".to_owned()];
+    assert!(write_in(&folder, &starter).is_ok());
+    assert_eq!(attached_iso(&starter), None);
+
+    // Reject non-.iso file and missing .iso file without mutating qemu.json.
+    let notes = dir.path().join("notes.txt");
+    assert!(fs::write(&notes, b"not an iso").is_ok());
+    assert!(matches!(
+        attach_iso_in(&folder, &notes),
+        Err(Error::InvalidMetadata { .. })
+    ));
+    let missing = dir.path().join("missing.iso");
+    assert!(matches!(
+        attach_iso_in(&folder, &missing),
+        Err(Error::Read { .. })
+    ));
+
+    // Attach a real temp .iso file and verify qemu.json + QEMU args.
+    let iso_a = dir.path().join("ubuntu-24.04.iso");
+    assert!(fs::write(&iso_a, b"iso-a").is_ok());
+    let canon_a = fs::canonicalize(&iso_a).ok();
+    let Some(canon_a) = canon_a else { return };
+
+    let attached = attach_iso_in(&folder, &iso_a);
+    assert!(attached.is_ok());
+    let persisted = read_in(&folder).ok();
+    let Some(persisted) = persisted else { return };
+    assert_eq!(attached_iso(&persisted), canon_a.to_str());
+    assert_eq!(persisted.drives.len(), 2);
+    assert_eq!(persisted.drives[0].file, store::DISK);
+    assert!(!persisted.drives[0].readonly);
+    assert_eq!(persisted.network, NetworkModel::Vmxnet3);
+    assert!(persisted.tpm);
+    assert_eq!(
+        persisted.extra_args,
+        vec!["-smbios".to_owned(), "type=2".to_owned()]
+    );
+
+    let host = HostCapabilities {
+        arch: GuestArch::X86_64,
+        kvm_readable_writable: true,
+        qemu: Some(PathBuf::from("/usr/bin/qemu-system-x86_64")),
+        ovmf: Some(FirmwarePair {
+            code: PathBuf::from("/usr/share/OVMF/OVMF_CODE_4M.fd"),
+            vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        }),
+        ovmf_secboot: None,
+        swtpm: Some(PathBuf::from("/usr/bin/swtpm")),
+        passt: None,
+        vhost_vsock: false,
+    };
+    let runtime = RuntimePaths {
+        dir: dir.path().to_owned(),
+        qmp_sock: dir.path().join("qmp.sock"),
+        display_sock: dir.path().join("display.sock"),
+        agent_sock: dir.path().join("agent.sock"),
+        swtpm_sock: dir.path().join("swtpm.sock"),
+    };
+    let bundle = Bundle {
+        guest: GuestMetadata::custom_kvm(GuestArch::X86_64, persisted.agent.clone()),
+        boot: BootFiles::Kvm {
+            identity: vec![1, 2, 3, 4],
+            efi_vars: folder.join(store::EFI_VARS),
+            seed_iso: None,
+            serial_log: None,
+            extra_isos: Vec::new(),
+        },
+        disk: folder.join(store::DISK),
+        settings: Settings {
+            cpus: 4,
+            memory_gib: 4,
+            display: Display::Fixed {
+                width: 1280,
+                height: 800,
+            },
+        },
+        saved: None,
+        guide: None,
+    };
+
+    let spec = args::build(&folder, &bundle, &host, &runtime, Some(&persisted));
+    assert!(spec.is_ok());
+    if let Ok(spec) = spec {
+        let joined = spec.args.join(" ");
+        let expected_file = format!("file={},readonly=on", canon_a.display());
+        assert!(joined.contains(&expected_file), "args: {joined}");
+        assert!(joined.contains("ide-cd,drive=drive1"), "args: {joined}");
+        assert!(
+            joined.contains("virtio-blk-pci,drive=drive0"),
+            "args: {joined}"
+        );
+        assert!(joined.contains("vmxnet3"), "args: {joined}");
+    }
+
+    // Attaching a second ISO replaces the existing CD-ROM drive in place.
+    let iso_b = dir.path().join("debian-12.iso");
+    assert!(fs::write(&iso_b, b"iso-b").is_ok());
+    let canon_b = fs::canonicalize(&iso_b).ok();
+    let Some(canon_b) = canon_b else { return };
+    assert!(attach_iso_in(&folder, &iso_b).is_ok());
+    let replaced = read_in(&folder).ok();
+    let Some(replaced) = replaced else { return };
+    assert_eq!(replaced.drives.len(), 2);
+    assert_eq!(attached_iso(&replaced), canon_b.to_str());
+
+    // Eject removes the CD-ROM cleanly without touching disk.img or custom fields.
+    assert!(eject_iso_in(&folder).is_ok());
+    let ejected = read_in(&folder).ok();
+    let Some(ejected) = ejected else { return };
+    assert_eq!(attached_iso(&ejected), None);
+    assert_eq!(ejected.drives.len(), 1);
+    assert_eq!(ejected.drives[0].file, store::DISK);
+    assert_eq!(ejected.network, NetworkModel::Vmxnet3);
+    assert!(ejected.tpm);
+    assert_eq!(
+        ejected.extra_args,
+        vec!["-smbios".to_owned(), "type=2".to_owned()]
+    );
+
+    let spec_after_eject = args::build(&folder, &bundle, &host, &runtime, Some(&ejected));
+    assert!(spec_after_eject.is_ok());
+    if let Ok(spec) = spec_after_eject {
+        let joined = spec.args.join(" ");
+        assert!(!joined.contains("ide-cd"), "args: {joined}");
+        assert!(!joined.contains("debian-12.iso"), "args: {joined}");
+        assert!(
+            joined.contains("virtio-blk-pci,drive=drive0"),
+            "args: {joined}"
+        );
+    }
+}
+
+#[test]
+fn attach_iso_preserves_default_disk_when_drives_list_is_empty() {
+    use crate::machine::{
+        Display, Settings,
+        backend::kvm::{
+            args::{self, RuntimePaths},
+            probe::{FirmwarePair, HostCapabilities},
+        },
+        configuration::{BootFiles, Bundle},
+        metadata::GuestMetadata,
+    };
+
+    let dir = tempfile::tempdir().ok();
+    let Some(dir) = dir else { return };
+    let folder = dir.path().join("vm-empty-drives");
+    assert!(fs::create_dir_all(&folder).is_ok());
+    assert!(fs::write(folder.join(store::DISK), b"").is_ok());
+
+    let mut cfg = QemuCustomConfig::starter(GuestArch::X86_64, None);
+    cfg.drives.clear();
+    assert!(write_in(&folder, &cfg).is_ok());
+
+    let iso = dir.path().join("installer.iso");
+    assert!(fs::write(&iso, b"iso").is_ok());
+    let canon = fs::canonicalize(&iso).ok();
+    let Some(canon) = canon else { return };
+
+    assert!(attach_iso_in(&folder, &iso).is_ok());
+    let persisted = read_in(&folder).ok();
+    let Some(persisted) = persisted else { return };
+    assert_eq!(persisted.drives.len(), 2);
+    assert_eq!(persisted.drives[0].file, store::DISK);
+    assert_eq!(persisted.drives[0].media, DriveMedia::Disk);
+    assert!(!persisted.drives[0].readonly);
+    assert_eq!(attached_iso(&persisted), canon.to_str());
+
+    let host = HostCapabilities {
+        arch: GuestArch::X86_64,
+        kvm_readable_writable: true,
+        qemu: Some(PathBuf::from("/usr/bin/qemu-system-x86_64")),
+        ovmf: Some(FirmwarePair {
+            code: PathBuf::from("/usr/share/OVMF/OVMF_CODE_4M.fd"),
+            vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        }),
+        ovmf_secboot: None,
+        swtpm: None,
+        passt: None,
+        vhost_vsock: false,
+    };
+    let runtime = RuntimePaths {
+        dir: dir.path().to_owned(),
+        qmp_sock: dir.path().join("qmp.sock"),
+        display_sock: dir.path().join("display.sock"),
+        agent_sock: dir.path().join("agent.sock"),
+        swtpm_sock: dir.path().join("swtpm.sock"),
+    };
+    let bundle = Bundle {
+        guest: GuestMetadata::custom_kvm(GuestArch::X86_64, persisted.agent.clone()),
+        boot: BootFiles::Kvm {
+            identity: vec![1, 2, 3, 4],
+            efi_vars: folder.join(store::EFI_VARS),
+            seed_iso: None,
+            serial_log: None,
+            extra_isos: Vec::new(),
+        },
+        disk: folder.join(store::DISK),
+        settings: Settings {
+            cpus: 4,
+            memory_gib: 4,
+            display: Display::Fixed {
+                width: 1280,
+                height: 800,
+            },
+        },
+        saved: None,
+        guide: None,
+    };
+    let spec = args::build(&folder, &bundle, &host, &runtime, Some(&persisted));
+    assert!(spec.is_ok());
+    if let Ok(spec) = spec {
+        let joined = spec.args.join(" ");
+        assert!(
+            joined.contains("virtio-blk-pci,drive=drive0"),
+            "args: {joined}"
+        );
+        assert!(joined.contains("ide-cd,drive=drive1"), "args: {joined}");
+        assert!(
+            joined.contains(&format!("file={},readonly=on", canon.display())),
+            "args: {joined}"
+        );
+    }
+}

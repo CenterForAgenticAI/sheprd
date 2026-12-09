@@ -1,0 +1,80 @@
+{
+  "comment": "Sheprd vault v1 vectors (docs/mobile-secret-vault-plan.md). Test key and values only; nothing here is a real secret. Regenerate with any AES-256-GCM implementation.",
+  "format": {
+    "cipher": "AES-256-GCM",
+    "nonce_bytes": 12,
+    "aad": "UTF-8 'sheprd.vault.value.v1' 0x00 id 0x00 name",
+    "sealed": "standard base64 of nonce || ciphertext || 16-byte tag"
+  },
+  "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  "seal": [
+    {
+      "id": "0f8b1c2a-1111-4c2e-9b1a-000000000001",
+      "name": "EXAMPLE_API_KEY",
+      "value": "not-a-real-secret",
+      "nonce": "AAECAwQFBgcICQoL",
+      "sealed": "AAECAwQFBgcICQoLKW2iNqTIsH7sLbr41IoKCPezWtGNrGvV+KYtctc44XjB"
+    },
+    {
+      "id": "0f8b1c2a-1111-4c2e-9b1a-000000000002",
+      "name": "DEPLOY_KEY",
+      "value": "-----BEGIN EXAMPLE-----\nline two é ✓\n-----END EXAMPLE-----\n",
+      "nonce": "ZGVmZ2hpamtsbW5v",
+      "sealed": "ZGVmZ2hpamtsbW5vZTbzS1SrE9l3LH+tgiQnrQ6HKyemQd54y7jCLdvX0ie0Kungro4IDtDeVRLQB4SLOx7Apm0aDW3X3IH7wovZKLY2tcJwJ6uurNJW6v12"
+    }
+  ],
+  "must_fail": [
+    {
+      "why": "name changed",
+      "id": "0f8b1c2a-1111-4c2e-9b1a-000000000001",
+      "name": "OTHER_KEY",
+      "sealed": "AAECAwQFBgcICQoLKW2iNqTIsH7sLbr41IoKCPezWtGNrGvV+KYtctc44XjB"
+    },
+    {
+      "why": "id changed",
+      "id": "0f8b1c2a-1111-4c2e-9b1a-00000000000f",
+      "name": "EXAMPLE_API_KEY",
+      "sealed": "AAECAwQFBgcICQoLKW2iNqTIsH7sLbr41IoKCPezWtGNrGvV+KYtctc44XjB"
+    },
+    {
+      "why": "tag flipped",
+      "id": "0f8b1c2a-1111-4c2e-9b1a-000000000001",
+      "name": "EXAMPLE_API_KEY",
+      "sealed": "AAECAwQFBgcICQoLKW2iNqTIsH7sLbr41IoKCPezWtGNrGvV+KYtctc44XjA"
+    },
+    {
+      "why": "too short",
+      "id": "0f8b1c2a-1111-4c2e-9b1a-000000000001",
+      "name": "EXAMPLE_API_KEY",
+      "sealed": "AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    }
+  ],
+  "names": {
+    "valid": [
+      "A",
+      "_",
+      "a_b",
+      "GITHUB_TOKEN",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "_9"
+    ],
+    "invalid": [
+      "",
+      "9A",
+      "A-B",
+      "A B",
+      "é",
+      "A.B",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      " A"
+    ]
+  },
+  "values": {
+    "max_bytes": 65536,
+    "invalid": [
+      "",
+      "   ",
+      "\n\t"
+    ]
+  }
+}

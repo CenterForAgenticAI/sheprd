@@ -77,6 +77,13 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 SettingsLink("Privacy & Storage", symbol: "hand.raised.fill", color: .blue, page: .privacy)
+                // Not an `AgentSettingsPage`: agents do not open the vault.
+                NavigationLink {
+                    VaultView().makesRoomForConnectionToast()
+                } label: {
+                    Label { Text("Vault") } icon: { SettingsIcon(symbol: "lock.rectangle.stack.fill", color: .gray) }
+                }
+                .accessibilityIdentifier("vault")
             } footer: {
                 Text("Terminals stay dark in either appearance.")
             }

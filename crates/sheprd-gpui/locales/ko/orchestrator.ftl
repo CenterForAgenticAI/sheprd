@@ -11,7 +11,7 @@ orchestrator-filter-placeholder = 필터: 제목, ID, 작성자, 라벨, 본문�
 orchestrator-message-placeholder = 에이전트에게 메시지 보내기…
 orchestrator-comment-placeholder = 댓글 남기기…
 orchestrator-branch-placeholder = 브랜치 이름
-orchestrator-extra-placeholder = 추가 지시, 그대로 덧붙입니다(선택 사항)
+orchestrator-extra-placeholder = 에이전트에게 줄 추가 지시(선택 사항)
 orchestrator-model-placeholder = 에이전트 기본값
 # 비어 있는 모델 칸 아래 문구: 에이전트 기본값 대신 시작할 모델입니다.
 orchestrator-model-picked = 비워 두면 채팅에서 마지막으로 고른 { $model }(으)로 시작합니다

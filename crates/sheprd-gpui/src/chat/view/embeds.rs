@@ -355,6 +355,7 @@ impl SheprdWindow {
         id: VisualId,
         url: &WebUrl,
         alt: &str,
+        caption: Option<&str>,
         visuals: &Visuals,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -363,6 +364,7 @@ impl SheprdWindow {
                 .render_chat_visual(
                     pane_id,
                     Picture::new(entry, index, id),
+                    caption,
                     visuals,
                     Frame::Image,
                     cx,

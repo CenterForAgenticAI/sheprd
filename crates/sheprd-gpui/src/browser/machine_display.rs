@@ -66,11 +66,17 @@ impl SheprdWindow {
         let theme = &self.theme;
 
         let picture = match &frame {
-            Some(frame) => img(frame.image.clone())
+            Some(frame) => div()
+                .debug_selector(|| "kvm-display-frame".into())
                 .size_full()
-                .object_fit(ObjectFit::Contain)
+                .child(
+                    img(frame.image.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
                 .into_any_element(),
             None => div()
+                .debug_selector(|| "kvm-display-connecting".into())
                 .size_full()
                 .flex()
                 .items_center()
@@ -110,7 +116,7 @@ impl SheprdWindow {
             )
         };
 
-        div()
+        let display = div()
             .id(("kvm-display", u64::from(id)))
             .debug_selector(|| "kvm-display".into())
             .size_full()
@@ -306,8 +312,53 @@ impl SheprdWindow {
                         cx.notify();
                     }))
                     .child(badge_label),
-            )
-            .into_any_element()
+            );
+        if crate::machine::custom_unbootable_hint(name) {
+            let source = cx.entity().downgrade();
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id(("kvm-custom-iso-hint", u64::from(id)))
+                        .debug_selector(|| "kvm-custom-iso-hint".into())
+                        .w_full()
+                        .px_3()
+                        .py(px(6.))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .bg(rgb(theme.surface))
+                        .border_b_1()
+                        .border_color(rgb(theme.active))
+                        .text_xs()
+                        .text_color(rgb(theme.foreground))
+                        .child(fl!("machine-display-custom-no-iso"))
+                        .child(
+                            div()
+                                .id(("kvm-custom-open-settings", u64::from(id)))
+                                .debug_selector(|| "kvm-custom-open-settings".into())
+                                .flex_none()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded(px(4.))
+                                .border_1()
+                                .border_color(rgb(theme.active))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(rgb(theme.active)))
+                                .on_click(move |_, _, cx| {
+                                    crate::settings_window::open_machines(source.clone(), None, cx);
+                                })
+                                .child(fl!("machine-display-open-settings")),
+                        ),
+                )
+                .child(div().flex_1().min_h_0().w_full().child(display))
+                .into_any_element();
+        }
+        display.into_any_element()
     }
 }
 
@@ -538,81 +589,4 @@ fn ascii_xt_scancode(ch: char) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{RfbInput, map_contained_point, map_keystroke, sync_modifiers};
-    use gpui::{Keystroke, Modifiers};
-
-    #[test]
-    fn letterboxed_pointer_mapping_hits_exact_center() {
-        let pt = map_contained_point(1000.0, 400.0, 2000.0, 800.0, 1280, 800);
-        assert_eq!(pt, Some((640, 400)));
-    }
-
-    #[test]
-    fn maps_special_and_unicode_keysyms() {
-        let enter = Keystroke::parse("enter").ok();
-        assert_eq!(
-            enter.as_ref().and_then(map_keystroke),
-            Some((0xFF0D, Some(0x1C)))
-        );
-        let a = Keystroke::parse("a").ok();
-        assert_eq!(
-            a.as_ref().and_then(map_keystroke),
-            Some((b'a' as u32, Some(0x1E)))
-        );
-        let bang = Keystroke::parse("!").ok();
-        assert_eq!(
-            bang.as_ref().and_then(map_keystroke),
-            Some((b'!' as u32, Some(0x02)))
-        );
-    }
-
-    #[test]
-    fn sync_modifiers_emits_press_and_release_transitions() {
-        let mut current = Modifiers::none();
-        let mut events = Vec::new();
-        let target = Modifiers {
-            control: true,
-            shift: true,
-            ..Modifiers::none()
-        };
-        sync_modifiers(&mut current, target, &mut |ev| events.push(ev));
-        assert_eq!(events.len(), 2);
-        assert!(matches!(
-            events[0],
-            RfbInput::Key {
-                keysym: 0xFFE3,
-                xt_scancode: Some(0x1D),
-                down: true
-            }
-        ));
-        assert!(matches!(
-            events[1],
-            RfbInput::Key {
-                keysym: 0xFFE1,
-                xt_scancode: Some(0x2A),
-                down: true
-            }
-        ));
-
-        events.clear();
-        sync_modifiers(&mut current, Modifiers::none(), &mut |ev| events.push(ev));
-        assert_eq!(events.len(), 2);
-        assert!(matches!(
-            events[0],
-            RfbInput::Key {
-                keysym: 0xFFE3,
-                down: false,
-                ..
-            }
-        ));
-        assert!(matches!(
-            events[1],
-            RfbInput::Key {
-                keysym: 0xFFE1,
-                down: false,
-                ..
-            }
-        ));
-    }
-}
+mod tests;

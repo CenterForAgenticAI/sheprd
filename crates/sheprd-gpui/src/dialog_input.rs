@@ -204,9 +204,10 @@ impl DialogInput {
             }
             "c" | "x" if crate::actions::edit_modifiers(key.modifiers) => {
                 if !self.selection.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        self.text[self.selection.clone()].into(),
-                    ));
+                    crate::window::clipboard::write::write_item(
+                        ClipboardItem::new_string(self.text[self.selection.clone()].into()),
+                        cx,
+                    );
                     if key.key == "x" {
                         self.replace(None, "", false, None);
                     }
