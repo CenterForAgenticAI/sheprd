@@ -1,6 +1,8 @@
 package org.sheprd.remote.ui.design
 
+import android.content.ContentResolver
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -55,42 +57,46 @@ private const val DALTONIZER_ENABLED = "accessibility_display_daltonizer_enabled
  * marks can swap to distinct shapes when color alone should not be relied on.
  */
 @Composable
-fun rememberDifferentiateWithoutColor(): Boolean {
-    val context = LocalContext.current
-    fun read(): Boolean = runCatching {
-        Settings.Secure.getInt(context.contentResolver, DALTONIZER_ENABLED, 0) == 1
-    }.getOrDefault(false)
+fun rememberDifferentiateWithoutColor(): Boolean =
+    rememberSystemSetting(Settings.Secure.getUriFor(DALTONIZER_ENABLED)) { resolver ->
+        Settings.Secure.getInt(resolver, DALTONIZER_ENABLED, 0) == 1
+    }
 
-    var enabled by remember { mutableStateOf(read()) }
-    DisposableEffect(context) {
-        val resolver = context.contentResolver
+/**
+ * Whether the system's Remove animations setting is on (animator duration
+ * scale 0), Android's counterpart to iOS Reduce Motion. Follows the setting
+ * while the app runs, so orbits stop or resume without a restart.
+ */
+@Composable
+fun rememberReduceMotion(): Boolean =
+    rememberSystemSetting(Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)) { resolver ->
+        Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+
+/**
+ * A system setting read through [read], read again whenever [uri] changes;
+ * false when it cannot be read.
+ */
+@Composable
+private fun rememberSystemSetting(uri: Uri, read: (ContentResolver) -> Boolean): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    fun current(): Boolean = runCatching { read(resolver) }.getOrDefault(false)
+
+    var value by remember(resolver, uri) { mutableStateOf(current()) }
+    DisposableEffect(resolver, uri) {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                enabled = read()
+                value = current()
             }
         }
-        runCatching {
-            resolver.registerContentObserver(Settings.Secure.getUriFor(DALTONIZER_ENABLED), false, observer)
-        }
+        runCatching { resolver.registerContentObserver(uri, false, observer) }
+        // The setting may have changed between the first read and registering.
+        value = current()
         onDispose {
             runCatching { resolver.unregisterContentObserver(observer) }
         }
     }
-    return enabled
-}
-
-/**
- * Whether the system's Remove animations setting is on (animator duration
- * scale 0), Android's counterpart to iOS Reduce Motion.
- */
-@Composable
-fun rememberReduceMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching {
-            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-        }.getOrDefault(false)
-    }
+    return value
 }
 
 /**

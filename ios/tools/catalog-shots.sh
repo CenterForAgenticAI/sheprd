@@ -5,6 +5,8 @@
 # OUT_DIR defaults to ios/build/catalog-shots; with no PAGE, every page.
 # CATALOG_DEVICE names the simulator (default "iPhone 17 Pro", newest
 # runtime) or gives its UDID; CATALOG_APPEARANCES defaults to "dark light".
+# Each page is launched with -catalogAppearance, which wins over an
+# appearance saved in Settings.
 set -eu
 cd "$(dirname "$0")/.."
 out="${1:-build/catalog-shots}"
@@ -32,7 +34,7 @@ mkdir -p "$out"
 for appearance in $appearances; do
   xcrun simctl ui "$udid" appearance "$appearance"
   for page in $pages; do
-    xcrun simctl launch --terminate-running-process "$udid" "$bundle" -catalog YES -catalogPage "$page" >/dev/null
+    xcrun simctl launch --terminate-running-process "$udid" "$bundle" -catalog YES -catalogPage "$page" -catalogAppearance "$appearance" >/dev/null
     sleep 3
     xcrun simctl io "$udid" screenshot "$out/$page-$appearance.png" >/dev/null 2>&1
     echo "$out/$page-$appearance.png"

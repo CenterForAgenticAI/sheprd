@@ -4,8 +4,9 @@
 # android/build/catalog-shots/PAGE-APPEARANCE.png.
 #
 # Builds and installs the direct debug APK (the catalog opens only in debug
-# builds), then launches MainActivity with `--ez catalog true --es catalogPage ID`
-# for each page. A page taller than the screen is scrolled and saved as
+# builds), then launches MainActivity with `--ez catalog true --es catalogPage ID
+# --es catalogAppearance dark|light` for each page; the extra wins over an
+# appearance saved in Settings. A page taller than the screen is scrolled and saved as
 # PAGE-APPEARANCE-2.png and so on, until it stops moving. Animations are
 # removed while it runs; the device's night mode and animation scale are
 # restored when done.
@@ -87,7 +88,7 @@ for appearance in $appearances; do
     esac
     for page in $pages; do
         adb shell am force-stop "$package"
-        adb shell am start -W -n "$package/$activity" --ez catalog true --es catalogPage "$page" >/dev/null
+        adb shell am start -W -n "$package/$activity" --ez catalog true --es catalogPage "$page" --es catalogAppearance "$appearance" >/dev/null
         # Let the first frame and any spinners settle.
         sleep 2
         shot="$out/$page-$appearance.png"

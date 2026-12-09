@@ -160,13 +160,24 @@ struct CatalogSwatch: View {
 
 extension View {
     /// Opens the Design Catalog over the window when launched with
-    /// `-catalog YES`, at `-catalogPage ID` when given.
+    /// `-catalog YES`, at `-catalogPage ID` when given, and in
+    /// `-catalogAppearance dark|light` when given, whatever Settings saved.
     func catalogOnLaunch() -> some View {
         modifier(CatalogOnLaunch())
     }
 }
 
 private struct CatalogOnLaunch: ViewModifier {
+    /// The scheme `-catalogAppearance` names, so screenshots show the
+    /// appearance they are named for.
+    static var forcedScheme: ColorScheme? {
+        switch UserDefaults.standard.string(forKey: "catalogAppearance")?.lowercased() {
+        case "dark": .dark
+        case "light": .light
+        default: nil
+        }
+    }
+
     @Environment(AppModel.self) private var model
     @State private var shown = UserDefaults.standard.bool(forKey: "catalog")
 
@@ -174,7 +185,7 @@ private struct CatalogOnLaunch: ViewModifier {
         content.fullScreenCover(isPresented: $shown) {
             CatalogView(page: UserDefaults.standard.string(forKey: "catalogPage").flatMap(CatalogPage.init))
                 .environment(model)
-                .modifier(Appearance())
+                .modifier(Appearance(forced: Self.forcedScheme))
         }
     }
 }

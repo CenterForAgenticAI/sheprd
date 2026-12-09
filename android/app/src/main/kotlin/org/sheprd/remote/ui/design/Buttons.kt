@@ -25,9 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -105,22 +103,19 @@ fun IconCircleButton(
         ButtonRole.SECONDARY -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
         ButtonRole.QUIET -> Color.Transparent to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Box(
-        modifier = modifier
-            .size(Tokens.Size.tapTarget)
-            .semantics {
-                this.contentDescription = contentDescription
-                this.role = Role.Button
-            },
-        contentAlignment = Alignment.Center,
-    ) {
+    // The outer box reserves the tap target's room; the clickable circle
+    // carries the name, so TalkBack reads one named button. A clickable
+    // Material Surface already widens its touch area to the minimum.
+    Box(modifier = modifier.size(Tokens.Size.tapTarget), contentAlignment = Alignment.Center) {
         Surface(
             onClick = onClick,
             enabled = enabled,
             shape = CircleShape,
             color = fill,
             contentColor = ink,
-            modifier = Modifier.size(Tokens.Size.iconCircle),
+            modifier = Modifier
+                .size(Tokens.Size.iconCircle)
+                .semantics { this.contentDescription = contentDescription },
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = null, modifier = Modifier.size(Tokens.Icon.md))

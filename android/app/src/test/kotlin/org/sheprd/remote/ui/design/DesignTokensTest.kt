@@ -6,7 +6,9 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.sheprd.model.AppAppearance
 import org.sheprd.model.Home
+import org.sheprd.remote.MainActivity
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.ui.design.catalog.CatalogPage
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -92,5 +94,13 @@ class DesignTokensTest {
         pages.forEach { assertEquals(it, CatalogPage.fromId(it.id)) }
         assertNull(CatalogPage.fromId("nope"))
         assertNull(CatalogPage.fromId(null))
+    }
+
+    @Test
+    fun catalogAppearanceExtraOverridesOnlyKnownValues() {
+        assertEquals(AppAppearance.DARK, MainActivity.catalogAppearance("dark"))
+        assertEquals(AppAppearance.LIGHT, MainActivity.catalogAppearance("Light"))
+        assertNull(MainActivity.catalogAppearance("system"))
+        assertNull(MainActivity.catalogAppearance(null))
     }
 }

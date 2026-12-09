@@ -14,6 +14,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
+import org.sheprd.model.AppAppearance
 import org.sheprd.model.ChatLink
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.system.LiveSyncService
@@ -27,7 +28,7 @@ class MainActivity : FragmentActivity() {
     private val pendingLink = mutableStateOf<PendingDeepLink?>(null)
 
     /** The Design Catalog request, debug builds only; each request gets a fresh screen. */
-    private data class CatalogOpen(val page: CatalogPage?, val serial: Int)
+    private data class CatalogOpen(val page: CatalogPage?, val appearance: AppAppearance?, val serial: Int)
     private val catalog = mutableStateOf<CatalogOpen?>(null)
     private var catalogSerial = 0
 
@@ -64,7 +65,16 @@ class MainActivity : FragmentActivity() {
                     )
                     val open = catalog.value
                     if (open != null) {
-                        key(open) { CatalogScreen(initialPage = open.page, onClose = { catalog.value = null }) }
+                        // A requested appearance overrides the saved one for the
+                        // catalog only, so screenshots show what they are named for.
+                        SheprdTheme(
+                            appearance = open.appearance ?: settings.appearance,
+                            dynamicColor = settings.dynamicColor,
+                            appFont = settings.appFont,
+                            textSize = settings.textSize,
+                        ) {
+                            key(open) { CatalogScreen(initialPage = open.page, onClose = { catalog.value = null }) }
+                        }
                     }
                 }
             }
@@ -88,7 +98,11 @@ class MainActivity : FragmentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CATALOG, false) == true) {
             catalogSerial += 1
-            catalog.value = CatalogOpen(CatalogPage.fromId(intent.getStringExtra(EXTRA_CATALOG_PAGE)), catalogSerial)
+            catalog.value = CatalogOpen(
+                page = CatalogPage.fromId(intent.getStringExtra(EXTRA_CATALOG_PAGE)),
+                appearance = catalogAppearance(intent.getStringExtra(EXTRA_CATALOG_APPEARANCE)),
+                serial = catalogSerial,
+            )
             return
         }
         val data = intent?.data?.toString() ?: return
@@ -125,5 +139,18 @@ class MainActivity : FragmentActivity() {
 
         /** Debug builds: `--es catalogPage ID` opens one catalog page (`CatalogPage.id`). */
         const val EXTRA_CATALOG_PAGE = "catalogPage"
+
+        /**
+         * Debug builds: `--es catalogAppearance dark|light` draws the catalog in
+         * that appearance without changing the saved setting.
+         */
+        const val EXTRA_CATALOG_APPEARANCE = "catalogAppearance"
+
+        /** The appearance a `catalogAppearance` extra names, or null to keep the saved one. */
+        internal fun catalogAppearance(value: String?): AppAppearance? = when (value?.lowercase()) {
+            "dark" -> AppAppearance.DARK
+            "light" -> AppAppearance.LIGHT
+            else -> null
+        }
     }
 }
