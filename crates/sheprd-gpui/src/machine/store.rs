@@ -56,6 +56,7 @@ const BLOCK_BYTES: u64 = 512;
 
 /// Disk usage threshold below which a sparse disk image displays as `0.0 GB`
 /// (i.e. newly created with no OS installed yet).
+#[cfg(target_os = "linux")]
 pub(crate) const EMPTY_DISK_BYTES: u64 = 50_000_000;
 
 /// A machine as its folder describes it.

@@ -799,6 +799,18 @@ pub(crate) fn attach_iso_in(folder: &Path, iso: &Path) -> Result<QemuCustomConfi
         .to_owned();
 
     let mut config = read_in(folder)?;
+    // When `drives` is empty or omitted in `qemu.json`, `args::build` attaches
+    // `disk.img` automatically. Preserve that implicit primary disk before
+    // adding a CD-ROM so attaching an ISO never hides the hard disk.
+    if config.drives.is_empty() {
+        config.drives.push(CustomDrive {
+            file: store::DISK.to_owned(),
+            format: DiskFormat::Raw,
+            interface: DriveInterface::Virtio,
+            media: DriveMedia::Disk,
+            readonly: false,
+        });
+    }
     let drive = CustomDrive {
         file: iso_str,
         format: DiskFormat::Raw,

@@ -46,7 +46,7 @@ mod vm;
 pub use error::{Error, Result};
 #[cfg(target_os = "linux")]
 pub(crate) use {
-    store::{attach_custom_iso, custom_config_path, eject_custom_iso},
+    store::{EMPTY_DISK_BYTES, attach_custom_iso, custom_config_path, eject_custom_iso},
     vm::{custom_unbootable_hint, display_session},
 };
 
@@ -85,8 +85,8 @@ pub(crate) use vm::{release, view};
 pub(crate) use {
     settings::{Display, Limits, Patch, Settings},
     store::{
-        EMPTY_DISK_BYTES, Listing, discard_state, drain_settings, list, queue_settings,
-        queued_settings, resolve_name, update_settings_with_guest,
+        Listing, discard_state, drain_settings, list, queue_settings, queued_settings,
+        resolve_name, update_settings_with_guest,
     },
     vm::{
         Status, capacity, check_capacity, check_capacity_in, delete, guest_os, running, save_image,
