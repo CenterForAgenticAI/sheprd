@@ -18,6 +18,7 @@ mod mods;
 mod notes;
 mod open;
 mod phone;
+mod rail;
 mod remote;
 mod settings;
 mod share;
@@ -392,8 +393,15 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
     match error {
         Error::InvalidEndpoint
         | Error::InvalidUrl
+        | Error::ManyPaneChats(_)
         | Error::NoChat
-        | Error::Rejected(Rejection::InvalidPullRequest) => exit::USAGE,
+        | Error::NoRailTarget
+        | Error::Panel(_)
+        | Error::PanelJson(_)
+        | Error::Rejected(Rejection::InvalidPullRequest | Rejection::InvalidRailPanel) => {
+            exit::USAGE
+        }
+        Error::NoPaneChat(_) => exit::NOT_FOUND,
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout => exit::TIMEOUT,
         Error::Rejected(
@@ -402,6 +410,7 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         Error::Closed
         | Error::Io(_)
         | Error::NoEndpointDir
+        | Error::Open { .. }
         | Error::Protocol(_)
         | Error::Refused
         | Error::Rejected(_) => exit::REFUSED,
