@@ -189,7 +189,6 @@ fun ProvidersUsagePage(
     val entries by ProviderUsageStore.entries.collectAsState()
     val refreshing by ProviderUsageStore.refreshing.collectAsState()
     val scope = rememberCoroutineScope()
-    var onlyOverusing by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     // Minute clock so reset countdowns and overusing pace stay live while open.
@@ -207,11 +206,38 @@ fun ProvidersUsagePage(
         nowMs = System.currentTimeMillis()
     }
 
-    val snapshots = remember(entries, state.machines) {
-        state.machines.mapNotNull { entries[it.computer.device]?.usage }
+    ProvidersUsageContent(
+        machines = state.machines,
+        demoMode = state.demoMode,
+        entries = entries,
+        refreshing = refreshing,
+        nowMs = nowMs,
+        onRefresh = {
+            scope.launch {
+                ProviderUsageStore.loadAll(fleet, forceRefresh = true)
+                nowMs = System.currentTimeMillis()
+            }
+        },
+    )
+}
+
+/** The LLM Providers list for already-loaded [entries], without loading anything itself. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ProvidersUsageContent(
+    machines: List<MachineState>,
+    demoMode: Boolean,
+    entries: Map<String, ComputerUsageEntry>,
+    refreshing: Boolean,
+    nowMs: Long,
+    onRefresh: () -> Unit,
+) {
+    var onlyOverusing by remember { mutableStateOf(false) }
+    val snapshots = remember(entries, machines) {
+        machines.mapNotNull { entries[it.computer.device]?.usage }
     }
-    val accounts = remember(entries, state.machines) {
-        ProviderAccounts.merge(state.machines.map { entries[it.computer.device]?.usage })
+    val accounts = remember(entries, machines) {
+        ProviderAccounts.merge(machines.map { entries[it.computer.device]?.usage })
     }
     val summary = remember(snapshots, nowMs) {
         ProviderUsageSummary.of(snapshots, nowMs)
@@ -228,7 +254,7 @@ fun ProvidersUsagePage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (state.machines.isEmpty()) {
+        if (machines.isEmpty()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -302,12 +328,7 @@ fun ProvidersUsagePage(
                 }
                 FilledTonalButton(
                     enabled = !refreshing,
-                    onClick = {
-                        scope.launch {
-                            ProviderUsageStore.loadAll(fleet, forceRefresh = true)
-                            nowMs = System.currentTimeMillis()
-                        }
-                    },
+                    onClick = onRefresh,
                 ) {
                     if (refreshing) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -322,7 +343,7 @@ fun ProvidersUsagePage(
             }
         }
 
-        accountNotices(state.machines, entries, state.demoMode).forEach { notice ->
+        accountNotices(machines, entries, demoMode).forEach { notice ->
             item { NoticeCard(notice.text, isWarning = notice.warning) }
         }
 
@@ -357,7 +378,7 @@ fun ProvidersUsagePage(
                 item {
                     ProviderUsageCard(
                         reading = account.reading,
-                        computerName = state.machines.getOrNull(account.computers.first())?.computer?.name.orEmpty(),
+                        computerName = machines.getOrNull(account.computers.first())?.computer?.name.orEmpty(),
                         nowMs = nowMs,
                     )
                 }
@@ -367,7 +388,7 @@ fun ProvidersUsagePage(
         if (snapshots.isNotEmpty()) {
             item {
                 Text(
-                    updatedText(oldestShownUpdate(accounts, state.machines, entries), snapshots.any { it.busy }, nowMs),
+                    updatedText(oldestShownUpdate(accounts, machines, entries), snapshots.any { it.busy }, nowMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
