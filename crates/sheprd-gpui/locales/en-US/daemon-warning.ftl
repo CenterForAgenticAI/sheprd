@@ -17,3 +17,10 @@ daemon-warning-directory-permissions =
         [yes] The daemon socket directory must be owned by your user and not world-writable. Check ownership and remove world-write access, then reconnect the GUI.
        *[no] The daemon socket directory must be owned by your user and not world-writable. Make it owned by your user, remove world-write access, then reconnect the GUI.
     }
+
+# macOS only. The local Herdr server was started by an earlier run of this
+# app that has quit (after an update or a relaunch), so macOS no longer applies
+# this app's privacy access to programs in its panes. Keep `herdr server stop`
+# and "Terminal > Reconnect" as written.
+daemon-warning-privacy-title = Panes may lack privacy access
+daemon-warning-privacy-body = This Herdr server was started by an earlier run of Sheprd, so macOS no longer gives programs in its panes the access you granted Sheprd, such as Files & Folders or Local Network, and denies them without asking. To fix it, run `herdr server stop`, then Terminal > Reconnect. Stopping the server ends the programs running in its panes.

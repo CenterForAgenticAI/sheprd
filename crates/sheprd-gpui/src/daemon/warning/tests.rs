@@ -49,3 +49,20 @@ fn local_peer_warning_never_suggests_a_sanitized_or_truncated_command() {
         assert!(warning.body().contains("remove world-write access"));
     }
 }
+
+/// #1251: a daemon an earlier run of the app started runs its panes without
+/// the app's privacy access; the notice says why and how to restart it.
+#[cfg(target_os = "macos")]
+#[test]
+fn privacy_access_warning_names_the_cause_and_the_restart() {
+    let notice = LocalPeerWarning::privacy_access().notice(std::time::Instant::now());
+    assert_eq!(notice.title, "Panes may lack privacy access");
+    assert!(notice.is_local_feedback());
+    let body = notice.body.unwrap_or_default();
+    assert!(body.contains("earlier run of Sheprd"), "{body}");
+    assert!(body.contains("`herdr server stop`"), "{body}");
+    assert!(
+        body.contains("ends the programs running in its panes"),
+        "{body}"
+    );
+}
