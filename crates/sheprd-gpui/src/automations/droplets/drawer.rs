@@ -12,6 +12,7 @@ use crate::{
         dispatch::{ContextItem, MatchedAutomation, match_automations},
     },
     config::corners,
+    direction::{self, Logical},
     i18n::fl,
     notifications::safe_text,
     window::Flash,
@@ -232,7 +233,7 @@ impl SheprdWindow {
             .id("automations-droplet-drawer")
             .debug_selector(|| "automations-droplet-drawer".into())
             .occlude()
-            .pl(px(BRIDGE))
+            .ps(px(BRIDGE))
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
                     this.note_drawer_bounds(event.bounds, event.event.position, cx);
@@ -253,8 +254,18 @@ impl SheprdWindow {
             .child(crate::motion::pop_in(card, "automations-droplet-card"));
         Some(
             deferred(
+                // Beside the icon on the content's side: its right in a
+                // left-to-right layout, its left when the bar is on the right.
                 anchored()
-                    .position(point(hover.anchor.right(), hover.anchor.top()))
+                    .position(point(
+                        if direction::is_rtl() {
+                            hover.anchor.left()
+                        } else {
+                            hover.anchor.right()
+                        },
+                        hover.anchor.top(),
+                    ))
+                    .anchor(direction::anchor(Anchor::TopLeft))
                     .snap_to_window_with_margin(px(8.))
                     .child(drawer),
             )
@@ -296,7 +307,7 @@ impl SheprdWindow {
                 )
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(8.))
                         .child(
@@ -333,7 +344,7 @@ impl SheprdWindow {
                     .rounded(px(corners::SMALL))
                     .border_1()
                     .border_color(transparent_black())
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(8.))
                     .drag_over::<ExternalPaths>(move |style, _, _, _| {

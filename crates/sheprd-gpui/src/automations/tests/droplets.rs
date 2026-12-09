@@ -115,3 +115,21 @@ fn several_matches_list_and_close_when_the_pointer_leaves(cx: &mut TestAppContex
     move_to(cx, point(px(700.), px(400.)));
     assert!(cx.debug_bounds(DRAWER).is_none());
 }
+
+#[gpui::test]
+fn right_to_left_the_drawer_opens_on_the_icons_left(cx: &mut TestAppContext) {
+    crate::i18n::show(&sheprd_i18n::Pseudo::Bidi.locale());
+    let (icon, cx) = shown(cx, vec![takes_files("pdf")]);
+    drag_file(cx, icon.center());
+    move_to(cx, icon.center());
+    rest(cx);
+    let drawer = cx.debug_bounds(DRAWER).unwrap();
+    // It ends where the icon starts, leaving the icon free to drop on.
+    assert!(
+        (drawer.right() - icon.left()).abs() <= px(1.),
+        "{drawer:?} {icon:?}"
+    );
+    assert!((drawer.origin.y - icon.top()).abs() <= px(1.), "{drawer:?}");
+    let card = cx.debug_bounds("droplet-drawer-item-0").unwrap();
+    assert!(card.right() <= icon.left(), "{card:?} {icon:?}");
+}
