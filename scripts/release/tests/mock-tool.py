@@ -71,8 +71,12 @@ elif tool == "ditto":
         shutil.copytree(args[0], args[1])
 elif tool == "xcrun" and args[:2] == ["notarytool", "submit"]:
     print(os.environ.get("MOCK_NOTARY_JSON", '{"status":"Accepted"}'))
-elif tool == "xcrun" and args[:2] == ["stapler", "staple"] and Path(args[-1]).is_dir():
-    (Path(args[-1]) / "Contents/CodeResources").write_bytes(b"mock stapled ticket")
+elif tool == "xcrun" and args[:2] == ["stapler", "staple"]:
+    target = Path(args[-1])
+    if target.is_dir():
+        (target / "Contents/CodeResources").write_bytes(b"mock stapled ticket")
+    elif target.is_file() and (size := os.environ.get("MOCK_STAPLER_DMG_SIZE")):
+        os.truncate(target, int(size))
 elif tool == "codesign" and args[0] == "--force" and Path(args[-1]).is_dir():
     signature = Path(args[-1]) / "Contents/_CodeSignature"
     signature.mkdir()
@@ -82,4 +86,7 @@ elif tool == "hdiutil":
     assert (image / "Applications").is_symlink()
     assert os.readlink(image / "Applications") == "/Applications"
     assert (image / "Sheprd.app").is_dir()
-    Path(args[-1]).write_text("mock dmg")
+    dmg = Path(args[-1])
+    dmg.write_text("mock dmg")
+    if size := os.environ.get("MOCK_HDIUTIL_SIZE"):
+        os.truncate(dmg, int(size))

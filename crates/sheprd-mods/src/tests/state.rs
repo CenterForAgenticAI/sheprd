@@ -120,6 +120,7 @@ fn every_topic_reaches_the_view() {
                 url: "https://github.com/sheprd-labs/sheprd/pull/42".to_owned(),
                 tone: Some("accent".to_owned()),
             }],
+            greptile: None,
             labels: ChatLabels::default(),
         }),
     };
@@ -161,6 +162,31 @@ fn chat_rail_place_actions_and_effects_validate() {
             && b.action == Action::ChatStop("call-1".to_owned())
     ));
 
+    // Greptile draft, trigger & refresh actions validate on rows and buttons.
+    let greptile_node = view(
+        "ui.row { draft_greptile = 'sec-1', \
+          ui.text('SQLi'), \
+          ui.button { label = 'Review', trigger_greptile = true }, \
+          ui.button { label = 'Refresh', refresh_greptile = true } }",
+    )
+    .unwrap();
+    let Node::Row(g_row) = greptile_node else {
+        panic!("expected row");
+    };
+    assert_eq!(
+        g_row.action,
+        Some(Action::ChatDraftGreptile("sec-1".to_owned()))
+    );
+    assert!(matches!(
+        &g_row.children[1],
+        Node::Button(b) if b.action == Action::ChatTriggerGreptile
+    ));
+    assert!(matches!(
+        &g_row.children[2],
+        Node::Button(b) if b.action == Action::ChatRefreshGreptile
+    ));
+    assert!(view("ui.row { draft_greptile = '   ', ui.text('x') }").is_err());
+
     // Malformed URLs with whitespace or newlines are refused at parse time.
     assert!(view("ui.row { open_url = 'https://example.com/a b', ui.text('x') }").is_err());
     assert!(view("ui.row { open_url = 'https://example.com/a\\nb', ui.text('x') }").is_err());
@@ -169,7 +195,7 @@ fn chat_rail_place_actions_and_effects_validate() {
         "local ui = require('@herdr/ui')\n\
          return herdr.mod {\n\
            update = function(state, msg)\n\
-             return state, { herdr.chat_inspect('c1'), herdr.chat_stop('c2'), herdr.open_url('https://example.com') }\n\
+             return state, { herdr.chat_inspect('c1'), herdr.chat_stop('c2'), herdr.open_url('https://example.com'), herdr.chat_draft_greptile('sec-1'), herdr.chat_refresh_greptile(), herdr.chat_trigger_greptile() }\n\
            end,\n\
            view = function() return ui.text('ok') end\n\
          }",
@@ -184,6 +210,9 @@ fn chat_rail_place_actions_and_effects_validate() {
             Effect::ChatInspect("c1".to_owned()),
             Effect::ChatStop("c2".to_owned()),
             Effect::OpenUrl("https://example.com".to_owned()),
+            Effect::ChatDraftGreptile("sec-1".to_owned()),
+            Effect::ChatRefreshGreptile,
+            Effect::ChatTriggerGreptile,
         ]
     );
 

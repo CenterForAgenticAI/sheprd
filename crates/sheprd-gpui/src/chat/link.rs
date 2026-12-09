@@ -22,11 +22,12 @@ use sheprd_chat_protocol::{
 use sheprd_client::private_endpoint::Connection;
 
 use std::{
+    collections::VecDeque,
     io::{BufReader, BufWriter, Read, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
@@ -156,40 +157,91 @@ fn open(dial: Dial) -> std::io::Result<Parts> {
     }
 }
 
-/// Items queued for the writer thread.
-enum Outbound {
-    Message(ClientMessage),
-    /// Wakes the writer when the reader thread closes the connection so it
-    /// drops its end of the transport immediately (needed on Windows named
-    /// pipes, where the handle stays open until both ends drop).
-    Close,
+/// Bounded command queue shared by [`Link`], its reader thread, and its
+/// writer thread. Closing wakes the writer immediately even while [`Link`]
+/// is still alive, so Windows named-pipe handles are released as soon as the
+/// reader gives up (for example on [`Error::Overflow`]).
+struct CommandQueue {
+    state: Mutex<CommandState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct CommandState {
+    closed: bool,
+    queued: VecDeque<ClientMessage>,
+}
+
+impl CommandQueue {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(CommandState::default()),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn try_send(&self, message: ClientMessage) -> Result<()> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.closed {
+            return Err(Error::NotAttached);
+        }
+        if state.queued.len() >= MAX_COMMANDS {
+            return Err(Error::Busy);
+        }
+        state.queued.push_back(message);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    fn recv(&self) -> Option<ClientMessage> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if state.closed {
+                return None;
+            }
+            if let Some(message) = state.queued.pop_front() {
+                return Some(message);
+            }
+            state = self
+                .ready
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.closed = true;
+        state.queued.clear();
+        self.ready.notify_all();
+    }
 }
 
 pub(crate) struct Link {
-    commands: SyncSender<Outbound>,
+    commands: Arc<CommandQueue>,
     events: Receiver<ServerMessage>,
     end: Arc<Mutex<Option<Error>>>,
     socket: Arc<Socket>,
 }
 
-/// The connection's closer, kept so dropping the link or ending the reader
-/// closes both ends at once: the threads end on their own, and nothing joins
-/// them.
+/// The connection's closer, kept so dropping the link closes it at once: the
+/// threads end on their own, and nothing joins them.
+#[derive(Default)]
 struct Socket {
     closed: AtomicBool,
     closer: Mutex<Option<Closer>>,
-    wake: SyncSender<Outbound>,
 }
 
 impl Socket {
-    fn new(wake: SyncSender<Outbound>) -> Self {
-        Self {
-            closed: AtomicBool::new(false),
-            closer: Mutex::new(None),
-            wake,
-        }
-    }
-
     /// Keeps `closer`, closing at once if the link was dropped while it
     /// connected. The flag is read after the store, so a close that missed
     /// the connection is seen here.
@@ -204,8 +256,7 @@ impl Socket {
         }
     }
 
-    /// Never waits: a connection being attached meanwhile sees the flag, and
-    /// the writer thread wakes to drop its transport handle.
+    /// Never waits: a connection being attached meanwhile sees the flag.
     fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         if let Ok(slot) = self.closer.try_lock()
@@ -213,7 +264,6 @@ impl Socket {
         {
             closer.close();
         }
-        let _ = self.wake.try_send(Outbound::Close);
     }
 }
 
@@ -238,20 +288,27 @@ impl Link {
         resend: impl IntoIterator<Item = ClientMessage>,
     ) -> Result<Self> {
         let dial = dial.into();
-        let (commands, queued) = mpsc::sync_channel(MAX_COMMANDS);
+        let commands = Arc::new(CommandQueue::new());
         for message in resend {
-            commands
-                .try_send(Outbound::Message(message))
-                .map_err(|_| Error::Busy)?;
+            commands.try_send(message)?;
         }
         let (sender, events) = mpsc::sync_channel(MAX_EVENTS);
         let end = Arc::new(Mutex::new(None));
-        let socket = Arc::new(Socket::new(commands.clone()));
-        let (thread_end, thread_socket) = (end.clone(), socket.clone());
+        let socket = Arc::new(Socket::default());
+        let (thread_commands, thread_end, thread_socket) =
+            (commands.clone(), end.clone(), socket.clone());
         thread::Builder::new()
             .name("herdr-gui-chat".into())
             .spawn(move || {
-                let error = run(&pane, dial, since, queued, &sender, &thread_socket);
+                let error = run(
+                    &pane,
+                    dial,
+                    since,
+                    &thread_commands,
+                    &sender,
+                    &thread_socket,
+                );
+                thread_commands.close();
                 if let Ok(mut slot) = thread_end.lock() {
                     *slot = Some(error);
                 }
@@ -270,15 +327,7 @@ impl Link {
 
     /// Queues `message` for the writer without waiting.
     pub(crate) fn send(&self, message: ClientMessage) -> Result<()> {
-        if self.socket.closed.load(Ordering::Acquire) {
-            return Err(Error::NotAttached);
-        }
-        self.commands
-            .try_send(Outbound::Message(message))
-            .map_err(|error| match error {
-                TrySendError::Full(_) => Error::Busy,
-                TrySendError::Disconnected(_) => Error::NotAttached,
-            })
+        self.commands.try_send(message)
     }
 
     /// Takes at most `budget` messages, and the reason the connection ended
@@ -302,6 +351,7 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
+        self.commands.close();
         self.socket.close();
     }
 }
@@ -312,9 +362,9 @@ fn run(
     pane: &str,
     dial: Dial,
     since: Option<Cursor>,
-    queued: Receiver<Outbound>,
+    queued: &Arc<CommandQueue>,
     events: &SyncSender<ServerMessage>,
-    socket: &Arc<Socket>,
+    socket: &Socket,
 ) -> Error {
     if socket.closed.load(Ordering::Acquire) {
         return Error::NotAttached;
@@ -463,9 +513,9 @@ fn serve(
     stream_id: Option<sheprd_chat_protocol::mux::StreamId>,
     (reader, writer, closer, tail): Parts,
     since: Option<Cursor>,
-    queued: Receiver<Outbound>,
+    queued: &Arc<CommandQueue>,
     events: &SyncSender<ServerMessage>,
-    socket: &Arc<Socket>,
+    socket: &Socket,
 ) -> Error {
     let writer_closer = match closer.try_clone() {
         Ok(writer_closer) => writer_closer,
@@ -476,7 +526,6 @@ fn serve(
         }
     };
     socket.attach(&closer);
-    let writer_socket = Arc::clone(socket);
     let hello = ClientMessage::Hello {
         client: ClientKind::Gui,
         revision: REVISION,
@@ -485,11 +534,11 @@ fn serve(
         drafts: false,
         auth: false,
     };
+    let writer_queued = Arc::clone(queued);
     if let Err(error) = thread::Builder::new()
         .name("herdr-gui-chat-writer".into())
-        .spawn(move || write(writer, &writer_closer, &writer_socket, hello, &queued))
+        .spawn(move || write(writer, &writer_closer, hello, &writer_queued))
     {
-        socket.close();
         closer.close();
         return Error::Spawn(error);
     }
@@ -561,8 +610,11 @@ fn serve(
             Err(error) => break Error::Read(error),
         }
     };
-    socket.close();
+    // Drop the reader and wake the writer before waiting so the OS pipe/socket
+    // handle closes immediately on every platform (including Windows pipes).
+    drop(reader);
     closer.close();
+    queued.close();
     closer.reap();
     // `ssh` says why a remote chat's connection failed only here.
     if let Some(said) = tail.and_then(stderr::Tail::said) {
@@ -639,29 +691,17 @@ fn relay_direct_budget() -> &'static RelayDirectBudget {
 }
 
 /// The writer thread: the greeting, then each queued command in order,
-/// until the link is dropped, the reader ends the connection, or a write fails.
-fn write(
-    writer: impl Write,
-    closer: &Closer,
-    socket: &Socket,
-    hello: ClientMessage,
-    queued: &Receiver<Outbound>,
-) {
+/// until the link is dropped, the reader closes, or a write fails.
+fn write(writer: impl Write, closer: &Closer, hello: ClientMessage, queued: &CommandQueue) {
     let mut writer = BufWriter::new(writer);
     if write_frame(&mut writer, &hello).is_ok() {
-        while !socket.closed.load(Ordering::Acquire) {
-            match queued.recv() {
-                Ok(Outbound::Message(message)) => {
-                    if socket.closed.load(Ordering::Acquire)
-                        || write_frame(&mut writer, &message).is_err()
-                    {
-                        break;
-                    }
-                }
-                Ok(Outbound::Close) | Err(_) => break,
+        while let Some(message) = queued.recv() {
+            if write_frame(&mut writer, &message).is_err() {
+                break;
             }
         }
     }
+    queued.close();
     closer.close();
 }
 

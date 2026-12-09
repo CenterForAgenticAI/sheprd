@@ -11,6 +11,7 @@ pub(super) enum Pane {
     Workspace,
     Agents,
     Code,
+    Providers,
     Notifications,
     #[cfg(feature = "cloud")]
     Cloud,
@@ -31,6 +32,7 @@ impl Pane {
         Self::Workspace,
         Self::Agents,
         Self::Code,
+        Self::Providers,
         Self::Notifications,
         #[cfg(feature = "cloud")]
         Self::Cloud,
@@ -50,6 +52,7 @@ impl Pane {
             Self::Workspace => Section::Sidebar,
             Self::Agents => Section::Chat,
             Self::Code => Section::Code,
+            Self::Providers => Section::Providers,
             Self::Notifications => Section::Notifications,
             #[cfg(feature = "cloud")]
             Self::Cloud => Section::CloudDevices,
@@ -67,7 +70,7 @@ impl Pane {
     pub(super) const fn cluster(self) -> u8 {
         match self {
             Self::General | Self::Appearance | Self::Workspace => 0,
-            Self::Agents | Self::Code | Self::Notifications => 1,
+            Self::Agents | Self::Code | Self::Providers | Self::Notifications => 1,
             #[cfg(feature = "cloud")]
             Self::Cloud => 2,
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -88,6 +91,7 @@ impl Pane {
             Self::Workspace => "settings-pane-workspace",
             Self::Agents => "settings-pane-agents",
             Self::Code => "settings-pane-code",
+            Self::Providers => "settings-section-providers",
             Self::Notifications => "settings-section-notifications",
             #[cfg(feature = "cloud")]
             Self::Cloud => "settings-section-cloud-devices",
@@ -107,6 +111,7 @@ impl Pane {
             Self::Workspace => "icons/panel-left.svg",
             Self::Agents => "icons/chat.svg",
             Self::Code => "icons/vscode.svg",
+            Self::Providers => "icons/plug.svg",
             Self::Notifications => "icons/bell.svg",
             #[cfg(feature = "cloud")]
             Self::Cloud => "icons/globe.svg",
@@ -127,6 +132,7 @@ impl Pane {
             Self::Workspace => 0x0a84ff,
             Self::Agents => 0x5e5ce6,
             Self::Code => 0x0284c7,
+            Self::Providers => 0x059669,
             Self::Notifications => 0xe11d48,
             #[cfg(feature = "cloud")]
             Self::Cloud => 0xea580c,
@@ -183,6 +189,7 @@ pub(super) enum Section {
     Code,
     Integrations,
     Plugins,
+    Providers,
     Notifications,
     #[cfg(feature = "cloud")]
     CloudDevices,
@@ -224,6 +231,7 @@ impl Section {
         Self::Code,
         Self::Integrations,
         Self::Plugins,
+        Self::Providers,
         Self::Notifications,
         #[cfg(feature = "cloud")]
         Self::CloudDevices,
@@ -244,6 +252,7 @@ impl Section {
             Self::Sidebar | Self::Tabs | Self::StatusBar | Self::Indicators => Pane::Workspace,
             Self::Chat | Self::Voice | Self::TextShortcuts => Pane::Agents,
             Self::Code | Self::Integrations | Self::Plugins => Pane::Code,
+            Self::Providers => Pane::Providers,
             Self::Notifications => Pane::Notifications,
             #[cfg(feature = "cloud")]
             Self::CloudDevices => Pane::Cloud,
@@ -282,6 +291,7 @@ impl Section {
             Self::TextShortcuts => "settings-text-shortcuts-section",
             Self::Integrations => "settings-section-integrations",
             Self::Plugins => "settings-section-plugins",
+            Self::Providers => "settings-section-providers",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "settings-section-cloud-devices",
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -306,6 +316,7 @@ impl Section {
             Self::Code => "settings-lead-code",
             Self::Integrations => "settings-lead-integrations",
             Self::Plugins => "settings-lead-plugins",
+            Self::Providers => "settings-lead-providers",
             Self::Voice => "settings-voice-lead",
             Self::TextShortcuts => "settings-text-shortcuts-lead",
             #[cfg(feature = "cloud")]
@@ -338,6 +349,7 @@ impl Section {
             Self::TextShortcuts => "icons/note.svg",
             Self::Integrations => "icons/agent-generic.svg",
             Self::Plugins => "icons/plug.svg",
+            Self::Providers => "icons/plug.svg",
             #[cfg(feature = "cloud")]
             Self::CloudDevices => "icons/globe.svg",
             #[cfg(any(target_os = "macos", target_os = "linux"))]

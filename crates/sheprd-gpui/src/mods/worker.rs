@@ -318,11 +318,26 @@ impl Worker {
                         Effect::OpenUrl(url) if from_user => {
                             chat_effects.push(super::chat_rail::RailEffect::OpenUrl(url));
                         }
+                        Effect::ChatDraftGreptile(finding_id) if from_user => {
+                            chat_effects
+                                .push(super::chat_rail::RailEffect::ChatDraftGreptile(finding_id));
+                        }
+                        Effect::ChatRefreshGreptile if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatRefreshGreptile);
+                        }
+                        Effect::ChatTriggerGreptile if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatTriggerGreptile);
+                        }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
                             text: "herdr.run ignored: only a click or a palette command may run app commands".to_owned(),
                         }),
-                        Effect::ChatInspect(_) | Effect::ChatStop(_) | Effect::OpenUrl(_) => {
+                        Effect::ChatInspect(_)
+                        | Effect::ChatStop(_)
+                        | Effect::OpenUrl(_)
+                        | Effect::ChatDraftGreptile(_)
+                        | Effect::ChatRefreshGreptile
+                        | Effect::ChatTriggerGreptile => {
                             log.push(LogLine {
                                 at: SystemTime::now(),
                                 text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),
