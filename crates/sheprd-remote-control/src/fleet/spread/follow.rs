@@ -8,7 +8,8 @@
 //! crosses each open session once, so members whose views of the anchor
 //! differ still form a tree the change floods. The side dialed in to sends
 //! the `Roster` of the members connected to it. A session that hears
-//! nothing for [`SILENCE`] ends.
+//! nothing for [`SILENCE`] ends, and so does one whose peer is no longer
+//! a live member here: removed or suspended, it is sent nothing more.
 //!
 //! Reading and writing run apart: the session only queues frames, and a
 //! writer drains them with a deadline on each, so a side that stops
@@ -180,6 +181,9 @@ async fn session(
         tokio::select! {
             message = frames.next(reader) => {
                 let Some(message) = message else { break };
+                if !still_member(fleet, serving, peer) {
+                    break;
+                }
                 heard = Instant::now();
                 let ok = match message {
                     Message::Hello { digest, locators } => {
@@ -205,7 +209,9 @@ async fn session(
                 }
             }
             result = changed.changed() => {
-                if result.is_err() {
+                // A change may be the peer's removal: checked before
+                // anything more is queued for it.
+                if result.is_err() || !still_member(fleet, serving, peer) {
                     break;
                 }
                 if let Some(theirs) = &theirs
@@ -218,23 +224,38 @@ async fn session(
                 }
             }
             result = roster.changed(), if !outbound => {
-                if result.is_err() || !send_roster(fleet, outbox) {
+                if result.is_err()
+                    || !still_member(fleet, serving, peer)
+                    || !send_roster(fleet, outbox)
+                {
                     break;
                 }
             }
             _ = compare.tick() => {
                 said = None;
-                if !hello(fleet, serving, outbox, &mut said) {
+                if !still_member(fleet, serving, peer) || !hello(fleet, serving, outbox, &mut said) {
                     break;
                 }
             }
             _ = ping.tick() => {
-                if heard.elapsed() > SILENCE || !outbox.queue(Message::Ping) {
+                if heard.elapsed() > SILENCE
+                    || !still_member(fleet, serving, peer)
+                    || !outbox.queue(Message::Ping)
+                {
                     break;
                 }
             }
         }
     }
+}
+
+/// Whether `peer` is still a member of the fleet `serving` here and not
+/// suspended: the proof that opened the session holds only while it is.
+fn still_member(fleet: &Fleet, serving: FleetId, peer: MemberId) -> bool {
+    with_log(fleet, serving, |log| {
+        log.state().members.contains_key(&peer)
+    }) == Some(true)
+        && !fleet.suspended().contains(&peer)
 }
 
 /// Frames queued for the other side, which [`drain`] writes.
