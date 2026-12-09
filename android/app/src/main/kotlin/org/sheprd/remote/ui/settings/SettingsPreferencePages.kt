@@ -289,14 +289,14 @@ internal fun ChatsSettingsPage(
         }
 
         item(key = "saved_shortcuts_hdr") {
-            val count = settings.shortcuts.shortcuts.size
+            val count = settings.shortcuts.visible().size
             SettingsSectionHeader(
                 title = "Saved Shortcuts",
                 trailing = if (count > 0) "$count" else null,
             )
         }
 
-        if (settings.shortcuts.shortcuts.isEmpty()) {
+        if (settings.shortcuts.visible().isEmpty()) {
             item(key = "no_shortcuts") {
                 EmptyStateView(
                     title = "No text shortcuts yet",
@@ -307,7 +307,7 @@ internal fun ChatsSettingsPage(
                 )
             }
         } else {
-            val orderedShortcuts = settings.shortcuts.ordered()
+            val orderedShortcuts = settings.shortcuts.visible()
             val manualOrder = settings.shortcuts.sort == ShortcutSort.MANUAL
             itemsIndexed(orderedShortcuts, key = { _, sc -> sc.id }) { index, sc ->
                 val canMoveUp = manualOrder && index > 0 && orderedShortcuts[index - 1].pinned == sc.pinned
