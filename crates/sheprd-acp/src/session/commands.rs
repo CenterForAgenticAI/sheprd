@@ -206,7 +206,15 @@ impl<R: FnMut(Update)> Session<R> {
         self.context
             .running(crate::context::Running::of(&self.transcript));
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
-        let note = self.context.before_prompt(origin, text);
+        // An agent runs one of its slash commands only when the prompt
+        // starts with it: the note and handoff wait for the next prompt.
+        // A guest's command keeps the note that marks it as a guest's.
+        let command = guest.is_none() && self.runs_command(text);
+        let note = if command {
+            None
+        } else {
+            self.context.before_prompt(origin, text)
+        };
         if let Some(note) = &note {
             let block = wire::ContentBlock::Text(wire::TextContent::new(note));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -214,7 +222,9 @@ impl<R: FnMut(Update)> Session<R> {
             }
             blocks.push(block);
         }
-        let handoff = starts_turn.then(|| self.thread.take_handoff()).flatten();
+        let handoff = (starts_turn && !command)
+            .then(|| self.thread.take_handoff())
+            .flatten();
         if let Some(handoff) = &handoff {
             let block = wire::ContentBlock::Text(wire::TextContent::new(handoff));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -258,6 +268,20 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         })
+    }
+
+    /// Whether `text` runs one of the slash commands the agent offers.
+    fn runs_command(&self, text: &str) -> bool {
+        let Some(rest) = text.trim_start().strip_prefix('/') else {
+            return false;
+        };
+        let name = rest.split_whitespace().next().unwrap_or_default();
+        !name.is_empty()
+            && self
+                .transcript
+                .commands
+                .iter()
+                .any(|command| command.name == name)
     }
 
     /// Starts a turn with `outgoing`, shown in the transcript.
