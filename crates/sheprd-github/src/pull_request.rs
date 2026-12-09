@@ -34,7 +34,7 @@ pub use fetch::{by_number, local_repository, repository_key};
 pub use model::MergeState;
 #[cfg(any(test, feature = "test-support"))]
 pub use {
-    model::{ci_fixture, fixture},
+    model::{ci_fixture, fixture, green_fixture},
     stack::{ready_stacked_fixture, restack_fixture, stacked_fixture},
 };
 

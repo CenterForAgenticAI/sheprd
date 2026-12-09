@@ -22,9 +22,11 @@ pub const VERSION: u32 = 1;
 /// `Command::CancelAuth`, 10 is agent-authored right-sidebar panels:
 /// `Transcript::rail_panels`, `Change::RailPanelUpsert`,
 /// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
-/// `Command::RemoveRailPanel`. A program sends a client of an earlier revision
-/// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 10;
+/// `Command::RemoveRailPanel`, 11 is live rail buttons: `RailButton::when`
+/// and `RailAction::MergePullRequest`. A program sends a client of an earlier
+/// revision only what that client can decode; it names a guest's words in
+/// their text.
+pub const REVISION: u32 = 11;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;

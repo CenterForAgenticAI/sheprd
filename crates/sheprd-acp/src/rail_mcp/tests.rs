@@ -59,7 +59,29 @@ fn rail_upsert_schema_documents_all_components_actions_and_below_header() {
         .iter()
         .filter_map(|variant| variant["properties"]["kind"]["const"].as_str())
         .collect();
-    assert_eq!(action_kinds, vec!["draft", "send", "open_url", "copy"]);
+    assert_eq!(
+        action_kinds,
+        vec!["draft", "send", "open_url", "copy", "merge_pull_request"]
+    );
+    let when_kinds: Vec<&str> = schema["$defs"]["when"]["oneOf"]
+        .as_array()
+        .expect("when oneOf")
+        .iter()
+        .filter_map(|variant| variant["properties"]["kind"]["const"].as_str())
+        .collect();
+    assert_eq!(
+        when_kinds,
+        vec![
+            "pr_ready",
+            "pr_conflicts",
+            "checks_failed",
+            "greptile_below"
+        ]
+    );
+    assert_eq!(
+        schema["$defs"]["button"]["properties"]["when"]["items"]["$ref"],
+        "#/$defs/when"
+    );
 }
 
 #[test]

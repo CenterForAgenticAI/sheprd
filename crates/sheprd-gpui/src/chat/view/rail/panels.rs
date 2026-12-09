@@ -1,6 +1,6 @@
 //! Renders agent-authored [`RailPanel`] sections in the chat right sidebar and
 //! executes their safe user-triggered actions (`draft`, `send`, `open_url`,
-//! `copy`).
+//! `copy`; a button's `merge_pull_request` is `chat::rail_merge`'s).
 
 use super::{
     super::Hues,
@@ -123,12 +123,31 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         match action {
-            // Both `draft` and `send` place the agent-authored prompt in the
-            // composer so the user always sees and confirms the exact text
-            // before sending.
-            RailAction::Draft { prompt } | RailAction::Send { prompt } => {
+            // `draft` places the agent-authored prompt in the composer for
+            // the user to edit and send.
+            RailAction::Draft { prompt } => {
                 self.add_chat_result(pane_id, prompt.clone(), window, cx);
             }
+            // `send` is the user's click on a button whose prompt its hover
+            // showed: it goes to the agent as their next turn, queued while
+            // the agent works.
+            RailAction::Send { prompt } => {
+                let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin()) else {
+                    return;
+                };
+                self.chat_send(
+                    pane_id,
+                    sheprd_chat_protocol::Command::Prompt {
+                        attachments: Vec::new(),
+                        origin: Some(origin),
+                        text: prompt.clone(),
+                    },
+                    cx,
+                );
+                self.show_flash(Flash::success(fl!("chat-rail-sent")), cx);
+            }
+            // Only a button merges, through its confirmation.
+            RailAction::MergePullRequest { .. } => {}
             RailAction::OpenUrl { url } => {
                 if url.starts_with("https://") {
                     cx.open_url(url);

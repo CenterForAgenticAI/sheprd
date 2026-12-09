@@ -92,7 +92,12 @@ impl Handler for RailHandler {
                      `{{\"id\":\"build\",\"title\":\"Build\",\"body\":[\
                      {{\"type\":\"progress\",\"label\":\"Tests\",\"value\":3,\"max\":4,\"tone\":\"accent\"}},\
                      {{\"type\":\"checklist\",\"items\":[{{\"id\":\"lint\",\"label\":\"Clippy\",\"checked\":true,\"interactive\":true}}]}},\
-                     {{\"type\":\"actions\",\"buttons\":[{{\"label\":\"Re-run\",\"tone\":\"accent\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Re-run tests\"}}}}]}}]}}`."
+                     {{\"type\":\"actions\",\"buttons\":[{{\"label\":\"Re-run\",\"tone\":\"accent\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Re-run tests\"}}}}]}}]}}`. \
+                     A button's `send` action sends its prompt to you when the user clicks it; \
+                     `merge_pull_request` merges a pull request after the user confirms. Give a \
+                     button `when` conditions (`pr_ready`, `pr_conflicts`, `checks_failed`, \
+                     `greptile_below`) and the app shows it only while one holds, so a Merge \
+                     button can wait for green checks and a Fix button for a conflict."
                 ),
                 input_schema: schema::upsert_input_schema(),
                 annotations: write,

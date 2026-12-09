@@ -377,6 +377,7 @@ fn agent_rail_panel_renders_interactive_checkbox_and_drafts_action(cx: &mut Test
                     action: RailAction::Draft {
                         prompt: "Tag v0.14.2 now".into(),
                     },
+                    when: Vec::new(),
                 }],
             },
         ],

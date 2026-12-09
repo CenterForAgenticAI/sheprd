@@ -860,6 +860,19 @@ pub fn fixture() -> crate::Result<PullRequest> {
     .ok_or(super::Error::Repository.into())
 }
 
+/// [`fixture`] ready to merge: every check passed and GitHub merges it
+/// cleanly.
+#[cfg(any(test, feature = "test-support"))]
+pub fn green_fixture() -> crate::Result<PullRequest> {
+    let mut pr = fixture()?;
+    pr.merge_state_status = MergeState::Clean;
+    pr.status_check_rollup = serde_json::from_value(serde_json::json!([
+        {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}
+    ]))
+    .map_err(crate::Error::json)?;
+    Ok(pr)
+}
+
 /// [`fixture`] with GitHub Actions checks: one timed out, one failed, one
 /// running, and three passed.
 #[cfg(any(test, feature = "test-support"))]

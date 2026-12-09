@@ -614,6 +614,18 @@ opens it in Sheprd's Pull requests section when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
+Agents add their own sections to the rail with the `sheprd-rail` MCP tools
+(`rail_upsert`). A section's buttons can draft a prompt into the composer,
+send one to the agent (hover a button to read its prompt first), open a link,
+copy text, or merge a pull request. A merge button asks for a second click
+within five seconds, and merges only a pull request Sheprd sees open, passing
+its checks, and free of conflicts, by the repository's first allowed method or
+its merge queue. An agent can attach conditions to a button (`pr_ready`,
+`pr_conflicts`, `checks_failed`, `greptile_below`); Sheprd checks them live
+and shows the button only while one holds, so **Merge PR** waits for green
+checks and **Fix this** appears on a conflict, even after the agent stopped.
+An app from before these buttons (chat protocol revision 11) leaves them out.
+
 Every rail section folds to one line. While anything runs, **Plan**,
 **Changed**, and **Pull requests** fold on their own to leave room, showing
 the current step and the change totals; once nothing runs they open again. Clicking a section's header

@@ -12,6 +12,7 @@ mod components;
 mod controls;
 #[cfg(feature = "greptile")]
 mod greptile;
+mod live_buttons;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;

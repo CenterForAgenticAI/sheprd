@@ -61,7 +61,7 @@ pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use rail::{
     MAX_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell, RailCheckItem, RailComponent,
     RailError, RailKvRow, RailListItem, RailLogLine, RailMetric, RailPanel, RailProgress,
-    RailSegment, RailStat, RailTone,
+    RailSegment, RailStat, RailTone, RailWhen,
 };
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use wire::*;

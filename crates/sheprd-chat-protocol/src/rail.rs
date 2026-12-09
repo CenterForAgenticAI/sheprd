@@ -2,8 +2,10 @@
 //!
 //! Panels are declarative, theme-tokenized, strictly bounded data — never code,
 //! HTML, CSS, or arbitrary commands. Interactive controls keep local UI state,
-//! and action buttons either draft/send a chat prompt, copy text, or open an
-//! `https://` URL on explicit user click.
+//! and action buttons either draft/send a chat prompt, copy text, open an
+//! `https://` URL, or merge a GitHub pull request, on explicit user click. A
+//! button may name conditions ([`RailWhen`]) the client checks live, showing
+//! it only while one holds.
 
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +29,8 @@ pub const MAX_ACTION_PROMPT_BYTES: usize = 4096;
 pub const MAX_TABLE_COLUMNS: usize = 4;
 /// Maximum buttons in an action row.
 pub const MAX_ACTIONS: usize = 4;
+/// Maximum conditions on one button.
+pub const MAX_CONDITIONS: usize = 4;
 /// Maximum options in a segmented choice control.
 pub const MAX_CHOICES: usize = 6;
 /// Maximum segments in a segmented progress bar or score bar.
@@ -49,6 +53,10 @@ pub enum RailError {
     Bounds(&'static str),
     #[error("URL must start with https:// and be at most {MAX_TEXT_BYTES} bytes")]
     InvalidUrl,
+    #[error("pull request must be https://github.com/OWNER/REPO/pull/N")]
+    InvalidPullRequest,
+    #[error("only a button can merge a pull request")]
+    MergeOutsideButton,
 }
 
 /// Semantic theme role for text, badges, progress fills, and callouts.
@@ -159,6 +167,39 @@ pub enum RailAction {
     OpenUrl { url: String },
     /// Copies `text` to the clipboard.
     Copy { text: String },
+    /// Merges the GitHub pull request at `url` (protocol revision 11). Only a
+    /// button carries it; clients ask the user to confirm, and merge only a
+    /// pull request they see open, green, and free of conflicts.
+    MergePullRequest { url: String },
+}
+
+/// A state of a GitHub pull request, or of its review, that a client checks
+/// live (protocol revision 11): a button naming some shows while any holds,
+/// even after the agent stopped, and hides while none does or the client
+/// cannot tell.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RailWhen {
+    /// Open, not a draft, every check passed, and GitHub can merge it cleanly.
+    PrReady { url: String },
+    /// Its branch conflicts with its base.
+    PrConflicts { url: String },
+    /// A check failed.
+    ChecksFailed { url: String },
+    /// Greptile's confidence in it is below `score`, of 5.
+    GreptileBelow { url: String, score: u8 },
+}
+
+impl RailWhen {
+    /// The pull request the condition is about.
+    pub fn url(&self) -> &str {
+        match self {
+            Self::PrReady { url }
+            | Self::PrConflicts { url }
+            | Self::ChecksFailed { url }
+            | Self::GreptileBelow { url, .. } => url,
+        }
+    }
 }
 
 /// One scannable row in a [`RailComponent::List`].
@@ -219,6 +260,17 @@ pub struct RailButton {
     #[serde(default)]
     pub tone: RailTone,
     pub action: RailAction,
+    /// Shown only while one of these holds; always shown when empty
+    /// (protocol revision 11).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<RailWhen>,
+}
+
+impl RailButton {
+    /// Whether the button needs protocol revision 11 to be read.
+    pub fn is_live(&self) -> bool {
+        !self.when.is_empty() || matches!(self.action, RailAction::MergePullRequest { .. })
+    }
 }
 
 /// One cell in a compact [`RailComponent::Table`].
@@ -427,6 +479,32 @@ fn validate_action(action: &RailAction) -> Result<(), RailError> {
             if text.is_empty() || !valid_text(text, MAX_TEXT_BYTES, true) {
                 return Err(RailError::InvalidText("action.copy"));
             }
+        }
+        RailAction::MergePullRequest { url } => {
+            if crate::PullRequest::parse(url).is_none() {
+                return Err(RailError::InvalidPullRequest);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_button(button: &RailButton) -> Result<(), RailError> {
+    if button.label.is_empty() || !valid_text(&button.label, MAX_LABEL_BYTES, false) {
+        return Err(RailError::InvalidText("button.label"));
+    }
+    validate_action(&button.action)?;
+    if button.when.len() > MAX_CONDITIONS {
+        return Err(RailError::Bounds("button.when"));
+    }
+    for when in &button.when {
+        if crate::PullRequest::parse(when.url()).is_none() {
+            return Err(RailError::InvalidPullRequest);
+        }
+        if let RailWhen::GreptileBelow { score, .. } = when
+            && !(1..=5).contains(score)
+        {
+            return Err(RailError::Bounds("when.score"));
         }
     }
     Ok(())
@@ -655,10 +733,7 @@ fn validate_component(component: &RailComponent) -> Result<(), RailError> {
                 return Err(RailError::Bounds("actions.buttons"));
             }
             for button in buttons {
-                if button.label.is_empty() || !valid_text(&button.label, MAX_LABEL_BYTES, false) {
-                    return Err(RailError::InvalidText("button.label"));
-                }
-                validate_action(&button.action)?;
+                validate_button(button)?;
             }
         }
         RailComponent::Table { columns, rows } => {
@@ -705,6 +780,26 @@ fn validate_component(component: &RailComponent) -> Result<(), RailError> {
 }
 
 impl RailPanel {
+    /// The panel as a client before protocol revision 11 reads it: without
+    /// the buttons that merge or show on a condition, and without an action
+    /// row left empty.
+    pub fn without_live_buttons(&mut self) {
+        self.body.retain_mut(|component| match component {
+            RailComponent::Actions { buttons } => {
+                buttons.retain(|button| !button.is_live());
+                !buttons.is_empty()
+            }
+            _ => true,
+        });
+    }
+
+    /// Whether any button needs protocol revision 11.
+    pub fn has_live_buttons(&self) -> bool {
+        self.body.iter().any(|component| {
+            matches!(component, RailComponent::Actions { buttons } if buttons.iter().any(RailButton::is_live))
+        })
+    }
+
     /// Checks all identifiers, text lengths, URL schemes, and size caps.
     pub fn validate(&self) -> Result<(), RailError> {
         if !valid_id(&self.id) {
@@ -731,6 +826,14 @@ impl RailPanel {
             validate_component(component)?;
         }
         let encoded = serde_json::to_vec(self).map_err(|_| RailError::TooLarge)?;
+        // The merge confirmation lives on buttons alone.
+        let row_merges = self.body.iter().any(|component| {
+            matches!(component, RailComponent::List { items, .. }
+                if items.iter().any(|item| matches!(item.action, Some(RailAction::MergePullRequest { .. }))))
+        });
+        if row_merges {
+            return Err(RailError::MergeOutsideButton);
+        }
         if encoded.len() > MAX_PANEL_BYTES {
             return Err(RailError::TooLarge);
         }

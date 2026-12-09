@@ -75,6 +75,7 @@ mod prepared;
 mod questions;
 mod rail;
 mod rail_checks;
+mod rail_live_buttons;
 mod rail_pull_requests;
 mod rail_resize;
 mod recall;

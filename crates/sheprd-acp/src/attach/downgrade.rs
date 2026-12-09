@@ -28,6 +28,10 @@ const HISTORY: u32 = 8;
 const AUTH: u32 = 9;
 /// The revision that added agent-authored right-sidebar panels.
 const RAIL_PANELS: u32 = 10;
+/// The revision that added live rail buttons: `RailButton::when` and
+/// `RailAction::MergePullRequest`, which an earlier client's panel would not
+/// decode, so they are left out of its panels.
+const LIVE_BUTTONS: u32 = 11;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -82,6 +86,10 @@ impl Downgrade {
                 }
                 if self.revision < RAIL_PANELS {
                     transcript.rail_panels.clear();
+                } else if self.revision < LIVE_BUTTONS {
+                    for panel in &mut transcript.rail_panels {
+                        panel.without_live_buttons();
+                    }
                 }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
@@ -102,6 +110,10 @@ impl Downgrade {
                     Change::Replace { entry } if self.revision < THREADS => Change::Replace {
                         entry: entry_before_threads(entry),
                     },
+                    Change::RailPanelUpsert { mut panel } if self.revision < LIVE_BUTTONS => {
+                        panel.without_live_buttons();
+                        Change::RailPanelUpsert { panel }
+                    }
                     change => change,
                 };
                 let change = if self.revision < GUESTS {
