@@ -363,13 +363,13 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     feature(Feature::CloudRailway),
     #[cfg(feature = "sprites")]
     feature(Feature::CloudSprites),
-    #[cfg(feature = "greptile")]
-    feature(Feature::Greptile),
     #[cfg(feature = "mcp")]
     feature(Feature::Mcp),
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
     feature(Feature::QaMenu),
+    #[cfg(feature = "reviews")]
+    feature(Feature::ReviewServices),
     #[cfg(feature = "rex")]
     feature(Feature::Rex),
     feature(Feature::SidebarHoverMenu),
@@ -676,14 +676,14 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "settings-providers-tab-azure",
         "settings-providers-azure-section",
     ),
-    #[cfg(feature = "greptile")]
+    #[cfg(feature = "reviews")]
     entry(
         Section::Providers,
-        "providers-tab-greptile",
-        "settings-providers-tab-greptile",
-        "settings-providers-greptile-not-signed-in",
+        "providers-tab-reviews",
+        "settings-providers-tab-reviews",
+        "settings-providers-reviews-search",
     )
-    .only(Availability::Greptile),
+    .only(Availability::ReviewServices),
     entry(
         Section::Notifications,
         "notif-delivery",

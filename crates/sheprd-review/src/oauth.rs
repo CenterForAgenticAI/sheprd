@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Greptile's authorization server, used when its API omits the metadata.
+const GREPTILE_AUTH_SERVER: &str = "https://auth.greptile.com";
 const OAUTH_TIMEOUT: Duration = Duration::from_secs(180);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -66,8 +68,11 @@ pub fn discover(api_url: &str, custom_server: bool) -> Result<OAuthMetadata> {
             .and_then(|arr| arr.first())
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .unwrap_or_else(|| "https://auth.greptile.com".to_owned()),
-        Err(_) => "https://auth.greptile.com".to_owned(),
+            .unwrap_or_else(|| GREPTILE_AUTH_SERVER.to_owned()),
+        // Only Greptile's own API is known to use Greptile's sign-in; any
+        // other server without the metadata does not offer OAuth.
+        Err(_) if base == crate::config::DEFAULT_API_URL => GREPTILE_AUTH_SERVER.to_owned(),
+        Err(error) => return Err(error),
     };
     let auth_base = validate_api_url(&auth_server)?;
     let as_url = format!("{auth_base}/.well-known/oauth-authorization-server");
@@ -182,6 +187,63 @@ impl PendingOAuth {
             &self.redirect_uri,
             &self.verifier,
         )
+    }
+}
+
+/// How a sign-in went without a browser, for the conformance checker.
+pub(crate) enum Headless {
+    /// The authorization endpoint did not redirect straight back: a person
+    /// has to approve in a browser.
+    NeedsPerson,
+    /// It redirected with a code, exchanged for this credential.
+    SignedIn(Box<SavedCredential>),
+}
+
+impl PendingOAuth {
+    /// Follows the authorization URL without a browser, as a server that
+    /// approves on its own (a development "fake OAuth" server) allows, and
+    /// exchanges the code. With `wrong_verifier`, sends a PKCE verifier that
+    /// does not match, which a correct server must refuse.
+    pub(crate) fn sign_in_headless(self, wrong_verifier: bool) -> Result<Headless> {
+        let agent = build_agent(self.custom_server, HTTP_TIMEOUT);
+        let response = agent.get(&self.authorize_url).call()?;
+        let status = response.status().as_u16();
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_owned();
+        if !(300..=399).contains(&status) || !location.starts_with(&self.redirect_uri) {
+            return Ok(Headless::NeedsPerson);
+        }
+        let url = url::Url::parse(&location)
+            .map_err(|_| Error::OAuth("redirect is not a valid URL".into()))?;
+        let param = |name: &str| {
+            url.query_pairs()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.into_owned())
+        };
+        if param("state").as_deref() != Some(self.state.as_str()) {
+            return Err(Error::OAuth(
+                "redirect did not return the state it was sent".into(),
+            ));
+        }
+        let code = param("code").ok_or_else(|| Error::OAuth("redirect carried no code".into()))?;
+        let verifier = if wrong_verifier {
+            SecretString::from(random_token(32)?)
+        } else {
+            self.verifier.clone()
+        };
+        let credential = exchange_code(
+            &self.token_endpoint,
+            self.custom_server,
+            &self.client_id,
+            &code,
+            &self.redirect_uri,
+            &verifier,
+        )?;
+        Ok(Headless::SignedIn(Box::new(credential)))
     }
 }
 
@@ -343,10 +405,7 @@ fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Optio
         }
     }
     if let Some(err) = error {
-        respond_html(
-            stream,
-            "Greptile sign-in was cancelled. You can close this tab.",
-        );
+        respond_html(stream, "Sign-in was cancelled. You can close this tab.");
         return Err(Error::OAuth(err));
     }
     if state.as_deref() != Some(expected_state) {
@@ -365,14 +424,14 @@ fn handle_callback(stream: &mut TcpStream, expected_state: &str) -> Result<Optio
     };
     respond_html(
         stream,
-        "Signed in to Greptile. You can close this tab and return to Sheprd.",
+        "Signed in. You can close this tab and return to Sheprd.",
     );
     Ok(Some(code))
 }
 
 fn respond_html(stream: &mut TcpStream, message: &str) {
     let body = format!(
-        "<!doctype html><meta charset=utf-8><title>Sheprd · Greptile</title>\
+        "<!doctype html><meta charset=utf-8><title>Sheprd · Review service</title>\
          <body style=\"font-family:system-ui,sans-serif;padding:40px;text-align:center\">\
          <h2>{message}</h2></body>"
     );

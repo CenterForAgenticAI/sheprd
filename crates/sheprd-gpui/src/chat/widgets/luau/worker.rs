@@ -236,9 +236,9 @@ impl Worker {
                 | Effect::ChatInspect(_)
                 | Effect::ChatStop(_)
                 | Effect::OpenUrl(_)
-                | Effect::ChatDraftGreptile(_)
-                | Effect::ChatRefreshGreptile
-                | Effect::ChatTriggerGreptile
+                | Effect::ChatDraftReview(_)
+                | Effect::ChatRefreshReviews
+                | Effect::ChatTriggerReview
                 | Effect::Timer { .. }
                 | Effect::Send { .. } => {}
             }

@@ -9,11 +9,11 @@ pub(crate) mod activity;
 mod chrome;
 mod components;
 mod controls;
-#[cfg(feature = "greptile")]
-mod greptile;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;
+#[cfg(feature = "reviews")]
+mod reviews;
 
 use self::{
     activity::{Group, running_height},
@@ -97,13 +97,13 @@ pub(crate) fn short_path(path: &str) -> &str {
 impl SheprdWindow {
     fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
         let transcript = chat.session.transcript();
-        let has_greptile = {
-            #[cfg(feature = "greptile")]
+        let has_reviews = {
+            #[cfg(feature = "reviews")]
             {
-                self.chat_greptile_insights(chat)
-                    .is_some_and(sheprd_greptile::ChatInsights::has_content)
+                self.chat_reviews(chat)
+                    .is_some_and(|(reviews, _, _)| reviews.has_content())
             }
-            #[cfg(not(feature = "greptile"))]
+            #[cfg(not(feature = "reviews"))]
             {
                 false
             }
@@ -113,7 +113,7 @@ impl SheprdWindow {
             || !chat.prepared.changed().is_empty()
             || !transcript.pull_requests.is_empty()
             || !transcript.rail_panels.is_empty()
-            || has_greptile
+            || has_reviews
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
@@ -424,9 +424,9 @@ impl SheprdWindow {
                 pull_requests,
             ));
         }
-        #[cfg(feature = "greptile")]
-        if let Some(greptile) = self.render_chat_rail_greptile(chat, busy, cx) {
-            sections.push((section_key(RailSection::Greptile).to_owned(), greptile));
+        #[cfg(feature = "reviews")]
+        if let Some(reviews) = self.render_chat_rail_reviews(chat, busy, cx) {
+            sections.push((section_key(RailSection::Reviews).to_owned(), reviews));
         }
         for panel in &transcript.rail_panels {
             let key = agent_panel_key(&panel.id);

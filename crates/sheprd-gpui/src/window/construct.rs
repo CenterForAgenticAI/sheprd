@@ -251,8 +251,6 @@ impl SheprdWindow {
             front_watch: Default::default(),
             git: git::Git::default(),
             git_anchor: Default::default(),
-            #[cfg(feature = "greptile")]
-            greptile: Default::default(),
             gui_config_diagnostic,
             held_keys: Default::default(),
             host_drops: sidebar::HostDrops::default(),
@@ -328,6 +326,8 @@ impl SheprdWindow {
             removal: None,
             resize_mode: false,
             review_files_width: crate::panel_resize::REVIEW_FILES,
+            #[cfg(feature = "reviews")]
+            review_services: Default::default(),
             reviews: Default::default(),
             route_prober: Default::default(),
             #[cfg(feature = "cloud")]

@@ -112,9 +112,9 @@ pub enum Error {
         "[github] {0} must not be in the config. Sign in from the app, or use GH_TOKEN / GITHUB_TOKEN."
     )]
     GitHubSecretInConfig(&'static str),
-    #[cfg(feature = "greptile")]
+    #[cfg(feature = "reviews")]
     #[error(transparent)]
-    Greptile(#[from] sheprd_greptile::Error),
+    Greptile(#[from] sheprd_review::Error),
     #[error("Oversized GIF, WebP, and animated PNG images cannot be resized safely.")]
     ImageAnimationResize,
     #[error("Could not decode the oversized image.")]

@@ -86,8 +86,6 @@ mod fleet;
 mod font_picker;
 mod fonts;
 mod github;
-#[cfg(feature = "greptile")]
-mod greptile;
 mod group_menu;
 mod group_terminals;
 mod herdr_settings;
@@ -163,6 +161,8 @@ mod reorder;
 mod repo_items;
 mod restart_manager;
 mod review;
+#[cfg(feature = "reviews")]
+mod reviews;
 mod scrollback;
 mod search_input;
 mod security;

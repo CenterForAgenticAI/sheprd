@@ -18,6 +18,7 @@ mod notes;
 mod open;
 mod phone;
 mod remote;
+mod reviews;
 mod settings;
 mod share;
 mod spaces;
@@ -612,6 +613,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Phone(command) => phone::phone(command, context),
         ControlCommand::Share(command) => share::run(command, context),
         ControlCommand::Mod(command) => mods::run(command, context),
+        ControlCommand::ReviewService(command) => reviews::run(command),
         ControlCommand::Modal(command) => modal::run(command, context),
         ControlCommand::Search {
             files,

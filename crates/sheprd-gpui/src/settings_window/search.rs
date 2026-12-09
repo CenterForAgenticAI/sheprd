@@ -106,8 +106,8 @@ impl SettingsWindow {
             catalog::Availability::MessageEffects => self.config.chat.message_effects,
             #[cfg(feature = "cloud")]
             catalog::Availability::CloudProviders => !crate::cloud::enabled().is_empty(),
-            #[cfg(feature = "greptile")]
-            catalog::Availability::Greptile => self.config.features.greptile,
+            #[cfg(feature = "reviews")]
+            catalog::Availability::ReviewServices => self.config.features.review_services,
         }
     }
 

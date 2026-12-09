@@ -19,6 +19,7 @@ mod modal;
 mod mods;
 mod phone;
 mod remote;
+mod reviews;
 mod settings;
 mod share;
 mod spaces;
@@ -51,6 +52,7 @@ pub use modal::ModalCommand;
 pub use mods::ModCommand;
 pub use phone::{PhoneCommand, PhoneTarget};
 pub use remote::RemoteCommand;
+pub use reviews::ReviewServiceCommand;
 pub use settings::{
     CaffeineCommand, ConfigCommand, IntegrationsCommand, KeybindsCommand, LanguageCommand,
     SoundCommand, ThemeCommand, UpdateCommand,
@@ -152,6 +154,8 @@ pub enum ControlCommand {
     Fleet(FleetCommand),
     /// The mods the window runs; `check` runs here.
     Mod(ModCommand),
+    /// Review services; `check` runs here.
+    ReviewService(ReviewServiceCommand),
     /// Persistent window/global modals, secret vault, progress pill, runbooks, and cues.
     Modal(ModalCommand),
     /// Agents driving a paired phone's app.
@@ -338,6 +342,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "mod",
         "Mods: list, reload, read logs, or check a mod folder",
+    ),
+    (
+        "review-service",
+        "Review services: list them, or check a server works with Sheprd",
     ),
     (
         "modal",
@@ -537,6 +545,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "phone" => ControlCommand::Phone(phone::phone(args)?),
         "share" => ControlCommand::Share(share::share(args)?),
         "mod" => ControlCommand::Mod(mods::command(args)?),
+        "review-service" => ControlCommand::ReviewService(reviews::command(args)?),
         "modal" => ControlCommand::Modal(modal::command(args)?),
         "search" => {
             let files = match args.verb().as_ref().and_then(|verb| verb.to_str()) {

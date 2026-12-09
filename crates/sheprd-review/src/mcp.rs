@@ -23,6 +23,11 @@ pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
 /// MCP protocol revision advertised during `initialize`.
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
+/// Most `tools/list` pages followed.
+const MAX_TOOL_PAGES: usize = 8;
+/// Most tool names kept from `tools/list`.
+const MAX_TOOLS: usize = 256;
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Builds a bounded `ureq::Agent`. Custom servers use platform root certificates
@@ -91,6 +96,50 @@ impl McpTransport {
         });
         let result = self.rpc(payload)?;
         decode_tool_result(&result)
+    }
+
+    /// Names of the tools the server lists (`tools/list`), following up to
+    /// [`MAX_TOOL_PAGES`] pages of `nextCursor`.
+    pub(crate) fn list_tools(&mut self) -> Result<Vec<String>> {
+        self.ensure_initialized()?;
+        let mut names = Vec::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..MAX_TOOL_PAGES {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let params = match &cursor {
+                Some(cursor) => json!({ "cursor": cursor }),
+                None => json!({}),
+            };
+            let result = self.rpc(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/list",
+                "params": params,
+            }))?;
+            let Some(tools) = result.get("tools").and_then(Value::as_array) else {
+                // Not a tools/list answer: the caller assumes every tool.
+                return Err(Error::Mcp {
+                    code: -32601,
+                    message: "tools/list returned no tools array".to_owned(),
+                });
+            };
+            for tool in tools {
+                if let Some(name) = tool.get("name").and_then(Value::as_str)
+                    && names.len() < MAX_TOOLS
+                {
+                    names.push(crate::model::clean_line(name, 80));
+                }
+            }
+            cursor = result
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .filter(|c| !c.is_empty())
+                .map(str::to_owned);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(names)
     }
 
     fn ensure_initialized(&mut self) -> Result<()> {
@@ -268,7 +317,7 @@ pub(crate) fn parse_sse_json(bytes: &[u8]) -> Result<Value> {
     }
     last_json.ok_or_else(|| Error::Mcp {
         code: -32700,
-        message: "empty SSE stream from Greptile MCP".to_owned(),
+        message: "empty SSE stream from the review service".to_owned(),
     })
 }
 

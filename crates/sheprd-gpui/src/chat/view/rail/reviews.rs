@@ -1,8 +1,9 @@
-//! Variant D ("Dense Severity Feed"): unified Greptile Issues section in the
-//! Classic ACP chat right pane. Severity-sorted across Greptile Security and
-//! code review findings, with P0 danger wash, shield mark for security items,
-//! monospace `file:line`, right-aligned rule/CWE, and a compact footer with
-//! confidence score, PR number, and Refresh.
+//! Variant D ("Dense Severity Feed"): the unified Review issues section in
+//! the Classic ACP chat right pane. Severity-sorted across every enabled
+//! review service's security and code review findings, with P0 danger wash,
+//! shield mark for security items, a source tag per row when several
+//! services report, monospace `file:line`, right-aligned rule/CWE, and a
+//! compact footer with confidence scores, PR number, Review, and Refresh.
 // i18n: migrated
 
 use super::{
@@ -13,12 +14,12 @@ use crate::{
     chat::{chats::ChatPane, rail_folds::RailSection},
     config::corners,
     fonts::StyledFont,
-    greptile::unified_findings,
     i18n::fl,
     notifications::safe_text,
+    reviews::MergedFinding,
 };
 use gpui::{prelude::*, *};
-use sheprd_greptile::{Finding, Severity};
+use sheprd_review::Severity;
 
 fn severity_color(severity: Severity, theme: &crate::config::Theme) -> u32 {
     let hues = Hues::of(theme);
@@ -31,34 +32,35 @@ fn severity_color(severity: Severity, theme: &crate::config::Theme) -> u32 {
 }
 
 impl SheprdWindow {
-    pub(super) fn render_chat_rail_greptile(
+    pub(super) fn render_chat_rail_reviews(
         &self,
         chat: &ChatPane,
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let (key, targets) = self.chat_greptile_scope(chat)?;
-        let insights = self.greptile.get(&key);
-        let has_content = insights.is_some_and(sheprd_greptile::ChatInsights::has_content);
+        let (reviews, targets, key) = self.chat_reviews(chat)?;
+        let has_content = reviews.has_content();
         // The pull request Review queues, never another one's cached review.
         let primary_pr = targets.first().map(|t| t.pr_number);
-        if !has_content && !(self.greptile.is_signed_in() && primary_pr.is_some()) {
+        if !has_content && !(reviews.signed_in() && primary_pr.is_some()) {
             return None;
         }
-        let triggering = self.greptile.is_triggering(&key);
+        let triggering = self.review_services.is_triggering(&key);
+        let can_review = reviews.can_review();
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let small = self.chat_small_text();
         let meta_size = px((f32::from(small) - 1.).max(9.5));
         let pane_id = chat.target.pane_id.clone();
-        let findings = insights.map(unified_findings).unwrap_or_default();
+        let findings = &reviews.findings;
+        let several = reviews.several();
 
         let has_p0_or_sec = findings
             .iter()
-            .any(|f| f.severity == Severity::P0 || f.is_security());
-        let has_p1 = findings.iter().any(|f| f.severity == Severity::P1);
+            .any(|m| m.finding.severity == Severity::P0 || m.finding.is_security());
+        let has_p1 = findings.iter().any(|m| m.finding.severity == Severity::P1);
         // Failed reads must not pass for a clean review.
-        let incomplete = insights.is_some_and(|i| i.incomplete);
+        let incomplete = reviews.incomplete();
         let badge_color = if has_p0_or_sec {
             rgb(hues.red)
         } else if has_p1 {
@@ -68,42 +70,24 @@ impl SheprdWindow {
         } else {
             rgb(theme.muted)
         };
-        let summary = if findings.is_empty() && incomplete {
-            fl!("greptile-rail-incomplete")
-        } else if findings.is_empty() {
-            insights
-                .and_then(|i| i.best_confidence())
-                .map(|score| fl!("greptile-rail-confidence", score = score))
-                .unwrap_or_else(|| fl!("greptile-rail-open-count", count = 0usize))
-        } else {
-            fl!("greptile-rail-open-count", count = findings.len())
-        };
+        let summary = reviews.summary_label();
 
         let rows = findings
             .iter()
             .take(ROWS)
             .enumerate()
-            .map(|(index, finding)| {
-                self.render_dense_greptile_row(index, &pane_id, finding, small, meta_size, cx)
+            .map(|(index, merged)| {
+                self.render_dense_review_row(index, &pane_id, merged, several, small, meta_size, cx)
             })
             .collect::<Vec<_>>();
 
-        let footer_parts = [
-            insights
-                .and_then(|i| i.best_confidence())
-                .map(|score| fl!("greptile-rail-confidence", score = score)),
-            primary_pr.map(|number| fl!("greptile-rail-pr", number = number)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-        let footer_text = footer_parts.join(" · ");
+        let footer_text = reviews.footer_label(primary_pr);
         let refresh_pane = pane_id.clone();
         let trigger_pane = pane_id.clone();
         let trigger_label = if triggering {
-            fl!("greptile-rail-triggering")
+            fl!("reviews-rail-triggering")
         } else {
-            fl!("greptile-rail-trigger")
+            fl!("reviews-rail-trigger")
         };
 
         let footer = div()
@@ -127,55 +111,58 @@ impl SheprdWindow {
                             .flex_none()
                             .items_center()
                             .gap(px(8.))
-                            .when(primary_pr.is_some(), |actions| {
-                                actions.child(
-                                    div()
-                                        .id("chat-rail-greptile-trigger")
-                                        .debug_selector(|| "chat-rail-greptile-trigger".into())
-                                        .flex_none()
-                                        .when(!triggering, |el| {
-                                            el.cursor_pointer()
-                                                .text_color(rgb(theme.primary()))
-                                                .hover(|el| el.underline())
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                    cx.stop_propagation()
-                                                })
-                                                .on_click(cx.listener(
-                                                    move |this, _: &ClickEvent, _, cx| {
-                                                        cx.stop_propagation();
-                                                        this.trigger_chat_greptile_review(
-                                                            &trigger_pane,
-                                                            cx,
-                                                        );
-                                                    },
-                                                ))
-                                        })
-                                        .when(triggering, |el| el.text_color(rgb(theme.muted)))
-                                        .child(trigger_label),
-                                )
-                            })
+                            .when(
+                                primary_pr.is_some() && (can_review || triggering),
+                                |actions| {
+                                    actions.child(
+                                        div()
+                                            .id("chat-rail-review-trigger")
+                                            .debug_selector(|| "chat-rail-review-trigger".into())
+                                            .flex_none()
+                                            .when(!triggering, |el| {
+                                                el.cursor_pointer()
+                                                    .text_color(rgb(theme.primary()))
+                                                    .hover(|el| el.underline())
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation()
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        move |this, _: &ClickEvent, _, cx| {
+                                                            cx.stop_propagation();
+                                                            this.trigger_chat_review(
+                                                                &trigger_pane,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
+                                            })
+                                            .when(triggering, |el| el.text_color(rgb(theme.muted)))
+                                            .child(trigger_label),
+                                    )
+                                },
+                            )
                             .child(
                                 div()
-                                    .id("chat-rail-greptile-refresh")
-                                    .debug_selector(|| "chat-rail-greptile-refresh".into())
+                                    .id("chat-rail-review-refresh")
+                                    .debug_selector(|| "chat-rail-review-refresh".into())
                                     .flex_none()
                                     .cursor_pointer()
                                     .text_color(rgb(theme.primary()))
                                     .hover(|el| el.underline())
-                                    .child(fl!("greptile-rail-refresh"))
+                                    .child(fl!("reviews-rail-refresh"))
                                     .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation()
                                     })
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         cx.stop_propagation();
-                                        this.refresh_chat_greptile(&refresh_pane, cx);
+                                        this.refresh_chat_reviews(&refresh_pane, cx);
                                     })),
                             ),
                     ),
             );
 
         let body = div()
-            .debug_selector(|| "chat-greptile-issues".into())
+            .debug_selector(|| "chat-review-issues".into())
             .flex()
             .flex_col()
             .gap(px(4.))
@@ -184,13 +171,13 @@ impl SheprdWindow {
                 div()
                     .text_size(small)
                     .text_color(rgb(theme.muted))
-                    .child(fl!("greptile-rail-more", count = findings.len() - ROWS))
+                    .child(fl!("reviews-rail-more", count = findings.len() - ROWS))
             }))
             .child(footer);
 
         Some(self.render_chat_rail_section(
             chat,
-            RailSection::Greptile,
+            RailSection::Reviews,
             busy,
             Heading {
                 badge_color,
@@ -198,25 +185,31 @@ impl SheprdWindow {
                 full: chat_section_rows(findings.len().max(1)) * (LINE + 14.) + 32.,
                 step: None,
                 summary,
-                title: fl!("greptile-rail-issues"),
+                title: fl!("reviews-rail-issues"),
             },
             body,
             cx,
         ))
     }
 
-    fn render_dense_greptile_row(
+    #[allow(clippy::too_many_arguments)]
+    fn render_dense_review_row(
         &self,
         index: usize,
         pane_id: &str,
-        finding: &Finding,
+        merged: &MergedFinding<'_>,
+        several: bool,
         small: Pixels,
         meta_size: Pixels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = &self.theme;
         let hues = Hues::of(theme);
+        let finding = merged.finding;
         let sev_color = severity_color(finding.severity, theme);
+        let tags = several.then(|| merged.tags.join("+"));
+        let sources = fl!("reviews-rail-sources", services = merged.names.join(", "));
+        let (foreground, surface) = (theme.foreground, theme.surface);
         let p0_wash = finding.severity == Severity::P0;
         let location = finding.location().map(|loc| {
             let short = short_path(&loc);
@@ -224,11 +217,11 @@ impl SheprdWindow {
         });
         let rule = finding.rule.as_deref().map(|r| safe_text(r, 48));
         let fix_pane = pane_id.to_owned();
-        let fix_finding = finding.clone();
+        let fix_id = merged.qualified_id();
 
         div()
-            .id(("chat-rail-greptile-issue", index))
-            .debug_selector(move || format!("chat-rail-greptile-issue-{index}"))
+            .id(("chat-rail-review-issue", index))
+            .debug_selector(move || format!("chat-rail-review-issue-{index}"))
             .flex()
             .flex_col()
             .gap(px(2.))
@@ -265,7 +258,23 @@ impl SheprdWindow {
                             .truncate()
                             .text_color(rgb(theme.foreground))
                             .child(safe_text(&finding.title, 200)),
-                    ),
+                    )
+                    .children(tags.map(|tags| {
+                        div()
+                            .id(("chat-rail-review-source", index))
+                            .flex_none()
+                            .text_size(meta_size)
+                            .text_color(rgb(theme.muted))
+                            .child(tags)
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| crate::menu::SettingsHint {
+                                    text: sources.clone().into(),
+                                    foreground,
+                                    surface,
+                                })
+                                .into()
+                            })
+                    })),
             )
             .when(location.is_some() || rule.is_some(), |row| {
                 row.child(
@@ -290,7 +299,7 @@ impl SheprdWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.draft_greptile_fix(&fix_pane, &fix_finding, cx);
+                this.draft_review_fix_by_id(&fix_pane, &fix_id, cx);
                 cx.notify();
             }))
     }

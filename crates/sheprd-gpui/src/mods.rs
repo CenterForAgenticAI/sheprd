@@ -357,11 +357,11 @@ impl SheprdWindow {
             }
         };
         let mut changed = self.mods.chat_rail.sync(source);
-        #[cfg(feature = "greptile")]
+        #[cfg(feature = "reviews")]
         if !self.chat_rail_uses_luau() {
             let focused = self.focused_chat_pane_id(window, cx);
             for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
-                self.poll_chat_greptile(&pane_id, cx);
+                self.poll_chat_reviews(&pane_id, cx);
             }
         }
         if self.chat_rail_uses_luau() {
@@ -385,16 +385,16 @@ impl SheprdWindow {
                 .map(|chat| chat.target.pane_id.clone())
                 .collect();
             let locale = crate::i18n::shown_locale();
-            #[cfg(feature = "greptile")]
+            #[cfg(feature = "reviews")]
             for pane_id in &visible {
-                self.poll_chat_greptile(pane_id, cx);
+                self.poll_chat_reviews(pane_id, cx);
             }
-            let greptile_rev = {
-                #[cfg(feature = "greptile")]
+            let reviews_rev = {
+                #[cfg(feature = "reviews")]
                 {
-                    self.greptile.revision()
+                    self.review_services.revision()
                 }
-                #[cfg(not(feature = "greptile"))]
+                #[cfg(not(feature = "reviews"))]
                 {
                     0
                 }
@@ -411,7 +411,7 @@ impl SheprdWindow {
                         changed_len: chat.prepared.changed().len(),
                         tick_sec: if needs_second_tick { now_ms / 1000 } else { 0 },
                         locale: locale.clone(),
-                        greptile_rev,
+                        reviews_rev,
                     };
                     Some((pane_id, stamp))
                 })
@@ -503,39 +503,39 @@ impl SheprdWindow {
                 }
             }
             chat_rail::RailEffect::OpenUrl(url) => self.open_mod_external_url(&url, cx),
-            chat_rail::RailEffect::ChatDraftGreptile(finding_id) => {
-                #[cfg(feature = "greptile")]
+            chat_rail::RailEffect::ChatDraftReview(finding_id) => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane_id
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane) = target {
-                        self.draft_greptile_fix_by_id(&pane, &finding_id, cx);
+                        self.draft_review_fix_by_id(&pane, &finding_id, cx);
                         cx.notify();
                     }
                 }
-                #[cfg(not(feature = "greptile"))]
+                #[cfg(not(feature = "reviews"))]
                 let _ = finding_id;
             }
-            chat_rail::RailEffect::ChatRefreshGreptile => {
-                #[cfg(feature = "greptile")]
+            chat_rail::RailEffect::ChatRefreshReviews => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane_id
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane) = target {
-                        self.refresh_chat_greptile(&pane, cx);
+                        self.refresh_chat_reviews(&pane, cx);
                     }
                 }
             }
-            chat_rail::RailEffect::ChatTriggerGreptile => {
-                #[cfg(feature = "greptile")]
+            chat_rail::RailEffect::ChatTriggerReview => {
+                #[cfg(feature = "reviews")]
                 {
                     let target = pane_id
                         .map(str::to_owned)
                         .or_else(|| self.focused_chat_pane_id(window, cx));
                     if let Some(pane) = target {
-                        self.trigger_chat_greptile_review(&pane, cx);
+                        self.trigger_chat_review(&pane, cx);
                     }
                 }
             }

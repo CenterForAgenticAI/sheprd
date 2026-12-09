@@ -113,8 +113,8 @@ impl SheprdWindow {
         let active = theme.active;
         let groups = [
             ("pull_requests", fl!("chat-rail-pull-requests")),
-            #[cfg(feature = "greptile")]
-            ("greptile", fl!("greptile-rail-issues")),
+            #[cfg(feature = "reviews")]
+            ("greptile", fl!("reviews-rail-issues")),
             ("agent", fl!("chat-rail-agent-panels")),
             ("plan", fl!("chat-rail-plan")),
             ("subagents", fl!("chat-rail-subagents")),

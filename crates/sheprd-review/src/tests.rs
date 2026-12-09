@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use crate::{
-    Client, Config, Error, FindingKind, FindingStatus, FindingsFilter, PullRequestTarget, RepoRef,
-    SavedCredential, Severity,
+    Client, Error, FindingKind, FindingStatus, FindingsFilter, PullRequestTarget, RepoRef,
+    SavedCredential, ServiceConfig, Severity,
     client::build_analytics_filter_args,
     config::validate_api_url,
     mcp::{decode_tool_result, parse_sse_json},
@@ -21,6 +21,7 @@ use std::{
 
 // The private credential file exists only on POSIX; Windows refuses it.
 #[cfg(unix)]
+mod config;
 mod store;
 
 #[test]
@@ -201,6 +202,11 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
         if method == "notifications/initialized" {
             return (202, "application/json", "{}".to_owned());
         }
+        if method == "tools/list" {
+            // Older servers: no tools/list, so every tool is assumed.
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } });
+            return (200, "application/json", reply.to_string());
+        }
         let tool = req["params"]["name"].as_str().unwrap_or("");
         let tool_json = match tool {
             "get_me" => json!({
@@ -296,9 +302,9 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
         }
     });
 
-    let config = Config {
+    let config = ServiceConfig {
         api_url: Some(base),
-        ..Config::default()
+        ..ServiceConfig::default()
     };
     let cred = SavedCredential::ApiKey {
         token: SecretString::from("grp_test_token".to_owned()),
@@ -350,6 +356,11 @@ fn chat_insights_flag_failed_finding_reads_as_incomplete() {
         if method == "notifications/initialized" {
             return (202, "application/json", "{}".to_owned());
         }
+        if method == "tools/list" {
+            // Older servers: no tools/list, so every tool is assumed.
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } });
+            return (200, "application/json", reply.to_string());
+        }
         let tool = req["params"]["name"].as_str().unwrap_or("");
         let reply = match tool {
             "get_merge_request" => {
@@ -371,9 +382,9 @@ fn chat_insights_flag_failed_finding_reads_as_incomplete() {
         };
         (200, "application/json", reply.to_string())
     });
-    let config = Config {
+    let config = ServiceConfig {
         api_url: Some(base),
-        ..Config::default()
+        ..ServiceConfig::default()
     };
     let cred = SavedCredential::ApiKey {
         token: SecretString::from("grp_test_token".to_owned()),
@@ -531,6 +542,11 @@ fn trigger_code_review_and_code_review_polling_work_over_mcp() {
         if method == "notifications/initialized" {
             return (202, "application/json", "{}".to_owned());
         }
+        if method == "tools/list" {
+            // Older servers: no tools/list, so every tool is assumed.
+            let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } });
+            return (200, "application/json", reply.to_string());
+        }
         let tool = req["params"]["name"].as_str().unwrap_or("");
         let args = &req["params"]["arguments"];
         let payload = match tool {
@@ -664,9 +680,9 @@ fn server_error_messages_are_cleaned_and_capped_for_display() {
             json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": message } });
         (200, "application/json", reply.to_string())
     });
-    let config = Config {
+    let config = ServiceConfig {
         api_url: Some(base),
-        ..Config::default()
+        ..ServiceConfig::default()
     };
     let cred = SavedCredential::ApiKey {
         token: SecretString::from("grp_test_token".to_owned()),

@@ -307,7 +307,8 @@ not take it either.
 | `pr merge` | Open the Git popup's merge dialog for your branch's pull request, which must be your focused workspace's. On a GitHub stack it lands the open pull requests below it too, bottom first, through GitHub's asynchronous merge API. The user picks the method and confirms with F6 then Enter or a click. Escape cancels. Exits 1 with the reason when it is not open, a draft, already queued, or its stack is blocked (`The stack cannot merge yet: #1362 is checks failed`), 6 while a menu or dialog is open |
 | `pr queue add\|remove` | Open the confirmation that adds your branch's pull request (with the open layers of its stack below it) to its base branch's merge queue, or takes it out; the user confirms there. Exits 1 when the branch has no merge queue, or the pull request is already in it or not in it |
 | `pr quota` | Last reported GraphQL points used, limit, and remaining, plus rate-limit retry delays for the window's GitHub accounts. `--json` returns records merged by login: known observations are preferred, then the latest reset window and greatest usage within it; retry delays retain the longest pause. Usage is never summed across credentials. Unavailable quotas are `null`. No network request is made. |
-| `pr greptile [URL] [--branch BRANCH]` | Queue an asynchronous Greptile code review (`trigger_code_review`) for `URL` (a GitHub pull request or GitLab merge request URL; Sheprd need not run) or for your workspace branch's active pull request. Uses your Greptile sign-in from Settings → Providers (or `GREPTILE_API_KEY`). `--branch` overrides the repository default branch (defaults to the PR base branch or `main`). |
+| `pr review [URL] [--service ID] [--branch BRANCH]` | Queue an asynchronous review (`trigger_code_review`) for `URL` (a GitHub pull request or GitLab merge request URL; Sheprd need not run) or for your workspace branch's active pull request, on review service `ID` or on every enabled one that is signed in and offers reviews (Settings → Providers → Review services). `--branch` overrides the repository default branch (defaults to the PR base branch or `main`). Prints each service's answer; exits 1 when every one failed |
+| `pr greptile [URL] [--branch BRANCH]` | `pr review --service greptile`, its name from before review services |
 | `ports [list]` | Ports your workspace listens on, and forwards |
 | `ports forward\|unforward PORT` | Forward a port of the SSH host to this machine |
 | `ports open PORT` | `localhost:PORT` in a tab, forwarded first when remote |
@@ -741,6 +742,18 @@ for `list`, each with `name`, `places`, `commands`, `drawn`, and `error`, and
 sheprd mod check ~/.config/sheprd/gpui-mods/agents
 sheprd mod logs agents --lines 20
 ```
+
+### Review services
+
+| Command | What it does |
+| --- | --- |
+| `review-service [list]` | The review services Sheprd reads findings from: id, kind, API URL, whether each is on and signed in. Runs here; Sheprd need not run. Exits 4 when there are none |
+| `review-service check URL [--api-key KEY] [--pr URL [--trigger]] [--tenant ORG]` | Check that a review service works with Sheprd, with the same client the app uses: OAuth discovery and, against a server that approves on its own, a headless sign-in (a wrong PKCE verifier must be refused); a made-up token refused with 401; `tools/list`; then each tier (account, findings, reviews, security). The key may come from `SHEPRD_REVIEW_API_KEY` instead of `--api-key`. `--pr` calls the findings and review tools on a pull request the server knows; `--trigger` queues a real review there. Runs here. Exits 1 when a check fails. The `sheprd-review-services` skill tells how to build one |
+
+Review services are servers whose code review and security findings show in a
+chat's right pane: Greptile, Sheprd's self-hosted reviewer, or any server built
+with the `sheprd-review-services` skill. Set them up in Settings → Providers →
+Review services, or under `[[reviews.services]]` in `config-gpui.toml`.
 
 ### MCP
 

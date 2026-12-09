@@ -37,8 +37,6 @@ mod files;
 mod font_weight;
 mod fonts;
 mod github;
-#[cfg(feature = "greptile")]
-mod greptile;
 mod herdr_2;
 mod keybindings;
 mod layout;
@@ -51,6 +49,8 @@ mod option_as_alt;
 mod padding;
 mod power;
 pub(crate) mod preferences;
+#[cfg(feature = "reviews")]
+mod reviews;
 pub(crate) use sheprd_remote_control::app::config as remote;
 mod settings;
 pub(crate) mod sidebar;
@@ -123,8 +123,6 @@ pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
-#[cfg(feature = "greptile")]
-pub use sheprd_greptile::Config as GreptileConfig;
 pub use sheprd_orchestrator::azure::Config as AzureDevOpsConfig;
 pub use sheprd_orchestrator::gitlab::Config as GitLabConfig;
 pub use sheprd_remote::config::AzureConfig;
@@ -151,6 +149,8 @@ pub(crate) use sheprd_remote::config::OpenSandboxFields;
 pub use sheprd_remote::config::SpritesConfig;
 #[cfg(feature = "sprites")]
 pub(crate) use sheprd_remote::config::SpritesFields;
+#[cfg(feature = "reviews")]
+pub use sheprd_review::ReviewsConfig;
 pub(crate) use sidebar::{
     AgentLayout, AgentToken, MAX_ROWS as MAX_SIDEBAR_ROWS, Rows, SidebarConfigError, SidebarLayout,
     SidebarScope, SpaceLayout, SpaceToken, TokenStyle,
@@ -242,9 +242,6 @@ pub struct Config {
     pub github: GitHubConfig,
     /// Where GitLab tokens pasted in the account menu are saved.
     pub gitlab: GitLabConfig,
-    /// Native Greptile API and security findings configuration.
-    #[cfg(feature = "greptile")]
-    pub greptile: GreptileConfig,
     /// Lines of output each Herdr 2 terminal keeps to scroll back through.
     pub herdr_2_scrollback: usize,
     /// New tabs run in herdr-core (Herdr 2) rather than Herdr 1, for their
@@ -301,6 +298,10 @@ pub struct Config {
     /// Whether a linked worktree whose pull request is merged is removed, and
     /// its workspace closed, without asking. The focused workspace still asks.
     pub remove_merged_worktrees: bool,
+    /// Review services (Greptile, a self-hosted reviewer, or any compatible
+    /// server) whose findings the chat's right pane shows.
+    #[cfg(feature = "reviews")]
+    pub reviews: ReviewsConfig,
     pub show_agents: bool,
     /// The "Agents" title row above the agents list, which also holds the sort
     /// toggle. The sort then follows Herdr's `ui.agent_panel_sort` unless it
@@ -504,8 +505,6 @@ impl Default for Config {
             focus_follows_mouse: true,
             github: GitHubConfig::default(),
             gitlab: GitLabConfig::default(),
-            #[cfg(feature = "greptile")]
-            greptile: GreptileConfig::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
             herdr_2_terminals: false,
             icon_font_missing: false,
@@ -534,6 +533,8 @@ impl Default for Config {
             record_capacity: true,
             remote: RemoteConfig::default(),
             remove_merged_worktrees: false,
+            #[cfg(feature = "reviews")]
+            reviews: ReviewsConfig::default(),
             show_agents: true,
             show_agents_header: true,
             show_changes_panel: false,
@@ -732,7 +733,8 @@ impl Config {
     }
 
     fn parse_layers<'a>(texts: impl IntoIterator<Item = &'a str>, base: &Daemon) -> Result<Self> {
-        let value = Self::merged(texts)?;
+        let mut value = Self::merged(texts)?;
+        features::rename_legacy_keys(&mut value);
         let mut unknown_keys = Vec::new();
         let mut settings: Settings = serde_ignored::deserialize(value, |path| {
             unknown_keys.push(path.to_string());
@@ -796,10 +798,17 @@ impl Config {
         config.github = settings.github;
         config.azure_devops = settings.azure_devops;
         config.gitlab = settings.gitlab;
-        #[cfg(feature = "greptile")]
+        #[cfg(feature = "reviews")]
         {
-            let _ = settings.greptile.resolved_api_url()?;
-            config.greptile = settings.greptile;
+            let reviews = settings.reviews.take().unwrap_or_else(|| {
+                settings
+                    .greptile
+                    .take()
+                    .map(sheprd_review::LegacyGreptileConfig::into_reviews)
+                    .unwrap_or_default()
+            });
+            reviews.check()?;
+            config.reviews = reviews;
         }
         #[cfg(feature = "azure")]
         settings.azure.check()?;
