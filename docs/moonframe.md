@@ -31,10 +31,13 @@ daemon.
 | Default (`just run`, releases) | Compiled in, written to `~/.cache/sheprd/app/<hash>` to run | Your copies in `~/.config/sheprd` |
 | `moonframe-studio` (`just run-moonframe`) | Read from `crates/sheprd-gpui/moonframe/app`, reloaded on save | The checkout's files |
 
-Both windows show the same stock controls. **Settings > General > Moonframe tools**
+Both windows show the same stock controls. **Settings > Labs > Moonframe tools**
 adds the layout editor button, worktree details toggle, and chat turn timeline
-to the Moonframe window. You can also set `moonframe_tools = true` under
-`[features]`. The Developer menu and Inspect Element are available in Moonframe
+to the Moonframe window (`moonframe_tools = true` under `[features]`).
+**Settings > Labs > Moonframe layouts (experimental)** enables widescreen and
+3-Pane layouts, custom split-tree layouts, the top-right layout switcher, and
+merged cross-host spaces (`moonframe_layouts = true` under `[features]`; off by
+default). The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
 `just run-moonframe` uses your settings and daemon, so quit Sheprd first.
@@ -117,6 +120,54 @@ Run `just run-moonframe --check` after a change (`sheprd --check` checks the
 copy a build carries). It loads what is
 drawn at that moment, so a mistake in a row that only appears with an agent
 shows in the log when one appears: `unknown key` names it.
+
+## Custom layouts & live pane rearrangement
+
+Every non-classic Moonframe layout runs on Moonframe's `split-tree` component:
+
+- **Live drag resizing**: drag any split border between panes.
+- **Full-Canvas command centers**: `War Room`, `Factory Pipeline`, `Fleet Table`, `Chrono-River`, `Agent Arena`, and `Swarm Radar` open at 100% canvas width and unzoom to a resizable split when you click an agent/worktree or click **Split Pane**.
+- **⌘-drag pane moves**: hold **⌘** (or **Ctrl** on Linux/Windows) and drag any pane onto another pane's center to swap them, or onto its left/right/top/bottom edge to re-split the tree. Click **Save Layout** in the top-right bar to save the rearranged tree as a custom layout, or **Reset** to restore the layout's default splits.
+
+The top-right Layout Switcher lists the built-in window layouts alongside any
+user-created layouts discovered from `~/.config/sheprd/layouts/*.json` (via the
+`sheprd_layouts` provider). Click **+ New** in the Layout Switcher to save your
+current ⌘-dragged split tree or compose a slot-based layout (name, icon,
+left/top/right panels, activity/status bar toggles, and an optional starter
+Luau mod in `~/.config/sheprd/mods/`), or drop a JSON file directly into
+`~/.config/sheprd/layouts/`:
+
+```json
+{
+  "name": "Deep Review",
+  "description": "Top pipeline over chat with settled stream",
+  "icon": "sparkles",
+  "tree": {
+    "id": "root",
+    "kind": "row",
+    "a": { "id": "settled_agents", "kind": "leaf" },
+    "b": {
+      "id": "right-stack",
+      "kind": "column",
+      "a": { "id": "pipeline", "kind": "leaf" },
+      "b": { "id": "body", "kind": "leaf" }
+    }
+  },
+  "show_activity_bar": true,
+  "show_status_bar": true
+}
+```
+
+Legacy slot-based files (`left`, `top`, `right`, `bottom`) remain supported and
+automatically map onto `split-tree` (including the composite `three_pane` slot
+preset). Tree leaf IDs may reference any built-in mountable panel (`body`,
+`worktrees_col`, `settled_agents`, `classic_stack`, `worktrees`, `agents`,
+`project_dock`, `host_dock`, `host_matrix`, `war_room`, `spaces_peek`, `issue_ledger`, `swarm_radar`,
+`details`, `pipeline`, `fleet_table`, `chrono_river`, `agent_arena`) with an
+optional bounded `size` hint in pixels (`100`–`1200`), or any custom Luau
+mod under `~/.config/sheprd/mods/<name>/main.luau`. Switching between built-in
+and custom layouts keeps `region "body"` mounted without remounting active
+terminals or chats.
 
 ## `app.sheprd`
 

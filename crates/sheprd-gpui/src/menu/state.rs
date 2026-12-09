@@ -215,6 +215,8 @@ pub(crate) struct MenuState {
     pub(super) github_token: Option<Entity<crate::search_input::SearchInput>>,
     /// The form of the GitHub Enterprise Server account being added.
     pub(super) github_server: Option<github::EnterpriseForm>,
+    /// A saved SSH device's GitHub CLI being signed in from here.
+    pub(super) github_host_login: Option<github::HostLogin>,
     /// Logins this window already toasted as waiting on GitHub App approval.
     pub(super) github_toasted: std::collections::HashSet<String>,
     /// The GitLab page's instances, fields, and work under way.
@@ -488,6 +490,7 @@ impl MenuState {
             github_adding: None,
             github_token: None,
             github_server: None,
+            github_host_login: None,
             github_toasted: Default::default(),
             gitlab: Default::default(),
             azure: Default::default(),
@@ -569,6 +572,9 @@ impl MenuState {
         self.github_adding = None;
         self.github_token = None;
         self.github_server = None;
+        // Closing the menu ends a device's GitHub CLI sign-in, as its page
+        // would: dropping it ends `gh` there.
+        self.github_host_login = None;
         // Closing the menu stops a GitLab connection, as it does GitHub's.
         self.gitlab.connecting = None;
         self.gitlab.form = false;

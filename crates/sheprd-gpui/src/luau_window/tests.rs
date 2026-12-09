@@ -256,10 +256,13 @@ fn anchored_overlay_hugs_the_inset_frame_from_inside_a_nested_region(
 }
 mod details;
 mod devices;
+mod fleet_table;
 mod focus;
 mod keys;
+mod layouts;
 mod pages;
 mod stock_chrome;
+mod three_pane;
 mod turns;
 
 #[test]

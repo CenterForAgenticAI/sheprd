@@ -582,6 +582,8 @@ impl SheprdWindow {
                     .child(
                         div()
                             .debug_selector(|| "git-menu-pr-counts".into())
+                            // A host's report may not say.
+                            .when(!pr.has_details(), |counts| counts.hidden())
                             .flex()
                             .child(
                                 div()

@@ -19,6 +19,7 @@ mod notify;
 mod paths;
 mod pr_gate;
 mod process;
+mod rail_progress;
 mod report;
 mod runner;
 mod sampler;

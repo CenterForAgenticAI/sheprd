@@ -36,8 +36,13 @@ fn shell(id: u64, call: &str, title: &str, output: &str) -> Entry {
     }
 }
 
-/// The conversation, and with `listed` the pull requests it worked on.
-pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
+/// The conversation, and except in `pull-requests-before` the pull requests
+/// it worked on; `pull-requests-ci` runs it on the default branch.
+pub(super) fn apply(transcript: &mut Transcript, case: &str) {
+    let listed = case != "pull-requests-before";
+    if case == "pull-requests-ci" {
+        on_main(transcript);
+    }
     transcript.entries = vec![
         Entry {
             id: EntryId(1),
@@ -95,9 +100,17 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
 }
 
 /// What the app's lookups know of three of them: one open with a failed
-/// check, one merged, one a draft.
+/// check, one merged, one a draft; and for `pull-requests-ci`, the default
+/// branch's CI.
 #[cfg(feature = "mockup")]
-pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
+pub(super) fn seed(
+    cache: &mut crate::pull_request::Cache,
+    ci: &mut crate::chat::main_ci::MainCi,
+    case: &str,
+) {
+    if case == "pull-requests-ci" {
+        seed_main_ci(ci);
+    }
     use crate::pull_request::{Input, State, fixture};
     const OPEN: &str = "Chat rail: list the pull requests an agent works on"; // i18n: data
     const MERGED: &str = "Keep the composer's draft across reconnects"; // i18n: data
@@ -130,7 +143,7 @@ pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
 const MAIN_CHECKOUT: &str = "/projects/sheprd"; // i18n: data
 
 /// Runs the chat in [`MAIN_CHECKOUT`].
-pub(super) fn on_main(transcript: &mut Transcript) {
+fn on_main(transcript: &mut Transcript) {
     transcript.session = Some(sheprd_chat_protocol::SessionInfo {
         can_steer: false,
         continued: None,
@@ -142,7 +155,7 @@ pub(super) fn on_main(transcript: &mut Transcript) {
 
 /// What the default branch's CI read found for [`MAIN_CHECKOUT`].
 #[cfg(feature = "mockup")]
-pub(super) fn seed_main_ci(ci: &mut crate::chat::main_ci::MainCi) {
+fn seed_main_ci(ci: &mut crate::chat::main_ci::MainCi) {
     use sheprd_github::pull_request::{Outcome, branch_fixture};
     let checks = branch_fixture(
         "main",

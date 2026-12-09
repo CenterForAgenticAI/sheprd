@@ -231,11 +231,13 @@ pub(super) fn saved_token(store: Store, account: &Account) -> Result<Option<Secr
 /// The account's profile: the environment's token first for the main
 /// account, then what the store saved. `github_cli` is the user's choice of
 /// the GitHub CLI in this app session; it stands in for the saved marker only
-/// where there is no store to keep one.
+/// where there is no store to keep one. `cli_host` is the SSH target of a
+/// saved device whose own GitHub CLI its account reads.
 pub(super) fn load_profile(
     store: Store,
     account: &Account,
     github_cli: bool,
+    cli_host: Option<&str>,
 ) -> Result<Option<Profile>> {
     if crate::transport::installed() {
         return match account {
@@ -249,7 +251,15 @@ pub(super) fn load_profile(
     // The environment names one account for this device. A host's own sign-in
     // exists precisely to differ from it, so only the main account reads it.
     if *account != Account::Main {
-        return restore(store, account, false, cli::profile);
+        let host = matches!(account, Account::Host(_))
+            .then_some(cli_host)
+            .flatten()
+            .map(str::to_owned);
+        return restore(store, account, github_cli && host.is_some(), move || {
+            // Only a device's account reads a GitHub CLI, and only its own.
+            host.as_deref()
+                .map_or(Err(Error::Token), cli::host::profile)
+        });
     }
     let gh = environment_token("GH_TOKEN")?;
     let github = if gh
@@ -318,9 +328,12 @@ fn load_saved(store: Store, account: &Account, github_cli: bool) -> Result<Resto
     );
     match saved {
         None => Ok(Restored::Profile(None)),
-        // The local GitHub CLI is this computer's account. A host's own
-        // sign-in exists to differ from it, so only the main one uses it.
-        Some(Saved::GitHubCli) if *account == Account::Main => Ok(Restored::GitHubCli),
+        // The local GitHub CLI is this computer's account, and a saved
+        // device's account reads the CLI on that device; `restore` names
+        // which. Other accounts have no GitHub CLI of their own.
+        Some(Saved::GitHubCli) if matches!(account, Account::Main | Account::Host(_)) => {
+            Ok(Restored::GitHubCli)
+        }
         Some(Saved::GitHubCli) => Err(Error::Token),
         Some(Saved::Token(credential)) => credential
             .profile_with(
@@ -332,13 +345,14 @@ fn load_saved(store: Store, account: &Account, github_cli: bool) -> Result<Resto
     }
 }
 
-/// Remember that the main account uses the GitHub CLI. Without a store the
+/// Remember that `account` uses its GitHub CLI: this computer's for the main
+/// account, the device's own for a saved device's. Without a store the
 /// choice lasts for this app session only, so there is nothing to save.
-pub(super) fn save_github_cli(store: Store) -> Result<()> {
+pub(super) fn save_github_cli(store: Store, account: &Account) -> Result<()> {
     if store == Store::Environment {
         return Ok(());
     }
-    save(Some(&GITHUB_CLI.into()), store, &Account::Main)
+    save(Some(&GITHUB_CLI.into()), store, account)
 }
 
 /// The directory the GUI config, and so the private credential file, lives in.

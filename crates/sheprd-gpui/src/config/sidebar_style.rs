@@ -172,6 +172,9 @@ pub struct SidebarStyle {
     pub show_agent_tab_names: bool,
     /// A colour per host, keyed by the host's display name, as `0xRRGGBB`.
     pub hosts: BTreeMap<String, u32>,
+    /// `merge_hosts`: group workspaces by unique project across all visible
+    /// hosts and backends (Herdr 1, Herdr 2, tmux). On unless turned off.
+    pub merge_hosts: bool,
     pub workspace_groups: WorkspaceGroups,
     pub overrides: SidebarOverrides,
     /// `ports_count`: the number of the user's servers on the bar's Ports
@@ -192,6 +195,7 @@ impl Default for SidebarStyle {
             device_footer: DeviceFooter::default(),
             show_agent_tab_names: false,
             hosts: BTreeMap::new(),
+            merge_hosts: true,
             workspace_groups: WorkspaceGroups::default(),
             overrides: SidebarOverrides::default(),
             select: SelectMode::default(),
@@ -226,6 +230,7 @@ pub(super) struct SidebarSettings {
     pub(super) change_counts: ChangeCounts,
     pub(super) coordinator_suffix: Option<String>,
     pub(super) hosts: BTreeMap<String, String>,
+    pub(super) merge_hosts: Option<bool>,
     pub(super) workspace_groups: Vec<String>,
     pub(super) auto_workspace_groups: Option<bool>,
     pub(super) activity_bar: Option<bool>,
@@ -263,6 +268,7 @@ impl SidebarSettings {
             device_footer: self.device_footer,
             show_agent_tab_names: self.show_agent_tab_names,
             hosts,
+            merge_hosts: self.merge_hosts.unwrap_or(true),
             workspace_groups: WorkspaceGroups {
                 roots: self
                     .workspace_groups
@@ -319,6 +325,7 @@ impl<'de> Deserialize<'de> for SidebarSettings {
                         "automations" => settings.automations = Some(map.next_value()?),
                         "ports_count" => settings.ports_count = Some(map.next_value()?),
                         "hosts" => settings.hosts = map.next_value()?,
+                        "merge_hosts" => settings.merge_hosts = Some(map.next_value()?),
                         "workspace_groups" => settings.workspace_groups = map.next_value()?,
                         "auto_workspace_groups" => {
                             settings.auto_workspace_groups = Some(map.next_value()?);

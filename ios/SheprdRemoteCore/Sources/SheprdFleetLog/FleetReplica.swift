@@ -28,13 +28,19 @@ public struct FleetReplica: Sendable {
     public let refused: Int
     public let full: Int
 
-    /// Takes `ops` (base64url) into `log`, or starts a copy from them when
-    /// there is none: only from the operation that founded `fleet`.
+    /// Takes `ops` (base64url) and an optional pruned `checkpoint` into `log`,
+    /// or starts a copy from them when there is none: only for `fleet`, and
+    /// when bootstrapping from a pruned `checkpoint` without `Found`, only if
+    /// the checkpoint's signer is listed in `trustedSigners`.
     public static func apply(
-        fleet: String, me: String, log: Data?, ops: [String], at now: Date
+        fleet: String, me: String, log: Data?, ops: [String],
+        checkpoint: API.FleetCheckpoint? = nil, trustedSigners: [String] = [], at now: Date
     ) throws -> FleetReplica {
         let request = Request.Apply(
-            fleet: fleet, me: me, log: log.map(Base64URL.encode), ops: ops, nowMs: milliseconds(now)
+            fleet: fleet, me: me, log: log.map(Base64URL.encode), ops: ops,
+            checkpoint: checkpoint,
+            trustedSigners: trustedSigners.isEmpty ? nil : trustedSigners,
+            nowMs: milliseconds(now)
         )
         return try FleetReplica(fleet: fleet, me: me, answer: FleetLogFFI.call(request))
     }
@@ -53,9 +59,11 @@ public struct FleetReplica: Sendable {
         return try JSONDecoder().decode(Salvaged.self, from: FleetLogFFI.call(request)).ops
     }
 
-    /// This copy with `ops` taken in.
-    public func applying(_ ops: [String], at now: Date) throws -> FleetReplica {
-        try Self.apply(fleet: fleet, me: me, log: log, ops: ops, at: now)
+    /// This copy with `ops` (and an optional pruned `checkpoint`) taken in.
+    public func applying(
+        _ ops: [String], checkpoint: API.FleetCheckpoint? = nil, at now: Date
+    ) throws -> FleetReplica {
+        try Self.apply(fleet: fleet, me: me, log: log, ops: ops, checkpoint: checkpoint, at: now)
     }
 
     /// This copy with `ops`, this phone's own, taken in, and those of them
@@ -72,12 +80,15 @@ public struct FleetReplica: Sendable {
         return (merged, waiting)
     }
 
-    /// What a computer whose heads are `heads` lacks: one sync's worth,
-    /// and whether there is more.
-    public func missing(for heads: [String], at now: Date) throws -> (ops: [String], more: Bool) {
+    /// What a computer whose heads are `heads` lacks: an optional pruned
+    /// checkpoint snapshot when `heads` predate this copy's root, one sync's
+    /// worth of operations, and whether there is more.
+    public func missing(
+        for heads: [String], at now: Date
+    ) throws -> (ops: [String], more: Bool, checkpoint: API.FleetCheckpoint?) {
         let request = Request.Missing(fleet: fleet, log: Base64URL.encode(log), heads: heads, nowMs: Self.milliseconds(now))
         let answer = try JSONDecoder().decode(Missing.self, from: FleetLogFFI.call(request))
-        return (answer.ops, answer.more)
+        return (answer.ops, answer.more, answer.checkpoint)
     }
 
     /// Drafts one operation per body on this copy's own heads and this
@@ -157,7 +168,11 @@ public struct FleetReplica: Sendable {
     }
 
     private struct Removed: Decodable { let removed: Bool }
-    private struct Missing: Decodable { let ops: [String]; let more: Bool }
+    private struct Missing: Decodable {
+        let ops: [String]
+        let more: Bool
+        let checkpoint: API.FleetCheckpoint?
+    }
     private struct Salvaged: Decodable { let ops: [String] }
     private struct Drafts: Decodable { let drafts: [FleetDrafted] }
 
@@ -168,8 +183,14 @@ public struct FleetReplica: Sendable {
             let me: String
             let log: String?
             let ops: [String]
+            let checkpoint: API.FleetCheckpoint?
+            let trustedSigners: [String]?
             let nowMs: UInt64
-            enum CodingKeys: String, CodingKey { case call, fleet, me, log, ops, nowMs = "now_ms" }
+            enum CodingKeys: String, CodingKey {
+                case call, fleet, me, log, ops, checkpoint
+                case trustedSigners = "trusted_signers"
+                case nowMs = "now_ms"
+            }
         }
 
         struct Salvage: Encodable {

@@ -10,6 +10,7 @@ mod lookup;
 mod model;
 mod parse;
 mod remote;
+mod reported;
 mod stack;
 mod store;
 
@@ -28,6 +29,7 @@ pub use {
         key_input_on, repository_input, workspace_input,
     },
     remote::{Base, Remote, base_repository, remote_repository},
+    reported::{Reported, ReportedDetails},
     stack::{Blocker, LAYER_LIMIT, Layer, QueueEntry, QueueState, Stack, Verdict},
     store::{Store, View},
 };

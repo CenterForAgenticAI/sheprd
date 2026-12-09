@@ -16,6 +16,7 @@ pub(crate) enum RailSection {
     Changed,
     PullRequests,
     Tasks,
+    Automations,
     #[cfg(feature = "greptile")]
     Greptile,
 }
@@ -33,6 +34,7 @@ impl RailSection {
         Self::Changed,
         Self::PullRequests,
         Self::Tasks,
+        Self::Automations,
         #[cfg(feature = "greptile")]
         Self::Greptile,
     ];
@@ -49,7 +51,8 @@ impl RailSection {
             | Self::Subagents
             | Self::Shells
             | Self::Monitors
-            | Self::Tasks => true,
+            | Self::Tasks
+            | Self::Automations => true,
             #[cfg(feature = "greptile")]
             Self::Greptile => true,
             Self::Changed | Self::PullRequests => !busy,

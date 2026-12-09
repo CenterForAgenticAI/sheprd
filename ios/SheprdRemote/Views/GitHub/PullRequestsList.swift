@@ -12,6 +12,7 @@ import SwiftUI
 struct PullRequestsList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.stackPush) private var stackPush
     var section: Binding<GitHubTabSection>? = nil
     /// A workspace opened from a row's menu.
     @State private var opened: WorkspaceKey?
@@ -31,7 +32,10 @@ struct PullRequestsList: View {
             config: .init(query: query, sort: sort, filter: filter),
             actions: PullRequestsTableController.Actions(
                 openPullRequest: { openedPullRequest = $0 },
-                openWorkspace: { opened = $0 },
+                // On the path, so the tabs it opens stack above it.
+                openWorkspace: { key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { opened = key }
+                },
                 openURL: { openURL($0) },
                 refresh: { await direct.refreshLists(source: model.fleet.gitHubLenders, states: filter.states) }
             )
@@ -67,7 +71,7 @@ struct PullRequestsList: View {
             PullRequestDetailScreen(route: route, title: direct.title(for: route))
                 .makesRoomForConnectionToast()
         }
-        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
     }
 
     @ViewBuilder private var empty: some View {

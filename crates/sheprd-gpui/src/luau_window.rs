@@ -24,6 +24,7 @@ use {
 
 mod budget;
 mod details;
+mod layouts;
 mod native_region;
 mod theme;
 
@@ -258,6 +259,20 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| project_group_action(message))
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
+        .or_else(|| flag("toggle_merge_hosts").map(|_| Action::ToggleMergeHosts))
+        .or_else(|| flag("three_pane").map(Action::SetThreePane))
+        .or_else(|| {
+            text("reveal_workspace").map(|workspace| Action::RevealWorkspace {
+                endpoint: endpoint.clone(),
+                workspace: Some(workspace),
+            })
+        })
+        .or_else(|| {
+            flag("clear_reveal_workspace").map(|_| Action::RevealWorkspace {
+                endpoint: None,
+                workspace: None,
+            })
+        })
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
         .or_else(|| main_ci(message))
         .or_else(|| text("usage").map(Action::Usage))
@@ -328,6 +343,12 @@ struct Shared {
     actions: Receiver<Action>,
     feeds: Feeds,
     host: Option<Host>,
+    /// True once the shell mounted a dedicated `region "host"` anchor so
+    /// sizes, overlays, and state publishing stay alive even when a
+    /// full-canvas layout zooms away `region "body"`.
+    host_region: bool,
+    /// Ensures `take_actions` and `publish_state` are spawned once per window.
+    services_started: bool,
     startup: Option<Startup>,
     /// Told the window changed, or a provider started.
     wake: Sender<()>,
@@ -403,6 +424,7 @@ pub(crate) fn run() -> ExitCode {
     // One is enough: a wake only says to look.
     let (wake, woken) = bounded(1);
     let details = details::Details::default();
+    let layouts = layouts::Layouts::default();
     let feeds = Feeds {
         details_scope: details.scope.clone(),
         device_load: Feed::new(wake.clone()),
@@ -423,6 +445,8 @@ pub(crate) fn run() -> ExitCode {
         actions: received,
         feeds,
         host: None,
+        host_region: false,
+        services_started: false,
         startup: Some(startup),
         wake,
         woken,
@@ -457,6 +481,7 @@ pub(crate) fn run() -> ExitCode {
         .native("sheprd", move || bridge.clone())
         .native("sheprd_details", move || details.clone())
         .native("sheprd_device_load", move || device_load.clone())
+        .native("sheprd_layouts", move || layouts.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("sheprd", move |init: &ViewInit, window, cx| {
@@ -471,12 +496,12 @@ const TERMINAL_CONTEXT: &str = "Terminal";
 
 /// One region of the main window, where Luau placed it.
 struct SheprdRegion {
-    /// Over the whole window, for the main region; see `render`.
+    /// Over the whole window, for the host/main region; see `render`.
     overlay: Option<AnyView>,
     /// The main region's watch on the keyboard; see `keep_terminal_focus`.
     _focus: Vec<Subscription>,
     _sizes: Option<Subscription>,
-    view: AnyView,
+    view: Option<AnyView>,
 }
 
 impl SheprdRegion {
@@ -488,6 +513,7 @@ impl SheprdRegion {
     ) -> Self {
         let host = host(shared, window, cx);
         let name = init.props().get("region").and_then(Data::as_str);
+        let is_host_anchor = name == Some("host");
         let region = match name {
             Some("activity") => Some(Region::ActivityBar),
             Some("activity_editor") => Some(Region::ActivityBarWithEditor),
@@ -505,16 +531,44 @@ impl SheprdRegion {
             Some("titlebar") => Some(Region::TitleBar),
             _ => None,
         };
-        let view = match region {
-            Some(region) => host.region(region, cx),
-            None => host.layout_main(name == Some("body"), cx),
+        let is_main = !is_host_anchor && region.is_none();
+        if is_host_anchor {
+            shared.borrow_mut().host_region = true;
+        }
+        // Start state publishing and action handling once per window, regardless
+        // of which region mounts first (e.g. launching directly into a
+        // full-canvas layout where `region "body"` is zoomed away).
+        let should_start_services = {
+            let mut s = shared.borrow_mut();
+            if s.services_started {
+                false
+            } else {
+                s.services_started = true;
+                true
+            }
+        };
+        if should_start_services {
+            let s = shared.borrow();
+            take_actions(host.clone(), s.actions.clone(), window, cx);
+            publish_state(host.clone(), s.feeds.clone(), s.woken.clone(), window, cx);
+            let _ = s.wake.try_send(());
+        }
+        let view = if is_host_anchor {
+            None
+        } else {
+            Some(match region {
+                Some(region) => host.region(region, cx),
+                None => host.layout_main(name == Some("body"), cx),
+            })
         };
         #[cfg(feature = "integration-test")]
-        if region.is_none() {
-            drive(&view, window, cx);
+        if let Some(view) = view.as_ref().filter(|_| is_main) {
+            drive(view, window, cx);
         }
-        // The main region tells the layout what size the others want.
-        let sizes = region.is_none().then(|| {
+        // Attach shell size reporting and the window-wide overlay on `region "host"`,
+        // or fall back to `region "body"` / `"main"` for custom layouts without it.
+        let owns_shell_hooks = is_host_anchor || (is_main && !shared.borrow().host_region);
+        let sizes = owns_shell_hooks.then(|| {
             let messenger = init.messenger();
             let mut last = None;
             let mut report = move |sizes: Sizes| {
@@ -545,23 +599,12 @@ impl SheprdRegion {
                 report(sizes);
             })
         });
-        let overlay = region.is_none().then(|| host.region(Region::Overlay, cx));
-        let focus = match region {
-            None => keep_terminal_focus(host.clone(), window, cx),
-            Some(_) => Vec::new(),
+        let overlay = owns_shell_hooks.then(|| host.region(Region::Overlay, cx));
+        let focus = if is_main {
+            keep_terminal_focus(host.clone(), window, cx)
+        } else {
+            Vec::new()
         };
-        if region.is_none() {
-            let shared = shared.borrow();
-            take_actions(host.clone(), shared.actions.clone(), window, cx);
-            publish_state(
-                host.clone(),
-                shared.feeds.clone(),
-                shared.woken.clone(),
-                window,
-                cx,
-            );
-            let _ = shared.wake.try_send(());
-        }
         Self {
             overlay,
             _focus: focus,
@@ -764,7 +807,7 @@ impl Render for SheprdRegion {
             div()
                 .key_context(TERMINAL_CONTEXT)
                 .size_full()
-                .child(self.view.clone())
+                .children(self.view.clone())
                 .children(overlay)
                 .into_any_element(),
         )

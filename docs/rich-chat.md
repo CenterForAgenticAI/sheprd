@@ -664,7 +664,15 @@ long_message_lines = 12      # 1–999
 
 Write normal Markdown and TeX in user and agent messages. Rich chat supports
 headings, lists, links, aligned tables with horizontal scrolling, Mermaid and
-Graphviz diagrams, attached images, and explicitly loaded remote pictures. Conversation prose uses
+Graphviz diagrams, attached images, and explicitly loaded remote pictures.
+A Markdown image's alt text and optional quoted title
+(`![Variant A · glass pill](/path/a.png "Matches the viewer's buttons")`) render
+as a caption over the image in the conversation and in the full-screen viewer,
+so agents do not need to bake labels into screenshots or mockups. Hovering an
+image or opening it full screen offers **Copy** (pasteboard, `Cmd/Ctrl+C` in the
+viewer) and **Download** (`Cmd/Ctrl+S` in the viewer); local file attachment
+cards offer **Download** and **Copy** alongside **Open** and **Show in
+Finder**/**Show in Folder**. Conversation prose uses
 the UI font (the terminal font in **Terminal** layout), at the terminal's
 configured font size with the same zoom controls. Inline code and code fences
 use the terminal font. Code blocks
@@ -890,7 +898,13 @@ All 214 tests pass.
 - `:::slam`, `:::loud`, `:::gentle`, and `:::ink`, closed by `:::`, play on the
   Markdown between them. Invisible ink (`ink`) hides its text under moving
   specks until the pointer is over it. A message holds at most eight; one
-  still streaming reaches the end of the message.
+  still streaming reaches the end of the message. Agents do not always write
+  the fences on lines of their own, so two slips still play: a second effect
+  name picks the effect (`:::slam loud` is `:::loud`), and the text and its
+  closing `:::` may share the opening's line
+  (`:::loud Rotate the key. :::`) or end the text's last line
+  (`Rotate the key. :::`). The `:::` needs a space before it there, so
+  `2:::` stays text.
 - A line `::balloons`, `::celebration`, `::confetti`, `::echo`,
   `::fireworks`, `::lasers`, `::love`, `::spotlight`, or `::zap` plays over
   the chat's own pane for three to five seconds. In `zap`, the message's first
@@ -912,7 +926,17 @@ directives as text, though its size spans still apply. Each effect plays once,
 as its message arrives: a transcript loaded, reopened, or received again after
 reconnecting shows each message at rest, with a **Replay** link under it. With
 the system's reduce motion setting on, nothing moves, and invisible ink still
-hides until hovered. The agent learns the syntax from the note Sheprd sends
+hides until hovered.
+
+Every reader of a reply reads a directive line the same way: the desktop
+chat, terminal views, and push excerpts through
+`sheprd_chat_protocol::directive`, and the iPhone and iPad app
+(`Chat/Effects/ChatDirective.swift`) and Android app (`ChatDirective.kt`)
+through ports of it. All of them run the cases in
+`ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/chat_directives.json`,
+so a change to the syntax starts there.
+
+The agent learns the syntax from the note Sheprd sends
 with the first prompt on a desktop (`desktop.md` and `remote.md` in
 `crates/sheprd-acp/prompts`) and in the iPhone and iPad app (`phone-app.md`).
 

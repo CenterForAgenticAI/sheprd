@@ -56,6 +56,12 @@ pub(crate) enum Command {
         days: u32,
         json: bool,
     },
+    /// Token usage and its estimated cost over a range ending now.
+    Usage {
+        range: sheprd_traces::usage::summary::Range,
+        host: Option<String>,
+        json: bool,
+    },
 }
 
 pub(crate) fn run(command: Command) -> Result<()> {
@@ -199,8 +205,57 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 );
             }
         }
+        Command::Usage { range, host, json } => {
+            let offset = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000;
+            let query = sheprd_traces::usage::summary::Query::ending(range, now, offset, host);
+            let summary = store.usage_summary(&query)?;
+            if json {
+                println!("{}", serde_json::to_string(&summary)?);
+                return Ok(());
+            }
+            usage_text(&summary);
+        }
     }
     Ok(())
+}
+
+/// `usage` for a person: the totals, then each agent and model.
+fn usage_text(summary: &sheprd_traces::usage::summary::Summary) {
+    let totals = &summary.totals;
+    println!(
+        "{}: {} tokens, ${:.2} estimated, {} sessions",
+        summary.range.as_str(),
+        totals.processed,
+        totals.cost.total(),
+        totals.sessions
+    );
+    println!(
+        "  input {}  cache write {}  cache read {}  output {} (reasoning {})",
+        totals.tokens.input,
+        totals.tokens.cache_write(),
+        totals.tokens.cache_read,
+        totals.tokens.output,
+        totals.tokens.reasoning
+    );
+    if totals.unpriced > 0 {
+        println!("  {} tokens of unpriced models", totals.unpriced);
+    }
+    for (title, shares) in [
+        ("agents", &summary.agents),
+        ("models", &summary.models),
+        ("machines", &summary.hosts),
+        ("projects", &summary.projects),
+    ] {
+        println!("{title}:");
+        for share in shares {
+            let cost = if share.priced {
+                format!("${:.2}", share.cost)
+            } else {
+                "unpriced".into()
+            };
+            println!("  {:<28} {:>16} tokens  {cost}", share.label, share.tokens);
+        }
+    }
 }
 
 /// The version of `watch --json`'s lines; a reader refuses newer ones.

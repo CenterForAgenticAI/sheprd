@@ -98,7 +98,9 @@ fn copy_mcp_config(cx: &mut Context<SettingsWindow>) {
         .spawn(async { crate::mcp::client_config() });
     cx.spawn(async move |_, cx| {
         if let Some(config) = work.await {
-            cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(config)));
+            cx.update(|cx| {
+                crate::window::clipboard::write::write_item(ClipboardItem::new_string(config), cx)
+            });
         }
     })
     .detach();

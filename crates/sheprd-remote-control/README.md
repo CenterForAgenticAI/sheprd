@@ -353,7 +353,13 @@ tagged `sheprd-fleet:FLEET:MEMBER`, restricted to loopback, names its
 dial key on the relays, and splices its tunnel to SSH; as a member, it
 keeps a relay record for each fleet host it may reach. `fleet apply`
 and `fleet bundle` are the halves Sheprd on another computer runs here
-over SSH. Removals pass from daemon to daemon inside the relay tunnel,
+over SSH, and `fleet checkpoint` compacts and prunes the log on demand
+(online through the daemon, or offline under the fleet lock). Live
+computer members also checkpoint and prune automatically before signing
+when the log nears or hits its operation bounds and proactively on
+background ticks, and `fleet apply` / `POST /api/v2/fleet/sync` carry the
+pruned checkpoint snapshot to peers whose heads predate the root.
+Removals pass from daemon to daemon inside the relay tunnel,
 so they land while every Sheprd window is shut; a removal whose history
 has not arrived cuts its target off at once.
 

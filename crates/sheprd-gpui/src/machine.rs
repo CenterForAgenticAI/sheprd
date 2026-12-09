@@ -45,7 +45,10 @@ mod vm;
 
 pub use error::{Error, Result};
 #[cfg(target_os = "linux")]
-pub(crate) use vm::display_session;
+pub(crate) use {
+    store::{EMPTY_DISK_BYTES, attach_custom_iso, custom_config_path, eject_custom_iso},
+    vm::{custom_unbootable_hint, display_session},
+};
 
 /// Applies `[machine]` settings at startup and keeps them updated on config reload.
 #[cfg(target_os = "linux")]

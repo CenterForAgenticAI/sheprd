@@ -70,22 +70,21 @@ fn holds_details(node: &Node) -> bool {
     }
 }
 
+/// The innermost split holding Details, as a layout may wrap the body in
+/// splits of its own.
 fn body_split(node: &Node) -> Option<&Split> {
     match node {
-        Node::Split(split) => {
-            if split
-                .panes
-                .iter()
-                .any(|pane| pane.children.iter().any(holds_details))
-            {
-                Some(split)
-            } else {
+        Node::Split(split) => split
+            .panes
+            .iter()
+            .find_map(|pane| pane.children.iter().find_map(body_split))
+            .or_else(|| {
                 split
                     .panes
                     .iter()
-                    .find_map(|pane| pane.children.iter().find_map(body_split))
-            }
-        }
+                    .any(|pane| pane.children.iter().any(holds_details))
+                    .then_some(split)
+            }),
         Node::Stack(stack) => stack.children.iter().find_map(body_split),
         Node::Panel(panel) => panel.children.iter().find_map(body_split),
         Node::List(list) => list.rows.iter().find_map(body_split),
@@ -96,11 +95,10 @@ fn body_split(node: &Node) -> Option<&Split> {
 fn details_pane(node: &Node) -> Option<&Pane> {
     match node {
         Node::Split(split) => split.panes.iter().find_map(|pane| {
-            if pane.children.iter().any(holds_details) {
-                Some(pane)
-            } else {
-                pane.children.iter().find_map(details_pane)
-            }
+            pane.children
+                .iter()
+                .find_map(details_pane)
+                .or_else(|| pane.children.iter().any(holds_details).then_some(pane))
         }),
         Node::Stack(stack) => stack.children.iter().find_map(details_pane),
         Node::Panel(panel) => panel.children.iter().find_map(details_pane),

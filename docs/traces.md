@@ -84,8 +84,10 @@ from zero; rebuilding a source index preserves its current native files over
 older replicated contents. Schema-1 indexes are migrated and their existing
 history is made available for replication.
 
-The new schema is version 3 (replication protocol 2); older builds refuse it rather than guessing its
-contents. The UI reports waiting, synchronizing, caught-up, and failed states
+The new schema is version 4 (replication protocol 3); older builds refuse it rather than guessing its
+contents. Version 4 adds each model reply's token usage (see [Usage](usage.md));
+files indexed by an older build are read once more for their usage, and records
+carry it to peers, so replicated history gains it as each source upgrades. The UI reports waiting, synchronizing, caught-up, and failed states
 for connected routes; `sheprd ui traces --json` reads the same prepared status.
 An incoming exchange from another process becomes visible
 on the receiving app's next local watcher refresh (at most 30 seconds while idle).
@@ -111,6 +113,7 @@ sheprd-acp traces index --json
 sheprd-acp traces watch --json
 sheprd-acp traces list --agent claude --limit 50 --json
 sheprd-acp traces activity --days 30 --json
+sheprd-acp traces usage --range 30d --json
 sheprd-acp traces overlap --days 30 --json
 sheprd-acp traces overlap --at UNIX_MILLISECONDS --agent codex --host HOST_ID --json
 sheprd-acp traces peers --json
