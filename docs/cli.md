@@ -1050,7 +1050,8 @@ requests section; a click opens it there, else its page on GitHub. While the
 pull request is open, its CI follows: how many checks passed, then each
 failed and running check with the step it stopped on. The first failure
 opens on its steps, with its log and **Fix in chat**, which adds a prompt
-about it to the composer.
+about it to the composer. When Sheprd's lookups drop a pull request it keeps
+showing the last answer, for up to 30 minutes, until a new one arrives.
 
 ## Recovering a kept Herdr 2 chat
 
