@@ -20,6 +20,21 @@ final class UsageSummaryStore {
         var summary: UsageSummary?
         var error: String?
         var loading = false
+        /// When the last read of it finished, successful or not.
+        var readAt: Date?
+    }
+
+    /// How long a summary read stays current before the screen reads it
+    /// again on its own.
+    static let freshFor: TimeInterval = 60
+
+    /// Whether `key` needs reading: never read, failed, or read more than
+    /// `freshFor` ago.
+    func needsRead(_ key: Key, at now: Date = .now) -> Bool {
+        guard let entry = entries[key] else { return true }
+        if entry.loading { return false }
+        guard entry.summary != nil, entry.error == nil, let readAt = entry.readAt else { return true }
+        return now.timeIntervalSince(readAt) >= Self.freshFor
     }
 
     private(set) var entries: [Key: Entry] = [:]
@@ -62,6 +77,7 @@ final class UsageSummaryStore {
         if key.host == nil, let summary = entry.summary {
             machines[key.device] = summary.machines
         }
+        entry.readAt = .now
         entries[key] = entry
     }
 }

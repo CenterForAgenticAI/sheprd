@@ -232,6 +232,46 @@ fn days_start_at_the_viewers_midnight_and_the_previous_span_is_compared() {
     assert_eq!((query.since + hour) % (24 * hour), 0);
     assert_eq!(query.bucket_of(now), query.since + 6 * 24 * hour);
     let previous = query.previous();
-    assert_eq!(previous.until, query.since - 1);
     assert_eq!(query.since - previous.since, 7 * 24 * hour);
+    // Two hours into today compares with two hours into that day.
+    assert_eq!(query.until - query.since, previous.until - previous.since);
+    assert_eq!(previous.until, now - 7 * 24 * hour);
+}
+
+#[test]
+fn the_costliest_session_leads_even_with_fewer_tokens() {
+    let dir = tempfile::tempdir().unwrap();
+    // Seventy sessions writing a lot with Haiku: many tokens, cheap.
+    for index in 0..70 {
+        let line = claude(
+            &format!("cheap{index}"),
+            "claude-haiku-5-5",
+            "2026-11-17T10:00:00.000Z",
+            r#"{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10000000}"#,
+        );
+        fs::write(dir.path().join(format!("cheap{index}.jsonl")), line + "\n").unwrap();
+    }
+    // One writing a little with Opus: fewer tokens, far costlier.
+    let line = claude(
+        "dear",
+        "claude-opus-5-5",
+        "2026-11-17T10:00:00.000Z",
+        r#"{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1000000}"#,
+    );
+    fs::write(dir.path().join("dear.jsonl"), line + "\n").unwrap();
+    let mut store = Store::in_memory().unwrap();
+    index(
+        &mut store,
+        &host("box"),
+        &[claude_root(dir.path())],
+        &Redactor::new(None),
+        NOW,
+    )
+    .unwrap();
+    let summary = store
+        .usage_summary(&Query::ending(Range::Week, NOW, 0, None))
+        .unwrap();
+    assert_eq!(summary.totals.sessions, 71);
+    let first = &summary.sessions[0];
+    assert_eq!((first.tokens, first.cost), (1_000_000, 20.));
 }

@@ -180,43 +180,31 @@ fn sessions(connection: &Connection, query: &Query) -> Result<i64> {
     )?)
 }
 
-/// Each session's use of each model in the span, of the sessions that used
-/// the most tokens there; [`summary::fold`] ranks them by cost.
+/// Each session's use of each model at each speed in the span. Costs need
+/// the prices, so [`summary::fold`] prices every session before ranking.
 fn heaviest(connection: &Connection, query: &Query) -> Result<Vec<SessionRow>> {
     let mut statement = connection.prepare_cached(&format!(
-        "WITH top AS (
-            SELECT u.session_id FROM usage u JOIN sessions s USING (session_id)
-            WHERE u.at >= ?1 AND u.at <= ?2 AND (?3 IS NULL OR s.host_id = ?3)
-            GROUP BY u.session_id
-            ORDER BY sum(u.input + u.cache_write_5m + u.cache_write_1h + u.output) DESC
-            LIMIT ?4
-         )
-         SELECT s.session_id, s.title, s.agent, h.label, s.cwd, s.started_at, s.updated_at,
+        "SELECT s.session_id, s.title, s.agent, h.label, s.cwd, s.started_at, s.updated_at,
                 u.model, u.speed, {SUMS}
-         FROM usage u JOIN top USING (session_id) JOIN sessions s USING (session_id)
-              JOIN hosts h USING (host_id)
-         WHERE u.at >= ?1 AND u.at <= ?2
+         FROM usage u JOIN sessions s USING (session_id) JOIN hosts h USING (host_id)
+         WHERE u.at >= ?1 AND u.at <= ?2 AND (?3 IS NULL OR s.host_id = ?3)
          GROUP BY s.session_id, u.model, u.speed"
     ))?;
-    let limit = (summary::TOP_SESSIONS * 8) as i64;
-    let rows = statement.query_map(
-        params![query.since, query.until, query.host, limit],
-        |row| {
-            let speed: String = row.get(8)?;
-            Ok(SessionRow {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                agent: row.get(2)?,
-                host: row.get(3)?,
-                cwd: row.get(4)?,
-                started_at: row.get(5)?,
-                updated_at: row.get(6)?,
-                model: row.get(7)?,
-                speed: Speed::parse(&speed),
-                tokens: tokens(row, 9)?,
-            })
-        },
-    )?;
+    let rows = statement.query_map(params![query.since, query.until, query.host], |row| {
+        let speed: String = row.get(8)?;
+        Ok(SessionRow {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            agent: row.get(2)?,
+            host: row.get(3)?,
+            cwd: row.get(4)?,
+            started_at: row.get(5)?,
+            updated_at: row.get(6)?,
+            model: row.get(7)?,
+            speed: Speed::parse(&speed),
+            tokens: tokens(row, 9)?,
+        })
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

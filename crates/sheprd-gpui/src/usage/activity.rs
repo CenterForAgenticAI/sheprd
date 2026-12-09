@@ -34,9 +34,19 @@ pub(crate) struct Activity {
     /// The point of the chart under the pointer.
     pub hovered: Option<usize>,
     read: Option<Task<()>>,
-    refreshed: Option<Instant>,
+    /// What the last read was for and when it ended, whether it succeeded
+    /// or failed, so a failing read waits as long as a good one.
+    attempted: Option<(Wanted, Instant)>,
     /// The span and machine the summary shown was read for.
-    shown: Option<(Range, Option<String>)>,
+    shown: Option<Wanted>,
+}
+
+/// The span and machine a read is for.
+type Wanted = (Range, Option<String>);
+
+/// Whether `wanted` should be read now, given the last read that ended.
+fn due(attempted: Option<&(Wanted, Instant)>, wanted: &Wanted, now: Instant) -> bool {
+    attempted.is_none_or(|(last, at)| last != wanted || now.duration_since(*at) >= REFRESH)
 }
 
 impl Activity {
@@ -52,7 +62,10 @@ impl Activity {
         self.summary = Some(summary);
         self.shown = Some((range, None));
         self.host = None;
-        self.refreshed = Some(Instant::now() + Duration::from_secs(24 * 3600));
+        self.attempted = Some((
+            (range, None),
+            Instant::now() + Duration::from_secs(24 * 3600),
+        ));
         self.read = None;
     }
 }
@@ -80,10 +93,7 @@ impl SheprdWindow {
         let range = self.machines.view.span;
         let wanted = (range, self.usage_activity.host.clone());
         let activity = &self.usage_activity;
-        if activity.read.is_some()
-            || (activity.shown.as_ref() == Some(&wanted)
-                && activity.refreshed.is_some_and(|at| at.elapsed() < REFRESH))
-        {
+        if activity.read.is_some() || !due(activity.attempted.as_ref(), &wanted, Instant::now()) {
             return;
         }
         let Some(readers) = cx.try_global::<Service>().and_then(Service::read_pool) else {
@@ -98,7 +108,7 @@ impl SheprdWindow {
             let _ = this.update(cx, |this, cx| {
                 let activity = &mut this.usage_activity;
                 activity.read = None;
-                activity.refreshed = Some(Instant::now());
+                activity.attempted = Some((wanted.clone(), Instant::now()));
                 match result {
                     Ok(Some(summary)) => {
                         if activity.shown.as_ref() != Some(&wanted) {
@@ -127,7 +137,7 @@ impl SheprdWindow {
 
     /// Reads the summary again now, as the Refresh button asks.
     pub(super) fn refresh_usage_activity(&mut self, cx: &mut Context<Self>) {
-        self.usage_activity.refreshed = None;
+        self.usage_activity.attempted = None;
         if self.usage_activity_shown() {
             self.poll_usage_activity(cx);
         }
@@ -150,5 +160,25 @@ impl SheprdWindow {
             self.usage_activity.hovered = point;
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_read_waits_as_long_as_a_good_one() {
+        let now = Instant::now();
+        let month: Wanted = (Range::Month, None);
+        let week: Wanted = (Range::Week, None);
+        assert!(due(None, &month, now));
+        // Just read, whatever came of it: not again for a minute.
+        let just = (month.clone(), now);
+        assert!(!due(Some(&just), &month, now));
+        assert!(due(Some(&just), &month, now + REFRESH));
+        // Another span or machine is read at once.
+        assert!(due(Some(&just), &week, now));
+        assert!(due(Some(&just), &(Range::Month, Some("box".into())), now));
     }
 }

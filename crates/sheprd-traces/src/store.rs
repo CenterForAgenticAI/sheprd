@@ -341,14 +341,16 @@ impl Store {
         if found < 1 {
             transaction.execute_batch(SCHEMA_V1)?;
         }
+        // Before replication's migration, which journals each session's
+        // usage along with its events.
+        if found < 4 {
+            usage::migrate(&transaction)?;
+        }
         if found < 2 {
             crate::sync::storage::migrate(&transaction)?;
         }
         if found < 3 {
             crate::sync::tags::migrate(&transaction)?;
-        }
-        if found < 4 {
-            usage::migrate(&transaction)?;
         }
         transaction.execute_batch(PERF_INDEXES)?;
         if found < SCHEMA_VERSION {

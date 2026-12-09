@@ -110,12 +110,13 @@ impl Query {
         }
     }
 
-    /// The same span just before this one.
+    /// The same span just before this one, ending as far into its last
+    /// point as this one does, so the two cover equal lengths.
     pub fn previous(&self) -> Self {
         let span = self.range.buckets() * self.range.bucket().millis();
         Self {
             since: self.since - span,
-            until: self.since - 1,
+            until: (self.until - span).min(self.since - 1),
             ..self.clone()
         }
     }

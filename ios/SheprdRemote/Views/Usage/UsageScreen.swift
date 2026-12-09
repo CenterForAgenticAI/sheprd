@@ -93,10 +93,12 @@ struct UsageScreen: View {
             .background(Color(.systemGroupedBackground))
             .refreshable { await refresh() }
         }
-        .task(id: key) {
-            guard let key else { return }
-            if store.entries[key]?.summary == nil || store.entries[key]?.error != nil {
-                await store.load(key, model: model)
+        // Runs on every visit and when the computer comes online, so a read
+        // that failed while it was connecting, or one gone stale, is redone.
+        .task(id: fetchTrigger) {
+            guard let trigger = fetchTrigger, trigger.online else { return }
+            if store.needsRead(trigger.key) {
+                await store.load(trigger.key, model: model)
             }
         }
         .onChange(of: key.flatMap { store.entries[$0]?.summary }, initial: true) { _, summary in
@@ -262,6 +264,18 @@ struct UsageScreen: View {
 
     private var key: UsageSummaryStore.Key? {
         selectedComputer.map { UsageSummaryStore.Key(device: $0.device, range: range, host: host) }
+    }
+
+    /// What reading the summary depends on: what to read, and whether the
+    /// computer can answer.
+    private struct FetchTrigger: Hashable {
+        var key: UsageSummaryStore.Key
+        var online: Bool
+    }
+
+    private var fetchTrigger: FetchTrigger? {
+        guard let key, let computer = selectedComputer else { return nil }
+        return FetchTrigger(key: key, online: ProviderUsageCache.isOnline(computer, in: model))
     }
 
     /// The summary to draw: the current one, else the last one of the same
