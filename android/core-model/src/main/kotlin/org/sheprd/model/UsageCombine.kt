@@ -21,21 +21,39 @@ object UsageCombine {
         data object Nothing : Part
     }
 
-    /** The most shares a combined list keeps, as the server does. */
+    /** What to add up: each computer's part, and the computers left out because their summary covers another window. */
+    data class Plan(val parts: List<Pair<String, Part>>, val skipped: List<String>)
+
+    /**
+     * The combined summary and how much of the fleet it covers: [counted]
+     * computers have every needed read in the sum, and [approximate] says the
+     * agent, model, or project lists may be off, since a computer listed only
+     * its top ones. Machines and sessions belong to one part each, so their
+     * lists stay exact.
+     */
+    data class Combined(val summary: UsageSummary?, val counted: Int, val approximate: Boolean)
+
+    /** The most shares a summary lists, as the server caps them. */
     const val MAX_SHARES = 24
 
-    /** The most top sessions a combined summary keeps, as the server does. */
+    /** The most top sessions a summary lists, as the server caps them. */
     const val TOP_SESSIONS = 8
 
-    /** Each machine's host id and the device that counts it: the one reporting the most tokens for it, the earlier one on a tie. */
+    /**
+     * Each machine's host id and the device that counts it: the one reporting
+     * the most tokens for it, the earlier one on a tie. Reads the uncapped
+     * machine list, so no machine is left without an owner; one missing from
+     * the capped token list counts as fewer tokens than any listed one.
+     */
     fun owners(summaries: List<Pair<String, UsageSummary>>): Map<String, String> {
         val best = HashMap<String, Pair<String, Long>>()
         for ((device, summary) in summaries) {
-            for (host in summary.hosts) {
-                if (host.tokens <= 0L) continue
-                val current = best[host.key]
-                if (current != null && current.second >= host.tokens) continue
-                best[host.key] = device to host.tokens
+            val tokens = summary.hosts.groupBy { it.key }.mapValues { (_, shares) -> shares.maxOf { it.tokens } }
+            for (id in machineIds(summary)) {
+                val used = tokens[id] ?: 0L
+                val current = best[id]
+                if (current != null && current.second >= used) continue
+                best[id] = device to used
             }
         }
         return best.mapValues { it.value.first }
@@ -43,32 +61,67 @@ object UsageCombine {
 
     /** What [device]'s all-machines [summary] adds, given [owners]. */
     fun part(device: String, summary: UsageSummary, owners: Map<String, String>): Part {
-        val used = summary.hosts.filter { it.tokens > 0L }.map { it.key }
-        val owned = used.filter { owners[it] == device }
+        val ids = machineIds(summary)
+        val owned = ids.filter { owners[it] == device }
         return when {
-            owned.size == used.size -> Part.Whole
+            owned.size == ids.size -> Part.Whole
             owned.isEmpty() -> Part.Nothing
             else -> Part.Hosts(owned)
         }
     }
 
-    /** The sum of [summaries], which must not share machines; null for none. */
+    /** What to add up from each computer's all-machines summary: those covering the latest window, each with its part. */
+    fun plan(wholes: List<Pair<String, UsageSummary>>): Plan {
+        val latest = wholes.maxByOrNull { it.second.until }?.second ?: return Plan(emptyList(), emptyList())
+        val (fits, skipped) = wholes.partition { sameWindow(it.second, latest) }
+        val owners = owners(fits)
+        return Plan(fits.map { (device, summary) -> device to part(device, summary, owners) }, skipped.map { it.first })
+    }
+
+    /** Adds up what [plan] asks for: whole summaries from [wholes], and each machine read on its own from [host], null while unread. */
+    fun combine(plan: Plan, wholes: Map<String, UsageSummary>, host: (device: String, host: String) -> UsageSummary?): Combined {
+        val parts = mutableListOf<UsageSummary>()
+        var counted = 0
+        for ((device, part) in plan.parts) {
+            when (part) {
+                Part.Whole -> wholes[device]?.let {
+                    parts += it
+                    counted++
+                }
+                is Part.Hosts -> {
+                    val whole = wholes[device]
+                    val fits = part.hosts.mapNotNull { host(device, it) }.filter { whole != null && sameWindow(it, whole) }
+                    parts += fits
+                    if (fits.size == part.hosts.size) counted++
+                }
+                Part.Nothing -> counted++
+            }
+        }
+        val approximate = parts.size > 1 && parts.any { summary ->
+            listOf(summary.agents, summary.models, summary.projects).any { it.size >= MAX_SHARES }
+        }
+        return Combined(merge(parts), counted, approximate)
+    }
+
+    /**
+     * The sum of [summaries], which must cover the same window and not share
+     * machines; null for none. Several summaries leave [UsageSummary.previous]
+     * null, so no comparison shows: machines idle now are not in the plan, so
+     * their earlier use can't be counted once.
+     */
     fun merge(summaries: List<UsageSummary>): UsageSummary? {
         val latest = summaries.maxByOrNull { it.until } ?: return null
         if (summaries.size == 1) return latest
         val series = mergedSeries(summaries.map { it.series })
         val totals = summaries.map { it.totals }.reduce(::add)
             .copy(active = series.count { point -> point.agents.any { it.tokens > 0L } }.toLong())
-        val previous = summaries.mapNotNull { it.previous }.takeIf { it.isNotEmpty() }?.let { list ->
-            list.reduce(::add).copy(active = list.maxOf { it.active })
-        }
         return UsageSummary(
             range = latest.range,
-            since = series.firstOrNull()?.start ?: latest.since,
+            since = latest.since,
             until = latest.until,
             bucket = latest.bucket,
             totals = totals,
-            previous = previous,
+            previous = null,
             series = series,
             agents = mergedShares(summaries.map { it.agents }),
             models = mergedShares(summaries.map { it.models }),
@@ -78,6 +131,16 @@ object UsageCombine {
             machines = summaries.flatMap { it.machines }.distinctBy { it.id },
         )
     }
+
+    /** Whether two summaries' series have the same buckets, so their totals cover the same span. */
+    internal fun sameWindow(a: UsageSummary, b: UsageSummary): Boolean =
+        a.range == b.range && a.bucket == b.bucket && a.series.size == b.series.size &&
+            a.series.firstOrNull()?.start == b.series.firstOrNull()?.start &&
+            a.series.lastOrNull()?.start == b.series.lastOrNull()?.start
+
+    /** Every machine a summary names: the uncapped machine list, and any with tokens the list lacks. */
+    private fun machineIds(summary: UsageSummary): List<String> =
+        (summary.machines.map { it.id } + summary.hosts.filter { it.tokens > 0L }.map { it.key }).distinct()
 
     /** Totals summed, except the active bucket count, which cannot be summed across computers. */
     private fun add(a: UsageTotals, b: UsageTotals) = UsageTotals(
@@ -104,13 +167,8 @@ object UsageCombine {
         active = a.active,
     )
 
-    /**
-     * Points summed by bucket start, keeping as many of the latest buckets as
-     * the longest series has, so a computer read a bucket later than another
-     * does not widen the range.
-     */
+    /** Points summed by bucket start. */
     private fun mergedSeries(all: List<List<UsageSeriesPoint>>): List<UsageSeriesPoint> {
-        val length = all.maxOfOrNull { it.size } ?: 0
         val byStart = sortedMapOf<Long, LinkedHashMap<String, UsageAgentAmount>>()
         for (series in all) {
             for (point in series) {
@@ -122,18 +180,18 @@ object UsageCombine {
                 }
             }
         }
-        return byStart.map { (start, agents) -> UsageSeriesPoint(start, agents.values.toList()) }.takeLast(length)
+        return byStart.map { (start, agents) -> UsageSeriesPoint(start, agents.values.toList()) }
     }
 
-    /** Shares summed by key, ordered as the server orders them. */
-    private fun mergedShares(all: List<List<UsageShare>>): List<UsageShare> {
+    /** Shares summed by key, ordered as the server orders them; priced, as on the server, when any of its tokens has a known price. */
+    internal fun mergedShares(all: List<List<UsageShare>>): List<UsageShare> {
         val merged = LinkedHashMap<String, UsageShare>()
         for (share in all.flatten()) {
             val existing = merged[share.key]
             merged[share.key] = existing?.copy(
                 tokens = existing.tokens + share.tokens,
                 cost = existing.cost + share.cost,
-                priced = existing.priced && share.priced,
+                priced = existing.priced || share.priced,
                 agent = existing.agent ?: share.agent,
             ) ?: share
         }

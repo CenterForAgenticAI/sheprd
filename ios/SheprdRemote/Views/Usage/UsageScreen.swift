@@ -79,6 +79,8 @@ struct UsageScreen: View {
                     controls
                     if combining, let metric = tab.metric {
                         combinedContent(metric: metric)
+                    } else if machineAcross, selectedComputer == nil {
+                        readingCard("Finding which computer counts this machine…")
                     } else if let computer = selectedComputer, let metric = tab.metric {
                         if !allComputers, let usage = limits.entries[computer.device]?.usage, usage.enabled {
                             UsageLimitsStrip(usage: usage, now: context.date) { tab = .limits }
@@ -108,7 +110,10 @@ struct UsageScreen: View {
         }
         .task(id: combinedTrigger) {
             guard let trigger = combinedTrigger else { return }
-            await store.loadCombined(trigger.range, online: trigger.online, model: model, force: false)
+            await store.loadCombined(
+                trigger.range, devices: trigger.devices, online: trigger.online,
+                parts: trigger.parts, model: model, force: false
+            )
         }
         .onChange(of: key.flatMap { store.entries[$0]?.summary }, initial: true) { _, summary in
             if let key, let summary { shown = (key, summary) }
@@ -151,29 +156,38 @@ struct UsageScreen: View {
     private func combinedContent(metric: UsageMetric) -> some View {
         let devices = model.shownComputers.map(\.device)
         let combined = store.combined(range, devices: devices)
+        let loading = store.combinedLoading(range, devices: devices)
         if let summary = combined.summary {
-            if combined.counted < devices.count {
+            if combined.counted < devices.count, !loading {
                 message(
-                    "Counting \(combined.counted) of \(devices.count) computers; the others are offline or not read yet.",
-                    symbol: "info.circle"
+                    "Counting \(combined.counted) of \(devices.count) computers; the others are offline, out of date, or could not be read.",
+                    symbol: "exclamationmark.triangle.fill"
                 )
             }
             summarySections(summary, metric: metric)
-        } else if let trigger = combinedTrigger, !trigger.online.allSatisfy({
-            store.entries[UsageSummaryStore.Key(device: $0, range: range, host: nil)]?.readAt != nil
-        }) || store.combinedLoading(range, devices: devices) {
-            UsageCard {
-                HStack {
-                    Spacer()
-                    ProgressView("Reading usage on \(devices.count) computers…").font(.footnote)
-                    Spacer()
-                }
-                .frame(height: 160)
+            if combined.approximate {
+                message(
+                    "Each computer lists only its top 24 agents, models, and projects, so those lists may miss some across computers.",
+                    symbol: "info.circle"
+                )
             }
+        } else if let trigger = combinedTrigger, !store.combinedSettled(range, online: trigger.online) || loading {
+            readingCard("Reading usage on \(devices.count) computers…")
         } else if combinedTrigger == nil {
             message("Token usage shows when a computer is back online.", symbol: "wifi.slash")
         } else {
             message("No computer could be read. Pull to refresh.", symbol: "exclamationmark.triangle.fill")
+        }
+    }
+
+    private func readingCard(_ text: String) -> some View {
+        UsageCard {
+            HStack {
+                Spacer()
+                ProgressView(text).font(.footnote)
+                Spacer()
+            }
+            .frame(height: 160)
         }
     }
 
@@ -315,14 +329,19 @@ struct UsageScreen: View {
         allComputers && host == nil && model.shownComputers.count > 1
     }
 
+    /// Whether one machine is picked among all computers' machines.
+    private var machineAcross: Bool {
+        allComputers && host != nil && model.shownComputers.count > 1
+    }
+
     /// The one computer read: the picked one, or, with all of them and a
-    /// machine picked, the computer that counts that machine.
+    /// machine picked, the computer that counts that machine in this range,
+    /// nil until the computers' summaries of the range are read.
     private var selectedComputer: Computer? {
         let computers = model.shownComputers
-        if allComputers, let host,
-           let owner = store.owner(of: host, range: range, devices: computers.map(\.device)),
-           let computer = computers.first(where: { $0.device == owner }) {
-            return computer
+        if machineAcross, let host {
+            let owner = store.owner(of: host, range: range, devices: computers.map(\.device))
+            return computers.first { $0.device == owner }
         }
         if let device, let picked = computers.first(where: { $0.device == device }) { return picked }
         return computers.first { ProviderUsageCache.isOnline($0, in: model) } ?? computers.first
@@ -340,17 +359,23 @@ struct UsageScreen: View {
         var online: Bool
     }
 
-    /// What reading the all-computers sum depends on: the range and which
-    /// computers can answer.
+    /// What reading across all computers depends on: the range, which
+    /// computers can answer, and whether the sum, not one machine, shows.
     private struct CombinedTrigger: Hashable {
         var range: UsageSummary.Range
+        var devices: [String]
         var online: [String]
+        var parts: Bool
     }
 
+    /// Set whenever all computers are picked: the sum needs every
+    /// computer's summary, and one machine needs them to find its owner.
     private var combinedTrigger: CombinedTrigger? {
-        guard combining else { return nil }
-        let online = model.shownComputers.filter { ProviderUsageCache.isOnline($0, in: model) }.map(\.device)
-        return online.isEmpty ? nil : CombinedTrigger(range: range, online: online)
+        guard combining || machineAcross else { return nil }
+        let computers = model.shownComputers
+        let online = computers.filter { ProviderUsageCache.isOnline($0, in: model) }.map(\.device)
+        guard !online.isEmpty else { return nil }
+        return CombinedTrigger(range: range, devices: computers.map(\.device), online: online, parts: combining)
     }
 
     private var fetchTrigger: FetchTrigger? {
@@ -369,7 +394,9 @@ struct UsageScreen: View {
 
     private var busy: Bool {
         if tab == .limits { return limits.refreshing }
-        if combining { return store.combinedLoading(range, devices: model.shownComputers.map(\.device)) }
+        if combining || machineAcross, store.combinedLoading(range, devices: model.shownComputers.map(\.device)) {
+            return true
+        }
         return key.flatMap { store.entries[$0]?.loading } ?? false
     }
 
@@ -380,10 +407,12 @@ struct UsageScreen: View {
         }
         async let plans: Void = limits.loadAll(model: model, forceRefresh: false)
         if let trigger = combinedTrigger {
-            await store.loadCombined(trigger.range, online: trigger.online, model: model, force: true)
-        } else if let key {
-            await store.load(key, model: model)
+            await store.loadCombined(
+                trigger.range, devices: trigger.devices, online: trigger.online,
+                parts: trigger.parts, model: model, force: true
+            )
         }
+        if let key { await store.load(key, model: model) }
         await plans
     }
 

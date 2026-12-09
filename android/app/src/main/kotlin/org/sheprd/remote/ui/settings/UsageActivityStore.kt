@@ -72,31 +72,19 @@ object UsageActivityStore {
         }
     }
 
-    /** The all-computers view: the sum of what was read, and how many computers it counts. */
-    data class Combined(val summary: UsageSummary?, val counted: Int)
-
     /** The all-computers summary of [range] over [devices], from what was read so far: each computer's own machines, each machine once. */
-    fun combined(entries: Map<UsageActivityKey, UsageActivityEntry>, range: UsageRange, devices: List<String>): Combined {
+    fun combined(entries: Map<UsageActivityKey, UsageActivityEntry>, range: UsageRange, devices: List<String>): UsageCombine.Combined {
         val wholes = wholeSummaries(entries, range, devices)
-        val owners = UsageCombine.owners(wholes)
-        val parts = wholes.flatMap { (device, summary) ->
-            when (val part = UsageCombine.part(device, summary, owners)) {
-                UsageCombine.Part.Whole -> listOf(summary)
-                is UsageCombine.Part.Hosts -> part.hosts.mapNotNull { entries[UsageActivityKey(device, range, it)]?.summary }
-                UsageCombine.Part.Nothing -> emptyList()
-            }
+        return UsageCombine.combine(UsageCombine.plan(wholes), wholes.toMap()) { device, host ->
+            entries[UsageActivityKey(device, range, host)]?.summary
         }
-        return Combined(UsageCombine.merge(parts), wholes.size)
     }
 
-    /** The computer that counts machine [host] in the all-computers view: its owner by tokens, else the first that lists it. */
-    fun owner(entries: Map<UsageActivityKey, UsageActivityEntry>, host: String, range: UsageRange, devices: List<String>): String? {
-        val wholes = wholeSummaries(entries, range, devices)
-        return UsageCombine.owners(wholes)[host]
-            ?: wholes.firstOrNull { (_, summary) -> summary.machines.any { it.id == host } }?.first
-    }
+    /** The computer that counts machine [host] in [range], null until the computers' summaries of [range] that list it are read. */
+    fun owner(entries: Map<UsageActivityKey, UsageActivityEntry>, host: String, range: UsageRange, devices: List<String>): String? =
+        UsageCombine.owners(wholeSummaries(entries, range, devices))[host]
 
-    /** Every machine of [devices], each once, for the machine picker. */
+    /** Every machine of [devices] in [range], each once, for the machine picker. */
     fun allMachines(entries: Map<UsageActivityKey, UsageActivityEntry>, range: UsageRange, devices: List<String>): List<UsageMachine> =
         wholeSummaries(entries, range, devices).flatMap { it.second.machines }.distinctBy { it.id }
 
@@ -108,19 +96,20 @@ object UsageActivityStore {
         }
 
     /**
-     * Reads what the all-computers view of [range] needs from [online]: each
-     * computer's whole summary, then, where computers share synced machines,
-     * each one's own machines alone.
+     * Reads what the all-computers view of [range] needs: each online
+     * computer's whole summary, then, with [parts], the machines an online
+     * computer must add alone. Owners are chosen over every computer of
+     * [devices] read so far, as [combined] chooses them.
      */
-    suspend fun loadCombined(fleet: FleetController, range: UsageRange, online: List<String>) {
+    suspend fun loadCombined(fleet: FleetController, range: UsageRange, devices: List<String>, online: List<String>, parts: Boolean) {
         coroutineScope {
             online.forEach { launch { load(fleet, UsageActivityKey(it, range, null)) } }
         }
-        val wholes = wholeSummaries(_entries.value, range, online)
-        val owners = UsageCombine.owners(wholes)
+        if (!parts) return
+        val plan = UsageCombine.plan(wholeSummaries(_entries.value, range, devices))
         coroutineScope {
-            for ((device, summary) in wholes) {
-                val part = UsageCombine.part(device, summary, owners) as? UsageCombine.Part.Hosts ?: continue
+            for ((device, part) in plan.parts) {
+                if (device !in online || part !is UsageCombine.Part.Hosts) continue
                 part.hosts.forEach { launch { load(fleet, UsageActivityKey(device, range, it)) } }
             }
         }

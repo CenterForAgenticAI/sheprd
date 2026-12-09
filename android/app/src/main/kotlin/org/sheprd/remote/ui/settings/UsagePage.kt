@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.sheprd.model.UsageCombine
 import org.sheprd.model.UsageMetric
 import org.sheprd.model.UsageRange
 import org.sheprd.model.UsageSummary
@@ -153,16 +154,19 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
     val devices = machines.map { it.computer.device }
     val onlineDevices = machines.filter { isOnline(it.status) }.map { it.computer.device }
     // With every computer and no machine picked, the page shows their sum; with
-    // a machine picked, it reads that machine from the computer that counts it.
+    // a machine picked, it reads that machine from the computer that counts it
+    // in this range, once the computers' summaries of the range name it.
     val combining = allComputers && host == null && machines.size > 1
-    val machine = host?.takeIf { allComputers }
+    val machineAcross = allComputers && host != null && machines.size > 1
+    val owner = host?.takeIf { machineAcross }
         ?.let { UsageActivityStore.owner(entries, it, range, devices) }
         ?.let { owner -> machines.firstOrNull { it.computer.device == owner } }
-        ?: picked
+    val findingOwner = machineAcross && owner == null
+    val machine = owner ?: picked
     val device = machine.computer.device
     val online = isOnline(machine.status)
     val key = UsageActivityKey(device, range, host)
-    val entry = if (combining) null else entries[key]
+    val entry = if (combining || findingOwner) null else entries[key]
     val combined = if (combining) UsageActivityStore.combined(entries, range, devices) else null
 
     // Keep the last summary for this computer on screen while another range or host loads.
@@ -176,13 +180,13 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
     LaunchedEffect(onlineKey) {
         if (ProviderUsageStore.needsInitialLoad(machines, state.demoMode)) ProviderUsageStore.loadAll(fleet, forceRefresh = false)
     }
-    LaunchedEffect(key, online, combining) {
-        if (online && !combining) UsageActivityStore.load(fleet, key)
+    LaunchedEffect(key, online, combining, findingOwner) {
+        if (online && !combining && !findingOwner) UsageActivityStore.load(fleet, key)
     }
-    LaunchedEffect(combining, range, onlineDevices) {
-        if (combining) UsageActivityStore.loadCombined(fleet, range, onlineDevices)
+    LaunchedEffect(combining, machineAcross, range, onlineDevices) {
+        if (combining || machineAcross) UsageActivityStore.loadCombined(fleet, range, devices, onlineDevices, parts = combining)
     }
-    val combinedLoading = combining &&
+    val combinedLoading = (combining || machineAcross) &&
         (!UsageActivityStore.combinedSettled(entries, range, onlineDevices) || entries.any { (k, v) -> k.range == range && v.loading })
 
     var pulling by remember { mutableStateOf(false) }
@@ -194,11 +198,10 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
             scope.launch {
                 coroutineScope {
                     launch {
-                        if (combining) {
-                            UsageActivityStore.loadCombined(fleet, range, onlineDevices)
-                        } else if (online) {
-                            UsageActivityStore.load(fleet, key)
+                        if (combining || machineAcross) {
+                            UsageActivityStore.loadCombined(fleet, range, devices, onlineDevices, parts = combining)
                         }
+                        if (online && !combining && !findingOwner) UsageActivityStore.load(fleet, key)
                     }
                     launch { ProviderUsageStore.loadAll(fleet, forceRefresh = false) }
                 }
@@ -241,7 +244,11 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
                 limitEntries[device]?.usage?.takeIf { it.enabled }?.sortedProviders(nowMs).orEmpty()
             }
             if (providers.isNotEmpty()) item(key = "limits") { LimitsStrip(providers, nowMs) }
-            if (combined != null) {
+            if (findingOwner) {
+                item(key = "notice") {
+                    Box(Modifier.padding(horizontal = 16.dp)) { NoticeCard("Finding which computer counts this machine…") }
+                }
+            } else if (combined != null) {
                 combinedItems(combined, devices.size, onlineDevices.isNotEmpty(), combinedLoading, metric, range)
             } else activityItems(
                 summary = summary,
@@ -261,7 +268,7 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
 
 /** The all-computers sum, with a note when some computers are not counted. */
 private fun LazyListScope.combinedItems(
-    combined: UsageActivityStore.Combined,
+    combined: UsageCombine.Combined,
     total: Int,
     anyOnline: Boolean,
     loading: Boolean,
@@ -269,10 +276,13 @@ private fun LazyListScope.combinedItems(
     range: UsageRange,
 ) {
     val summary = combined.summary
-    if (summary != null && combined.counted < total) {
+    if (summary != null && combined.counted < total && !loading) {
         item(key = "counted") {
             Box(Modifier.padding(horizontal = 16.dp)) {
-                NoticeCard("Counting ${combined.counted} of $total computers; the others are offline or not read yet.")
+                NoticeCard(
+                    "Counting ${combined.counted} of $total computers; the others are offline, out of date, or could not be read.",
+                    isWarning = true,
+                )
             }
         }
     }
@@ -296,6 +306,13 @@ private fun LazyListScope.combinedItems(
         loading = false,
         dimmed = false,
     )
+    if (combined.approximate) {
+        item(key = "approximate") {
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                NoticeCard("Each computer lists only its top 24 agents, models, and projects, so those lists may miss some across computers.")
+            }
+        }
+    }
 }
 
 private fun LazyListScope.activityItems(

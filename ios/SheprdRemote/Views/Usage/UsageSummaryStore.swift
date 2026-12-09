@@ -83,37 +83,22 @@ final class UsageSummaryStore {
 
     // MARK: All computers
 
-    /// What the all-computers view shows: the sum of what was read, and how
-    /// many of the computers asked for it counts.
-    struct Combined {
-        var summary: UsageSummary?
-        var counted: Int
-    }
-
     /// The all-computers summary of `range` over `devices`, from what was
     /// read so far: each computer's own machines, each machine once.
-    func combined(_ range: UsageSummary.Range, devices: [String]) -> Combined {
+    func combined(_ range: UsageSummary.Range, devices: [String]) -> UsageCombine.Combined {
         let wholes = wholeSummaries(range, devices: devices)
-        let owners = UsageCombine.owners(wholes)
-        var parts: [UsageSummary] = []
-        for (device, summary) in wholes {
-            switch UsageCombine.part(of: device, summary: summary, owners: owners) {
-            case .whole:
-                parts.append(summary)
-            case .hosts(let hosts):
-                parts += hosts.compactMap { entries[Key(device: device, range: range, host: $0)]?.summary }
-            case .none:
-                break
-            }
+        return UsageCombine.combine(
+            UsageCombine.plan(wholes),
+            wholes: Dictionary(wholes.map { ($0.device, $0.summary) }, uniquingKeysWith: { first, _ in first })
+        ) { device, host in
+            self.entries[Key(device: device, range: range, host: host)]?.summary
         }
-        return Combined(summary: UsageCombine.merge(parts), counted: wholes.count)
     }
 
-    /// The computer that counts machine `host` in the all-computers view:
-    /// its owner by tokens, else the first that lists it.
+    /// The computer that counts machine `host` in `range`, nil until the
+    /// computers' summaries of `range` that list it are read.
     func owner(of host: String, range: UsageSummary.Range, devices: [String]) -> String? {
-        if let owner = UsageCombine.owners(wholeSummaries(range, devices: devices))[host] { return owner }
-        return devices.first { machines[$0]?.contains { $0.id == host } == true }
+        UsageCombine.owners(wholeSummaries(range, devices: devices))[host]
     }
 
     /// Every machine of `devices`, each once, for the machine picker.
@@ -127,17 +112,29 @@ final class UsageSummaryStore {
         entries.contains { $0.key.range == range && devices.contains($0.key.device) && $0.value.loading }
     }
 
-    /// Reads what the all-computers view of `range` needs from `online`:
-    /// each computer's whole summary, then, where computers share synced
-    /// machines, each one's own machines alone. `force` reads even what is
-    /// still fresh.
-    func loadCombined(_ range: UsageSummary.Range, online: [String], model: AppModel, force: Bool) async {
+    /// Whether every one of `online` has answered for `range`, read or not.
+    func combinedSettled(_ range: UsageSummary.Range, online: [String]) -> Bool {
+        online.allSatisfy { entries[Key(device: $0, range: range, host: nil)]?.readAt != nil }
+    }
+
+    /// Reads what the all-computers view of `range` needs: each online
+    /// computer's whole summary, then, with `parts`, the machines an online
+    /// computer must add alone. Owners are chosen over every computer of
+    /// `devices` read so far, as `combined` chooses them. `force` reads
+    /// even what is still fresh.
+    func loadCombined(
+        _ range: UsageSummary.Range,
+        devices: [String],
+        online: [String],
+        parts: Bool,
+        model: AppModel,
+        force: Bool
+    ) async {
         let wholes = online.map { Key(device: $0, range: range, host: nil) }
         await loadAll(wholes.filter { force || needsRead($0) }, model: model)
-        let read = wholeSummaries(range, devices: online)
-        let owners = UsageCombine.owners(read)
-        let hostKeys = read.flatMap { device, summary -> [Key] in
-            guard case .hosts(let hosts) = UsageCombine.part(of: device, summary: summary, owners: owners) else { return [] }
+        guard parts else { return }
+        let hostKeys = UsageCombine.plan(wholeSummaries(range, devices: devices)).parts.flatMap { device, part -> [Key] in
+            guard online.contains(device), case .hosts(let hosts) = part else { return [] }
             return hosts.map { Key(device: device, range: range, host: $0) }
         }
         await loadAll(hostKeys.filter { force || needsRead($0) }, model: model)
