@@ -39,19 +39,20 @@ mod timeline;
 mod tests;
 
 pub(crate) use actions::Action;
-pub(crate) use chat_runs::{
-    ChatAutomation, Mark, Outcome, Scope as ChatScope, strip as chat_strip,
-};
 #[cfg(test)]
-pub(crate) use chat_runs::{ChatRun, tests as chat_fixtures};
+pub(crate) use chat_runs::tests as chat_fixtures;
+pub(crate) use chat_runs::{
+    ChatAutomation, ChatRun, Mark, Outcome, Scope as ChatScope, automate_pane, belongs, last_run,
+    machine_of, strip as chat_strip,
+};
 pub(crate) use dialog::Dialog;
 pub(crate) use dispatch::{ContextItem, MatchedAutomation, match_automations};
 pub(crate) use droplets::{DraggedDroplet, DropletDrag};
 pub use error::Error;
-pub(crate) use format::bytes;
+pub(crate) use format::{bytes, now as unix_now, until as format_until};
 pub(crate) use hosts::{Machine, Wanted};
 pub(crate) use logs::{LogSource, LogSources};
-pub(crate) use model::Look;
+pub(crate) use model::{Look, find_run, run_look};
 
 use crate::{SheprdWindow, sidebar::ActivityPanel, teleport::Host};
 use gpui::{prelude::*, *};
@@ -427,8 +428,8 @@ impl Automations {
         notices
     }
 
-    /// Installs a status for tests outside the module, as a read would.
-    #[cfg(test)]
+    /// Installs a status for tests and preview fixtures outside the module, as a read would.
+    #[cfg(any(test, feature = "integration-test"))]
     pub(crate) fn install_for_test(&mut self, wanted: Wanted, read: Read) {
         let machine = wanted.machine.clone();
         if self.host(&machine).is_none() {
@@ -582,7 +583,7 @@ impl SheprdWindow {
             .automations
             .host(machine)
             .and_then(HostState::status)
-            .and_then(|status| model::find_run(status, run));
+            .and_then(|status| find_run(status, run));
         let detail = match self.automations.runs.get(&(machine.clone(), run)) {
             Some(Loaded::Read(detail)) => Some(&detail.run),
             _ => None,

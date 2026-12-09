@@ -47,6 +47,9 @@ pub(crate) struct KvmVm {
     /// `virtio_console` driver stays connected (`host_connected=1`) across
     /// back-to-back CLI/agent requests.
     agent_stream: Arc<Mutex<Option<UnixStream>>>,
+    /// True when this Custom QEMU VM started with an empty sparse disk and no
+    /// attached CD-ROM ISO, so the display tab can guide the user to Settings.
+    custom_unbootable_hint: bool,
 }
 
 #[derive(Default)]
@@ -76,6 +79,9 @@ impl KvmVm {
         };
         let runtime = process::prepare_runtime(&name, &folder)?;
         let spec = args::build(&folder, bundle, &host, &runtime, custom.as_ref())?;
+        let custom_unbootable_hint = custom.as_ref().is_some_and(|cfg| {
+            custom::attached_iso(cfg).is_none() && store::disk_is_empty(&folder)
+        });
         Ok(Self {
             name,
             folder,
@@ -84,6 +90,7 @@ impl KvmVm {
             swtpm_bin: host.swtpm,
             state: Arc::new(Mutex::new(RunningState::default())),
             agent_stream: Arc::new(Mutex::new(None)),
+            custom_unbootable_hint,
         })
     }
 
@@ -271,6 +278,11 @@ impl KvmVm {
     /// Returns the live RFB display session handle for rendering & input in GPUI.
     pub(crate) fn display_session(&self) -> Option<RfbSession> {
         self.state.lock().ok().and_then(|guard| guard.rfb.clone())
+    }
+
+    /// True when this Custom QEMU VM booted with an empty disk and no attached ISO.
+    pub(crate) fn custom_unbootable_hint(&self) -> bool {
+        self.custom_unbootable_hint
     }
 
     /// Performs one framed JSON request/reply over the configured guest-agent

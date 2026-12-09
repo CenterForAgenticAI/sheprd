@@ -13,6 +13,7 @@ use gpui::{prelude::*, *};
 pub(super) fn section_key(section: RailSection) -> &'static str {
     match section {
         RailSection::PullRequests => "pull_requests",
+        RailSection::Automations => "automations",
         RailSection::Plan => "plan",
         RailSection::Subagents => "subagents",
         RailSection::Shells => "shells",
@@ -24,6 +25,11 @@ pub(super) fn section_key(section: RailSection) -> &'static str {
     }
 }
 
+/// Stable section key for a worktree-scoped panel `id`.
+pub(super) fn worktree_panel_key(id: &str) -> String {
+    format!("worktree:{id}")
+}
+
 /// Stable section key for an agent-authored panel `id`.
 pub(super) fn agent_panel_key(id: &str) -> String {
     format!("agent:{id}")
@@ -31,7 +37,9 @@ pub(super) fn agent_panel_key(id: &str) -> String {
 
 /// Visibility toggle group key in the `Sections` customize panel.
 pub(super) fn visibility_group(key: &str) -> &str {
-    if key.starts_with("agent:") {
+    if key.starts_with("worktree:") {
+        "worktree"
+    } else if key.starts_with("agent:") {
         "agent"
     } else {
         key
@@ -39,20 +47,22 @@ pub(super) fn visibility_group(key: &str) -> &str {
 }
 
 /// Default vertical rank matching Sheprd's canonical rail order:
-/// Pull requests -> Greptile -> Agent panels -> Plan -> Work (Subagents,
-/// Shells, Monitors, Tasks) -> Changed.
+/// Pull requests -> Greptile -> Worktree panels -> Automations -> Agent panels
+/// -> Plan -> Work (Subagents, Shells, Monitors, Tasks) -> Changed.
 pub(super) fn default_rank(key: &str) -> usize {
     match key {
         "pull_requests" => 0,
         "greptile" => 1,
-        other if other.starts_with("agent:") => 2,
-        "plan" => 3,
-        "subagents" => 4,
-        "shells" => 5,
-        "monitors" => 6,
-        "tasks" => 7,
-        "changed" => 8,
-        _ => 9,
+        other if other.starts_with("worktree:") => 2,
+        "automations" => 3,
+        other if other.starts_with("agent:") => 4,
+        "plan" => 5,
+        "subagents" => 6,
+        "shells" => 7,
+        "monitors" => 8,
+        "tasks" => 9,
+        "changed" => 10,
+        _ => 11,
     }
 }
 

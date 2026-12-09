@@ -105,16 +105,24 @@ pub enum ChatPrCommand {
     },
 }
 
-/// `chat rail`: list, upsert, or remove agent-authored right-sidebar panels.
+/// `chat rail`: list, upsert, or remove right-sidebar panels (for this chat
+/// tab, or shared across every chat in the worktree with `--worktree`/`--cwd`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatRailCommand {
-    List,
+    List {
+        worktree: bool,
+        cwd: Option<String>,
+    },
     Upsert {
         /// JSON string, `-` for stdin, or `@path` for a JSON file.
         source: String,
+        worktree: bool,
+        cwd: Option<String>,
     },
     Remove {
         id: String,
+        worktree: bool,
+        cwd: Option<String>,
     },
 }
 
@@ -235,21 +243,45 @@ fn pull_requests(args: &mut Args) -> Result<ChatPrCommand, CliError> {
 }
 
 fn rail_panels(args: &mut Args) -> Result<ChatRailCommand, CliError> {
+    let mut worktree = args.flag("--worktree");
+    let mut cwd = args.text_option("--cwd")?;
     let Some(verb) = args.verb() else {
-        return Ok(ChatRailCommand::List);
+        worktree |= cwd.is_some();
+        return Ok(ChatRailCommand::List { worktree, cwd });
     };
+    worktree |= args.flag("--worktree");
+    if cwd.is_none() {
+        cwd = args.text_option("--cwd")?;
+    }
     match verb.to_str() {
-        Some("list") => Ok(ChatRailCommand::List),
+        Some("list") => {
+            worktree |= args.flag("--worktree") || cwd.is_some();
+            Ok(ChatRailCommand::List { worktree, cwd })
+        }
         Some("upsert" | "set" | "add") => {
             let source = args.required_text("panel JSON, `-` for stdin, or `@FILE`")?;
-            Ok(ChatRailCommand::Upsert { source })
+            worktree |= args.flag("--worktree");
+            if cwd.is_none() {
+                cwd = args.text_option("--cwd")?;
+            }
+            worktree |= cwd.is_some();
+            Ok(ChatRailCommand::Upsert {
+                source,
+                worktree,
+                cwd,
+            })
         }
         Some("remove" | "rm" | "delete") => {
             let id = args.required_text("a panel id")?;
+            worktree |= args.flag("--worktree");
+            if cwd.is_none() {
+                cwd = args.text_option("--cwd")?;
+            }
+            worktree |= cwd.is_some();
             if !sheprd_chat_protocol::rail::valid_id(&id) {
                 return Err(CliError::InvalidValue("ID"));
             }
-            Ok(ChatRailCommand::Remove { id })
+            Ok(ChatRailCommand::Remove { id, worktree, cwd })
         }
         _ => Err(unknown("chat rail", verb)),
     }

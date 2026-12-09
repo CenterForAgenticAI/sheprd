@@ -79,6 +79,16 @@ import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.components.AgentHighlightScroll
 import org.sheprd.remote.ui.components.AgentHighlighted
 import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsChoiceRow
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsStatusPill
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.theme.SheprdColors
 import org.sheprd.terminal.TermKeySpec
 import org.sheprd.terminal.TermKeysLayout
@@ -289,14 +299,14 @@ internal fun ChatsSettingsPage(
         }
 
         item(key = "saved_shortcuts_hdr") {
-            val count = settings.shortcuts.shortcuts.size
+            val count = settings.shortcuts.visible().size
             SettingsSectionHeader(
                 title = "Saved Shortcuts",
                 trailing = if (count > 0) "$count" else null,
             )
         }
 
-        if (settings.shortcuts.shortcuts.isEmpty()) {
+        if (settings.shortcuts.visible().isEmpty()) {
             item(key = "no_shortcuts") {
                 EmptyStateView(
                     title = "No text shortcuts yet",
@@ -307,7 +317,7 @@ internal fun ChatsSettingsPage(
                 )
             }
         } else {
-            val orderedShortcuts = settings.shortcuts.ordered()
+            val orderedShortcuts = settings.shortcuts.visible()
             val manualOrder = settings.shortcuts.sort == ShortcutSort.MANUAL
             itemsIndexed(orderedShortcuts, key = { _, sc -> sc.id }) { index, sc ->
                 val canMoveUp = manualOrder && index > 0 && orderedShortcuts[index - 1].pinned == sc.pinned
@@ -780,7 +790,7 @@ internal fun PrivacySettingsPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(icon = Icons.Rounded.Storage, tint = SettingsAccents.TerminalKeys)
+                            SettingsIconTile(icon = Icons.Rounded.Storage, tint = SettingsAccents.TerminalKeys)
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "Cached Chats & Lists",

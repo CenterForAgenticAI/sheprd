@@ -170,7 +170,8 @@ fn run_session(
     let mut seq: u64 = 0;
     let mut qemu_extended_keys = false;
     let mut update_in_flight = false;
-    let mut fetched_initial = false;
+    let mut has_published_frame = false;
+    let mut needs_full_refresh = true;
 
     while !stop.load(Ordering::Relaxed) {
         // Drain any queued interactive input events immediately.
@@ -180,19 +181,19 @@ fn run_session(
             }
         }
 
-        // Always deliver the first frame once any tab has drawn this VM
-        // (even if the RFB handshake took longer than `ACTIVE_WINDOW`), then
-        // gate subsequent incremental polls on recent tab draws so hidden tabs
-        // stay idle.
-        if !update_in_flight
-            && ((!fetched_initial && has_ever_been_drawn(&last_drawn))
-                || is_recently_drawn(&last_drawn))
-        {
-            let incremental = fetched_initial;
+        // Always deliver the first pixel frame (and any pending post-resize
+        // full refresh) once any tab has drawn this VM — even if the handshake
+        // or initial pseudo-rectangles (such as QEMU's `ENC_QEMU_EXTENDED_KEY`)
+        // took longer than `ACTIVE_WINDOW`. Gate subsequent incremental polls
+        // on recent tab draws so hidden tabs stay idle.
+        let want_update = ((!has_published_frame || needs_full_refresh)
+            && has_ever_been_drawn(&last_drawn))
+            || is_recently_drawn(&last_drawn);
+        if !update_in_flight && want_update {
+            let incremental = !needs_full_refresh;
             if request_update(&mut stream, incremental, width, height).is_err() {
                 return;
             }
-            fetched_initial = true;
             update_in_flight = true;
         }
 
@@ -214,17 +215,19 @@ fn run_session(
             // FramebufferUpdate
             0 => {
                 update_in_flight = false;
-                let outcome = read_framebuffer_update(
+                let Ok(outcome) = read_framebuffer_update(
                     &mut stream,
                     &mut width,
                     &mut height,
                     &mut buffer,
                     &mut qemu_extended_keys,
-                );
-                let Ok(dirty) = outcome else {
+                ) else {
                     return;
                 };
-                if dirty
+                if outcome.needs_full_refresh {
+                    needs_full_refresh = true;
+                }
+                if outcome.has_pixels
                     && width > 0
                     && height > 0
                     && let Some(rgba) = image::RgbaImage::from_raw(
@@ -242,6 +245,10 @@ fn run_session(
                     };
                     if let Ok(mut guard) = latest.lock() {
                         *guard = Some(frame);
+                    }
+                    has_published_frame = true;
+                    if !outcome.needs_full_refresh {
+                        needs_full_refresh = false;
                     }
                     on_frame();
                 }
@@ -454,13 +461,22 @@ fn write_input(
     stream.flush()
 }
 
+struct UpdateOutcome {
+    /// True when at least one pixel-bearing rectangle (`Raw` or `CopyRect`)
+    /// was applied to the current framebuffer.
+    has_pixels: bool,
+    /// True when a `DesktopSize` resize happened without a subsequent full
+    /// pixel rectangle in the same update, requiring a non-incremental refresh.
+    needs_full_refresh: bool,
+}
+
 fn read_framebuffer_update(
     stream: &mut UnixStream,
     width: &mut u16,
     height: &mut u16,
     buffer: &mut Vec<u8>,
     qemu_extended_keys: &mut bool,
-) -> std::io::Result<bool> {
+) -> std::io::Result<UpdateOutcome> {
     let mut header = [0u8; 3];
     read_exact_blocking(stream, &mut header)?;
     let rect_count = u16::from_be_bytes([header[1], header[2]]);
@@ -471,7 +487,8 @@ fn read_framebuffer_update(
         ));
     }
 
-    let mut dirty = false;
+    let mut has_pixels = false;
+    let mut needs_full_refresh = false;
     for _ in 0..rect_count {
         let mut rect = [0u8; 12];
         read_exact_blocking(stream, &mut rect)?;
@@ -495,15 +512,21 @@ fn read_framebuffer_update(
                 *width = rw;
                 *height = rh;
                 *buffer = allocate_framebuffer(rw, rh);
-                dirty = true;
+                has_pixels = false;
+                needs_full_refresh = true;
             }
             ENC_RAW => {
                 let row_bytes = usize::from(rw).saturating_mul(4);
                 let total_bytes = row_bytes.saturating_mul(usize::from(rh));
                 let mut raw = vec![0u8; total_bytes];
                 read_exact_blocking(stream, &mut raw)?;
-                blit_raw(buffer, *width, *height, rx, ry, rw, rh, &raw);
-                dirty = true;
+                if rw > 0 && rh > 0 {
+                    blit_raw(buffer, *width, *height, rx, ry, rw, rh, &raw);
+                    has_pixels = true;
+                    if rx == 0 && ry == 0 && rw == *width && rh == *height {
+                        needs_full_refresh = false;
+                    }
+                }
             }
             ENC_COPY_RECT => {
                 let mut src = [0u8; 4];
@@ -511,7 +534,7 @@ fn read_framebuffer_update(
                 let sx = u16::from_be_bytes([src[0], src[1]]);
                 let sy = u16::from_be_bytes([src[2], src[3]]);
                 copy_rect(buffer, *width, *height, sx, sy, rx, ry, rw, rh);
-                dirty = true;
+                has_pixels = true;
             }
             _ => {
                 return Err(std::io::Error::new(
@@ -521,7 +544,10 @@ fn read_framebuffer_update(
             }
         }
     }
-    Ok(dirty)
+    Ok(UpdateOutcome {
+        has_pixels,
+        needs_full_refresh,
+    })
 }
 
 fn allocate_framebuffer(width: u16, height: u16) -> Vec<u8> {
@@ -669,159 +695,4 @@ fn read_exact_blocking(stream: &mut UnixStream, mut buf: &mut [u8]) -> std::io::
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::net::UnixListener;
-
-    #[test]
-    fn decodes_raw_bgra_frame_and_sends_pointer_input() {
-        let dir = tempfile::tempdir().ok();
-        let Some(dir) = dir else { return };
-        let sock = dir.path().join("display.sock");
-        let listener = UnixListener::bind(&sock).ok();
-        let Some(listener) = listener else { return };
-
-        let server = thread::spawn(move || {
-            let Ok((mut s, _)) = listener.accept() else {
-                return;
-            };
-            let _ = s.write_all(b"RFB 003.008\n");
-            let mut client_ver = [0u8; 12];
-            let _ = s.read_exact(&mut client_ver);
-            let _ = s.write_all(&[1, 1]); // 1 security type: None
-            let mut chosen = [0u8; 1];
-            let _ = s.read_exact(&mut chosen);
-            let _ = s.write_all(&0u32.to_be_bytes()); // SecurityResult OK
-            let mut shared = [0u8; 1];
-            let _ = s.read_exact(&mut shared);
-
-            // ServerInit: 2x2 screen, name "vm"
-            let mut init = vec![0u8; 26];
-            init[0..2].copy_from_slice(&2u16.to_be_bytes());
-            init[2..4].copy_from_slice(&2u16.to_be_bytes());
-            init[20..24].copy_from_slice(&2u32.to_be_bytes());
-            init[24..26].copy_from_slice(b"vm");
-            let _ = s.write_all(&init);
-
-            // Read SetPixelFormat (20) + SetEncodings (4 + 4*4 = 20) + FramebufferUpdateRequest (10)
-            let mut setup = [0u8; 50];
-            let _ = s.read_exact(&mut setup);
-
-            // Send 1 Raw 2x2 rect (blue pixel in BGRA: [255, 0, 0, 0])
-            let mut update = Vec::new();
-            update.push(0); // FramebufferUpdate
-            update.push(0);
-            update.extend_from_slice(&1u16.to_be_bytes()); // 1 rect
-            update.extend_from_slice(&0u16.to_be_bytes()); // x
-            update.extend_from_slice(&0u16.to_be_bytes()); // y
-            update.extend_from_slice(&2u16.to_be_bytes()); // w
-            update.extend_from_slice(&2u16.to_be_bytes()); // h
-            update.extend_from_slice(&ENC_RAW.to_be_bytes());
-            for _ in 0..4 {
-                update.extend_from_slice(&[0xFF, 0x10, 0x20, 0x00]);
-            }
-            let _ = s.write_all(&update);
-            let _ = s.flush();
-
-            // Wait briefly for client pointer event or close.
-            thread::sleep(Duration::from_millis(100));
-        });
-
-        let notified = Arc::new(AtomicBool::new(false));
-        let notified_cb = notified.clone();
-        let session = RfbSession::start(sock, move || {
-            notified_cb.store(true, Ordering::Relaxed);
-        });
-        assert!(session.is_ok());
-        let Ok(session) = session else { return };
-        session.mark_drawn();
-
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !notified.load(Ordering::Relaxed) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        let frame = session.frame();
-        assert!(frame.is_some());
-        if let Some(frame) = frame {
-            assert_eq!((frame.width, frame.height), (2, 2));
-            assert_eq!(frame.seq, 1);
-        }
-        session.send_input(RfbInput::Pointer {
-            x: 1,
-            y: 1,
-            button_mask: 1,
-        });
-        session.close();
-        let _ = server.join();
-    }
-
-    #[test]
-    fn slow_handshake_past_active_window_still_delivers_first_frame() {
-        let dir = tempfile::tempdir().ok();
-        let Some(dir) = dir else { return };
-        let sock = dir.path().join("slow.sock");
-        let listener = UnixListener::bind(&sock).ok();
-        let Some(listener) = listener else { return };
-
-        let server = thread::spawn(move || {
-            let Ok((mut s, _)) = listener.accept() else {
-                return;
-            };
-            // Delay longer than ACTIVE_WINDOW before completing the handshake.
-            thread::sleep(ACTIVE_WINDOW + Duration::from_millis(80));
-            let _ = s.write_all(b"RFB 003.008\n");
-            let mut client_ver = [0u8; 12];
-            let _ = s.read_exact(&mut client_ver);
-            let _ = s.write_all(&[1, 1]);
-            let mut chosen = [0u8; 1];
-            let _ = s.read_exact(&mut chosen);
-            let _ = s.write_all(&0u32.to_be_bytes());
-            let mut shared = [0u8; 1];
-            let _ = s.read_exact(&mut shared);
-            let mut init = vec![0u8; 26];
-            init[0..2].copy_from_slice(&2u16.to_be_bytes());
-            init[2..4].copy_from_slice(&2u16.to_be_bytes());
-            init[20..24].copy_from_slice(&2u32.to_be_bytes());
-            init[24..26].copy_from_slice(b"vm");
-            let _ = s.write_all(&init);
-
-            let mut setup = [0u8; 50];
-            if s.read_exact(&mut setup).is_err() {
-                return;
-            }
-            let mut update = Vec::new();
-            update.push(0);
-            update.push(0);
-            update.extend_from_slice(&1u16.to_be_bytes());
-            update.extend_from_slice(&0u16.to_be_bytes());
-            update.extend_from_slice(&0u16.to_be_bytes());
-            update.extend_from_slice(&2u16.to_be_bytes());
-            update.extend_from_slice(&2u16.to_be_bytes());
-            update.extend_from_slice(&ENC_RAW.to_be_bytes());
-            for _ in 0..4 {
-                update.extend_from_slice(&[0x11, 0x22, 0x33, 0x00]);
-            }
-            let _ = s.write_all(&update);
-            let _ = s.flush();
-            thread::sleep(Duration::from_millis(50));
-        });
-
-        let notified = Arc::new(AtomicBool::new(false));
-        let notified_cb = notified.clone();
-        let session = RfbSession::start(sock, move || {
-            notified_cb.store(true, Ordering::Relaxed);
-        });
-        let Ok(session) = session else { return };
-        // Tab draws once while connecting, before the slow handshake finishes.
-        session.mark_drawn();
-
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !notified.load(Ordering::Relaxed) && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(10));
-        }
-        assert!(notified.load(Ordering::Relaxed));
-        assert!(session.frame().is_some());
-        session.close();
-        let _ = server.join();
-    }
-}
+mod tests;

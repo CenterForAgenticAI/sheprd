@@ -422,7 +422,10 @@ impl LogWindow {
                 this.exporting = false;
                 match result {
                     Ok(Some(text)) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        crate::window::clipboard::write::write_item(
+                            ClipboardItem::new_string(text),
+                            cx,
+                        );
                         this.status = fl!("log-window-copied");
                     }
                     Ok(None) => this.status = fl!("log-window-exported"),

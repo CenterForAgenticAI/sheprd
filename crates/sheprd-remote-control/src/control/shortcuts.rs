@@ -20,6 +20,13 @@ pub const MAX_ID_CHARS: usize = 64;
 /// allow this much.
 pub const MAX_WIRE_BYTES: usize = 2 * 1024 * 1024;
 
+/// The id of the phones' "Issue worktree prompt": the template, with
+/// `{number}`, `{repository}`, and `{url}` placeholders, a phone fills in
+/// when it makes a worktree from a GitHub issue. It syncs and is kept like
+/// any shortcut, but is no prompt to pick: menus, lists, and counts leave
+/// it out, and every edit keeps it.
+pub const ISSUE_PROMPT_ID: &str = "sheprd-issue-prompt";
+
 /// How text shortcuts are ordered below any pinned shortcuts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +120,14 @@ impl TextShortcuts {
         self.sort == other.sort && self.shortcuts == other.shortcuts
     }
 
+    /// The shortcuts a person picks from and edits: all but the reserved
+    /// ones ([`TextShortcut::is_reserved`]).
+    pub fn visible(&self) -> impl Iterator<Item = &TextShortcut> {
+        self.shortcuts
+            .iter()
+            .filter(|shortcut| !shortcut.is_reserved())
+    }
+
     /// Whether this list carries any metadata (`uses`, `pinned`, or non-default
     /// `sort`) that an older daemon would drop when round-tripping JSON.
     pub fn has_metadata(&self) -> bool {
@@ -139,13 +154,16 @@ fn sort_in_place(shortcuts: &mut [TextShortcut], sort: ShortcutSort) {
 /// its use count rises by one. Under [`ShortcutSort::MostUsed`], it moves
 /// ahead of shortcuts in the same pin group used no more often (recent use
 /// breaks ties); under [`ShortcutSort::Manual`], order is preserved.
-/// Returns `None` when no shortcut has `id`.
+/// Returns `None` when no shortcut has `id`, or when it is reserved, as a
+/// reserved shortcut is never picked.
 pub fn record_use(
     shortcuts: &[TextShortcut],
     sort: ShortcutSort,
     id: &str,
 ) -> Option<Vec<TextShortcut>> {
-    let index = shortcuts.iter().position(|own| own.id == id)?;
+    let index = shortcuts
+        .iter()
+        .position(|own| own.id == id && !own.is_reserved())?;
     let mut next = shortcuts.to_vec();
     match sort {
         ShortcutSort::Manual => {
@@ -198,16 +216,22 @@ pub fn toggle_pin(
 }
 
 /// `shortcuts` with `id` moved one place earlier (`up`) or later within its
-/// own pinned/unpinned group; unchanged at either end of the group.
+/// own pinned/unpinned group; unchanged at either end of the group. Reserved
+/// shortcuts are not shown, so `id` trades places with the nearest shortcut
+/// that is, and reserved ones neither move nor are moved.
 pub fn move_shortcut(shortcuts: &[TextShortcut], id: &str, up: bool) -> Vec<TextShortcut> {
     let mut next = shortcuts.to_vec();
-    let Some(index) = next.iter().position(|own| own.id == id) else {
+    let Some(index) = next
+        .iter()
+        .position(|own| own.id == id && !own.is_reserved())
+    else {
         return next;
     };
+    let shown = |other: &usize| !next[*other].is_reserved();
     let other = if up {
-        index.checked_sub(1)
+        (0..index).rev().find(shown)
     } else {
-        Some(index + 1).filter(|other| *other < next.len())
+        (index + 1..next.len()).find(shown)
     };
     if let Some(other) = other
         && next[other].pinned == next[index].pinned
@@ -245,6 +269,12 @@ impl Edited for TextShortcuts {
 }
 
 impl TextShortcut {
+    /// Whether this shortcut is kept for the app's own use, such as
+    /// [`ISSUE_PROMPT_ID`]: synced and kept, never listed or picked.
+    pub fn is_reserved(&self) -> bool {
+        self.id == ISSUE_PROMPT_ID
+    }
+
     /// The title, or the start of the text when the title is blank, as the
     /// phone shows it.
     pub fn label(&self) -> String {

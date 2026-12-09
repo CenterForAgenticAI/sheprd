@@ -70,4 +70,44 @@ struct MachineFrameTests {
         #expect(home.machine(forPane: "other", workspace: "w1")?.name == "linux-dev")
         #expect(home.machine(forPane: "other", workspace: "w2") == nil)
     }
+
+    @Test func liveTargetPrefersDirectPaneBindingsOverWorkspaceVM() {
+        let vm = Home.Machine(
+            name: "workspace-vm",
+            os: "linux",
+            state: "running",
+            panes: ["w1:vm-pane"],
+            workspaces: ["w1"]
+        )
+        let android = Home.Display(
+            id: "dsp-pixel",
+            target: "android:emulator-5554",
+            kind: "android_device",
+            label: "Pixel 9",
+            state: "device",
+            panes: ["w1:android-pane"]
+        )
+        let home = Home(
+            api: 1,
+            computer: "Studio",
+            fingerprint: "AA:BB",
+            connected: true,
+            waiting: 0,
+            workspaces: [],
+            machines: [vm],
+            displays: [android]
+        )
+
+        let boundDisplay = home.liveTarget(forPane: "w1:android-pane", workspace: "w1")
+        #expect(boundDisplay?.displayId == "dsp-pixel")
+        #expect(boundDisplay?.name == "Pixel 9")
+
+        let boundVM = home.liveTarget(forPane: "w1:vm-pane", workspace: "w1")
+        #expect(boundVM?.displayId == nil)
+        #expect(boundVM?.name == "workspace-vm")
+
+        let fallbackVM = home.liveTarget(forPane: "w1:other", workspace: "w1")
+        #expect(fallbackVM?.displayId == nil)
+        #expect(fallbackVM?.name == "workspace-vm")
+    }
 }

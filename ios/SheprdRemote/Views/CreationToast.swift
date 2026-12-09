@@ -25,47 +25,32 @@ private struct CreationCapsule: View {
     let item: PendingCreation
 
     var body: some View {
-        HStack(spacing: 10) {
+        // A tap closes one that ended; one still running keeps going
+        // whether shown or not, so it stays.
+        let tap = { if item.outcome != nil { model.dismissCreation(item.id) } }
+        let close = { model.dismissCreation(item.id) }
+        Group {
             switch item.outcome {
             case nil:
-                ProgressView().controlSize(.small)
-                lines(item.name, detail: {
+                ToastCapsule(lead: .progress, title: item.name, tap: tap, close: close) {
                     TimelineView(.periodic(from: item.started, by: 1)) { context in
                         Text("\(step) · \(Int(max(0, context.date.timeIntervalSince(item.started)))) s")
                             .monospacedDigit()
                     }
-                })
+                }
             case .ready:
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                lines(item.name, detail: { Text("Ready") })
-                Spacer(minLength: 8)
-                Button("Open") { model.act(on: item.id) }
-                    .buttonStyle(.glass).controlSize(.small)
+                ToastCapsule(
+                    lead: .symbol("checkmark.circle.fill", Home.AgentStatus.idle.color), title: item.name,
+                    action: SurfaceAction(label: "Open") { model.act(on: item.id) }, tap: tap, close: close
+                ) { Text("Ready") }
             case let .failed(error):
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                lines(item.name, detail: { Text("Not created: \(error)") })
-                Spacer(minLength: 8)
-                Button("Retry") { model.act(on: item.id) }
-                    .buttonStyle(.glass).controlSize(.small)
+                ToastCapsule(
+                    lead: .symbol("exclamationmark.triangle.fill", Home.PullRequest.Tone.held.color), title: item.name,
+                    action: SurfaceAction(label: "Retry") { model.act(on: item.id) }, tap: tap, close: close
+                ) { Text("Not created: \(error)") }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .capsule)
-        // A tap closes one that ended; one still running keeps going
-        // whether shown or not, so it stays.
-        .contentShape(.capsule)
-        .onTapGesture { if item.outcome != nil { model.dismissCreation(item.id) } }
-        .accessibilityElement(children: .combine)
-        .accessibilityAction(named: "Close") { model.dismissCreation(item.id) }
-        .padding(.horizontal, 16).padding(.bottom, 8)
-    }
-
-    private func lines(_ title: String, @ViewBuilder detail: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.subheadline.weight(.medium)).lineLimit(1).truncationMode(.middle)
-            detail().font(.caption).foregroundStyle(.secondary).lineLimit(2)
-        }
+        .padding(.horizontal, Tokens.Space.xl).padding(.bottom, Tokens.Space.m)
     }
 
     /// The step, as the computer last said.

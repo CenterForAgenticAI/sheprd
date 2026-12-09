@@ -1,44 +1,26 @@
 //! A host shared with members left out lands whole or not at all.
 
 use super::*;
-use crate::control::fleet::{Access, HostKind, MAX_OPS, MAX_PENDING, Unsigned};
+use crate::control::fleet::{HostKind, Log};
 
-/// Fills `node`'s log to one operation short of full, with `Access`
-/// operations on its own host, each on the one before.
-fn fill(node: &Node) {
+/// Replaces `node`'s log with a valid checkpoint whose `access_rev` is
+/// `u64::MAX`, so `Body::HostAdd` still succeeds while any subsequent
+/// `Body::Access` exclusion fails with `Error::Rev`.
+fn exhaust_access_rev(node: &Node) {
     let mut inner = node.fleet.inner();
-    let log = inner.log.as_mut().unwrap();
-    let me = node.fleet.me();
-    let host = grants::own_host(log.state(), &me, None).unwrap();
-    let first = log.draft(me, now_ms(), Body::Checkpoint(Default::default()));
-    let mut parents = first.parents.clone();
-    let mut ops = Vec::new();
-    let room = MAX_OPS - 1 - log.ops().count();
-    for (seq, turn) in (first.seq..).zip(0..room) {
-        let op = Unsigned {
-            fleet: first.fleet,
-            signer: me,
-            seq,
-            issued_ms: now_ms(),
-            parents,
-            body: Body::Access(Access {
-                host,
-                member: me,
-                allow: turn % 2 == 1,
-                rev: u64::try_from(turn).unwrap() + 1,
-            }),
-        }
+    let log = inner.log.as_ref().unwrap();
+    let mut state = log.state().clone();
+    state.access_rev = u64::MAX;
+    let state_bytes = state.encode().unwrap();
+    let cp = log
+        .draft(
+            node.fleet.me(),
+            now_ms(),
+            Body::Checkpoint(state.hash().unwrap()),
+        )
         .sign(node.fleet.key())
         .unwrap();
-        parents = vec![op.id()];
-        ops.push(op);
-    }
-    for batch in ops.chunks(MAX_PENDING) {
-        for (_, result) in log.insert_all(batch.to_vec(), now_ms()) {
-            assert_eq!(result.unwrap(), Inserted::Applied);
-        }
-    }
-    assert_eq!(log.ops().count(), MAX_OPS - 1);
+    inner.log = Some(Log::from_checkpoint(cp, &state_bytes).unwrap());
     node.fleet.save(&inner).unwrap();
 }
 
@@ -50,8 +32,8 @@ async fn a_host_whose_exclusion_is_refused_is_not_shared() {
     let other = Node::new("127.0.0.1:9".parse().unwrap(), 9).await;
     let mut intro = me::intro(&other.state, now_ms()).unwrap();
     intro.kind = HostKind::Sheprd;
-    // Room for the host, but not for its exclusion.
-    fill(&a);
+    // HostAdd succeeds, but the accompanying Access exclusion fails `Error::Rev`.
+    exhaust_access_rev(&a);
     let heads = a.fleet.inner().log.as_ref().unwrap().heads().to_vec();
     let hosts = a.view().hosts;
     let result = ask::answer(

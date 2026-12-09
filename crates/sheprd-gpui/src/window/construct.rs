@@ -349,6 +349,7 @@ impl SheprdWindow {
             sidebar_cull: Default::default(),
             sidebar_drag: None,
             sidebar_folded: Default::default(),
+            sidebar_link: Default::default(),
             sidebar_modified: false,
             sidebar_nested_reveal: Default::default(),
             sidebar_nested_tab_reorder: Default::default(),

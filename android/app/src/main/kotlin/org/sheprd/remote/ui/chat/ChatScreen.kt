@@ -118,12 +118,12 @@ import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
-import org.sheprd.remote.ui.components.WorkingOrbit
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.theme.SheprdColors
 
 private data class ChatScreenMeta(
@@ -156,7 +156,7 @@ fun ChatScreen(
             val machine = st.machines
                 .firstOrNull { it.computer.device == key.device }
                 ?.home
-                ?.machineFor(key.pane, ws?.id)
+                ?.liveTargetFor(key.pane, ws?.id)
             val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
             ChatScreenMeta(foundItem, foundTerm, ws, machine, resolvedTitle)
         }.distinctUntilChanged()
@@ -548,26 +548,13 @@ fun ChatScreen(
                                 }
                             }
 
-                            // Queued / steered prompts
-                            if (transcript.queued.isNotEmpty()) {
-                                item(key = "queued") {
-                                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("Queued (${transcript.queued.size})", style = MaterialTheme.typography.labelLarge)
-                                            transcript.queued.forEach { q ->
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(q.text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                    if (!q.steered) {
-                                                        TextButton(onClick = { scope.launch { fleet.sendChatCommand(key, ChatCommand.SendNow(q.id)) } }) { Text("Send now") }
-                                                        IconButton(onClick = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Unqueue(q.id)) } }) {
-                                                            Icon(Icons.Default.Close, contentDescription = "Withdraw", modifier = Modifier.size(16.dp))
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            // Queued / steered prompts, each as the person's prompt not yet sent
+                            items(transcript.queued, key = { "queued:${it.id}" }, contentType = { "queued" }) { q ->
+                                QueuedPromptRow(
+                                    queued = q,
+                                    onSendNow = { scope.launch { fleet.sendChatCommand(key, ChatCommand.SendNow(q.id)) } },
+                                    onRemove = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Unqueue(q.id)) } },
+                                )
                             }
                         }
                     }

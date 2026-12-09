@@ -87,19 +87,12 @@ public struct IssueWorktrees: Hashable, Sendable {
             && github.repo.lowercased() == target.repo.lowercased()
     }
 
-    /// Default first prompt when the user opts in to referencing the GitHub
-    /// issue. Includes only the validated issue number, repository, and `https`
-    /// URL—never remote title or body text—so untrusted issue prose cannot
-    /// enter the agent's prompt.
-    public static func seedPrompt(
-        number: UInt64,
-        repository: String,
-        url: URL? = nil
-    ) -> String {
-        var lines = ["Work on GitHub issue #\(number) in \(repository)."]
-        if let url {
-            lines.append(url.absoluteString)
-        }
-        return lines.joined(separator: "\n")
+    /// The first prompt for a worktree made for this issue: `template`
+    /// (`IssuePrompt`, which the person can edit in Settings) rendered with
+    /// only the validated issue number, repository, and `https` URL, never
+    /// remote title or body text, so untrusted issue prose cannot enter the
+    /// agent's prompt.
+    public func firstPrompt(template: String = IssuePrompt.defaultTemplate, url: URL? = nil) -> String {
+        IssuePrompt.render(template, number: target.number, repository: target.repository, url: url)
     }
 }
