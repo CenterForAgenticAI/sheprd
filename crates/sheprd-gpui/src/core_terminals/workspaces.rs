@@ -717,7 +717,7 @@ impl SheprdWindow {
 
     /// Shows a tab of the kept workspace just brought to the front, so its
     /// groups do not keep drawing Herdr 1's terminal, and gives a terminal
-    /// shown there the keyboard.
+    /// shown there the keyboard unless a menu or dialog currently owns it.
     pub(super) fn reveal_kept_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.core_terminals.reveal) {
             return;
@@ -728,6 +728,7 @@ impl SheprdWindow {
         if !self.is_kept_workspace(&workspace) {
             return;
         }
+        let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
         let shown = self
             .active_group()
             .and_then(|group| self.group_pick(group))
@@ -736,6 +737,9 @@ impl SheprdWindow {
                 _ => None,
             });
         if let Some(tab) = shown {
+            if menu_open {
+                return;
+            }
             let terminal = cx
                 .try_global::<Store>()
                 .and_then(|store| store.get(tab))

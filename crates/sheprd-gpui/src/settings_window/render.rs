@@ -27,6 +27,7 @@ impl Render for SettingsWindow {
                 Section::Theme => self.render_theme(window, cx),
                 Section::Integrations => self.render_integration_controls(cx),
                 Section::Plugins => self.render_plugin_controls(cx),
+                Section::Providers => self.render_providers(cx),
                 Section::Code => self.render_code_controls(window, cx),
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Section::Machines => self.render_machines(cx),

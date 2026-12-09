@@ -34,6 +34,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -99,7 +100,10 @@ fun IssueWorktreeSheet(
         mutableStateOf(startsInForm || activePlaces.isEmpty())
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Fully expanded only: a half-expanded sheet re-anchors and jumps when the
+    // form's height changes, such as when toggling the issue switch.
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         if (!showForm && activePlaces.isNotEmpty()) {
             val totalCount = activePlaces.sumOf { it.workspaces.size }
             Column(
@@ -383,7 +387,8 @@ private fun IssueWorktreeFormContent(
                     supportingText = {
                         Text("From your issue prompt in Settings › Prompts. It holds only the issue number, repository, and link, never its text.")
                     },
-                    minLines = 2,
+                    // Fixed height: the seeded issue prompt fills it without resizing the sheet.
+                    minLines = 4,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
                 )

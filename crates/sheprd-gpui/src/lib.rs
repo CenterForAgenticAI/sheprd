@@ -86,6 +86,8 @@ mod fleet;
 mod font_picker;
 mod fonts;
 mod github;
+#[cfg(feature = "greptile")]
+mod greptile;
 mod group_menu;
 mod group_terminals;
 mod herdr_settings;

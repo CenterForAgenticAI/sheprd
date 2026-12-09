@@ -19,6 +19,8 @@ pub(super) fn section_key(section: RailSection) -> &'static str {
         RailSection::Monitors => "monitors",
         RailSection::Tasks => "tasks",
         RailSection::Changed => "changed",
+        #[cfg(feature = "greptile")]
+        RailSection::Greptile => "greptile",
     }
 }
 
@@ -37,18 +39,20 @@ pub(super) fn visibility_group(key: &str) -> &str {
 }
 
 /// Default vertical rank matching Sheprd's canonical rail order:
-/// Pull requests -> Agent panels -> Plan -> Work (Subagents, Shells, Monitors, Tasks) -> Changed.
+/// Pull requests -> Greptile -> Agent panels -> Plan -> Work (Subagents,
+/// Shells, Monitors, Tasks) -> Changed.
 pub(super) fn default_rank(key: &str) -> usize {
     match key {
         "pull_requests" => 0,
-        other if other.starts_with("agent:") => 1,
-        "plan" => 2,
-        "subagents" => 3,
-        "shells" => 4,
-        "monitors" => 5,
-        "tasks" => 6,
-        "changed" => 7,
-        _ => 8,
+        "greptile" => 1,
+        other if other.starts_with("agent:") => 2,
+        "plan" => 3,
+        "subagents" => 4,
+        "shells" => 5,
+        "monitors" => 6,
+        "tasks" => 7,
+        "changed" => 8,
+        _ => 9,
     }
 }
 

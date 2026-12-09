@@ -31,8 +31,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatItem
+import org.sheprd.model.HomeRow
 import org.sheprd.model.TerminalItem
 import org.sheprd.remote.ui.components.ChatAgentRow
+import org.sheprd.remote.ui.components.SwipeActionsRow
 import org.sheprd.remote.ui.components.TerminalAgentRow
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -142,24 +144,33 @@ internal fun ChatListCard(
     onToggleRead: () -> Unit,
     onSummarize: () -> Unit,
     onOpenWorkspace: () -> Unit,
+    onAskClose: (CloseRequest) -> Unit,
 ) {
     val hasNextInGroup = position == GroupRowPosition.FIRST || position == GroupRowPosition.MIDDLE
-    ChatAgentRow(
-        item = item,
-        titleLines = titleLines,
-        detailLines = detailLines,
-        showsComputer = showsComputer,
-        showsWorkspace = showsWorkspace,
-        showsPullRequest = true,
-        onClick = onClick,
-        onToggleFavorite = onToggleFavorite,
-        onSummarize = onSummarize,
-        onToggleRead = onToggleRead,
-        onOpenWorkspace = onOpenWorkspace,
-        shape = groupRowShape(position),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    val shape = groupRowShape(position)
+    SwipeActionsRow(
+        leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
+        trailing = trailingSwipeActions(HomeRow.Chat(item).closeRequest, onAskClose),
+        shape = shape,
         modifier = Modifier.padding(bottom = if (hasNextInGroup) 2.dp else 0.dp),
-    )
+    ) { actionsModifier ->
+        ChatAgentRow(
+            item = item,
+            titleLines = titleLines,
+            detailLines = detailLines,
+            showsComputer = showsComputer,
+            showsWorkspace = showsWorkspace,
+            showsPullRequest = true,
+            onClick = onClick,
+            onToggleFavorite = onToggleFavorite,
+            onSummarize = onSummarize,
+            onToggleRead = onToggleRead,
+            onOpenWorkspace = onOpenWorkspace,
+            shape = shape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            cardModifier = actionsModifier,
+        )
+    }
 }
 
 @Composable
@@ -173,20 +184,30 @@ internal fun AgentTerminalCard(
     onClick: () -> Unit,
     onToggleFavorite: (() -> Unit)? = null,
     onOpenWorkspace: (() -> Unit)? = null,
+    onToggleRead: (() -> Unit)? = null,
+    onAskClose: (CloseRequest) -> Unit = {},
 ) {
     val hasNextInGroup = position == GroupRowPosition.FIRST || position == GroupRowPosition.MIDDLE
-    TerminalAgentRow(
-        item = item,
-        titleLines = titleLines,
-        detailLines = detailLines,
-        showsComputer = showsComputer,
-        showsWorkspace = showsWorkspace,
-        showsPullRequest = true,
-        onClick = onClick,
-        onToggleFavorite = onToggleFavorite,
-        onOpenWorkspace = onOpenWorkspace,
-        shape = groupRowShape(position),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    val shape = groupRowShape(position)
+    SwipeActionsRow(
+        leading = leadingSwipeActions(item.unread, item.favorite, onToggleRead, onToggleFavorite),
+        trailing = trailingSwipeActions(HomeRow.AgentTerminal(item).closeRequest, onAskClose),
+        shape = shape,
         modifier = Modifier.padding(bottom = if (hasNextInGroup) 2.dp else 0.dp),
-    )
+    ) { actionsModifier ->
+        TerminalAgentRow(
+            item = item,
+            titleLines = titleLines,
+            detailLines = detailLines,
+            showsComputer = showsComputer,
+            showsWorkspace = showsWorkspace,
+            showsPullRequest = true,
+            onClick = onClick,
+            onToggleFavorite = onToggleFavorite,
+            onOpenWorkspace = onOpenWorkspace,
+            shape = shape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            cardModifier = actionsModifier,
+        )
+    }
 }

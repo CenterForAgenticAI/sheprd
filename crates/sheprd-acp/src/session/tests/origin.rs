@@ -278,3 +278,32 @@ fn queued_messages_keep_their_own_phone_target() {
     assert!(sent[0].contains("No phone target is identified"));
     assert_eq!(sent[1], "three");
 }
+
+#[test]
+fn a_slash_command_goes_alone_and_the_note_waits_for_the_next_prompt() {
+    let mut harness = harness_with(Config {
+        prompts: Prompts::with_instructions("Answer in French."),
+        ..config()
+    });
+    harness.session.start();
+    let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(id, json!({"protocolVersion": 1, "agentCapabilities": {}}));
+    let id = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.respond(id, json!({"sessionId": "s1"}));
+    harness.update(json!({"sessionUpdate": "available_commands_update",
+        "availableCommands": [{"name": "review", "description": "Review"}]}));
+
+    // The agent runs a command only when the prompt starts with it.
+    harness.command(0, from(Some(DESKTOP), "/review pr"));
+    let (id, sent) = sent_prompt(&harness);
+    assert_eq!(sent, ["/review pr"]);
+    finish(&mut harness, id);
+
+    // A slash the agent does not offer is the person's words.
+    harness.command(0, from(Some(DESKTOP), "/etc/hosts is wrong"));
+    let (id, sent) = sent_prompt(&harness);
+    assert!(sent[0].contains("Answer in French."), "{sent:?}");
+    assert!(sent[0].contains("desktop app"), "{sent:?}");
+    assert_eq!(sent[1], "/etc/hosts is wrong");
+    finish(&mut harness, id);
+}
