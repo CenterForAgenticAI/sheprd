@@ -64,6 +64,7 @@ const SWITCHED: &[(&str, &str, bool)] = &[
     ("container", "cloud_container", cfg!(feature = "container")),
     ("daytona", "cloud_daytona", cfg!(feature = "daytona")),
     ("diagram", "chat_diagrams", cfg!(feature = "diagram")),
+    ("greptile", "greptile", cfg!(feature = "greptile")),
     ("mcp", "mcp", cfg!(feature = "mcp")),
     ("moonframe", "moonframe_window", cfg!(feature = "moonframe")),
     (

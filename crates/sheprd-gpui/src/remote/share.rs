@@ -835,7 +835,10 @@ impl SheprdWindow {
             return;
         };
         if let Some(created) = &dialog.created {
-            cx.write_to_clipboard(ClipboardItem::new_string(created.link.expose().to_owned()));
+            crate::window::clipboard::write::write_item(
+                ClipboardItem::new_string(created.link.expose().to_owned()),
+                cx,
+            );
             dialog.copied = true;
             cx.notify();
         }

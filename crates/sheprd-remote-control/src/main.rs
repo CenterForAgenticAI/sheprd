@@ -173,6 +173,10 @@ fn main() -> ExitCode {
                     fleet::run_scrub(state_dir)?;
                     print_json(&serde_json::json!({ "scrubbed": true }))
                 }
+                FleetAction::Checkpoint => {
+                    let pruned = fleet::run_checkpoint(state_dir)?;
+                    print_json(&serde_json::json!({ "pruned": pruned }))
+                }
             });
         }
         Ok(Invocation::DesktopPair {

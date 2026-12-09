@@ -255,6 +255,9 @@ pub enum FleetAction {
     /// (`control::fleet::sync::Admission`) and admits it: the person who
     /// asked reaches this account over SSH, which proves they control it.
     Admit,
+    /// Signs a checkpoint covering the current fleet log and prunes superseded
+    /// history.
+    Checkpoint,
 }
 
 pub const USAGE: &str = "\
@@ -279,6 +282,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control fleet scrub [--state-dir DIR]
        sheprd-remote-control fleet status [--state-dir DIR]
        sheprd-remote-control fleet admit [--state-dir DIR] < ADMISSION.json
+       sheprd-remote-control fleet checkpoint [--state-dir DIR]
        sheprd-remote-control desktop-pair --name NAME [--link] [--state-dir DIR]
        sheprd-remote-control desktop-keys [--state-dir DIR]
        sheprd-remote-control desktop-save [--state-dir DIR] < ENROLLED.json
@@ -802,13 +806,13 @@ fn parse_desktop(
     })
 }
 
-/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
+/// `fleet apply|bundle|checkpoint|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
 fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, ParseError> {
     let verb = args
         .next()
         .and_then(|verb| verb.to_str().map(str::to_owned))
         .ok_or(ParseError::Missing(
-            "apply, bundle, intro, scrub, status, or admit",
+            "apply, bundle, checkpoint, intro, scrub, status, or admit",
         ))?;
     let (mut state_dir, mut fleet, mut auto) = (None, None, false);
     while let Some(arg) = args.next() {
@@ -841,6 +845,7 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
         "scrub" if fleet.is_none() && !auto => FleetAction::Scrub,
         "status" if fleet.is_none() && !auto => FleetAction::Status,
         "admit" if fleet.is_none() && !auto => FleetAction::Admit,
+        "checkpoint" if fleet.is_none() && !auto => FleetAction::Checkpoint,
         "bundle" => FleetAction::Bundle {
             fleet: fleet.ok_or(ParseError::Missing("--fleet"))?,
             auto,

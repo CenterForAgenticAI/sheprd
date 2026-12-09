@@ -96,7 +96,7 @@ impl SheprdWindow {
             .pr(px(SWITCH_INSET));
         // The count and its states wrap onto more lines in a narrow pane, so
         // the switch beside them always keeps its room.
-        let mut head = div()
+        let head = div()
             .flex()
             .flex_1()
             .min_w_0()
@@ -105,34 +105,34 @@ impl SheprdWindow {
             .gap_x(px(10.))
             .gap_y(px(2.))
             .overflow_hidden();
-        if live {
-            head = head.child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.foreground))
-                    .child(count),
-            );
+        let open = if live {
+            !chat.tool_pane.live_collapsed
         } else {
-            let fold = self
-                .tool_pane_button(pane, key, Action::Fold(view.open), count, cx)
-                .debug_selector(|| "chat-tools-fold".into())
-                .gap(px(4.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme.foreground))
-                .child(chevron(view.open, theme));
-            head = head.child(fold);
-        }
+            view.open
+        };
+        let fold = self
+            .tool_pane_button(pane, key, Action::Fold(open), count, cx)
+            .debug_selector(move || {
+                if live {
+                    "chat-tools-live-fold".into()
+                } else {
+                    "chat-tools-fold".into()
+                }
+            })
+            .gap(px(4.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(theme.foreground))
+            .child(chevron(open, theme));
         bar = bar
             .debug_selector(|| "chat-tools-header".into())
-            .child(head.child(summary(calls.tally, theme)));
+            .child(head.child(fold).child(summary(calls.tally, theme)));
         let panel = div()
             .w_full()
             .min_w_0()
             .px(px(10.))
             .text_size(self.chat_small_text())
             .text_color(rgb(theme.subtext()));
-        if !live && !view.open {
+        if !open {
             return panel.child(bar);
         }
         if view.timeline && view.scroll.is_scrolled_to_end() == Some(false) {
@@ -389,6 +389,9 @@ impl SheprdWindow {
                 return;
             };
             match action {
+                Action::Fold(open) if chat.tool_pane.live == Some(key) => {
+                    chat.tool_pane.live_collapsed = open;
+                }
                 Action::Fold(open) => view.open = !open,
                 Action::Timeline(timeline) => {
                     view.timeline = timeline;

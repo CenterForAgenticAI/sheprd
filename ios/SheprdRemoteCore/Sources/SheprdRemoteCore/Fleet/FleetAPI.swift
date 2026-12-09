@@ -262,6 +262,52 @@ extension API {
         public let fleet: String
         public let heads: [String]
         public let ops: [String]
+        /// Optional pruned checkpoint snapshot forwarded when the computer
+        /// lacks this phone's pruned root.
+        public let checkpoint: FleetCheckpoint?
+
+        public init(fleet: String, heads: [String], ops: [String], checkpoint: FleetCheckpoint? = nil) {
+            self.fleet = fleet
+            self.heads = heads
+            self.ops = ops
+            self.checkpoint = checkpoint
+        }
+    }
+
+    /// A pruned checkpoint operation and the canonical state bytes it commits
+    /// to, both base64url-encoded, plus optional retained proof operations.
+    public struct FleetCheckpoint: Codable, Equatable, Sendable {
+        public let op: String
+        public let state: String
+        public let admissions: [String]?
+        public let links: [String]?
+        public let rotations: [String]?
+        public let hostRemovals: [String]?
+        public let hostRemovalKeys: [String]?
+
+        enum CodingKeys: String, CodingKey {
+            case op, state, admissions, links, rotations
+            case hostRemovals = "host_removals"
+            case hostRemovalKeys = "host_removal_keys"
+        }
+
+        public init(
+            op: String,
+            state: String,
+            admissions: [String]? = nil,
+            links: [String]? = nil,
+            rotations: [String]? = nil,
+            hostRemovals: [String]? = nil,
+            hostRemovalKeys: [String]? = nil
+        ) {
+            self.op = op
+            self.state = state
+            self.admissions = admissions
+            self.links = links
+            self.rotations = rotations
+            self.hostRemovals = hostRemovals
+            self.hostRemovalKeys = hostRemovalKeys
+        }
     }
 
     /// What a sync came to: the computer's heads, and what the phone lacks.
@@ -271,8 +317,9 @@ extension API {
         public let ops: [String]
         public let refused: Int
         public let more: Bool
+        public let checkpoint: FleetCheckpoint?
 
-        enum CodingKeys: String, CodingKey { case fleet, heads, ops, refused, more }
+        enum CodingKeys: String, CodingKey { case fleet, heads, ops, refused, more, checkpoint }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -281,6 +328,7 @@ extension API {
             ops = try c.decodeIfPresent([String].self, forKey: .ops) ?? []
             refused = try c.decodeIfPresent(Int.self, forKey: .refused) ?? 0
             more = try c.decodeIfPresent(Bool.self, forKey: .more) ?? false
+            checkpoint = try c.decodeIfPresent(FleetCheckpoint.self, forKey: .checkpoint)
         }
     }
 

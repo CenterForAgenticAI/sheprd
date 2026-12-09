@@ -469,6 +469,42 @@ fn release_metadata_rejects_unstable_and_untrusted_names() -> anyhow::Result<()>
     let mut bad = value.clone();
     bad["assets"][0]["browser_download_url"] = "https://evil.test/a".into();
     assert!(parse_release(&serde_json::to_vec(&bad)?).is_err());
+    // Assets above the legacy 256 MiB cap are accepted up to ARCHIVE_LIMIT.
+    let mut large = value.clone();
+    large["assets"][0]["size"] = (256 * 1024 * 1024 + 1).into();
+    assert!(parse_release(&serde_json::to_vec(&large)?).is_ok());
+    large["assets"][0]["size"] = ARCHIVE_LIMIT.into();
+    assert!(parse_release(&serde_json::to_vec(&large)?).is_ok());
+    large["assets"][0]["size"] = (ARCHIVE_LIMIT + 1).into();
+    assert!(matches!(
+        parse_release(&serde_json::to_vec(&large)?),
+        Err(Error::ReleaseAsset)
+    ));
+    // Asset counts above the legacy 128 cap are accepted up to RELEASE_ASSET_LIMIT.
+    let make_assets = |count: usize| -> Vec<serde_json::Value> {
+        (0..count)
+            .map(|i| {
+                let name = format!("asset-{i}.bin");
+                serde_json::json!({
+                    "name": name,
+                    "size": 100,
+                    "browser_download_url": format!(
+                        "https://github.com/sheprd-labs/sheprd/releases/download/v20260920.2/{name}"
+                    )
+                })
+            })
+            .collect()
+    };
+    let mut many = value.clone();
+    many["assets"] = serde_json::Value::Array(make_assets(129));
+    assert!(parse_release(&serde_json::to_vec(&many)?).is_ok());
+    many["assets"] = serde_json::Value::Array(make_assets(RELEASE_ASSET_LIMIT));
+    assert!(parse_release(&serde_json::to_vec(&many)?).is_ok());
+    many["assets"] = serde_json::Value::Array(make_assets(RELEASE_ASSET_LIMIT + 1));
+    assert!(matches!(
+        parse_release(&serde_json::to_vec(&many)?),
+        Err(Error::ReleaseAssetCount)
+    ));
     Ok(())
 }
 

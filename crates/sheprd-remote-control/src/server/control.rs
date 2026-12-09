@@ -531,6 +531,40 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             return Response::Done;
         }
+        Request::Displays { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid display sessions".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            state.display_frames.seen();
+            if state.displays.borrow().as_ref() != &snapshot {
+                state.displays.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
+        Request::DisplayFrameAsks => {
+            return Response::DisplayFrameAsks {
+                asks: state.display_frames.take(control::ASK_WAIT),
+            };
+        }
+        Request::DisplayFrameAnswer { id, answer } => {
+            if !answer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid display frame answer".into(),
+                };
+            }
+            state.display_frames.answer(id, answer);
+            return Response::Done;
+        }
         Request::Usage { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {

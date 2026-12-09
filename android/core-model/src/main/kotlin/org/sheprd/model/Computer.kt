@@ -1,7 +1,9 @@
 package org.sheprd.model
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 /**
  * A paired desktop running `sheprd-remote-control`.
@@ -81,15 +83,55 @@ enum class ShortcutSort(val title: String) {
     @SerialName("manual") MANUAL("Manual"),
 }
 
-/** A reusable text shortcut synced across paired computers (`GET/PUT /api/v2/shortcuts`). */
+/**
+ * A reusable text shortcut synced across paired computers (`GET/PUT /api/v2/shortcuts`).
+ * On the wire, and on iOS and the desktop, the trigger is the shortcut's `title` and the
+ * expansion its `text`; lists saved before they synced used `trigger`/`expansion`.
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class TextShortcut(
     val id: String,
-    val trigger: String,
-    val expansion: String,
+    @SerialName("title") @JsonNames("trigger") val trigger: String = "",
+    @SerialName("text") @JsonNames("expansion") val expansion: String,
     val uses: Long = 0L,
     val pinned: Boolean = false,
-)
+) {
+    /** Itself as a computer keeps it (the daemon's `tidied`), or `null` when one would drop it. */
+    fun bounded(): TextShortcut? {
+        if (id.isEmpty() || id.codePointCount(0, id.length) > MAX_ID ||
+            !id.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+        ) return null
+        val text = expansion.codePoints()
+            .filter { !Character.isISOControl(it) || it == '\n'.code || it == '\t'.code }
+            .limit(MAX_TEXT.toLong())
+            .toArray().let { String(it, 0, it.size) }
+        if (text.isBlank()) return null
+        val words = trigger.split(Regex("\\s+")).filter { w -> w.isNotEmpty() && w.none { Character.isISOControl(it) } }
+        val joined = words.joinToString(" ")
+        val title = joined.codePoints().limit(MAX_TITLE.toLong()).toArray().let { String(it, 0, it.size) }.trimEnd()
+        return copy(trigger = title, expansion = text)
+    }
+
+    /** The issue worktree prompt template riding in the list, which menus and lists hide. */
+    val isReserved: Boolean get() = id == ISSUE_PROMPT_ID
+
+    companion object {
+        /**
+         * Reserved id of the editable first prompt for a worktree made from a GitHub issue.
+         * It is kept as a shortcut so every computer syncs it, but is never offered as one.
+         */
+        const val ISSUE_PROMPT_ID = "sheprd-issue-prompt"
+        const val ISSUE_PROMPT_TITLE = "Issue worktree prompt"
+
+        /** Used while no template is saved; placeholders as in `IssueWorktrees.issuePrompt`. */
+        const val DEFAULT_ISSUE_PROMPT = "Work on GitHub issue #{number} in {repository}.\n{url}"
+
+        const val MAX_TITLE = 60
+        const val MAX_TEXT = 4_000
+        const val MAX_ID = 64
+    }
+}
 
 @Serializable
 data class TextShortcuts(
@@ -97,8 +139,57 @@ data class TextShortcuts(
     @SerialName("updated_ms") val updatedMs: Long = 0L,
     val sort: ShortcutSort = ShortcutSort.MOST_USED,
 ) {
+    /** Same shortcuts and sort, whatever [updatedMs]. */
+    fun sameContent(other: TextShortcuts): Boolean = sort == other.sort && shortcuts == other.shortcuts
+
+    /** Carries metadata (`uses`, `pinned`, or a non-default sort) an older daemon drops. */
+    val hasMetadata: Boolean
+        get() = sort != ShortcutSort.MOST_USED || shortcuts.any { it.uses > 0 || it.pinned }
+
+    /** Itself within a computer's bounds: each tidied, no repeated id, at most [MAX_COUNT], sorted. */
+    fun bounded(): TextShortcuts {
+        val ids = HashSet<String>()
+        val kept = ArrayList<TextShortcut>()
+        for (shortcut in shortcuts) {
+            if (kept.size >= MAX_COUNT) break
+            val tidied = shortcut.bounded() ?: continue
+            if (ids.add(tidied.id)) kept.add(tidied)
+        }
+        return copy(shortcuts = sortList(kept, sort))
+    }
+
     /** Shortcuts with pinned items first and each group ordered by [sort]. */
     fun ordered(): List<TextShortcut> = sortList(shortcuts, sort)
+
+    /** [ordered] without the reserved issue prompt, as menus and settings list them. */
+    fun visible(): List<TextShortcut> = ordered().filterNot { it.isReserved }
+
+    /** The saved issue worktree prompt template, or the default when none is saved. */
+    val issuePromptTemplate: String
+        get() = shortcuts.firstOrNull { it.isReserved }?.expansion ?: TextShortcut.DEFAULT_ISSUE_PROMPT
+
+    /** Whether a template other than the default is saved. */
+    val hasCustomIssuePrompt: Boolean get() = shortcuts.any { it.isReserved }
+
+    /**
+     * Saves [template] as the issue worktree prompt; blank, `null`, or the default text removes
+     * the saved one so the default applies. Unchanged when nothing differs.
+     */
+    fun withIssuePrompt(template: String?, nowMs: Long): TextShortcuts {
+        val text = template?.takeUnless { it.isBlank() || it.trim() == TextShortcut.DEFAULT_ISSUE_PROMPT }
+        val current = shortcuts.firstOrNull { it.isReserved }
+        if (current?.expansion == text) return this
+        val others = shortcuts.filterNot { it.isReserved }
+        val next = if (text == null) {
+            others
+        } else {
+            val saved = TextShortcut(TextShortcut.ISSUE_PROMPT_ID, TextShortcut.ISSUE_PROMPT_TITLE, text).bounded() ?: return this
+            if (current?.expansion == saved.expansion) return this
+            if (current == null && others.size >= MAX_COUNT) return this
+            others + saved
+        }
+        return copy(shortcuts = next, updatedMs = nextStamp(nowMs))
+    }
 
     private fun sortList(items: List<TextShortcut>, mode: ShortcutSort): List<TextShortcut> =
         when (mode) {
@@ -113,7 +204,7 @@ data class TextShortcuts(
 
     fun expandWithMatch(draft: String): Pair<String, String?> {
         val trimmed = draft.trimEnd()
-        val match = ordered().firstOrNull { trimmed.endsWith(it.trigger) } ?: return draft to null
+        val match = visible().firstOrNull { it.trigger.isNotBlank() && trimmed.endsWith(it.trigger) } ?: return draft to null
         val prefix = trimmed.removeSuffix(match.trigger)
         if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) return draft to null
         return (prefix + match.expansion) to match.id
@@ -128,7 +219,7 @@ data class TextShortcuts(
 
     /** Records one use of [id], keeping pinned shortcuts at the top and (under MOST_USED) ordering by frequency. */
     fun recordingUse(id: String, nowMs: Long): TextShortcuts {
-        val index = shortcuts.indexOfFirst { it.id == id }
+        val index = shortcuts.indexOfFirst { it.id == id && !it.isReserved }
         if (index < 0) return this
         val next = shortcuts.toMutableList()
         if (sort == ShortcutSort.MANUAL) {
@@ -166,7 +257,8 @@ data class TextShortcuts(
 
     /** Moves [id] one slot earlier ([up]) or later within its pinned/unpinned group. */
     fun moving(id: String, up: Boolean, nowMs: Long): TextShortcuts {
-        val next = ordered().toMutableList()
+        // Moves among visible shortcuts only, so a hidden reserved entry is never a neighbour.
+        val next = visible().toMutableList()
         val index = next.indexOfFirst { it.id == id }
         if (index < 0) return this
         val other = if (up) index - 1 else index + 1
@@ -174,7 +266,25 @@ data class TextShortcuts(
         val item = next[index]
         next[index] = next[other]
         next[other] = item
-        return copy(shortcuts = next, updatedMs = nextStamp(nowMs))
+        return copy(shortcuts = next + shortcuts.filter { it.isReserved }, updatedMs = nextStamp(nowMs))
+    }
+
+    companion object {
+        /** The most shortcuts a computer keeps. */
+        const val MAX_COUNT = 64
+
+        /**
+         * Whether [remote] holds [local]'s shortcuts, or the same entries in order with
+         * `uses`, `pinned`, and `sort` stripped by an older daemon.
+         */
+        fun sameOrStripped(remote: TextShortcuts, local: TextShortcuts): Boolean {
+            if (remote.sameContent(local)) return true
+            return !remote.hasMetadata &&
+                remote.shortcuts.size == local.shortcuts.size &&
+                remote.shortcuts.zip(local.shortcuts).all { (r, l) ->
+                    r.id == l.id && r.trigger == l.trigger && r.expansion == l.expansion
+                }
+        }
     }
 }
 

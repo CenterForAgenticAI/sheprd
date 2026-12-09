@@ -20,6 +20,10 @@ fn rail_upsert_schema_documents_all_components_actions_and_below_header() {
         Some("#/$defs/progress")
     );
     assert_eq!(
+        schema["properties"]["scope"]["enum"],
+        json!(["tab", "worktree"])
+    );
+    assert_eq!(
         schema["properties"]["body"]["items"]["$ref"].as_str(),
         Some("#/$defs/component")
     );
@@ -94,4 +98,22 @@ fn payload_following_published_schema_validates_all_component_types() {
     });
     let panel: RailPanel = serde_json::from_value(payload).expect("deserialize panel");
     panel.validate().expect("validate panel");
+}
+
+#[test]
+fn rail_mcp_rejects_unknown_scope() {
+    let handler = RailHandler {
+        address: PathBuf::from("/nonexistent"),
+    };
+    let args = json!({
+        "scope": "global",
+        "id": "x",
+        "title": "X",
+        "body": []
+    })
+    .as_object()
+    .expect("json object")
+    .clone();
+    let result = handler.upsert(&args);
+    assert!(result.is_error);
 }

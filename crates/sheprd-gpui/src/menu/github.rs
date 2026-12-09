@@ -368,10 +368,15 @@ impl SheprdWindow {
                 self.open_azure_page(window, cx);
             }
             Action::Copy => {
-                if let Some(code) = self.github_host_login().and_then(HostLogin::code) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code));
-                } else if let Some(code) = self.github_auth_mut().copy_code() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.to_owned()));
+                let code = match self.github_host_login().and_then(HostLogin::code) {
+                    Some(code) => Some(code),
+                    None => self.github_auth_mut().copy_code().map(str::to_owned),
+                };
+                if let Some(code) = code {
+                    crate::window::clipboard::write::write_item(
+                        ClipboardItem::new_string(code),
+                        cx,
+                    );
                 }
             }
             Action::Open => cx.open_url(crate::github::VERIFY_URL),

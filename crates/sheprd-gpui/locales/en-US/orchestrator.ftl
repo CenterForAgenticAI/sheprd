@@ -384,6 +384,7 @@ orchestrator-delete = Delete
 orchestrator-dismiss = Dismiss
 
 # What a finished action did, in the banner.
+orchestrator-starting-agent = Starting agent…
 orchestrator-done-started = Agent started
 orchestrator-done-recovered = Agent terminal recovered; the initial prompt was not resent
 orchestrator-done-adopted = Control granted over the verified current process

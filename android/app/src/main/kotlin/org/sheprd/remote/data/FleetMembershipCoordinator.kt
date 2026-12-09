@@ -91,6 +91,7 @@ class FleetMembershipCoordinator(
     @Volatile private var latestApiStatus: FleetApiStatus? = null
     @Volatile private var busy: Boolean = false
     @Volatile private var problem: String? = null
+    @Volatile private var step: String? = null
     @Volatile private var offerDismissed: Boolean = false
 
     private val fleetsByDevice = ConcurrentHashMap<String, String>()
@@ -258,7 +259,11 @@ class FleetMembershipCoordinator(
 
             busy = true
             problem = null
-            rebuildStatus()
+            fun progress(text: String) {
+                step = text
+                rebuildStatus()
+            }
+            progress("Finding a fleet computer…")
 
             try {
                 // Find an online fleet computer to sync through.
@@ -277,6 +282,7 @@ class FleetMembershipCoordinator(
                     return@launch
                 }
                 val (client, bearer) = session
+                progress("Reading the fleet from ${through.name}…")
                 val currentStatus = client.getFleetStatus(rec.memberId, bearer)
                 val next = currentStatus.next
                 if (next == null || next.parents.isEmpty()) {
@@ -284,6 +290,7 @@ class FleetMembershipCoordinator(
                     return@launch
                 }
 
+                progress("Signing links for ${plural(targets.size)}…")
                 // Create/reuse device keys and persist them BEFORE signing.
                 val (signedOps, freshHostIds) = mutex.withLock {
                     var current = record ?: return@launch
@@ -351,7 +358,11 @@ class FleetMembershipCoordinator(
                     ops to freshIds
                 }
 
-                if (signedOps.isEmpty()) return@launch
+                if (signedOps.isEmpty()) {
+                    problem = "Nothing to sign: the fleet's host ids or keys could not be read"
+                    return@launch
+                }
+                progress("Sending to ${through.name}…")
 
                 val applied = client.syncFleet(
                     FleetSyncRequest(
@@ -362,6 +373,7 @@ class FleetMembershipCoordinator(
                     bearer = bearer,
                 )
 
+                progress("Waiting for ${through.name} to confirm…")
                 var refreshed = client.getFleetStatus(rec.memberId, bearer)
                 latestApiStatus = refreshed
                 val refused = if (applied.refused > 0) freshHostIds else emptySet()
@@ -377,16 +389,25 @@ class FleetMembershipCoordinator(
                     updateLinkedRoutes(refreshed)
                 }
 
-                if (applied.refused > 0 && record?.pendingLinks?.isNotEmpty() == true) {
-                    problem = "Some computers could not be linked right now"
+                if (applied.refused > 0) {
+                    Log.w(TAG, "Fleet link sync through ${through.name}: ${applied.refused} of ${signedOps.size} refused: ${applied.reasons}")
                 }
+                problem = linkOutcomeProblem(
+                    refused = applied.refused,
+                    requested = targets.map { it.id.lowercase() }.toSet(),
+                    linked = refreshed.links.map { it.lowercase() }.toSet(),
+                    computerName = through.name,
+                    reasons = applied.reasons,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Fleet linkHosts failed: ${e.message}")
-                problem = e.message ?: "Could not add fleet computers"
+                val failedAt = step?.removeSuffix("…")?.replaceFirstChar { it.lowercase() }
+                problem = "Could not add computers while ${failedAt ?: "adding"}: ${e.message ?: e.javaClass.simpleName}"
             } finally {
                 busy = false
+                step = null
                 rebuildStatus()
             }
         }
@@ -647,6 +668,7 @@ class FleetMembershipCoordinator(
             linkedHostIds = linkedHostIds,
             offers = offers,
             busy = busy,
+            step = step,
             offerDismissed = offerDismissed,
         )
     }
@@ -736,6 +758,29 @@ class FleetMembershipCoordinator(
         private const val CHECK_INTERVAL_MS = 60_000L
         private const val JOIN_POLL_MS = 3_000L
         private const val JOIN_PATIENCE_MS = 10 * 60_000L
+
+        /**
+         * What the fleet card says after a link sync, or null when every [requested] host is linked.
+         * A refusal or a link the fleet has not taken yet must never leave the card silent.
+         */
+        internal fun linkOutcomeProblem(
+            refused: Int,
+            requested: Set<String>,
+            linked: Set<String>,
+            computerName: String,
+            reasons: List<String> = emptyList(),
+        ): String? {
+            val missing = requested.count { it !in linked }
+            val why = reasons.joinToString("; ") { it.replaceFirstChar(Char::uppercase) }
+            return when {
+                missing == 0 -> null
+                refused > 0 && why.isNotEmpty() -> "$computerName refused to add ${plural(missing)}: $why."
+                refused > 0 -> "$computerName refused to add ${plural(missing)}. Try again, or check Sheprd → Settings → Fleet on $computerName."
+                else -> "$computerName took the request but has not linked ${plural(missing)} yet. Tap Add again in a moment."
+            }
+        }
+
+        private fun plural(count: Int): String = if (count == 1) "1 computer" else "$count computers"
 
         /**
          * Selects computers eligible to sync this phone's fleet state, ordered with [throughDevice]

@@ -28,6 +28,8 @@ const HISTORY: u32 = 8;
 const AUTH: u32 = 9;
 /// The revision that added agent-authored right-sidebar panels.
 const RAIL_PANELS: u32 = 10;
+/// The revision that added worktree-scoped right-sidebar panels.
+const WORKTREE_RAIL_PANELS: u32 = 11;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -83,6 +85,9 @@ impl Downgrade {
                 if self.revision < RAIL_PANELS {
                     transcript.rail_panels.clear();
                 }
+                if self.revision < WORKTREE_RAIL_PANELS {
+                    transcript.worktree_rail_panels.clear();
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
@@ -128,6 +133,7 @@ fn since(change: &Change) -> u32 {
         Change::Draft { .. } => DRAFTS,
         Change::Auth { .. } => AUTH,
         Change::RailPanelUpsert { .. } | Change::RailPanelRemove { .. } => RAIL_PANELS,
+        Change::WorktreeRailPanels { .. } => WORKTREE_RAIL_PANELS,
         _ => 0,
     }
 }

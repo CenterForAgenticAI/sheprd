@@ -69,6 +69,7 @@ import org.sheprd.remote.deploy.ServerDeployController
 fun ServerDeploySheet(
     controller: ServerDeployController,
     onDismiss: () -> Unit,
+    onOpenWorkspaces: () -> Unit = onDismiss,
 ) {
     val ui by controller.ui.collectAsState()
     val context = LocalContext.current
@@ -82,7 +83,9 @@ fun ServerDeploySheet(
         controller.loadSavedTokenIfNeeded()
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Hiding a running deploy shows where it continues: its card in Workspaces.
+    val hide = if (ui.isDeploying) onOpenWorkspaces else onDismiss
+    ModalBottomSheet(onDismissRequest = hide) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
@@ -107,8 +110,8 @@ fun ServerDeploySheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    IconButton(onClick = hide) {
+                        Icon(Icons.Default.Close, contentDescription = if (ui.isDeploying) "Hide" else "Close")
                     }
                 }
             }
@@ -235,12 +238,12 @@ fun ServerDeploySheet(
                             }
                             ui.completedRelayUrl?.let { relay ->
                                 Text(
-                                    "Paired over your private relay ($relay). Ready to manage from Home.",
+                                    "Paired over your private relay ($relay). Ready to manage from Workspaces.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
-                            Button(onClick = onDismiss) {
-                                Text("Done — Open Home")
+                            Button(onClick = onOpenWorkspaces) {
+                                Text("Done — Open Workspaces")
                             }
                         }
                     }
