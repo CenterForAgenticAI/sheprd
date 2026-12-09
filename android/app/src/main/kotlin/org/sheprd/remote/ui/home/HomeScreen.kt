@@ -211,7 +211,7 @@ fun HomeScreen(
     val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact title-free action bar (mirrors iOS HomeTab: leading Sort/Filter, trailing Collapse/Voice/Add)
+        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice/Add
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -242,6 +242,25 @@ fun HomeScreen(
                                     onClick = {
                                         showSortMenu = false
                                         scope.launch { fleet.repository.updateSettings { it.copy(agentSort = sort) } }
+                                    },
+                                )
+                            }
+                            // Collapse/Expand lives here, not in the bar, so narrow phones keep room to search.
+                            if (sections.size > 1 && query.isEmpty()) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(if (allCollapsed) "Expand All Sections" else "Collapse All Sections") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        showSortMenu = false
+                                        val keys = sections.map { "${settings.agentSort.name}/${it.id}" }
+                                        collapsedSections = if (allCollapsed) collapsedSections - keys.toSet() else collapsedSections + keys
                                     },
                                 )
                             }
@@ -353,33 +372,6 @@ fun HomeScreen(
                                 }
                             }
                         }
-                    }
-                }
-
-                if (state.demoMode) {
-                    Surface(
-                        modifier = Modifier.padding(start = 8.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text(
-                            "Demo",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-
-                if (sections.size > 1 && query.isEmpty()) {
-                    IconButton(onClick = {
-                        val keys = sections.map { "${settings.agentSort.name}/${it.id}" }
-                        collapsedSections = if (allCollapsed) collapsedSections - keys.toSet() else collapsedSections + keys
-                    }) {
-                        Icon(
-                            if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
-                            contentDescription = if (allCollapsed) "Expand all" else "Collapse all",
-                        )
                     }
                 }
 
