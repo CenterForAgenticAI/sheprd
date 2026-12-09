@@ -208,6 +208,9 @@ impl OrchestratorView {
                         .is_some_and(|workspace| workspace.branch == name)
                 })
                 || self.live_branches.iter().any(|live| live.branch == name)
+                || self
+                    .repo()
+                    .is_some_and(|repo| repo.attempted_branches.iter().any(|b| b == name))
         });
         let field = |placeholder: fn() -> String, text: &str, cx: &mut Context<Self>| {
             let (ui, theme) = (self.look.ui.clone(), self.look.theme.clone());
@@ -365,15 +368,36 @@ impl OrchestratorView {
             terminals,
             chat,
         };
+        let attempted_branch = request.branch.clone();
         self.notice = None;
-        self.dispatching = true;
         match host {
             // The window knows the other host and sets the request up for it.
-            Some(endpoint) => cx.emit(super::Event::Dispatch {
-                request: Box::new(request),
-                endpoint,
-            }),
-            None => self.act(Action::Dispatch(Box::new(request))),
+            Some(endpoint) => {
+                if let Some(repo) = self.repos.get_mut(self.active) {
+                    repo.pending_dispatches += 1;
+                    cx.emit(super::Event::Dispatch {
+                        repo_key: repo.key.clone(),
+                        request: Box::new(request),
+                        endpoint,
+                    });
+                }
+            }
+            None => {
+                let taken = self
+                    .service()
+                    .is_some_and(|service| service.act(Action::Dispatch(Box::new(request))));
+                if taken {
+                    if let Some(repo) = self.repos.get_mut(self.active) {
+                        repo.pending_dispatches += 1;
+                        repo.record_attempted_branch(attempted_branch);
+                    }
+                } else {
+                    self.notice = Some(Notice {
+                        outcome: Err(std::sync::Arc::new(crate::orchestrator::Error::Busy)),
+                        dispatch: true,
+                    });
+                }
+            }
         }
         self.dialog = None;
         window.focus(&self.focus, cx);
@@ -384,9 +408,9 @@ impl OrchestratorView {
     pub(super) fn act(&mut self, action: Action) {
         let taken = self.service().is_some_and(|service| service.act(action));
         if !taken {
-            self.dispatching = false;
             self.notice = Some(Notice {
                 outcome: Err(std::sync::Arc::new(crate::orchestrator::Error::Busy)),
+                dispatch: false,
             });
         }
     }
@@ -418,44 +442,11 @@ impl OrchestratorView {
         cx.notify();
     }
 
-    /// The outcome of the newest action, or a live indicator while one starts.
+    /// The outcome of the newest action, alongside a live indicator while any
+    /// dispatch is still starting.
     pub(super) fn render_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let look = &self.look;
-        if let Some(notice) = self.notice.as_ref() {
-            let (hue, text) = match &notice.outcome {
-                Ok(text) => (super::look::GREEN, done(*text)),
-                Err(error) => (super::look::RED, error.localize()),
-            };
-            return Some(
-                div()
-                    .id("orchestrator-notice")
-                    .flex_none()
-                    .mx_4()
-                    .mb_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(corners::CONTROL))
-                    .bg(rgb(look.wash(hue)))
-                    .child(look.dot(look.hue(hue), 7.))
-                    .child(div().flex_1().min_w_0().text_size(look.small()).child(text))
-                    .child(
-                        look.icon_button(
-                            "orchestrator-notice-close",
-                            "icons/close.svg",
-                            fl!("orchestrator-dismiss"),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            cx.notify();
-                        })),
-                    )
-                    .into_any_element(),
-            );
-        }
-        self.dispatching.then(|| {
+        let starting = self.dispatching().then(|| {
             div()
                 .id("orchestrator-notice-dispatching")
                 .debug_selector(|| "orchestrator-notice-dispatching".into())
@@ -485,7 +476,52 @@ impl OrchestratorView {
                         .child(fl!("orchestrator-starting-agent")),
                 )
                 .into_any_element()
-        })
+        });
+        let outcome = self.notice.as_ref().map(|notice| {
+            let (hue, text) = match &notice.outcome {
+                Ok(text) => (super::look::GREEN, done(*text)),
+                Err(error) => (super::look::RED, error.localize()),
+            };
+            div()
+                .id("orchestrator-notice")
+                .flex_none()
+                .mx_4()
+                .mb_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(corners::CONTROL))
+                .bg(rgb(look.wash(hue)))
+                .child(look.dot(look.hue(hue), 7.))
+                .child(div().flex_1().min_w_0().text_size(look.small()).child(text))
+                .child(
+                    look.icon_button(
+                        "orchestrator-notice-close",
+                        "icons/close.svg",
+                        fl!("orchestrator-dismiss"),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.notice = None;
+                        cx.notify();
+                    })),
+                )
+                .into_any_element()
+        });
+        match (starting, outcome) {
+            (None, None) => None,
+            (Some(banner), None) | (None, Some(banner)) => Some(banner),
+            (Some(starting), Some(outcome)) => Some(
+                div()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(starting)
+                    .child(outcome)
+                    .into_any_element(),
+            ),
+        }
     }
 
     /// The dialog or confirmation over the view, if one is open.

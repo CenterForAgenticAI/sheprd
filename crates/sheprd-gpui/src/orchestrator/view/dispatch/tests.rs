@@ -466,3 +466,272 @@ fn pr_review_dialog_supports_text_shortcuts_chips_picker_and_slash_completion(
         });
     });
 }
+
+#[gpui::test]
+fn immediate_retry_avoids_branch_attempted_before_sync(cx: &mut TestAppContext) {
+    use crate::orchestrator::{Item, ItemKey, Provider, PullRequest, SourceKey};
+
+    let dir = tempfile::tempdir().unwrap();
+    let request = Request {
+        target: sheprd_client::ConnectTarget::Local,
+        checkout: dir.path().to_string_lossy().into_owned(),
+        workspace_id: "w1".into(),
+        token: None,
+        data_root: Some(dir.path().join("data")),
+        azure_store: Default::default(),
+        gitlab_store: Default::default(),
+        timing: Timing::default(),
+    };
+    let config = crate::config::Config::default();
+    let look = Look {
+        theme: crate::config::Theme::default(),
+        ui: config.ui,
+        mono: config.terminal,
+    };
+    let pr = Item {
+        key: ItemKey {
+            source: SourceKey {
+                provider: Provider::Github,
+                host: "github.com".into(),
+                repository: "sheprd-labs/sheprd".into(),
+            },
+            native_id: "2029".into(),
+        },
+        identifier: "#2029".into(),
+        title: "Collapse live chat tools".into(),
+        state: "open".into(),
+        description: None,
+        acceptance: None,
+        author: Some("yusuf".into()),
+        assignee: None,
+        url: None,
+        labels: Vec::new(),
+        priority: None,
+        parent_id: None,
+        blocked_by: Vec::new(),
+        pull_request: Some(PullRequest {
+            number: 2029,
+            base_ref: "main".into(),
+            base_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            head_ref: "fix/toggle-live-tools".into(),
+            head_sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            head_repository: Some("yusuf/sheprd".into()),
+            additions: Some(10),
+            deletions: Some(2),
+        }),
+        activity: None,
+        created_at: None,
+        updated_at: None,
+    };
+    let key = pr.key.canonical();
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.repo_mut().snapshot.items = Arc::new(vec![pr]);
+            view.repo_mut().snapshot.installed = Some(Arc::new(vec![AgentKind::Claude]));
+            view.refresh_rows();
+
+            view.open_review(key.clone(), window, cx);
+            let first = view
+                .dialog
+                .as_ref()
+                .unwrap()
+                .branch
+                .read(cx)
+                .text()
+                .to_owned();
+            // Simulate submitting that branch and failing with cleanup that
+            // clears run.workspace while snapshot.branches has not synced yet.
+            view.repo_mut().record_attempted_branch(first.clone());
+            view.close_overlays(window, cx);
+
+            view.open_review(key, window, cx);
+            let retry = view
+                .dialog
+                .as_ref()
+                .unwrap()
+                .branch
+                .read(cx)
+                .text()
+                .to_owned();
+            assert_ne!(retry, first, "retry must not reuse the attempted branch");
+            assert!(
+                retry.contains("-2-"),
+                "retry should number before the hash suffix, got {retry}"
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn starting_indicator_survives_other_action_notices(cx: &mut TestAppContext) {
+    use crate::orchestrator::{Notice, actions::Done};
+
+    let dir = tempfile::tempdir().unwrap();
+    let request = Request {
+        target: sheprd_client::ConnectTarget::Local,
+        checkout: dir.path().to_string_lossy().into_owned(),
+        workspace_id: "w1".into(),
+        token: None,
+        data_root: Some(dir.path().join("data")),
+        azure_store: Default::default(),
+        gitlab_store: Default::default(),
+        timing: Timing::default(),
+    };
+    let config = crate::config::Config::default();
+    let look = Look {
+        theme: crate::config::Theme::default(),
+        ui: config.ui,
+        mono: config.terminal,
+    };
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
+
+    // Mark a dispatch in flight and deliver an unrelated non-dispatch notice.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.repo_mut().pending_dispatches = 1;
+            view.notice = Some(Notice {
+                outcome: Ok(Done::Sent),
+                dispatch: false,
+            });
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.dispatching()),
+        "non-dispatch notice must not clear pending dispatch"
+    );
+    assert!(
+        cx.debug_bounds("orchestrator-notice-dispatching").is_some(),
+        "starting banner must stay visible while dispatch is still pending"
+    );
+
+    // An unrelated host report (e.g., workspace closed on Open) must not clear
+    // the pending dispatch either.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.report(crate::orchestrator::Error::WorkspaceClosed, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.dispatching()));
+    assert!(cx.debug_bounds("orchestrator-notice-dispatching").is_some());
+
+    // Only settling the repo's own dispatch clears the starting indicator.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let repo_key = view.repo_mut().key.clone();
+            view.report_dispatch_error(&repo_key, crate::orchestrator::Error::HostCannotTake, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |view, _| view.dispatching()));
+    assert!(cx.debug_bounds("orchestrator-notice-dispatching").is_none());
+}
+
+#[gpui::test]
+fn shortcuts_picker_scrolls_selected_row_into_view(cx: &mut TestAppContext) {
+    use crate::orchestrator::{Item, ItemKey, Provider, PullRequest, SourceKey};
+    use crate::text_shortcuts::Store;
+    use gpui::px;
+    use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
+
+    let dir = tempfile::tempdir().unwrap();
+    let request = Request {
+        target: sheprd_client::ConnectTarget::Local,
+        checkout: dir.path().to_string_lossy().into_owned(),
+        workspace_id: "w1".into(),
+        token: None,
+        data_root: Some(dir.path().join("data")),
+        azure_store: Default::default(),
+        gitlab_store: Default::default(),
+        timing: Timing::default(),
+    };
+    let config = crate::config::Config::default();
+    let look = Look {
+        theme: crate::config::Theme::default(),
+        ui: config.ui,
+        mono: config.terminal,
+    };
+    let pr = Item {
+        key: ItemKey {
+            source: SourceKey {
+                provider: Provider::Github,
+                host: "github.com".into(),
+                repository: "sheprd-labs/sheprd".into(),
+            },
+            native_id: "2029".into(),
+        },
+        identifier: "#2029".into(),
+        title: "Collapse live chat tools".into(),
+        state: "open".into(),
+        description: None,
+        acceptance: None,
+        author: Some("yusuf".into()),
+        assignee: None,
+        url: None,
+        labels: Vec::new(),
+        priority: None,
+        parent_id: None,
+        blocked_by: Vec::new(),
+        pull_request: Some(PullRequest {
+            number: 2029,
+            base_ref: "main".into(),
+            base_sha: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            head_ref: "fix/toggle-live-tools".into(),
+            head_sha: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
+            head_repository: Some("yusuf/sheprd".into()),
+            additions: Some(10),
+            deletions: Some(2),
+        }),
+        activity: None,
+        created_at: None,
+        updated_at: None,
+    };
+    let key = pr.key.canonical();
+    let many: Vec<TextShortcut> = (0..12)
+        .map(|i| TextShortcut {
+            id: format!("S{i}"),
+            title: format!("Shortcut {i}"),
+            text: format!("Run checklist item {i} thoroughly."),
+            uses: 0,
+            pinned: false,
+        })
+        .collect();
+    cx.update(|cx| Store::hold(cx, TextShortcuts::new(many, 1)));
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
+    let draw = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.repo_mut().snapshot.items = Arc::new(vec![pr]);
+            view.refresh_rows();
+            view.open_review(key, window, cx);
+            view.toggle_dialog_shortcuts(window, cx);
+        });
+    });
+    draw(cx);
+    let list = cx.debug_bounds("orchestrator-shortcuts-rows").unwrap();
+    let last = cx.debug_bounds("orchestrator-picker-shortcut-11").unwrap();
+    assert!(
+        last.bottom() > list.bottom(),
+        "fixture must overflow the 200px picker viewport: last={last:?} list={list:?}"
+    );
+
+    // Pressing Up from index 0 wraps to the last shortcut and scrolls it into view.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.dialog_key("up", window, cx));
+            assert_eq!(view.dialog.as_ref().unwrap().shortcuts.selected, 11);
+        });
+    });
+    draw(cx);
+    let list = cx.debug_bounds("orchestrator-shortcuts-rows").unwrap();
+    let last = cx.debug_bounds("orchestrator-picker-shortcut-11").unwrap();
+    assert!(
+        last.top() >= list.top() - px(1.) && last.bottom() <= list.bottom() + px(1.),
+        "selected row must scroll into picker viewport: last={last:?} list={list:?}"
+    );
+}

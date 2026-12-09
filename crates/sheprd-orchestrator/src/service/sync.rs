@@ -30,17 +30,8 @@ impl Worker {
         let Some(info) = self.snapshot.repo.clone() else {
             return;
         };
-        let (target, cancelled) = (&self.request.target, &self.cancelled);
-        if !std::mem::take(&mut self.branches_fresh)
-            && let Some(host) = &self.host
-        {
-            // The branches last read stay when they cannot be read now.
-            match ssh_slots::run(target, cancelled, || {
-                naming::local_branches(host, &info.main_root, cancelled)
-            }) {
-                Ok(branches) => self.snapshot.branches = Arc::new(branches),
-                Err(error) => tracing::debug!(%error, "Cannot read the branches"),
-            }
+        if !std::mem::take(&mut self.branches_fresh) {
+            self.refresh_branches();
         }
         for (key, supported) in sources(&info, self.request.token.as_ref()) {
             if self.cancelled() {
@@ -177,6 +168,31 @@ impl Worker {
     pub(super) fn set_state(&mut self, key: &SourceKey, state: SyncState) {
         if let Some(status) = self.snapshot.sources.iter_mut().find(|s| s.key == *key) {
             status.state = state;
+        }
+    }
+
+    /// Reads the repository's item-named local branches into `snapshot.branches`.
+    /// Returns whether the stored list changed; the branches last read stay if
+    /// git cannot be queried now.
+    pub(super) fn refresh_branches(&mut self) -> bool {
+        let (Some(info), Some(host)) = (&self.snapshot.repo, &self.host) else {
+            return false;
+        };
+        let (target, cancelled) = (&self.request.target, &self.cancelled);
+        match ssh_slots::run(target, cancelled, || {
+            naming::local_branches(host, &info.main_root, cancelled)
+        }) {
+            Ok(branches) => {
+                if *self.snapshot.branches == branches {
+                    return false;
+                }
+                self.snapshot.branches = Arc::new(branches);
+                true
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Cannot read the branches");
+                false
+            }
         }
     }
 }

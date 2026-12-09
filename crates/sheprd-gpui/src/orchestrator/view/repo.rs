@@ -7,7 +7,12 @@ use super::rows::ItemRow;
 use crate::orchestrator::{
     Error, Item, RemoteRequest, RemoteScope, Request, Run, Service, Snapshot, Stores, Timing,
 };
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
+
+/// Most recent dispatched branch names kept per repository so an immediate
+/// retry does not reuse a branch a failed attempt left behind before the
+/// worker refreshes `snapshot.branches`.
+const MAX_ATTEMPTED_BRANCHES: usize = 64;
 
 /// A repository the window asks a view to list.
 #[derive(Clone)]
@@ -41,6 +46,12 @@ pub(crate) struct Repo {
     /// What it reads from Azure DevOps when no checkout is behind it: an
     /// organization's own pull requests, or a repository browsed to.
     pub(super) remote: Option<RemoteScope>,
+    /// Dispatches started for this repository whose own result has not arrived.
+    pub(super) pending_dispatches: usize,
+    /// Branches recently dispatched for this repository, so retries avoid them
+    /// even if a failed dispatch cleaned up its worktree without deleting the
+    /// Git branch and before the worker refreshes `snapshot.branches`.
+    pub(super) attempted_branches: VecDeque<String>,
 }
 
 impl Repo {
@@ -65,6 +76,8 @@ impl Repo {
             task_rows: Vec::new(),
             login: None,
             remote: None,
+            pending_dispatches: 0,
+            attempted_branches: VecDeque::new(),
         }
     }
 
@@ -105,6 +118,8 @@ impl Repo {
             task_rows: Vec::new(),
             login: None,
             remote: Some(scope),
+            pending_dispatches: 0,
+            attempted_branches: VecDeque::new(),
         }
     }
 
@@ -188,6 +203,18 @@ impl Repo {
             .iter()
             .chain(&self.stand_ins)
             .find(|item| item.key.canonical() == key)
+    }
+
+    /// Remembers `branch` as attempted for this repository, bounded to
+    /// [`MAX_ATTEMPTED_BRANCHES`].
+    pub(super) fn record_attempted_branch(&mut self, branch: String) {
+        if self.attempted_branches.iter().any(|seen| seen == &branch) {
+            return;
+        }
+        if self.attempted_branches.len() >= MAX_ATTEMPTED_BRANCHES {
+            self.attempted_branches.pop_front();
+        }
+        self.attempted_branches.push_back(branch);
     }
 }
 

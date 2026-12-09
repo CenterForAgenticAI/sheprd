@@ -25,6 +25,7 @@ const SLASH_MATCHES: usize = 8;
 pub(super) struct ShortcutsState {
     pub(super) open: bool,
     pub(super) search: Entity<SearchInput>,
+    pub(super) scroll: ScrollHandle,
     pub(super) selected: usize,
     pub(super) slash_selected: usize,
     pub(super) slash_dismissed: bool,
@@ -37,6 +38,7 @@ impl ShortcutsState {
         Self {
             open: false,
             search: cx.new(SearchInput::new),
+            scroll: ScrollHandle::new(),
             selected: 0,
             slash_selected: 0,
             slash_dismissed: false,
@@ -66,12 +68,14 @@ impl ShortcutsState {
         let watch_search = cx.subscribe(&search, |this, _, _: &search_input::Changed, cx| {
             if let Some(dialog) = &mut this.dialog {
                 dialog.shortcuts.selected = 0;
+                dialog.shortcuts.scroll.scroll_to_item(0);
                 cx.notify();
             }
         });
         Self {
             open: false,
             search,
+            scroll: ScrollHandle::new(),
             selected: 0,
             slash_selected: 0,
             slash_dismissed: false,
@@ -159,6 +163,7 @@ impl OrchestratorView {
         };
         dialog.shortcuts.open = !dialog.shortcuts.open;
         dialog.shortcuts.selected = 0;
+        dialog.shortcuts.scroll.scroll_to_item(0);
         dialog
             .shortcuts
             .search
@@ -199,7 +204,9 @@ impl OrchestratorView {
                 }
                 "down" if !found.is_empty() => {
                     if let Some(dialog) = &mut self.dialog {
-                        dialog.shortcuts.selected = (dialog.shortcuts.selected + 1) % found.len();
+                        let next = (dialog.shortcuts.selected + 1) % found.len();
+                        dialog.shortcuts.selected = next;
+                        dialog.shortcuts.scroll.scroll_to_item(next);
                     }
                     cx.notify();
                     true
@@ -207,7 +214,9 @@ impl OrchestratorView {
                 "up" if !found.is_empty() => {
                     if let Some(dialog) = &mut self.dialog {
                         let len = found.len();
-                        dialog.shortcuts.selected = (dialog.shortcuts.selected + len - 1) % len;
+                        let next = (dialog.shortcuts.selected + len - 1) % len;
+                        dialog.shortcuts.selected = next;
+                        dialog.shortcuts.scroll.scroll_to_item(next);
                     }
                     cx.notify();
                     true
@@ -508,10 +517,12 @@ impl OrchestratorView {
             .child(
                 div()
                     .id("orchestrator-shortcuts-rows")
+                    .debug_selector(|| "orchestrator-shortcuts-rows".into())
                     .flex()
                     .flex_col()
                     .max_h(px(200.))
                     .overflow_y_scroll()
+                    .track_scroll(&dialog.shortcuts.scroll)
                     .children(rows),
             )
             .child(edit)

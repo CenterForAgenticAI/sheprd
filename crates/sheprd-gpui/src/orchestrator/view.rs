@@ -112,6 +112,7 @@ pub(crate) enum Event {
     /// Start `request` on the host `endpoint`, which the window sets it up
     /// for, then hands back through [`OrchestratorView::dispatch_elsewhere`].
     Dispatch {
+        repo_key: String,
         request: Box<super::DispatchRequest>,
         endpoint: String,
     },
@@ -265,8 +266,6 @@ pub(crate) struct OrchestratorView {
     confirm: Option<dispatch::Confirm>,
     /// The newest action's outcome, until dismissed or replaced.
     notice: Option<Notice>,
-    /// True while an agent dispatch is running in the background.
-    dispatching: bool,
     /// What to type to the open item's newest run.
     message: Entity<SearchInput>,
     /// The open pull request's conversation, comment, and merge.
@@ -363,7 +362,6 @@ impl OrchestratorView {
             dialog: None,
             confirm: None,
             notice: None,
-            dispatching: false,
             message,
             pr: crate::pr_actions::Actions::default(),
             comment,
@@ -438,8 +436,10 @@ impl OrchestratorView {
             let Some(service) = &repo.service else {
                 continue;
             };
-            if let Some(notice) = service.notices().pop() {
-                self.dispatching = false;
+            while let Some(notice) = service.notices().pop() {
+                if notice.dispatch {
+                    repo.pending_dispatches = repo.pending_dispatches.saturating_sub(1);
+                }
                 self.notice = Some(notice);
                 changed = true;
             }
@@ -566,18 +566,63 @@ impl OrchestratorView {
         })
     }
 
+    /// Whether any repository currently has a dispatch waiting on its result.
+    pub(super) fn dispatching(&self) -> bool {
+        self.repos.iter().any(|repo| repo.pending_dispatches > 0)
+    }
+
     /// Shows `error` in the banner, for a request the host could not carry out.
     pub(crate) fn report(&mut self, error: super::Error, cx: &mut Context<Self>) {
-        self.dispatching = false;
         self.notice = Some(Notice {
             outcome: Err(Arc::new(error)),
+            dispatch: false,
+        });
+        cx.notify();
+    }
+
+    /// Settles a pending remote dispatch that the host could not set up,
+    /// showing `error` in the banner.
+    pub(crate) fn report_dispatch_error(
+        &mut self,
+        repo_key: &str,
+        error: super::Error,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(repo) = self.repos.iter_mut().find(|repo| repo.key == repo_key) {
+            repo.pending_dispatches = repo.pending_dispatches.saturating_sub(1);
+        }
+        self.notice = Some(Notice {
+            outcome: Err(Arc::new(error)),
+            dispatch: true,
         });
         cx.notify();
     }
 
     /// Starts a dispatch the window set up for another host.
-    pub(crate) fn dispatch_elsewhere(&mut self, request: super::DispatchRequest) {
-        self.act(super::Action::Dispatch(Box::new(request)));
+    pub(crate) fn dispatch_elsewhere(
+        &mut self,
+        repo_key: &str,
+        request: super::DispatchRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let branch = request.branch.clone();
+        let Some(repo) = self.repos.iter_mut().find(|repo| repo.key == repo_key) else {
+            return;
+        };
+        let taken = repo
+            .service
+            .as_ref()
+            .is_some_and(|service| service.act(super::Action::Dispatch(Box::new(request))));
+        if taken {
+            repo.record_attempted_branch(branch);
+        } else {
+            repo.pending_dispatches = repo.pending_dispatches.saturating_sub(1);
+            self.notice = Some(Notice {
+                outcome: Err(Arc::new(super::Error::Busy)),
+                dispatch: true,
+            });
+            cx.notify();
+        }
     }
 
     pub(crate) fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
@@ -879,6 +924,7 @@ impl OrchestratorView {
             None => {
                 self.notice = Some(Notice {
                     outcome: Err(Arc::new(super::Error::NothingToOpen)),
+                    dispatch: false,
                 });
                 cx.notify();
             }
