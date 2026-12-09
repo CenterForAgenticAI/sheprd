@@ -107,6 +107,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         config_load_revision: 0,
         git: Default::default(),
         git_anchor: Default::default(),
+        nav_history: Default::default(),
         deliveries: Default::default(),
         details_position: Default::default(),
         terminal_notes: Default::default(),

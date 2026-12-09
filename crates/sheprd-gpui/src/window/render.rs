@@ -26,6 +26,7 @@ impl Render for SheprdWindow {
         self.chat_turns.next_frame();
         self.restore_menu_focus(window, cx);
         self.leave_vanished_region(window, cx);
+        self.observe_nav_history(Some(window), cx);
         self.sync_backdrop(window, cx);
         self.tick_chrome(window, cx);
         self.tick_menu_appear(window);

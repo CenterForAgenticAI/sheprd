@@ -184,6 +184,7 @@ pub(crate) struct MenuState {
     pub(crate) core: Option<crate::core_terminals::menu::CoreMenu>,
     pub(crate) tab: Option<crate::tab_menu::TabMenu>,
     pub(crate) group: Option<crate::group_menu::GroupMenu>,
+    pub(crate) history: Option<crate::window::history::HistoryMenu>,
     pub(crate) host: Option<super::devices::HostMenu>,
     pub(crate) pane: Option<crate::pane_menu::PaneMenu>,
     /// The new worktree dialog's tabs and the GitHub listing behind them.
@@ -500,6 +501,7 @@ impl MenuState {
             tab: None,
             core: None,
             group: None,
+            history: None,
             host: None,
             pane: None,
             worktree: None,
@@ -553,6 +555,7 @@ impl MenuState {
         self.tab = None;
         self.core = None;
         self.group = None;
+        self.history = None;
         self.host = None;
         self.pane = None;
         self.github_selected = None;

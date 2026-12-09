@@ -330,6 +330,7 @@ impl SheprdWindow {
         {
             cx.notify();
         }
+        self.observe_nav_history(Some(window), cx);
         let views: Vec<((TabId, TerminalId), Entity<CoreTerminalView>)> = self
             .core_terminals
             .views

@@ -66,7 +66,7 @@ mod workspaces;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use attention::forget_pending_posts;
 pub(crate) use checkouts::CachedCheckouts;

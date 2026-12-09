@@ -456,13 +456,27 @@ impl SheprdWindow {
                 let forwards = page == Page::Host && self.host_menu_lists_forwards();
                 if matches!(
                     page,
-                    Page::Tab | Page::Pane | Page::Group | Page::Host | Page::CoreMenu
+                    Page::Tab
+                        | Page::Pane
+                        | Page::Group
+                        | Page::NavigationHistory
+                        | Page::Host
+                        | Page::CoreMenu
                 ) && !forwards
                 {
-                    let least = if page == Page::Group { 240. } else { 180. };
+                    let least = if matches!(page, Page::Group | Page::NavigationHistory) {
+                        240.
+                    } else {
+                        180.
+                    };
+                    let most = if page == Page::NavigationHistory {
+                        room.min(px(360.))
+                    } else {
+                        room
+                    };
                     return panel
                         .min_w(px(least).min(room))
-                        .max_w(room)
+                        .max_w(most)
                         .max_h((viewport.height - px(24.)).max(px(0.)));
                 }
                 panel
@@ -762,6 +776,8 @@ impl SheprdWindow {
             panel = panel.child(self.render_tab_menu(cx));
         } else if page == Page::Group {
             panel = self.render_group_menu(panel, cx);
+        } else if page == Page::NavigationHistory {
+            panel = self.render_navigation_history_menu(panel, cx);
         } else if page == Page::MovePane {
             panel = self.render_move_picker(panel, cx);
         } else if matches!(

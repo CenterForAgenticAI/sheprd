@@ -46,16 +46,22 @@ fn split_history<'a>(
                     pane
                 })
                 .collect();
-            let endpoint = &mut view.endpoints[0];
+            view.nav_history.clear();
             for pane in ["a", "b", "c"] {
                 shown.focused_pane_id = Some(pane.into());
-                endpoint.history.observe(Some(&shown), false);
+                let snapshot = Arc::new(shown.clone());
+                view.live.snapshot = Some(snapshot.clone());
+                view.endpoints[0].live.snapshot = Some(snapshot);
+                view.observe_nav_history(None, cx);
             }
-            endpoint.history.begin(1);
+            view.nav_history.begin(1, None);
             shown.focused_pane_id = Some("b".into());
-            endpoint.history.observe(Some(&shown), false);
+            let snapshot = Arc::new(shown.clone());
+            view.live.snapshot = Some(snapshot.clone());
+            view.endpoints[0].live.snapshot = Some(snapshot);
+            view.observe_nav_history(None, cx);
             view.live.surface = Some(surface(&shown, "b"));
-            view.live.snapshot = Some(Arc::new(shown.clone()));
+            let endpoint = &mut view.endpoints[0];
             let mut connection = ConnectionBridge::new(endpoint.connection.target.clone());
             connection.handle = Some(active_peer.client.handle.clone());
             endpoint.trade_connection(&mut connection, &mut view.live.clone());
@@ -114,22 +120,41 @@ fn navigation_click(cx: &mut TestAppContext, step: Step) {
 
         // Land the requested step, then return to B. Both sides of the
         // original trail must still be available, including C after Back.
-        view.update(cx, |view, _| {
+        view.update(cx, |view, cx| {
             let mut shown = (**view.live.snapshot.as_ref().unwrap()).clone();
-            let history = &mut view.endpoints[0].history;
             shown.focused_pane_id = Some(destination.into());
-            history.observe(Some(&shown), false);
+            let snapshot = Arc::new(shown.clone());
+            view.live.snapshot = Some(snapshot.clone());
+            view.endpoints[0].live.snapshot = Some(snapshot);
+            view.observe_nav_history(None, cx);
             let opposite = match step {
                 Step::Back => Step::Forward,
                 Step::Forward => Step::Back,
             };
-            let (index, pane) = history.peek(opposite, &shown).unwrap();
-            assert_eq!(pane, "b");
-            history.begin(index);
+            let current = view.current_stop(None, cx);
+            let (index, stop) = view
+                .nav_history
+                .peek(opposite, current.as_ref(), |s| view.stop_reachable(s, cx))
+                .unwrap();
+            assert!(matches!(
+                stop,
+                crate::window::history::Stop::HerdrPane { pane, .. } if pane == "b"
+            ));
+            view.nav_history.begin(index, None);
             shown.focused_pane_id = Some("b".into());
-            history.observe(Some(&shown), false);
-            assert_eq!(history.peek(Step::Back, &shown), Some((0, "a")));
-            assert_eq!(history.peek(Step::Forward, &shown), Some((2, "c")));
+            let snapshot = Arc::new(shown.clone());
+            view.live.snapshot = Some(snapshot.clone());
+            view.endpoints[0].live.snapshot = Some(snapshot);
+            view.observe_nav_history(None, cx);
+            let current = view.current_stop(None, cx);
+            assert!(matches!(
+                view.nav_history.peek(Step::Back, current.as_ref(), |s| view.stop_reachable(s, cx)),
+                Some((0, crate::window::history::Stop::HerdrPane { pane, .. })) if pane == "a"
+            ));
+            assert!(matches!(
+                view.nav_history.peek(Step::Forward, current.as_ref(), |s| view.stop_reachable(s, cx)),
+                Some((2, crate::window::history::Stop::HerdrPane { pane, .. })) if pane == "c"
+            ));
         });
     }
 }
@@ -148,11 +173,10 @@ fn titlebar_forward_keeps_the_active_group_and_destination(cx: &mut TestAppConte
 fn disabled_navigation_does_not_activate_a_group_but_its_terminal_does(cx: &mut TestAppContext) {
     let (view, cx, _peer, _parked_peer) = split_history(cx, None);
     view.update(cx, |view, cx| {
-        let endpoint = &mut view.endpoints[0];
-        endpoint.history = Default::default();
-        endpoint.sync_live();
-        assert!(!view.can_travel(Step::Back));
-        assert!(!view.can_travel(Step::Forward));
+        view.nav_history.clear();
+        view.endpoints[0].sync_live();
+        assert!(!view.can_travel(Step::Back, cx));
+        assert!(!view.can_travel(Step::Forward, cx));
         cx.notify();
     });
     draw(cx);
@@ -160,11 +184,11 @@ fn disabled_navigation_does_not_activate_a_group_but_its_terminal_does(cx: &mut 
     for selector in ["titlebar-back", "titlebar-forward"] {
         let button = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(button.center(), Modifiers::default());
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             assert_eq!(view.active_group(), active);
             assert_eq!(view.primary_group(), active);
-            assert!(!view.can_travel(Step::Back));
-            assert!(!view.can_travel(Step::Forward));
+            assert!(!view.can_travel(Step::Back, cx));
+            assert!(!view.can_travel(Step::Forward, cx));
         });
     }
     let terminal = cx.debug_bounds("parked-terminal").unwrap();

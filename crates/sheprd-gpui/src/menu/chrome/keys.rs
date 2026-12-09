@@ -242,6 +242,10 @@ impl SheprdWindow {
             self.group_menu_key(event, window, cx);
             return;
         }
+        if self.menu.page == Some(Page::NavigationHistory) {
+            self.navigation_history_menu_key(event, window, cx);
+            return;
+        }
         if matches!(
             self.menu.page,
             Some(

@@ -171,47 +171,6 @@ impl SheprdWindow {
         self.dispatch_navigation(target, cx)
     }
 
-    /// Back or Forward along the selected endpoint's focus trail. The trail
-    /// remembers the step only once its request is queued, so a press while
-    /// an earlier one is still landing leaves that one in charge.
-    pub(crate) fn travel(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        // A pane a section opened goes back to that section first.
-        if step == Step::Back
-            && self.activity_section().is_none()
-            && let Some(panel) = self.activity.return_to
-        {
-            self.show_activity_panel(panel, window, cx);
-            return;
-        }
-        let Some(snapshot) = self.live.snapshot.clone() else {
-            return;
-        };
-        let Some((index, pane)) = self.endpoints[self.selected_endpoint]
-            .history
-            .peek(step, &snapshot)
-            .map(|(index, pane)| (index, pane.to_owned()))
-        else {
-            return;
-        };
-        if self.navigate(NavigationTarget::Pane(&pane), cx) {
-            self.endpoints[self.selected_endpoint].history.begin(index);
-        }
-    }
-
-    pub(crate) fn can_travel(&self, step: Step) -> bool {
-        if step == Step::Back
-            && self.activity_section().is_none()
-            && self.activity.return_to.is_some()
-        {
-            return true;
-        }
-        self.live.snapshot.as_deref().is_some_and(|snapshot| {
-            self.endpoints[self.selected_endpoint]
-                .history
-                .can(step, snapshot)
-        })
-    }
-
     /// Complete an accepted navigation even if its context menu has since opened.
     #[track_caller]
     pub(crate) fn dispatch_navigation(
@@ -367,9 +326,12 @@ impl SheprdWindow {
             self.input_probe.actions += 1;
         }
         self.observe_recent_focus(window, cx);
-        if self.core_pane_command(command, window, cx)
-            || self.core_history_command(command, window, cx)
-        {
+        self.observe_nav_history(Some(window), cx);
+        if self.core_pane_command(command, window, cx) {
+            self.observe_nav_history(Some(window), cx);
+            return;
+        }
+        if self.core_history_command(command, window, cx) {
             return;
         }
         // A workspace the app keeps has no Herdr 1 panes: a pane command no
@@ -825,9 +787,6 @@ impl SheprdWindow {
                     _ => Step::Forward,
                 };
                 self.travel(step, window, cx);
-                if self.activity_section().is_none() {
-                    window.focus(&self.focus, cx);
-                }
                 return;
             }
             Command::PreviousWorkspace
