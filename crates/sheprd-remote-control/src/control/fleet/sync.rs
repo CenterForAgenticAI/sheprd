@@ -10,10 +10,19 @@ use super::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 
+pub use super::sync_checkpoint::{
+    Checkpoint, DecodedCheckpoint, MAX_CHECKPOINT_ADMISSIONS, MAX_CHECKPOINT_HOST_REMOVALS,
+    MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS, MAX_LINK_OP_BYTES, admits_with_evidence,
+};
+
 /// The most operation bytes one answer carries before saying `more`.
 pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
-/// The largest `fleet apply` request read.
-pub const MAX_REQUEST_BYTES: usize = 2 * MAX_ANSWER_BYTES + 64 * 1024;
+/// Base64url headroom for a single pruned checkpoint snapshot (`op` + `state`
+/// + retained admission/link/rotation proofs; stays inside `MAX_FRAME_SIZE`).
+const MAX_CHECKPOINT_WIRE_BYTES: usize = super::MAX_STATE / 3 * 4 + 4 * 1024 * 1024;
+/// The largest `fleet apply` request or answer read, including a checkpoint
+/// snapshot when a peer catches up from a pruned log.
+pub const MAX_REQUEST_BYTES: usize = MAX_CHECKPOINT_WIRE_BYTES + 2 * MAX_ANSWER_BYTES + 64 * 1024;
 /// The most heads one phone `/api/v2/fleet/sync` request may name.
 pub const MAX_HEADS: usize = 64;
 /// The most heads one daemon `fleet apply` request or desktop [`Frontier`]
@@ -44,6 +53,10 @@ pub struct Apply {
     pub heads: Vec<String>,
     #[serde(default)]
     pub ops: Vec<String>,
+    /// Pruned checkpoint snapshot, when the sender's log is pruned past the
+    /// receiver's known heads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Box<Checkpoint>>,
     /// A fresh random value the answering computer signs with its
     /// certificate authority ([`Proof`]), so the caller knows it is a host
     /// the fleet holds before sending it anything.
@@ -113,6 +126,10 @@ pub struct Applied {
     /// negotiation with divergent peers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub locators: Vec<String>,
+    /// Pruned checkpoint snapshot, sent when this log is pruned to a
+    /// checkpoint and the caller named no operation held here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<Box<Checkpoint>>,
 }
 
 /// What a computer answering a `fleet apply` signs: the domain, the
@@ -189,14 +206,40 @@ impl Apply {
     pub fn ops(&self) -> Result<Vec<Op>> {
         decode_ops(&self.ops)
     }
+
+    /// The checkpoint snapshot, read when present.
+    pub fn checkpoint(&self) -> Result<Option<(Op, Vec<u8>)>> {
+        self.checkpoint
+            .as_deref()
+            .map(Checkpoint::decode)
+            .transpose()
+    }
+
+    /// The checkpoint snapshot and any retained proofs, read when present.
+    pub fn checkpoint_with_admissions(&self) -> Result<Option<DecodedCheckpoint>> {
+        self.checkpoint
+            .as_deref()
+            .map(Checkpoint::decode_full)
+            .transpose()
+    }
 }
 
 /// The answer to `apply` from `log`: its heads and what the caller lacks.
 #[must_use]
 pub fn answer(log: &Log, caller_heads: &[OpId], refused: usize) -> Applied {
     let mut ops = Vec::new();
-    let mut bytes = 0;
+    let mut bytes = 0usize;
     let mut more = false;
+    let checkpoint = if log.needs_checkpoint_for(caller_heads) {
+        if let Ok(Some((cp, raw_bytes))) = Checkpoint::encode_from_log(log) {
+            bytes = bytes.saturating_add(raw_bytes);
+            Some(Box::new(cp))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     for op in log.missing_for(caller_heads) {
         let encoded = op.encode();
         if bytes + encoded.len() > MAX_ANSWER_BYTES {
@@ -220,6 +263,7 @@ pub fn answer(log: &Log, caller_heads: &[OpId], refused: usize) -> Applied {
             .iter()
             .map(ToString::to_string)
             .collect(),
+        checkpoint,
     }
 }
 
@@ -249,6 +293,20 @@ impl PageFrontier {
             })
             .collect();
         self.record_ops(&ops);
+    }
+
+    /// Records a checkpoint snapshot's root id into the page frontier so the
+    /// next request's `heads` includes it.
+    pub fn record_checkpoint(&mut self, checkpoint: Option<&Checkpoint>) {
+        if let Some(id) = Frontier::summarize_checkpoint(checkpoint)
+            && !self.tips.contains(&id)
+        {
+            self.tips.push(id);
+            if self.tips.len() > MAX_LOCATORS {
+                let drop = self.tips.len() - MAX_LOCATORS;
+                self.tips.drain(..drop);
+            }
+        }
     }
 
     /// Records decoded operations from one exchanged page.
@@ -392,6 +450,28 @@ impl Frontier {
             summary.push((op.id(), op.parents().to_vec()));
         }
         PageSummary { ops: summary }
+    }
+
+    /// Extracts the checkpoint operation id before the checkpoint is moved
+    /// into a daemon `Apply` request.
+    #[must_use]
+    pub fn summarize_checkpoint(checkpoint: Option<&Checkpoint>) -> Option<OpId> {
+        let checkpoint = checkpoint?;
+        let bytes = URL_SAFE_NO_PAD.decode(&checkpoint.op).ok()?;
+        let op = Op::decode(&bytes).ok()?;
+        Some(op.id())
+    }
+
+    /// Records a verified checkpoint root id in the frontier, returning `true`
+    /// when it was not already seen in this exchange.
+    pub fn advance_checkpoint(&mut self, id: OpId) -> bool {
+        if self.seen.contains(&id) || self.seen.len() >= MAX_FRONTIER_SEEN {
+            return false;
+        }
+        self.seen.insert(id);
+        self.heads.insert(id);
+        self.trim_heads();
+        true
     }
 
     /// Adds hex head ids that have not already been observed and superseded
@@ -564,6 +644,9 @@ pub enum Ask {
     /// What the removed `host`, whose heads are `heads`, lacks of its
     /// removal ([`removal_for`]), as an [`Answer::Applied`].
     RemovalFor { host: String, heads: Vec<String> },
+    /// Signs a checkpoint covering the current log and prunes superseded
+    /// history (`sheprd-remote-control fleet checkpoint`).
+    Checkpoint,
 }
 
 /// What the daemon answers.
@@ -602,6 +685,11 @@ pub enum Answer {
     },
     Joins {
         joins: Vec<Join>,
+    },
+    /// [`Ask::Checkpoint`]'s answer: whether the log was pruned to a new
+    /// checkpoint (`false` when already pruned with no operations to compact).
+    Checkpoint {
+        pruned: bool,
     },
 }
 
