@@ -7,6 +7,7 @@ mod diagnostics;
 mod diagrams;
 mod history;
 mod input;
+mod origin_pull;
 mod remeasure;
 mod retry;
 mod room;
@@ -665,6 +666,8 @@ pub(crate) struct Chats {
     /// Stream epochs already offered the opt-in policy. Kept across detach
     /// and reconnect so a later manual toggle wins for that session.
     auto_accepted: HashSet<uuid::Uuid>,
+    /// Stream epochs already asked to list their checkout's pull request.
+    origin_pulls: HashSet<uuid::Uuid>,
     /// New terminal agents `[chat] auto_convert` moves into chats.
     pub(crate) auto_convert: super::auto_convert::Tracker,
     /// The brief of the chat being started by the call in progress; set

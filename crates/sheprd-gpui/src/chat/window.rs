@@ -174,6 +174,29 @@ impl SheprdWindow {
         );
         self.settle_chat_modes(cx);
         changed |= self.chats.auto_accept(self.config.chat.auto_accept);
+        // A chat in a checkout made for a pull request lists it at once:
+        // its Herdr workspace's folder answers before its session reports one.
+        if let Some(endpoint) = self.endpoints.get(self.selected_endpoint) {
+            let origins = &self.worktree_origins;
+            let snapshot = self.live.snapshot.as_deref();
+            let workspace_cwd = |pane_id: &str| {
+                let snapshot = snapshot?;
+                let pane = snapshot.panes.iter().find(|pane| pane.pane_id == pane_id)?;
+                snapshot
+                    .workspaces
+                    .iter()
+                    .find(|workspace| workspace.workspace_id == pane.workspace_id)
+                    .map(|workspace| workspace.new_workspace_cwd.as_str())
+            };
+            changed |= self.chats.list_origin_pulls(|pane_id, cwd| {
+                [workspace_cwd(pane_id), cwd]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|cwd| origins.get(&endpoint.id, cwd))
+                    .filter(|saved| saved.kind == crate::repo_items::Kind::PullRequest)
+                    .map(|saved| saved.url.clone())
+            });
+        }
         // Observed panes, whether a discovered agent or a `[chat.mirrors]`
         // entry, take their status from the daemon; live chats ignore it.
         for pane in self.chats.panes_mut() {
