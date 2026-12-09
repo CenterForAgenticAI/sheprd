@@ -469,7 +469,10 @@ For a person with one phone, or whose devices are all lost at once:
 
 Sheprd on a computer keeps a vault managed the same way (Decided): same
 records, scopes, delivery records, audit, rotation, and sync, in the
-app's Settings > Vault.
+app's Settings > Vault. One difference, for safety: a desktop adds or
+changes only secrets kept for itself, and any change it makes reaches the
+phones as a proposal they confirm with a tap (Applying). Secrets for
+other computers are added on a phone.
 
 - **Storage.** A `vault` module in `sheprd-credentials`: sealed records in
   the app's state directory (`0600`), the vault key in the platform store.
