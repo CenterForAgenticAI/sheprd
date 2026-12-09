@@ -13,11 +13,12 @@
 mod mux;
 mod stderr;
 
-pub(super) use mux::multiplexed;
+pub(super) use mux::{multiplexed, prewarm as prewarm_mux};
 
 use super::{Error, MAX_EVENTS, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
-    ClientKind, ClientMessage, Cursor, REVISION, ServerMessage, VERSION, read_frame, write_frame,
+    ClientKind, ClientMessage, Cursor, REVISION, ServerMessage, VERSION, mux::Priority, read_frame,
+    write_frame,
 };
 use sheprd_client::private_endpoint::Connection;
 
@@ -28,7 +29,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
     },
     thread,
@@ -237,15 +238,56 @@ pub(crate) struct Link {
     socket: Arc<Socket>,
 }
 
-/// The connection's closer, kept so dropping the link closes it at once: the
-/// threads end on their own, and nothing joins them.
-#[derive(Default)]
+/// The connection's closer and stream priority, kept so dropping the link
+/// closes it at once and changing pane focus updates the mux priority without
+/// waiting for I/O.
 struct Socket {
     closed: AtomicBool,
     closer: Mutex<Option<Closer>>,
+    priority: AtomicU8,
+}
+
+impl Default for Socket {
+    fn default() -> Self {
+        Self {
+            closed: AtomicBool::new(false),
+            closer: Mutex::new(None),
+            priority: AtomicU8::new(priority_byte(Priority::Background)),
+        }
+    }
+}
+
+fn priority_byte(priority: Priority) -> u8 {
+    match priority {
+        Priority::Background => 0,
+        Priority::High => 1,
+    }
+}
+
+fn priority_from_byte(byte: u8) -> Priority {
+    match byte {
+        1 => Priority::High,
+        _ => Priority::Background,
+    }
 }
 
 impl Socket {
+    fn priority(&self) -> Priority {
+        priority_from_byte(self.priority.load(Ordering::Acquire))
+    }
+
+    /// Updates the desired stream priority, forwarding immediately if the
+    /// multiplexed stream is already open. Never blocks on I/O.
+    fn set_priority(&self, priority: Priority) {
+        self.priority
+            .store(priority_byte(priority), Ordering::SeqCst);
+        if let Ok(slot) = self.closer.try_lock()
+            && let Some(Closer::Stream(stream)) = slot.as_ref()
+        {
+            stream.set_priority(priority);
+        }
+    }
+
     /// Keeps `closer`, closing at once if the link was dropped while it
     /// connected. The flag is read after the store, so a close that missed
     /// the connection is seen here.
@@ -254,6 +296,9 @@ impl Socket {
             && let Ok(mut slot) = self.closer.lock()
         {
             *slot = Some(clone);
+        }
+        if let Closer::Stream(stream) = closer {
+            stream.set_priority(self.priority());
         }
         if self.closed.load(Ordering::SeqCst) {
             closer.close();
@@ -332,6 +377,16 @@ impl Link {
     /// Queues `message` for the writer without waiting.
     pub(crate) fn send(&self, message: ClientMessage) -> Result<()> {
         self.commands.try_send(message)
+    }
+
+    /// Updates this link's multiplexed stream priority without waiting for I/O.
+    pub(crate) fn set_priority(&self, priority: Priority) {
+        self.socket.set_priority(priority);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn priority(&self) -> Priority {
+        self.socket.priority()
     }
 
     /// Takes at most `budget` messages, and the reason the connection ended
@@ -446,7 +501,7 @@ fn run(
     }
     if let Dial::Mux(host, endpoint) = dial {
         let asked = Instant::now();
-        let report = mux::open(&host, &endpoint);
+        let report = mux::open_with_priority(&host, &endpoint, socket.priority());
         let stream_id = match &report.opened {
             mux::Opened::Stream(stream) => Some(stream.id()),
             _ => None,
@@ -575,12 +630,15 @@ fn serve(
                         );
                         None
                     }
-                    ServerMessage::Snapshot { transcript, .. } => Some(transcript.entries.len()),
+                    ServerMessage::Snapshot { transcript, .. } => {
+                        Some((false, transcript.entries.len()))
+                    }
+                    ServerMessage::DeltaSnapshot(delta) => Some((true, delta.entries.len())),
                     _ => None,
                 };
                 match events.try_send(message) {
                     Ok(()) => {
-                        if let Some(entries) = snapshot_info {
+                        if let Some((delta, entries)) = snapshot_info {
                             let snapshot_ms = super::millis_since(started);
                             let after_welcome_ms = welcome_at.map(super::millis_since);
                             if first_snapshot {
@@ -588,6 +646,7 @@ fn serve(
                                 tracing::info!(
                                     pane,
                                     stream_id,
+                                    delta,
                                     snapshot_ms,
                                     after_welcome_ms,
                                     read_ms = frame_ms,
@@ -599,6 +658,7 @@ fn serve(
                                 tracing::debug!(
                                     pane,
                                     stream_id,
+                                    delta,
                                     snapshot_ms,
                                     read_ms = frame_ms,
                                     bytes = frame_bytes,

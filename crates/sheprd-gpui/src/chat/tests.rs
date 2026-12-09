@@ -34,6 +34,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod delta_sync;
 #[cfg(feature = "diagram")]
 mod diagrams;
 mod discovery;
@@ -44,6 +45,7 @@ mod effects;
 mod embeds;
 mod empty;
 mod en_xa;
+mod fast_attach;
 mod feature;
 mod file_links;
 mod focus_landing;

@@ -94,6 +94,29 @@ impl Session {
         self.welcomed = false;
     }
 
+    /// Seeds the session with a cached transcript loaded from disk before the
+    /// live connection finishes handshaking. The session becomes `synced()` so
+    /// the view renders immediately, while remaining not `live()` until the
+    /// live link greets and replays from `cursor`.
+    pub(crate) fn seed_cached(&mut self, cursor: Cursor, transcript: Transcript) {
+        if self.snapshots > 0 {
+            return;
+        }
+        self.agent = transcript.agent.clone();
+        self.transcript = transcript;
+        self.cursor = Some(cursor);
+        self.revisions.clear();
+        self.snapshots = 1;
+        self.summary_revision += 1;
+        self.history_loaded = false;
+        self.history_state = if self.transcript.truncated {
+            HistoryState::Available
+        } else {
+            HistoryState::Complete
+        };
+        self.welcomed = false;
+    }
+
     /// The connection ended. After a change that did not fit, the next one
     /// asks for a snapshot; the transcript stays on screen meanwhile.
     pub(crate) fn lost(&mut self, error: &Error) {
@@ -378,6 +401,54 @@ impl Session {
                         HistoryState::Complete
                     };
                 }
+                Ok(true)
+            }
+            ServerMessage::DeltaSnapshot(delta) => {
+                let valid_base = self.cursor.is_some_and(|after| {
+                    after.epoch == delta.cursor.epoch
+                        && after.seq == delta.base_seq
+                        && delta.cursor.seq >= delta.base_seq
+                });
+                if !valid_base {
+                    return Err(Error::Stream {
+                        after: self.cursor,
+                        got: delta.cursor,
+                    });
+                }
+                let preserve_history =
+                    self.history_loaded || matches!(self.history_state, HistoryState::Loading(_));
+                let prev_last = self.transcript.entries.last().cloned();
+                self.transcript
+                    .apply_delta(&delta, preserve_history)
+                    .map_err(Error::Apply)?;
+                if !preserve_history && delta.truncated_before.is_some() {
+                    let entries = &self.transcript.entries;
+                    self.revisions
+                        .retain(|id, _| entries.binary_search_by_key(id, |entry| entry.id).is_ok());
+                }
+                self.revision += 1;
+                for entry in &delta.entries {
+                    if self
+                        .transcript
+                        .entries
+                        .binary_search_by_key(&entry.id, |existing| existing.id)
+                        .is_ok()
+                    {
+                        self.revisions.insert(entry.id, self.revision);
+                    }
+                }
+                self.summary_revision += 1;
+                self.tail_changed |= prev_last.as_ref() != self.transcript.entries.last();
+                self.last_activity_ms = (self.transcript.status
+                    == sheprd_chat_protocol::Status::Working)
+                    .then(super::now_ms);
+                if !preserve_history
+                    && self.transcript.truncated
+                    && self.history_state == HistoryState::Complete
+                {
+                    self.history_state = HistoryState::Available;
+                }
+                self.cursor = Some(delta.cursor);
                 Ok(true)
             }
             ServerMessage::Change { change, cursor } => {

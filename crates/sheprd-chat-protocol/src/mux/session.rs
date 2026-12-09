@@ -1,6 +1,7 @@
 //! One side of a multiplexed connection: its streams, the frames waiting to
 //! go out, and the credit each stream may still send. The state's lock is
-//! never held across I/O, so a stream closes from any thread at once.
+//! never held across I/O or payload compression, so a stream closes or changes
+//! priority from any thread at once.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -9,7 +10,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{CloseReason, Error, Frame, Hello, MAX_DATA, MAX_STREAMS, Result, StreamId, WINDOW};
+use super::{
+    CloseReason, Error, Features, Frame, Hello, MAX_DATA, MAX_STREAMS, Priority, Result, StreamId,
+    VERSION, VERSION_V1, WINDOW,
+    frame::{DATA_COMPRESSED, SET_PRIORITY, compress_payload, decompress_payload},
+    queue::{Out, OutQueue},
+};
 use crate::EndpointId;
 
 /// One side of a multiplexed connection. Clones share it.
@@ -40,10 +46,11 @@ enum Role {
 struct State {
     role: Role,
     streams: HashMap<StreamId, Entry>,
-    /// Frames to send, in order, costing `queued` bytes in all. A peer that
-    /// stops reading would let replies and closed streams' data pile up,
-    /// so past [`State::max_queued`] the connection ends instead.
-    out: VecDeque<Out>,
+    /// Frames to send, prioritized by control / high / background, costing
+    /// `queued` bytes in all. A peer that stops reading would let replies and
+    /// closed streams' data pile up, so past [`State::max_queued`] the
+    /// connection ends instead.
+    out: OutQueue,
     queued: usize,
     /// Streams the client opened that the host has not taken yet.
     accepted: VecDeque<(StreamId, EndpointId)>,
@@ -51,6 +58,8 @@ struct State {
     last_id: StreamId,
     /// The most streams open at once: the host's, as its greeting says.
     max_streams: usize,
+    /// Capabilities negotiated for this connection (`Features::NONE` for v1).
+    features: Features,
     hello: Option<Hello>,
     ended: Option<End>,
     /// Since when no stream has been open.
@@ -64,7 +73,6 @@ enum End {
     Failed,
 }
 
-#[derive(Default)]
 struct Entry {
     inbound: VecDeque<u8>,
     /// Bytes this side may still send.
@@ -74,18 +82,28 @@ struct Entry {
     /// Bytes read that a queued grant will return.
     grant: u32,
     granting: bool,
+    /// Outbound scheduling priority for this stream's data frames.
+    priority: Priority,
     /// Set once the peer closed the stream.
     remote: Option<CloseReason>,
 }
 
-enum Out {
-    Frame(Frame),
-    /// The stream's pending grant, read when it is sent.
-    Grant(StreamId),
+impl Default for Entry {
+    fn default() -> Self {
+        Self {
+            inbound: VecDeque::new(),
+            credit: 0,
+            outstanding: 0,
+            grant: 0,
+            granting: false,
+            priority: Priority::High,
+            remote: None,
+        }
+    }
 }
 
 /// Room in a connection's queue for frames other than data, beyond every
-/// stream's window: opens, grants, closes, and refusals.
+/// stream's window: opens, grants, closes, priority updates, and refusals.
 const MAX_CONTROL: usize = 64 * 1024;
 /// Consumed bytes accumulated before returning a `Credit` frame. Batching at
 /// a quarter of [`WINDOW`] avoids sending a control frame for every small read
@@ -94,51 +112,57 @@ const CREDIT_THRESHOLD: u32 = WINDOW / 4;
 /// Read buffer size for the multiplexed byte stream.
 const READ_BUFFER: usize = 64 * 1024;
 
-impl Out {
-    /// Its bytes on the wire, which is what it holds while queued.
-    fn cost(&self) -> usize {
-        match self {
-            Self::Frame(frame) => Self::cost_of(frame),
-            Self::Grant(_) => HEADER + 4,
-        }
-    }
-
-    fn cost_of(frame: &Frame) -> usize {
-        HEADER
-            + match frame {
-                Frame::Hello(_) => 16,
-                Frame::Open { .. } => 32,
-                Frame::Data { bytes, .. } => bytes.len(),
-                Frame::Credit { .. } => 4,
-                Frame::Close { .. } => 1,
-            }
-    }
-}
-
-/// A frame's kind, stream, and length.
-const HEADER: usize = 9;
-
 impl Mux {
-    /// The client side: it opens streams once the host greets.
+    /// The client side: it opens streams once the host greets. Automatically
+    /// negotiates v2 capabilities if the host advertises them, or runs in v1
+    /// compatibility mode against older hosts.
     pub fn client() -> Self {
-        Self::new(Role::Client, MAX_STREAMS, None)
+        Self::new(Role::Client, MAX_STREAMS, Features::NONE, None)
     }
 
-    /// The host side, carrying at most `max_streams` streams; its greeting
-    /// is the first frame it sends.
+    /// The host side (v2 with all supported capabilities), carrying at most
+    /// `max_streams` streams; its greeting is the first frame it sends.
     pub fn host(max_streams: usize) -> Self {
-        Self::new(Role::Host, max_streams, Some(Frame::hello(max_streams)))
+        Self::host_with_features(max_streams, Features::ALL)
     }
 
-    fn new(role: Role, max_streams: usize, greeting: Option<Frame>) -> Self {
+    /// The host side in v1 compatibility mode (16-byte greeting, no priority
+    /// frames or compression) for older clients.
+    pub fn host_v1(max_streams: usize) -> Self {
+        Self::new(
+            Role::Host,
+            max_streams,
+            Features::NONE,
+            Some(Frame::hello_v1(max_streams)),
+        )
+    }
+
+    /// The host side advertising an explicit v2 capability subset.
+    pub fn host_with_features(max_streams: usize, features: Features) -> Self {
+        let features = features.intersect(Features::ALL);
+        Self::new(
+            Role::Host,
+            max_streams,
+            features,
+            Some(Frame::hello_with(VERSION, max_streams, features)),
+        )
+    }
+
+    fn new(role: Role, max_streams: usize, features: Features, greeting: Option<Frame>) -> Self {
+        let mut out = OutQueue::default();
+        let queued = greeting.as_ref().map_or(0, Out::cost_of);
+        if let Some(frame) = greeting {
+            out.push_control(Out::Frame(frame));
+        }
         let state = State {
             role,
             streams: HashMap::new(),
-            queued: greeting.as_ref().map_or(0, Out::cost_of),
-            out: greeting.map(Out::Frame).into_iter().collect(),
+            queued,
+            out,
             accepted: VecDeque::new(),
             last_id: 0,
             max_streams,
+            features,
             hello: None,
             ended: None,
             idle_since: Some(Instant::now()),
@@ -151,31 +175,49 @@ impl Mux {
         }
     }
 
+    /// Capabilities negotiated for this connection (`Features::NONE` for v1).
+    pub fn negotiated_features(&self) -> Features {
+        self.shared.lock().features
+    }
+
     /// Writes queued frames to `writer` until the connection ends, flushing
-    /// whenever nothing more is queued.
+    /// whenever nothing more is queued. Compression runs outside the state
+    /// lock so streams never block on deflate work.
     pub fn send_loop(&self, mut writer: impl Write) -> Result<()> {
         let mut bytes = Vec::new();
         loop {
             bytes.clear();
-            let more = {
+            let (frame, compress, more) = {
                 let mut state = self.shared.lock();
-                loop {
+                let frame = loop {
                     if state.ended.is_some() {
                         return Ok(());
                     }
-                    match state.out.pop_front() {
+                    match state.out.pop_next() {
                         Some(out) => {
                             state.queued = state.queued.saturating_sub(out.cost());
                             if let Some(frame) = state.frame(out) {
-                                frame.encode(&mut bytes)?;
-                                break;
+                                break frame;
                             }
                         }
                         None => state = self.shared.wait(state),
                     }
-                }
-                !state.out.is_empty()
+                };
+                let compress = state.features.contains(Features::COMPRESSION);
+                let more = !state.out.is_empty();
+                (frame, compress, more)
             };
+            let frame = match frame {
+                Frame::Data { stream, bytes: raw } if compress => match compress_payload(&raw) {
+                    Some(compressed) => Frame::DataCompressed {
+                        stream,
+                        bytes: compressed,
+                    },
+                    None => Frame::Data { stream, bytes: raw },
+                },
+                other => other,
+            };
+            frame.encode(&mut bytes)?;
             let written = writer
                 .write_all(&bytes)
                 .and_then(|()| if more { Ok(()) } else { writer.flush() });
@@ -187,12 +229,25 @@ impl Mux {
     }
 
     /// Reads frames from `reader` and applies them until the peer closes or
-    /// breaks the protocol; either way the connection then ends.
+    /// breaks the protocol; either way the connection then ends. Decompression
+    /// runs outside the state lock.
     pub fn receive_loop(&self, reader: impl Read) -> Result<()> {
         let mut reader = io::BufReader::with_capacity(READ_BUFFER, reader);
         let result = loop {
             match Frame::read_from(&mut reader) {
                 Ok(Some(frame)) => {
+                    let frame = match frame {
+                        Frame::DataCompressed { stream, bytes } => {
+                            if !self.shared.lock().features.contains(Features::COMPRESSION) {
+                                break Err(Error::Unexpected(DATA_COMPRESSED));
+                            }
+                            match decompress_payload(&bytes) {
+                                Ok(raw) => Frame::Data { stream, bytes: raw },
+                                Err(error) => break Err(error),
+                            }
+                        }
+                        other => other,
+                    };
                     if let Err(error) = self.apply(frame) {
                         break Err(error);
                     }
@@ -217,8 +272,14 @@ impl Mux {
                 if role != Role::Client || state.hello.is_some() {
                     return Err(Error::Unexpected(1));
                 }
-                if hello.version != super::VERSION {
-                    return Err(Error::Version(hello.version));
+                match hello.version {
+                    VERSION_V1 => {
+                        state.features = Features::NONE;
+                    }
+                    VERSION => {
+                        state.features = hello.features.intersect(Features::ALL);
+                    }
+                    other => return Err(Error::Version(other)),
                 }
                 state.max_streams = state.max_streams.min(hello.max_streams as usize);
                 state.hello = Some(hello);
@@ -236,11 +297,11 @@ impl Mux {
                         stream,
                         reason: CloseReason::Limit,
                     });
-                    if !state.queue(refusal) {
+                    if !state.queue_control(refusal) {
                         return Err(Error::Backlog);
                     }
                 } else {
-                    state.add(stream);
+                    state.add(stream, Priority::High);
                     state.accepted.push_back((stream, endpoint));
                 }
             }
@@ -257,6 +318,9 @@ impl Mux {
                     _ => return Err(Error::Credit(stream)),
                 }
             }
+            Frame::DataCompressed { .. } => {
+                return Err(Error::Unexpected(DATA_COMPRESSED));
+            }
             Frame::Credit { stream, bytes } => {
                 let Some(entry) = state.streams.get_mut(&stream) else {
                     return Ok(());
@@ -269,6 +333,17 @@ impl Mux {
             Frame::Close { stream, reason } => {
                 if let Some(entry) = state.streams.get_mut(&stream) {
                     entry.remote.get_or_insert(reason);
+                }
+            }
+            Frame::SetPriority { stream, priority } => {
+                if role != Role::Host || !state.features.contains(Features::PRIORITY) {
+                    return Err(Error::Unexpected(SET_PRIORITY));
+                }
+                if let Some(entry) = state.streams.get_mut(&stream)
+                    && entry.priority != priority
+                {
+                    entry.priority = priority;
+                    state.out.reprioritize(stream, priority);
                 }
             }
         }
@@ -298,8 +373,15 @@ impl Mux {
         }
     }
 
-    /// Opens a stream to the chat at `endpoint`; the client's side only.
+    /// Opens a stream to the chat at `endpoint` with [`Priority::High`]; the
+    /// client's side only.
     pub fn open(&self, endpoint: &EndpointId) -> Result<Stream> {
+        self.open_with_priority(endpoint, Priority::High)
+    }
+
+    /// Opens a stream to the chat at `endpoint` with an explicit initial
+    /// [`Priority`]; the client's side only.
+    pub fn open_with_priority(&self, endpoint: &EndpointId, priority: Priority) -> Result<Stream> {
         let mut state = self.shared.lock();
         if state.ended.is_some() {
             return Err(Error::Ended);
@@ -312,15 +394,28 @@ impl Mux {
         }
         let id = state.last_id.checked_add(1).ok_or(Error::Limit)?;
         state.last_id = id;
-        state.add(id);
+        state.add(id, priority);
         let opening = Out::Frame(Frame::Open {
             stream: id,
             endpoint: endpoint.clone(),
         });
-        if !state.queue(opening) {
+        if !state.queue_control(opening) {
             drop(state);
             self.shared.changed.notify_all();
             return Err(Error::Backlog);
+        }
+        // Host defaults newly accepted streams to `Priority::High`, so notify
+        // immediately when opening as `Background` on a priority-capable host.
+        if priority != Priority::High && state.features.contains(Features::PRIORITY) {
+            let set = Out::Frame(Frame::SetPriority {
+                stream: id,
+                priority,
+            });
+            if !state.queue_control(set) {
+                drop(state);
+                self.shared.changed.notify_all();
+                return Err(Error::Backlog);
+            }
         }
         drop(state);
         self.shared.changed.notify_all();
@@ -400,6 +495,7 @@ impl std::fmt::Debug for Mux {
         formatter
             .debug_struct("Mux")
             .field("streams", &state.streams.len())
+            .field("features", &state.features)
             .field("ended", &state.ended.is_some())
             .finish_non_exhaustive()
     }
@@ -415,16 +511,37 @@ impl std::fmt::Debug for Stream {
 }
 
 impl State {
-    /// Queues `out`, or ends the connection when it would pass
-    /// [`Self::max_queued`]; false then.
-    fn queue(&mut self, out: Out) -> bool {
-        let queued = self.queued.saturating_add(out.cost());
+    fn reserve(&mut self, cost: usize) -> bool {
+        let queued = self.queued.saturating_add(cost);
         if queued > self.max_queued() {
             self.finish(End::Failed);
             return false;
         }
         self.queued = queued;
-        self.out.push_back(out);
+        true
+    }
+
+    fn queue_control(&mut self, out: Out) -> bool {
+        if !self.reserve(out.cost()) {
+            return false;
+        }
+        self.out.push_control(out);
+        true
+    }
+
+    fn queue_data(&mut self, priority: Priority, out: Out) -> bool {
+        if !self.reserve(out.cost()) {
+            return false;
+        }
+        self.out.push_data(priority, out);
+        true
+    }
+
+    fn queue_close(&mut self, stream: StreamId, out: Out) -> bool {
+        if !self.reserve(out.cost()) {
+            return false;
+        }
+        self.out.push_close(stream, out);
         true
     }
 
@@ -444,12 +561,13 @@ impl State {
         self.accepted.clear();
     }
 
-    fn add(&mut self, id: StreamId) {
+    fn add(&mut self, id: StreamId, priority: Priority) {
         self.idle_since = None;
         self.streams.insert(
             id,
             Entry {
                 credit: WINDOW,
+                priority,
                 ..Entry::default()
             },
         );
@@ -493,6 +611,41 @@ impl Stream {
         self.id
     }
 
+    /// The stream's current scheduling priority.
+    pub fn priority(&self) -> Priority {
+        self.shared
+            .lock()
+            .streams
+            .get(&self.id)
+            .map_or(Priority::Background, |entry| entry.priority)
+    }
+
+    /// Updates this stream's scheduling priority on this side, and on the
+    /// client side notifies the host when [`Features::PRIORITY`] was
+    /// negotiated. Never blocks on I/O.
+    pub fn set_priority(&self, priority: Priority) {
+        let mut state = self.shared.lock();
+        let Some(entry) = state.streams.get_mut(&self.id) else {
+            return;
+        };
+        if entry.priority == priority {
+            return;
+        }
+        entry.priority = priority;
+        state.out.reprioritize(self.id, priority);
+        if state.role == Role::Client
+            && state.features.contains(Features::PRIORITY)
+            && state.ended.is_none()
+        {
+            state.queue_control(Out::Frame(Frame::SetPriority {
+                stream: self.id,
+                priority,
+            }));
+        }
+        drop(state);
+        self.shared.changed.notify_all();
+    }
+
     /// Closes the stream for every clone: reads end, writes fail, and the
     /// peer is told. Never waits for I/O.
     pub fn close(&self) {
@@ -506,10 +659,13 @@ impl Stream {
             return;
         };
         if entry.remote.is_none() && state.ended.is_none() {
-            state.queue(Out::Frame(Frame::Close {
-                stream: self.id,
-                reason,
-            }));
+            state.queue_close(
+                self.id,
+                Out::Frame(Frame::Close {
+                    stream: self.id,
+                    reason,
+                }),
+            );
         }
         if state.streams.is_empty() {
             state.idle_since = Some(Instant::now());
@@ -550,7 +706,7 @@ impl Read for Stream {
                     .saturating_add(u32::try_from(read).unwrap_or(u32::MAX));
                 if !entry.granting && entry.grant >= CREDIT_THRESHOLD && ended.is_none() {
                     entry.granting = true;
-                    state.queue(Out::Grant(self.id));
+                    state.queue_control(Out::Grant(self.id));
                     self.shared.changed.notify_all();
                 }
                 return Ok(read);
@@ -583,6 +739,7 @@ impl Write for Stream {
                 state = self.shared.wait(state);
                 continue;
             }
+            let priority = entry.priority;
             let len = buffer
                 .len()
                 .min(MAX_DATA)
@@ -592,18 +749,17 @@ impl Write for Stream {
             let chunk = &buffer[..len];
             // Coalesce with this stream's last queued data while it fits.
             let fits = state.queued.saturating_add(len) <= state.max_queued();
-            let queued = match state.out.back_mut() {
-                Some(Out::Frame(Frame::Data { stream, bytes }))
-                    if fits && *stream == self.id && bytes.len() + len <= MAX_DATA =>
-                {
-                    bytes.extend_from_slice(chunk);
-                    state.queued += len;
-                    true
-                }
-                _ => state.queue(Out::Frame(Frame::Data {
-                    stream: self.id,
-                    bytes: chunk.to_vec(),
-                })),
+            let queued = if fits && state.out.try_coalesce(self.id, priority, chunk) {
+                state.queued += len;
+                true
+            } else {
+                state.queue_data(
+                    priority,
+                    Out::Frame(Frame::Data {
+                        stream: self.id,
+                        bytes: chunk.to_vec(),
+                    }),
+                )
             };
             drop(state);
             self.shared.changed.notify_all();

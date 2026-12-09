@@ -534,6 +534,8 @@ pub(crate) struct SheprdWindow {
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
+    /// Where the person is, for pages agents elsewhere ask for.
+    pub(crate) viewer: crate::remote_browser::presence::Viewer,
     /// The window's width at its last render, which caps side panels.
     pub(crate) viewport_width: f32,
     /// Tells a sleep from the clocks, so connections are checked on waking.

@@ -37,6 +37,8 @@ chat-needs-input = Needs input
 # $count is how many windows show this chat.
 chat-watching = { $count } watching
 chat-reconnecting = Reconnecting…
+# Shown in the header while a rested or cached transcript catches up to live.
+chat-syncing = Syncing…
 chat-share = Share
 chat-sharing = Sharing
 chat-sharing-watching = Sharing · { $count } watching

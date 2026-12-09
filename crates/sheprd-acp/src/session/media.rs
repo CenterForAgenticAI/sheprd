@@ -4,13 +4,13 @@
 use std::collections::{HashMap, VecDeque};
 
 use sheprd_chat_protocol::{
-    Change, CommandId, Cursor, Entry, EntryId, EntryKind, Image, MAX_IMAGE_DATA, ServerMessage,
-    ToolContent, Transcript, VERSION,
+    Change, CommandId, Entry, EntryId, EntryKind, Image, MAX_IMAGE_DATA, ServerMessage,
+    ToolContent, Transcript,
     thread::{MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_ENTRIES, MAX_HISTORY_PAGE_MEDIA},
     valid_media_id,
 };
 
-use super::{Attach, CATCH_UP, ConnId, MAX_ENTRIES, Session, Subscriber, Update};
+use super::{ConnId, MAX_ENTRIES, Session, Update};
 
 /// Most total base64 bytes kept in the in-memory media lookup cache.
 const MAX_INDEX_BYTES: usize = 32 * 1024 * 1024;
@@ -141,11 +141,16 @@ impl MediaIndex {
         }
     }
 
-    /// Strips every inline image in `transcript` in place.
-    pub(crate) fn strip_transcript(&mut self, transcript: &mut Transcript) {
-        for entry in &mut transcript.entries {
+    /// Strips every inline image in `entries` in place.
+    pub(crate) fn strip_entries(&mut self, entries: &mut [Entry]) {
+        for entry in entries {
             self.strip_entry(entry, None);
         }
+    }
+
+    /// Strips every inline image in `transcript` in place.
+    pub(crate) fn strip_transcript(&mut self, transcript: &mut Transcript) {
+        self.strip_entries(&mut transcript.entries);
     }
 
     /// Strips any inline images in `change`, returning whether any image existed.
@@ -228,7 +233,7 @@ pub(crate) fn tail_snapshot(
     if initial_tail == 0 {
         return (transcript.clone(), None);
     }
-    let keep = (initial_tail as usize).min(MAX_ENTRIES).max(1);
+    let keep = (initial_tail as usize).clamp(1, MAX_ENTRIES);
     if transcript.entries.len() <= keep {
         return (transcript.clone(), None);
     }
@@ -322,88 +327,6 @@ pub(crate) fn page_memory(
 }
 
 impl<R: FnMut(Update)> Session<R> {
-    /// Attaches a client, sending `Welcome` and either catch-up changes or a
-    /// (potentially tail-sliced and media-stripped) `Snapshot`.
-    pub(super) fn attach_client(&mut self, attach: Attach) {
-        let Attach {
-            caps,
-            conn,
-            local,
-            outbox,
-            since,
-        } = attach;
-        let welcome = ServerMessage::Welcome {
-            agent: self.config.agent.clone(),
-            pane: self.config.pane.clone(),
-            version: VERSION,
-        };
-        if outbox.try_send(welcome).is_err() {
-            return;
-        }
-        let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
-        let catch_up = since.filter(|since| {
-            since.epoch == self.epoch
-                && since.seq <= self.seq
-                && since.seq + 1 >= first
-                && self.seq - since.seq <= CATCH_UP
-        });
-        let mut floor = None;
-        let sent = match catch_up {
-            Some(since) => {
-                let mut ok = true;
-                for (seq, change) in self.log.iter().filter(|(seq, _)| *seq > since.seq) {
-                    let mut change = change.clone();
-                    if caps.lazy_media && change_has_image(&change) {
-                        self.media.strip_change(&mut change);
-                    }
-                    if outbox
-                        .try_send(ServerMessage::Change {
-                            change,
-                            cursor: Cursor {
-                                epoch: self.epoch,
-                                seq: *seq,
-                            },
-                        })
-                        .is_err()
-                    {
-                        ok = false;
-                        break;
-                    }
-                }
-                ok
-            }
-            None => {
-                let (mut snapshot, sliced_floor) =
-                    tail_snapshot(&self.transcript, caps.initial_tail);
-                floor = sliced_floor;
-                if caps.lazy_media {
-                    self.media.strip_transcript(&mut snapshot);
-                }
-                outbox
-                    .try_send(ServerMessage::Snapshot {
-                        cursor: self.cursor(),
-                        transcript: Box::new(snapshot),
-                    })
-                    .is_ok()
-            }
-        };
-        if !sent {
-            return;
-        }
-        self.subscribers.push(Subscriber {
-            caps,
-            conn,
-            floor,
-            local,
-            outbox,
-        });
-        if !local {
-            self.emit(Change::Clients {
-                count: self.remote_clients(),
-            });
-        }
-    }
-
     /// Fans `change` out to every subscriber, stripping images for `lazy_media`
     /// subscribers and replacing out-of-window mutations with a no-op cursor
     /// advance for slim-tail subscribers.

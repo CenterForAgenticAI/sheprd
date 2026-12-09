@@ -126,6 +126,7 @@ impl CoreTerminals {
                         tab: *tab,
                         terminal: info.id.clone(),
                         tokens,
+                        presence: Default::default(),
                     });
                 }
             }

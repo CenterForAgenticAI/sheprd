@@ -61,6 +61,7 @@ pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
     observer.mirror.input(Input::Attach(Attach {
         caps,
         conn: CONN,
+        delta: false,
         local: false,
         outbox,
         since: None,

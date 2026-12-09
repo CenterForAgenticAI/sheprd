@@ -11,7 +11,7 @@
 
 use sheprd_chat_protocol::{
     EndpointId,
-    mux::{self, Mux, Stream},
+    mux::{self, Mux, Priority, Stream},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -70,11 +70,15 @@ pub(super) struct OpenReport {
     pub(super) reason: &'static str,
 }
 
-/// A stream to `endpoint`'s chat over `host`'s multiplexer, started if it
-/// has none.
-pub(super) fn open(host: &str, endpoint: &EndpointId) -> OpenReport {
+/// A stream to `endpoint`'s chat over `host`'s multiplexer with an initial
+/// scheduling `priority`, starting the multiplexer if it has none.
+pub(super) fn open_with_priority(
+    host: &str,
+    endpoint: &EndpointId,
+    priority: Priority,
+) -> OpenReport {
     let generation = sheprd_client::shared_generation(host);
-    HOSTS.open_detailed(host, endpoint, generation, || start(host))
+    HOSTS.open_detailed(host, endpoint, priority, generation, || start(host))
 }
 
 /// Whether `host`'s chats last reached it over its multiplexer, so as many
@@ -90,6 +94,15 @@ pub(super) fn refused(host: &str) -> bool {
     HOSTS.refused(host)
 }
 
+/// Proactively warms `host`'s multiplexer on a background thread when it is
+/// not already up, warming, or in backoff for the current SSH connection
+/// generation. Never blocks the calling (UI) thread.
+pub(in crate::chat) fn prewarm(host: &str) -> bool {
+    let generation = sheprd_client::shared_generation(host);
+    let owned = host.to_owned();
+    HOSTS.prewarm_async(host, generation, move || start(&owned))
+}
+
 /// Each host's multiplexer, by SSH target.
 #[derive(Default)]
 struct Registry {
@@ -99,6 +112,8 @@ struct Registry {
     multiplexed: Mutex<HashSet<String>>,
     /// The hosts whose remote program explicitly refused multiplexing.
     refused: Mutex<HashSet<String>>,
+    /// `(host, generation)` pairs with a background pre-warm thread in flight.
+    warming: Mutex<HashSet<(String, u64)>>,
 }
 
 #[derive(Default)]
@@ -151,25 +166,7 @@ impl Registry {
             .contains(host)
     }
 
-    #[cfg(all(test, unix))]
-    fn open(
-        &self,
-        host: &str,
-        endpoint: &EndpointId,
-        generation: u64,
-        start: impl Fn() -> Result<Mux, Failed>,
-    ) -> Opened {
-        self.open_detailed(host, endpoint, generation, start).opened
-    }
-
-    fn open_detailed(
-        &self,
-        host: &str,
-        endpoint: &EndpointId,
-        generation: u64,
-        start: impl Fn() -> Result<Mux, Failed>,
-    ) -> OpenReport {
-        let (report, up, refused) = self.open_on(host, endpoint, generation, start);
+    fn set_flags(&self, host: &str, up: bool, refused: bool) {
         let mut multiplexed = (self.multiplexed.lock()).unwrap_or_else(PoisonError::into_inner);
         if up {
             multiplexed.insert(host.to_owned());
@@ -183,6 +180,191 @@ impl Registry {
         } else {
             refused_hosts.remove(host);
         }
+    }
+
+    /// Non-blocking check for whether `host` at `generation` needs a pre-warm
+    /// attempt. Returns `false` if already up, starting, or in backoff/wait.
+    fn needs_warm(&self, host: &str, generation: u64) -> bool {
+        let slot = {
+            let hosts = self.hosts.lock().unwrap_or_else(PoisonError::into_inner);
+            hosts.get(host).cloned()
+        };
+        let Some(slot) = slot else {
+            return true;
+        };
+        let Ok(guard) = slot.try_lock() else {
+            return false;
+        };
+        match &*guard {
+            Slot::Up {
+                mux,
+                generation: started,
+            } if *started == generation && !mux.is_ended() => false,
+            Slot::Direct {
+                until,
+                generation: started,
+            } if Instant::now() < *until && started.is_none_or(|started| started == generation) => {
+                false
+            }
+            Slot::Wait {
+                until,
+                generation: started,
+            } if Instant::now() < *until && *started == generation => false,
+            _ => true,
+        }
+    }
+
+    /// Claims a background warm slot for `(host, generation)` without blocking.
+    fn try_begin_warm(&self, host: &str, generation: u64) -> bool {
+        if !self.needs_warm(host, generation) {
+            return false;
+        }
+        let mut warming = self.warming.lock().unwrap_or_else(PoisonError::into_inner);
+        warming.insert((host.to_owned(), generation))
+    }
+
+    fn finish_warm(&self, host: &str, generation: u64) {
+        let mut warming = self.warming.lock().unwrap_or_else(PoisonError::into_inner);
+        warming.remove(&(host.to_owned(), generation));
+    }
+
+    /// Starts `host`'s multiplexer if it is not already up or in backoff for
+    /// `generation`, returning whether the multiplexer is up afterwards.
+    fn warm_with(
+        &self,
+        host: &str,
+        generation: u64,
+        start: impl FnOnce() -> Result<Mux, Failed>,
+    ) -> bool {
+        let (up, refused) = self.warm_on(host, generation, start);
+        self.set_flags(host, up, refused);
+        up
+    }
+
+    fn warm_on(
+        &self,
+        host: &str,
+        generation: u64,
+        start: impl FnOnce() -> Result<Mux, Failed>,
+    ) -> (bool, bool) {
+        let slot = self
+            .hosts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(host.to_owned())
+            .or_default()
+            .clone();
+        let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        match &*slot {
+            Slot::Up {
+                mux,
+                generation: started,
+            } if *started == generation && !mux.is_ended() => return (true, false),
+            Slot::Direct {
+                until,
+                generation: started,
+            } if Instant::now() < *until && started.is_none_or(|started| started == generation) => {
+                return (false, started.is_none());
+            }
+            Slot::Wait {
+                until,
+                generation: started,
+            } if Instant::now() < *until && *started == generation => {
+                return (false, false);
+            }
+            _ => {}
+        }
+        match start() {
+            Ok(mux) => {
+                *slot = Slot::Up { mux, generation };
+                (true, false)
+            }
+            Err(Failed::NoSharedLogin) => {
+                *slot = Slot::Wait {
+                    until: Instant::now() + NO_SHARED_RETRY,
+                    generation,
+                };
+                (false, false)
+            }
+            Err(failed) => {
+                let (wait, started) = match failed {
+                    Failed::Refused => (FALLBACK, None),
+                    Failed::Unreachable => (RETRY, Some(generation)),
+                    Failed::NoSharedLogin => unreachable!(),
+                };
+                tracing::info!(
+                    host,
+                    ?failed,
+                    "Chat multiplexer pre-warm ended; chats will dial directly"
+                );
+                *slot = Slot::Direct {
+                    until: Instant::now() + wait,
+                    generation: started,
+                };
+                (false, started.is_none())
+            }
+        }
+    }
+
+    fn prewarm_async(
+        &'static self,
+        host: &str,
+        generation: u64,
+        start: impl FnOnce() -> Result<Mux, Failed> + Send + 'static,
+    ) -> bool {
+        if !self.try_begin_warm(host, generation) {
+            return false;
+        }
+        let host_owned = host.to_owned();
+        let spawned = thread::Builder::new()
+            .name("herdr-gui-chat-mux-warm".into())
+            .spawn(move || {
+                struct ClearOnDrop<'a> {
+                    registry: &'a Registry,
+                    host: String,
+                    generation: u64,
+                }
+                impl Drop for ClearOnDrop<'_> {
+                    fn drop(&mut self) {
+                        self.registry.finish_warm(&self.host, self.generation);
+                    }
+                }
+                let _guard = ClearOnDrop {
+                    registry: self,
+                    host: host_owned.clone(),
+                    generation,
+                };
+                let _ = self.warm_with(&host_owned, generation, start);
+            });
+        if spawned.is_err() {
+            self.finish_warm(host, generation);
+            return false;
+        }
+        true
+    }
+
+    #[cfg(all(test, unix))]
+    fn open(
+        &self,
+        host: &str,
+        endpoint: &EndpointId,
+        generation: u64,
+        start: impl Fn() -> Result<Mux, Failed>,
+    ) -> Opened {
+        self.open_detailed(host, endpoint, Priority::High, generation, start)
+            .opened
+    }
+
+    fn open_detailed(
+        &self,
+        host: &str,
+        endpoint: &EndpointId,
+        priority: Priority,
+        generation: u64,
+        start: impl Fn() -> Result<Mux, Failed>,
+    ) -> OpenReport {
+        let (report, up, refused) = self.open_on(host, endpoint, priority, generation, start);
+        self.set_flags(host, up, refused);
         report
     }
 
@@ -193,6 +375,7 @@ impl Registry {
         &self,
         host: &str,
         endpoint: &EndpointId,
+        priority: Priority,
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
     ) -> (OpenReport, bool, bool) {
@@ -246,7 +429,7 @@ impl Registry {
             Slot::Up {
                 mux,
                 generation: started,
-            } if *started == generation => match mux.open(endpoint) {
+            } if *started == generation => match mux.open_with_priority(endpoint, priority) {
                 Ok(stream) => {
                     return (
                         OpenReport {
@@ -281,7 +464,7 @@ impl Registry {
         }
         match start() {
             Ok(mux) => {
-                let opened = mux.open(endpoint);
+                let opened = mux.open_with_priority(endpoint, priority);
                 let mux_streams = mux.streams();
                 *slot = Slot::Up { mux, generation };
                 match opened {
@@ -376,7 +559,14 @@ struct SpawnFailure {
 /// waits for its greeting.
 fn start(host: &str) -> Result<Mux, Failed> {
     let asked = Instant::now();
-    let script = super::super::remote_program_script("multiplex");
+    // Signal v2 capability via environment so older v1 remote binaries ignore
+    // it and greet in v1 mode while newer ones negotiate priority + compression.
+    let script = format!(
+        "export {}={}; {}",
+        mux::VERSION_ENV,
+        mux::VERSION,
+        super::super::remote_program_script("multiplex")
+    );
     let ssh_started = Instant::now();
     let (command, channel) =
         match sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream) {
@@ -423,10 +613,13 @@ fn start(host: &str) -> Result<Mux, Failed> {
     let hello_started = Instant::now();
     match spawn_with_diagnostics(command, channel) {
         Ok(mux) => {
+            let features = mux.negotiated_features();
             tracing::info!(
                 host,
                 up = true,
                 shared,
+                priority = features.contains(mux::Features::PRIORITY),
+                compression = features.contains(mux::Features::COMPRESSION),
                 start_ms = super::super::millis_since(asked),
                 ssh_wait_ms,
                 hello_ms = super::super::millis_since(hello_started),

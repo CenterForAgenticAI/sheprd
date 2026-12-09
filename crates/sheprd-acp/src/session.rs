@@ -11,6 +11,7 @@ mod carry;
 mod checkpoint;
 mod commands;
 mod compact;
+mod delta;
 mod guests;
 mod harness;
 mod keep;
@@ -122,6 +123,8 @@ pub(crate) struct SteerLease {
 pub(crate) struct Attach {
     pub caps: ClientCaps,
     pub conn: ConnId,
+    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 11+).
+    pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
     pub outbox: Sender<ServerMessage>,
@@ -279,6 +282,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// its first session opens and kept for the chat's life, whichever
     /// agent it switches to; `None` until then.
     divider: Option<Option<sheprd_chat_protocol::EntryId>>,
+    entry_seqs: delta::EntrySeqs,
     epoch: Uuid,
     /// Guest prompts waiting for the person, and the connections relaying them.
     guests: guests::Guests,
@@ -429,6 +433,7 @@ impl<R: FnMut(Update)> Session<R> {
             context,
             deferred: Vec::new(),
             divider: None,
+            entry_seqs: delta::EntrySeqs::default(),
             epoch: Uuid::new_v4(),
             guests: guests::Guests::default(),
             handled: VecDeque::new(),
@@ -664,6 +669,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.keep_mark(&change);
         }
         self.seq += 1;
+        self.entry_seqs.record(&change, self.seq);
         let size = change_size(&change);
         while self.log.len() == LOG || (self.log_bytes + size > LOG_BYTES && !self.log.is_empty()) {
             if let Some((_, old)) = self.log.pop_front() {
@@ -761,10 +767,6 @@ impl<R: FnMut(Update)> Session<R> {
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
         self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
-    }
-
-    fn attach(&mut self, attach: Attach) {
-        self.attach_client(attach);
     }
 
     fn detach(&mut self, conn: ConnId) {

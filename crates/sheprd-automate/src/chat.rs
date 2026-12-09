@@ -234,6 +234,7 @@ pub(crate) fn handshake_stream(
                 });
             }
             ServerMessage::Change { .. }
+            | ServerMessage::DeltaSnapshot(_)
             | ServerMessage::History { .. }
             | ServerMessage::Media { .. }
             | ServerMessage::Ack { .. } => {}

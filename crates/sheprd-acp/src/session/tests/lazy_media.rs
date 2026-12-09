@@ -493,6 +493,7 @@ fn mirror_supports_initial_tail_load_history_and_lazy_media() {
             lazy_media: true,
         },
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox,
         since: None,
@@ -558,5 +559,108 @@ fn mirror_supports_initial_tail_load_history_and_lazy_media() {
             media_id: got,
             image: Some(image),
         } if *id == media_cmd && *got == media_id && image.data == PNG_A
+    )));
+}
+
+#[test]
+fn delta_snapshot_strips_inline_images_for_lazy_clients_and_serves_load_media() {
+    let mut harness = ready();
+    let first_turn = prompt(&mut harness, 0, "before reconnect");
+    harness.agent_says("hello");
+    harness.respond(first_turn, json!({"stopReason": "end_turn"}));
+
+    let lazy_caps = ClientCaps {
+        initial_tail: 0,
+        lazy_media: true,
+    };
+    let initial_rx = harness.subscribe_with_caps_and_delta(1, false, None, lazy_caps, true);
+    let cursor = drain(&initial_rx)
+        .into_iter()
+        .find_map(|msg| match msg {
+            ServerMessage::Snapshot { cursor, .. } => Some(cursor),
+            _ => None,
+        })
+        .unwrap();
+    harness.input(Input::Detach(ConnId(1)));
+
+    // Push > CATCH_UP changes while disconnected, including both an agent
+    // image entry and a tool image payload.
+    let second_turn = prompt(&mut harness, 0, "busy turn with screenshots");
+    for _ in 0..=CATCH_UP + 10 {
+        harness.agent_says("x");
+    }
+    harness.update(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": {"type": "image", "data": PNG_A, "mimeType": "image/png"}
+    }));
+    harness.update(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "delta-shot",
+        "title": "Screenshot during delta",
+        "kind": "execute",
+        "status": "completed",
+        "content": [{"type": "content", "content": {"type": "image", "data": PNG_B, "mimeType": "image/gif"}}]
+    }));
+    harness.respond(second_turn, json!({"stopReason": "end_turn"}));
+    assert!(harness.session.seq - cursor.seq > CATCH_UP);
+
+    let expected_a = Image::new("image/png", PNG_A.to_owned())
+        .unwrap()
+        .content_meta()
+        .unwrap();
+    let expected_b = Image::new("image/gif", PNG_B.to_owned())
+        .unwrap()
+        .content_meta()
+        .unwrap();
+
+    // A revision 11+ lazy_media client receives a DeltaSnapshot with stripped refs.
+    let lazy_rx = harness.subscribe_with_caps_and_delta(2, false, Some(cursor), lazy_caps, true);
+    let messages = drain(&lazy_rx);
+    let ServerMessage::DeltaSnapshot(delta) = &messages[1] else {
+        panic!("expected DeltaSnapshot, got {:?}", messages[1]);
+    };
+    assert_eq!(delta.base_seq, cursor.seq);
+    assert!(delta.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Image { image, .. }
+            if image.is_lazy()
+                && image.id.as_deref() == Some(expected_a.0.as_str())
+                && image.byte_len == Some(expected_a.1)
+    )));
+    assert!(delta.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Tool(tool) if tool.content.iter().any(|c| matches!(
+            c,
+            ToolContent::Image { image }
+                if image.is_lazy()
+                    && image.id.as_deref() == Some(expected_b.0.as_str())
+                    && image.byte_len == Some(expected_b.1)
+        ))
+    )));
+
+    // Both stripped images are indexed and served cleanly via Command::LoadMedia.
+    let fetched_a = load_media(&mut harness, ConnId(2), &lazy_rx, &expected_a.0).unwrap();
+    assert_eq!(fetched_a.data, PNG_A);
+    assert_eq!(sha256_hex(&fetched_a.decode_bytes().unwrap()), expected_a.0);
+    let fetched_b = load_media(&mut harness, ConnId(2), &lazy_rx, &expected_b.0).unwrap();
+    assert_eq!(fetched_b.data, PNG_B);
+    assert_eq!(sha256_hex(&fetched_b.decode_bytes().unwrap()), expected_b.0);
+
+    // A non-lazy revision 11+ client reconnecting from the same cursor gets inline base64.
+    let inline_rx = harness.subscribe_with_delta(3, false, Some(cursor), true);
+    let inline_msgs = drain(&inline_rx);
+    let ServerMessage::DeltaSnapshot(inline_delta) = &inline_msgs[1] else {
+        panic!("expected DeltaSnapshot, got {:?}", inline_msgs[1]);
+    };
+    assert!(inline_delta.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Image { image, .. } if image.data == PNG_A && image.id.is_none()
+    )));
+    assert!(inline_delta.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Tool(tool) if tool.content.iter().any(|c| matches!(
+            c,
+            ToolContent::Image { image } if image.data == PNG_B && image.id.is_none()
+        ))
     )));
 }

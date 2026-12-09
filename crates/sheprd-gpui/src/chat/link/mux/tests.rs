@@ -223,33 +223,107 @@ fn open_report_distinguishes_failed_starts_from_backoff() {
     let registry = Registry::default();
 
     let first_unreachable =
-        registry.open_detailed("unreachable", &endpoint(), 0, || Err(Failed::Unreachable));
+        registry.open_detailed("unreachable", &endpoint(), Priority::High, 0, || {
+            Err(Failed::Unreachable)
+        });
     assert!(first_unreachable.started_mux);
     assert_eq!(first_unreachable.reason, "start_failed");
     let second_unreachable =
-        registry.open_detailed("unreachable", &endpoint(), 0, || Ok(echoing()));
+        registry.open_detailed("unreachable", &endpoint(), Priority::High, 0, || {
+            Ok(echoing())
+        });
     assert!(!second_unreachable.started_mux);
     assert_eq!(second_unreachable.reason, "direct_backoff");
 
-    let first_refused = registry.open_detailed("old", &endpoint(), 0, || Err(Failed::Refused));
+    let first_refused = registry.open_detailed("old", &endpoint(), Priority::High, 0, || {
+        Err(Failed::Refused)
+    });
     assert!(first_refused.started_mux);
     assert_eq!(first_refused.reason, "start_refused");
-    let second_refused = registry.open_detailed("old", &endpoint(), 0, || Ok(echoing()));
+    let second_refused =
+        registry.open_detailed("old", &endpoint(), Priority::High, 0, || Ok(echoing()));
     assert!(!second_refused.started_mux);
     assert_eq!(second_refused.reason, "refused_backoff");
 
-    let first_wait = registry.open_detailed("relay", &endpoint(), 0, || Err(Failed::NoSharedLogin));
+    let first_wait = registry.open_detailed("relay", &endpoint(), Priority::High, 0, || {
+        Err(Failed::NoSharedLogin)
+    });
     assert!(first_wait.started_mux);
     assert_eq!(first_wait.reason, "no_shared_login");
-    let second_wait = registry.open_detailed("relay", &endpoint(), 0, || Ok(echoing()));
+    let second_wait =
+        registry.open_detailed("relay", &endpoint(), Priority::High, 0, || Ok(echoing()));
     assert!(!second_wait.started_mux);
     assert_eq!(second_wait.reason, "wait_for_shared");
 
-    let ended = registry.open_detailed("ended", &endpoint(), 0, || {
+    let ended = registry.open_detailed("ended", &endpoint(), Priority::High, 0, || {
         let mux = echoing();
         mux.shutdown();
         Ok(mux)
     });
     assert!(ended.started_mux);
     assert_eq!(ended.reason, "mux_ended");
+}
+
+#[test]
+fn prewarm_starts_mux_once_and_subsequent_open_reuses_it() {
+    let registry = Registry::default();
+    let starts = AtomicUsize::new(0);
+    assert!(registry.needs_warm("host", 0));
+    assert!(registry.warm_with("host", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Ok(echoing())
+    }));
+    assert!(registry.multiplexed("host"));
+    assert!(!registry.needs_warm("host", 0));
+    // Re-warming the same generation is a no-op.
+    assert!(registry.warm_with("host", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Ok(echoing())
+    }));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+
+    // Opening a chat stream reuses the pre-warmed mux without restarting it.
+    let report = registry.open_detailed("host", &endpoint(), Priority::High, 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Ok(echoing())
+    });
+    assert!(!report.started_mux);
+    assert_eq!(report.reason, "opened");
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+
+    // A new SSH generation needs warming again.
+    assert!(registry.needs_warm("host", 1));
+}
+
+#[test]
+fn prewarm_respects_backoff_refusal_relay_wait_and_deduplication() {
+    let registry = Registry::default();
+    let starts = AtomicUsize::new(0);
+
+    // Relay host with no shared login enters Wait backoff.
+    assert!(!registry.warm_with("relay", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Err(Failed::NoSharedLogin)
+    }));
+    assert!(!registry.needs_warm("relay", 0));
+    assert!(!registry.try_begin_warm("relay", 0));
+    // New generation clears the Wait hold.
+    assert!(registry.needs_warm("relay", 1));
+
+    // Refused host enters Direct backoff and marks refused.
+    assert!(!registry.warm_with("old", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Err(Failed::Refused)
+    }));
+    assert!(registry.refused("old"));
+    assert!(!registry.needs_warm("old", 0));
+    assert!(!registry.needs_warm("old", 1));
+
+    // Deduplication prevents concurrent background warm threads for the same host+gen.
+    assert!(registry.try_begin_warm("fresh", 0));
+    assert!(!registry.try_begin_warm("fresh", 0));
+    registry.finish_warm("fresh", 0);
+    assert!(registry.try_begin_warm("fresh", 0));
+    registry.finish_warm("fresh", 0);
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
 }

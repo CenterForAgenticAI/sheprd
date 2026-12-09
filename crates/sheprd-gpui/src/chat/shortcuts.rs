@@ -143,12 +143,92 @@ impl SheprdWindow {
         input.update(cx, |input, cx| input.set_text_at(&next, next.len(), cx));
         if send {
             self.submit_chat_prompt(pane_id, &input, cx);
+        } else if let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.send = pane.send_button(&next);
         }
         Store::record_use(cx, id);
         let focus = input.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.redraw_terminal(cx);
         cx.notify();
+    }
+
+    /// Appends the shortcut (`id`, `text`) to the composer with a trailing
+    /// newline without sending so more shortcuts can follow before sending.
+    /// From the shortcuts popover, the popover stays open and defers recording
+    /// use until it closes so MostUsed sorting does not reorder rows mid-pick.
+    pub(super) fn stage_chat_shortcut(
+        &mut self,
+        pane_id: &str,
+        id: &str,
+        text: &str,
+        picked: Picked,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        if pane.input() != ChatInput::Composer {
+            return;
+        }
+        pane.completion = 0;
+        let Some(input) = pane.composer.clone() else {
+            return;
+        };
+        let keep_popover = picked == Picked::Button && pane.menu == Some(Menu::Shortcuts);
+        let draft = match picked {
+            Picked::Slash => "",
+            Picked::Button => input.read(cx).text(),
+        };
+        let next = text_shortcuts::drafted_line(draft, text);
+        input.update(cx, |input, cx| input.set_text_at(&next, next.len(), cx));
+        if let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.send = pane.send_button(&next);
+            if keep_popover {
+                pane.pending_shortcut_uses.push(id.to_owned());
+            }
+        }
+        if !keep_popover {
+            Store::record_use(cx, id);
+            let focus = input.read(cx).focus.clone();
+            window.focus(&focus, cx);
+        }
+        self.redraw_terminal(cx);
+        cx.notify();
+    }
+
+    /// Records any shortcut uses deferred while the shortcuts popover stayed
+    /// open for multi-selection.
+    pub(super) fn flush_chat_shortcut_uses(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return;
+        };
+        if pane.pending_shortcut_uses.is_empty() {
+            return;
+        }
+        let used = std::mem::take(&mut pane.pending_shortcut_uses);
+        Store::record_uses(cx, &used);
+    }
+
+    /// Cmd/Ctrl+Enter in the popover's search: stages the first match into the
+    /// draft with a trailing newline while keeping the popover open.
+    pub(super) fn stage_first_chat_shortcut(
+        &mut self,
+        pane_id: &str,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let list = Store::current(cx);
+        let Some((id, text)) = found(&list.shortcuts, query)
+            .next()
+            .map(|shortcut| (shortcut.id.clone(), shortcut.text.clone()))
+        else {
+            return false;
+        };
+        self.stage_chat_shortcut(pane_id, &id, &text, Picked::Button, window, cx);
+        true
     }
 
     /// Opens or closes the shortcuts' popover over the composer.

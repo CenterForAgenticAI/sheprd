@@ -707,9 +707,13 @@ impl SheprdWindow {
         if let Some(pane) = self.chats.pane_mut(pane_id)
             && pane.menu.is_some()
         {
+            let closing_shortcuts = pane.menu == Some(super::chats::Menu::Shortcuts);
             pane.menu = None;
             pane.menu_search = None;
             pane.shortcuts.set(false, crate::motion::now(), false);
+            if closing_shortcuts {
+                self.flush_chat_shortcut_uses(pane_id, cx);
+            }
             cx.notify();
         }
     }
@@ -768,10 +772,42 @@ impl SheprdWindow {
                 .child(fl!("chat-watching", count = transcript.clients))
         });
         let reconnecting = (!chat.attached()).then(|| {
-            div()
-                .flex_none()
-                .text_color(rgb(hues.yellow))
-                .child(fl!("chat-reconnecting"))
+            if chat.syncing() {
+                let spin_id = ElementId::Name(format!("chat-syncing-spin-{pane_id}").into());
+                div()
+                    .debug_selector(|| "chat-syncing".into())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(
+                        svg()
+                            .path("icons/refresh.svg")
+                            .size(px(11.))
+                            .flex_none()
+                            .text_color(rgb(theme.subtext()))
+                            .with_animation(
+                                spin_id,
+                                Animation::new(crate::motion::duration(
+                                    std::time::Duration::from_millis(900),
+                                ))
+                                .repeat(),
+                                |icon, delta| {
+                                    icon.with_transformation(Transformation::rotate(percentage(
+                                        delta,
+                                    )))
+                                },
+                            ),
+                    )
+                    .child(fl!("chat-syncing"))
+            } else {
+                div()
+                    .debug_selector(|| "chat-reconnecting".into())
+                    .flex_none()
+                    .text_color(rgb(hues.yellow))
+                    .child(fl!("chat-reconnecting"))
+            }
         });
         let share = chat.attached().then(|| {
             let target = chat.target.clone();

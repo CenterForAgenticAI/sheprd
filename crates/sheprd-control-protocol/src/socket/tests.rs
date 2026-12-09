@@ -107,13 +107,16 @@ fn a_waiting_caller_does_not_hold_up_the_next_one() {
         let path = address.path.clone();
         move || call(&path, &open("https://a.test/"))
     });
-    server
-        .next()
-        .unwrap()
-        .respond(Response::Reloaded { tabs: 0 });
+    server.next().unwrap().respond(Response::Reloaded {
+        tabs: 0,
+        forwarded: false,
+    });
     assert_eq!(
         next.join().unwrap().unwrap(),
-        Response::Reloaded { tabs: 0 }
+        Response::Reloaded {
+            tabs: 0,
+            forwarded: false,
+        }
     );
     parked.respond(Response::Feedback { text: None });
     assert_eq!(

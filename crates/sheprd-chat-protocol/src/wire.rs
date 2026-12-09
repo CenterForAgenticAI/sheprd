@@ -22,9 +22,11 @@ pub const VERSION: u32 = 1;
 /// `Command::CancelAuth`, 10 is agent-authored right-sidebar panels:
 /// `Transcript::rail_panels`, `Change::RailPanelUpsert`,
 /// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
-/// `Command::RemoveRailPanel`. A program sends a client of an earlier revision
-/// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 10;
+/// `Command::RemoveRailPanel`, 11 is entry-level delta snapshots:
+/// `ServerMessage::DeltaSnapshot`. A program sends a client of an earlier
+/// revision only what that client can decode; it names a guest's words in
+/// their text.
+pub const REVISION: u32 = 11;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -255,6 +257,9 @@ pub enum ServerMessage {
         cursor: Cursor,
         transcript: Box<Transcript>,
     },
+    /// Entries created or modified since `base_seq` plus current transcript
+    /// metadata, bringing a revision 11+ client up to `cursor` in one frame.
+    DeltaSnapshot(Box<crate::DeltaSnapshot>),
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },
     /// Older entries loaded from the chat's kept thread, sent only to the
