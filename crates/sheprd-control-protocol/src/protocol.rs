@@ -353,6 +353,10 @@ pub enum OpenedIn {
     Tab,
     /// The system browser, on a platform whose build cannot show pages.
     SystemBrowser,
+    /// Asked of the windows on other computers that show the caller's
+    /// terminal, where the person was last; whether one opened it is not
+    /// known.
+    Elsewhere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +393,10 @@ pub enum Response {
     },
     Reloaded {
         tabs: usize,
+        /// Also asked of the windows on other computers that show the
+        /// caller's terminal.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forwarded: bool,
     },
     /// Notes the user sent to the caller, or `None` when there are none.
     Feedback {
@@ -595,7 +603,19 @@ mod tests {
                 placement: Placement::Beside,
             },
             Response::error(ErrorCode::WorkspaceNotFound, "No window shows w_9"),
-            Response::Reloaded { tabs: 2 },
+            Response::Reloaded {
+                tabs: 2,
+                forwarded: false,
+            },
+            Response::Reloaded {
+                tabs: 0,
+                forwarded: true,
+            },
+            Response::Opened {
+                opened_in: OpenedIn::Elsewhere,
+                workspace_id: None,
+                placement: Placement::Tab,
+            },
             Response::Feedback {
                 text: Some("1. Note".into()),
             },
