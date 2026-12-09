@@ -15,24 +15,31 @@ private struct VaultShieldModifier: ViewModifier {
         content
             .onAppear { VaultShield.shared.screens += 1 }
             .onDisappear { VaultShield.shared.screens -= 1 }
-            .onChange(of: phase, initial: true) { _, phase in VaultShield.shared.inactive = phase != .active }
+            .onChange(of: phase, initial: true) { _, phase in
+                VaultShield.shared.inactive = phase != .active
+                VaultShield.shared.background = phase == .background
+            }
     }
 }
 
 /// One cover for every window of the app, shown while a vault screen is on
 /// screen and the scene is inactive or in the background. The vault's own
-/// biometric prompt also makes the scene inactive; it does not count.
+/// biometric prompt makes the scene inactive, which alone does not cover,
+/// so the prompt does not flash over a cover; a scene that goes to the
+/// background is always covered, prompt or not, before the system takes
+/// the app switcher's snapshot.
 @MainActor
 final class VaultShield {
     static let shared = VaultShield()
 
     var screens = 0 { didSet { update() } }
     var inactive = false { didSet { update() } }
+    var background = false { didSet { update() } }
     var prompting = false { didSet { update() } }
     private var covers: [UIWindow] = []
 
     private func update() {
-        let covered = screens > 0 && inactive && !prompting
+        let covered = screens > 0 && (background || (inactive && !prompting))
         guard covered else {
             covers.forEach { $0.isHidden = true }
             covers = []

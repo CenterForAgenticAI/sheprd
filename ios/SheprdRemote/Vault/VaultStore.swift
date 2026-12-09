@@ -22,12 +22,22 @@ final class VaultStore {
     private(set) var phase = Phase.loading
     private(set) var vault = VaultFile()
     private(set) var biometry = VaultKeys.Biometry.available
+    /// The last change started. Each change waits for it, so changes run
+    /// one at a time from reading `vault` to writing the file: two deletes
+    /// confirmed together cannot each write a list the other still holds.
+    private var lastChange: Task<Void, Never>?
 
     var entries: [VaultEntry] {
         vault.entries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// Reads the file, in order with changes, so a read that started
+    /// before a save never replaces what the save wrote.
     func load() async {
+        try? await serialized { [self] in await read() }
+    }
+
+    private func read() async {
         refreshBiometry()
         let result = await Task.detached(priority: .userInitiated) { () -> Result<(VaultFile, Bool), Error> in
             Result { (try VaultDisk.load(), try VaultKeys.hasVaultKey()) }
@@ -51,6 +61,10 @@ final class VaultStore {
     /// refused edit says why before any prompt; asks for the biometric only
     /// when a value is sealed (a new value, or a rename).
     func save(_ id: String?, draft: VaultDraft, value: VaultSecret?) async throws {
+        try await serialized { [self] in try await apply(id, draft: draft, value: value) }
+    }
+
+    private func apply(_ id: String?, draft: VaultDraft, value: VaultSecret?) async throws {
         try vault.check(id, draft: draft, value: value)
         var key: SymmetricKey?
         if vault.needsKey(id, draft: draft, newValue: value != nil) {
@@ -70,9 +84,11 @@ final class VaultStore {
     }
 
     func delete(_ id: String) async throws {
-        var next = vault
-        try next.remove(id)
-        try await write(next)
+        try await serialized { [self] in
+            var next = vault
+            try next.remove(id)
+            try await write(next)
+        }
     }
 
     /// Opens one value for showing; the caller hides it again.
@@ -85,9 +101,22 @@ final class VaultStore {
     /// Deletes the vault file and its key, after an enrollment change or a
     /// file that cannot be read.
     func reset() async throws {
-        try await Task.detached(priority: .userInitiated) { try VaultDisk.erase() }.value
-        vault = VaultFile()
-        phase = .ready
+        try await serialized { [self] in
+            try await Task.detached(priority: .userInitiated) { try VaultDisk.erase() }.value
+            vault = VaultFile()
+            phase = .ready
+        }
+    }
+
+    /// Runs `change` after every change started before it.
+    private func serialized(_ change: @escaping @MainActor () async throws -> Void) async throws {
+        let previous = lastChange
+        let task = Task { @MainActor in
+            await previous?.value
+            try await change()
+        }
+        lastChange = Task { @MainActor in _ = await task.result }
+        try await task.value
     }
 
     private func unlock(reason: String, create: Bool) async throws -> SymmetricKey {

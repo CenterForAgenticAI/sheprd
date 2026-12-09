@@ -50,7 +50,12 @@ class VaultControllerTests {
     }
 
     private class FakeStorage(var file: VaultFile? = null) : VaultStorage {
-        override fun load() = file
+        var loads = 0
+
+        override fun load(): VaultFile? {
+            loads++
+            return file
+        }
 
         override fun save(file: VaultFile) {
             this.file = file
@@ -190,6 +195,24 @@ class VaultControllerTests {
         test.runCurrent()
         assertEquals(VaultPhase.Absent, controller.state.value.phase)
         assertNull(storage.file)
+    }
+
+    @Test
+    fun aLoadDuringASaveWaitsAndCannotUndoIt() {
+        ready()
+        val gate = CompletableDeferred<Unit>()
+        keys.gate = gate
+        controller.save(null, draft(), noPrompt)
+        test.runCurrent()
+        val loads = storage.loads
+        controller.load()
+        test.runCurrent()
+        assertEquals("the load waits for the save", loads, storage.loads)
+        gate.complete(Unit)
+        test.runCurrent()
+        assertEquals(loads + 1, storage.loads)
+        assertEquals(listOf("API_KEY"), controller.state.value.file.entries.map { it.name })
+        assertEquals(listOf("API_KEY"), storage.file?.entries?.map { it.name })
     }
 
     @Test

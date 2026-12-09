@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.sheprd.vault.SecretValue
 import org.sheprd.vault.VaultCryptoException
@@ -68,22 +70,27 @@ class VaultController(
     private val mutableState = MutableStateFlow(VaultUiState())
     val state: StateFlow<VaultUiState> = mutableState.asStateFlow()
 
+    /** Orders loads with changes, so a load that read the file before a save never replaces what the save wrote. */
+    private val order = Mutex()
+
     fun load() {
-        scope.launch {
-            val phase = try {
-                val (keyState, file) = withContext(io) { keys.state() to (storage.load() ?: VaultFile()) }
-                mutableState.update { it.copy(file = file) }
-                when (keyState) {
-                    VaultKeyState.PRESENT -> VaultPhase.Ready
-                    // A file with records but no key means the key is lost.
-                    VaultKeyState.ABSENT -> if (file.entries.isEmpty()) VaultPhase.Absent else invalidated(file)
-                    VaultKeyState.INVALIDATED -> invalidated(file)
-                }
-            } catch (e: VaultStorageException) {
-                VaultPhase.Broken(e.message ?: "The vault could not be read.")
+        scope.launch { order.withLock { read() } }
+    }
+
+    private suspend fun read() {
+        val phase = try {
+            val (keyState, file) = withContext(io) { keys.state() to (storage.load() ?: VaultFile()) }
+            mutableState.update { it.copy(file = file) }
+            when (keyState) {
+                VaultKeyState.PRESENT -> VaultPhase.Ready
+                // A file with records but no key means the key is lost.
+                VaultKeyState.ABSENT -> if (file.entries.isEmpty()) VaultPhase.Absent else invalidated(file)
+                VaultKeyState.INVALIDATED -> invalidated(file)
             }
-            mutableState.update { it.copy(phase = phase) }
+        } catch (e: VaultStorageException) {
+            VaultPhase.Broken(e.message ?: "The vault could not be read.")
         }
+        mutableState.update { it.copy(phase = phase) }
     }
 
     fun clearFailure() = mutableState.update { it.copy(failure = null) }
@@ -183,7 +190,7 @@ class VaultController(
     /** Runs one action body and always ends the busy state, with its failure if any. */
     private suspend fun perform(body: suspend () -> Unit) {
         val failure: VaultFailure? = try {
-            body()
+            order.withLock { body() }
             null
         } catch (e: VaultAccessException.Cancelled) {
             null
