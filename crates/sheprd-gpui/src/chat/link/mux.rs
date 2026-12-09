@@ -196,10 +196,15 @@ impl Registry {
             return false;
         };
         match &*guard {
+            // Once a multiplexer has been started for this SSH generation, do
+            // not auto-respawn it from the poll loop even if it later ends
+            // (idle timeout or a broken/hostile remote that greets and exits).
+            // On-demand `open` still restarts an ended mux with normal chat
+            // retry backoff, and a new SSH generation prewarms afresh.
             Slot::Up {
-                mux,
                 generation: started,
-            } if *started == generation && !mux.is_ended() => false,
+                ..
+            } if *started == generation => false,
             Slot::Direct {
                 until,
                 generation: started,
@@ -259,7 +264,16 @@ impl Registry {
             Slot::Up {
                 mux,
                 generation: started,
-            } if *started == generation && !mux.is_ended() => return (true, false),
+            } if *started == generation => {
+                if mux.is_ended() {
+                    *slot = Slot::Direct {
+                        until: Instant::now() + RETRY,
+                        generation: Some(generation),
+                    };
+                    return (false, false);
+                }
+                return (true, false);
+            }
             Slot::Direct {
                 until,
                 generation: started,
@@ -275,6 +289,13 @@ impl Registry {
             _ => {}
         }
         match start() {
+            Ok(mux) if mux.is_ended() => {
+                *slot = Slot::Direct {
+                    until: Instant::now() + RETRY,
+                    generation: Some(generation),
+                };
+                (false, false)
+            }
             Ok(mux) => {
                 *slot = Slot::Up { mux, generation };
                 (true, false)

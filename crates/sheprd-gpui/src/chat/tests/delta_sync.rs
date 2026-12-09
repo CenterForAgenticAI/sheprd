@@ -282,7 +282,7 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
 fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::chat::cache::{Key, Limits, Store, TranscriptCache};
+    use crate::chat::cache::{CachedTranscript, Key, Limits, Store, TranscriptCache};
 
     let dir = tempfile::tempdir().unwrap();
     let cache_root = dir.path().join("chat-cache");
@@ -303,7 +303,14 @@ fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
 
     let store = Store::new(cache_root.clone(), Limits::default());
     store
-        .save(&Key::for_target(&target), cached_cursor, &cached_transcript)
+        .save(
+            &Key::for_target(&target),
+            &CachedTranscript {
+                cursor: cached_cursor,
+                transcript: cached_transcript.clone(),
+                history_loaded: false,
+            },
+        )
         .unwrap();
 
     let (view, _peer, cx) = overlay::open(
@@ -389,6 +396,6 @@ fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
     wait_until(|| {
         store
             .load(&Key::for_target(&target))
-            .is_some_and(|(cur, tr)| cur == delta_cursor && tr.entries.len() == 3)
+            .is_some_and(|item| item.cursor == delta_cursor && item.transcript.entries.len() == 3)
     });
 }

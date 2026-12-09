@@ -6,7 +6,6 @@ use crate::{
     chat::{Route, Target, cache, discovery, link},
 };
 use gpui::{AppContext as _, Context};
-use sheprd_chat_protocol::{Cursor, Transcript};
 use std::{collections::HashSet, sync::Arc, time::Instant};
 
 impl SheprdWindow {
@@ -117,7 +116,7 @@ impl SheprdWindow {
     fn finish_chat_cache_load(
         &mut self,
         target: &Target,
-        loaded: Option<(Cursor, Transcript)>,
+        loaded: Option<cache::CachedTranscript>,
         cx: &mut Context<Self>,
     ) {
         let selected_route = self
@@ -140,8 +139,8 @@ impl SheprdWindow {
     /// Hands debounced live and rested transcript snapshots to the background
     /// cache writer without blocking the UI thread.
     pub(in crate::chat) fn flush_chat_cache_writes(&mut self, now: Instant, cx: &gpui::App) {
-        for (target, cursor, transcript) in self.chats.take_cache_writes(now) {
-            cache::TranscriptCache::save(cx, &target, cursor, transcript);
+        for (target, item) in self.chats.take_cache_writes(now) {
+            cache::TranscriptCache::save(cx, &target, item);
         }
     }
 }
