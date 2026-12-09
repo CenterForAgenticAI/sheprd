@@ -202,6 +202,7 @@ impl SheprdWindow {
             chats: Default::default(),
             checkpoints: Default::default(),
             chrome_region: None,
+            ci_steps: Default::default(),
             #[cfg(feature = "cloud")]
             cloud_jobs: Default::default(),
             #[cfg(feature = "cloud")]

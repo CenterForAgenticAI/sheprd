@@ -1046,7 +1046,11 @@ so when a `sheprd` command is beside the chat program.
 
 Each row shows the number and title, colored as the pull request's badge is
 when Sheprd has looked it up for a workspace or lists it in the Pull
-requests section; a click opens it there, else its page on GitHub.
+requests section; a click opens it there, else its page on GitHub. While the
+pull request is open, its CI follows: how many checks passed, then each
+failed and running check with the step it stopped on. The first failure
+opens on its steps, with its log and **Fix in chat**, which adds a prompt
+about it to the composer.
 
 ## Recovering a kept Herdr 2 chat
 

@@ -92,11 +92,13 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
     .collect();
 }
 
-/// What the app's lookups know of three of them: one open with a failed
-/// check, one merged, one a draft.
+/// What the app's lookups know of three of them: one open whose CI failed,
+/// with its jobs' steps, one merged, one a draft.
 #[cfg(feature = "mockup")]
-pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
-    use crate::pull_request::{Input, State, fixture};
+pub(super) fn seed(view: &mut crate::SheprdWindow) {
+    use crate::pull_request::{Input, State, ci_fixture, fixture};
+    crate::chat::ci_steps::seed_fixture(&mut view.ci_steps);
+    let cache = &mut view.menu.pr_cache;
     const OPEN: &str = "Chat rail: list the pull requests an agent works on"; // i18n: data
     const MERGED: &str = "Keep the composer's draft across reconnects"; // i18n: data
     const DRAFT: &str = "Document the Pull requests section"; // i18n: data
@@ -107,7 +109,12 @@ pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
     ];
     let now = std::time::Instant::now();
     for (number, title, state, draft) in known {
-        let Ok(mut pr) = fixture() else {
+        let pr = if state == State::Open && !draft {
+            ci_fixture()
+        } else {
+            fixture()
+        };
+        let Ok(mut pr) = pr else {
             return;
         };
         pr.number = number;

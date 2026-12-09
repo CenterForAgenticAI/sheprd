@@ -74,6 +74,7 @@ mod pinned;
 mod prepared;
 mod questions;
 mod rail;
+mod rail_checks;
 mod rail_pull_requests;
 mod rail_resize;
 mod recall;

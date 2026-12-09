@@ -18,6 +18,7 @@
 mod auto_convert;
 pub(crate) mod brief;
 pub(crate) mod chats;
+pub(crate) mod ci_steps;
 pub(crate) mod code_block;
 mod code_choices;
 mod convert;

@@ -193,6 +193,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) checkpoints: crate::checkpoint::Checkpoints,
     /// The chrome region whose controls take Tab; see `chrome_focus`.
     pub(crate) chrome_region: Option<chrome_focus::Region>,
+    /// The steps of the failed and running jobs chat rails show.
+    pub(crate) ci_steps: crate::chat::ci_steps::CiSteps,
     /// Cloud machines being added; see `cloud::Jobs`.
     #[cfg(feature = "cloud")]
     pub(crate) cloud_jobs: crate::cloud::Jobs,

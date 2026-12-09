@@ -7,6 +7,7 @@
 
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+pub mod actions_job;
 mod auth;
 pub mod check_log;
 pub mod checkout;

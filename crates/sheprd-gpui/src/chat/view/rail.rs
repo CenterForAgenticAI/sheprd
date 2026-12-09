@@ -6,6 +6,7 @@
 //! when the pane fits so the sidebar can be opened even on an empty chat.
 
 pub(crate) mod activity;
+pub(super) mod checks;
 mod chrome;
 mod components;
 mod controls;

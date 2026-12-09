@@ -22,7 +22,7 @@ pub use {
     lookup::Lookup,
     model::{
         CheckDetail, Input, MergeMethod, Origin, Outcome, PullRequest, ReviewDecision,
-        SavedPullRequest, Standing, State, Tone, clean, fork_branch_number, key_input,
+        SavedPullRequest, Standing, State, Stopped, Tone, clean, fork_branch_number, key_input,
         key_input_on, repository_input, workspace_input,
     },
     remote::{Base, Remote, base_repository, remote_repository},
@@ -34,7 +34,7 @@ pub use fetch::{by_number, local_repository, repository_key};
 pub use model::MergeState;
 #[cfg(any(test, feature = "test-support"))]
 pub use {
-    model::fixture,
+    model::{ci_fixture, fixture},
     stack::{ready_stacked_fixture, restack_fixture, stacked_fixture},
 };
 
