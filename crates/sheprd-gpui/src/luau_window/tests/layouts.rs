@@ -123,19 +123,22 @@ fn custom_layout_host_data(created_seq: f64, last_created: Option<&str>) -> Data
     Data::map(entries)
 }
 
+fn layouts_host(sidebar_visible: bool, section: bool) -> Data {
+    Data::map([
+        ("moonframe_layouts", true.into()),
+        ("section", section.into()),
+        ("sidebar_visible", sidebar_visible.into()),
+        ("agents_list", true.into()),
+        ("workspaces", Data::List(Vec::new())),
+        ("agents", Data::List(Vec::new())),
+    ])
+}
+
 #[test]
 fn user_created_layout_appears_in_switcher_and_auto_activates_with_body_intact() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("sidebar_visible", true.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.set_host(
         "sheprd_layouts",
         custom_layout_host_data(1.0, Some("custom:deep-review")),
@@ -191,15 +194,7 @@ fn open_test_workspace() -> (Workspace, tempfile::TempDir) {
 #[test]
 fn cmd_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
     let (mut workspace, _fixture) = open_test_workspace();
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("sidebar_visible", true.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.flush();
     assert!(
         workspace.problems().is_empty(),
@@ -340,6 +335,7 @@ fn custom_split_tree_layout_mounts_exact_leaves_with_body_intact() {
         ("show_activity_bar", true.into()),
         ("show_status_bar", true.into()),
     ]);
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.set_host(
         "sheprd_layouts",
         Data::map([
@@ -385,15 +381,7 @@ fn full_canvas_overview_keeps_host_anchor_and_activates_overview_mod() {
             ("surface", "#ffffff".into()),
         ]),
     );
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("sidebar_visible", true.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.send(
         "shell",
         "shell",
@@ -446,15 +434,7 @@ fn full_canvas_overview_keeps_host_anchor_and_activates_overview_mod() {
 fn preset_top3_from_war_room_activates_fallback_sidebar_and_sidebar_controls_work() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let mut workspace = Workspace::open(Roots::new([root]), true);
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("sidebar_visible", true.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.send(
         "shell",
         "shell",
@@ -481,15 +461,7 @@ fn preset_top3_from_war_room_activates_fallback_sidebar_and_sidebar_controls_wor
     );
 
     // Collapsing the sidebar (`sidebar_visible = false`) hides settled_agents and keeps body intact.
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("sidebar_visible", false.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(false, false));
     workspace.flush();
     let collapsed = workspace
         .shell()
@@ -509,15 +481,7 @@ fn preset_top3_from_war_room_activates_fallback_sidebar_and_sidebar_controls_wor
     );
 
     // Host compact/nested `sidebar_region = true` mounts `region "sidebar"` in modern layouts too.
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("sidebar_visible", true.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.send(
         "shell",
         "shell",
@@ -571,6 +535,7 @@ fn reset_targets_suffixed_duplicate_custom_layout_id() {
             Data::map([("mod", "war_room".into()), ("width", 360_f64.into())]),
         ),
     ]);
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.set_host(
         "sheprd_layouts",
         Data::map([
@@ -642,16 +607,7 @@ fn section_false_preserves_modern_sidebar_overview_and_drag_while_section_true_c
     let mut workspace = Workspace::open(Roots::new([root]), true);
 
     // Rust always publishes `section` as a boolean (`false` in normal windows).
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("section", false.into()),
-            ("sidebar_visible", true.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, false));
     workspace.flush();
 
     let normal_view = workspace
@@ -690,16 +646,7 @@ fn section_false_preserves_modern_sidebar_overview_and_drag_while_section_true_c
     );
 
     // Entering a host section (`section == true`) collapses to `body`.
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("section", true.into()),
-            ("sidebar_visible", true.into()),
-            ("agents_list", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, true));
     workspace.flush();
     let section_view = workspace
         .shell()
@@ -760,6 +707,7 @@ fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_s
     workspace.set_host(
         "sheprd",
         Data::map([
+            ("moonframe_layouts", true.into()),
             ("section", false.into()),
             ("sidebar_visible", true.into()),
             ("merge_hosts", true.into()),
@@ -839,15 +787,7 @@ fn find_header_mount_parent_grow(node: &Node) -> Option<bool> {
 #[test]
 fn top_header_drag_region_spans_full_width_in_classic_and_modern_layouts() {
     let (mut workspace, _fixture) = open_test_workspace();
-    workspace.set_host(
-        "sheprd",
-        Data::map([
-            ("section", false.into()),
-            ("sidebar_visible", true.into()),
-            ("workspaces", Data::List(Vec::new())),
-            ("agents", Data::List(Vec::new())),
-        ]),
-    );
+    workspace.set_host("sheprd", layouts_host(true, false));
     for layout_id in ["settled_stream", "classic"] {
         workspace.send(
             "shell",
@@ -920,6 +860,7 @@ fn host_dock_and_host_matrix_keep_hosts_separate_even_when_merge_hosts_is_on() {
     workspace.set_host(
         "sheprd",
         Data::map([
+            ("moonframe_layouts", true.into()),
             ("section", false.into()),
             ("sidebar_visible", true.into()),
             ("merge_hosts", true.into()),

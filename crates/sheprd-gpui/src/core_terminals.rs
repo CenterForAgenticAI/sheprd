@@ -887,7 +887,7 @@ impl SheprdWindow {
             self.hear_core_agents(cx);
             cx.notify();
         }
-        if self.poll_core_previews(cx) {
+        if self.config.features.moonframe_layouts && self.poll_core_previews(cx) {
             cx.notify();
         }
         if let Some(view) = fallback {

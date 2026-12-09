@@ -43,7 +43,10 @@ impl SheprdWindow {
         look: SidebarLook,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if self.endpoints.len() <= 1 || !self.config.layout.mode.lists_workspaces() {
+        if !self.config.features.moonframe_layouts
+            || self.endpoints.len() <= 1
+            || !self.config.layout.mode.lists_workspaces()
+        {
             return None;
         }
         let merged = self.config.sidebar_style.merge_hosts;

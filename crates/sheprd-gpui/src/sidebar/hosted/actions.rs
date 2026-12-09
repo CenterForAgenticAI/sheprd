@@ -249,10 +249,16 @@ impl SheprdWindow {
                 endpoint,
                 workspace,
             } => {
-                let next = workspace.and_then(|workspace| {
-                    let endpoint = self.hosted_endpoint(endpoint)?;
-                    Some((endpoint, workspace))
-                });
+                let next = self
+                    .config
+                    .features
+                    .moonframe_layouts
+                    .then_some(workspace)
+                    .flatten()
+                    .and_then(|workspace| {
+                        let endpoint = self.hosted_endpoint(endpoint)?;
+                        Some((endpoint, workspace))
+                    });
                 if self.sidebar_link.hovered != next {
                     self.sidebar_link.hovered = next;
                     if self.sidebar_link.hovered.is_some() {
@@ -262,6 +268,7 @@ impl SheprdWindow {
                 }
             }
             Action::SetThreePane(active) => {
+                let active = active && self.config.features.moonframe_layouts;
                 if self.sidebar_link.three_pane != active {
                     self.sidebar_link.three_pane = active;
                     if !active {
@@ -282,7 +289,9 @@ impl SheprdWindow {
                 cx.notify();
             }
             Action::ToggleMergeHosts => {
-                self.toggle_merge_hosts(cx);
+                if self.config.features.moonframe_layouts {
+                    self.toggle_merge_hosts(cx);
+                }
             }
             Action::ToggleDevice(id) => self.toggle_device(&id, cx),
             Action::Usage(id) => self.open_hosted_usage(&id, pointer.x, window, cx),

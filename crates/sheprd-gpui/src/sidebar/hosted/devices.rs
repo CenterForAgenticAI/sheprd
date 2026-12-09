@@ -190,7 +190,7 @@ impl SheprdWindow {
         &self,
         cx: &App,
     ) -> (Vec<Value>, HashMap<(String, String), MergedProjectMeta>) {
-        let endpoint_indices: Vec<usize> = if self.config.sidebar_style.merge_hosts {
+        let endpoint_indices: Vec<usize> = if self.merge_hosts_active() {
             self.displayed_devices()
                 .into_iter()
                 .filter(|(_, endpoint)| self.device_visible(&endpoint.id))

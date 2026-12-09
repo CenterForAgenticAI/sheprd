@@ -151,6 +151,7 @@ pub struct Stamp {
     metrics: SidebarMetrics,
     /// Whether Back and Forward fit the left column's header.
     navigation: bool,
+    moonframe_layouts: bool,
     moonframe_tools: bool,
     panel: ActivityPanel,
     /// Bumps when a background checkout activity scan completes with a change.
@@ -190,6 +191,7 @@ impl PartialEq for Stamp {
             && self.merge_hosts == other.merge_hosts
             && self.merged == other.merged
             && self.metrics == other.metrics
+            && self.moonframe_layouts == other.moonframe_layouts
             && self.moonframe_tools == other.moonframe_tools
             && self.navigation == other.navigation
             && self.panel == other.panel
@@ -425,19 +427,28 @@ impl SheprdWindow {
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
             chat_drafts: self.chat_drafts.clone(),
-            chat_previews: self.chats.preview_revision(),
-            terminal_previews: self.core_terminals.previews.revision(),
+            chat_previews: if self.config.features.moonframe_layouts {
+                self.chats.preview_revision()
+            } else {
+                0
+            },
+            terminal_previews: if self.config.features.moonframe_layouts {
+                self.core_terminals.previews.revision()
+            } else {
+                0
+            },
             chat_turns: self.hosted_chat_turns_stamp(),
             connected: self.live.status.is_connected(),
             details_position: self.details_position,
             device_picker: self.hosted_device_picker(),
             devices: self.hosted_devices_stamp(),
-            merge_hosts: self.config.sidebar_style.merge_hosts,
+            merge_hosts: self.merge_hosts_active(),
             merged: self.merged_worktrees().len(),
             panel: self.activity_panel(),
             project_activity: self.project_activity.revision(),
             section: self.activity_section().is_some() || self.mod_app().is_some(),
             metrics: self.hosted_metrics(),
+            moonframe_layouts: self.config.features.moonframe_layouts,
             moonframe_tools: self.config.features.moonframe_tools,
             navigation: self.navigation_fits_sidebar(self.viewport_width),
             sidebar_pick_seq: self.sidebar_link.pick_seq,
@@ -657,7 +668,8 @@ impl SheprdWindow {
         let theme = &self.theme;
         let mut main = json!({
                 "agents": agents,
-                "merge_hosts": self.config.sidebar_style.merge_hosts,
+                "merge_hosts": self.merge_hosts_active(),
+                "moonframe_layouts": self.config.features.moonframe_layouts,
                 "sidebar_title_height": self.activity_title_height(),
                 "sidebar_line_height": super::line_height(&self.config.sidebar),
                 "primary_label": crate::i18n::fl!("sidebar-primary").to_string(),

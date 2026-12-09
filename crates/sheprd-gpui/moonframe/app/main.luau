@@ -727,14 +727,15 @@ return mod {
 	view = function(state, app)
 		local theme = app.sheprd_theme or {}
 		local sheprd = app.sheprd or {}
-		local layout_id = effective_layout_id(state, app)
+		local layouts_enabled = sheprd.moonframe_layouts == true
+		local layout_id = if layouts_enabled then effective_layout_id(state, app) else "classic"
 		local meta = layout_meta(layout_id, app)
-		local is_custom = meta.custom == true
-		local overview = if not is_custom then OVERVIEW_LAYOUTS[layout_id] else nil
+		local is_custom = layouts_enabled and meta.custom == true
+		local overview = if layouts_enabled and not is_custom then OVERVIEW_LAYOUTS[layout_id] else nil
 		local overview_split_open = overview ~= nil and state.overview_body_open == true
 		local details = not state.zen and sheprd.moonframe_tools == true and sheprd.details_visible == true
 		local lists = not sheprd.section and not state.sidebar_region and sheprd.sidebar_visible ~= false
-		local rearranged = state.trees ~= nil and state.trees[layout_id] ~= nil
+		local rearranged = layouts_enabled and state.trees ~= nil and state.trees[layout_id] ~= nil
 		local current_root = if layout_id == "classic"
 			then split_node("s-classic", "row", leaf("classic_stack"), leaf("body"))
 			else (state.trees and state.trees[layout_id]) or default_tree_for(layout_id, meta)
@@ -742,7 +743,7 @@ return mod {
 		-- Top-right layout switcher NEVER moves across any layout: always pinned at right = 12.
 		local switcher_right = 12
 		local switcher_items = if state.layout_customize then all_layouts(app) else enabled_list(state, app)
-		local switcher_btn = if not state.zen then layout_switcher {
+		local switcher_btn = if layouts_enabled and not state.zen then layout_switcher {
 			state = state,
 			theme = theme,
 			meta = meta,
@@ -804,7 +805,49 @@ return mod {
 			local left_content = if state.sidebar_region and not sheprd.section then region "sidebar"
 				elseif not lists then false
 				else classic_sidebar(state, sheprd, theme)
-			workspace_row = ui.column {
+			local sidebar_header = if not layouts_enabled and not state.full_header and not state.zen then ui.row {
+				height = state.header, shrink = false, gap = "none",
+				style = { background = theme.sidebar },
+				ui.column { grow = true, gap = "none", ui.mount "header" },
+			} else false
+			local classic_row = ui.row {
+				grow = true,
+				gap = "none",
+				if left_w > 0 and not state.zen then ui.column {
+					width = if lists then left_w - 1 else left_w,
+					shrink = false,
+					gap = "none",
+					sidebar_header,
+					ui.row {
+						grow = true,
+						gap = "none",
+						if act_w > 0 then ui.column {
+							width = act_w, shrink = false, gap = "none",
+							style = { background = theme.sidebar },
+							ui.mount "activity",
+						} else false,
+						left_content,
+					},
+				} else false,
+				if not state.zen and state.left > state.activity_bar and (lists or sheprd.sidebar_visible == false) then ui.column {
+					style = { background = theme.active },
+					width = if lists then 1 else 0,
+					shrink = false,
+					if not layouts_enabled and not state.full_header then ui.row { height = state.header, style = { background = theme.sidebar } } else false,
+					ui.row {
+						class = "sheprd-left-edge",
+						float = { top = 0, bottom = 0, left = 0, right = -6 },
+						align = "center", justify = "center",
+						cursor = "ew-resize",
+						tooltip = "Drag to resize, double-click to reset",
+						pointer = { sidebar_width = true },
+						hover = true,
+						handle(state.left_edge, "y"),
+					},
+				} else false,
+				ui.column { grow = true, gap = "none", body_with_details, status_row },
+			}
+			workspace_row = if layouts_enabled then ui.column {
 				grow = true,
 				gap = "none",
 				if not state.full_header and not state.zen then ui.row {
@@ -812,42 +855,8 @@ return mod {
 					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
 					ui.column { grow = true, gap = "none", ui.mount "header" },
 				} else false,
-				ui.row {
-					grow = true,
-					gap = "none",
-					if left_w > 0 and not state.zen then ui.column {
-						width = if lists then left_w - 1 else left_w,
-						shrink = false,
-						gap = "none",
-						ui.row {
-							grow = true,
-							gap = "none",
-							if act_w > 0 then ui.column {
-								width = act_w, shrink = false, gap = "none",
-								style = { background = theme.sidebar },
-								ui.mount "activity",
-							} else false,
-							left_content,
-						},
-					} else false,
-					if not state.zen and state.left > state.activity_bar and (lists or sheprd.sidebar_visible == false) then ui.column {
-						style = { background = theme.active },
-						width = if lists then 1 else 0,
-						shrink = false,
-						ui.row {
-							class = "sheprd-left-edge",
-							float = { top = 0, bottom = 0, left = 0, right = -6 },
-							align = "center", justify = "center",
-							cursor = "ew-resize",
-							tooltip = "Drag to resize, double-click to reset",
-							pointer = { sidebar_width = true },
-							hover = true,
-							handle(state.left_edge, "y"),
-						},
-					} else false,
-					ui.column { grow = true, gap = "none", body_with_details, status_row },
-				},
-			}
+				classic_row,
+			} else classic_row
 		else
 			-- All modern & custom layouts run on Moonframe 1.10's `split-tree`:
 			-- resizable splits, Cmd-drag pane swap & re-split, and Full-Canvas zoom!
@@ -959,11 +968,11 @@ return mod {
 			grow = true,
 			gap = "none",
 			ui.row { height = state.menu_bar, shrink = false, gap = "none", region "menu_bar" },
-			ui.row { width = 0, height = 0, shrink = false, region "host" },
+			if layouts_enabled then ui.row { width = 0, height = 0, shrink = false, region "host" } else false,
 			if state.full_header then ui.row { height = state.header, shrink = false, region "full_header" } else false,
 			workspace_row,
 			switcher_btn,
-			if not state.zen then ui.mount "move_cue" else false,
+			if layouts_enabled and not state.zen then ui.mount "move_cue" else false,
 			if not state.zen then ui.mount "build" else false,
 		}
 	end,

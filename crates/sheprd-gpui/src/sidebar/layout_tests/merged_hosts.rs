@@ -53,6 +53,29 @@ fn merged_hosts_groups_multiple_hosts_under_one_project_and_toggles_cleanly(
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
 
+    // With `features.moonframe_layouts` off (the default), hosts stay separate
+    // and the quick Merged toggle is hidden even if `sidebar_style.merge_hosts` is true.
+    assert!(
+        cx.debug_bounds("host-ssh:studio").is_some(),
+        "per-host header must remain visible while moonframe_layouts is disabled"
+    );
+    assert!(
+        cx.debug_bounds("merged-project-name:sheprd").is_none(),
+        "projects must not merge while moonframe_layouts is disabled"
+    );
+    assert!(
+        cx.debug_bounds("sidebar-merge-hosts").is_none(),
+        "Merged toggle button must stay hidden while moonframe_layouts is disabled"
+    );
+
+    // Enabling `features.moonframe_layouts` activates merged hosts immediately.
+    view.update(cx, |view, cx| {
+        view.config.features.moonframe_layouts = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
     // One unified project header replaces separate per-host headers, with both hosts' chips.
     assert!(
         cx.debug_bounds("merged-project-name:sheprd").is_some(),
@@ -130,9 +153,21 @@ fn three_pane_native_sidebar_adds_clickable_project_header_and_extracts_main(
         "Classic mode should not insert a separate 3-pane project header"
     );
 
-    // Enabling 3-Pane inserts a clickable project header above extracted `main` + linked worktree.
+    // With moonframe_layouts off (default), even three_pane = true stays in Classic mode.
     view.update(cx, |view, cx| {
         view.sidebar_link.three_pane = true;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(
+        cx.debug_bounds("project-header-local-w0").is_none(),
+        "three_pane must not insert a project header while moonframe_layouts is disabled"
+    );
+
+    // Enabling moonframe_layouts activates the clickable 3-Pane project header.
+    view.update(cx, |view, cx| {
+        view.config.features.moonframe_layouts = true;
         cx.notify();
     });
     cx.run_until_parked();

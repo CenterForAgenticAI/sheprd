@@ -48,7 +48,9 @@ impl SheprdWindow {
         look: SidebarLook,
         cx: &mut Context<Self>,
     ) -> (bool, bool) {
-        let Some(group_key) = group.filter(|_| self.sidebar_link.three_pane && depth == 0) else {
+        let Some(group_key) = group.filter(|_| {
+            self.config.features.moonframe_layouts && self.sidebar_link.three_pane && depth == 0
+        }) else {
             return (false, false);
         };
         let collapsed = collapsed_repos.contains(group_key);

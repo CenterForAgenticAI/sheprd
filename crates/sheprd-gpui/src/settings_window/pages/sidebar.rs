@@ -313,27 +313,29 @@ impl SettingsWindow {
                     }),
                 )),
             )
-            .child(
-                ui::row(
-                    theme,
-                    "sidebar-merge-hosts",
-                    fl!("settings-sidebar-merge-hosts-title"),
-                )
-                .description(fl!("settings-sidebar-merge-hosts-hint"))
-                .switch(
-                    ui::toggle(
+            .when(self.config.features.moonframe_layouts, |card| {
+                card.child(
+                    ui::row(
                         theme,
-                        "sidebar-merge-hosts-toggle",
-                        self.config.sidebar_style.merge_hosts,
-                        ready,
+                        "sidebar-merge-hosts",
+                        fl!("settings-sidebar-merge-hosts-title"),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let mut intent = SidebarIntent::of(&this.config);
-                        intent.style.merge_hosts = !intent.style.merge_hosts;
-                        this.commit_sidebar(intent, cx);
-                    })),
-                ),
-            )
+                    .description(fl!("settings-sidebar-merge-hosts-hint"))
+                    .switch(
+                        ui::toggle(
+                            theme,
+                            "sidebar-merge-hosts-toggle",
+                            self.config.sidebar_style.merge_hosts,
+                            ready,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let mut intent = SidebarIntent::of(&this.config);
+                            intent.style.merge_hosts = !intent.style.merge_hosts;
+                            this.commit_sidebar(intent, cx);
+                        })),
+                    ),
+                )
+            })
             .child(
                 ui::row(
                     theme,

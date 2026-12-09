@@ -31,10 +31,13 @@ daemon.
 | Default (`just run`, releases) | Compiled in, written to `~/.cache/sheprd/app/<hash>` to run | Your copies in `~/.config/sheprd` |
 | `moonframe-studio` (`just run-moonframe`) | Read from `crates/sheprd-gpui/moonframe/app`, reloaded on save | The checkout's files |
 
-Both windows show the same stock controls. **Settings > General > Moonframe tools**
+Both windows show the same stock controls. **Settings > Labs > Moonframe tools**
 adds the layout editor button, worktree details toggle, and chat turn timeline
-to the Moonframe window. You can also set `moonframe_tools = true` under
-`[features]`. The Developer menu and Inspect Element are available in Moonframe
+to the Moonframe window (`moonframe_tools = true` under `[features]`).
+**Settings > Labs > Moonframe layouts (experimental)** enables widescreen and
+3-Pane layouts, custom split-tree layouts, the top-right layout switcher, and
+merged cross-host spaces (`moonframe_layouts = true` under `[features]`; off by
+default). The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
 `just run-moonframe` uses your settings and daemon, so quit Sheprd first.

@@ -100,6 +100,7 @@ fn fleet_table_switches_between_one_two_and_three_rows_per_agent() {
     workspace.set_host(
         "sheprd",
         Data::map([
+            ("moonframe_layouts", true.into()),
             ("section", false.into()),
             ("sidebar_visible", true.into()),
             ("merge_hosts", true.into()),

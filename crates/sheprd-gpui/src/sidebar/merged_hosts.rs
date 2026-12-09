@@ -211,6 +211,12 @@ pub(crate) fn resolve_merged_projects(entries: &[WorkspaceEntry<'_>]) -> Vec<Mer
 }
 
 impl SheprdWindow {
+    /// Whether cross-host project merging is active: requires both the
+    /// experimental `moonframe_layouts` feature flag and `[sidebar] merge_hosts`.
+    pub(crate) fn merge_hosts_active(&self) -> bool {
+        self.config.features.moonframe_layouts && self.config.sidebar_style.merge_hosts
+    }
+
     /// Toggles `[sidebar] merge_hosts`, notifies immediately, and persists off the UI thread.
     pub(crate) fn toggle_merge_hosts(&mut self, cx: &mut Context<Self>) {
         let next = !self.config.sidebar_style.merge_hosts;

@@ -334,6 +334,7 @@ fn three_pane_keeps_native_left_sidebar_and_shows_ios_style_scoped_agents() {
 
     let set_sheprd = |ws: &mut Workspace, sidebar_pick: Option<Data>| {
         let mut fields = vec![
+            ("moonframe_layouts", true.into()),
             ("section", false.into()),
             ("sidebar_visible", true.into()),
             ("sidebar_title_height", 32_f64.into()),
@@ -637,5 +638,100 @@ fn three_pane_keeps_native_left_sidebar_and_shows_ios_style_scoped_agents() {
             endpoint: None,
             workspace: None,
         })
+    );
+}
+
+fn collect_mounts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
+    match node {
+        Node::Mount(name) => found.push(name.as_str()),
+        Node::Stack(stack) => {
+            for child in &stack.children {
+                collect_mounts(child, found);
+            }
+        }
+        Node::Split(split) => {
+            for pane in &split.panes {
+                for child in &pane.children {
+                    collect_mounts(child, found);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn moonframe_layouts_defaults_off_to_classic_shell_and_enables_live() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("moonframe_layouts", false.into()),
+            ("sidebar_visible", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "three_pane".into())]),
+    );
+    workspace.flush();
+
+    let off_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing shell view when moonframe_layouts is off"));
+    let mut off_mounts = Vec::new();
+    collect_mounts(off_view, &mut off_mounts);
+    for forbidden in ["settled_agents", "move_cue", "war_room"] {
+        assert!(
+            !off_mounts.contains(&forbidden),
+            "expected `{forbidden}` to stay unmounted while moonframe_layouts is off, got: {off_mounts:?}"
+        );
+    }
+    let mut off_texts = Vec::new();
+    texts(off_view, &mut off_texts);
+    assert!(
+        !off_texts.contains(&"Three-Pane") && !off_texts.contains(&"Settled Stream"),
+        "expected layout switcher to stay hidden while moonframe_layouts is off, got: {off_texts:?}"
+    );
+    let mut off_regions = Vec::new();
+    regions(off_view, &mut off_regions);
+    assert!(
+        !off_regions.contains(&"host"),
+        "expected zero-size host anchor to stay omitted while moonframe_layouts is off, got: {off_regions:?}"
+    );
+
+    // Flipping `moonframe_layouts = true` enables the layout switcher and selected layout live.
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("moonframe_layouts", true.into()),
+            ("sidebar_visible", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.flush();
+    let on_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing shell view when moonframe_layouts is on"));
+    let mut on_mounts = Vec::new();
+    collect_mounts(on_view, &mut on_mounts);
+    assert!(
+        on_mounts.contains(&"settled_agents") && on_mounts.contains(&"move_cue"),
+        "expected experimental layouts to mount once moonframe_layouts is enabled, got: {on_mounts:?}"
+    );
+    let mut on_texts = Vec::new();
+    texts(on_view, &mut on_texts);
+    assert!(
+        on_texts.contains(&"Three-Pane"),
+        "expected layout switcher to show active layout once enabled, got: {on_texts:?}"
     );
 }

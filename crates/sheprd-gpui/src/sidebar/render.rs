@@ -157,7 +157,7 @@ impl SheprdWindow {
         sticky::settle(&self.sidebar_scroll[0]);
         spaces = spaces.track_scroll(&self.sidebar_scroll[0]);
         let multi = self.endpoints.len() > 1;
-        let merge_hosts = multi && !devices && self.config.sidebar_style.merge_hosts;
+        let merge_hosts = multi && !devices && self.merge_hosts_active();
         let headed = (multi && !merge_hosts) || devices;
         let placement = self
             .config
