@@ -42,6 +42,31 @@ class MobileTokensTest(unittest.TestCase):
         icons = {k: v for k, v in self.tokens["icon"].items() if not k.startswith("$")}
         self.assertGreaterEqual(min(v for k, v in icons.items() if k != "badge"), 13)
         self.assertGreaterEqual(self.tokens["size"]["tapTarget"], 44)
+        self.assertGreaterEqual(self.tokens["size"]["tapTargetAndroid"], 48)
+
+    def test_easing_curves_on_both_platforms(self):
+        swift = tokens_mod.swift(self.tokens)
+        kotlin = tokens_mod.kotlin(self.tokens)
+        self.assertIn(
+            "static let enter = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.05, y: 0.7), endControlPoint: UnitPoint(x: 0.1, y: 1))",
+            swift,
+        )
+        self.assertIn("val enter = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)", kotlin)
+        self.assertIn("import androidx.compose.animation.core.CubicBezierEasing", kotlin)
+        self.assertIn("const val leaveMillis = 150", kotlin)
+
+    def test_rejects_bad_curve(self):
+        for curve in ([0.2, 0, 0], [1.5, 0, 0, 1], [0.2, "a", 0, 1], [0.2, True, 0, 1]):
+            bad = copy.deepcopy(self.tokens)
+            bad["easing"]["standard"] = curve
+            with self.assertRaises(tokens_mod.TokenError):
+                tokens_mod.kotlin(bad)
+
+    def test_requires_easing(self):
+        bad = copy.deepcopy(self.tokens)
+        del bad["easing"]
+        with self.assertRaises(KeyError):
+            tokens_mod.swift(bad)
 
     def test_rejects_bad_color(self):
         bad = copy.deepcopy(self.tokens)

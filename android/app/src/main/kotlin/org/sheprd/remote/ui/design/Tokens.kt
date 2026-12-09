@@ -3,6 +3,7 @@
 
 package org.sheprd.remote.ui.design
 
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,7 @@ object Tokens {
         val workspaceMark = 10.dp
         val iconCircle = 36.dp
         val tapTarget = 44.dp
+        val tapTargetAndroid = 48.dp
     }
 
     object Icon {
@@ -118,7 +120,18 @@ object Tokens {
         const val quickMillis = 250
         const val arriveMillis = 350
         const val pushMillis = 220
+        const val leaveMillis = 150
+        const val fadeThroughMillis = 300
+        const val pressMillis = 100
         const val orbitPeriodMillis = 900
+    }
+
+    /** Easing curves, as in the iOS app's `Tokens.Easing`. */
+    object Easing {
+        val standard = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+        val enter = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+        val exit = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
+        val backProgress = CubicBezierEasing(0.0f, 0.0f, 0.0f, 1.0f)
     }
 
     /** The repository palette color for a name, hashed as the iOS app does. */

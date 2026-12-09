@@ -66,10 +66,102 @@ All values are points on iOS and dp on Android.
 - **Icons:** no glyph is smaller than 13, except the glyph inside a status
   badge (11). Use 16 next to caption text, 20 in rows and buttons, 24 in
   toolbars and navigation. A glyph on a tile is about 0.62 of the tile.
-  Every tap target is at least 44.
-- **Motion:** quick (0.25 s, chrome and toggles), arrive (0.35 s spring,
-  toasts and banners), push (0.22 s), and the working orbit (one turn every
-  0.9 s on a shared clock). All of them hold still under Reduce Motion.
+  Every tap target is at least 44 pt on iOS (`size.tapTarget`) and 48 dp on
+  Android (`size.tapTargetAndroid`), even where the drawn control is
+  smaller: pad it or give it a larger hit shape.
+- **Motion:** durations in `motion` and curves in `easing`; see
+  [Motion](#motion) for which interaction uses which.
+
+## Motion
+
+Motion shows where something came from and where it went. It is never
+decoration. Both platform guides say the same: add motion only with a
+purpose, keep frequent interactions brief, let people cancel motion, and
+make it optional. Apple's guide is
+[Motion](https://developer.apple.com/design/human-interface-guidelines/motion).
+Material's is
+[Motion](https://m3.material.io/styles/motion/overview), with
+[predictive back](https://developer.android.com/design/ui/mobile/guides/patterns/predictive-back).
+
+### Tokens
+
+| Token | Value | Use |
+|---|---|---|
+| `motion.press` | 0.1 s | A control's pressed state |
+| `motion.leave` | 0.15 s | Anything dismissed: a toast, menu, or card that goes away |
+| `motion.push` | 0.22 s | Android push and pop (shared axis X) |
+| `motion.quick` | 0.25 s | Chrome, toggles, section folds, list inserts, moves, and removals, status changes |
+| `motion.fadeThrough` | 0.3 s | Android's switch between top-level tabs |
+| `motion.arrive` | 0.35 s | Toasts and banners arriving: a spring with no bounce |
+| `motion.orbitPeriod` | 0.9 s | One turn of the working orbit, on a shared clock |
+| `easing.standard` | (0.2, 0, 0, 1) | Something that moves and stays on screen |
+| `easing.enter` | (0.05, 0.7, 0.1, 1) | Something arriving (Material's emphasized decelerate) |
+| `easing.exit` | (0.3, 0, 0.8, 0.15) | Something leaving for good (emphasized accelerate) |
+| `easing.backProgress` | (0, 0, 0, 1) | Mapping a predictive back gesture's progress (standard decelerate) |
+
+Leaving is faster than arriving. The curves are Material 3's own
+(`androidx.compose.material3.tokens.MotionTokens`). iOS uses them through
+`Animation.timingCurve(Tokens.Easing.enter, duration:)` wherever it does
+not use a system transition. `arrive` is a spring: on iOS
+`.spring(duration: Tokens.Motion.arrive)` (no bounce), on Android
+`spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)`.
+
+### Interactions
+
+| Interaction | iOS | Android |
+|---|---|---|
+| Open a screen from a row (push) | The system push of `NavigationStack`, with an interactive edge swipe back. Never replace it. | Shared axis X over `motion.push`: the new screen enters from the end edge by about 30 dp while fading in with `easing.enter`; the old one moves about 30 dp toward the start while fading out with `easing.exit`. Back runs it in reverse. |
+| Go back by gesture | The edge swipe follows the finger and can be cancelled. Never block it with a full-width horizontal gesture. | Predictive back (Android 14 and later): while the gesture runs, the leaving screen scales from 100% to 90% with 8 dp margins and the screen beneath scales from 110% to 100%. Progress maps through `easing.backProgress`; it fades through at 35%. Cancelling returns everything quickly. Use `PredictiveBackHandler` for in-app stacks, never a plain `BackHandler`, which turns the system animation off. |
+| Switch tabs | Instant, as the system tab bar does. | Fade through over `motion.fadeThrough`, as the navigation bar does: the old tab fades out in its first third, the new one fades in after. No sliding. |
+| Open a sheet, alert, or menu | System presentation. | System `ModalBottomSheet`, dialog, and menu motion, including their predictive back. |
+| Fold or unfold a section | The chevron turns and rows insert over `motion.quick`. | The same: `animateContentSize`, or `AnimatedVisibility` with expand and shrink, over `motion.quick`. |
+| Rows change: arrive, move, leave | Diffable data source with animated differences. | `Modifier.animateItem()` on every `LazyColumn` item with a stable key. Rows must never jump. |
+| A status changes | The rail and glyph cross-fade over `motion.quick`; working starts the orbit. | The same. |
+| Toast or banner | Arrives from the bottom edge with the `arrive` spring and leaves with a fade over `motion.leave`. | The same. |
+| Needs-you card answered | The card collapses over `motion.quick` once the answer is acknowledged. A spinner or step shows within 50 ms before that. | The same. |
+| Press a control | System button styles. | Material's ripple, plus the pressed state over `motion.press`. |
+| Message effects (confetti, slam, …) | Their own timings, outside these tokens. | The same. |
+
+### Reduce Motion
+
+On iOS, `accessibilityReduceMotion` is the signal. On Android, an animator
+duration scale of 0 or Remove animations is the signal; Compose's own
+animations follow it, and custom loops must check it. Under Reduce Motion:
+
+- Slides, scales, and the shared axis become cross-fades of the same
+  duration, and the predictive back preview stays flat.
+- Springs lose any bounce.
+- The working orbit holds still and shows its static arc.
+- Nothing animates into or out of a blur.
+- Message effects play as their static end state.
+
+## Platform guidelines
+
+The design system sits on top of each platform's own guide, not in place of
+it: Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines)
+([Designing for iOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-ios))
+and Android's [Design for Android](https://developer.android.com/design/ui/mobile)
+with [Material 3](https://m3.material.io/). Where the two differ, each app
+follows its own platform. What follows is the part that shapes Sheprd's
+screens.
+
+| Topic | iOS | Android |
+|---|---|---|
+| Focus | Limit the controls on screen to what the task needs; put content first. | Don't overwhelm a view with actions; keep primary navigation within thumb reach. |
+| Layout | Respect safe areas and use the system layout margins. Lay out by size class, never by device or orientation. On iPad, a regular width moves to a split view. | Draw edge to edge and pad for system bars, cutouts, and the keyboard (`imePadding`). Lay out by window size class: compact below 600 dp, medium to 840, expanded from 840. Medium and wider use the navigation rail and a list beside the detail. |
+| Touch | 44 × 44 pt, never below 28 pt drawn; about 12 pt between bezeled controls. Every swipe action also has a button or menu item. | 48 × 48 dp, even beyond the drawn control. Every gesture also has a visible control or an accessibility action. |
+| Type | Dynamic Type up to at least 200%; text styles only; adjacent views stack when text grows. 17 pt body, never below 11 pt. | Sizes in sp, from the type scale; test at the largest font scale. Body never below 12 sp. |
+| Color | System colors and materials; check both appearances and Increase Contrast. | Material color roles from the brand scheme (dynamic color is opt-in); check both themes. |
+| Contrast | 4.5:1 for text up to 17 pt, 3:1 for 18 pt and larger or bold. | 4.5:1 for text, 3:1 for icons and other non-text elements. |
+| Color alone | Never: pair status with a glyph or shape. | The same. |
+| Navigation | Tab bar for the four sections, navigation bar and push within one. Sheets for a focused task, sized to their content. | Navigation bar (rail when wider) for the four sections, top app bar and shared-axis push within one. Bottom sheets for short choices. Back always works and goes one level up, then to Home, before it leaves the app. |
+| Feedback | Show that a tap landed at once (UI feedback rules); warn before an action that loses data. | The same. |
+| Haptics | System patterns by meaning: selection while a value changes, light impact for a tap, success or error notifications for an outcome. Short, never constant, and off with the haptics setting. | `HapticFeedbackConstants` by meaning: `CONFIRM`, `REJECT`, `CLOCK_TICK`, `CONTEXT_CLICK`, `LONG_PRESS`, `TOGGLE_ON` and `TOGGLE_OFF`, behind the same setting. |
+| Accessibility | Label every control for VoiceOver and Voice Control; support Full Keyboard Access; don't dismiss things on a timer when they need reading. | Semantics on every control, decorative images without descriptions, grouped rows; test with TalkBack and the Accessibility Scanner. |
+
+Sheprd's own rules are stricter in places: text and glyphs stay at 13 or
+more on both platforms (the type roles above), and a status always has its
+glyph, rail, or orbit.
 
 ## Type roles
 
@@ -113,7 +205,13 @@ the same change.
 ## Rules for new screens
 
 - Navigation stays native: four tabs (Home, Workspaces, GitHub, Settings),
-  never a fifth. A full view opens as a pushed screen or a sheet.
+  never a fifth, labeled the same on iPhone, iPad, and Android. A full view
+  opens as a pushed screen or a sheet, with the push of [Motion](#motion).
+- A screen's state survives what the platform throws at it: rotation,
+  appearance and font changes, and a trip to another screen and back keep
+  the open screen, the scroll position, filters, and any typed draft.
+- Every new interaction takes its row in the [Motion](#motion) table; a new
+  kind of motion is added there, with its tokens, before it ships.
 - Sheets fit short choices to their content and open forms large.
   Destructive confirmations use the system alert, its button naming the act
   ("Forget studio").

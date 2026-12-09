@@ -85,6 +85,7 @@ enum Tokens {
         static let workspaceMark: CGFloat = 10
         static let iconCircle: CGFloat = 36
         static let tapTarget: CGFloat = 44
+        static let tapTargetAndroid: CGFloat = 48
     }
 
     enum Icon {
@@ -109,7 +110,18 @@ enum Tokens {
         static let quick: Double = 0.25
         static let arrive: Double = 0.35
         static let push: Double = 0.22
+        static let leave: Double = 0.15
+        static let fadeThrough: Double = 0.3
+        static let press: Double = 0.1
         static let orbitPeriod: Double = 0.9
+    }
+
+    /// Easing curves; use with `Animation.timingCurve(_:duration:)`.
+    enum Easing {
+        static let standard = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0), endControlPoint: UnitPoint(x: 0, y: 1))
+        static let enter = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.05, y: 0.7), endControlPoint: UnitPoint(x: 0.1, y: 1))
+        static let exit = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.3, y: 0), endControlPoint: UnitPoint(x: 0.8, y: 0.15))
+        static let backProgress = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0, y: 0), endControlPoint: UnitPoint(x: 0, y: 1))
     }
 
     /// The repository palette color for a name: the same sum of Unicode
