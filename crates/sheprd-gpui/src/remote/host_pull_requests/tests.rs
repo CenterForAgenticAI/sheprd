@@ -241,10 +241,13 @@ mod window {
                 assert!(!view.menu.pr_cache.holds(&reported(), [input(long)].iter()));
 
                 // Answers the shared store evicted for other devices come
-                // back with the next unchanged report.
+                // back with the next unchanged report, and only then, so
+                // devices crowding the store do not refill it every frame.
                 view.menu
                     .pr_cache
                     .report(&reported(), Vec::new(), Instant::now());
+                assert!(!view.apply_reported_pull_requests(cx), "same report");
+                HostPullRequests::seed(cx, STUDIO, shown.clone());
                 assert!(view.apply_reported_pull_requests(cx));
                 assert_eq!(
                     view.menu

@@ -19,9 +19,16 @@ use std::time::Instant;
 /// `@`, so it names no account set.
 pub(crate) const HOST_LOGIN: &str = "@host";
 
-/// What a device's report says of each checkout it answered, as last
-/// copied into the store.
+/// What a device's report says of each checkout it answered.
 pub(crate) type Answers = Vec<(Input, Option<WorkspacePullRequest>)>;
+
+/// A device's answers as last copied into the store, and the report they
+/// came from.
+#[derive(Debug)]
+pub(crate) struct Shown {
+    answers: Answers,
+    at: Instant,
+}
 
 impl SheprdWindow {
     /// The view of a device whose own daemon reports its pull requests,
@@ -68,13 +75,19 @@ impl SheprdWindow {
             };
             let answers = self.reported_answers(index, &view.origin, &report.shown);
             // Unchanged answers are copied again only when the shared store
-            // evicted some of them for other devices' lookups.
-            if self.endpoints[index].reported_prs.as_ref() == Some(&answers)
-                && self
-                    .menu
+            // evicted some of them for other devices', and once per report:
+            // devices with more answers than the store keeps would otherwise
+            // evict each other's every frame.
+            let held = |answers: &Answers| {
+                self.menu
                     .pr_cache
                     .holds(&view, answers.iter().map(|(input, _)| input))
+            };
+            if let Some(shown) = self.endpoints[index].reported_prs.as_mut()
+                && shown.answers == answers
+                && (shown.at == report.at || held(&shown.answers))
             {
+                shown.at = report.at;
                 continue;
             }
             let values = answers
@@ -82,7 +95,10 @@ impl SheprdWindow {
                 .map(|(input, entry)| (input.clone(), entry.as_ref().map(reported_pull_request)))
                 .collect();
             self.menu.pr_cache.report(&view, values, now);
-            self.endpoints[index].reported_prs = Some(answers);
+            self.endpoints[index].reported_prs = Some(Shown {
+                answers,
+                at: report.at,
+            });
             changed = true;
         }
         if changed {

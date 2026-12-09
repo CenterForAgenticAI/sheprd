@@ -132,7 +132,7 @@ pub(super) struct Endpoint {
     /// What this host's own daemon last reported of its checkouts' pull
     /// requests, as copied into the store; `None` while none is shown and
     /// this computer looks them up itself.
-    pub(crate) reported_prs: Option<crate::remote::host_pull_requests::apply::Answers>,
+    pub(crate) reported_prs: Option<crate::remote::host_pull_requests::apply::Shown>,
 }
 
 impl Endpoint {
