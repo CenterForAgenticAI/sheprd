@@ -294,6 +294,9 @@ final class AppModel {
     /// Settings' "Start Test Activity".
     let activityTest: ActivityTest
     let fleet: Fleet
+    /// DigitalOcean server deployment, shared across sheets and Workspaces so
+    /// a VM being created stays visible immediately even when the sheet hides.
+    let serverDeploy = ServerDeployModel()
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
     /// This phone as a member of the person's fleet.
@@ -397,10 +400,21 @@ final class AppModel {
         fleet.onShortcuts = { [shortcuts] in shortcuts.received($0, offered: $1, from: $2) }
         fleet.onShortcutsFetchFailed = { [shortcuts] in shortcuts.fetchFailed($0) }
         fleet.onOffline = { [shortcuts] in shortcuts.offline($0) }
-        fleet.onSummary = { [spotlight] in
+        fleet.onSummary = { [weak self, spotlight] in
             let summary = WidgetSummary.load()
             spotlight.update(summary)
             WatchLink.shared.publish(summary)
+            if let self {
+                var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
+                for machine in self.fleet.machines {
+                    if let home = machine.home {
+                        snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
+                            ShareOptionsCache.CachedWorkspace.init(workspace:)
+                        )
+                    }
+                }
+                ShareOptionsCache.recordWorkspaces(snapshots)
+            }
         }
         // At launch too: Spotlight may hold chats from before the lock.
         spotlight.update(WidgetSummary.load())
@@ -447,6 +461,23 @@ final class AppModel {
         hostLinks.check(computer, force: true)
         // A computer in a fleet offers joining it.
         if computer.via == nil { Task { await fleetMembership.check(computer) } }
+        return saved
+    }
+
+    /// Adds a newly deployed cloud server, saving its relay first (so the new
+    /// link's proxy starts once), clearing any filter that would hide it, and
+    /// leaving it expanded in Workspaces.
+    @discardableResult
+    func addDeployedServer(_ computer: Computer, relayURL: String?) -> Bool {
+        if let relayURL {
+            _ = addRelay(relayURL)
+        }
+        let saved = add(computer)
+        collapsed.computers.forget(computer.device)
+        if !tagFilter.shown(among: shownComputers).contains(computer.device) {
+            tagFilter.tag = nil
+            tagFilter.device = nil
+        }
         return saved
     }
 

@@ -191,6 +191,61 @@ impl SheprdWindow {
         Ok(Some((id, chat_endpoint)))
     }
 
+    /// Starts an ACP chat tab carrying `carry` inside an already-open workspace
+    /// (`workspace_id`) on `host_id` (verifying its target still matches
+    /// `expected_target`), returning the workspace label and the chat's
+    /// [`sheprd_chat_protocol::EndpointId`].
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_chat_in_existing_workspace_with_settings(
+        &mut self,
+        host_id: &str,
+        expected_target: &sheprd_client::ConnectTarget,
+        workspace_id: &str,
+        agent: sheprd_chat_protocol::Agent,
+        carry: Option<&sheprd_chat_protocol::Settings>,
+        focus: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<(String, sheprd_chat_protocol::EndpointId)>, crate::chat::StartError> {
+        let Some(endpoint_index) = self.endpoints.iter().position(|endpoint| {
+            endpoint.id == host_id && endpoint.connection.target == *expected_target
+        }) else {
+            return Err(crate::chat::StartError::NotConnected);
+        };
+        let Some((workspace_label, cwd)) = self
+            .sessions(endpoint_index)
+            .workspaces()
+            .find(|ws| ws.id == workspace_id)
+            .map(|ws| (ws.label.clone(), ws.cwd.clone()))
+        else {
+            return Ok(None);
+        };
+        let target_scope = scope(&self.endpoints[endpoint_index]);
+        if self.core_terminals.lacks_core(&Host::of(&target_scope)) {
+            self.show_flash(
+                Flash::warning(fl!("core-terminals-workspaces-need-core")),
+                cx,
+            );
+            return Err(crate::chat::StartError::NotConnected);
+        }
+        if focus {
+            self.go_to_workspace(endpoint_index, workspace_id, cx);
+        }
+        let cwd_path = (!cwd.trim().is_empty()).then(|| PathBuf::from(&cwd));
+        let chat_endpoint = self.start_core_chat_tab_tracked(
+            agent,
+            Purpose::Tab {
+                focus,
+                scope: target_scope,
+                workspace: workspace_id.to_owned(),
+                group: None,
+            },
+            cwd_path,
+            carry,
+            cx,
+        )?;
+        Ok(Some((workspace_label, chat_endpoint)))
+    }
+
     /// Keeps a new workspace for a checkout at `cwd` whose first tab shows
     /// `location`, such as a herdr-core terminal a worker already started,
     /// and brings it to the front. Answers its ID, or `None` when it could
@@ -662,7 +717,7 @@ impl SheprdWindow {
 
     /// Shows a tab of the kept workspace just brought to the front, so its
     /// groups do not keep drawing Herdr 1's terminal, and gives a terminal
-    /// shown there the keyboard.
+    /// shown there the keyboard unless a menu or dialog currently owns it.
     pub(super) fn reveal_kept_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.core_terminals.reveal) {
             return;
@@ -673,6 +728,7 @@ impl SheprdWindow {
         if !self.is_kept_workspace(&workspace) {
             return;
         }
+        let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
         let shown = self
             .active_group()
             .and_then(|group| self.group_pick(group))
@@ -681,6 +737,9 @@ impl SheprdWindow {
                 _ => None,
             });
         if let Some(tab) = shown {
+            if menu_open {
+                return;
+            }
             let terminal = cx
                 .try_global::<Store>()
                 .and_then(|store| store.get(tab))

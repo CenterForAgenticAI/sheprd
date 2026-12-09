@@ -1,7 +1,9 @@
 package org.sheprd.model
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 
 /**
  * A paired desktop running `sheprd-remote-control`.
@@ -81,15 +83,42 @@ enum class ShortcutSort(val title: String) {
     @SerialName("manual") MANUAL("Manual"),
 }
 
-/** A reusable text shortcut synced across paired computers (`GET/PUT /api/v2/shortcuts`). */
+/**
+ * A reusable text shortcut synced across paired computers (`GET/PUT /api/v2/shortcuts`).
+ * On the wire, and on iOS and the desktop, the trigger is the shortcut's `title` and the
+ * expansion its `text`; lists saved before they synced used `trigger`/`expansion`.
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class TextShortcut(
     val id: String,
-    val trigger: String,
-    val expansion: String,
+    @SerialName("title") @JsonNames("trigger") val trigger: String = "",
+    @SerialName("text") @JsonNames("expansion") val expansion: String,
     val uses: Long = 0L,
     val pinned: Boolean = false,
-)
+) {
+    /** Itself as a computer keeps it (the daemon's `tidied`), or `null` when one would drop it. */
+    fun bounded(): TextShortcut? {
+        if (id.isEmpty() || id.codePointCount(0, id.length) > MAX_ID ||
+            !id.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+        ) return null
+        val text = expansion.codePoints()
+            .filter { !Character.isISOControl(it) || it == '\n'.code || it == '\t'.code }
+            .limit(MAX_TEXT.toLong())
+            .toArray().let { String(it, 0, it.size) }
+        if (text.isBlank()) return null
+        val words = trigger.split(Regex("\\s+")).filter { w -> w.isNotEmpty() && w.none { Character.isISOControl(it) } }
+        val joined = words.joinToString(" ")
+        val title = joined.codePoints().limit(MAX_TITLE.toLong()).toArray().let { String(it, 0, it.size) }.trimEnd()
+        return copy(trigger = title, expansion = text)
+    }
+
+    companion object {
+        const val MAX_TITLE = 60
+        const val MAX_TEXT = 4_000
+        const val MAX_ID = 64
+    }
+}
 
 @Serializable
 data class TextShortcuts(
@@ -97,6 +126,25 @@ data class TextShortcuts(
     @SerialName("updated_ms") val updatedMs: Long = 0L,
     val sort: ShortcutSort = ShortcutSort.MOST_USED,
 ) {
+    /** Same shortcuts and sort, whatever [updatedMs]. */
+    fun sameContent(other: TextShortcuts): Boolean = sort == other.sort && shortcuts == other.shortcuts
+
+    /** Carries metadata (`uses`, `pinned`, or a non-default sort) an older daemon drops. */
+    val hasMetadata: Boolean
+        get() = sort != ShortcutSort.MOST_USED || shortcuts.any { it.uses > 0 || it.pinned }
+
+    /** Itself within a computer's bounds: each tidied, no repeated id, at most [MAX_COUNT], sorted. */
+    fun bounded(): TextShortcuts {
+        val ids = HashSet<String>()
+        val kept = ArrayList<TextShortcut>()
+        for (shortcut in shortcuts) {
+            if (kept.size >= MAX_COUNT) break
+            val tidied = shortcut.bounded() ?: continue
+            if (ids.add(tidied.id)) kept.add(tidied)
+        }
+        return copy(shortcuts = sortList(kept, sort))
+    }
+
     /** Shortcuts with pinned items first and each group ordered by [sort]. */
     fun ordered(): List<TextShortcut> = sortList(shortcuts, sort)
 
@@ -113,7 +161,7 @@ data class TextShortcuts(
 
     fun expandWithMatch(draft: String): Pair<String, String?> {
         val trimmed = draft.trimEnd()
-        val match = ordered().firstOrNull { trimmed.endsWith(it.trigger) } ?: return draft to null
+        val match = ordered().firstOrNull { it.trigger.isNotBlank() && trimmed.endsWith(it.trigger) } ?: return draft to null
         val prefix = trimmed.removeSuffix(match.trigger)
         if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) return draft to null
         return (prefix + match.expansion) to match.id
@@ -175,6 +223,24 @@ data class TextShortcuts(
         next[index] = next[other]
         next[other] = item
         return copy(shortcuts = next, updatedMs = nextStamp(nowMs))
+    }
+
+    companion object {
+        /** The most shortcuts a computer keeps. */
+        const val MAX_COUNT = 64
+
+        /**
+         * Whether [remote] holds [local]'s shortcuts, or the same entries in order with
+         * `uses`, `pinned`, and `sort` stripped by an older daemon.
+         */
+        fun sameOrStripped(remote: TextShortcuts, local: TextShortcuts): Boolean {
+            if (remote.sameContent(local)) return true
+            return !remote.hasMetadata &&
+                remote.shortcuts.size == local.shortcuts.size &&
+                remote.shortcuts.zip(local.shortcuts).all { (r, l) ->
+                    r.id == l.id && r.trigger == l.trigger && r.expansion == l.expansion
+                }
+        }
     }
 }
 

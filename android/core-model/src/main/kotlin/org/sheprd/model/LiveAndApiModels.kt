@@ -215,6 +215,14 @@ sealed class LiveEvent {
         val command: String,
         val computer: String? = null,
         val to: JsonObject? = null,
+        /** A note's or guide's words. */
+        val text: String? = null,
+        /** A guide's settings row, as [AgentHighlight] names it. */
+        val highlight: String? = null,
+        /** The row a `highlight` points at. */
+        val target: String? = null,
+        /** The asking agent's chat or terminal, as an [AgentScreen]. */
+        val from: JsonObject? = null,
     ) : LiveEvent()
 
     object Serializer : JsonContentPolymorphicSerializer<LiveEvent>(LiveEvent::class) {

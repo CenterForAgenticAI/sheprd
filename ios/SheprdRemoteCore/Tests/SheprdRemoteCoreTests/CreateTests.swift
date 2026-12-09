@@ -193,4 +193,39 @@ import Testing
         #expect(decoded.start?.model == "opus")
         #expect(decoded.start?.thoughtLevel == "high")
     }
+
+    @Test func worktreeSearchMatchesPrNumbersBranchesAndMultiTokens() {
+        let matches: (String) -> Bool = { query in
+            ShareWorktreeSearch.matches(
+                query: query,
+                label: "Share sheets",
+                branch: "feat/share-sheets",
+                repoLabel: "sheprd",
+                cwd: "/Users/me/code/sheprd-wt",
+                labels: ["mobile", "ios"],
+                prNumber: 2048
+            )
+        }
+        #expect(matches(""))
+        #expect(matches("   "))
+        #expect(matches("2048"))
+        #expect(matches("#2048"))
+        #expect(matches("PR#2048"))
+        #expect(matches("pr 2048"))
+        #expect(matches("204"))
+        #expect(matches("sheprd #2048"))
+        #expect(matches("feat/share mobile"))
+        #expect(matches("SHARE SHEETS"))
+        #expect(!matches("2049"))
+        #expect(!matches("#999"))
+        #expect(!matches("sheprd 2049"))
+        #expect(!ShareWorktreeSearch.matches(
+            query: "#2048",
+            label: "Main",
+            branch: "main",
+            repoLabel: "sheprd",
+            cwd: "/Users/me/code/sheprd",
+            prNumber: nil
+        ))
+    }
 }

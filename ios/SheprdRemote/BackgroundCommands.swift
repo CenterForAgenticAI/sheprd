@@ -79,6 +79,39 @@ enum BackgroundCommands {
         return try await session.client.newOptions(bearer: session.token)
     }
 
+    /// Fetches `GET /api/v2/home` for a paired computer while the app is not in front
+    /// (used by the Share Extension to list existing worktrees and PR numbers).
+    static func home(computer fingerprint: String) async throws -> Home {
+        let session = try await signIn(fingerprint)
+        return try await session.client.home(bearer: session.token)
+    }
+
+    /// Uploads shared screenshots via `POST /api/v2/uploads` and starts a new
+    /// ACP chat inside an existing worktree (`POST /api/v2/workspaces/{id}/chats`).
+    static func startChatInWorktreeFromShare(
+        _ request: NewChatRequest,
+        workspace: String,
+        pictures: [Data],
+        computer fingerprint: String
+    ) async throws {
+        let session = try await signIn(fingerprint)
+        var uploadIds: [String] = []
+        for picture in pictures {
+            uploadIds.append(try await session.client.uploadImage(picture, bearer: session.token))
+        }
+        var built = request
+        if !uploadIds.isEmpty {
+            built.attachments = uploadIds
+        }
+        let expectsPrompt = !built.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !uploadIds.isEmpty
+        let created = try await session.client.startChat(built, workspace: workspace, bearer: session.token)
+        if expectsPrompt && !created.prompted {
+            throw Failure.rejected(
+                "Chat opened in the worktree, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+            )
+        }
+    }
+
     /// Uploads shared screenshots via `POST /api/v2/uploads`, starts a new
     /// worktree + ACP chat (`POST /api/v2/creations`, falling back to
     /// `POST /api/v2/workspaces` on older computers), and waits until creation
