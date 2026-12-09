@@ -6,7 +6,7 @@ use super::{
     Location, Tab, TabId, WebUrl, Zoom,
     location::PREVIEW_SCHEME,
     page::{Drawn, Page, PageElement},
-    preview::{Folder, HostSource, Preview},
+    preview::{Folder, HostSource, PageLoads, Preview},
 };
 use crate::SheprdWindow;
 use gpui::{Context, Window};
@@ -220,11 +220,14 @@ fn report(sender: &SyncSender<Event<Source>>, event: Event<Source>) {
 /// The handlers every page has, its own or a popup's, reporting as `source`.
 /// `allow_related_popup` is `false` for tabs with a local preview folder so a
 /// web popup never shares a local tab's `WebContext` / scheme handler.
+/// `loads` hears when a host's page starts loading, at the top level or on
+/// reload, which gives it a new fetch budget.
 fn with_handlers<'a>(
     builder: wry::WebViewBuilder<'a>,
     source: Source,
     outbox: &Outbox,
     allow_related_popup: bool,
+    loads: Option<PageLoads>,
 ) -> wry::WebViewBuilder<'a> {
     let (title, loaded, posted, popup) = (
         outbox.sender.clone(),
@@ -243,10 +246,13 @@ fn with_handlers<'a>(
         .with_document_title_changed_handler(move |text| {
             report(&title, Event::Title(source, text));
         })
-        .with_on_page_load_handler(move |event, url| {
-            if matches!(event, wry::PageLoadEvent::Finished) {
-                report(&loaded, Event::Loaded(source, url));
+        .with_on_page_load_handler(move |event, url| match event {
+            wry::PageLoadEvent::Started => {
+                if let Some(loads) = &loads {
+                    loads.started();
+                }
             }
+            wry::PageLoadEvent::Finished => report(&loaded, Event::Loaded(source, url)),
         })
         .with_ipc_handler(move |request| {
             // wry names the frame that posted, not the page's main frame.
@@ -287,7 +293,7 @@ fn new_window(
     {
         let key = NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let source = Source::Popup(key);
-        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true);
+        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true, None);
         let closed = outbox.closed.clone();
         let built = super::popup::build(
             builder,
@@ -322,7 +328,7 @@ fn new_window(
     {
         let key = NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let source = Source::Popup(key);
-        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true);
+        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true, None);
         let closed = outbox.closed.clone();
         let built = super::popup::build(builder, features.opener, &parent, move || {
             closed
@@ -542,11 +548,16 @@ impl Pages {
         } else {
             ""
         };
+        let loads = match &root {
+            Some(Folder::Host(page)) => Some(page.loads()),
+            Some(Folder::Local(_)) | None => None,
+        };
         let builder = with_handlers(
             wry::WebViewBuilder::new(),
             Source::Tab(id),
             &self.outbox,
             root.is_none(),
+            loads,
         )
         .with_focused(false)
         .with_visible(false)

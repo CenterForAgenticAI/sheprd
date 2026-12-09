@@ -13,7 +13,9 @@
 //!   to the other window when that was more recent (`Forward`).
 //! - A request on a terminal several windows show is served by the window
 //!   with the freshest label ([`elected`]), or by all of them when none has
-//!   labelled it lately, as before.
+//!   labelled it lately, as before. The others look again each tick, and
+//!   open it themselves when it is still there after [`GRACE`], since the
+//!   elected window may be gone.
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -28,6 +30,17 @@ pub(crate) const FRESH: Duration = Duration::from_secs(10 * 60);
 pub(crate) const REFRESH: Duration = Duration::from_secs(15);
 /// Terminals labelled at once, from one workspace.
 pub(crate) const MAX_LABELLED: usize = 16;
+/// How long a window leaves a request to the one elected for it before
+/// opening it itself: the elected window may have closed or lost its
+/// connection while its label was still fresh.
+pub(crate) const GRACE: Duration = Duration::from_secs(10);
+/// Requests a window waits on at once; past this, it opens the next at once.
+const MAX_WAITING: usize = 64;
+/// A request still waited on after this was taken or removed long ago.
+const FORGET: Duration = Duration::from_secs(5 * 60);
+
+/// A request by its host's scope, terminal, and ID.
+pub(crate) type Waiting = (String, String, String);
 
 /// The time as labels carry it.
 pub(crate) fn unix_now() -> u64 {
@@ -50,6 +63,8 @@ pub(crate) struct Viewer {
     last_input: Option<Instant>,
     /// The input last announced, and when.
     announced: Option<(Instant, Instant)>,
+    /// Requests left to the window elected for them, since first seen.
+    waiting: BTreeMap<Waiting, Instant>,
 }
 
 impl Default for Viewer {
@@ -73,6 +88,7 @@ impl Default for Viewer {
             id,
             last_input: None,
             announced: None,
+            waiting: BTreeMap::new(),
         }
     }
 }
@@ -111,6 +127,19 @@ impl Viewer {
             None => true,
             Some((announced, at)) => input > announced && now.duration_since(at) >= REFRESH,
         }
+    }
+
+    /// Whether `request`, which another window was elected for, has waited
+    /// [`GRACE`] since this window first left it, so this window opens it
+    /// itself.
+    pub(crate) fn waited_out(&mut self, request: Waiting, now: Instant) -> bool {
+        self.waiting
+            .retain(|_, since| now.duration_since(*since) < FORGET);
+        if self.waiting.len() >= MAX_WAITING && !self.waiting.contains_key(&request) {
+            return true;
+        }
+        let since = *self.waiting.entry(request).or_insert(now);
+        now.duration_since(since) >= GRACE
     }
 
     pub(crate) fn announced(&mut self, now: Instant) {

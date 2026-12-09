@@ -38,6 +38,7 @@ impl SheprdWindow {
                 continue;
             };
             let mut served = Vec::new();
+            let mut left = Vec::new();
             for request in Request::all(&found.tokens) {
                 if let super::Action::Feedback { wait_seconds } = request.action {
                     self.begin_remote_feedback(
@@ -50,23 +51,33 @@ impl SheprdWindow {
                     );
                     continue;
                 }
-                // Of several windows showing the terminal, the one the
-                // person used last opens the page; the others leave it.
-                if matches!(request.action, super::Action::Open { .. })
-                    && !presence::elected(&own, &found.presence, now)
-                {
-                    continue;
-                }
                 let name = format!("{PREFIX}{}", request.id);
                 let part = format!("{name}{PART}");
-                served.extend(
-                    found
-                        .tokens
-                        .iter()
-                        .map(|(token, _)| token)
-                        .filter(|token| **token == name || token.starts_with(&part))
-                        .cloned(),
-                );
+                let names = found
+                    .tokens
+                    .iter()
+                    .map(|(token, _)| token)
+                    .filter(|token| **token == name || token.starts_with(&part))
+                    .cloned();
+                // Of several windows showing the terminal, the one the
+                // person used last opens the page; the others leave it, and
+                // look again until it is gone or has waited too long for a
+                // window that may have closed.
+                if matches!(request.action, super::Action::Open { .. })
+                    && !presence::elected(&own, &found.presence, now)
+                    && !self.viewer.waited_out(
+                        (
+                            found.scope.as_str().to_owned(),
+                            found.terminal.to_string(),
+                            request.id.clone(),
+                        ),
+                        Instant::now(),
+                    )
+                {
+                    left.extend(names);
+                    continue;
+                }
+                served.extend(names);
                 let key = SeenKey {
                     scope: found.scope.clone(),
                     workspace: workspace.clone(),
@@ -84,6 +95,10 @@ impl SheprdWindow {
                 if cx.default_global::<Seen>().first(key) {
                     self.serve_remote_request(index, workspace.clone(), request, window, cx);
                 }
+            }
+            if !left.is_empty() {
+                self.core_terminals
+                    .retry_requests(&found.scope, &found.terminal, &left);
             }
             if !served.is_empty() {
                 self.core_terminals

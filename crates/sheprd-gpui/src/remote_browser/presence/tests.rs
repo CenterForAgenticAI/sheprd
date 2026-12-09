@@ -126,3 +126,31 @@ fn windows_get_distinct_ids() {
     assert_ne!(a.label(), b.label());
     assert!(a.label().len() <= 32);
 }
+
+#[test]
+fn a_request_left_for_a_gone_window_is_taken_after_the_grace() {
+    let start = Instant::now();
+    let mut viewer = Viewer::with_id("abc");
+    let request = || ("host".to_owned(), "t1".to_owned(), "1-a".to_owned());
+    assert!(!viewer.waited_out(request(), start));
+    assert!(!viewer.waited_out(request(), start + GRACE - Duration::from_millis(1)));
+    assert!(viewer.waited_out(request(), start + GRACE));
+    // Another request waits on its own.
+    let other = ("host".to_owned(), "t1".to_owned(), "2-b".to_owned());
+    assert!(!viewer.waited_out(other, start + GRACE));
+}
+
+#[test]
+fn waiting_stays_bounded_and_forgets_old_requests() {
+    let start = Instant::now();
+    let mut viewer = Viewer::with_id("abc");
+    for index in 0..MAX_WAITING {
+        assert!(!viewer.waited_out(("h".into(), "t".into(), index.to_string()), start));
+    }
+    // Past the bound, a new request opens at once rather than wait untracked.
+    assert!(viewer.waited_out(("h".into(), "t".into(), "new".into()), start));
+    // Long after, the old ones are forgotten and a new one waits again.
+    let later = start + FORGET;
+    assert!(!viewer.waited_out(("h".into(), "t".into(), "next".into()), later));
+    assert_eq!(viewer.waiting.len(), 1);
+}

@@ -3,7 +3,7 @@
 //! (`host_file`). The platform asks on the UI thread, so each request is
 //! queued for a worker that reads or fetches the file; nothing here touches
 //! the disk or a connection on the UI thread.
-use super::host_file::{self, HostFile, MAX_FILE_BYTES, MAX_PAGE_BYTES};
+use super::host_file::{self, HostFile, PageBudget};
 use super::local_files::{ServedFile, read};
 use sheprd_client::ConnectTarget;
 use std::{
@@ -11,8 +11,8 @@ use std::{
     cell::{OnceCell, RefCell},
     path::PathBuf,
     sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     thread,
@@ -81,26 +81,23 @@ pub(crate) struct HostSource(Arc<HostPage>);
 struct HostPage {
     target: ConnectTarget,
     root: String,
-    /// The page's own address path, whose request starts a new load.
-    document: String,
-    spent: AtomicU64,
+    budget: PageBudget,
     closed: AtomicBool,
 }
 
 impl HostSource {
     pub(crate) fn new(target: ConnectTarget, file: &HostFile) -> Self {
-        let page = file.page_url();
-        let document = page
-            .strip_prefix(super::location::PREVIEW_ORIGINS[0])
-            .map(|entry| format!("/{entry}"))
-            .unwrap_or_default();
         Self(Arc::new(HostPage {
             target,
             root: file.served().0.to_owned(),
-            document,
-            spent: AtomicU64::new(0),
+            budget: PageBudget::default(),
             closed: AtomicBool::new(false),
         }))
+    }
+
+    /// What tells the page's budget that the page loads again.
+    pub(crate) fn loads(&self) -> PageLoads {
+        PageLoads(Arc::downgrade(&self.0))
     }
 }
 
@@ -110,27 +107,29 @@ impl Drop for HostSource {
     }
 }
 
+/// Starts a new budget when a host's page loads at the top level or reloads.
+#[derive(Clone)]
+pub(crate) struct PageLoads(Weak<HostPage>);
+
+impl PageLoads {
+    pub(crate) fn started(&self) {
+        if let Some(page) = self.0.upgrade() {
+            page.budget.start_load();
+        }
+    }
+}
+
 impl HostPage {
-    /// Fetches `path` within what is left of this load's budget, and counts
-    /// what it fetched against it.
+    /// Fetches `path` within what is left of this load's budget.
     fn fetch(&self, path: &str) -> Result<ServedFile, u16> {
-        if path == self.document {
-            self.spent.store(0, Ordering::Release);
-        }
-        let left = MAX_PAGE_BYTES.saturating_sub(self.spent.load(Ordering::Acquire));
-        if left == 0 {
-            return Err(413);
-        }
-        let served = host_file::fetch(
-            &self.target,
-            &self.root,
-            path,
-            left.min(MAX_FILE_BYTES),
-            &self.closed,
-        )?;
-        self.spent
-            .fetch_add(served.bytes.len() as u64, Ordering::AcqRel);
-        Ok(served)
+        let reserved = self.budget.reserve().ok_or(413_u16)?;
+        let max = reserved.bytes;
+        let served = host_file::fetch(&self.target, &self.root, path, max, &self.closed);
+        let used = served
+            .as_ref()
+            .map_or(0, |served| served.bytes.len() as u64);
+        self.budget.settle(reserved, used);
+        served
     }
 }
 

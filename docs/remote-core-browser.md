@@ -72,10 +72,14 @@ validate its operations and preserve the app's confirmation requirements.
   `wsl.exe`). The host confines reads to the page's folder: it resolves the
   folder and each file's folder with `cd -P`, refuses a folder that is `/`
   or holds the home directory, a file whose folder resolves outside, a
-  symbolic link, and anything but a readable regular file; names with `..`,
-  hidden components, or control characters never leave the window. A file
-  is at most 16 MiB and one load of a page (from its document on) at most
-  128 MiB; four fetches run at once, 64 more may wait, and the rest are
+  symbolic link, and anything but a readable regular file, then opens the
+  file once and reads from that handle only after checking, by inode, that
+  it is the file the name holds and not a link swapped in meanwhile. Names
+  with `..`, hidden components, or control characters never leave the
+  window. A file is at most 16 MiB and one load of a page at most 128 MiB:
+  each fetch reserves its share before it starts and gives back what it did
+  not use, and a top-level load or reload (wry's page-load start) begins a
+  new budget. Four fetches run at once, 64 more may wait, and the rest are
   answered 503. Responses carry `no-store`, so `browser reload` refetches,
   and web origins are refused as for local pages. SSH and cloud hosts need a
   Linux or macOS desktop; a Windows desktop fetches from WSL only.
@@ -94,7 +98,9 @@ those showing its terminal (`remote_browser::presence`).
 - A shim request names no window. Each window showing the terminal opens it
   only when its own label is the freshest of those under ten minutes old (the
   smallest name settles a tie); with none that fresh, every window opens it,
-  as before. A window that loses leaves the labels for the winner.
+  as before. A window that loses leaves the labels for the winner and looks
+  again each tick; if the request is still there ten seconds later, the
+  winner may have closed or disconnected, so it opens the page itself.
 - The full `sheprd` on a computer whose own core runs the caller's terminal
   (the person drives this computer's Herdr 2 from another one) compares,
   by its own clock, when it saw another window's label change with when the

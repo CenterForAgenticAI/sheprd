@@ -180,6 +180,26 @@ impl CoreTerminals {
         found
     }
 
+    /// Lists `names` on `terminal` as new again, so a request this window
+    /// left for another is looked at on the next tick.
+    pub(crate) fn retry_requests(
+        &mut self,
+        scope: &Scope,
+        terminal: &TerminalId,
+        names: &[String],
+    ) {
+        let Some(old) = self
+            .remote
+            .get_mut(scope)
+            .and_then(|remote| remote.old_requests.as_mut())
+        else {
+            return;
+        };
+        for name in names {
+            old.remove(&(terminal.clone(), name.clone()));
+        }
+    }
+
     /// Removes `names` from `terminal` of the core on `scope`'s host, on a
     /// thread of its own, so the request is not seen again.
     pub(crate) fn clear_labels(&self, scope: &Scope, terminal: &TerminalId, names: Vec<String>) {

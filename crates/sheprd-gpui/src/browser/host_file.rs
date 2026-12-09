@@ -8,7 +8,8 @@
 //! The host enforces the folder, since only it can resolve links: the
 //! script refuses a folder that resolves to `/` or holds the home directory,
 //! a file whose folder resolves outside the page's, a symbolic link, and
-//! anything but a regular readable file within [`MAX_FILE_BYTES`]. Names are
+//! anything but a regular readable file within [`MAX_FILE_BYTES`], and reads
+//! the file from the handle it checked. Names are
 //! checked here first, so none holds `..`, a hidden component, or a control
 //! character. What comes back is untrusted page content, served under the
 //! same preview scheme, headers, and web-origin refusal as a local page.
@@ -158,6 +159,69 @@ pub(crate) fn reachable(target: &ConnectTarget) -> bool {
     }
 }
 
+/// What one load of a host's page may still fetch. A fetch reserves the most
+/// it may take before it starts and gives back what it did not use, so
+/// fetches running at once never take more than [`MAX_PAGE_BYTES`] between
+/// them. A top-level load or reload of the page starts a new budget; what a
+/// fetch of an earlier load gives back is not counted against it.
+#[derive(Debug, Default)]
+pub(crate) struct PageBudget(std::sync::Mutex<Spent>);
+
+#[derive(Debug, Default)]
+struct Spent {
+    load: u64,
+    bytes: u64,
+}
+
+/// Bytes a fetch may take, from one load's budget.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Reserved {
+    load: u64,
+    pub(crate) bytes: u64,
+}
+
+impl PageBudget {
+    fn spent(&self) -> std::sync::MutexGuard<'_, Spent> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The page started loading again: at the top level, or reloaded.
+    pub(crate) fn start_load(&self) {
+        let mut spent = self.spent();
+        spent.load = spent.load.wrapping_add(1);
+        spent.bytes = 0;
+    }
+
+    /// Reserves up to one file's worth of what is left, or `None` when
+    /// nothing is.
+    pub(crate) fn reserve(&self) -> Option<Reserved> {
+        let mut spent = self.spent();
+        let bytes = MAX_PAGE_BYTES
+            .saturating_sub(spent.bytes)
+            .min(MAX_FILE_BYTES);
+        if bytes == 0 {
+            return None;
+        }
+        spent.bytes += bytes;
+        Some(Reserved {
+            load: spent.load,
+            bytes,
+        })
+    }
+
+    /// Gives back what a fetch reserved and did not use.
+    pub(crate) fn settle(&self, reserved: Reserved, used: u64) {
+        let mut spent = self.spent();
+        if spent.load == reserved.load {
+            spent.bytes = spent
+                .bytes
+                .saturating_sub(reserved.bytes.saturating_sub(used));
+        }
+    }
+}
+
 /// The hosts of the endpoints windows connect to, by endpoint ID, so a page
 /// created for a tab, or restored with it, knows where to fetch from. A tab
 /// whose endpoint no window has is not served.
@@ -183,7 +247,10 @@ impl Hosts {
 /// The script that prints `entry` of `root` on the host: a status line,
 /// `ok SIZE` followed by exactly SIZE bytes, or `missing`, `refused`, or
 /// `large` alone. `root` and `entry` are already checked names; the script
-/// resolves links and confines the file to the folder.
+/// resolves links and confines the file to the folder. The file is opened
+/// once and read from that handle, which must be the very file its name
+/// holds, not a link, by inode after opening: a name swapped for a link
+/// between the checks and the read cannot lead out of the folder.
 fn script(root: &str, entry: &str, max_bytes: u64) -> String {
     format!(
         // i18n: data
@@ -202,10 +269,20 @@ case "$d/" in "$r"/*) ;; *) echo refused; exit 0 ;; esac
 b=${{f##*/}}
 if [ -L "$b" ]; then echo refused; exit 0; fi
 if [ ! -f "$b" ] || [ ! -r "$b" ]; then echo missing; exit 0; fi
-s=$(wc -c < "$b" | tr -d ' ')
+# A file gone since the check ends the shell here, which reads as a bad
+# gateway, never as content.
+exec 3< "$b"
+set -f
+if [ -L "$b" ]; then echo refused; exit 0; fi
+set -- $(ls -di -- "$b")
+i=$1
+set -- $(ls -diL /dev/fd/3)
+if [ "$i" != "$1" ] || [ ! -f /dev/fd/3 ]; then echo refused; exit 0; fi
+set -- $(ls -lL /dev/fd/3)
+s=$5
 if [ "$s" -gt "$m" ]; then echo large; exit 0; fi
 printf 'ok %s\n' "$s"
-exec cat < "$b"
+exec cat <&3
 "#,
         root = shell_quote(root),
         entry = shell_quote(entry),
