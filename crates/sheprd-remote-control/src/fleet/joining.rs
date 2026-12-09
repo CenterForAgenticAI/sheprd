@@ -41,6 +41,7 @@ struct FleetParts {
     admissions: Vec<Op>,
     links: Vec<Op>,
     rotations: Vec<Op>,
+    host_removals: Vec<Op>,
     ops: Vec<Op>,
 }
 
@@ -71,6 +72,7 @@ impl Fleet {
             admissions,
             links,
             rotations,
+            host_removals,
         }) = checkpoint
         {
             let fleet = cp.unsigned().fleet;
@@ -79,6 +81,7 @@ impl Fleet {
             entry.admissions = admissions;
             entry.links = links;
             entry.rotations = rotations;
+            entry.host_removals = host_removals;
         }
         for op in ops {
             by_fleet.entry(fleet_of(&op)).or_default().ops.push(op);
@@ -92,6 +95,7 @@ impl Fleet {
                 admissions,
                 links,
                 rotations,
+                host_removals,
                 ops,
             },
         ) in by_fleet
@@ -111,7 +115,12 @@ impl Fleet {
                 .map(|j| j.admissions.clone())
                 .unwrap_or_default();
             let kept = prev.map(|joining| joining.log);
-            match join(kept, checkpoint, &links, &rotations, ops, now_ms) {
+            let proofs = crate::control::fleet::CheckpointProofs {
+                links: &links,
+                rotations: &rotations,
+                host_removals: &host_removals,
+            };
+            match join(kept, checkpoint, proofs, ops, now_ms) {
                 Ok((log, failed)) => {
                     refused.insert(fleet, failed);
                     if explicit_host && blocked {
@@ -224,8 +233,7 @@ fn extend_unique(target: &mut Vec<Op>, incoming: Vec<Op>, limit: usize) {
 fn join(
     joining: Option<Log>,
     checkpoint: Option<(Op, Vec<u8>)>,
-    link_proofs: &[Op],
-    rotation_proofs: &[Op],
+    proofs: crate::control::fleet::CheckpointProofs<'_>,
     mut ops: Vec<Op>,
     now_ms: u64,
 ) -> Result<(Log, usize)> {
@@ -241,16 +249,14 @@ fn join(
         (_, Some(found), _) => Log::found(ops.swap_remove(found))?,
         (Some(mut log), None, Some((cp, state))) => {
             if log
-                .adopt_checkpoint_with_proofs(cp, &state, link_proofs, rotation_proofs, now_ms)
+                .adopt_checkpoint_with_proofs(cp, &state, proofs, now_ms)
                 .is_err()
             {
                 refused += 1;
             }
             log
         }
-        (None, None, Some((cp, state))) => {
-            Log::from_checkpoint_with_proofs(cp, &state, link_proofs, rotation_proofs)?
-        }
+        (None, None, Some((cp, state))) => Log::from_checkpoint_with_proofs(cp, &state, proofs)?,
         (Some(log), None, None) => log,
         (None, None, None) => return Err(Error::NotAdmitted),
     };

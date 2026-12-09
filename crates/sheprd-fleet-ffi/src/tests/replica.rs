@@ -529,10 +529,9 @@ fn phone_preserves_and_forwards_checkpoint_link_and_rotation_proofs() {
     let mut computer_b = computer_b_pre;
     assert_eq!(
         computer_b.adopt_checkpoint_with_proofs(
-            decoded.op,
+            decoded.op.clone(),
             &decoded.state,
-            &decoded.links,
-            &decoded.rotations,
+            decoded.proofs(),
             NOW,
         ),
         Ok(true)

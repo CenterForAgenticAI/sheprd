@@ -18,6 +18,9 @@ pub const MAX_LINK_OP_BYTES: usize = 1024;
 /// Maximum retained `Body::Rotate` operations attached to a checkpoint snapshot
 /// (at most one per live member).
 pub const MAX_CHECKPOINT_ROTATIONS: usize = super::MAX_COMPUTERS + super::MAX_PHONES;
+/// Maximum retained `Body::HostRemove` / `Body::Remove { also_hosts }`
+/// operations attached to a checkpoint snapshot (at most one per live host).
+pub const MAX_CHECKPOINT_HOST_REMOVALS: usize = super::MAX_HOSTS + super::MAX_COMPUTERS;
 
 /// Decoded pruned checkpoint snapshot and its retained cryptographic proofs.
 #[derive(Clone, Debug)]
@@ -27,6 +30,19 @@ pub struct DecodedCheckpoint {
     pub admissions: Vec<Op>,
     pub links: Vec<Op>,
     pub rotations: Vec<Op>,
+    pub host_removals: Vec<Op>,
+}
+
+impl DecodedCheckpoint {
+    /// Borrows the retained root proofs as a [`super::CheckpointProofs`].
+    #[must_use]
+    pub fn proofs(&self) -> super::CheckpointProofs<'_> {
+        super::CheckpointProofs {
+            links: &self.links,
+            rotations: &self.rotations,
+            host_removals: &self.host_removals,
+        }
+    }
 }
 
 /// A pruned checkpoint operation and the canonical state bytes it commits to,
@@ -51,6 +67,12 @@ pub struct Checkpoint {
     /// member bundle against the member's own signature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rotations: Vec<String>,
+    /// Retained signed `Body::HostRemove` / `Body::Remove { also_hosts }`
+    /// operations for hosts that were removed and re-added before this
+    /// checkpoint, so adopting peers can distinguish legitimate re-additions
+    /// from forged host changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_removals: Vec<String>,
 }
 
 impl Checkpoint {
@@ -63,12 +85,13 @@ impl Checkpoint {
             admissions: Vec::new(),
             links: Vec::new(),
             rotations: Vec::new(),
+            host_removals: Vec::new(),
         }
     }
 
     /// Encodes `log`'s pruned checkpoint root, its committed state bytes, and
-    /// its retained root `Body::Link` and `Body::Rotate` proofs, along with
-    /// the total raw byte size of the encoded snapshot and proofs.
+    /// its retained root `Body::Link`, `Body::Rotate`, and host-removal proofs,
+    /// along with the total raw byte size of the encoded snapshot and proofs.
     pub fn encode_from_log(log: &Log) -> Result<Option<(Self, usize)>> {
         let Some((root, state)) = log.checkpoint_snapshot()? else {
             return Ok(None);
@@ -87,6 +110,16 @@ impl Checkpoint {
             raw_bytes = raw_bytes.saturating_add(encoded.len());
             rotations.push(URL_SAFE_NO_PAD.encode(encoded));
         }
+        let mut host_removals = Vec::new();
+        for op in log
+            .root_host_removal_proofs()
+            .into_iter()
+            .take(MAX_CHECKPOINT_HOST_REMOVALS)
+        {
+            let encoded = op.encode();
+            raw_bytes = raw_bytes.saturating_add(encoded.len());
+            host_removals.push(URL_SAFE_NO_PAD.encode(encoded));
+        }
         Ok(Some((
             Self {
                 op: URL_SAFE_NO_PAD.encode(root_bytes),
@@ -94,6 +127,7 @@ impl Checkpoint {
                 admissions: Vec::new(),
                 links,
                 rotations,
+                host_removals,
             },
             raw_bytes,
         )))
@@ -136,12 +170,18 @@ impl Checkpoint {
             decode_bounded(&self.admissions, MAX_CHECKPOINT_ADMISSIONS, super::MAX_OP)?;
         let links = decode_bounded(&self.links, MAX_CHECKPOINT_LINKS, MAX_LINK_OP_BYTES)?;
         let rotations = decode_bounded(&self.rotations, MAX_CHECKPOINT_ROTATIONS, super::MAX_OP)?;
+        let host_removals = decode_bounded(
+            &self.host_removals,
+            MAX_CHECKPOINT_HOST_REMOVALS,
+            super::MAX_OP,
+        )?;
         Ok(DecodedCheckpoint {
             op,
             state,
             admissions,
             links,
             rotations,
+            host_removals,
         })
     }
 }

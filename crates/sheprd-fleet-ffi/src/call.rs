@@ -234,10 +234,9 @@ fn handle(call: Call) -> Result<Value> {
                     if let Some(decoded) = checkpoint
                         && log
                             .adopt_checkpoint_with_proofs(
-                                decoded.op,
+                                decoded.op.clone(),
                                 &decoded.state,
-                                &decoded.links,
-                                &decoded.rotations,
+                                decoded.proofs(),
                                 now_ms,
                             )
                             .is_err()
@@ -398,12 +397,8 @@ fn found_or_checkpoint(
     let Some(decoded) = checkpoint else {
         return Err(Error::Unfounded);
     };
-    let log = Log::from_checkpoint_with_proofs(
-        decoded.op,
-        &decoded.state,
-        &decoded.links,
-        &decoded.rotations,
-    )?;
+    let log =
+        Log::from_checkpoint_with_proofs(decoded.op.clone(), &decoded.state, decoded.proofs())?;
     if log.fleet() != fleet {
         return Err(Error::OtherFleet);
     }

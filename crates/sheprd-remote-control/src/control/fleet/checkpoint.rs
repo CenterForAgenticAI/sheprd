@@ -6,10 +6,24 @@ use super::{
     MAX_SKEW_MS, MemberId, Op, OpId, Result, State, Unsigned,
     fold::fold,
     graph::Bits,
-    sync::{MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS},
+    sync::{MAX_CHECKPOINT_HOST_REMOVALS, MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS},
 };
 use p256::ecdsa::VerifyingKey;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Borrowed slices of verified root proofs accompanying a checkpoint snapshot.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CheckpointProofs<'a> {
+    pub links: &'a [Op],
+    pub rotations: &'a [Op],
+    pub host_removals: &'a [Op],
+}
+
+type RootProofs = (
+    BTreeMap<(MemberId, HostId), Op>,
+    BTreeMap<MemberId, Op>,
+    BTreeMap<HostId, Op>,
+);
 
 /// Non-removal, non-checkpoint operations at which proactive checkpointing
 /// begins (75% of [`MAX_OPS`]).
@@ -137,17 +151,17 @@ impl Log {
         Ok(unsigned)
     }
 
-    /// Like [`Log::from_checkpoint`], also retaining verified `Body::Link` and
-    /// `Body::Rotate` proofs matching the checkpoint's committed state so
-    /// peers and phones can forward the checkpoint without losing them.
+    /// Like [`Log::from_checkpoint`], also retaining verified `Body::Link`,
+    /// `Body::Rotate`, and host-removal proofs matching the checkpoint's
+    /// committed state so peers and phones can forward the checkpoint without
+    /// losing them.
     pub fn from_checkpoint_with_proofs(
         checkpoint: Op,
         state: &[u8],
-        link_proofs: &[Op],
-        rotation_proofs: &[Op],
+        proofs: CheckpointProofs<'_>,
     ) -> Result<Self> {
         let mut log = Self::from_checkpoint(checkpoint, state)?;
-        log.merge_root_proofs(link_proofs, rotation_proofs);
+        log.merge_root_proofs(proofs);
         Ok(log)
     }
 
@@ -165,42 +179,56 @@ impl Log {
         self.root_rotations.values()
     }
 
-    /// Merges verified `Body::Link` and `Body::Rotate` proofs matching
-    /// [`Self::root`]'s committed state. Returns whether any proof was added
-    /// or updated.
-    pub fn merge_root_proofs(&mut self, link_proofs: &[Op], rotation_proofs: &[Op]) -> bool {
+    /// Deduplicated verified `Body::HostRemove` / `Body::Remove { also_hosts }`
+    /// proofs retained for hosts still live in [`Self::root`]'s committed state.
+    #[must_use]
+    pub fn root_host_removal_proofs(&self) -> Vec<&Op> {
+        let mut seen = BTreeSet::new();
+        self.root_host_removals
+            .values()
+            .filter(|op| seen.insert(op.id()))
+            .collect()
+    }
+
+    /// Merges verified `Body::Link`, `Body::Rotate`, and host-removal proofs
+    /// matching [`Self::root`]'s committed state. Returns whether any proof
+    /// was added or updated.
+    pub fn merge_root_proofs(&mut self, proofs: CheckpointProofs<'_>) -> bool {
         let Some(root) = self.root.as_ref() else {
             return false;
         };
         let Ok(root_state) = self.state_at(&root.id()) else {
             return false;
         };
-        let (links, rotations) = collect_root_proofs(
+        let (links, rotations, host_removals) = collect_root_proofs(
             self.fleet,
             &root_state,
-            self.root_links
-                .values()
+            proofs
+                .links
+                .iter()
+                .chain(proofs.rotations.iter())
+                .chain(proofs.host_removals.iter())
+                .chain(self.root_links.values())
                 .chain(self.root_rotations.values())
-                .chain(link_proofs.iter())
-                .chain(rotation_proofs.iter()),
+                .chain(self.root_host_removals.values()),
         );
-        let changed = links != self.root_links || rotations != self.root_rotations;
+        let changed = links != self.root_links
+            || rotations != self.root_rotations
+            || host_removals != self.root_host_removals;
         self.root_links = links;
         self.root_rotations = rotations;
+        self.root_host_removals = host_removals;
         changed
     }
 
-    pub(super) fn collect_pruned_proofs(
-        &self,
-        pre_root: &State,
-        dropped: &[OpId],
-    ) -> (BTreeMap<(MemberId, HostId), Op>, BTreeMap<MemberId, Op>) {
+    pub(super) fn collect_pruned_proofs(&self, pre_root: &State, dropped: &[OpId]) -> RootProofs {
         collect_root_proofs(
             self.fleet,
             pre_root,
             self.root_links
                 .values()
                 .chain(self.root_rotations.values())
+                .chain(self.root_host_removals.values())
                 .chain(dropped.iter().filter_map(|id| self.ops.get(id))),
         )
     }
@@ -234,44 +262,36 @@ impl Log {
     /// passes principal verification on `links`, `rotations`, CA-signed host
     /// records, and `access` registers.
     pub fn adopt_checkpoint(&mut self, checkpoint: Op, state: &[u8], now_ms: u64) -> Result<bool> {
-        self.adopt_checkpoint_with_proofs(checkpoint, state, &[], &[], now_ms)
+        self.adopt_checkpoint_with_proofs(checkpoint, state, CheckpointProofs::default(), now_ms)
     }
 
     /// Like [`Log::adopt_checkpoint`], verifying any new or changed phone
-    /// `state.links` entries and member `state.members[m].bundle` rotations
-    /// against the supplied signed `Body::Link` (`link_proofs`) and
-    /// `Body::Rotate` (`rotation_proofs`) operations.
+    /// `state.links` entries, member `state.members[m].bundle` rotations, and
+    /// host removal/re-addition resets against the supplied signed proofs.
     pub fn adopt_checkpoint_with_proofs(
         &mut self,
         checkpoint: Op,
         state: &[u8],
-        link_proofs: &[Op],
-        rotation_proofs: &[Op],
+        proofs: CheckpointProofs<'_>,
         now_ms: u64,
     ) -> Result<bool> {
         let id = checkpoint.id();
         if self.root.as_ref().is_some_and(|root| root.id() == id) {
-            self.merge_root_proofs(link_proofs, rotation_proofs);
+            self.merge_root_proofs(proofs);
             return Ok(false);
         }
         if self.ops.contains_key(&id) {
             return match self.prune(&id) {
                 Ok(()) => {
-                    self.merge_root_proofs(link_proofs, rotation_proofs);
+                    self.merge_root_proofs(proofs);
                     Ok(true)
                 }
                 Err(Error::Checkpoint) => Ok(false),
                 Err(error) => Err(error),
             };
         }
-        let Some((next, _)) = self.validate_checkpoint_adoption(
-            checkpoint,
-            state,
-            link_proofs,
-            rotation_proofs,
-            None,
-            now_ms,
-        )?
+        let Some((next, _)) =
+            self.validate_checkpoint_adoption(checkpoint, state, proofs, None, now_ms)?
         else {
             return Ok(false);
         };
@@ -279,8 +299,8 @@ impl Log {
         Ok(true)
     }
 
-    /// Validates adopting `(checkpoint, state)` with optional signed `Body::Link`
-    /// and `Body::Rotate` proofs while allowing `rebase_signer` (this computer
+    /// Validates adopting `(checkpoint, state)` with optional signed
+    /// [`CheckpointProofs`] while allowing `rebase_signer` (this computer
     /// itself) to have unseen operations in `self.ops` that the caller will
     /// atomically re-sign on top of the returned `Log`.
     ///
@@ -296,27 +316,18 @@ impl Log {
         &self,
         checkpoint: Op,
         state: &[u8],
-        link_proofs: &[Op],
-        rotation_proofs: &[Op],
+        proofs: CheckpointProofs<'_>,
         rebase_signer: Option<MemberId>,
         now_ms: u64,
     ) -> Result<Option<(Log, Vec<Op>)>> {
-        self.validate_checkpoint_adoption(
-            checkpoint,
-            state,
-            link_proofs,
-            rotation_proofs,
-            rebase_signer,
-            now_ms,
-        )
+        self.validate_checkpoint_adoption(checkpoint, state, proofs, rebase_signer, now_ms)
     }
 
     fn validate_checkpoint_adoption(
         &self,
         checkpoint: Op,
         state: &[u8],
-        link_proofs: &[Op],
-        rotation_proofs: &[Op],
+        proofs: CheckpointProofs<'_>,
         rebase_signer: Option<MemberId>,
         now_ms: u64,
     ) -> Result<Option<(Log, Vec<Op>)>> {
@@ -453,20 +464,15 @@ impl Log {
         // Verify principal-owned state invariants in `next.state` so a
         // compromised checkpoint signer cannot forge phone links, member
         // bundle rotations, CA-signed host records, or invalid access/routes.
-        self.verify_adopted_state(
-            &next,
-            &our_pre_root,
-            link_proofs,
-            rotation_proofs,
-            rebase_signer,
-        )?;
+        self.verify_adopted_state(&next, &our_pre_root, proofs, rebase_signer)?;
         // Collect every held operation not yet covered by `next`: any unseen
         // operation from a live member other than `rebase_signer` refuses
         // adoption; `rebase_signer`'s own unseen non-checkpoint operations are
         // returned in graph order so the daemon can re-sign them atomically on
         // top of `next`.
+        let held_ops = self.missing_for(&[]);
         let mut own_unseen = Vec::new();
-        for op in self.missing_for(&[]) {
+        for op in &held_ops {
             let signer = op.signer();
             if next.state.tombstones.contains(&signer) {
                 continue;
@@ -484,21 +490,24 @@ impl Log {
                 return Err(Error::Checkpoint);
             }
             if !matches!(op.body(), Body::Checkpoint(_)) {
-                own_unseen.push(op.clone());
+                own_unseen.push((*op).clone());
             }
         }
-        let (root_links, root_rotations) = collect_root_proofs(
+        let (root_links, root_rotations, root_host_removals) = collect_root_proofs(
             next.fleet,
             &next_pre,
             self.root_links
                 .values()
                 .chain(self.root_rotations.values())
-                .chain(self.ops.values())
-                .chain(link_proofs.iter())
-                .chain(rotation_proofs.iter()),
+                .chain(self.root_host_removals.values())
+                .chain(held_ops)
+                .chain(proofs.links.iter())
+                .chain(proofs.rotations.iter())
+                .chain(proofs.host_removals.iter()),
         );
         next.root_links = root_links;
         next.root_rotations = root_rotations;
+        next.root_host_removals = root_host_removals;
         Ok(Some((next, own_unseen)))
     }
 
@@ -506,8 +515,7 @@ impl Log {
         &self,
         next: &Log,
         our_pre_root: &State,
-        link_proofs: &[Op],
-        rotation_proofs: &[Op],
+        proofs: CheckpointProofs<'_>,
         rebase_signer: Option<MemberId>,
     ) -> Result<()> {
         let next_state = next.state();
@@ -561,7 +569,8 @@ impl Log {
                         return Err(Error::Checkpoint);
                     }
                     let key = old.bundle.verifying_key()?;
-                    let backed = rotation_proofs
+                    let backed = proofs
+                        .rotations
                         .iter()
                         .chain(self.root_rotations.values())
                         .chain(self.ops.values())
@@ -615,40 +624,61 @@ impl Log {
                 if host.intro.kind != old.intro.kind {
                     return Err(Error::Checkpoint);
                 }
-                if old.intro.ca.is_some() {
-                    if host.intro.ca != old.intro.ca {
-                        return Err(Error::Checkpoint);
-                    }
-                } else if host.intro != old.intro
-                    || host.record.ssh_host_keys != old.intro.record.ssh_host_keys
-                {
-                    // Never let an adopted checkpoint rewrite an existing plain
-                    // host's intro or pinned SSH host keys.
+                if old.intro.ca.is_some() && host.intro.ca != old.intro.ca {
                     return Err(Error::Checkpoint);
                 }
-                let rebasable_seen = rebase_signer.is_some()
-                    && host.record.rev < old.record.rev
-                    && our_pre_root
-                        .hosts
-                        .get(host_id)
-                        .is_none_or(|base| host.record.rev >= base.record.rev)
-                    && self.ops.values().any(|op| {
-                        Some(op.signer()) == rebase_signer
-                            && matches!(
-                                op.body(),
-                                Body::HostSeen(seen)
-                                    if seen.record.host == *host_id
-                                        && seen.record.rev == old.record.rev
-                            )
-                    });
-                if !rebasable_seen {
-                    if host.record.rev < old.record.rev {
+                let host_reset =
+                    self.is_fresh_host_removal(next_state, host_id, proofs.host_removals);
+                let rebasable_reset =
+                    self.is_rebasable_host_removal(next_state, host_id, rebase_signer);
+                let baseline = if rebasable_reset {
+                    our_pre_root.hosts.get(host_id)
+                } else {
+                    Some(old)
+                };
+                if old.intro.ca.is_none() {
+                    let expected_keys = baseline
+                        .map(|base| &base.intro.record.ssh_host_keys)
+                        .unwrap_or(&old.intro.record.ssh_host_keys);
+                    if host.intro.record.ssh_host_keys != *expected_keys
+                        || host.record.ssh_host_keys != *expected_keys
+                    {
+                        // Never let an adopted checkpoint alter an existing plain
+                        // host's pinned SSH host keys, even across re-addition.
                         return Err(Error::Checkpoint);
                     }
-                    // Equal-rev records with different contents are never
-                    // applied by `routes::Pass::seen`.
-                    if host.record.rev == old.record.rev && host.record != old.record {
+                }
+                if let Some(base) = baseline
+                    && !host_reset
+                {
+                    if base.intro.ca.is_none() && host.intro != base.intro {
                         return Err(Error::Checkpoint);
+                    }
+                    let rebasable_seen = !rebasable_reset
+                        && rebase_signer.is_some()
+                        && host.record.rev < base.record.rev
+                        && our_pre_root
+                            .hosts
+                            .get(host_id)
+                            .is_none_or(|pre| host.record.rev >= pre.record.rev)
+                        && self.ops.values().any(|op| {
+                            Some(op.signer()) == rebase_signer
+                                && matches!(
+                                    op.body(),
+                                    Body::HostSeen(seen)
+                                        if seen.record.host == *host_id
+                                            && seen.record.rev == base.record.rev
+                                )
+                        });
+                    if !rebasable_seen {
+                        if host.record.rev < base.record.rev {
+                            return Err(Error::Checkpoint);
+                        }
+                        // Equal-rev records with different contents are never
+                        // applied by `routes::Pass::seen`.
+                        if host.record.rev == base.record.rev && host.record != base.record {
+                            return Err(Error::Checkpoint);
+                        }
                     }
                 }
             }
@@ -671,7 +701,8 @@ impl Log {
             }
             if self.state.links.get(&(*phone_id, *host_id)) != Some(device_key) {
                 let phone_key = phone.bundle.verifying_key()?;
-                let backed = link_proofs
+                let backed = proofs
+                    .links
                     .iter()
                     .chain(self.root_links.values())
                     .chain(self.ops.values())
@@ -727,7 +758,14 @@ impl Log {
                     continue;
                 }
                 let flipped = match next_state.access.get(&(*host_id, *member_id)) {
-                    None => next_state.access_rev <= old_reg.rev,
+                    None => {
+                        next_state.access_rev <= old_reg.rev
+                            && !self.is_fresh_host_removal(
+                                next_state,
+                                host_id,
+                                proofs.host_removals,
+                            )
+                    }
                     Some(new_reg) => new_reg.allow && new_reg.rev <= old_reg.rev,
                 };
                 if flipped {
@@ -742,17 +780,82 @@ impl Log {
         }
         Ok(())
     }
+
+    fn is_fresh_host_removal(
+        &self,
+        next_state: &State,
+        host_id: &HostId,
+        host_removal_proofs: &[Op],
+    ) -> bool {
+        host_removal_proofs.iter().any(|op| {
+            if op.unsigned().fleet != self.fleet || !removes_host_op(op, host_id) {
+                return false;
+            }
+            let signer = op.signer();
+            if let Some(old_member) = self.state.members.get(&signer) {
+                let within_next = match next_state.members.get(&signer) {
+                    Some(next_member) => op.unsigned().seq <= next_member.seq,
+                    None => next_state.tombstones.contains(&signer),
+                };
+                op.unsigned().seq > old_member.seq
+                    && within_next
+                    && old_member
+                        .bundle
+                        .verifying_key()
+                        .and_then(|key| op.verify(&key))
+                        .is_ok()
+            } else if !self.state.tombstones.contains(&signer) {
+                next_state.members.get(&signer).is_some_and(|next_member| {
+                    op.unsigned().seq <= next_member.seq
+                        && next_member
+                            .bundle
+                            .verifying_key()
+                            .and_then(|key| op.verify(&key))
+                            .is_ok()
+                })
+            } else {
+                false
+            }
+        })
+    }
+
+    fn is_rebasable_host_removal(
+        &self,
+        next_state: &State,
+        host_id: &HostId,
+        rebase_signer: Option<MemberId>,
+    ) -> bool {
+        rebase_signer.is_some()
+            && self.ops.values().any(|op| {
+                Some(op.signer()) == rebase_signer
+                    && next_state
+                        .members
+                        .get(&op.signer())
+                        .is_some_and(|member| op.unsigned().seq > member.seq)
+                    && removes_host_op(op, host_id)
+            })
+    }
 }
 
-/// Collects verified `Body::Link` and `Body::Rotate` proofs from `sources`
-/// matching `root_state`'s exact `links` and rotated `members`.
+fn removes_host_op(op: &Op, host_id: &HostId) -> bool {
+    match op.body() {
+        Body::HostRemove(removed) => removed == host_id,
+        Body::Remove(remove) => remove.also_hosts.contains(host_id),
+        _ => false,
+    }
+}
+
+/// Collects verified `Body::Link`, `Body::Rotate`, and host-removal proofs
+/// from `sources` matching `root_state`'s exact `links`, rotated `members`,
+/// and live `hosts`.
 fn collect_root_proofs<'a>(
     fleet: FleetId,
     root_state: &State,
     sources: impl Iterator<Item = &'a Op>,
-) -> (BTreeMap<(MemberId, HostId), Op>, BTreeMap<MemberId, Op>) {
+) -> RootProofs {
     let mut links: BTreeMap<(MemberId, HostId), Op> = BTreeMap::new();
     let mut rotations: BTreeMap<MemberId, Op> = BTreeMap::new();
+    let mut host_removals: BTreeMap<HostId, Op> = BTreeMap::new();
     for op in sources {
         if op.unsigned().fleet != fleet {
             continue;
@@ -804,8 +907,54 @@ fn collect_root_proofs<'a>(
                     rotations.insert(id, op.clone());
                 }
             }
+            Body::HostRemove(host_id) => {
+                record_host_removal(root_state, op, &[*host_id], &mut host_removals);
+            }
+            Body::Remove(remove) if !remove.also_hosts.is_empty() => {
+                record_host_removal(root_state, op, &remove.also_hosts, &mut host_removals);
+            }
             _ => {}
         }
     }
-    (links, rotations)
+    (links, rotations, host_removals)
+}
+
+fn record_host_removal(
+    root_state: &State,
+    op: &Op,
+    hosts: &[HostId],
+    host_removals: &mut BTreeMap<HostId, Op>,
+) {
+    if !hosts.iter().any(|h| root_state.hosts.contains_key(h)) {
+        return;
+    }
+    let Some(signer) = root_state
+        .members
+        .get(&op.signer())
+        .filter(|m| op.unsigned().seq <= m.seq)
+    else {
+        return;
+    };
+    if signer
+        .bundle
+        .verifying_key()
+        .and_then(|vk| op.verify(&vk))
+        .is_err()
+    {
+        return;
+    }
+    for &host_id in hosts {
+        if !root_state.hosts.contains_key(&host_id) {
+            continue;
+        }
+        let replace = host_removals.get(&host_id).is_none_or(|prev| {
+            op.signer() != prev.signer() || op.unsigned().seq >= prev.unsigned().seq
+        });
+        if replace
+            && (host_removals.contains_key(&host_id)
+                || host_removals.len() < MAX_CHECKPOINT_HOST_REMOVALS)
+        {
+            host_removals.insert(host_id, op.clone());
+        }
+    }
 }

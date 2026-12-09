@@ -11,8 +11,8 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 
 pub use super::sync_checkpoint::{
-    Checkpoint, DecodedCheckpoint, MAX_CHECKPOINT_ADMISSIONS, MAX_CHECKPOINT_LINKS,
-    MAX_CHECKPOINT_ROTATIONS, MAX_LINK_OP_BYTES, admits_with_evidence,
+    Checkpoint, DecodedCheckpoint, MAX_CHECKPOINT_ADMISSIONS, MAX_CHECKPOINT_HOST_REMOVALS,
+    MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS, MAX_LINK_OP_BYTES, admits_with_evidence,
 };
 
 /// The most operation bytes one answer carries before saying `more`.

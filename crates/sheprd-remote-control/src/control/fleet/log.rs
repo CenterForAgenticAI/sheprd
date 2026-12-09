@@ -40,6 +40,10 @@ pub struct Log {
     /// Verified member-signed `Body::Rotate` proofs matching `root`'s
     /// committed state, kept until `root` itself is replaced.
     pub(super) root_rotations: BTreeMap<MemberId, Op>,
+    /// Verified `Body::HostRemove` / `Body::Remove { also_hosts }` proofs
+    /// retained for hosts still live in `root`'s committed state, kept until
+    /// `root` itself is replaced.
+    pub(super) root_host_removals: BTreeMap<HostId, Op>,
     pub(super) ops: BTreeMap<OpId, Op>,
     /// Operations waiting for parents, with when each arrived.
     /// Keyed by signature as well as id, which does not cover it: a copy
@@ -67,6 +71,7 @@ impl Log {
             root_seq: 0,
             root_links: BTreeMap::new(),
             root_rotations: BTreeMap::new(),
+            root_host_removals: BTreeMap::new(),
             ops: BTreeMap::from([(found.id(), found)]),
             pending: BTreeMap::new(),
             state: State::default(),
@@ -111,6 +116,7 @@ impl Log {
             root_seq,
             root_links: BTreeMap::new(),
             root_rotations: BTreeMap::new(),
+            root_host_removals: BTreeMap::new(),
             heads: vec![checkpoint.id()],
             root: Some(checkpoint),
             state: base.clone(),
@@ -598,7 +604,8 @@ impl Log {
             .collect();
         drop(folder);
         drop(graph);
-        let (root_links, root_rotations) = self.collect_pruned_proofs(&pre_root, &dropped);
+        let (root_links, root_rotations, root_host_removals) =
+            self.collect_pruned_proofs(&pre_root, &dropped);
         for ancestor in dropped {
             self.ops.remove(&ancestor);
         }
@@ -607,6 +614,7 @@ impl Log {
         self.root_seq = root_seq;
         self.root_links = root_links;
         self.root_rotations = root_rotations;
+        self.root_host_removals = root_host_removals;
         self.recompute()
     }
 

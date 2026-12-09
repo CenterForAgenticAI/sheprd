@@ -4,9 +4,13 @@
 //! changed on disk computes nothing a signature does not back.
 
 use super::{
-    Body, Error, Log, MAX_CHECKPOINTS_PER_SIGNER, MAX_COMPUTERS, MAX_MEMBERSHIP_OPS, MAX_OPS,
-    MAX_PENDING, MAX_PHONES, MAX_REMOVALS_PER_SIGNER, MAX_STATE, Op, OpId, Result,
-    sync::{MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS, MAX_LINK_OP_BYTES},
+    Body, CheckpointProofs, Error, Log, MAX_CHECKPOINTS_PER_SIGNER, MAX_COMPUTERS,
+    MAX_MEMBERSHIP_OPS, MAX_OPS, MAX_PENDING, MAX_PHONES, MAX_REMOVALS_PER_SIGNER, MAX_STATE, Op,
+    OpId, Result,
+    sync::{
+        MAX_CHECKPOINT_HOST_REMOVALS, MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS,
+        MAX_LINK_OP_BYTES,
+    },
 };
 use std::collections::HashMap;
 
@@ -14,6 +18,10 @@ const MAGIC: &[u8] = b"sheprd-fleet-log-v1";
 /// Optional trailing section tag carrying verified root `Body::Link` and
 /// `Body::Rotate` proofs when a log is pruned to a checkpoint.
 const PROOFS_TAG: &[u8] = b"proofs1";
+/// Extended trailing section tag carrying verified root `Body::Link`,
+/// `Body::Rotate`, and host-removal proofs when a log is pruned to a
+/// checkpoint.
+const PROOFS_V2_TAG: &[u8] = b"proofs2";
 /// Members whose operations a log can hold between checkpoints: the live
 /// members the checkpoint carries, and every one admitted since, each by
 /// one of the membership operations the log bounds.
@@ -30,6 +38,7 @@ pub const MAX_SAVED: usize = MAX_STATE
     + MAX_HELD * (super::MAX_OP + 4)
     + MAX_CHECKPOINT_LINKS * (MAX_LINK_OP_BYTES + 4)
     + MAX_CHECKPOINT_ROTATIONS * (super::MAX_OP + 4)
+    + MAX_CHECKPOINT_HOST_REMOVALS * (super::MAX_OP + 4)
     + 1024;
 
 /// The bytes that keep `log`.
@@ -57,8 +66,19 @@ pub fn encode(log: &Log) -> Result<Vec<u8>> {
     if log.root().is_some() {
         let link_proofs: Vec<Vec<u8>> = log.root_link_proofs().map(Op::encode).collect();
         let rotation_proofs: Vec<Vec<u8>> = log.root_rotation_proofs().map(Op::encode).collect();
-        if !link_proofs.is_empty() || !rotation_proofs.is_empty() {
-            bytes.extend_from_slice(PROOFS_TAG);
+        let host_removal_proofs: Vec<Vec<u8>> = log
+            .root_host_removal_proofs()
+            .into_iter()
+            .map(Op::encode)
+            .collect();
+        if !link_proofs.is_empty() || !rotation_proofs.is_empty() || !host_removal_proofs.is_empty()
+        {
+            let tag = if host_removal_proofs.is_empty() {
+                PROOFS_TAG
+            } else {
+                PROOFS_V2_TAG
+            };
+            bytes.extend_from_slice(tag);
             bytes.extend_from_slice(
                 &u32::try_from(link_proofs.len())
                     .map_err(|_| Error::Bounds)?
@@ -74,6 +94,16 @@ pub fn encode(log: &Log) -> Result<Vec<u8>> {
             );
             for op in &rotation_proofs {
                 push(&mut bytes, op)?;
+            }
+            if !host_removal_proofs.is_empty() {
+                bytes.extend_from_slice(
+                    &u32::try_from(host_removal_proofs.len())
+                        .map_err(|_| Error::Bounds)?
+                        .to_be_bytes(),
+                );
+                for op in &host_removal_proofs {
+                    push(&mut bytes, op)?;
+                }
             }
         }
     }
@@ -107,10 +137,16 @@ pub fn decode(bytes: &[u8], now_ms: u64) -> Result<Log> {
     let mut ops = (0..count)
         .map(|_| Op::decode(take(&mut rest, super::MAX_OP)?))
         .collect::<Result<Vec<_>>>()?;
-    let (link_proofs, rotation_proofs) = if rest.is_empty() {
-        (Vec::new(), Vec::new())
+    let (link_proofs, rotation_proofs, host_removal_proofs) = if rest.is_empty() {
+        (Vec::new(), Vec::new(), Vec::new())
     } else if root.is_some() {
-        let mut tail = rest.strip_prefix(PROOFS_TAG).ok_or(Error::Encoding)?;
+        let (has_host_removals, mut tail) = if let Some(tail) = rest.strip_prefix(PROOFS_V2_TAG) {
+            (true, tail)
+        } else if let Some(tail) = rest.strip_prefix(PROOFS_TAG) {
+            (false, tail)
+        } else {
+            return Err(Error::Encoding);
+        };
         let link_count =
             usize::try_from(u32::from_be_bytes(array(&mut tail)?)).map_err(|_| Error::Bounds)?;
         if link_count > MAX_CHECKPOINT_LINKS {
@@ -127,22 +163,42 @@ pub fn decode(bytes: &[u8], now_ms: u64) -> Result<Log> {
         let rotation_proofs = (0..rot_count)
             .map(|_| Op::decode(take(&mut tail, super::MAX_OP)?))
             .collect::<Result<Vec<_>>>()?;
+        let host_removal_proofs = if has_host_removals {
+            let host_rm_count = usize::try_from(u32::from_be_bytes(array(&mut tail)?))
+                .map_err(|_| Error::Bounds)?;
+            if host_rm_count > MAX_CHECKPOINT_HOST_REMOVALS {
+                return Err(Error::Bounds);
+            }
+            (0..host_rm_count)
+                .map(|_| Op::decode(take(&mut tail, super::MAX_OP)?))
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
         if !tail.is_empty() {
             return Err(Error::Encoding);
         }
-        (link_proofs, rotation_proofs)
+        (link_proofs, rotation_proofs, host_removal_proofs)
     } else {
         return Err(Error::Encoding);
     };
     let mut log = match root {
         Some((root, state)) => {
-            let log =
-                Log::from_checkpoint_with_proofs(root, &state, &link_proofs, &rotation_proofs)?;
+            let log = Log::from_checkpoint_with_proofs(
+                root,
+                &state,
+                CheckpointProofs {
+                    links: &link_proofs,
+                    rotations: &rotation_proofs,
+                    host_removals: &host_removal_proofs,
+                },
+            )?;
             // Every stored proof must verify and match the root state; any
             // tampered or extraneous proof fails decode rather than silently
             // being dropped.
             if log.root_link_proofs().count() != link_proofs.len()
                 || log.root_rotation_proofs().count() != rotation_proofs.len()
+                || log.root_host_removal_proofs().len() != host_removal_proofs.len()
             {
                 return Err(Error::Invalid);
             }

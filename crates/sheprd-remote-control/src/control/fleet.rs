@@ -55,7 +55,7 @@ pub use body::{
     Access, Admit, Body, Bundle, Ca, HostIntro, HostKind, HostSeen, Kind, Link, Method, Reason,
     Remove, SelfRecord, Verified,
 };
-pub use checkpoint::{CHECKPOINT_MEMBERSHIP_THRESHOLD, CHECKPOINT_OPS_THRESHOLD};
+pub use checkpoint::{CHECKPOINT_MEMBERSHIP_THRESHOLD, CHECKPOINT_OPS_THRESHOLD, CheckpointProofs};
 pub use error::{Error, Result};
 pub use log::{Inserted, Log};
 pub use op::{Op, Unsigned};

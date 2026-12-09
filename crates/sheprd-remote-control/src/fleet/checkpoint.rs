@@ -436,9 +436,15 @@ impl Fleet {
             admissions,
             links,
             rotations,
+            host_removals,
         }) = checkpoint
         else {
             return 0;
+        };
+        let proofs = crate::control::fleet::CheckpointProofs {
+            links: &links,
+            rotations: &rotations,
+            host_removals: &host_removals,
         };
         let Some(log) = inner.log.as_ref() else {
             return 0;
@@ -450,7 +456,7 @@ impl Fleet {
         // possible without touching concurrent operations.
         if log.root().is_some_and(|root| root.id() == cp.id()) {
             if let Some(log_mut) = inner.log.as_mut() {
-                log_mut.merge_root_proofs(&links, &rotations);
+                log_mut.merge_root_proofs(proofs);
             }
             if let Some(log_clone) = inner.log.clone() {
                 merge_admissions(inner, &log_clone, admissions);
@@ -461,7 +467,7 @@ impl Fleet {
             let before = log.clone();
             let mut draft = log.clone();
             if draft.prune(&cp.id()).is_ok() {
-                draft.merge_root_proofs(&links, &rotations);
+                draft.merge_root_proofs(proofs);
                 retain_before_prune(inner, &before, &draft, self.me);
                 merge_admissions(inner, &draft, admissions);
                 inner.log = Some(draft);
@@ -469,14 +475,7 @@ impl Fleet {
             return 0;
         }
         let our_seq = highest_seq(log, self.me);
-        let plan = match log.plan_checkpoint_adoption(
-            cp,
-            &state,
-            &links,
-            &rotations,
-            Some(self.me),
-            now_ms,
-        ) {
+        let plan = match log.plan_checkpoint_adoption(cp, &state, proofs, Some(self.me), now_ms) {
             Ok(Some(plan)) => plan,
             Ok(None) => return 0,
             Err(_) => return 1,

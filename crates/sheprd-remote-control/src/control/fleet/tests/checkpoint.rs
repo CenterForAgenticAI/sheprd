@@ -303,13 +303,25 @@ fn adopt_checkpoint_refuses_dropping_unseen_access_rotate_and_host_ops() {
     // `plan_checkpoint_adoption` with `Some(b.id())` plans rebasing `b`'s own op,
     // while `Some(c.id())` still refuses because `b != c`.
     let (_, own) = with_deny
-        .plan_checkpoint_adoption(root_a.clone(), &state_a, &[], &[], Some(b.id()), NOW)
+        .plan_checkpoint_adoption(
+            root_a.clone(),
+            &state_a,
+            CheckpointProofs::default(),
+            Some(b.id()),
+            NOW,
+        )
         .unwrap()
         .unwrap();
     assert_eq!(own.len(), 1);
     assert_eq!(
         with_deny
-            .plan_checkpoint_adoption(root_a.clone(), &state_a, &[], &[], Some(c.id()), NOW)
+            .plan_checkpoint_adoption(
+                root_a.clone(),
+                &state_a,
+                CheckpointProofs::default(),
+                Some(c.id()),
+                NOW,
+            )
             .unwrap_err(),
         Error::Checkpoint
     );
@@ -452,9 +464,8 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
         log_b.clone().adopt_checkpoint_with_proofs(
             forged_link_cp,
             &forged_link_bytes,
-            &[],
-            &[],
-            NOW
+            CheckpointProofs::default(),
+            NOW,
         ),
         Err(Error::Checkpoint)
     );
@@ -479,17 +490,22 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
     with_link.prune(&cp_link.id()).unwrap();
     let (root_link, state_link) = with_link.checkpoint_snapshot().unwrap().unwrap();
     assert_eq!(
-        log_b
-            .clone()
-            .adopt_checkpoint_with_proofs(root_link.clone(), &state_link, &[], &[], NOW),
+        log_b.clone().adopt_checkpoint_with_proofs(
+            root_link.clone(),
+            &state_link,
+            CheckpointProofs::default(),
+            NOW,
+        ),
         Err(Error::Checkpoint)
     );
     assert_eq!(
         log_b.clone().adopt_checkpoint_with_proofs(
             root_link,
             &state_link,
-            std::slice::from_ref(&link_op),
-            &[],
+            CheckpointProofs {
+                links: std::slice::from_ref(&link_op),
+                ..CheckpointProofs::default()
+            },
             NOW,
         ),
         Ok(true)
@@ -514,9 +530,12 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
         .sign(&a.key)
         .unwrap();
     assert_eq!(
-        log_b
-            .clone()
-            .adopt_checkpoint_with_proofs(forged_rot_cp, &forged_rot_bytes, &[], &[], NOW),
+        log_b.clone().adopt_checkpoint_with_proofs(
+            forged_rot_cp,
+            &forged_rot_bytes,
+            CheckpointProofs::default(),
+            NOW,
+        ),
         Err(Error::Checkpoint)
     );
 
@@ -535,17 +554,22 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
     with_rot.prune(&cp_rot.id()).unwrap();
     let (root_rot, state_rot) = with_rot.checkpoint_snapshot().unwrap().unwrap();
     assert_eq!(
-        log_b
-            .clone()
-            .adopt_checkpoint_with_proofs(root_rot.clone(), &state_rot, &[], &[], NOW),
+        log_b.clone().adopt_checkpoint_with_proofs(
+            root_rot.clone(),
+            &state_rot,
+            CheckpointProofs::default(),
+            NOW,
+        ),
         Err(Error::Checkpoint)
     );
     assert_eq!(
         log_b.clone().adopt_checkpoint_with_proofs(
             root_rot,
             &state_rot,
-            &[],
-            std::slice::from_ref(&rot_op),
+            CheckpointProofs {
+                rotations: std::slice::from_ref(&rot_op),
+                ..CheckpointProofs::default()
+            },
             NOW,
         ),
         Ok(true)
@@ -572,9 +596,8 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
         log_b.clone().adopt_checkpoint_with_proofs(
             forged_host_cp,
             &forged_host_bytes,
-            &[],
-            &[],
-            NOW
+            CheckpointProofs::default(),
+            NOW,
         ),
         Err(Error::Checkpoint)
     );
@@ -605,37 +628,36 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
         log_b.clone().adopt_checkpoint_with_proofs(
             poisoned_record_cp,
             &poisoned_record_bytes,
-            &[],
-            &[],
-            NOW
+            CheckpointProofs::default(),
+            NOW,
         ),
         Err(Error::Checkpoint)
     );
 
-    // 4b. Appending an attacker SSH host key to BOTH `host.intro` and `host.record`.
-    let mut poisoned_intro = log_a.state().clone();
-    {
-        let host = poisoned_intro.hosts.get_mut(&plain_id).unwrap();
-        host.intro.record.ssh_host_keys.push(attacker_ssh.clone());
-        host.record.rev += 1;
-        host.record.ssh_host_keys.push(attacker_ssh);
-    }
-    let poisoned_intro_bytes = poisoned_intro.encode().unwrap();
-    let poisoned_intro_cp = log_a
-        .draft(
-            a.id(),
-            NOW,
-            Body::Checkpoint(poisoned_intro.hash().unwrap()),
-        )
+    // 4b. Appending an attacker SSH host key to BOTH `host.intro` and `host.record`
+    //     is rejected even if accompanied by a fresh `HostRemove` proof.
+    let mut poisoned_readd = log_a.clone();
+    let rm_for_poison = act(&mut poisoned_readd, &a, Body::HostRemove(plain_id));
+    let mut poisoned_intro = plain_host(40);
+    poisoned_intro.record.ssh_host_keys.push(attacker_ssh);
+    act(&mut poisoned_readd, &a, Body::HostAdd(poisoned_intro));
+    let poisoned_intro_cp = poisoned_readd
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
         .sign(&a.key)
         .unwrap();
+    apply(&mut poisoned_readd, poisoned_intro_cp.clone());
+    poisoned_readd.prune(&poisoned_intro_cp.id()).unwrap();
+    let (poison_root, poison_bytes) = poisoned_readd.checkpoint_snapshot().unwrap().unwrap();
     assert_eq!(
         log_b.clone().adopt_checkpoint_with_proofs(
-            poisoned_intro_cp,
-            &poisoned_intro_bytes,
-            &[],
-            &[],
-            NOW
+            poison_root,
+            &poison_bytes,
+            CheckpointProofs {
+                host_removals: std::slice::from_ref(&rm_for_poison),
+                ..CheckpointProofs::default()
+            },
+            NOW,
         ),
         Err(Error::Checkpoint)
     );
@@ -656,9 +678,12 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
         .sign(&a.key)
         .unwrap();
     assert_eq!(
-        log_b
-            .clone()
-            .adopt_checkpoint_with_proofs(equal_rev_cp, &equal_rev_bytes, &[], &[], NOW),
+        log_b.clone().adopt_checkpoint_with_proofs(
+            equal_rev_cp,
+            &equal_rev_bytes,
+            CheckpointProofs::default(),
+            NOW,
+        ),
         Err(Error::Checkpoint)
     );
 }
@@ -742,10 +767,9 @@ fn root_proofs_survive_post_root_updates_compressed_keys_and_disk_roundtrip() {
     let mut peer_c = log_c;
     assert_eq!(
         peer_c.adopt_checkpoint_with_proofs(
-            decoded.op,
+            decoded.op.clone(),
             &decoded.state,
-            &decoded.links,
-            &decoded.rotations,
+            decoded.proofs(),
             NOW,
         ),
         Ok(true)
@@ -862,4 +886,103 @@ fn proactive_checkpoint_threshold_staggers_by_computer_rank_and_skips_phones() {
     assert!(log.needs_proactive_checkpoint(first));
     assert!(!log.needs_proactive_checkpoint(second));
     assert!(!log.needs_proactive_checkpoint(p.id()));
+}
+
+#[test]
+fn removed_and_readded_host_adopts_with_proof_and_survives_disk_roundtrip() {
+    let (mut log_a, a, b) = with_history();
+    let plain_id = plain_host(40).id().unwrap();
+    // Stale removal from before `b`'s state (cannot be replayed later).
+    let stale_remove = act(&mut log_a, &a, Body::HostRemove(plain_id));
+    act(&mut log_a, &a, Body::HostAdd(plain_host(40)));
+    let mut elevated = plain_host(40).record;
+    elevated.rev = 5;
+    elevated.route = "route-v5".into();
+    act(
+        &mut log_a,
+        &a,
+        Body::HostSeen(HostSeen {
+            record: elevated,
+            signature: None,
+        }),
+    );
+    act(
+        &mut log_a,
+        &a,
+        Body::Access(Access {
+            host: plain_id,
+            member: b.id(),
+            allow: false,
+            rev: 1,
+        }),
+    );
+    let log_b = log_a.clone();
+    assert!(!log_b.state().allowed(&plain_id, &b.id()));
+
+    // `a` removes the plain host, re-adds it with the same SSH keys, a new
+    // name, and a reset `record.rev = 1`, then checkpoints and prunes.
+    act(&mut log_a, &a, Body::HostRemove(plain_id));
+    let mut renamed = plain_host(40);
+    renamed.name = "renamed-box".into();
+    renamed.record.route = "route-readded".into();
+    act(&mut log_a, &a, Body::HostAdd(renamed));
+    let cp = log_a
+        .checkpoint_draft(a.id(), NOW)
+        .unwrap()
+        .sign(&a.key)
+        .unwrap();
+    apply(&mut log_a, cp.clone());
+    log_a.prune(&cp.id()).unwrap();
+
+    // Disk roundtrip preserves the `proofs2` host-removal proof and rejects tampering.
+    let encoded = saved::encode(&log_a).unwrap();
+    let reloaded = saved::decode(&encoded, NOW).unwrap();
+    assert_eq!(reloaded.root_host_removal_proofs().len(), 1);
+    let mut tampered = encoded;
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0x01;
+    assert!(saved::decode(&tampered, NOW).is_err());
+
+    let answer = sync::answer(&reloaded, &[], 0);
+    let decoded = answer.checkpoint.as_ref().unwrap().decode_full().unwrap();
+    assert_eq!(decoded.host_removals.len(), 1);
+
+    // Without proof, or with a stale pre-`log_b` removal proof, adoption fails.
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            decoded.op.clone(),
+            &decoded.state,
+            CheckpointProofs::default(),
+            NOW,
+        ),
+        Err(Error::Checkpoint)
+    );
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            decoded.op.clone(),
+            &decoded.state,
+            CheckpointProofs {
+                host_removals: std::slice::from_ref(&stale_remove),
+                ..CheckpointProofs::default()
+            },
+            NOW,
+        ),
+        Err(Error::Checkpoint)
+    );
+
+    // With the genuine retained host-removal proof, `log_b` adopts cleanly.
+    let mut adopted = log_b;
+    assert_eq!(
+        adopted.adopt_checkpoint_with_proofs(
+            decoded.op.clone(),
+            &decoded.state,
+            decoded.proofs(),
+            NOW,
+        ),
+        Ok(true)
+    );
+    assert_eq!(adopted.state().hosts[&plain_id].intro.name, "renamed-box");
+    assert_eq!(adopted.state().hosts[&plain_id].record.rev, 1);
+    assert!(adopted.state().allowed(&plain_id, &b.id()));
+    assert_eq!(adopted.root_host_removal_proofs().len(), 1);
 }
