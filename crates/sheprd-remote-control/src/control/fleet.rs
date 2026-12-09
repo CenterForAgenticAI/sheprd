@@ -34,6 +34,7 @@ pub mod access;
 pub mod bluetooth;
 mod body;
 mod error;
+pub mod exchange;
 mod fold;
 mod graph;
 mod hosts;

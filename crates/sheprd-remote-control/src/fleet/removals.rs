@@ -121,16 +121,16 @@ async fn exchange_in(fleet: &Arc<Fleet>, io: &mut (impl AsyncRead + AsyncWrite +
 
 /// Each peer's next try, with its delay so far.
 #[derive(Debug, Default)]
-struct Backoff {
+pub(super) struct Backoff {
     next: BTreeMap<Holder, (Instant, Duration)>,
 }
 
 impl Backoff {
-    fn due(&self, peer: &Holder, now: Instant) -> bool {
+    pub(super) fn due(&self, peer: &Holder, now: Instant) -> bool {
         self.next.get(peer).is_none_or(|(at, _)| *at <= now)
     }
 
-    fn failed(&mut self, peer: Holder, now: Instant) {
+    pub(super) fn failed(&mut self, peer: Holder, now: Instant) {
         let delay = self
             .next
             .get(&peer)
@@ -141,7 +141,7 @@ impl Backoff {
         self.next.insert(peer, (now + delay + jitter, delay));
     }
 
-    fn done(&mut self, peer: &Holder) {
+    pub(super) fn done(&mut self, peer: &Holder) {
         self.next.remove(peer);
     }
 }
@@ -249,7 +249,11 @@ pub(super) fn owed(fleet: &Fleet) -> Vec<Owed> {
 }
 
 /// The record to dial host `host` at, from its signed self-record.
-fn record(state: &State, host: &crate::control::fleet::HostId, name: &str) -> Option<Record> {
+pub(super) fn record(
+    state: &State,
+    host: &crate::control::fleet::HostId,
+    name: &str,
+) -> Option<Record> {
     let record = &state.hosts.get(host)?.record;
     Some(Record {
         computer: name.to_owned(),

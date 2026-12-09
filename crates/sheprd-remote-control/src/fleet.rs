@@ -34,6 +34,7 @@ mod me;
 mod plain;
 pub(crate) mod removals;
 pub(crate) mod scrub;
+pub(crate) mod spread;
 mod store;
 pub(crate) mod suspensions;
 
@@ -129,6 +130,8 @@ pub(crate) struct Fleet {
     /// Removal exchanges other members dialed in for, at most
     /// `removals::CONCURRENT` at once.
     pub(crate) inbound: tokio::sync::Semaphore,
+    /// The log synced with other members over the tunnel (`spread`).
+    pub(crate) peers: spread::Peers,
     /// Phones waiting to join, memory only.
     joins: Mutex<joins::Joins>,
     /// The fleet folder's lock, which the daemon holds for its life.
@@ -291,6 +294,7 @@ impl Fleet {
             writing: Mutex::new(()),
             scrubbed: Mutex::new(None),
             inbound: tokio::sync::Semaphore::new(removals::CONCURRENT),
+            peers: spread::Peers::default(),
             joins: Mutex::default(),
             _lock: lock,
             unsaved: AtomicBool::new(false),

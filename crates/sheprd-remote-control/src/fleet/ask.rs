@@ -309,11 +309,26 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
     if let Err(error) = fleet.release_if_left(&mut inner) {
         tracing::warn!(%error, "could not forget a fleet this computer left");
     }
+    let tunneled = fleet.peers.tunneled(2 * super::spread::REFRESH);
     inner.log.as_ref().map(|log| View {
         hosted: fleet
             .host()
             .filter(|host| log.state().hosts.contains_key(host))
             .map(|host| host.to_string()),
+        tunneled: tunneled
+            .iter()
+            .filter_map(|member| {
+                log.state()
+                    .members
+                    .get(member)?
+                    .bundle
+                    .host
+                    .as_ref()?
+                    .id()
+                    .ok()
+            })
+            .map(|host| host.to_string())
+            .collect(),
         ..View::of(log, &fleet.me(), &suspended)
     })
 }

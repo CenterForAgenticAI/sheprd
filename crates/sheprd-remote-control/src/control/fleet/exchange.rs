@@ -1,0 +1,233 @@
+//! The log synced between daemons inside the relay tunnel
+//! (`docs/fleet-v2-plan.md`, Phase 1): a fleet member's session whose
+//! purpose byte is [`PURPOSE_SYNC`], after its proof.
+//!
+//! 1. The dialer sends [`Message::Hello`]: a [`digest`] of its heads and
+//!    its sync locators.
+//! 2. The listener answers [`Message::Done`] when the digests match.
+//!    Otherwise it sends its own `Hello`, then what the dialer lacks in
+//!    [`Message::Ops`] frames, the last one marked.
+//! 3. The dialer takes them and sends what the listener lacks the same way.
+//! 4. The listener takes them and answers `Done` with its digest.
+//!
+//! Each message is one frame: its length as a big-endian `u32`, then its
+//! bytes. Sans-I/O: `fleet::spread` drives it.
+
+use super::{DOMAIN, FleetId, Log, MAX_OP, MemberId, OpId, sha256, sync::MAX_LOCATORS};
+
+pub use super::removal::PURPOSE_SYNC;
+
+/// Operations one `Ops` frame carries.
+pub const MAX_BATCH: usize = 64;
+/// `Ops` frames one side sends in one exchange: the whole log at most.
+pub const MAX_BATCHES: usize = super::MAX_OPS.div_ceil(MAX_BATCH) + 1;
+/// The largest frame: a full `Ops` batch with its lengths.
+pub const MAX_FRAME: usize = 4 + MAX_BATCH * (4 + MAX_OP);
+
+const HELLO: u8 = 1;
+const OPS: u8 = 2;
+const DONE: u8 = 3;
+const ID_LEN: usize = 32;
+const DIGEST: &[u8] = b"sync-digest";
+const ANCHOR: &[u8] = b"anchor";
+
+/// One message of a sync exchange.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Message {
+    /// The sender's heads, digested, and its locators.
+    Hello {
+        digest: [u8; 32],
+        locators: Vec<OpId>,
+    },
+    /// Encoded operations the other side lacks, in graph order; `last`
+    /// on the final frame.
+    Ops { ops: Vec<Vec<u8>>, last: bool },
+    /// The listener's heads, digested, once it took what came.
+    Done { digest: [u8; 32] },
+}
+
+impl Message {
+    /// The message's bytes, without its frame length.
+    pub fn encode(&self) -> super::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        match self {
+            Self::Hello { digest, locators } => {
+                if locators.len() > MAX_LOCATORS {
+                    return Err(super::Error::Bounds);
+                }
+                bytes.push(HELLO);
+                bytes.extend_from_slice(digest);
+                bytes.push(u8::try_from(locators.len()).map_err(|_| super::Error::Bounds)?);
+                for locator in locators {
+                    bytes.extend_from_slice(&locator.0);
+                }
+            }
+            Self::Ops { ops, last } => {
+                if ops.len() > MAX_BATCH || ops.iter().any(|op| op.len() > MAX_OP) {
+                    return Err(super::Error::Bounds);
+                }
+                bytes.push(OPS);
+                bytes.push(u8::from(*last));
+                bytes.push(u8::try_from(ops.len()).map_err(|_| super::Error::Bounds)?);
+                for op in ops {
+                    let length = u32::try_from(op.len()).map_err(|_| super::Error::Bounds)?;
+                    bytes.extend_from_slice(&length.to_be_bytes());
+                    bytes.extend_from_slice(op);
+                }
+            }
+            Self::Done { digest } => {
+                bytes.push(DONE);
+                bytes.extend_from_slice(digest);
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// Reads one message, checking its bounds.
+    pub fn decode(bytes: &[u8]) -> super::Result<Self> {
+        if bytes.len() > MAX_FRAME {
+            return Err(super::Error::Bounds);
+        }
+        let (&kind, rest) = bytes.split_first().ok_or(super::Error::Encoding)?;
+        let message = match kind {
+            HELLO => {
+                let (digest, rest) = take_id(rest)?;
+                let (&count, mut rest) = rest.split_first().ok_or(super::Error::Encoding)?;
+                if usize::from(count) > MAX_LOCATORS {
+                    return Err(super::Error::Bounds);
+                }
+                let mut locators = Vec::with_capacity(usize::from(count));
+                for _ in 0..count {
+                    let (id, tail) = take_id(rest)?;
+                    locators.push(OpId(id));
+                    rest = tail;
+                }
+                finish(rest)?;
+                Self::Hello { digest, locators }
+            }
+            OPS => {
+                let [last, count, ..] = rest else {
+                    return Err(super::Error::Encoding);
+                };
+                let last = match last {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(super::Error::Encoding),
+                };
+                if usize::from(*count) > MAX_BATCH {
+                    return Err(super::Error::Bounds);
+                }
+                let mut rest = &rest[2..];
+                let mut ops = Vec::with_capacity(usize::from(*count));
+                for _ in 0..*count {
+                    let (length, tail) = rest.split_at_checked(4).ok_or(super::Error::Encoding)?;
+                    let length =
+                        u32::from_be_bytes(length.try_into().map_err(|_| super::Error::Encoding)?);
+                    let length = usize::try_from(length).map_err(|_| super::Error::Bounds)?;
+                    if length > MAX_OP {
+                        return Err(super::Error::Bounds);
+                    }
+                    let (op, tail) = tail
+                        .split_at_checked(length)
+                        .ok_or(super::Error::Encoding)?;
+                    ops.push(op.to_vec());
+                    rest = tail;
+                }
+                finish(rest)?;
+                Self::Ops { ops, last }
+            }
+            DONE => {
+                let (digest, rest) = take_id(rest)?;
+                finish(rest)?;
+                Self::Done { digest }
+            }
+            _ => return Err(super::Error::Encoding),
+        };
+        Ok(message)
+    }
+
+    /// The message as it travels: its length, then its bytes.
+    pub fn frame(&self) -> super::Result<Vec<u8>> {
+        let bytes = self.encode()?;
+        let length = u32::try_from(bytes.len()).map_err(|_| super::Error::Bounds)?;
+        Ok([&length.to_be_bytes()[..], &bytes].concat())
+    }
+}
+
+fn take_id(bytes: &[u8]) -> super::Result<([u8; ID_LEN], &[u8])> {
+    let (id, rest) = bytes
+        .split_at_checked(ID_LEN)
+        .ok_or(super::Error::Encoding)?;
+    Ok((id.try_into().map_err(|_| super::Error::Encoding)?, rest))
+}
+
+fn finish(rest: &[u8]) -> super::Result<()> {
+    if rest.is_empty() {
+        Ok(())
+    } else {
+        Err(super::Error::Encoding)
+    }
+}
+
+/// A digest of `heads`, in any order: two logs with the same heads hold
+/// the same operations.
+#[must_use]
+pub fn digest(heads: &[OpId]) -> [u8; 32] {
+    let mut sorted: Vec<&OpId> = heads.iter().collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut parts: Vec<&[u8]> = vec![DOMAIN, DIGEST];
+    parts.extend(sorted.iter().map(|id| &id.0[..]));
+    sha256(&parts)
+}
+
+/// What `log` says first, or answers a `Hello` with.
+#[must_use]
+pub fn hello(log: &Log) -> Message {
+    Message::Hello {
+        digest: digest(log.heads()),
+        locators: log.sync_locators(MAX_LOCATORS),
+    }
+}
+
+/// What a peer whose locators are `locators` lacks from `log`, as `Ops`
+/// frames, at least one, the last one marked; at most [`MAX_BATCHES`].
+#[must_use]
+pub fn batches(log: &Log, locators: &[OpId]) -> Vec<Message> {
+    let missing: Vec<Vec<u8>> = log
+        .missing_for(locators)
+        .into_iter()
+        .map(super::Op::encode)
+        .collect();
+    let mut frames: Vec<Message> = missing
+        .chunks(MAX_BATCH)
+        .take(MAX_BATCHES)
+        .map(|chunk| Message::Ops {
+            ops: chunk.to_vec(),
+            last: false,
+        })
+        .collect();
+    match frames.last_mut() {
+        Some(Message::Ops { last, .. }) => *last = true,
+        _ => frames.push(Message::Ops {
+            ops: Vec::new(),
+            last: true,
+        }),
+    }
+    frames
+}
+
+/// `members` in the order every member of `fleet` ranks them to be its
+/// anchor: each one's place hashed with the fleet's (rendezvous hashing),
+/// so every member ranks them alike without asking anyone, and one that
+/// leaves moves only those behind it.
+#[must_use]
+pub fn rank(fleet: FleetId, members: impl IntoIterator<Item = MemberId>) -> Vec<MemberId> {
+    let mut ranked: Vec<([u8; 32], MemberId)> = members
+        .into_iter()
+        .map(|member| (sha256(&[DOMAIN, ANCHOR, &fleet.0, &member.0]), member))
+        .collect();
+    ranked.sort_unstable();
+    ranked.dedup_by_key(|(_, member)| *member);
+    ranked.into_iter().map(|(_, member)| member).collect()
+}

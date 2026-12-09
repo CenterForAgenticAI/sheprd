@@ -34,6 +34,11 @@ pub struct View {
     /// member list, and that is no removal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosted: Option<String>,
+    /// The hosts of computer members this computer's daemon synced the
+    /// log with inside the relay tunnel lately, hex (`fleet::spread`):
+    /// Sheprd leaves those to the daemon rather than syncing them over SSH.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tunneled: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -126,6 +131,7 @@ impl View {
                 .map(ToString::to_string)
                 .collect(),
             hosted: None,
+            tunneled: Vec::new(),
         }
     }
 }
