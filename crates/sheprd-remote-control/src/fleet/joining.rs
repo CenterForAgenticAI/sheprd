@@ -42,6 +42,7 @@ struct FleetParts {
     links: Vec<Op>,
     rotations: Vec<Op>,
     host_removals: Vec<Op>,
+    host_removal_keys: Vec<[u8; 33]>,
     ops: Vec<Op>,
 }
 
@@ -73,6 +74,7 @@ impl Fleet {
             links,
             rotations,
             host_removals,
+            host_removal_keys,
         }) = checkpoint
         {
             let fleet = cp.unsigned().fleet;
@@ -82,6 +84,7 @@ impl Fleet {
             entry.links = links;
             entry.rotations = rotations;
             entry.host_removals = host_removals;
+            entry.host_removal_keys = host_removal_keys;
         }
         for op in ops {
             by_fleet.entry(fleet_of(&op)).or_default().ops.push(op);
@@ -96,6 +99,7 @@ impl Fleet {
                 links,
                 rotations,
                 host_removals,
+                host_removal_keys,
                 ops,
             },
         ) in by_fleet
@@ -119,6 +123,7 @@ impl Fleet {
                 links: &links,
                 rotations: &rotations,
                 host_removals: &host_removals,
+                host_removal_keys: &host_removal_keys,
             };
             match join(kept, checkpoint, proofs, ops, now_ms) {
                 Ok((log, failed)) => {

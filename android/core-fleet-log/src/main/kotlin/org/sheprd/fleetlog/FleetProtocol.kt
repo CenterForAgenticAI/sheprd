@@ -141,6 +141,7 @@ data class FleetCheckpoint(
     val links: List<String> = emptyList(),
     val rotations: List<String> = emptyList(),
     @SerialName("host_removals") val hostRemovals: List<String> = emptyList(),
+    @SerialName("host_removal_keys") val hostRemovalKeys: List<String> = emptyList(),
 )
 
 @Serializable

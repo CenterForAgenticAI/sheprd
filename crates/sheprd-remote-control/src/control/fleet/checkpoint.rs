@@ -2,28 +2,18 @@
 //! adoption across peers.
 
 use super::{
-    Body, Error, FleetId, HostId, HostKind, Kind, Log, MAX_MEMBERSHIP_OPS, MAX_OPS, MAX_PARENTS,
+    Body, Error, HostId, HostKind, Kind, Log, MAX_MEMBERSHIP_OPS, MAX_OPS, MAX_PARENTS,
     MAX_SKEW_MS, MemberId, Op, OpId, Result, State, Unsigned,
+    checkpoint_proofs::{
+        CheckpointProofs, RootProofs, collect_known_signer_keys, collect_root_proofs,
+        removes_host_op,
+    },
     fold::fold,
     graph::Bits,
-    sync::{MAX_CHECKPOINT_HOST_REMOVALS, MAX_CHECKPOINT_LINKS, MAX_CHECKPOINT_ROTATIONS},
+    sha256,
 };
 use p256::ecdsa::VerifyingKey;
-use std::collections::{BTreeMap, BTreeSet};
-
-/// Borrowed slices of verified root proofs accompanying a checkpoint snapshot.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CheckpointProofs<'a> {
-    pub links: &'a [Op],
-    pub rotations: &'a [Op],
-    pub host_removals: &'a [Op],
-}
-
-type RootProofs = (
-    BTreeMap<(MemberId, HostId), Op>,
-    BTreeMap<MemberId, Op>,
-    BTreeMap<HostId, Op>,
-);
+use std::collections::BTreeSet;
 
 /// Non-removal, non-checkpoint operations at which proactive checkpointing
 /// begins (75% of [`MAX_OPS`]).
@@ -190,6 +180,12 @@ impl Log {
             .collect()
     }
 
+    /// Compressed 33-byte SEC1 verifying keys for tombstoned signers of
+    /// [`Self::root_host_removal_proofs`].
+    pub fn root_host_removal_keys(&self) -> impl Iterator<Item = &[u8; 33]> {
+        self.root_host_removal_keys.values()
+    }
+
     /// Merges verified `Body::Link`, `Body::Rotate`, and host-removal proofs
     /// matching [`Self::root`]'s committed state. Returns whether any proof
     /// was added or updated.
@@ -200,7 +196,13 @@ impl Log {
         let Ok(root_state) = self.state_at(&root.id()) else {
             return false;
         };
-        let (links, rotations, host_removals) = collect_root_proofs(
+        let extra_keys = collect_known_signer_keys(
+            &[&self.base, &root_state],
+            self.ops.values(),
+            &self.root_host_removal_keys,
+            proofs.host_removal_keys,
+        );
+        let (links, rotations, host_removals, host_removal_keys) = collect_root_proofs(
             self.fleet,
             &root_state,
             proofs
@@ -211,17 +213,26 @@ impl Log {
                 .chain(self.root_links.values())
                 .chain(self.root_rotations.values())
                 .chain(self.root_host_removals.values()),
+            &extra_keys,
         );
         let changed = links != self.root_links
             || rotations != self.root_rotations
-            || host_removals != self.root_host_removals;
+            || host_removals != self.root_host_removals
+            || host_removal_keys != self.root_host_removal_keys;
         self.root_links = links;
         self.root_rotations = rotations;
         self.root_host_removals = host_removals;
+        self.root_host_removal_keys = host_removal_keys;
         changed
     }
 
     pub(super) fn collect_pruned_proofs(&self, pre_root: &State, dropped: &[OpId]) -> RootProofs {
+        let extra_keys = collect_known_signer_keys(
+            &[&self.base, pre_root],
+            dropped.iter().filter_map(|id| self.ops.get(id)),
+            &self.root_host_removal_keys,
+            &[],
+        );
         collect_root_proofs(
             self.fleet,
             pre_root,
@@ -230,6 +241,7 @@ impl Log {
                 .chain(self.root_rotations.values())
                 .chain(self.root_host_removals.values())
                 .chain(dropped.iter().filter_map(|id| self.ops.get(id))),
+            &extra_keys,
         )
     }
 
@@ -493,21 +505,30 @@ impl Log {
                 own_unseen.push((*op).clone());
             }
         }
-        let (root_links, root_rotations, root_host_removals) = collect_root_proofs(
-            next.fleet,
-            &next_pre,
-            self.root_links
-                .values()
-                .chain(self.root_rotations.values())
-                .chain(self.root_host_removals.values())
-                .chain(held_ops)
-                .chain(proofs.links.iter())
-                .chain(proofs.rotations.iter())
-                .chain(proofs.host_removals.iter()),
+        let extra_keys = collect_known_signer_keys(
+            &[&self.base, &self.state, &next_pre],
+            held_ops.iter().copied(),
+            &self.root_host_removal_keys,
+            proofs.host_removal_keys,
         );
+        let (root_links, root_rotations, root_host_removals, root_host_removal_keys) =
+            collect_root_proofs(
+                next.fleet,
+                &next_pre,
+                self.root_links
+                    .values()
+                    .chain(self.root_rotations.values())
+                    .chain(self.root_host_removals.values())
+                    .chain(held_ops)
+                    .chain(proofs.links.iter())
+                    .chain(proofs.rotations.iter())
+                    .chain(proofs.host_removals.iter()),
+                &extra_keys,
+            );
         next.root_links = root_links;
         next.root_rotations = root_rotations;
         next.root_host_removals = root_host_removals;
+        next.root_host_removal_keys = root_host_removal_keys;
         Ok(Some((next, own_unseen)))
     }
 
@@ -627,8 +648,7 @@ impl Log {
                 if old.intro.ca.is_some() && host.intro.ca != old.intro.ca {
                     return Err(Error::Checkpoint);
                 }
-                let host_reset =
-                    self.is_fresh_host_removal(next_state, host_id, proofs.host_removals);
+                let host_reset = self.is_fresh_host_removal(next_state, host_id, proofs);
                 let rebasable_reset =
                     self.is_rebasable_host_removal(next_state, host_id, rebase_signer);
                 let baseline = if rebasable_reset {
@@ -760,11 +780,7 @@ impl Log {
                 let flipped = match next_state.access.get(&(*host_id, *member_id)) {
                     None => {
                         next_state.access_rev <= old_reg.rev
-                            && !self.is_fresh_host_removal(
-                                next_state,
-                                host_id,
-                                proofs.host_removals,
-                            )
+                            && !self.is_fresh_host_removal(next_state, host_id, proofs)
                     }
                     Some(new_reg) => new_reg.allow && new_reg.rev <= old_reg.rev,
                 };
@@ -785,9 +801,9 @@ impl Log {
         &self,
         next_state: &State,
         host_id: &HostId,
-        host_removal_proofs: &[Op],
+        proofs: CheckpointProofs<'_>,
     ) -> bool {
-        host_removal_proofs.iter().any(|op| {
+        proofs.host_removals.iter().any(|op| {
             if op.unsigned().fleet != self.fleet || !removes_host_op(op, host_id) {
                 return false;
             }
@@ -805,14 +821,22 @@ impl Log {
                         .and_then(|key| op.verify(&key))
                         .is_ok()
             } else if !self.state.tombstones.contains(&signer) {
-                next_state.members.get(&signer).is_some_and(|next_member| {
+                if let Some(next_member) = next_state.members.get(&signer) {
                     op.unsigned().seq <= next_member.seq
                         && next_member
                             .bundle
                             .verifying_key()
                             .and_then(|key| op.verify(&key))
                             .is_ok()
-                })
+                } else if next_state.tombstones.contains(&signer) {
+                    proofs.host_removal_keys.iter().any(|raw| {
+                        MemberId(sha256(&[raw])) == signer
+                            && VerifyingKey::from_sec1_bytes(raw)
+                                .is_ok_and(|key| op.verify(&key).is_ok())
+                    })
+                } else {
+                    false
+                }
             } else {
                 false
             }
@@ -834,127 +858,5 @@ impl Log {
                         .is_some_and(|member| op.unsigned().seq > member.seq)
                     && removes_host_op(op, host_id)
             })
-    }
-}
-
-fn removes_host_op(op: &Op, host_id: &HostId) -> bool {
-    match op.body() {
-        Body::HostRemove(removed) => removed == host_id,
-        Body::Remove(remove) => remove.also_hosts.contains(host_id),
-        _ => false,
-    }
-}
-
-/// Collects verified `Body::Link`, `Body::Rotate`, and host-removal proofs
-/// from `sources` matching `root_state`'s exact `links`, rotated `members`,
-/// and live `hosts`.
-fn collect_root_proofs<'a>(
-    fleet: FleetId,
-    root_state: &State,
-    sources: impl Iterator<Item = &'a Op>,
-) -> RootProofs {
-    let mut links: BTreeMap<(MemberId, HostId), Op> = BTreeMap::new();
-    let mut rotations: BTreeMap<MemberId, Op> = BTreeMap::new();
-    let mut host_removals: BTreeMap<HostId, Op> = BTreeMap::new();
-    for op in sources {
-        if op.unsigned().fleet != fleet {
-            continue;
-        }
-        match op.body() {
-            Body::Link(link) => {
-                let key = (op.signer(), link.host);
-                if root_state.links.get(&key) != Some(&link.device_key) {
-                    continue;
-                }
-                let Some(phone) = root_state
-                    .members
-                    .get(&op.signer())
-                    .filter(|m| m.bundle.kind == Kind::Phone && op.unsigned().seq <= m.seq)
-                else {
-                    continue;
-                };
-                if phone
-                    .bundle
-                    .verifying_key()
-                    .and_then(|vk| op.verify(&vk))
-                    .is_err()
-                {
-                    continue;
-                }
-                let replace = links
-                    .get(&key)
-                    .is_none_or(|prev| op.unsigned().seq >= prev.unsigned().seq);
-                if replace && (links.contains_key(&key) || links.len() < MAX_CHECKPOINT_LINKS) {
-                    links.insert(key, op.clone());
-                }
-            }
-            Body::Rotate(bundle) => {
-                let id = op.signer();
-                let Some(member) = root_state.members.get(&id).filter(|m| {
-                    m.rotated > 0 && m.rotated == op.unsigned().seq && m.bundle == *bundle
-                }) else {
-                    continue;
-                };
-                if member
-                    .bundle
-                    .verifying_key()
-                    .and_then(|vk| op.verify(&vk))
-                    .is_err()
-                {
-                    continue;
-                }
-                if rotations.contains_key(&id) || rotations.len() < MAX_CHECKPOINT_ROTATIONS {
-                    rotations.insert(id, op.clone());
-                }
-            }
-            Body::HostRemove(host_id) => {
-                record_host_removal(root_state, op, &[*host_id], &mut host_removals);
-            }
-            Body::Remove(remove) if !remove.also_hosts.is_empty() => {
-                record_host_removal(root_state, op, &remove.also_hosts, &mut host_removals);
-            }
-            _ => {}
-        }
-    }
-    (links, rotations, host_removals)
-}
-
-fn record_host_removal(
-    root_state: &State,
-    op: &Op,
-    hosts: &[HostId],
-    host_removals: &mut BTreeMap<HostId, Op>,
-) {
-    if !hosts.iter().any(|h| root_state.hosts.contains_key(h)) {
-        return;
-    }
-    let Some(signer) = root_state
-        .members
-        .get(&op.signer())
-        .filter(|m| op.unsigned().seq <= m.seq)
-    else {
-        return;
-    };
-    if signer
-        .bundle
-        .verifying_key()
-        .and_then(|vk| op.verify(&vk))
-        .is_err()
-    {
-        return;
-    }
-    for &host_id in hosts {
-        if !root_state.hosts.contains_key(&host_id) {
-            continue;
-        }
-        let replace = host_removals.get(&host_id).is_none_or(|prev| {
-            op.signer() != prev.signer() || op.unsigned().seq >= prev.unsigned().seq
-        });
-        if replace
-            && (host_removals.contains_key(&host_id)
-                || host_removals.len() < MAX_CHECKPOINT_HOST_REMOVALS)
-        {
-            host_removals.insert(host_id, op.clone());
-        }
     }
 }

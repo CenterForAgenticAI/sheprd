@@ -44,6 +44,10 @@ pub struct Log {
     /// retained for hosts still live in `root`'s committed state, kept until
     /// `root` itself is replaced.
     pub(super) root_host_removals: BTreeMap<HostId, Op>,
+    /// Compressed 33-byte SEC1 verifying keys for tombstoned signers of
+    /// [`Self::root_host_removals`], so retained host-removal proofs stay
+    /// verifiable after their signer is removed from `root`'s state.
+    pub(super) root_host_removal_keys: BTreeMap<MemberId, [u8; 33]>,
     pub(super) ops: BTreeMap<OpId, Op>,
     /// Operations waiting for parents, with when each arrived.
     /// Keyed by signature as well as id, which does not cover it: a copy
@@ -72,6 +76,7 @@ impl Log {
             root_links: BTreeMap::new(),
             root_rotations: BTreeMap::new(),
             root_host_removals: BTreeMap::new(),
+            root_host_removal_keys: BTreeMap::new(),
             ops: BTreeMap::from([(found.id(), found)]),
             pending: BTreeMap::new(),
             state: State::default(),
@@ -117,6 +122,7 @@ impl Log {
             root_links: BTreeMap::new(),
             root_rotations: BTreeMap::new(),
             root_host_removals: BTreeMap::new(),
+            root_host_removal_keys: BTreeMap::new(),
             heads: vec![checkpoint.id()],
             root: Some(checkpoint),
             state: base.clone(),
@@ -604,7 +610,7 @@ impl Log {
             .collect();
         drop(folder);
         drop(graph);
-        let (root_links, root_rotations, root_host_removals) =
+        let (root_links, root_rotations, root_host_removals, root_host_removal_keys) =
             self.collect_pruned_proofs(&pre_root, &dropped);
         for ancestor in dropped {
             self.ops.remove(&ancestor);
@@ -615,6 +621,7 @@ impl Log {
         self.root_links = root_links;
         self.root_rotations = root_rotations;
         self.root_host_removals = root_host_removals;
+        self.root_host_removal_keys = root_host_removal_keys;
         self.recompute()
     }
 

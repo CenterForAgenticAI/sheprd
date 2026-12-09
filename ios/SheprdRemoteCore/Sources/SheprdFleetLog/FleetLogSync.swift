@@ -31,6 +31,8 @@ public enum FleetLogSync {
     /// Maximum retained host-removal proofs carried beside a checkpoint snapshot
     /// (`MAX_HOSTS + MAX_COMPUTERS = 272`).
     public static let maxCheckpointHostRemovals = 272
+    /// Exact base64url length of a compressed 33-byte SEC1 verifying key.
+    public static let checkpointHostRemovalKeyTextLength = 44
 
     public struct Outcome: Sendable {
         public let replica: FleetReplica
@@ -212,6 +214,7 @@ public enum FleetLogSync {
             let links = checkpoint.links ?? []
             let rotations = checkpoint.rotations ?? []
             let hostRemovals = checkpoint.hostRemovals ?? []
+            let hostRemovalKeys = checkpoint.hostRemovalKeys ?? []
             guard checkpoint.op.utf8.count <= maxCheckpointOpText,
                   checkpoint.state.utf8.count <= maxCheckpointStateText,
                   admissions.count <= maxCheckpointAdmissions,
@@ -221,7 +224,9 @@ public enum FleetLogSync {
                   rotations.count <= maxCheckpointRotations,
                   rotations.allSatisfy({ $0.utf8.count <= maxCheckpointOpText }),
                   hostRemovals.count <= maxCheckpointHostRemovals,
-                  hostRemovals.allSatisfy({ $0.utf8.count <= maxCheckpointOpText })
+                  hostRemovals.allSatisfy({ $0.utf8.count <= maxCheckpointOpText }),
+                  hostRemovalKeys.count <= maxCheckpointHostRemovals,
+                  hostRemovalKeys.allSatisfy({ $0.utf8.count == checkpointHostRemovalKeyTextLength })
             else { throw FleetLogSyncError.bounds }
         }
     }

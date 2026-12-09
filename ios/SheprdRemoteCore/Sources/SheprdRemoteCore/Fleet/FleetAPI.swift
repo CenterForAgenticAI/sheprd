@@ -283,10 +283,12 @@ extension API {
         public let links: [String]?
         public let rotations: [String]?
         public let hostRemovals: [String]?
+        public let hostRemovalKeys: [String]?
 
         enum CodingKeys: String, CodingKey {
             case op, state, admissions, links, rotations
             case hostRemovals = "host_removals"
+            case hostRemovalKeys = "host_removal_keys"
         }
 
         public init(
@@ -295,7 +297,8 @@ extension API {
             admissions: [String]? = nil,
             links: [String]? = nil,
             rotations: [String]? = nil,
-            hostRemovals: [String]? = nil
+            hostRemovals: [String]? = nil,
+            hostRemovalKeys: [String]? = nil
         ) {
             self.op = op
             self.state = state
@@ -303,6 +306,7 @@ extension API {
             self.links = links
             self.rotations = rotations
             self.hostRemovals = hostRemovals
+            self.hostRemovalKeys = hostRemovalKeys
         }
     }
 

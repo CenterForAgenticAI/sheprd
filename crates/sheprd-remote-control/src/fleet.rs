@@ -584,6 +584,7 @@ impl Fleet {
                 log.root_link_proofs().count(),
                 log.root_rotation_proofs().count(),
                 log.root_host_removal_proofs().len(),
+                log.root_host_removal_keys().count(),
             )
         });
         let kept = Suspensions::of(&inner);
@@ -631,6 +632,7 @@ impl Fleet {
                 log.root_link_proofs().count(),
                 log.root_rotation_proofs().count(),
                 log.root_host_removal_proofs().len(),
+                log.root_host_removal_keys().count(),
             )
         });
         // A suspension lifted, checkpoint adopted, or root proof merged is a change too.

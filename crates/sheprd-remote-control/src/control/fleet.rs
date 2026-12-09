@@ -34,6 +34,7 @@ pub mod access;
 pub mod bluetooth;
 mod body;
 mod checkpoint;
+mod checkpoint_proofs;
 mod error;
 mod fold;
 mod graph;
@@ -55,7 +56,8 @@ pub use body::{
     Access, Admit, Body, Bundle, Ca, HostIntro, HostKind, HostSeen, Kind, Link, Method, Reason,
     Remove, SelfRecord, Verified,
 };
-pub use checkpoint::{CHECKPOINT_MEMBERSHIP_THRESHOLD, CHECKPOINT_OPS_THRESHOLD, CheckpointProofs};
+pub use checkpoint::{CHECKPOINT_MEMBERSHIP_THRESHOLD, CHECKPOINT_OPS_THRESHOLD};
+pub use checkpoint_proofs::CheckpointProofs;
 pub use error::{Error, Result};
 pub use log::{Inserted, Log};
 pub use op::{Op, Unsigned};

@@ -38,7 +38,7 @@ pub const MAX_SAVED: usize = MAX_STATE
     + MAX_HELD * (super::MAX_OP + 4)
     + MAX_CHECKPOINT_LINKS * (MAX_LINK_OP_BYTES + 4)
     + MAX_CHECKPOINT_ROTATIONS * (super::MAX_OP + 4)
-    + MAX_CHECKPOINT_HOST_REMOVALS * (super::MAX_OP + 4)
+    + MAX_CHECKPOINT_HOST_REMOVALS * (super::MAX_OP + 4 + 33)
     + 1024;
 
 /// The bytes that keep `log`.
@@ -71,13 +71,14 @@ pub fn encode(log: &Log) -> Result<Vec<u8>> {
             .into_iter()
             .map(Op::encode)
             .collect();
-        if !link_proofs.is_empty() || !rotation_proofs.is_empty() || !host_removal_proofs.is_empty()
+        let host_removal_keys: Vec<[u8; 33]> = log.root_host_removal_keys().copied().collect();
+        if !link_proofs.is_empty()
+            || !rotation_proofs.is_empty()
+            || !host_removal_proofs.is_empty()
+            || !host_removal_keys.is_empty()
         {
-            let tag = if host_removal_proofs.is_empty() {
-                PROOFS_TAG
-            } else {
-                PROOFS_V2_TAG
-            };
+            let write_v2 = !host_removal_proofs.is_empty() || !host_removal_keys.is_empty();
+            let tag = if write_v2 { PROOFS_V2_TAG } else { PROOFS_TAG };
             bytes.extend_from_slice(tag);
             bytes.extend_from_slice(
                 &u32::try_from(link_proofs.len())
@@ -95,7 +96,7 @@ pub fn encode(log: &Log) -> Result<Vec<u8>> {
             for op in &rotation_proofs {
                 push(&mut bytes, op)?;
             }
-            if !host_removal_proofs.is_empty() {
+            if write_v2 {
                 bytes.extend_from_slice(
                     &u32::try_from(host_removal_proofs.len())
                         .map_err(|_| Error::Bounds)?
@@ -103,6 +104,14 @@ pub fn encode(log: &Log) -> Result<Vec<u8>> {
                 );
                 for op in &host_removal_proofs {
                     push(&mut bytes, op)?;
+                }
+                bytes.extend_from_slice(
+                    &u32::try_from(host_removal_keys.len())
+                        .map_err(|_| Error::Bounds)?
+                        .to_be_bytes(),
+                );
+                for key in &host_removal_keys {
+                    bytes.extend_from_slice(key);
                 }
             }
         }
@@ -137,8 +146,9 @@ pub fn decode(bytes: &[u8], now_ms: u64) -> Result<Log> {
     let mut ops = (0..count)
         .map(|_| Op::decode(take(&mut rest, super::MAX_OP)?))
         .collect::<Result<Vec<_>>>()?;
-    let (link_proofs, rotation_proofs, host_removal_proofs) = if rest.is_empty() {
-        (Vec::new(), Vec::new(), Vec::new())
+    let (link_proofs, rotation_proofs, host_removal_proofs, host_removal_keys) = if rest.is_empty()
+    {
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new())
     } else if root.is_some() {
         let (has_host_removals, mut tail) = if let Some(tail) = rest.strip_prefix(PROOFS_V2_TAG) {
             (true, tail)
@@ -163,22 +173,36 @@ pub fn decode(bytes: &[u8], now_ms: u64) -> Result<Log> {
         let rotation_proofs = (0..rot_count)
             .map(|_| Op::decode(take(&mut tail, super::MAX_OP)?))
             .collect::<Result<Vec<_>>>()?;
-        let host_removal_proofs = if has_host_removals {
+        let (host_removal_proofs, host_removal_keys) = if has_host_removals {
             let host_rm_count = usize::try_from(u32::from_be_bytes(array(&mut tail)?))
                 .map_err(|_| Error::Bounds)?;
             if host_rm_count > MAX_CHECKPOINT_HOST_REMOVALS {
                 return Err(Error::Bounds);
             }
-            (0..host_rm_count)
+            let host_removal_proofs = (0..host_rm_count)
                 .map(|_| Op::decode(take(&mut tail, super::MAX_OP)?))
-                .collect::<Result<Vec<_>>>()?
+                .collect::<Result<Vec<_>>>()?;
+            let key_count = usize::try_from(u32::from_be_bytes(array(&mut tail)?))
+                .map_err(|_| Error::Bounds)?;
+            if key_count > MAX_CHECKPOINT_HOST_REMOVALS {
+                return Err(Error::Bounds);
+            }
+            let host_removal_keys = (0..key_count)
+                .map(|_| array::<33>(&mut tail))
+                .collect::<Result<Vec<_>>>()?;
+            (host_removal_proofs, host_removal_keys)
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         if !tail.is_empty() {
             return Err(Error::Encoding);
         }
-        (link_proofs, rotation_proofs, host_removal_proofs)
+        (
+            link_proofs,
+            rotation_proofs,
+            host_removal_proofs,
+            host_removal_keys,
+        )
     } else {
         return Err(Error::Encoding);
     };
@@ -191,6 +215,7 @@ pub fn decode(bytes: &[u8], now_ms: u64) -> Result<Log> {
                     links: &link_proofs,
                     rotations: &rotation_proofs,
                     host_removals: &host_removal_proofs,
+                    host_removal_keys: &host_removal_keys,
                 },
             )?;
             // Every stored proof must verify and match the root state; any
@@ -199,6 +224,7 @@ pub fn decode(bytes: &[u8], now_ms: u64) -> Result<Log> {
             if log.root_link_proofs().count() != link_proofs.len()
                 || log.root_rotation_proofs().count() != rotation_proofs.len()
                 || log.root_host_removal_proofs().len() != host_removal_proofs.len()
+                || log.root_host_removal_keys().count() != host_removal_keys.len()
             {
                 return Err(Error::Invalid);
             }
@@ -312,8 +338,8 @@ fn push(bytes: &mut Vec<u8>, item: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn array(rest: &mut &[u8]) -> Result<[u8; 4]> {
-    let (head, tail) = rest.split_at_checked(4).ok_or(Error::Encoding)?;
+fn array<const N: usize>(rest: &mut &[u8]) -> Result<[u8; N]> {
+    let (head, tail) = rest.split_at_checked(N).ok_or(Error::Encoding)?;
     *rest = tail;
     head.try_into().map_err(|_| Error::Encoding)
 }

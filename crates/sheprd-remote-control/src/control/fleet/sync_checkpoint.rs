@@ -21,6 +21,8 @@ pub const MAX_CHECKPOINT_ROTATIONS: usize = super::MAX_COMPUTERS + super::MAX_PH
 /// Maximum retained `Body::HostRemove` / `Body::Remove { also_hosts }`
 /// operations attached to a checkpoint snapshot (at most one per live host).
 pub const MAX_CHECKPOINT_HOST_REMOVALS: usize = super::MAX_HOSTS + super::MAX_COMPUTERS;
+/// Base64url text length of a compressed 33-byte SEC1 P-256 verifying key.
+const HOST_REMOVAL_KEY_TEXT_LEN: usize = 44;
 
 /// Decoded pruned checkpoint snapshot and its retained cryptographic proofs.
 #[derive(Clone, Debug)]
@@ -31,6 +33,7 @@ pub struct DecodedCheckpoint {
     pub links: Vec<Op>,
     pub rotations: Vec<Op>,
     pub host_removals: Vec<Op>,
+    pub host_removal_keys: Vec<[u8; 33]>,
 }
 
 impl DecodedCheckpoint {
@@ -41,6 +44,7 @@ impl DecodedCheckpoint {
             links: &self.links,
             rotations: &self.rotations,
             host_removals: &self.host_removals,
+            host_removal_keys: &self.host_removal_keys,
         }
     }
 }
@@ -73,6 +77,11 @@ pub struct Checkpoint {
     /// from forged host changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub host_removals: Vec<String>,
+    /// Base64url-encoded compressed 33-byte SEC1 verifying keys for tombstoned
+    /// signers of [`Self::host_removals`], so host-removal proofs stay
+    /// verifiable after their signer leaves the fleet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_removal_keys: Vec<String>,
 }
 
 impl Checkpoint {
@@ -86,6 +95,7 @@ impl Checkpoint {
             links: Vec::new(),
             rotations: Vec::new(),
             host_removals: Vec::new(),
+            host_removal_keys: Vec::new(),
         }
     }
 
@@ -120,6 +130,14 @@ impl Checkpoint {
             raw_bytes = raw_bytes.saturating_add(encoded.len());
             host_removals.push(URL_SAFE_NO_PAD.encode(encoded));
         }
+        let mut host_removal_keys = Vec::new();
+        for key in log
+            .root_host_removal_keys()
+            .take(MAX_CHECKPOINT_HOST_REMOVALS)
+        {
+            raw_bytes = raw_bytes.saturating_add(key.len());
+            host_removal_keys.push(URL_SAFE_NO_PAD.encode(key));
+        }
         Ok(Some((
             Self {
                 op: URL_SAFE_NO_PAD.encode(root_bytes),
@@ -128,6 +146,7 @@ impl Checkpoint {
                 links,
                 rotations,
                 host_removals,
+                host_removal_keys,
             },
             raw_bytes,
         )))
@@ -175,6 +194,7 @@ impl Checkpoint {
             MAX_CHECKPOINT_HOST_REMOVALS,
             super::MAX_OP,
         )?;
+        let host_removal_keys = decode_bounded_keys(&self.host_removal_keys)?;
         Ok(DecodedCheckpoint {
             op,
             state,
@@ -182,8 +202,25 @@ impl Checkpoint {
             links,
             rotations,
             host_removals,
+            host_removal_keys,
         })
     }
+}
+
+fn decode_bounded_keys(encoded: &[String]) -> Result<Vec<[u8; 33]>> {
+    if encoded.len() > MAX_CHECKPOINT_HOST_REMOVALS {
+        return Err(Error::Bounds);
+    }
+    let mut keys = Vec::with_capacity(encoded.len());
+    for text in encoded {
+        if text.len() != HOST_REMOVAL_KEY_TEXT_LEN {
+            return Err(Error::Bounds);
+        }
+        let raw = URL_SAFE_NO_PAD.decode(text).map_err(|_| Error::Encoding)?;
+        let key: [u8; 33] = raw.try_into().map_err(|_| Error::Encoding)?;
+        keys.push(key);
+    }
+    Ok(keys)
 }
 
 fn decode_bounded(encoded: &[String], max_count: usize, max_op_bytes: usize) -> Result<Vec<Op>> {

@@ -437,6 +437,7 @@ impl Fleet {
             links,
             rotations,
             host_removals,
+            host_removal_keys,
         }) = checkpoint
         else {
             return 0;
@@ -445,6 +446,7 @@ impl Fleet {
             links: &links,
             rotations: &rotations,
             host_removals: &host_removals,
+            host_removal_keys: &host_removal_keys,
         };
         let Some(log) = inner.log.as_ref() else {
             return 0;

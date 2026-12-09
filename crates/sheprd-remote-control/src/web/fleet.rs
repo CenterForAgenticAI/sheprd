@@ -31,7 +31,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 /// Operations one sync may carry.
 pub(super) const MAX_SYNC_OPS: usize = 64;
@@ -46,6 +46,9 @@ pub(super) const MAX_ORDINARY_SYNC_BODY: usize = 384 * 1024;
 /// The largest sync body: its operations (and an optional pruned checkpoint
 /// snapshot forwarded by a phone) in base64url, and JSON around them.
 pub(super) const MAX_SYNC_BODY: usize = sync::MAX_REQUEST_BYTES;
+/// Maximum time allowed to read a sync request body before aborting with
+/// `408 Request Timeout` and releasing any large-sync concurrency permit.
+pub(super) const SYNC_BODY_TIMEOUT: Duration = Duration::from_secs(15);
 /// The largest join body: one bundle and a signature.
 pub(super) const MAX_JOIN_BODY: usize = 2 * MAX_OP;
 
@@ -126,10 +129,18 @@ pub(super) async fn sync(
     if content_length.is_some_and(|len| len > MAX_SYNC_BODY) {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
-    // Bound concurrent sync requests BEFORE reading the body so a flood of
-    // checkpoint-sized syncs cannot hold many large buffers in memory at once.
-    let Some(_permit) = fleet.try_sync_permit() else {
-        return ApiError::Auth(crate::auth::Error::RateLimited).into_response();
+    // Bound concurrent large/chunked sync requests BEFORE reading the body so
+    // a flood of checkpoint-sized syncs cannot hold many large buffers in
+    // memory at once, while letting ordinary <= 384 KiB syncs (revocations,
+    // admissions, ops-only syncs) proceed unblocked.
+    let needs_large_permit = content_length.is_none_or(|len| len > MAX_ORDINARY_SYNC_BODY);
+    let mut permit = if needs_large_permit {
+        let Some(permit) = fleet.try_sync_permit() else {
+            return ApiError::Auth(crate::auth::Error::RateLimited).into_response();
+        };
+        Some(permit)
+    } else {
+        None
     };
     let mut charged_checkpoint = false;
     if content_length.is_some_and(|len| len > MAX_ORDINARY_SYNC_BODY) {
@@ -138,8 +149,15 @@ pub(super) async fn sync(
         }
         charged_checkpoint = true;
     }
-    let Ok(bytes) = to_bytes(body, MAX_SYNC_BODY).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    let body_limit = if needs_large_permit {
+        MAX_SYNC_BODY
+    } else {
+        MAX_ORDINARY_SYNC_BODY
+    };
+    let bytes = match tokio::time::timeout(SYNC_BODY_TIMEOUT, to_bytes(body, body_limit)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+        Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
     };
     if !charged_checkpoint && bytes.len() > MAX_ORDINARY_SYNC_BODY {
         if !fleet.allow_checkpoint_sync(device.clone(), now_ms()) {
@@ -152,6 +170,10 @@ pub(super) async fn sync(
         Err(_) => return ApiError::Invalid("invalid fleet sync request").into_response(),
     };
     drop(bytes);
+    if apply.checkpoint.is_none() {
+        permit.take();
+    }
+    let _permit = permit;
     if !charged_checkpoint && apply.checkpoint.is_some() {
         if !fleet.allow_checkpoint_sync(device.clone(), now_ms()) {
             return ApiError::Auth(crate::auth::Error::RateLimited).into_response();
