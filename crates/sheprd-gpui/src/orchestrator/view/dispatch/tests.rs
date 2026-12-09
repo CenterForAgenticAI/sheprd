@@ -628,6 +628,36 @@ fn starting_indicator_survives_other_action_notices(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!view.read_with(cx, |view, _| view.dispatching()));
     assert!(cx.debug_bounds("orchestrator-notice-dispatching").is_none());
+
+    // Two dispatches finishing in the same drained notice batch both settle
+    // pending_dispatches, even when followed by a non-dispatch notice.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.repo_mut().pending_dispatches = 2;
+            let latest = view.repo_mut().take_notices(vec![
+                Notice {
+                    outcome: Ok(Done::Started),
+                    dispatch: true,
+                },
+                Notice {
+                    outcome: Ok(Done::Started),
+                    dispatch: true,
+                },
+                Notice {
+                    outcome: Ok(Done::Sent),
+                    dispatch: false,
+                },
+            ]);
+            view.notice = latest;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert!(
+        !view.read_with(cx, |view, _| view.dispatching()),
+        "both dispatch notices in one batch must decrement pending_dispatches"
+    );
+    assert!(cx.debug_bounds("orchestrator-notice-dispatching").is_none());
 }
 
 #[gpui::test]

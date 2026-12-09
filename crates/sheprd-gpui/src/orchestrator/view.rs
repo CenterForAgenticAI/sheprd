@@ -433,17 +433,17 @@ impl OrchestratorView {
         let mut changed = false;
         let mut read = false;
         for repo in &mut self.repos {
-            let Some(service) = &repo.service else {
-                continue;
+            let (notices, snapshot) = {
+                let Some(service) = &repo.service else {
+                    continue;
+                };
+                (service.notices(), service.poll())
             };
-            while let Some(notice) = service.notices().pop() {
-                if notice.dispatch {
-                    repo.pending_dispatches = repo.pending_dispatches.saturating_sub(1);
-                }
+            if let Some(notice) = repo.take_notices(notices) {
                 self.notice = Some(notice);
                 changed = true;
             }
-            if let Some(snapshot) = service.poll() {
+            if let Some(snapshot) = snapshot {
                 repo.recorded_runs = snapshot.runs.clone();
                 repo.snapshot = snapshot;
                 read = true;

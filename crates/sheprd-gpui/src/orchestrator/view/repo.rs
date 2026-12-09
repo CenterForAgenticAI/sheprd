@@ -5,7 +5,8 @@
 
 use super::rows::ItemRow;
 use crate::orchestrator::{
-    Error, Item, RemoteRequest, RemoteScope, Request, Run, Service, Snapshot, Stores, Timing,
+    Error, Item, Notice, RemoteRequest, RemoteScope, Request, Run, Service, Snapshot, Stores,
+    Timing,
 };
 use std::{collections::VecDeque, sync::Arc};
 
@@ -215,6 +216,19 @@ impl Repo {
             self.attempted_branches.pop_front();
         }
         self.attempted_branches.push_back(branch);
+    }
+
+    /// Applies every notice drained from this repository's worker in one poll,
+    /// settling each dispatch notice and returning the newest notice to show.
+    pub(super) fn take_notices(&mut self, notices: Vec<Notice>) -> Option<Notice> {
+        let mut latest = None;
+        for notice in notices {
+            if notice.dispatch {
+                self.pending_dispatches = self.pending_dispatches.saturating_sub(1);
+            }
+            latest = Some(notice);
+        }
+        latest
     }
 }
 
