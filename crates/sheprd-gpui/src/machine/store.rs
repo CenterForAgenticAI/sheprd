@@ -54,6 +54,10 @@ static SETTINGS_LOCK: Mutex<()> = Mutex::new(());
 /// `stat` counts blocks of this size.
 const BLOCK_BYTES: u64 = 512;
 
+/// Disk usage threshold below which a sparse disk image displays as `0.0 GB`
+/// (i.e. newly created with no OS installed yet).
+pub(crate) const EMPTY_DISK_BYTES: u64 = 50_000_000;
+
 /// A machine as its folder describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Listing {
@@ -67,6 +71,8 @@ pub(crate) struct Listing {
     pub(crate) ready: bool,
     /// What it really takes on disk: the disk image is sparse.
     pub(crate) disk_bytes: u64,
+    /// Attached read-only installer ISO from `qemu.json` for Custom QEMU VMs.
+    pub(crate) custom_iso: Option<PathBuf>,
 }
 
 impl Listing {
@@ -176,6 +182,16 @@ fn listing(name: Name, folder: &Path) -> Option<Listing> {
     };
     let saved = guest.capabilities().save_restore && folder.join(STATE).is_file();
     let ready = folder.join(READY).is_file();
+    #[cfg(target_os = "linux")]
+    let custom_iso = if guest.os == metadata::GuestOs::Custom {
+        super::backend::kvm::custom::read_in(folder)
+            .ok()
+            .and_then(|cfg| super::backend::kvm::custom::attached_iso(&cfg).map(PathBuf::from))
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let custom_iso = None;
     Some(Listing {
         name,
         guest,
@@ -183,7 +199,57 @@ fn listing(name: Name, folder: &Path) -> Option<Listing> {
         saved,
         ready,
         disk_bytes: disk_bytes(folder),
+        custom_iso,
     })
+}
+
+/// Whether the machine folder's allocated disk usage is still effectively empty
+/// (`0.0 GB` sparse disk with no OS installed yet).
+#[cfg(target_os = "linux")]
+pub(super) fn disk_is_empty(folder: &Path) -> bool {
+    disk_bytes(folder) < EMPTY_DISK_BYTES
+}
+
+/// Attaches or replaces a read-only `.iso` installer drive in Custom QEMU
+/// machine `name`'s `qemu.json`, serialized with other settings writes.
+#[cfg(target_os = "linux")]
+pub(crate) fn attach_custom_iso(name: &Name, iso: &Path) -> Result<()> {
+    let folder = folder(name)?;
+    let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !folder.join(DISK).is_file() {
+        return Err(Error::NotInstalled(folder));
+    }
+    super::backend::kvm::custom::attach_iso_in(&folder, iso).map(|_| ())
+}
+
+/// Ejects any attached read-only CD-ROM ISO drives from Custom QEMU machine
+/// `name`'s `qemu.json`, serialized with other settings writes.
+#[cfg(target_os = "linux")]
+pub(crate) fn eject_custom_iso(name: &Name) -> Result<()> {
+    let folder = folder(name)?;
+    let _held = SETTINGS_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !folder.join(DISK).is_file() {
+        return Err(Error::NotInstalled(folder));
+    }
+    super::backend::kvm::custom::eject_iso_in(&folder).map(|_| ())
+}
+
+/// Returns the path to Custom QEMU machine `name`'s `qemu.json`, checking that
+/// the machine folder and file exist.
+#[cfg(target_os = "linux")]
+pub(crate) fn custom_config_path(name: &Name) -> Result<PathBuf> {
+    let folder = folder(name)?;
+    if !folder.join(DISK).is_file() {
+        return Err(Error::NotInstalled(folder));
+    }
+    let path = folder.join(super::backend::kvm::custom::FILE);
+    if !path.is_file() {
+        return Err(read_error(
+            &path,
+            std::io::Error::new(ErrorKind::NotFound, "qemu.json not found"),
+        ));
+    }
+    Ok(path)
 }
 
 /// The bytes the folder's files take. Each is listed by `read_dir`, which
