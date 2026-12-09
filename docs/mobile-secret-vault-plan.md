@@ -34,8 +34,8 @@ confirmation before their phase starts.
 | Question | Decision |
 | --- | --- |
 | Where secrets live | On the phone only, as the source of truth. Computers hold the copies they were sent, and the vault's job ends at delivery. There is no Sheprd server, account, or cloud copy. |
-| Encryption at rest | One random 256-bit vault key per phone. The values are sealed with AES-256-GCM, each with its own nonce and its record's id and name as associated data. iOS: the vault key is a Keychain item, `WhenPasscodeSetThisDeviceOnly`, app-only (`group: nil`, so extensions and widgets cannot read it), with `SecAccessControl` `.biometryCurrentSet`. Android: an AndroidKeyStore AES key with `setUserAuthenticationRequired(true)`, `BIOMETRIC_STRONG`, `setInvalidatedByBiometricEnrollment(true)`, StrongBox when present, used through `BiometricPrompt` with a `CryptoObject`. **Biometrics only, no passcode fallback** (Decided): unlocking needs something the person is or holds, never a typed secret alone. A phone with no enrolled biometric cannot open a vault; the app says so and offers enrollment. Desktops add hardware keys (Unlocking a desktop vault). |
-| Unlock | One biometric prompt per user action, never per secret: answering a request, a deploy's secret step, or "update everywhere" reads every value it needs under one `LAContext` (iOS) or one authorized cipher (Android). Viewing a value in the app needs its own prompt and auto-hides after 30 seconds. |
+| Encryption at rest | One random 256-bit vault key per phone. The values are sealed with AES-256-GCM, each with its own nonce and its record's id and name as associated data. The values are sealed in software, so one unlock opens any number of them. iOS: the vault key is a Keychain item, `WhenPasscodeSetThisDeviceOnly`, app-only (`group: nil`, so extensions and widgets cannot read it), with `SecAccessControl` `.biometryCurrentSet`; the Keychain releases its bytes to the app after the biometric, and the app holds them in memory for that one action. It is a Keychain item, not a Secure Enclave key: the Keychain encrypts it under device-bound keys and never restores it elsewhere, but the app does read the bytes. Android: the vault key is stored wrapped (AES-GCM) by an AndroidKeyStore AES key with `setUserAuthenticationRequired(true)`, `BIOMETRIC_STRONG`, auth per use, `setInvalidatedByBiometricEnrollment(true)`, and StrongBox when present. One `BiometricPrompt` with a `CryptoObject` authorizes the one decryption that unwraps the vault key; the values are then opened in software and the unwrapped key is zeroed after the action. The wrapping key itself never leaves the Keystore. **Biometrics only, no passcode fallback** (Decided): unlocking needs something the person is or holds, never a typed secret alone. A phone with no enrolled biometric cannot open a vault; the app says so and offers enrollment. Desktops add hardware keys (Unlocking a desktop vault). |
+| Unlock | One biometric prompt per user action, never per secret: answering a request, a deploy's secret step, or "update everywhere" reads every value it needs with the vault key read once, under one evaluated `LAContext` (iOS) or one `CryptoObject` decryption that unwraps it (Android), then opened in software. Viewing a value in the app needs its own prompt and auto-hides after 30 seconds. |
 | Metadata | Names, labels, scopes, and the delivery record are kept apart from the values, encrypted under an ordinary device-bound key with no biometric gate, so the vault lists, matches requests, and shows where things went without a prompt. No value is ever in metadata. |
 | Sync between devices | Through the fleet (Syncing between devices). Each member phone and computer publishes a vault key-agreement key in its fleet self-record; a change is sealed to every member that opted in and carried through member daemons as an opaque blob. iCloud Keychain does not carry the live vault: synchronizable items cannot hold a biometric access control or `ThisDeviceOnly`, and it does not reach Android or Linux. |
 | Backup | A recovery copy sealed under a recovery passphrase. A small header lives in iCloud Keychain (Apple) or Block Store (Android); the sealed bulk, which may be large, lives in the app's private CloudKit database or Google Drive app data folder (Backup and recovery). The passphrase means the cloud account alone, or its recovery flow, does not open it. |
@@ -64,7 +64,7 @@ block stays in the transcript), in receipts, and in pushes.
 | A compromised computer or daemon | Everything sent to it. Raise fake requests in any chat on it. | Get secrets whose scope excludes it: the phone does not offer them and the daemon never sees them. Reach another computer's copies. |
 | A thief with the phone, locked | Nothing: values need the biometric. | |
 | A thief who knows the passcode | Open the app. | Open the vault: `.biometryCurrentSet` and `BIOMETRIC_STRONG` have no passcode fallback, and enrolling their own face or finger invalidates the key, which deletes the vault. This is the stolen-phone pattern iOS Stolen Device Protection targets. |
-| Device backups | | A device backup holds sealed values whose key is `ThisDeviceOnly` and never leaves the Secure Enclave or Keystore, so they cannot be read; a restore to a new phone starts with an empty vault until recovery or sync fills it. |
+| Device backups | | A device backup holds sealed values whose vault key is not in it: the iOS Keychain item is `ThisDeviceOnly`, and the Android key is wrapped by a Keystore key that never leaves the device, so they cannot be read; a restore to a new phone starts with an empty vault until recovery or sync fills it. |
 | Someone in the person's Apple or Google account | Download the recovery copy. | Open it without the recovery passphrase. Argon2id makes guessing a strong passphrase impractical; the app refuses weak ones. |
 | A fleet member that is removed | Keep what it already received. | Receive later changes: removal drops it from every seal at once, and its key is never used again (`docs/relay-plan.md`, Fleet). |
 
@@ -169,8 +169,8 @@ the handler wraps in `SecretString` at once and never logs or echoes.
 
 | Route | Body and answer |
 | --- | --- |
-| `POST /api/v2/vault/deliver` | Up to 16 items: `{ name, value, target, dest, request? }`, where `target` is `computer` or `{ workspace }` and `request` names the pending request it answers. The whole body is at most 1 MiB. Answers one receipt per item (`written`, `refused` with a reason such as `not_ignored`, `outside_root`, `unknown_request`), never a value. |
-| `POST /api/v2/vault/remove` | `{ name, target, dest }` items: delete what an earlier delivery wrote (remove the key's line from an env file, delete a `file:`, a `keychain:` entry, or a computer-scope entry). Idempotent. |
+| `POST /api/v2/vault/deliver` | Up to 16 items: `{ name, value, target, dest, request? }`, where `target` is `computer` or `{ workspace }` and `request` names the pending request it answers. The whole body is at most 1 MiB. Answers one receipt per item (`written` with the delivery's `generation`, or `refused` with a reason such as `not_ignored`, `outside_root`, `unknown_request`), never a value. The daemon numbers each write to a place (name, target, destination) with a generation that only grows. |
+| `POST /api/v2/vault/remove` | `{ name, target, dest, generation }` items: delete what that delivery wrote (remove the key's line from an env file, delete a `file:`, a `keychain:` entry, or a computer-scope entry), **only while that generation is still the latest at that place**. A removal queued offline that arrives after a newer delivery answers `superseded` and leaves the newer value untouched. Idempotent. |
 | `GET /api/v2/vault/held` | What this computer holds from **this** phone: names, targets, destinations, and times. Lets the phone repair its delivery record. |
 | `GET /api/v2/vault/requests` | Pending secret requests on this computer, as the daemon parsed them: pane, workspace, worktree path, repository, key, destination, title, and reason. Also pushed in the existing live stream. |
 
@@ -205,10 +205,23 @@ app's own new terminals and chats all read the same file.
 It is **not** passed in herdr-core's spawn `env`
 (`sheprd-core-client` `wire::Run`): spawn records are kept for chat
 recovery (`chat_recovery.rs`), which would copy the value into herdr-core's
-state. Terminals already running do not change; the phone says
-"applies to agents started from now on". Shells can load it with
-`sheprd-remote-control secret env` (prints `export` lines to a terminal
-only, refusing a pipe unless `--yes`), for people who want it there.
+state. So each starter adds the values on the child's side:
+
+- **Chats.** `sheprd-acp` starts the agent process itself, so it reads
+  the file and adds the values to that child's environment directly.
+- **Terminals.** The daemon and the app do not start a terminal's
+  process; herdr-core does, from `wire::Run`. They therefore start it
+  through a launcher, `sheprd-remote-control secret exec -- SHELL`: the
+  spawn record holds only that command line, and the launcher, running
+  as the child, reads the vault file, adds the values to its own
+  environment, and replaces itself with the shell. Recovery reruns the
+  launcher, which reads the file again, so a removed secret is not
+  revived. A missing or unreadable file starts the shell without them.
+
+Terminals and chats already running do not change; the phone says
+"applies to agents started from now on". No command prints the values;
+a person who wants them in an existing shell starts a new one with
+`secret exec`.
 
 Worktree-scoped environment variables are always `env-file:`: tools load
 dotenv files, and the file goes away with the worktree.
@@ -263,7 +276,8 @@ Android gets the card it lacks today; iOS loses "handled on your Mac".
 ## Revocation and rotation
 
 - **Remove from a place**: the delivery record lists each place; removing
-  one calls `/api/v2/vault/remove` there.
+  one calls `/api/v2/vault/remove` there with the generation the record
+  holds, so it can never remove a newer delivery.
 - **Remove everywhere**: every place in the record, one biometric, with
   per-computer progress. Offline computers are queued and retried when
   they next connect, shown as pending.
@@ -444,7 +458,7 @@ feature, chosen in phase 5.
 | The confined writer (`resolve_safe_path`, env-file upsert and removal, `file:` writes, `SecretValue`), moved out of `agent_interactions/vault.rs`, plus `check-ignore` | `sheprd-credentials`, which already owns the store policy and private files. No GPUI, no runtime. The desktop card calls it unchanged in behavior. |
 | Wire types for the vault routes and the control requests (`VaultDeliver`, `VaultRemove`, `VaultHeld`, `VaultRequests`, receipts), available without `server` so the app and the phones' test vectors share them | `sheprd-remote-control` `control::vault` |
 | Route handlers, the pending-request index, `STATE_DIR/vault/`, the audit log | `sheprd-remote-control` with `server` |
-| Giving computer-scope `env` to agents at spawn | `sheprd-acp` for chats, the daemon's create path (`hub/core/create.rs`) for terminals, reading the file through `sheprd-credentials` |
+| Giving computer-scope `env` to agents at spawn | `sheprd-acp` for chats, adding them to its child directly; for terminals, the daemon's create path (`hub/core/create.rs`) and the app wrap the shell in `sheprd-remote-control secret exec`, which reads the file through `sheprd-credentials` on the child's side |
 | `sheprd secret …` commands and the desktop's forwarding of `modal secret` | `sheprd-control-protocol` (`protocol`), `sheprd-gpui` (`control/server`, `control/client`) |
 | Desktop vault store, sync updates (seal, open, version order), and the backup format | `sheprd-credentials` `vault` |
 | Vault key in the fleet self-record; the sync outbox and `POST /api/v2/vault/sync` | `sheprd-remote-control` (`control::fleet`, `control::vault`) |
@@ -471,7 +485,7 @@ in the vault UI, on a phone or in the app, behind its biometric.
 | `sheprd modal secret …` (existing) | Unchanged syntax; now also offered to phones that may answer it. |
 | `sheprd-remote-control secret request --key NAME --dest DEST [--reason TEXT]` | For hosts with no app, such as a VM: raises a request in the caller's pane (`HERDR_PANE_ID`) and waits until it is answered or cancelled. Prints the receipt. |
 | `sheprd-remote-control secret list\|log` | The same reads on a headless host. |
-| `sheprd-remote-control secret env` | `export` lines for the computer-scope entries, to a terminal only (Environment variables). |
+| `sheprd-remote-control secret exec -- COMMAND [ARGS...]` | Runs COMMAND with the computer-scope entries added to its environment, replacing itself with it; prints nothing (Environment variables). The terminal launcher, and the way to get them in a new shell. |
 
 `docs/cli.md`, `--help`, and the managed skill
 (`skills/herdr-gpui-browser/SKILL.md`) gain these. The skill and
@@ -507,7 +521,7 @@ answer.
 - The deploy sheet's Secrets row and **delivering secrets** step, resumable.
 - **Set up this computer** after pairing a new computer.
 - Computer-scope `env` at spawn in `sheprd-acp`, the daemon, and the app,
-  never in herdr-core's spawn record; `secret env`.
+  never in herdr-core's spawn record; `secret exec` as the terminal launcher.
 - Rotation, remove everywhere, offline queue.
 - Tests: cloud-init output names no vault entry; a deploy with secrets
   delivers after connecting and records the VM; a chat started after an
@@ -543,7 +557,8 @@ answer.
 ## Later
 
 - **Leases**: "remove after a time" or "when the chat ends" on a
-  delivery, enforced by the daemon. Not needed for now (Decided).
+  delivery, enforced by the daemon, which like a removal would touch only
+  its own generation. Not needed for now (Decided).
 
 ## Decided
 
