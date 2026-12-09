@@ -12,7 +12,7 @@ use crate::{
     window::MockPeer,
 };
 use serde_json::json;
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, PiProgram};
 
 fn brief() -> Brief {
     Brief {
@@ -144,7 +144,7 @@ fn a_brief_starts_a_chat_on_an_ssh_host_from_its_copy(cx: &mut gpui::TestAppCont
     );
     // The host's program is found there, never this machine's.
     assert!(tab["params"]["env"].get("HERDR_ACP").is_none());
-    let line = start::remote_command_line(Agent::Claude, Some(&copied));
+    let line = start::remote_command_line(Agent::Claude, Some(&copied), PiProgram::default());
     assert!(
         line.contains(r#"exec "$p" --brief-file "$SHEPRD_BRIEF_FILE" --brief-from claude claude;"#),
         "{line}"

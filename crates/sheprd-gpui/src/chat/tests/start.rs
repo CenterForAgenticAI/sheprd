@@ -15,7 +15,7 @@ use crate::{
     worktree_scripts::tests::connect,
 };
 use serde_json::json;
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, PiProgram};
 use sheprd_client::protocol::{ClientMessage as DaemonMessage, ClientPaneInputEvent};
 use std::path::Path;
 
@@ -164,8 +164,8 @@ fn the_chat_environment_goes_with_every_chat_tab() {
 
 #[test]
 fn a_remote_line_finds_the_hosts_own_program() {
-    let line = start::remote_command_line(Agent::Opencode, None);
-    assert!(line.starts_with(" sh -c '"));
+    let line = start::remote_command_line(Agent::Opencode, None, PiProgram::PiBolt);
+    assert!(line.starts_with(" env SHEPRD_PI_PROGRAM=pi-bolt sh -c '"));
     assert!(line.ends_with("exit 127'"));
     assert!(line.contains("$HOME/.herdr/bin/herdr-acp"));
     assert!(line.contains("exec \"$p\" opencode"));
@@ -198,7 +198,7 @@ fn a_chat_carries_the_configured_pi_program_in_its_environment(cx: &mut gpui::Te
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             local_window(view, &peer, cx);
-            view.config.chat.pi_program = sheprd_chat_protocol::PiProgram::PiBolt;
+            view.config.chat.pi_program = PiProgram::PiBolt;
             view.start_chat(Agent::Claude, None, None).unwrap();
         })
     });
@@ -223,7 +223,7 @@ fn a_dispatched_chat_carries_the_pi_program_choice(cx: &mut gpui::TestAppContext
                     .map(String::as_str),
                 Some("pi")
             );
-            view.config.chat.pi_program = sheprd_chat_protocol::PiProgram::Pig;
+            view.config.chat.pi_program = PiProgram::Pig;
             let chats = view.orchestrator_chats().unwrap();
             assert_eq!(
                 chats

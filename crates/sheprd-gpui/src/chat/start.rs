@@ -18,7 +18,7 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use serde_json::json;
-use sheprd_chat_protocol::{Agent, Settings};
+use sheprd_chat_protocol::{Agent, PiProgram, Settings};
 use sheprd_client::Method;
 use std::{
     borrow::Cow,
@@ -190,13 +190,22 @@ pub(crate) fn shell_words(
 /// found there, `~/.herdr/bin` before the rest, else a message saying where
 /// to install it, which stays on screen.
 /// With `brief`, the program there reads the copy its tab's environment names.
-pub(crate) fn remote_command_line(agent: Agent, brief: Option<&super::brief::Brief>) -> String {
+/// `pi_program` rides along as an `env` assignment, the way a local line
+/// carries the app's chat environment, so the host starts the chosen
+/// pi-family program instead of the first it finds.
+pub(crate) fn remote_command_line(
+    agent: Agent,
+    brief: Option<&super::brief::Brief>,
+    pi_program: PiProgram,
+) -> String {
     let args = format!(
         "{}{agent}",
         brief.map_or_else(String::new, super::brief::Brief::remote_words)
     );
     format!(
-        " sh -c {}",
+        " env {}={} sh -c {}",
+        sheprd_chat_protocol::PI_PROGRAM_ENV,
+        pi_program.name(),
         sheprd_client::shell_quote(&super::remote_program_script(&args))
     )
 }
@@ -342,7 +351,11 @@ impl SheprdWindow {
             return Err(Error::AgentMissing(agent));
         }
         match self.chat_route().ok_or(Error::NotLocal)? {
-            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(agent, None)),
+            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(
+                agent,
+                None,
+                self.config.chat.pi_program,
+            )),
             super::Route::Local => shell_line(
                 agent,
                 self.chats.program.found()?,
@@ -650,7 +663,11 @@ impl SheprdWindow {
             }
         };
         let line = if starting.remote {
-            remote_command_line(starting.agent, starting.brief.as_ref())
+            remote_command_line(
+                starting.agent,
+                starting.brief.as_ref(),
+                self.config.chat.pi_program,
+            )
         } else {
             command_line(
                 starting.agent,
