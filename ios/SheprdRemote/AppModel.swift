@@ -288,11 +288,15 @@ final class AppModel {
     }
     let sessions: Sessions
     let tokens: ActivityTokens
+    let privateRelays: PrivateRelays
     /// Settings' "Send test push", per computer.
     let pushTests: PushTests
     /// Settings' "Start Test Activity".
     let activityTest: ActivityTest
     let fleet: Fleet
+    /// DigitalOcean server deployment, shared across sheets and Workspaces so
+    /// a VM being created stays visible immediately even when the sheet hides.
+    let serverDeploy = ServerDeployModel()
     /// Pairing with the hosts each computer's Sheprd knows.
     let hostLinks: HostLinks
     /// This phone as a member of the person's fleet.
@@ -323,6 +327,7 @@ final class AppModel {
         let sessions = Sessions()
         self.sessions = sessions
         tokens = ActivityTokens(sessions: sessions)
+        privateRelays = PrivateRelays(sessions: sessions)
         pushTests = PushTests(sessions: sessions, tokens: tokens)
         activityTest = ActivityTest(tokens: tokens)
         fleet = Fleet(sessions: sessions)
@@ -369,8 +374,11 @@ final class AppModel {
         fleetMembership.links = fleet
         fleetMembership.onLinked = { [weak self] in self?.add($0) ?? false }
         tokens.relayOrigin = { [weak fleet] device in fleet?.relayOrigin(device) }
+        privateRelays.computers = { [weak self] in self?.computers ?? [] }
+        privateRelays.relayOrigin = { [weak fleet] device in fleet?.relayOrigin(device) }
         fleet.onOnline = { [weak self] computer in
             self?.tokens.online(computer)
+            self?.privateRelays.online(computer)
             self?.hostLinks.check(computer)
             self?.fleetMembership.online(computer)
         }
@@ -392,10 +400,21 @@ final class AppModel {
         fleet.onShortcuts = { [shortcuts] in shortcuts.received($0, offered: $1, from: $2) }
         fleet.onShortcutsFetchFailed = { [shortcuts] in shortcuts.fetchFailed($0) }
         fleet.onOffline = { [shortcuts] in shortcuts.offline($0) }
-        fleet.onSummary = { [spotlight] in
+        fleet.onSummary = { [weak self, spotlight] in
             let summary = WidgetSummary.load()
             spotlight.update(summary)
             WatchLink.shared.publish(summary)
+            if let self {
+                var snapshots: [String: [ShareOptionsCache.CachedWorkspace]] = [:]
+                for machine in self.fleet.machines {
+                    if let home = machine.home {
+                        snapshots[machine.computer.fingerprint.hex] = home.workspaces.map(
+                            ShareOptionsCache.CachedWorkspace.init(workspace:)
+                        )
+                    }
+                }
+                ShareOptionsCache.recordWorkspaces(snapshots)
+            }
         }
         // At launch too: Spotlight may hold chats from before the lock.
         spotlight.update(WidgetSummary.load())
@@ -442,6 +461,23 @@ final class AppModel {
         hostLinks.check(computer, force: true)
         // A computer in a fleet offers joining it.
         if computer.via == nil { Task { await fleetMembership.check(computer) } }
+        return saved
+    }
+
+    /// Adds a newly deployed cloud server, saving its relay first (so the new
+    /// link's proxy starts once), clearing any filter that would hide it, and
+    /// leaving it expanded in Workspaces.
+    @discardableResult
+    func addDeployedServer(_ computer: Computer, relayURL: String?) -> Bool {
+        if let relayURL {
+            _ = addRelay(relayURL)
+        }
+        let saved = add(computer)
+        collapsed.computers.forget(computer.device)
+        if !tagFilter.shown(among: shownComputers).contains(computer.device) {
+            tagFilter.tag = nil
+            tagFilter.device = nil
+        }
         return saved
     }
 
@@ -523,10 +559,26 @@ final class AppModel {
         return added
     }
 
+    /// Commit the address only once its private token has been saved.
+    func addRelay(_ text: String, token: String) throws -> SavedRelays.Added {
+        var relays = savedRelays
+        let added = relays.add(text)
+        switch added {
+        case .invalid, .full: return added
+        case .added, .known:
+            guard let relay = RelayEndpoint(text) else { return .invalid }
+            try privateRelays.set(token, for: relay)
+        }
+        keep(relays)
+        return added
+    }
+
     /// Forgets a relay. One a paired computer names is remembered as
     /// removed, so it is neither learned again nor dialed for that
     /// computer until the user types it back.
-    func removeRelay(_ relay: RelayEndpoint) {
+    func removeRelay(_ relay: RelayEndpoint) throws {
+        // Its computers stop listening there for this phone too.
+        try privateRelays.remove(relay)
         var relays = savedRelays
         if computers(naming: relay).isEmpty {
             relays.remove(relay)

@@ -61,6 +61,20 @@ async fn crawler_only_receives_a_static_landing_page_on_a_websocket_relay() {
                 assert_eq!(&body[..], include_bytes!("../../viewer/assets/index.html"));
             }
         }
+        let bare = app
+            .clone()
+            .oneshot(Request::get("/share").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        if !capable {
+            assert_eq!(bare.status(), 404);
+        } else {
+            assert_eq!(bare.status(), 307);
+            assert_eq!(bare.headers()["location"], "share/");
+            assert_eq!(bare.headers()["cache-control"], "no-store");
+            assert_eq!(bare.headers()["referrer-policy"], "no-referrer");
+            assert_eq!(bare.headers()["x-robots-tag"], "noindex, nofollow");
+        }
         assert_eq!(hub.metrics.read(crate::metrics::Gauge::Listeners), 0);
     }
 }
@@ -198,7 +212,26 @@ async fn a_card_link_names_its_card_to_link_previewers_while_it_is_held() {
     let image = format!("https://relay.example/prefix/v1/card/{encoded}");
     assert!(page.contains(r#"content="summary_large_image""#));
     assert!(page.contains(&format!(r#"<meta property="og:image" content="{image}">"#)));
+    assert!(page.contains(&format!(
+        r#"<meta property="og:image:secure_url" content="{image}">"#
+    )));
+    assert!(page.contains(r#"<meta property="og:image:type" content="image/png">"#));
+    assert!(page.contains(r#"<meta property="og:image:alt""#));
+    assert!(page.contains(r#"<meta name="twitter:image:alt""#));
+    assert!(!page.contains("og:url"));
     assert!(page.contains(r#"<script src="viewer.js"></script>"#));
+
+    let head = app
+        .clone()
+        .oneshot(
+            Request::head(format!("/v1/card/{encoded}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(head.status(), 200);
+    assert_eq!(head.headers()["content-type"], "image/png");
 
     let (status, headers, body) = get(format!("/v1/card/{encoded}")).await;
     assert_eq!(status, 200);

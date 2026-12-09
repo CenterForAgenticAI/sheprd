@@ -4,9 +4,11 @@
 use super::{Choice, FOLLOW, Scope, SettingsWindow};
 use crate::{
     config::{Theme, ThemeName},
-    contrast::{Contrast, luminance},
+    contrast::luminance,
     i18n::{Localize, fl},
 };
+#[cfg(any(target_os = "linux", test))]
+use gpui::App;
 use gpui::{Context, ScrollStrategy};
 
 /// What a theme is paired with when following starts: the current theme
@@ -156,34 +158,40 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn follow_system_appearance(&mut self, cx: &mut Context<Self>) {
         let light = crate::app::light_appearance(cx);
         if let Some(intent) = &self.theme_intent {
-            if intent.choice.scope != Scope::App
-                || !ThemeName::follows_system(&intent.choice.name)
-                || self.theme_light == light
-            {
+            if intent.choice.scope == Scope::App {
+                if !ThemeName::follows_system(&intent.choice.name) || self.theme_light == light {
+                    return;
+                }
+                let theme = self.prepared_app_theme(&intent.choice.name, light);
+                // A new revision fences a load already running for the old side.
+                self.theme_revision = self.theme_revision.wrapping_add(1);
+                self.theme_light = light;
+                if let Some(intent) = &mut self.theme_intent {
+                    intent.revision = self.theme_revision;
+                    intent.theme = theme;
+                }
                 return;
             }
-            let theme = self.prepared_app_theme(&intent.choice.name, light);
-            // A new revision fences a load already running for the old side.
-            self.theme_revision = self.theme_revision.wrapping_add(1);
-            self.theme_light = light;
-            if let Some(intent) = &mut self.theme_intent {
-                intent.revision = self.theme_revision;
-                intent.theme = theme;
+            if self.config.theme == FOLLOW {
+                return;
             }
-            return;
         }
-        if !ThemeName::follows_system(&self.config.theme) {
+        if !ThemeName::follows_system(&self.config.theme)
+            && self.theme.contrast == self.config.contrast.or_system()
+        {
             return;
         }
         if let Some(theme) = self.prepared_app_theme(&self.config.theme, light) {
             self.theme = theme.styled_for(&self.config);
+            if self.theme_intent.is_some() {
+                self.broadcast_theme(cx);
+            }
             return;
         }
-        let mut config = self.config.clone();
-        config.contrast = Contrast::Standard;
+        let config = self.config.clone();
         let load = cx
             .background_executor()
-            .spawn(async move { config.theme(light).map(|theme| (config.theme, theme)) });
+            .spawn(async move { config.theme_raw(light).map(|theme| (config.theme, theme)) });
         cx.spawn(async move |this, cx| {
             let result = load.await;
             let _ = this.update(cx, |this, cx| {
@@ -207,15 +215,55 @@ impl SettingsWindow {
                 }
                 if value != this.config.theme
                     || light != crate::app::light_appearance(cx)
-                    || this.theme_intent.is_some()
+                    || this.theme_intent.as_ref().is_some_and(|intent| {
+                        intent.choice.scope == Scope::App || this.config.theme == FOLLOW
+                    })
                 {
                     return;
                 }
                 this.theme = theme.styled_for(&this.config);
+                if this.theme_intent.is_some() {
+                    this.broadcast_theme(cx);
+                }
                 this.sync_appearance(cx);
                 this.publish_appearance(cx);
             });
         })
         .detach();
     }
+}
+/// Refreshes the open Settings window when an asynchronous Linux portal
+/// setting (such as High Contrast) changes.
+#[cfg(target_os = "linux")]
+pub(crate) fn refresh_system_appearance(cx: &mut App) {
+    if let Some(handle) = cx
+        .try_global::<super::super::SettingsWindowHandle>()
+        .and_then(|state| state.window)
+    {
+        let _ = handle.update(cx, |view, _, cx| view.apply_window_appearance(cx));
+    }
+}
+
+/// Re-applies the desktop accent color to an open or retained Settings window
+/// when `accent = "system"` is configured.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn refresh_system_accent(accent: Option<u32>, cx: &mut App) {
+    let Some(model) = cx
+        .try_global::<crate::settings_window::SettingsWindowHandle>()
+        .and_then(|state| state.model.as_ref())
+        .and_then(gpui::WeakEntity::upgrade)
+    else {
+        return;
+    };
+    model.update(cx, |view, cx| {
+        if view.config.accent == crate::config::Accent::System && view.theme.system_accent != accent
+        {
+            view.theme = view.theme.clone().with_accent(accent);
+            view.themes.search.update(cx, |input, cx| {
+                input.set_appearance(view.config.ui.clone(), view.theme.clone(), cx);
+            });
+            view.refresh_control_appearance(cx);
+            cx.notify();
+        }
+    });
 }

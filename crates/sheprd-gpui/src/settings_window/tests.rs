@@ -25,6 +25,8 @@ mod fleet_unsaved;
 mod fleet_updates;
 mod gpu_settings;
 mod guidance;
+#[cfg(unix)]
+mod herdr_draft_contrast;
 mod language_picker;
 mod language_reload;
 #[cfg(any(windows, target_os = "linux"))]
@@ -37,6 +39,7 @@ mod navigation_resize;
 mod navigation_scroll;
 mod page_messages;
 mod pages_behaviour;
+mod providers;
 mod quit_saves;
 mod remote_control;
 mod remote_github;

@@ -37,6 +37,8 @@ mod files;
 mod font_weight;
 mod fonts;
 mod github;
+#[cfg(feature = "greptile")]
+mod greptile;
 mod herdr_2;
 mod keybindings;
 mod layout;
@@ -79,6 +81,7 @@ mod worktrees;
 mod zen;
 
 pub use accent::Accent;
+pub(crate) use accent::follow_system as follow_system_accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use automations::AutomationsConfig;
@@ -120,6 +123,8 @@ pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
+#[cfg(feature = "greptile")]
+pub use sheprd_greptile::Config as GreptileConfig;
 pub use sheprd_orchestrator::azure::Config as AzureDevOpsConfig;
 pub use sheprd_orchestrator::gitlab::Config as GitLabConfig;
 pub use sheprd_remote::config::AzureConfig;
@@ -237,6 +242,9 @@ pub struct Config {
     pub github: GitHubConfig,
     /// Where GitLab tokens pasted in the account menu are saved.
     pub gitlab: GitLabConfig,
+    /// Native Greptile API and security findings configuration.
+    #[cfg(feature = "greptile")]
+    pub greptile: GreptileConfig,
     /// Lines of output each Herdr 2 terminal keeps to scroll back through.
     pub herdr_2_scrollback: usize,
     /// New tabs run in herdr-core (Herdr 2) rather than Herdr 1, for their
@@ -496,6 +504,8 @@ impl Default for Config {
             focus_follows_mouse: true,
             github: GitHubConfig::default(),
             gitlab: GitLabConfig::default(),
+            #[cfg(feature = "greptile")]
+            greptile: GreptileConfig::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
             herdr_2_terminals: false,
             icon_font_missing: false,
@@ -786,6 +796,11 @@ impl Config {
         config.github = settings.github;
         config.azure_devops = settings.azure_devops;
         config.gitlab = settings.gitlab;
+        #[cfg(feature = "greptile")]
+        {
+            let _ = settings.greptile.resolved_api_url()?;
+            config.greptile = settings.greptile;
+        }
         #[cfg(feature = "azure")]
         settings.azure.check()?;
         config.azure = settings.azure;

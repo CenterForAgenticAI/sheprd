@@ -19,6 +19,7 @@ mod open;
 mod phone;
 mod remote;
 mod settings;
+mod share;
 mod spaces;
 mod tabs;
 mod work;
@@ -394,7 +395,9 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         | Error::Rejected(Rejection::InvalidPullRequest) => exit::USAGE,
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout => exit::TIMEOUT,
-        Error::Rejected(Rejection::Unsupported) => exit::UNSUPPORTED,
+        Error::Rejected(
+            Rejection::Unsupported | Rejection::AgentMissing | Rejection::AgentFixed,
+        ) => exit::UNSUPPORTED,
         Error::Closed
         | Error::Io(_)
         | Error::NoEndpointDir
@@ -607,6 +610,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Remote(command) => remote::remote(command, context),
         ControlCommand::Fleet(command) => fleet::fleet(command, context),
         ControlCommand::Phone(command) => phone::phone(command, context),
+        ControlCommand::Share(command) => share::run(command, context),
         ControlCommand::Mod(command) => mods::run(command, context),
         ControlCommand::Modal(command) => modal::run(command, context),
         ControlCommand::Search {

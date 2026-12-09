@@ -90,11 +90,18 @@ impl<R: FnMut(Update)> Session<R> {
             }
             Command::StopActivity { call_id } => self.stop_activity(&call_id),
             Command::SetAgent { agent } => self.set_agent(agent),
+            Command::SwitchAgent {
+                agent,
+                model,
+                when_idle,
+            } => self.switch_agent(agent, model, when_idle),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
             Command::StartAuth { method_id } => self.start_auth(method_id),
             Command::SubmitAuthCode { value } => self.submit_auth_code(value),
             Command::CancelAuth => self.cancel_auth(),
+            Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
+            Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
             // Taken by `LoadHistory` or `guest_command` above.
             Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
@@ -199,7 +206,15 @@ impl<R: FnMut(Update)> Session<R> {
         self.context
             .running(crate::context::Running::of(&self.transcript));
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
-        let note = self.context.before_prompt(origin, text);
+        // An agent runs one of its slash commands only when the prompt
+        // starts with it: the note and handoff wait for the next prompt.
+        // A guest's command keeps the note that marks it as a guest's.
+        let command = guest.is_none() && self.runs_command(text);
+        let note = if command {
+            None
+        } else {
+            self.context.before_prompt(origin, text)
+        };
         if let Some(note) = &note {
             let block = wire::ContentBlock::Text(wire::TextContent::new(note));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -207,7 +222,9 @@ impl<R: FnMut(Update)> Session<R> {
             }
             blocks.push(block);
         }
-        let handoff = starts_turn.then(|| self.thread.take_handoff()).flatten();
+        let handoff = (starts_turn && !command)
+            .then(|| self.thread.take_handoff())
+            .flatten();
         if let Some(handoff) = &handoff {
             let block = wire::ContentBlock::Text(wire::TextContent::new(handoff));
             if let Some(part) = crate::steer_hook::block_text(&block, None) {
@@ -251,6 +268,20 @@ impl<R: FnMut(Update)> Session<R> {
             sent,
             shown,
         })
+    }
+
+    /// Whether `text` runs one of the slash commands the agent offers.
+    fn runs_command(&self, text: &str) -> bool {
+        let Some(rest) = text.trim_start().strip_prefix('/') else {
+            return false;
+        };
+        let name = rest.split_whitespace().next().unwrap_or_default();
+        !name.is_empty()
+            && self
+                .transcript
+                .commands
+                .iter()
+                .any(|command| command.name == name)
     }
 
     /// Starts a turn with `outgoing`, shown in the transcript.
@@ -500,6 +531,42 @@ impl<R: FnMut(Update)> Session<R> {
         let draft = Draft { text, editor };
         if self.transcript.draft.as_ref() != Some(&draft) {
             self.emit(Change::Draft { draft });
+        }
+        Ok(())
+    }
+
+    fn upsert_rail_panel(
+        &mut self,
+        panel: sheprd_chat_protocol::RailPanel,
+    ) -> Result<(), Rejection> {
+        if panel.validate().is_err() {
+            return Err(Rejection::InvalidRailPanel);
+        }
+        let exists = self
+            .transcript
+            .rail_panels
+            .iter()
+            .any(|known| known.id == panel.id);
+        if !exists && self.transcript.rail_panels.len() >= sheprd_chat_protocol::MAX_RAIL_PANELS {
+            return Err(Rejection::TooManyRailPanels);
+        }
+        self.emit(Change::RailPanelUpsert {
+            panel: Box::new(panel),
+        });
+        Ok(())
+    }
+
+    fn remove_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+        if !sheprd_chat_protocol::rail::valid_id(id) {
+            return Err(Rejection::InvalidRailPanel);
+        }
+        if self
+            .transcript
+            .rail_panels
+            .iter()
+            .any(|panel| panel.id == id)
+        {
+            self.emit(Change::RailPanelRemove { id: id.to_owned() });
         }
         Ok(())
     }

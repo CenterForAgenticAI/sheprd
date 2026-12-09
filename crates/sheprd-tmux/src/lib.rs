@@ -282,7 +282,7 @@ fn record(row: &str) -> Option<TerminalInfo> {
     let title = report.as_ref().and_then(|r| r.title.clone());
     let foreground = report
         .as_ref()
-        .filter(|r| r.pid > 0 && matches!(program, "sheprd-acp" | "herdr-acp"))
+        .filter(|r| r.pid > 0 && agent::is_acp_program(program))
         .map(|r| sheprd_backend::Process {
             pid: r.pid,
             name: program.to_owned(),

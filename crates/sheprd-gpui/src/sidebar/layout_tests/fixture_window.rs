@@ -37,6 +37,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         hosts_popover: false,
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
+        chat_rail_order: Vec::new(),
+        chat_rail_hidden: Vec::new(),
         chat_turns: Default::default(),
         chats: Default::default(),
         sound: Default::default(),
@@ -76,6 +78,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         flash_motion: Default::default(),
         configured_terminal_size: crate::config::Config::default().terminal.size,
         front_watch: Default::default(),
+        #[cfg(feature = "greptile")]
+        greptile: Default::default(),
         gui_config_diagnostic: Default::default(),
         icon_font_notice: Default::default(),
         // Keep the original geometry fixture explicit; density-switching tests
@@ -118,7 +122,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         next_orchestrator: 0,
         orchestrator_events: Vec::new(),
         orchestrator_sampling: false,
-        overview: Default::default(),
+        overview: crate::overview::Page::new(cx),
         viewport_width: 0.,
         pr_actions: Default::default(),
         usage: Default::default(),

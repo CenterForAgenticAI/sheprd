@@ -391,10 +391,10 @@ edits only the local catalog: the host's own Herdr keeps running. When the
 device has its own GitHub sign-in, the confirmation also offers to delete it,
 since its account panel goes away with the device. Local's menu offers neither.
 
-**Pause device**, in the same menu of an SSH or cloud device, keeps the device
+The power switch in the header of an SSH or cloud device's menu (**Pause device** / **Resume device**) keeps the device
 listed but stops connecting to it: its header turns grey and says *paused*,
-its workspaces leave the sidebar, and nothing on it notifies. Choosing it
-again resumes the connection. It is the catalog's `enabled` flag, so an SSH
+its workspaces leave the sidebar, and nothing on it notifies. Switching it
+back on resumes the connection. It is the catalog's `enabled` flag, so an SSH
 device's pause is `herdr machine disable` (resume, `enable`); the host's own
 Herdr and its terminals keep running either way. When devices are grouped by
 tag, each section heading also offers a pause/resume button that pauses or
@@ -1556,11 +1556,13 @@ graphics) to 4.5:1 (the level for text), lifts dim labels to it too, and makes
 selected rows stand further off the surface. Terminal output is never
 adjusted; programs keep the colors they asked for.
 
-On Windows, top-level `accent = "system"` takes the app's own accent (the
-current tab, selected rows, focus marks) from **Settings > Personalization >
-Colors** instead of the theme. It is read whenever a theme loads, so a new
-accent shows at the next theme or appearance change, or the next start. Other
-platforms keep the theme's accent.
+On Windows and Linux, top-level `accent = "system"` takes the app's own accent
+(the current tab, selected rows, focus marks) from the desktop instead of the
+theme: **Settings > Personalization > Colors** on Windows (read whenever a theme
+loads), and the Freedesktop Settings portal (`org.freedesktop.appearance` →
+`accent-color`, read off the UI thread and updated live on `SettingChanged`) on
+Linux. Other platforms, and Linux desktops without a portal accent color, keep
+the theme's accent.
 
 **Settings > Theme > Window** offers three backdrop tiles: **Solid** (the
 default), **Translucent**, and **Picture**, each showing only its own controls.

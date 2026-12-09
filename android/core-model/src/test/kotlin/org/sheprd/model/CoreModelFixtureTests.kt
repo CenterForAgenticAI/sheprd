@@ -2,6 +2,7 @@ package org.sheprd.model
 
 import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -224,5 +225,80 @@ class CoreModelFixtureTests {
         val parsed = ChatLink.parse(uri)
         assertNotNull(parsed)
         assertEquals(link, parsed)
+    }
+
+    @Test
+    fun decodesAgentModelsAndEncodesShareCreationRequest() {
+        val json = """
+            {
+              "id": "claude",
+              "name": "Claude",
+              "models": [{"id": "opus", "name": "Claude Opus", "description": "Deep"}],
+              "model_option": "model",
+              "default_model": "opus",
+              "thought_levels": [{"id": "high", "name": "High"}],
+              "thought_option": "effort",
+              "default_thought": "high",
+              "modes": [{"id": "plan", "name": "Plan"}],
+              "mode_option": "mode",
+              "default_mode": "plan"
+            }
+        """.trimIndent()
+        val agent = SheprdJson.decodeFromString<AgentChoice>(json)
+        assertEquals(listOf("opus"), agent.models.map { it.id })
+        assertEquals("model", agent.modelOption)
+        assertEquals("opus", agent.defaultModel)
+        assertEquals(listOf("high"), agent.thoughtLevels.map { it.id })
+        assertEquals("effort", agent.thoughtOption)
+        assertEquals(listOf("plan"), agent.modes.map { it.id })
+
+        val req = NewWorkspaceRequest(
+            cwd = "/Users/me/code/sheprd",
+            branch = "worktree/fix-share",
+            agent = "claude",
+            prompt = "Fix button alignment",
+            attachments = listOf("up1", "up2"),
+            start = ChatStart(
+                mode = "plan",
+                option = "mode",
+                autoAccept = false,
+                model = "opus",
+                modelOption = "model",
+                thoughtLevel = "high",
+                thoughtOption = "effort",
+            ),
+        )
+        val encoded = SheprdJson.encodeToString(NewWorkspaceRequest.serializer(), req)
+        assertTrue(encoded.contains("\"attachments\":[\"up1\",\"up2\"]"))
+        assertTrue(encoded.contains("\"model\":\"opus\""))
+        assertTrue(encoded.contains("\"thought_level\":\"high\""))
+    }
+
+    @Test
+    fun `workspace share query searches PR numbers, branches, and multi-tokens`() {
+        val ws = Home.Workspace(
+            id = "w1",
+            label = "Share sheets",
+            labels = listOf("mobile", "android"),
+            branch = "feat/share-sheets",
+            cwd = "/Users/me/code/sheprd-wt",
+            worktree = Home.Worktree(key = "/repo", label = "sheprd", linked = true),
+            pullRequest = Home.PullRequest(
+                number = 2048L,
+                url = "https://github.com/sheprd-labs/sheprd/pull/2048",
+                tone = Home.PullRequest.Tone.READY,
+            ),
+        )
+        assertTrue(ws.matchesShareQuery(""))
+        assertTrue(ws.matchesShareQuery("2048"))
+        assertTrue(ws.matchesShareQuery("#2048"))
+        assertTrue(ws.matchesShareQuery("PR#2048"))
+        assertTrue(ws.matchesShareQuery("pr 2048"))
+        assertTrue(ws.matchesShareQuery("204"))
+        assertTrue(ws.matchesShareQuery("sheprd #2048"))
+        assertTrue(ws.matchesShareQuery("feat/share android"))
+        assertFalse(ws.matchesShareQuery("2049"))
+        assertFalse(ws.matchesShareQuery("#999"))
+        assertFalse(ws.matchesShareQuery("sheprd 2049"))
     }
 }

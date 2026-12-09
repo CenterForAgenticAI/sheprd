@@ -223,6 +223,20 @@ bundle profile="release" features="":
     # it the app pairs over the network only.
     xcrun swiftc -O -swift-version 6 macos/sheprd-nearby/main.swift macos/sheprd-nearby/Framing.swift \
         macos/sheprd-nearby/Bonjour.swift macos/sheprd-nearby/Central.swift -o "$app/Contents/MacOS/sheprd-nearby"
+    # macOS Share Sheet extension (Sheprd.app/Contents/PlugIns/SheprdShare.appex).
+    share_appex="$app/Contents/PlugIns/SheprdShare.appex"
+    rm -rf "$share_appex"
+    mkdir -p "$share_appex/Contents/MacOS"
+    xcrun swiftc -O -swift-version 6 -module-name SheprdShare -parse-as-library \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        -framework AppKit -framework SwiftUI -framework Foundation -framework UniformTypeIdentifiers \
+        macos/sheprd-share/Models.swift macos/sheprd-share/ControlSocket.swift \
+        macos/sheprd-share/ShareViewController.swift macos/sheprd-share/ShareView.swift \
+        -o "$share_appex/Contents/MacOS/SheprdShare"
+    cp macos/sheprd-share/Info.plist "$share_appex/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string so.pen.herdr-gpui.dev.share "$share_appex/Contents/Info.plist"
+    plutil -lint "$share_appex/Contents/Info.plist"
+    codesign --force --sign - --entitlements assets/macos/SheprdShare.entitlements "$share_appex"
     # Every virtual Mac mounts this disk: the installer of Sheprd Agent,
     # which lets agents work inside it.
     bash scripts/build-machine-agent.sh "$app/Contents/Resources/MachineAgent.img"

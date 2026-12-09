@@ -13,6 +13,17 @@ pub(crate) enum Pick {
     Run(Key),
 }
 
+impl Pick {
+    /// Stable selector fragment unique per pane/run, even when twin agents
+    /// share a name and checkout [`Key`].
+    pub(super) fn selector(&self) -> String {
+        match self {
+            Self::Pane { endpoint, pane } => format!("{endpoint}/{pane}"),
+            Self::Run(key) => key.selector(),
+        }
+    }
+}
+
 impl Row {
     pub(crate) fn pick(&self) -> Pick {
         match self.reply_pane() {
@@ -46,6 +57,7 @@ impl<T: Clone + PartialEq> Selection<T> {
         self.keys.contains(key)
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.keys.len()
     }

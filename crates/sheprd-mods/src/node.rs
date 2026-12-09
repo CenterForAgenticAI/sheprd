@@ -44,6 +44,9 @@ impl Element {
                 "inspect",
                 "stop",
                 "open_url",
+                "draft_greptile",
+                "refresh_greptile",
+                "trigger_greptile",
                 "disabled",
                 "id",
                 "aria_label",
@@ -57,6 +60,9 @@ impl Element {
                 "inspect",
                 "stop",
                 "open_url",
+                "draft_greptile",
+                "refresh_greptile",
+                "trigger_greptile",
                 "expanded",
                 "aria_label",
             ],
@@ -197,6 +203,12 @@ pub enum Action {
     ChatStop(String),
     /// Open an `https://` URL in the user's browser.
     OpenUrl(String),
+    /// Draft a safe fix prompt for Greptile finding `finding_id` in the active chat.
+    ChatDraftGreptile(String),
+    /// Refresh Greptile insights for the active chat.
+    ChatRefreshGreptile,
+    /// Trigger a new Greptile code review on the active chat's pull request.
+    ChatTriggerGreptile,
 }
 
 #[derive(Clone, Debug, PartialEq)]

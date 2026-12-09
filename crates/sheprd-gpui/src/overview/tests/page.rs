@@ -124,8 +124,8 @@ fn the_overview_leads_with_what_needs_the_user(cx: &mut gpui::TestAppContext) {
     let done = row(&view, cx, State::Done);
     let ready = bounds(cx, format!("overview-row-{done}")).unwrap();
     assert!(ready.top() > needs.bottom() && ready.bottom() <= working.top());
-    // The host column sits beside the list.
-    assert!(cx.debug_bounds("overview-hosts").unwrap().left() >= blocked.right());
+    // The top Fleet Strip sits above the list instead of taking a side column.
+    assert!(cx.debug_bounds("overview-hosts").unwrap().bottom() <= needs.top());
     // The bar counts what needs the user, and its icon pulses while an
     // agent works.
     assert_eq!(cx.update(|_, cx| view.read(cx).overview_needing()), 1);
@@ -173,28 +173,15 @@ fn pinning_a_row_leads_the_list_with_it(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn the_host_column_and_each_host_fold(cx: &mut gpui::TestAppContext) {
+fn the_top_fleet_strip_opens_host_details_in_a_popover(cx: &mut gpui::TestAppContext) {
     let (view, cx) = fixture(cx);
     let host = cx.update(|_, cx| view.read(cx).endpoints[0].id.clone());
     let card = format!("overview-host-card-{host}");
-    let open = bounds(cx, card.clone()).unwrap();
+    assert!(bounds(cx, card.clone()).is_none());
     click(cx, format!("overview-host-{host}"));
-    // Folded, the host is its header line alone.
-    let folded = bounds(cx, card.clone()).unwrap();
-    assert!(folded.size.height < open.size.height);
-    assert!(
-        folded.size.height
-            <= bounds(cx, format!("overview-host-{host}"))
-                .unwrap()
-                .size
-                .height
-    );
-    let list = cx.debug_bounds("overview-list").unwrap();
-    click(cx, "overview-hosts-toggle");
-    assert!(cx.debug_bounds("overview-hosts").is_none());
-    assert!(cx.debug_bounds("overview-hosts-strip").is_some());
-    // The list takes the room the column gave up.
-    assert!(cx.debug_bounds("overview-list").unwrap().size.width > list.size.width);
+    assert!(bounds(cx, card.clone()).is_some());
+    click(cx, "overview-host-popover-close");
+    assert!(bounds(cx, card).is_none());
 }
 
 #[gpui::test]
@@ -216,21 +203,50 @@ fn opening_a_row_shows_its_agent_among_the_terminals(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn a_narrow_window_folds_the_hosts_and_keeps_titles_readable(cx: &mut gpui::TestAppContext) {
+fn a_narrow_window_keeps_the_fleet_strip_and_titles_readable(cx: &mut gpui::TestAppContext) {
     let (view, cx) = fixture(cx);
     cx.simulate_resize(size(px(760.), px(700.)));
     draw(cx);
-    assert!(cx.debug_bounds("overview-hosts").is_none());
-    assert!(cx.debug_bounds("overview-hosts-strip").is_some());
+    assert!(cx.debug_bounds("overview-hosts").is_some());
     let blocked = row(&view, cx, State::Blocked);
     let title = bounds(cx, format!("overview-title-{blocked}")).unwrap();
     assert!(title.size.width >= px(140.), "{title:?}");
-    // The row's last column still ends inside the list.
     let row = bounds(cx, format!("overview-row-{blocked}")).unwrap();
     assert!(row.right() <= cx.debug_bounds("overview-list").unwrap().right());
-    // The user can still open the column there.
-    click(cx, "overview-hosts-toggle");
-    assert!(cx.debug_bounds("overview-hosts").is_some());
+}
+
+#[gpui::test]
+fn status_pills_search_and_grouping_narrow_and_regroup_the_list(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = fixture(cx);
+    let blocked = row(&view, cx, State::Blocked);
+    let working = row(&view, cx, State::Working);
+
+    // Status pill filters to Needs you only; clicking again clears.
+    click(cx, "overview-filter-needs");
+    assert!(bounds(cx, format!("overview-row-{blocked}")).is_some());
+    assert!(bounds(cx, format!("overview-row-{working}")).is_none());
+    click(cx, "overview-filter-needs");
+    assert!(bounds(cx, format!("overview-row-{working}")).is_some());
+
+    // Search filters by text and shows empty-filter message when nothing matches.
+    cx.update(|_, cx| {
+        let search = view.read(cx).overview.search.clone();
+        search.update(cx, |input, cx| input.set_text_at("zzz-no-match", 12, cx));
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("overview-no-matches").is_some());
+    click(cx, "overview-search-clear");
+    assert!(cx.debug_bounds("overview-no-matches").is_none());
+    assert!(bounds(cx, format!("overview-row-{blocked}")).is_some());
+
+    // Group-by switches cleanly between Repo, Host, and Status.
+    click(cx, "overview-group-repo");
+    assert!(bounds(cx, format!("overview-row-{blocked}")).is_some());
+    assert!(bounds(cx, format!("overview-row-{working}")).is_some());
+    click(cx, "overview-group-host");
+    assert!(bounds(cx, format!("overview-row-{blocked}")).is_some());
+    click(cx, "overview-group-status");
+    assert!(cx.debug_bounds("overview-needs").is_some());
 }
 
 #[gpui::test]

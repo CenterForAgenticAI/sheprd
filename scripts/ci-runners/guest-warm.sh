@@ -51,6 +51,12 @@ git fetch -q --no-tags --depth=1 origin main && git checkout -q --force FETCH_HE
 echo "main at $(git rev-parse --short HEAD)"
 if [[ "$(uname -s)" != Darwin ]]; then
   bash scripts/install-linux-deps.sh >/dev/null 2>&1 || echo "install-linux-deps.sh failed"
+  # Match ci.yml's ARM64 Linux Cargo flags so warmed artifacts share the same
+  # fingerprint and stay within the 8 GB VM memory budget.
+  if [[ "$(uname -m)" == aarch64 ]]; then
+    export CARGO_BUILD_JOBS=2
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=lld"
+  fi
 fi
 rustup show >/dev/null 2>&1
 

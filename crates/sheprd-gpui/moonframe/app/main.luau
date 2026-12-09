@@ -779,7 +779,9 @@ return mod {
 		}
 
 		local body_with_details = if details then ui.hsplit {
-			id = "body",
+			-- A split of its own for each side, so moving Details
+			-- left or right does not hand it the terminals' width.
+			id = if sheprd.details_left then "body-left" else "body-right",
 			divider = false,
 			if sheprd.details_left then ui.pane { size = 300, min = 200, fixed = true, ui.mount "details" } else false,
 			ui.pane { min = 240, body_core },

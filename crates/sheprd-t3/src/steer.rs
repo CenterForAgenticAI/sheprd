@@ -302,7 +302,10 @@ pub fn dispatch(
         Command::StopActivity { .. } => return Err(Rejection::UnknownActivity),
         Command::SetAutoAccept { .. }
         | Command::SetAgent { .. }
-        | Command::AddPullRequest { .. } => {
+        | Command::SwitchAgent { .. }
+        | Command::AddPullRequest { .. }
+        | Command::UpsertRailPanel { .. }
+        | Command::RemoveRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
         Command::LoadHistory { .. } => return Err(Rejection::Unsupported),

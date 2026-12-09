@@ -178,6 +178,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) cell_width: f32,
     /// The chats holding an unsent draft, on any listed host.
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
+    /// Section keys the user hid from the chat right sidebar.
+    pub(crate) chat_rail_hidden: Vec<String>,
+    /// Section keys of the chat right sidebar, in user-dragged order.
+    pub(crate) chat_rail_order: Vec<String>,
     /// Native views of the `herdr-acp` chats in this daemon's panes.
     /// The rail beside an agent chat, shared by every chat in the window.
     pub(crate) chat_rail_width: crate::panel_resize::PanelWidth,
@@ -271,6 +275,9 @@ pub(crate) struct SheprdWindow {
     /// Where the titlebar's Git button last painted. The window owns it so a
     /// shortcut and a click open the Git menu at the same place.
     pub(crate) git_anchor: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
+    /// Native Greptile review and security findings cache for ACP chat rails.
+    #[cfg(feature = "greptile")]
+    pub(crate) greptile: crate::greptile::GreptileStore,
     /// Unknown keys in the GUI config, ignored but reported; follows `config`.
     pub(crate) gui_config_diagnostic: crate::config_diagnostic::ConfigDiagnostic,
     pub(crate) held_keys: crate::terminal::HeldKeys,
@@ -639,6 +646,12 @@ impl SheprdWindow {
         if self.chat_rail_width.chosen().is_none() {
             self.chat_rail_width.restore(chrome.chat_rail_width);
         }
+        if self.chat_rail_order.is_empty() {
+            self.chat_rail_order = chrome.chat_rail_order;
+        }
+        if self.chat_rail_hidden.is_empty() {
+            self.chat_rail_hidden = chrome.chat_rail_hidden;
+        }
         if self.details_position == preferences::DetailsPosition::Initial {
             self.details_position = chrome.details_position;
         }
@@ -845,6 +858,7 @@ impl SheprdWindow {
         if self.update_usage(cx) {
             cx.notify();
         }
+        self.publish_remote_usage(cx);
         if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
             self.poll_machines(false);
         }

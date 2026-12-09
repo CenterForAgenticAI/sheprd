@@ -1,10 +1,11 @@
 name: Cancel merged PR checks
 
 on:
-  # Use the base-branch workflow and token, including for fork PRs. This job
-  # never checks out or executes PR code.
-  pull_request_target: # zizmor: ignore[dangerous-triggers] -- API-only cleanup; no checkout or PR code execution.
-    types: [closed]
+  # Trigger on pushes to main rather than pull_request_target (blocked by
+  # default on public repos since Dec 2026). Runs only trusted base-branch
+  # workflow code with no checkout, and handles merged fork PRs too.
+  push:
+    branches: [main]
 
 permissions: {}
 
@@ -12,33 +13,79 @@ jobs:
   cancel:
     if: >-
       (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
-      github.event.pull_request.merged == true
-    runs-on: ubuntu-latest
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
       pull-requests: read
     steps:
-      - name: Cancel unfinished runs belonging to the merged PR
+      - name: Cancel unfinished runs belonging to merged PRs
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        shell: python3 {0}
         run: |
+          python3 - <<'PY'
           import json
           import os
           import subprocess
+          import sys
 
-          def api(path, *args):
-              return subprocess.check_output(
-                  ["gh", "api", path, *args], text=True,
-              )
+          def api(path, *args, capture_stderr=False):
+              kwargs = {"text": True}
+              if capture_stderr:
+                  kwargs["stderr"] = subprocess.PIPE
+              return subprocess.check_output(["gh", "api", path, *args], **kwargs)
+
+          def emit_error(error):
+              for stream in (error.output, error.stderr):
+                  if stream:
+                      print(stream, file=sys.stderr, end="" if stream.endswith("\n") else "\n")
+
+          def commit_pulls(repository, sha, cache):
+              if sha not in cache:
+                  cache[sha] = [
+                      pr for page in json.loads(api(
+                          f"{repository}/commits/{sha}/pulls?per_page=100",
+                          "--paginate", "--slurp",
+                      )) for pr in page
+                  ]
+              return cache[sha]
 
           repository = f"repos/{os.environ['GITHUB_REPOSITORY']}"
           base = f"{repository}/actions/runs"
-          number = int(os.environ["PR_NUMBER"])
-          runs = set()
           commits = {}
+
+          shas = []
+          event_path = os.environ.get("GITHUB_EVENT_PATH")
+          if event_path and os.path.exists(event_path):
+              with open(event_path, encoding="utf-8") as handle:
+                  event = json.load(handle)
+              for commit in event.get("commits") or ():
+                  sha = commit.get("id")
+                  if sha:
+                      shas.append(sha)
+              after = event.get("after")
+              if after:
+                  shas.append(after)
+          head_sha = os.environ.get("GITHUB_SHA")
+          if head_sha:
+              shas.append(head_sha)
+
+          merged_prs = set()
+          seen_shas = set()
+          for sha in shas:
+              if sha in seen_shas or sha == "0" * 40:
+                  continue
+              seen_shas.add(sha)
+              for pr in commit_pulls(repository, sha, commits):
+                  if pr.get("merged_at"):
+                      merged_prs.add(pr["number"])
+
+          if not merged_prs:
+              print("No merged PRs associated with this push")
+              raise SystemExit(0)
+
+          runs = set()
           # Collect all pages before cancelling: changing the result set during
           # pagination could otherwise skip runs. Include runs awaiting runners.
           for status in ("queued", "in_progress", "waiting", "pending", "requested"):
@@ -54,24 +101,28 @@ jobs:
                       # GitHub can omit this association after a PR is merged.
                       # Resolve its commit rather than guessing from a branch name.
                       if not prs:
-                          sha = run["head_sha"]
-                          if sha not in commits:
-                              commits[sha] = [
-                                  pr for page in json.loads(api(
-                                      f"{repository}/commits/{sha}/pulls?per_page=100",
-                                      "--paginate", "--slurp",
-                                  )) for pr in page
-                              ]
-                          prs = commits[sha]
-                      if any(pr["number"] == number for pr in prs):
+                          prs = commit_pulls(repository, run["head_sha"], commits)
+                      if any(pr["number"] in merged_prs for pr in prs):
                           runs.add(run["id"])
 
           for run_id in sorted(runs):
               try:
-                  api(f"{base}/{run_id}/cancel", "--method", "POST")
+                  api(f"{base}/{run_id}/cancel", "--method", "POST", capture_stderr=True)
                   print(f"Cancellation requested for run {run_id}")
-              except subprocess.CalledProcessError:
+              except subprocess.CalledProcessError as error:
+                  # GitHub can return 409 for ghost runs with no queued jobs yet.
+                  message = (error.stderr or "") + (error.output or "")
+                  if "not been queued yet" in message or "not yet queued" in message:
+                      print(f"Skipping unqueued run {run_id}")
+                      continue
                   # A run can finish between listing and cancellation. Surface
                   # permission/API failures unless it really has completed.
-                  if json.loads(api(f"{base}/{run_id}"))["status"] != "completed":
+                  try:
+                      completed = json.loads(api(f"{base}/{run_id}"))["status"] == "completed"
+                  except Exception:
+                      emit_error(error)
                       raise
+                  if not completed:
+                      emit_error(error)
+                      raise
+          PY

@@ -302,6 +302,27 @@ final class RemoteClient: Sendable {
         return answer.id
     }
 
+    /// Uploads a picture before its workspace or chat pane exists
+    /// (`POST /api/v2/uploads`), returning the opaque id attached to a
+    /// creation's first prompt.
+    func uploadImage(_ image: Data, bearer: String) async throws -> String {
+        struct Answer: Decodable { let id: String }
+        guard let url = URL(string: origin + "/api/v2/uploads") else { throw RemoteError.unreachable }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 45
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.upload(for: Self.tagged(request), from: image)
+        let answer: Answer = try decode(data, response)
+        return answer.id
+    }
+
+    /// The computer's open workspaces, chats, and pull requests.
+    func home(bearer: String) async throws -> Home {
+        try await send("GET", "/api/v2/home", bearer: bearer)
+    }
+
     /// The agents and folders a new workspace or chat may use.
     func newOptions(bearer: String) async throws -> NewOptions {
         try await send("GET", "/api/v2/new", bearer: bearer)
@@ -357,11 +378,63 @@ final class RemoteClient: Sendable {
         try await send("POST", "/api/v2/update", bearer: bearer)
     }
 
+    // MARK: Managed ACP Agents
+
+    /// Installed/missing ACP coding agents and auth status on this computer.
+    func computerAgents(bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("GET", "/api/v2/agents", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts installing a missing ACP agent on this computer.
+    func installComputerAgent(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/install", bearer: bearer, timeout: 15)
+    }
+
+    /// Starts a headless sign-in flow for an installed ACP agent on this computer.
+    func startComputerAgentAuth(_ agentID: String, methodID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/start",
+            body: StartAgentAuthRequest(methodID: methodID),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Submits an authorization code or API key to an active agent sign-in flow.
+    func submitComputerAgentAuth(_ agentID: String, code: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send(
+            "POST",
+            "/api/v2/agents/\(Self.segment(agentID))/auth/submit",
+            body: SubmitAgentAuthRequest(code: code),
+            bearer: bearer,
+            timeout: 15
+        )
+    }
+
+    /// Cancels an active agent sign-in flow on this computer.
+    func cancelComputerAgentAuth(_ agentID: String, bearer: String) async throws -> ManagedAgentsStatus {
+        try await send("POST", "/api/v2/agents/\(Self.segment(agentID))/auth/cancel", bearer: bearer, timeout: 15)
+    }
+
     // MARK: Load
 
     /// The computer's busy peaks over `range`. An older computer answers 404.
     func loadHistory(_ range: LoadHistory.Range, bearer: String) async throws -> LoadHistory {
         try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
+    }
+
+    // MARK: Provider Usage
+
+    /// Connected LLM providers and their plan usage windows on this computer.
+    /// An older computer answers 404.
+    func providerUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("GET", "/api/v2/usage", bearer: bearer, timeout: 30)
+    }
+
+    /// Asks this computer to refresh LLM provider usage now.
+    func refreshProviderUsage(bearer: String) async throws -> ProviderUsage {
+        try await send("POST", "/api/v2/usage/refresh", body: NoBody(), bearer: bearer, timeout: 30)
     }
 
     // MARK: Hosts
@@ -705,6 +778,12 @@ final class RemoteClient: Sendable {
         let _: EmptyAnswer = try await send("POST", "/api/relay", body: keys, bearer: bearer)
     }
 
+    /// Shares the private relays the person added on this phone, with
+    /// their listen tokens, whole; an empty list withdraws them.
+    func shareRelays(_ offer: PrivateRelayTokens.Offer, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("PUT", "/api/relay/shared", body: offer, bearer: bearer)
+    }
+
     /// What was said in this computer's chats; nil from a daemon that
     /// cannot search, so the phone's index answers instead.
     func search(_ query: String, bearer: String) async throws -> SearchAnswer? {
@@ -856,71 +935,5 @@ private final class UploadWatcher: NSObject, URLSessionTaskDelegate, Sendable {
     ) {
         guard totalBytesExpectedToSend > 0 else { return }
         report(Double(totalBytesSent) / Double(totalBytesExpectedToSend))
-    }
-}
-
-/// Bearer tokens per paired computer, kept until shortly before they
-/// expire. Callers that ask the same way at once share one signing round;
-/// a link that already found an address never waits behind a walk over
-/// the others, which can take ten seconds for each one that does not
-/// answer.
-actor Sessions {
-    private typealias Minted = (client: RemoteClient, token: String, expires: Date)
-    private var cached: [String: Minted] = [:]
-    /// Signing rounds under way, by computer and the addresses they try.
-    private var pending: [String: Task<Minted, Error>] = [:]
-    /// The address each computer last signed at, tried first next time.
-    private var reached: [String: String] = [:]
-
-    /// A token from the first of the computer's addresses that answers,
-    /// trying the last one that did first, then `fallback`: its relay
-    /// proxy's, for a computer the phone may reach only through a relay.
-    func session(for computer: Computer, fallback: [String] = []) async throws -> (client: RemoteClient, token: String) {
-        let origins = computer.sessionOrigins(last: reached[computer.device], fallback: fallback)
-        let minted = try await mint(computer, at: origins, round: computer.device)
-        return (minted.client, minted.token)
-    }
-
-    /// A token from `origin` alone, for a link that already raced the
-    /// addresses; reuses a fresh one from any address.
-    func token(for computer: Computer, at origin: String) async throws -> String {
-        try await mint(computer, at: [origin], round: "\(computer.device) \(origin)").token
-    }
-
-    func forget(_ computer: Computer) {
-        cached[computer.device] = nil
-    }
-
-    private func mint(_ computer: Computer, at origins: [String], round: String) async throws -> Minted {
-        if let hit = cached[computer.device], hit.expires > Date().addingTimeInterval(60) {
-            return hit
-        }
-        if let running = pending[round] {
-            return try await running.value
-        }
-        let task = Task { try await Self.sign(computer, at: origins) }
-        pending[round] = task
-        defer { pending[round] = nil }
-        let minted = try await task.value
-        cached[computer.device] = minted
-        reached[computer.device] = minted.client.origin
-        return minted
-    }
-
-    private static func sign(_ computer: Computer, at origins: [String]) async throws -> Minted {
-        let key = try DeviceKey(kind: computer.keyKind, data: computer.keyData)
-        var lastError: Error = RemoteError.unreachable
-        for origin in origins {
-            let client = RemoteClient(origin: origin, fingerprint: computer.fingerprint)
-            do {
-                let session = try await client.startSession(device: computer.device, key: key)
-                return (client, session.token, Date(timeIntervalSince1970: Double(session.expiresMs) / 1000))
-            } catch LinkError.unauthorized {
-                throw LinkError.unauthorized
-            } catch {
-                lastError = error
-            }
-        }
-        throw lastError
     }
 }

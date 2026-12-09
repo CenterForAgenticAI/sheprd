@@ -9,7 +9,7 @@
 //! Diagrams are drawn by the view from their charts, kept here by the same
 //! identity ([`super::diagram`]).
 
-use super::rich::MathMode;
+use super::rich::{MathMode, Scale};
 use crate::config::{FontConfig, Theme};
 use base64::Engine as _;
 use gpui::RenderImage;
@@ -90,6 +90,7 @@ pub(crate) enum Source {
     Math {
         source: Arc<str>,
         mode: MathMode,
+        scale: Scale,
     },
     /// A picture on the web, asked for by the user.
     Remote(crate::browser::WebUrl),
@@ -193,7 +194,7 @@ pub(crate) struct Job {
 enum Work {
     Image(Image),
     Code(String, Arc<str>),
-    Math(Arc<str>, MathMode, Arc<MathStyle>),
+    Math(Arc<str>, MathMode, Scale, Arc<MathStyle>),
     Remote(crate::browser::WebUrl),
     Thumbnail(crate::window::FileLink, Option<thumbnail::Preview>),
 }
@@ -206,8 +207,8 @@ impl Job {
             Work::Code(language, source) => {
                 Ok(Output::Code(super::rich::highlight(&language, &source)))
             }
-            Work::Math(source, mode, style) => catch_unwind(AssertUnwindSafe(|| {
-                super::rich::draw_math(&source, mode, style.size, style.text)
+            Work::Math(source, mode, scale, style) => catch_unwind(AssertUnwindSafe(|| {
+                super::rich::draw_math(&source, mode, style.size * scale.factor(), style.text)
             }))
             .unwrap_or(Err(Error::Panicked))
             .map(Output::Image),
@@ -555,9 +556,17 @@ impl Visuals {
                     continue;
                 }
                 let work = match item.source.take() {
-                    Some(Source::Math { source, mode }) => {
-                        let work = Work::Math(source.clone(), mode, style.clone());
-                        item.source = Some(Source::Math { source, mode });
+                    Some(Source::Math {
+                        source,
+                        mode,
+                        scale,
+                    }) => {
+                        let work = Work::Math(source.clone(), mode, scale, style.clone());
+                        item.source = Some(Source::Math {
+                            source,
+                            mode,
+                            scale,
+                        });
                         work
                     }
                     Some(Source::Code { language, source }) => Work::Code(language, source),

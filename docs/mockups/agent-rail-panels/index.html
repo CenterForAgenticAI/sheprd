@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sheprd · Flexible ACP Right Sidebar — Design Mockups</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="page">
+
+  <!-- ───────────── Hero ───────────── -->
+  <header class="hero">
+    <div class="eyebrow">DESIGN MOCKUPS · ACP CHAT · FLEXIBLE RIGHT SIDEBAR</div>
+    <div class="title-row">
+      <h1>Always-available, multi-source ACP right sidebar</h1>
+      <div class="head-actions">
+        <button class="btn" id="theme-toggle" type="button">◐ Light / Dark</button>
+      </div>
+    </div>
+    <p class="lede">
+      Reimagines the ACP right pane (<code>chat-rail</code>) as a first-class, always-toggleable context sidebar fed by
+      <b>three producers</b> sharing one calm component library:
+      <b>Built-in GitHub &amp; Session data</b> (commits, review comments, CI checks, TODO, shells, changed files),
+      <b>Studio / Luau mods</b> (e.g. <b>Greptile</b> confidence score &amp; findings), and
+      <b>Live ACP agents</b> (progress bars, checklists, metric grids, item lists, and safe actions via MCP).
+    </p>
+    <nav class="nav-pills" aria-label="Sections">
+      <a href="#playground">01 · Interactive ACP window</a>
+      <a href="#variants">02 · Placement variants (A / B / C)</a>
+      <a href="#catalog">03 · Component &amp; layout catalog</a>
+      <a href="#architecture">04 · Multi-source architecture</a>
+    </nav>
+  </header>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       01 · INTERACTIVE ACP CHAT + RIGHT SIDEBAR PLAYGROUND
+       ═══════════════════════════════════════════════════════════ -->
+  <section class="section" id="playground">
+    <div class="sec-head">
+      <div class="sec-head-left">
+        <span class="sec-num">01</span>
+        <h2>Interactive ACP Chat &amp; Right Sidebar</h2>
+      </div>
+      <p class="sec-sub">
+        Try <b>dragging any section title</b> (GitHub, Greptile, QA &amp; Verification, Shells…) to reorder the sidebar live, toggling <b>◫</b> in the chat header (even in <b>Empty / Fresh chat</b>!), clicking <b>⚙ Sections</b> to show/hide or reset order, ticking checkboxes, or hitting <b>↻ Simulate update</b>.
+      </p>
+    </div>
+
+    <div class="controls-bar">
+      <div class="ctl-group">
+        <span class="ctl-label">Layout</span>
+        <div class="seg" role="group" aria-label="Placement variant">
+          <button type="button" class="active" data-variant-pick="A">A · Unified sections</button>
+          <button type="button" data-variant-pick="B">B · Insights | Work tabs</button>
+          <button type="button" data-variant-pick="C">C · Cards + Session</button>
+        </div>
+      </div>
+
+      <div class="ctl-group">
+        <span class="ctl-label">Scenario</span>
+        <div class="seg" role="group" aria-label="Scenario">
+          <button type="button" class="active" data-scenario-pick="full">GitHub + Greptile + Agent</button>
+          <button type="button" data-scenario-pick="empty">Empty / Fresh chat</button>
+          <button type="button" data-scenario-pick="benchmark">Perf benchmark</button>
+          <button type="button" data-scenario-pick="pipeline">Live migration</button>
+        </div>
+      </div>
+
+      <div class="width-ctl">
+        <span class="ctl-label">Width</span>
+        <input id="rail-width" type="range" min="248" max="400" value="312">
+        <span class="width-val" id="rail-width-val">312px</span>
+      </div>
+    </div>
+
+    <!-- Simulated Sheprd Window (matches real chat header chrome) -->
+    <div class="sheprd-window">
+      <div class="win-titlebar">
+        <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="win-tab">
+          <span class="dot-live" id="win-live-dot"></span>
+          <span id="win-tab-title">feat(rail): flexible right sidebar</span>
+        </div>
+        <div class="win-bar-right">
+          <span>worktree-brave-valley-1638</span>
+        </div>
+      </div>
+
+      <div class="win-body">
+        <!-- Left: Conversation -->
+        <div class="chat-col">
+          <div class="chat-header">
+            <span class="agent-badge">▲ <span id="chat-agent-name">Antigravity</span></span>
+            <span class="chat-status" id="chat-status-text">Working 10s</span>
+            <div class="chat-header-actions">
+              <button type="button" class="sim-btn" id="sim-tick-btn">↻ Simulate update</button>
+              <span style="color:var(--muted);font-size:11.5px">Share · Timeline</span>
+              <button type="button" class="rail-toggle-btn active" id="toggle-rail-btn" title="Show/hide right sidebar (always available)">◫</button>
+            </div>
+          </div>
+
+          <div class="chat-stream" id="chat-stream"></div>
+
+          <div class="chat-composer">
+            <div class="composer-draft-banner" id="draft-banner">
+              <span id="draft-banner-text">Drafted from sidebar</span>
+              <button type="button" id="draft-clear" style="font-weight:600">Clear</button>
+            </div>
+            <textarea class="composer-input" id="composer-input" rows="2" placeholder="Message the agent — clicking a GitHub thread, Greptile finding, or rail action drafts here..."></textarea>
+            <div class="composer-bar">
+              <span class="composer-chip">+ Attach</span>
+              <span class="composer-chip">✓ Auto-accepting</span>
+              <span style="margin-left:4px">Producers: <code>github</code> · <code>greptile</code> · <code>sheprd-rail</code></span>
+              <button type="button" class="send-circle" data-toast="Sent message to agent (mock)">↑</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Resize handle -->
+        <div class="rail-resize-grip" id="rail-grip" title="Use the Width slider above to test widths"></div>
+
+        <!-- Right: Flexible Context Sidebar -->
+        <aside class="chat-rail" id="chat-rail" aria-label="Chat right sidebar">
+          <div class="rail-topbar" id="rail-topbar"></div>
+          <div class="rail-tabs-bar" id="rail-tabs-bar" style="display:none"></div>
+          <div class="rail-scroll" id="rail-scroll"></div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       02 · PLACEMENT VARIANTS COMPARED
+       ═══════════════════════════════════════════════════════════ -->
+  <section class="section" id="variants">
+    <div class="sec-head">
+      <div class="sec-head-left">
+        <span class="sec-num">02</span>
+        <h2>How GitHub, Greptile (Studio), Agent panels &amp; Shells coexist</h2>
+      </div>
+      <p class="sec-sub">Click any card to preview it live in the window above. All three keep <code>◫</code> always toggleable and include the <code>⚙ Sections</code> filter.</p>
+    </div>
+
+    <div class="variant-grid">
+      <article class="v-card active" data-variant-pick="A">
+        <div class="v-card-head">
+          <span class="v-letter">A</span>
+          <h3>Unified Sections</h3>
+          <span class="badge accent" style="margin-left:auto">Recommended</span>
+        </div>
+        <p>GitHub, Greptile (mod), Agent panels, TODO, Shells, and Changed share one calm hairline-separated vertical flow with subtle <code>mod</code> / <code>agent</code> provenance tags.</p>
+        <ul class="v-pros">
+          <li>Matches Sheprd's light &amp; dark quiet aesthetic from your screenshot.</li>
+          <li>Zero tab-hunting: PR stats, Greptile 4/5, QA checks &amp; Shells visible together.</li>
+          <li>Every section folds to 1 line and can be toggled in <code>⚙ Sections</code>.</li>
+        </ul>
+      </article>
+
+      <article class="v-card" data-variant-pick="B">
+        <div class="v-card-head">
+          <span class="v-letter">B</span>
+          <h3>Segmented Tabs (Insights | Work)</h3>
+        </div>
+        <p>Splits high-signal context (GitHub PR, Greptile, Agent panels) from execution noise (TODO, Shells, Subagents, Changed files).</p>
+        <ul class="v-pros">
+          <li>Best when many mods + agent panels run simultaneously.</li>
+          <li>Badge pulses when an agent or Greptile updates while viewing <i>Work</i>.</li>
+          <li>Tradeoff: requires switching tabs to see Shells beside Greptile.</li>
+        </ul>
+      </article>
+
+      <article class="v-card" data-variant-pick="C">
+        <div class="v-card-head">
+          <span class="v-letter">C</span>
+          <h3>Raised Cards + Session List</h3>
+        </div>
+        <p>GitHub, Greptile, and Agent panels render as raised cards above the flat hairline list for TODO, Shells, and Changed files.</p>
+        <ul class="v-pros">
+          <li>Strongest visual hierarchy for rich dashboards (stat strips, score bars, grids).</li>
+          <li>Separates rich interactive widgets from ephemeral tool/shell lists.</li>
+          <li>Tradeoff: slightly tighter inner width below ~260px.</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       03 · FULL COMPONENT & LAYOUT CATALOG
+       ═══════════════════════════════════════════════════════════ -->
+  <section class="section" id="catalog">
+    <div class="sec-head">
+      <div class="sec-head-left">
+        <span class="sec-num">03</span>
+        <h2>Shared Component &amp; Layout Catalog</h2>
+      </div>
+      <p class="sec-sub">
+        One declarative vocabulary shared by <b>Built-in GitHub</b>, <b>Studio / Luau mods (Greptile)</b>, and <b>ACP Agent MCP panels</b>. Styled strictly with Sheprd theme tokens — click any control to try it or click <code>{ } JSON</code> to inspect the payload.
+      </p>
+    </div>
+
+    <div class="catalog-grid" id="catalog-grid"></div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════════════
+       04 · MULTI-SOURCE ARCHITECTURE
+       ═══════════════════════════════════════════════════════════ -->
+  <section class="section" id="architecture">
+    <div class="sec-head">
+      <div class="sec-head-left">
+        <span class="sec-num">04</span>
+        <h2>Flexible multi-source architecture (Core + Studio Mods + Agent MCP)</h2>
+      </div>
+      <p class="sec-sub">
+        Designed so your Studio agent adding Greptile, built-in GitHub enrichment, and ACP agents all plug into the same right-pane section registry without fighting over layout or duplicating renderers.
+      </p>
+    </div>
+
+    <div class="api-grid">
+      <div class="api-box">
+        <h3>Unified Section Contract (MCP + Luau Studio + Core)</h3>
+        <p>Every producer emits the same typed <code>RailPanel</code> structure addressed by stable <code>id</code>, optional <code>slot</code> (<code>context</code> / <code>review</code> / <code>agent</code> / <code>work</code>), and priority:</p>
+<pre class="code-block"><span class="c">// 1. Built-in GitHub provider (crates/sheprd-github -> rail)</span>
+{ <span class="k">"id"</span>: <span class="s">"github-pr"</span>, <span class="k">"slot"</span>: <span class="s">"context"</span>, <span class="k">"source"</span>: <span class="s">"builtin"</span>,
+  <span class="k">"body"</span>: [{ <span class="k">"type"</span>: <span class="s">"stat_strip"</span>, <span class="k">"items"</span>: [
+    { <span class="k">"icon"</span>: <span class="s">"commit"</span>,  <span class="k">"label"</span>: <span class="s">"14 commits"</span> },
+    { <span class="k">"icon"</span>: <span class="s">"comment"</span>, <span class="k">"label"</span>: <span class="s">"9 (2 open)"</span>, <span class="k">"tone"</span>: <span class="s">"warning"</span> },
+    { <span class="k">"icon"</span>: <span class="s">"check"</span>,   <span class="k">"label"</span>: <span class="s">"11/12 CI"</span>,   <span class="k">"tone"</span>: <span class="s">"accent"</span> }
+  ]}]}
+
+<span class="c">// 2. Studio / Luau Mod (e.g. Greptile mod via chat-rail / mods)</span>
+{ <span class="k">"id"</span>: <span class="s">"greptile"</span>, <span class="k">"slot"</span>: <span class="s">"review"</span>, <span class="k">"source"</span>: <span class="s">"mod"</span>,
+  <span class="k">"badge"</span>: { <span class="k">"text"</span>: <span class="s">"4/5"</span>, <span class="k">"tone"</span>: <span class="s">"warning"</span> },
+  <span class="k">"body"</span>: [
+    { <span class="k">"type"</span>: <span class="s">"score"</span>, <span class="k">"value"</span>: <span class="n">4</span>, <span class="k">"max"</span>: <span class="n">5</span>, <span class="k">"hint"</span>: <span class="s">"1 P1 · 1 P2"</span> },
+    { <span class="k">"type"</span>: <span class="s">"list"</span>, <span class="k">"items"</span>: [ ... ] }
+  ]}
+
+<span class="c">// 3. ACP Agent MCP tools (sheprd-rail alongside sheprd-thread)</span>
+<span class="k">rail_upsert</span>({ <span class="k">"id"</span>: <span class="s">"release-qa"</span>, <span class="k">"title"</span>: <span class="s">"QA"</span>, <span class="k">"body"</span>: [...] })
+<span class="k">rail_patch</span>({ <span class="k">"id"</span>: <span class="s">"release-qa"</span>, <span class="k">"set"</span>: { <span class="k">"prog.value"</span>: <span class="n">4</span> } })
+<span class="k">rail_state</span>({ <span class="k">"id"</span>: <span class="s">"release-qa"</span> }) <span class="c">// reads user-checked boxes</span>
+<span class="k">rail_remove</span>({ <span class="k">"id"</span>: <span class="s">"release-qa"</span> })</pre>
+      </div>
+
+      <div class="api-box">
+        <h3>Key Behavioral Changes to Existing Code</h3>
+        <div class="flow-steps">
+          <div class="flow-step">
+            <span class="flow-num">1</span>
+            <div>
+              <b>Always-available toggle (fix hidden rail bug)</b>
+              <span>Remove the <code>chat_rail_has_view()</code> gate in <code>rail.rs</code> so the <code>◫</code> button always appears when the pane fits (&ge;640px). Default open preference is persisted; an empty chat renders worktree/branch context or a calm empty state.</span>
+            </div>
+          </div>
+          <div class="flow-step">
+            <span class="flow-num">2</span>
+            <div>
+              <b>Enrich GitHub PR &amp; worktree data in the rail</b>
+              <span>Extend <code>ChatPullRequest</code> / <code>pr_cache</code> snapshot with <code>commits</code>, <code>comments_total</code>, <code>comments_unresolved</code>, <code>ci_passed/total</code>, <code>additions/deletions</code>, and <code>branch</code> — plus show branch-only status before a PR exists.</span>
+            </div>
+          </div>
+          <div class="flow-step">
+            <span class="flow-num">3</span>
+            <div>
+              <b>Composable multi-mod slot support (Greptile + future mods)</b>
+              <span>Instead of only one monolithic <code>chat-rail</code> Luau script replacing everything, allow mods (and Moonframe Studio panels) to contribute named sections to the rail alongside built-in &amp; MCP sections.</span>
+            </div>
+          </div>
+          <div class="flow-step">
+            <span class="flow-num">4</span>
+            <div>
+              <b>Drag-and-drop section ordering + persisted config</b>
+              <span>Grabbing any section title uses GPUI's native <code>on_drag</code> / <code>drag_over</code> / <code>on_drop</code> with a 2px accent drop indicator; order persists in user config (e.g. <code>rail_order = ["github", "mod:greptile", "agent", "plan", "shells", "changed"]</code>) with one-click reset.</span>
+            </div>
+          </div>
+          <div class="flow-step">
+            <span class="flow-num">5</span>
+            <div>
+              <b>Protocol sync + strict bounds</b>
+              <span>Add <code>RailPanel</code> + <code>Change::RailPanel*</code> to <code>sheprd-chat-protocol</code> (default-serde for backwards compatibility, syncing Desktop &amp; iOS Remote), capped at 8 agent panels, 48 components/panel, <code>https://</code> links only, and composer-safe actions.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="scenarios.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

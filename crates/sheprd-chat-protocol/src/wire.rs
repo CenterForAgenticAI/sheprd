@@ -19,9 +19,12 @@ pub const VERSION: u32 = 1;
 /// 8 is history pagination: `Command::LoadHistory` and
 /// `ServerMessage::History`, 9 is interactive agent sign-in: `Change::Auth`,
 /// `Transcript::auth`, `Command::StartAuth`, `Command::SubmitAuthCode`, and
-/// `Command::CancelAuth`. A program sends a client of an earlier revision
+/// `Command::CancelAuth`, 10 is agent-authored right-sidebar panels:
+/// `Transcript::rail_panels`, `Change::RailPanelUpsert`,
+/// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
+/// `Command::RemoveRailPanel`. A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 9;
+pub const REVISION: u32 = 10;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -170,6 +173,16 @@ pub enum Command {
     SetAgent {
         agent: Agent,
     },
+    /// Switches the chat to another built-in agent, optionally scheduling the
+    /// switch for when the current turn ends (`when_idle`) and/or selecting
+    /// `model` (by id or display name) once the session is ready.
+    SwitchAgent {
+        agent: Agent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        when_idle: bool,
+    },
     /// Lists a pull request the agent worked on, by its GitHub address, as
     /// `sheprd chat pr add` asks for one changed without `gh`.
     AddPullRequest {
@@ -201,6 +214,14 @@ pub enum Command {
     },
     /// Cancels an in-flight agent sign-in flow (revision 9).
     CancelAuth,
+    /// Adds or replaces an agent-authored panel in the chat right sidebar (revision 10).
+    UpsertRailPanel {
+        panel: Box<crate::RailPanel>,
+    },
+    /// Removes an agent-authored panel from the chat right sidebar by id (revision 10).
+    RemoveRailPanel {
+        id: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -292,6 +313,10 @@ pub enum Rejection {
     InvalidPullRequest,
     #[error("the chat already lists {} pull requests", crate::MAX_PULL_REQUESTS)]
     TooManyPullRequests,
+    #[error("the rail panel is malformed or exceeds size and component limits")]
+    InvalidRailPanel,
+    #[error("the chat already keeps {} rail panels", crate::MAX_RAIL_PANELS)]
+    TooManyRailPanels,
     /// The person declined the guest's prompt.
     #[error("the person declined the guest's prompt")]
     Denied,

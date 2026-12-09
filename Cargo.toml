@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/embed-resource", "crates/sheprd-*"]
-# Plain workspace builds omit the opt-in tmux adapter.
-default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-launcher", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
+# Plain workspace builds omit opt-in adapters (tmux, rex).
+default-members = ["crates/embed-resource", "crates/sheprd-acp", "crates/sheprd-apns", "crates/sheprd-automate", "crates/sheprd-automation", "crates/sheprd-backend", "crates/sheprd-chat-protocol", "crates/sheprd-client", "crates/sheprd-commands", "crates/sheprd-control-protocol", "crates/sheprd-core-client", "crates/sheprd-credentials", "crates/sheprd-demo", "crates/sheprd-diagnostics", "crates/sheprd-fleet-ffi", "crates/sheprd-github", "crates/sheprd-gpui", "crates/sheprd-greptile", "crates/sheprd-launcher", "crates/sheprd-i18n", "crates/sheprd-luau", "crates/sheprd-mcp", "crates/sheprd-memory", "crates/sheprd-mods", "crates/sheprd-nearby", "crates/sheprd-notify", "crates/sheprd-orchestrator", "crates/sheprd-protocol", "crates/sheprd-push-relay", "crates/sheprd-relay", "crates/sheprd-relay-agent", "crates/sheprd-relay-directory", "crates/sheprd-remote", "crates/sheprd-remote-control", "crates/sheprd-session", "crates/sheprd-t3", "crates/sheprd-terminal", "crates/sheprd-traces", "crates/sheprd-tunnel", "crates/sheprd-updater", "crates/sheprd-usage", "crates/sheprd-vcs"]
 resolver = "2"
 
 [workspace.package]
@@ -42,9 +42,9 @@ pulldown-cmark       = { default-features = false, features = ["html"], version 
 # The remote control pairing QR, drawn as quads; no image or SVG renderer.
 qrcode               = { default-features = false, version = "0.14.1" }
 # Native chat math: the engine exposes baseline metrics and bounds before rasterization.
-ratex-layout         = "=0.1.15"
+ratex-layout         = "=0.1.16"
 ratex-parser         = "=0.1.16"
-ratex-render         = { features = ["embed-fonts"], version = "=0.1.15" }
+ratex-render         = { features = ["embed-fonts"], version = "=0.1.16" }
 ratex-types          = "=0.1.16"
 # User-written link-handler patterns; already in the lockfile through other crates.
 regex                = "1.13"
@@ -120,6 +120,7 @@ sheprd-credentials    = { path = "crates/sheprd-credentials" }
 sheprd-demo           = { path = "crates/sheprd-demo" }
 sheprd-diagnostics    = { path = "crates/sheprd-diagnostics" }
 sheprd-github         = { path = "crates/sheprd-github" }
+sheprd-greptile       = { path = "crates/sheprd-greptile" }
 sheprd-i18n           = { path = "crates/sheprd-i18n" }
 sheprd-luau           = { path = "crates/sheprd-luau" }
 sheprd-mcp            = { path = "crates/sheprd-mcp" }
@@ -134,6 +135,7 @@ sheprd-relay          = { default-features = false, path = "crates/sheprd-relay"
 sheprd-relay-agent    = { default-features = false, path = "crates/sheprd-relay-agent" }
 sheprd-relay-directory = { path = "crates/sheprd-relay-directory" }
 sheprd-remote-control         = { default-features = false, path = "crates/sheprd-remote-control" }
+sheprd-rex            = { path = "crates/sheprd-rex" }
 sheprd-session        = { path = "crates/sheprd-session" }
 sheprd-t3             = { path = "crates/sheprd-t3" }
 sheprd-terminal       = { path = "crates/sheprd-terminal" }
@@ -307,6 +309,15 @@ zeroize              = "=1.9.2"
 # `CARGO_PROFILE_DEV_DEBUG=full` for a debugger session that needs locals.
 [profile.dev]
 debug = "line-tables-only"
+
+# Strip symbol tables from release executables so distributed packages and
+# updater archives stay comfortably below installed updaters' 256 MiB cap.
+[profile.release]
+strip = "symbols"
+
+# Apple strip can misalign host proc-macro dylibs during cross-compilation.
+[profile.release.build-override]
+strip = "none"
 
 [patch.crates-io]
 # GPUI still uses the 0.26 adapter; AccessKit #835 backported to it until GPUI

@@ -77,6 +77,7 @@ import org.sheprd.model.ComputerTags
 import org.sheprd.model.HomeRow
 import org.sheprd.model.PaneKey
 import org.sheprd.model.RowLines
+import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
@@ -601,7 +602,18 @@ fun HomeScreen(
                                     }
                                 },
                             ) { idx, row ->
-                                val groupedByWorkspace = settings.agentSort == AgentSort.WORKSPACE && !row.favorite
+                                val placeVisibility = RowText.placeVisibility(
+                                    sort = settings.agentSort,
+                                    machineCount = state.machines.size,
+                                    filteredByDevice = selectedDevice != null,
+                                )
+                                val inStarred = section.id == "starred"
+                                val showsWorkspace = inStarred || placeVisibility.showsWorkspace
+                                val showsComputer = if (inStarred) {
+                                    selectedDevice == null && state.machines.size > 1
+                                } else {
+                                    placeVisibility.showsComputer
+                                }
                                 val prevRegular = idx > 0 && !(rows[idx - 1] is HomeRow.Chat && (rows[idx - 1] as HomeRow.Chat).item.question != null)
                                 val nextRegular = idx < rows.lastIndex && !(rows[idx + 1] is HomeRow.Chat && (rows[idx + 1] as HomeRow.Chat).item.question != null)
                                 val position = when {
@@ -626,12 +638,14 @@ fun HomeScreen(
                                                     onAnswerQuestion = { answers ->
                                                         fleet.sendChatCommand(row.item.key, ChatCommand.AnswerQuestion(question.id, answers))
                                                     },
+                                                    showsComputer = showsComputer,
                                                 )
                                             }
                                         } else {
                                             ChatListCard(
                                                 item = row.item,
-                                                showsPlace = !groupedByWorkspace,
+                                                showsComputer = showsComputer,
+                                                showsWorkspace = showsWorkspace,
                                                 position = position,
                                                 titleLines = RowLines.clamp(settings.titleLines),
                                                 detailLines = RowLines.clamp(settings.detailLines),
@@ -645,9 +659,11 @@ fun HomeScreen(
                                     }
 
                                     is HomeRow.AgentTerminal -> {
+                                        val favPane = row.item.agent?.pane
                                         AgentTerminalCard(
                                             item = row.item,
-                                            showsPlace = !groupedByWorkspace,
+                                            showsComputer = showsComputer,
+                                            showsWorkspace = showsWorkspace,
                                             position = position,
                                             titleLines = RowLines.clamp(settings.titleLines),
                                             detailLines = RowLines.clamp(settings.detailLines),
@@ -657,6 +673,10 @@ fun HomeScreen(
                                                 if (row.item.opensAsChat) onOpenChat(key, row.item.title)
                                                 else onOpenTerm(key, row.item.title)
                                             },
+                                            onToggleFavorite = favPane?.let { pane ->
+                                                { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
+                                            },
+                                            onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
                                         )
                                     }
                                 }

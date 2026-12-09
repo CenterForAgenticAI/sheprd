@@ -22,9 +22,11 @@ mod notices;
 mod origin;
 mod pull_requests;
 mod questions;
+mod rail;
 mod revisions;
 mod sent_notes;
 mod settings;
+mod switch;
 mod threads;
 mod wire;
 

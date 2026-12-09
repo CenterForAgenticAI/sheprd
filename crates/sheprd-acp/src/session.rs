@@ -251,8 +251,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// Active interactive sign-in subprocess or API-key flow.
     auth_runner: Option<crate::agent_auth::AuthRunner>,
     briefs: briefs::Briefs,
-    /// When to say the agent waits on a browser sign-in, if it still does.
-    explain_sign_in_at: Option<std::time::Instant>,
+    /// Interactive browser sign-in wait and completion feedback state.
+    sign_in: sign_in::State,
     /// Whether this harness advertised `loadSession` in `initialize`.
     can_load_session: bool,
     /// Whether this harness takes prompts into a running turn.
@@ -298,6 +298,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     next_request: i64,
     outbox: rpc::Outbox,
     pending: HashMap<i64, Pending>,
+    pending_model: Option<String>,
+    pending_switch: Option<harness::PendingSwitch>,
     picks: picks::Picks,
     pictures: pictures::Pictures,
     projector: Projector,
@@ -410,7 +412,7 @@ impl<R: FnMut(Update)> Session<R> {
             auth_methods: Vec::new(),
             auth_runner: None,
             briefs: briefs::Briefs::default(),
-            explain_sign_in_at: None,
+            sign_in: sign_in::State::Idle,
             can_load_session: false,
             can_steer: false,
             commands: pull_requests::Commands::default(),
@@ -435,6 +437,8 @@ impl<R: FnMut(Update)> Session<R> {
             next_request: 0,
             outbox,
             pending: HashMap::new(),
+            pending_model: None,
+            pending_switch: None,
             picks: picks::Picks::default(),
             pictures: pictures::Pictures::default(),
             projector,
@@ -532,7 +536,7 @@ impl<R: FnMut(Update)> Session<R> {
             .next_deadline(self.antigravity_quiet_after_reply());
         watchdog
             .into_iter()
-            .chain(self.explain_sign_in_at)
+            .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
             .min()
     }
@@ -871,7 +875,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The session cannot continue: say why, and stop taking prompts.
     fn fail(&mut self, message: &str) {
-        self.explain_sign_in_at = None;
+        self.cancel_sign_in();
         let notice = self
             .projector
             .notice(sheprd_chat_protocol::NoticeLevel::Error, message);

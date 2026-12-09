@@ -62,6 +62,7 @@ import org.sheprd.model.NewSources
 import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
+import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
@@ -130,6 +131,12 @@ class FleetController(
         sessionProvider = { device -> sessionFor(device) },
         onComputerLinked = { addComputer(it) },
         onUpdateComputer = { device, transform -> updateComputer(device, transform) },
+    )
+
+    private val shortcutSync = ShortcutSyncCoordinator(
+        scope = scope,
+        repository = repository,
+        sessionFor = { device -> sessionFor(device) },
     )
 
     private val hostLinks = HostLinksCoordinator(
@@ -342,6 +349,7 @@ class FleetController(
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
+        shortcutSync.offline(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         _state.update { st ->
@@ -408,6 +416,7 @@ class FleetController(
     /** Lets [device]'s agents drive this app (`sheprd phone`), or stops them. */
     fun setAgentsAllowed(device: String, allowed: Boolean) {
         updateComputer(device) { it.copy(agentsOff = !allowed) }
+        if (!allowed) driver.stopGuiding(device)
         activeLinks[device]?.send(LiveRequest.AgentControl(allowed))
     }
 
@@ -676,6 +685,18 @@ class FleetController(
         }
     }
 
+    suspend fun fetchHome(device: String): Result<Home> {
+        if (DemoData.owns(device)) {
+            val demoHome = _state.value.machines.firstOrNull { it.computer.device == device }?.home
+            return if (demoHome != null) Result.success(demoHome)
+            else Result.failure(IllegalStateException("Demo home unavailable"))
+        }
+        return runCatching {
+            val (client, bearer) = sessionFor(device)
+            client.getHome(bearer)
+        }
+    }
+
     suspend fun newSources(device: String, cwd: String): NewSources? {
         if (DemoData.owns(device)) return NewSources(branches = listOf("main", "feat/chart-legend"))
         return runCatching {
@@ -700,6 +721,74 @@ class FleetController(
             if (req.opens != "shell") recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
         }
+    }
+
+    suspend fun startWorktreeFromShare(
+        device: String,
+        req: NewWorkspaceRequest,
+        images: List<ByteArray>,
+        onStep: (String) -> Unit = {},
+    ): Result<Unit> =
+        if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
+            val (client, bearer) = sessionFor(device)
+            val ids = images.map { client.uploadImage(it, bearer) }
+            val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
+            val expectsPrompt = built.prompt.isNotBlank() || ids.isNotEmpty()
+            val created = try {
+                val accepted = client.startCreation(built, bearer)
+                onStep(accepted.step)
+                awaitCreation(client, bearer, accepted.id, onStep)
+            } catch (e: org.sheprd.remote.net.RemoteStatusException) {
+                if (e.statusCode == 404) client.createWorkspace(built, bearer) else throw e
+            }
+            if (expectsPrompt && !created.prompted) {
+                throw IllegalStateException(
+                    "Worktree was created, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+                )
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun startChatInWorktreeFromShare(
+        device: String,
+        workspaceId: String,
+        req: NewChatRequest,
+        images: List<ByteArray>,
+    ): Result<Unit> =
+        if (DemoData.owns(device)) Result.failure(IllegalStateException("Demo mode")) else runCatching {
+            val (client, bearer) = sessionFor(device)
+            val ids = images.map { client.uploadImage(it, bearer) }
+            val built = if (ids.isEmpty()) req else req.copy(attachments = ids)
+            val expectsPrompt = built.prompt.isNotBlank() || ids.isNotEmpty()
+            val created = client.startChat(built, workspaceId, bearer)
+            if (expectsPrompt && !created.prompted) {
+                throw IllegalStateException(
+                    "Chat opened in the worktree, but the agent did not receive the prompt or settings. Open it in Sheprd to retry."
+                )
+            }
+        }.onFailure { if (it is CancellationException) throw it }
+
+    private suspend fun awaitCreation(
+        client: RemoteClient,
+        bearer: String,
+        id: String,
+        onStep: (String) -> Unit,
+    ): org.sheprd.model.Created {
+        val deadlineMs = System.currentTimeMillis() + 90_000L
+        var lastStep: String? = null
+        while (System.currentTimeMillis() < deadlineMs) {
+            val status = client.creationStatus(id, bearer)
+            if (status.step != lastStep) {
+                lastStep = status.step
+                onStep(status.step)
+            }
+            when (status.step) {
+                "done" -> return status.created
+                    ?: throw IllegalStateException("Worktree creation finished without workspace details.")
+                "failed" -> throw IllegalStateException(status.error ?: "Worktree creation failed.")
+                else -> delay(500L)
+            }
+        }
+        throw IllegalStateException("Timed out waiting for the worktree and agent to start.")
     }
 
     suspend fun startChat(device: String, workspaceId: String, req: NewChatRequest): Result<PaneKey?> {
@@ -828,6 +917,37 @@ class FleetController(
         return runCatching { github.fetchPullDetail(token, host, owner, repo, number) }
     }
 
+    suspend fun loadProviderUsage(device: String, forceRefresh: Boolean = false): Result<ProviderUsage> = runCatching {
+        if (_state.value.demoMode) return@runCatching org.sheprd.model.DemoProviderUsage.forDevice(device) ?: ProviderUsage()
+        val (client, bearer) = sessionFor(device)
+        if (forceRefresh) client.refreshProviderUsage(bearer) else client.providerUsage(bearer)
+    }
+
+    suspend fun loadComputerAgents(device: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.computerAgents(bearer)
+    }
+
+    suspend fun installComputerAgent(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.installComputerAgent(agentId, bearer)
+    }
+
+    suspend fun startComputerAgentAuth(device: String, agentId: String, methodId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.startComputerAgentAuth(agentId, methodId, bearer)
+    }
+
+    suspend fun submitComputerAgentAuth(device: String, agentId: String, code: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.submitComputerAgentAuth(agentId, code, bearer)
+    }
+
+    suspend fun cancelComputerAgentAuth(device: String, agentId: String): Result<org.sheprd.model.ManagedAgentsStatus> = runCatching {
+        val (client, bearer) = sessionFor(device)
+        client.cancelComputerAgentAuth(agentId, bearer)
+    }
+
     fun refreshIssues(
         states: Set<IssueFilter.State> = IssueFilter.openStates,
         contributedOnly: Boolean = true,
@@ -900,7 +1020,6 @@ class FleetController(
         }
         return runCatching { github.setReaction(token, host, subjectId, content, add) }
     }
-
     fun clearCache() {
         repository.clearCache()
         _state.update { it.copy(notice = "Cache cleared") }
@@ -945,6 +1064,9 @@ class FleetController(
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
+        if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
+            shortcutSync.offline(device)
+        }
         if (before != null && before.status != status) {
             driver.logStatus(before.computer, status, origin, diagnostic, attempts.state.value[device])
         }
@@ -976,6 +1098,7 @@ class FleetController(
                     )
                 }
                 driver.seen(device)
+                if (!DemoData.owns(device)) shortcutSync.home(device, event.home.shortcutsMs)
                 if (!_state.value.demoMode && hadGitHubHosts) {
                     if (_state.value.pullRequests == null) {
                         refreshPullRequests(force = false)

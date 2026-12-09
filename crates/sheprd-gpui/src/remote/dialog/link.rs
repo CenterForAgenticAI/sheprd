@@ -44,7 +44,13 @@ impl PairingWindow {
             Tone::Plain,
             !asked,
         );
-        if !asked {
+        if asked {
+            copy = copy.child(crate::progress::spinner(
+                "remote-pair-link-loader",
+                12.,
+                rgb(theme.subtext()),
+            ));
+        } else {
             copy = copy.on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.copy_pairing_link(cx);

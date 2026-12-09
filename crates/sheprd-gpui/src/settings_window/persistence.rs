@@ -302,14 +302,19 @@ impl SettingsWindow {
             }
             Err(error) => self.error = Some(fl!("settings-error-reload", error = error.localize())),
         }
-        // Appearance may have changed while the loader was running. Resolve
-        // Follow Herdr from the prepared snapshot against the current OS mode.
+        // Appearance or system contrast may have changed while the loader was
+        // running. Re-resolve mismatched contrast or Follow Herdr against the
+        // current OS state.
+        if valid && self.theme.contrast != self.config.contrast.or_system() {
+            self.follow_system_appearance(cx);
+        }
         self.sync_appearance(cx);
         self.drive_theme_intent(cx);
         if valid {
             self.publish_appearance(cx);
             #[cfg(feature = "cloud")]
             self.cloud_config_changed(cx);
+            self.providers_config_changed(cx);
         }
         cx.notify();
     }

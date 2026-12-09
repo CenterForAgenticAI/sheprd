@@ -588,7 +588,7 @@ impl SheprdRegion {
         });
         let overlay = owns_shell_hooks.then(|| host.region(Region::Overlay, cx));
         let focus = if is_main {
-            keep_terminal_focus(host.focus_handle(cx), window, cx)
+            keep_terminal_focus(host.clone(), window, cx)
         } else {
             Vec::new()
         };
@@ -608,37 +608,46 @@ impl SheprdRegion {
 /// would leave typing going nowhere until the terminal is clicked. A field
 /// in the layout, or one of Sheprd's own, has a focus of its own that does
 /// not contain the terminals, and keeps the keyboard.
-fn keep_terminal_focus(
-    terminal: FocusHandle,
+fn keep_terminal_focus<V: 'static>(
+    host: Host,
     window: &mut Window,
-    cx: &mut Context<SheprdRegion>,
+    cx: &mut Context<V>,
 ) -> Vec<Subscription> {
-    reclaim_focus(terminal.clone(), window, cx);
-    let (out, lost, active) = (terminal.clone(), terminal.clone(), terminal);
+    let terminal = host.focus_handle(cx);
+    let menu = host.menu_focus_handle(cx);
+    reclaim_focus(&host, window, cx);
+    let (terminal_out, menu_out, lost, active) = (host.clone(), host.clone(), host.clone(), host);
     vec![
-        cx.on_focus_out(&out.clone(), window, move |_, _, window, cx| {
-            reclaim_focus(out.clone(), window, cx);
+        cx.on_focus_out(&terminal, window, move |_, _, window, cx| {
+            reclaim_focus(&terminal_out, window, cx);
+        }),
+        cx.on_focus_out(&menu, window, move |_, _, window, cx| {
+            reclaim_focus(&menu_out, window, cx);
         }),
         cx.on_focus_lost(window, move |_, window, cx| {
-            reclaim_focus(lost.clone(), window, cx);
+            reclaim_focus(&lost, window, cx);
         }),
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active() {
-                reclaim_focus(active.clone(), window, cx);
+                reclaim_focus(&active, window, cx);
             }
         }),
     ]
 }
 
-/// Once the focus settles, gives it to `terminal` if it rests on nothing or
-/// on something containing it.
-fn reclaim_focus(terminal: FocusHandle, window: &mut Window, cx: &mut Context<SheprdRegion>) {
+/// Once the focus settles, gives it to the open menu or `terminal` if it
+/// rests on nothing or on something containing it.
+fn reclaim_focus<V: 'static>(host: &Host, window: &mut Window, cx: &mut Context<V>) {
+    let host = host.clone();
     window.defer(cx, move |window, cx| {
-        let idle = window
-            .focused(cx)
-            .is_none_or(|focused| focused != terminal && focused.contains(&terminal, window));
+        let terminal = host.focus_handle(cx);
+        let target = host.idle_focus_handle(cx);
+        let idle = window.focused(cx).is_none_or(|focused| {
+            focused != target
+                && (focused.contains(&terminal, window) || focused.contains(&target, window))
+        });
         if idle {
-            window.focus(&terminal, cx);
+            window.focus(&target, cx);
         }
     });
 }

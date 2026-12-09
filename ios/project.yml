@@ -180,11 +180,13 @@ targets:
     sources:
       - SheprdRemoteShare
       - path: Shared/WidgetSummary.swift
+      - path: Shared/ShareOptionsCache.swift
       - path: SheprdRemote/BackgroundCommands.swift
       - path: SheprdRemote/DeviceKey.swift
       - path: SheprdRemote/Keychain.swift
       - path: SheprdRemote/PreparedImage.swift
       - path: SheprdRemote/RemoteClient.swift
+      - path: SheprdRemote/Sessions.swift
     dependencies:
       - package: SheprdRemoteCore
     info:

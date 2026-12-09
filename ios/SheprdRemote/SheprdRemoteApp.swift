@@ -33,7 +33,9 @@ struct SheprdRemoteApp: App {
                         // Registering is idempotent: a computer that lost
                         // or never got this phone's tokens has them again.
                         Task { await model.tokens.sync() }
+                        Task { await model.privateRelays.shareAll() }
                     case .background:
+                        model.agents.relayRequest = nil
                         model.fleet.deactivate()
                         model.nearby.stop()
                     default: break

@@ -9,6 +9,7 @@
 //! this computer's own origins, and the origins of apps its paired devices
 //! use, learned when the desktop approved them.
 
+pub(crate) mod agents;
 mod api;
 mod assets;
 pub(crate) mod attention;
@@ -40,6 +41,7 @@ pub(crate) mod test_push;
 mod typed;
 mod update;
 mod uploads;
+pub(crate) mod usage;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -70,7 +72,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, get, post, put},
 };
 use serde_json::json;
 use std::{
@@ -85,6 +87,8 @@ const BODY_LIMIT: usize = 320 * 1024;
 
 /// What every request reads.
 pub(crate) struct State {
+    /// Host-side ACP coding agent installer and headless sign-in coordinator.
+    pub(crate) agents: agents::Manager,
     /// How APNs pushes for the iOS companion leave: through the push relay,
     /// or not at all.
     pub(crate) apns: crate::apns::Delivery,
@@ -168,6 +172,8 @@ pub(crate) struct State {
     /// Where the app's updater stands, and a phone's request to run it.
     pub(crate) updates: Mutex<update::Relay>,
     pub(crate) uploads: Uploads,
+    /// Connected LLM providers and plan usage snapshots for phones.
+    pub(crate) usage: usage::Store,
 }
 
 impl State {
@@ -273,6 +279,11 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/push/key", get(api::push_key))
         .route("/api/relay", get(relay::info).post(relay::enroll))
         .route(
+            "/api/relay/shared",
+            // 16 relays, each with a token of up to 255 bytes.
+            put(relay::share).layer(DefaultBodyLimit::max(16 * 1024)),
+        )
+        .route(
             "/api/apns",
             // 32 activities, each a token or a relay handle of up to 2 KiB.
             post(api::register_apns).layer(DefaultBodyLimit::max(96 * 1024)),
@@ -298,6 +309,23 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/term/{pane}/action", post(terminal::action))
         .route("/api/term/{pane}/rename", post(terminal::rename))
         .route("/api/stream", get(stream::stream))
+        .route("/api/v2/agents", get(agents::list))
+        .route(
+            "/api/v2/agents/{agent}/install",
+            post(agents::start_install),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/start",
+            post(agents::auth_start).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/submit",
+            post(agents::auth_submit).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/v2/agents/{agent}/auth/cancel",
+            post(agents::auth_cancel),
+        )
         .route("/api/v2/chat/{pane}", get(crate::native::get_chat))
         .route(
             "/api/v2/chat/{pane}/summarize",
@@ -366,8 +394,14 @@ pub(crate) fn router(state: Shared) -> Router {
                 )),
         )
         .route("/api/v2/tags", get(tags::get).put(tags::put))
+        .route(
+            "/api/v2/uploads",
+            post(api::upload_image).layer(DefaultBodyLimit::max(uploads::MAX_UPLOAD + 1024)),
+        )
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
+        .route("/api/v2/usage", get(usage::get))
+        .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
@@ -597,6 +631,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Agent(#[from] crate::hub::row_summary::Error),
     #[error(transparent)]
+    Agents(#[from] agents::Error),
+    #[error(transparent)]
     App(#[from] crate::app::Error),
     #[error(transparent)]
     Auth(#[from] auth::Error),
@@ -623,6 +659,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Share(#[from] share::Error),
     #[error(transparent)]
+    SharedRelays(#[from] crate::relay::shared::Error),
+    #[error(transparent)]
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
@@ -640,6 +678,7 @@ impl IntoResponse for ApiError {
         let status = match &self {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Agent(error) => error.status(),
+            Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::Project(error) => error.status(),
@@ -682,6 +721,11 @@ impl IntoResponse for ApiError {
             Self::Fleet(error) => fleet_status(error),
             Self::Update(update::Error::AppClosed) => StatusCode::CONFLICT,
             Self::App(crate::app::Error::Favorites(_)) => StatusCode::BAD_REQUEST,
+            // An offer this computer cannot keep, such as a bad address or
+            // too many sources, is the phone's to change.
+            Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
+            Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
+            Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::App(_) | Self::Upload(uploads::Error::Write(_)) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
