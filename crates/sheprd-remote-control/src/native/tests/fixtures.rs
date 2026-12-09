@@ -143,6 +143,8 @@ pub(super) fn home() -> Home {
             number: 870,
             url: "https://github.com/penso/herdr-gpui/pull/870".into(),
             tone: Tone::Waiting,
+            title: String::new(),
+            state: Default::default(),
         }],
         unopened: vec![UnopenedBranch {
             workspace_id: "w3".into(),

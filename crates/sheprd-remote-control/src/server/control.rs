@@ -136,6 +136,9 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             return Response::Done;
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
+        Request::ShownPullRequests => {
+            return Response::ShownPullRequests(state.pull_requests.borrow().as_ref().clone());
+        }
         Request::RelayInfo => {
             let Some(info) = state
                 .relay

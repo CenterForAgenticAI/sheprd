@@ -419,6 +419,11 @@ pub enum Request {
     /// went (`push`). Read-only, and it names no token, handle, or device.
     /// An older daemon closes without answering.
     PushStatus,
+    /// The pull request badges this daemon shows phones now, whether the
+    /// desktop's lookups or its own: what Sheprd on another computer shows
+    /// for this computer's workspaces, read with this computer's accounts.
+    /// Read-only. An older daemon closes without answering.
+    ShownPullRequests,
     /// Reserve a delegated chat on its coordinating Live Activity before its
     /// tab opens. An absent label withdraws a launch that failed.
     DelegatedLaunch {
@@ -586,6 +591,7 @@ pub enum Response {
         asks: Vec<github::LeaseAsk>,
     },
     PushStatus(push::PushStatus),
+    ShownPullRequests(pull_requests::PullRequests),
     TestPushed(push::TestPushes),
     Phone(phone::Answer),
     Shares {

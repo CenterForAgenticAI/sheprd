@@ -19,6 +19,38 @@ also checks that its workspace still names the same directory, repository and
 branch. Merged checkout discovery explicitly reads the selected device's view,
 so a previous device's cached PR cannot authorize cleanup on another host.
 
+## Pull requests the host reads itself
+
+A saved SSH host with its own `sheprd-remote-control` daemon tells what it
+reads of its own checkouts, so each host shows pull requests as the accounts
+signed in there read them, whichever account (or forge) this computer has.
+About once a minute per reachable host, the app runs the host's
+`sheprd-remote-control pull-requests` over SSH (found as `push-status` is,
+never installed). The daemon answers with the badges it shows phones: the
+host's Sheprd lookups, or its own reads with the host's `gh` sign-in, made
+inside the host's login session, where a Mac's keychain is readable. Each
+badge carries the number, link, status tone, title, and state.
+
+While a host's report is fresh (five minutes) and names the host's current
+Herdr boot, its checkouts' answers come from it under their own view, the
+selected host's lookups stop, and its GitHub page says so. A host without the
+program, with an older one, or without a daemon prints nothing, and its rows
+keep this computer's own lookups. Pull request actions still need an account
+here.
+
+When the host's daemon cannot answer, the host's GitHub page offers two more
+ways to read pull requests with the host's own account:
+
+- **Use the host's GitHub CLI**: the host account reads `gh auth token` on the
+  host over SSH each time it loads. Only a marker is saved here, never the
+  token. A Mac's `gh` keeps its token in the login keychain, which SSH sessions
+  cannot read; the page says so.
+- **Sign in GitHub CLI on the host**: runs `gh auth login --web
+  --insecure-storage` there over SSH. The page shows the one-time code to
+  enter on github.com/login/device, in this computer's browser; `gh` then
+  keeps the sign-in in its config file, which SSH can read, and the host
+  account switches to it.
+
 ## Scope and dependencies
 
 - Host-scoped checkout metadata and remote cleanup execution come from the
@@ -28,8 +60,9 @@ so a previous device's cached PR cannot authorize cleanup on another host.
   backends, not an H2-only regression. Remote worktree operations and cleanup
   routing do not themselves provide cloud/WSL PR discovery.
 - Standalone phone GitHub readers are owned separately by PR #1282.
-- Existing desktop PR commands and confirmation policies are unchanged; no new
-  transport or CLI operation is introduced.
+- Existing desktop PR commands and confirmation policies are unchanged. Hosts'
+  reports add the `pull-requests` verb to `sheprd-remote-control`, which reads
+  the running daemon's control socket (`Request::ShownPullRequests`).
 
 ## Verification
 

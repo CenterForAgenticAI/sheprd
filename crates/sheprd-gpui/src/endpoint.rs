@@ -129,6 +129,10 @@ pub(super) struct Endpoint {
     /// When the window last stopped showing this host.
     left_at: Option<Instant>,
     sounds: crate::sound::Policy,
+    /// What this host's own daemon last reported of its checkouts' pull
+    /// requests, as copied into the store; `None` while none is shown and
+    /// this computer looks them up itself.
+    pub(crate) reported_prs: Option<crate::remote::host_pull_requests::apply::Answers>,
 }
 
 impl Endpoint {
@@ -224,6 +228,7 @@ impl Endpoint {
             focus_requested: false,
             left_at: None,
             sounds: Default::default(),
+            reported_prs: None,
         }
     }
 

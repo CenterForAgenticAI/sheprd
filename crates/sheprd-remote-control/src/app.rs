@@ -12,6 +12,7 @@ pub mod firewall;
 pub mod labels;
 pub mod pairing;
 pub mod presence;
+pub mod pull_requests;
 pub mod push_status;
 pub mod qr;
 pub mod read;

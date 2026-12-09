@@ -132,6 +132,11 @@ pub enum Invocation {
     PushStatus {
         state_dir: Option<PathBuf>,
     },
+    /// Prints the pull request badges the running daemon shows as JSON, or
+    /// nothing when none answers (`app::pull_requests`).
+    PullRequests {
+        state_dir: Option<PathBuf>,
+    },
     /// Prints the running daemon's public identity and relay details as JSON
     /// (`app::relay_info`).
     RelayInfo {
@@ -259,6 +264,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control relay-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-info [--state-dir DIR]
        sheprd-remote-control push-status [--state-dir DIR]
+       sheprd-remote-control pull-requests [--state-dir DIR]
        sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
@@ -342,6 +348,10 @@ push-status prints how the daemon running here sends iPhone pushes, as
 JSON (its mode, and how the last alert and Live Activity push went), so
 Sheprd on another computer can show it; it prints nothing when no daemon
 answers.
+pull-requests prints the pull request badges the daemon running here
+shows phones, as JSON, so Sheprd on another computer shows this computer's
+workspaces' pull requests as read with this computer's own accounts; it
+prints nothing when no daemon answers.
 presence --near marks a phone near Sheprd on another computer, so the
 daemon here holds its alerts too until presence --away, or until two
 minutes pass without another --near; Sheprd there runs it over SSH.
@@ -384,6 +394,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("push-status") => {
             return parse_host(true, args).map(|invocation| match invocation {
                 Invocation::Enroll { state_dir } => Invocation::PushStatus { state_dir },
+                other => other,
+            });
+        }
+        Some("pull-requests") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::PullRequests { state_dir },
                 other => other,
             });
         }

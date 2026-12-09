@@ -9,7 +9,7 @@ use crate::{
 use gpui::Context;
 use sheprd_client::protocol::{ClientShellWorkspace, ClientShellWorktree};
 use sheprd_remote_control::control::pull_requests::{
-    MAX_PULL_REQUESTS, UncommittedCheckout, UnopenedBranch, WorkspacePullRequest,
+    MAX_PULL_REQUESTS, MAX_TITLE, UncommittedCheckout, UnopenedBranch, WorkspacePullRequest,
 };
 
 impl SheprdWindow {
@@ -148,6 +148,13 @@ impl SheprdWindow {
                         number: pr.number,
                         url: pr.url.clone(),
                         tone: pr.tone(),
+                        title: pr
+                            .title
+                            .chars()
+                            .filter(|ch| !ch.is_control())
+                            .take(MAX_TITLE)
+                            .collect(),
+                        state: pr.state,
                     };
                     if badge.valid() {
                         entries.push(badge);

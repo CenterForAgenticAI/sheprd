@@ -14,6 +14,8 @@ fn snapshot() -> PullRequests {
             number: 850,
             url: "https://github.com/sheprd-labs/sheprd/pull/850".into(),
             tone: Tone::Held,
+            title: String::new(),
+            state: Default::default(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),

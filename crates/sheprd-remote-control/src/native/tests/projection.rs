@@ -28,6 +28,8 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
             number: 7,
             url: "https://github.com/o/r/pull/7".into(),
             tone: Tone::Ready,
+            title: String::new(),
+            state: Default::default(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),

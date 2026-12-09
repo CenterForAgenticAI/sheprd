@@ -303,7 +303,9 @@ fn failure(error: sheprd_github::Error) -> Failure {
 /// Incremental prefetch: at most one checkout per tick, shared with on-demand
 /// reads. Publish only against the current boot, folder and branch identity.
 pub(crate) async fn badges(state: crate::web::Shared) {
-    use crate::control::pull_requests::{MAX_PULL_REQUESTS, PullRequests, WorkspacePullRequest};
+    use crate::control::pull_requests::{
+        MAX_PULL_REQUESTS, MAX_TITLE, PullRequests, WorkspacePullRequest,
+    };
     use std::sync::Arc;
     let mut cursor = 0_usize;
     let mut tick = tokio::time::interval(PACE);
@@ -359,6 +361,13 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                 branch: workspace.branch.unwrap_or_default(),
                 number: pr.number,
                 tone: pr.tone(),
+                title: pr
+                    .title
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(MAX_TITLE)
+                    .collect(),
+                state: pr.state,
                 url: pr.url,
             };
             if entry.valid() {

@@ -825,6 +825,9 @@ impl SheprdWindow {
             self.discard_composition(cx);
         }
         self.poll_github(window, cx);
+        if self.apply_reported_pull_requests(cx) {
+            cx.notify();
+        }
         if self.poll_gitlab_avatars() {
             cx.notify();
         }

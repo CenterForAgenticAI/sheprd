@@ -95,6 +95,18 @@ impl SheprdWindow {
             .map(|endpoint| (endpoint.id.clone(), endpoint.label.clone()))
             .collect();
         crate::fleet::Fleet::reach(cx, window, &reachable, &names);
+        // And read the pull requests each SSH host shows with its own
+        // accounts.
+        let ssh = reachable
+            .iter()
+            .filter_map(|(id, daemon)| match daemon {
+                Daemon::Remote(target @ sheprd_client::ConnectTarget::Ssh { .. }) => {
+                    Some((id.clone(), target.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        crate::remote::host_pull_requests::HostPullRequests::reach(cx, ssh);
         DeviceTags::reach(cx, reachable);
     }
 

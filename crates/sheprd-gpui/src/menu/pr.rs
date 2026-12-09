@@ -22,6 +22,10 @@ impl SheprdWindow {
     /// signed in to their own accounts. Selected or not, so a device's rows
     /// keep the answers found while it was selected.
     pub(crate) fn endpoint_pr_view(&self, index: usize) -> Option<View> {
+        // A device that reports its own reads them with its own accounts.
+        if let Some(view) = self.reported_pr_view(index) {
+            return Some(view);
+        }
         let origin = self.endpoint_pr_origin(index)?;
         let tokens = self.tokens_over(self.endpoint_pr_profile(index));
         (!tokens.is_empty()).then(|| View {
@@ -61,7 +65,8 @@ impl SheprdWindow {
             .as_ref()
             .filter(|target| target.retained)
             .and_then(|target| target.retained_pr.clone());
-        if !self.pr_signed_in() {
+        let reported = self.reported_pr_view(self.selected_endpoint).is_some();
+        if !self.pr_signed_in() && !reported {
             if let Some(saved) = retained_pr {
                 self.menu.pr.value = Some(saved.to_pull_request());
             }
@@ -109,7 +114,7 @@ impl SheprdWindow {
         }
     }
 
-    pub(super) fn sync_pr_scope(&mut self) -> bool {
+    pub(crate) fn sync_pr_scope(&mut self) -> bool {
         let endpoint = &self.endpoints[self.selected_endpoint];
         let same_connection = self
             .menu
@@ -122,6 +127,11 @@ impl SheprdWindow {
         if !same_connection {
             self.menu.pr_cache.suspend();
             self.menu.pr_cache_connection = Some(Arc::downgrade(&endpoint.connection.inbox));
+        }
+        // The device reports what its own accounts read: nothing is asked
+        // here, and the menus read its report.
+        if let Some(view) = self.reported_pr_view(self.selected_endpoint) {
+            return self.menu.pr_cache.show_reported(view) || !same_connection;
         }
         if let (Some(boot), Some(tokens), Some(origin)) =
             (self.pr_boot(), self.pr_tokens(), self.prefetch_pr_origin())

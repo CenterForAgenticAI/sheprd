@@ -1,6 +1,9 @@
 //! Bounded presentation data from Sheprd's existing PR lookup cache.
 use serde::{Deserialize, Serialize};
-pub use sheprd_github::pull_request::Tone;
+pub use sheprd_github::pull_request::{State, Tone};
+
+/// The most characters of a pull request title kept.
+pub const MAX_TITLE: usize = 512;
 
 pub const MAX_PULL_REQUESTS: usize = 128;
 
@@ -26,6 +29,17 @@ pub struct WorkspacePullRequest {
     pub number: u64,
     pub url: String,
     pub tone: Tone,
+    /// Its title. An older app or daemon sends none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Open, closed, or merged. An older app or daemon sends none, read
+    /// as unknown, and its tone alone tells how it stands.
+    #[serde(default, skip_serializing_if = "is_unknown")]
+    pub state: State,
+}
+
+fn is_unknown(state: &State) -> bool {
+    *state == State::Unknown
 }
 
 /// A workspace's branch with commits past its default branch and, by a
@@ -106,6 +120,8 @@ impl WorkspacePullRequest {
     pub fn valid(&self) -> bool {
         self.number > 0
             && valid_place(&self.workspace_id, &self.cwd, &self.branch)
+            && self.title.chars().count() <= MAX_TITLE
+            && !self.title.chars().any(char::is_control)
             && self.url.len() <= 2048
             && url::Url::parse(&self.url).is_ok_and(|url| {
                 url.scheme() == "https"

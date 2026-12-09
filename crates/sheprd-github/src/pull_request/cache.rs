@@ -37,6 +37,9 @@ pub(super) const ERROR_BACKOFF: Duration = Duration::from_secs(300);
 /// App, a new token), and opening the Git menu asks sooner.
 pub(super) const HIDDEN_BACKOFF: Duration = Duration::from_secs(1800);
 pub(super) const IDLE_STRETCH: u32 = 5;
+/// How long a device's reported answers stand before another report
+/// replaces them; only bounds which entries the cache evicts first.
+const REPORTED_DUE: Duration = Duration::from_secs(600);
 
 /// How many checkouts one request asks for.
 pub(super) struct BatchSize(pub(super) usize);
@@ -205,6 +208,42 @@ impl Cache {
             };
         }
         changed
+    }
+
+    /// Shows `view`, a device whose own computer reports its checkouts' pull
+    /// requests ([`Self::report`]), in place of lookups: nothing is asked
+    /// of GitHub for it, and the menus read its reported answers.
+    pub fn show_reported(&mut self, view: View) -> bool {
+        if self.scope.is_none() && self.token.is_none() && self.view == view {
+            return false;
+        }
+        self.suspend();
+        self.scope = None;
+        self.token = None;
+        self.view = view;
+        true
+    }
+
+    /// Replaces `view`'s answers with what its device reported: each
+    /// checkout's pull request, or none. Checkouts the report leaves out
+    /// are forgotten, as a lookup's gone checkouts are.
+    pub fn report(
+        &mut self,
+        view: &View,
+        answers: Vec<(Input, Option<PullRequest>)>,
+        now: Instant,
+    ) {
+        let Ok(mut store) = self.store.try_borrow_mut() else {
+            return;
+        };
+        store.entries.retain(|entry| {
+            &entry.view != view || answers.iter().any(|(input, _)| input == &entry.input)
+        });
+        for (input, value) in answers {
+            store.record(view, input, Some(value), None, (now, now + REPORTED_DUE));
+        }
+        store.prune_pull_requests();
+        store.changed();
     }
 
     /// Drops this device's checkouts that are gone. Other devices' entries

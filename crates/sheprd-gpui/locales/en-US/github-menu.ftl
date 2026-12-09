@@ -7,6 +7,7 @@ github-menu-host-own = Pull requests on { $device } use this account.
 # $login is a GitHub login.
 github-menu-host-main = Pull requests on { $device } use your main account @{ $login }. Sign in to use a different account for this device.
 github-menu-host-signed-out = Sign in to view pull requests on { $device }.
+github-menu-host-reported = Pull requests on { $device } are read there, with the accounts signed in on { $device }, and shown here.
 github-menu-connected-cli = Connected with GitHub CLI
 github-menu-connected = Connected
 github-menu-rate-limited = GitHub has rate limited @{ $login }. Retrying in { $minutes } min.
@@ -18,11 +19,17 @@ github-menu-paste-code-step = 2. Open GitHub and paste the code
 github-menu-checking = Checking GitHub account...
 github-menu-ready = Your account is ready for pull request lookups.
 github-menu-cli-available = GitHub CLI is signed in on this computer. Use its session, or sign in securely in your browser.
+github-menu-host-cli-available = GitHub CLI is signed in on { $device }. Use that account for pull requests on { $device }, or sign in here.
 github-menu-sign-in-note = Sign in securely in your browser to view pull requests. No GitHub CLI required.
 # $label is the first approval link's label, such as "Approve for @octocat".
 github-menu-approve-key = { $label } (R)
 github-menu-open = Open GitHub (O)
 github-menu-use-cli = Use GitHub CLI authentication (G)
+github-menu-use-host-cli = Use { $device }'s GitHub CLI (G)
+github-menu-host-cli-login = Sign in GitHub CLI on { $device } (L)
+github-menu-host-login-starting = Starting GitHub CLI sign-in on { $device }...
+github-menu-host-login-code = Enter this code on GitHub to sign in GitHub CLI on { $device }. Its sign-in is saved in its config file there, which Sheprd reads over SSH.
+github-menu-host-login-failed = GitHub CLI sign-in on this device did not finish. Try again, or sign in here.
 github-menu-try-again = Try again (S)
 github-menu-use-another = Use another account (S)
 github-menu-sign-in-browser = Sign in with browser (S)
@@ -37,6 +44,7 @@ github-menu-sign-out = Sign out (D)
 github-menu-cli-no-repo-scope = GitHub CLI's token lacks the repo scope, so private repositories are unavailable. Run `gh auth refresh --scopes repo`.
 github-menu-cli-session = Using GitHub CLI's sign-in for this app session. This platform has no credential store to remember the choice.
 github-menu-cli-keeps-token = GitHub CLI keeps this token; Sheprd saves none. After `gh auth logout`, this app signs out at its next check.
+github-menu-host-cli-keeps-token = GitHub CLI on { $device } keeps this token; Sheprd saves none and asks { $device } again over SSH. After `gh auth logout` there, this app signs out at its next check.
 
 # Additional accounts.
 github-menu-too-many-accounts = At most { $count } additional and GitHub Enterprise accounts can be added.

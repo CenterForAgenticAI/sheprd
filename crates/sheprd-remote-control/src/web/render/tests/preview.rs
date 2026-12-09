@@ -217,6 +217,8 @@ fn write_preview_pages() {
                     number,
                     url: format!("https://github.com/sheprd-labs/sheprd/pull/{number}"),
                     tone,
+                    title: String::new(),
+                    state: Default::default(),
                 }
             })
             .collect(),
