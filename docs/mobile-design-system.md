@@ -89,8 +89,11 @@ settings.
 
 ## Components
 
-The same name on both platforms. Check the catalog before adding one, and
-add any new component to the catalog in the same change.
+The same name on both platforms. A screen uses these and the tokens rather
+than one-off styling. When none fits, do not invent one in place: show the
+person a mockup of the new component and wait for their confirmation. Once
+confirmed, add it on both platforms, to both catalogs, and to this table in
+the same change.
 
 | Component | Use |
 |---|---|
