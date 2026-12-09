@@ -71,7 +71,6 @@ impl Resting {
         self.panes.len()
     }
 
-    #[cfg(test)]
     pub(super) fn contains(&self, pane_id: &str) -> bool {
         self.panes
             .iter()
@@ -112,6 +111,8 @@ impl super::Chats {
             self.released.extend(pane.prepared.visuals.take_released());
             self.closed_pages
                 .extend(pane.pages.drain(..).map(|page| page.id));
+            self.flushed_shortcut_uses
+                .append(&mut pane.pending_shortcut_uses);
             if known.contains(&pane.target) {
                 let aside = self.set_aside(pane, now);
                 if aside.rested {
@@ -222,6 +223,7 @@ impl ChatPane {
         self.dialed = None;
         self.menu = None;
         self.menu_search = None;
+        self.shortcuts.set(false, crate::motion::now(), false);
         self.session.lost(&Error::Closed);
         // Workers still running for it finish into a pane no longer
         // attached, so their tickets would never come back and would hold

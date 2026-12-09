@@ -17,6 +17,7 @@ mod hover;
 mod layout;
 mod layouts;
 mod metrics;
+mod monitors;
 mod note_line;
 mod order;
 mod origin_line;

@@ -1,0 +1,77 @@
+package org.sheprd.remote.ui.workspaces
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.sheprd.model.AgentChoice
+import org.sheprd.remote.net.RemoteStatusException
+
+class WorkspaceLauncherTests {
+    private val agents = listOf("agy", "claude", "codex", "pi").map { AgentChoice(id = it, name = it) }
+
+    @Test
+    fun offersTheRecentAgentBesideTheTerminal() {
+        val choice = LauncherAgents.of(agents, "codex")
+        assertEquals("codex", choice.recent?.id)
+        assertEquals(listOf("agy", "claude", "pi"), choice.others.map { it.id })
+    }
+
+    @Test
+    fun fallsBackToTheFirstAgentWhenNoneOrAnUnknownOneWasStarted() {
+        assertEquals("agy", LauncherAgents.of(agents, "").recent?.id)
+        assertEquals("agy", LauncherAgents.of(agents, "gone").recent?.id)
+        assertEquals(listOf("claude", "codex", "pi"), LauncherAgents.of(agents, null).others.map { it.id })
+    }
+
+    @Test
+    fun previewsBadgesThatFitAndCountTheRest() {
+        val four = LauncherAgents.of(agents + AgentChoice(id = "gemini", name = "gemini"), "agy")
+        assertEquals(4, four.preview.size)
+        assertEquals(0, four.unpreviewed)
+
+        val many = LauncherAgents.of((1..9).map { AgentChoice(id = "a$it", name = "a$it") }, "a1")
+        assertEquals(listOf("a2", "a3", "a4"), many.preview.map { it.id })
+        assertEquals(5, many.unpreviewed)
+    }
+
+    @Test
+    fun showsOnlyTheTerminalWithoutAgents() {
+        val choice = LauncherAgents.of(emptyList(), "claude")
+        assertNull(choice.recent)
+        assertEquals(emptyList<AgentChoice>(), choice.others)
+    }
+}
+
+class WorktreeDeletionTests {
+    @Test
+    fun discardsOnlyWhenThereAreChanges() {
+        val clean = WorktreeDeletion(0)
+        assertFalse(clean.discards)
+        assertEquals("Delete", clean.action)
+        assertEquals("Delete this worktree?", clean.question)
+
+        val dirty = WorktreeDeletion(3)
+        assertTrue(dirty.discards)
+        assertEquals("Discard Changes and Delete", dirty.action)
+        assertTrue(dirty.consequence.startsWith("Its 3 uncommitted changes are lost"))
+        assertTrue(WorktreeDeletion(1).consequence.startsWith("Its uncommitted change is lost"))
+    }
+
+    @Test
+    fun offersDiscardOnlyAfterAConflictThatKeptChanges() {
+        val conflict = RemoteStatusException(409, "The worktree has uncommitted changes")
+        assertTrue(WorktreeDeletion.isConflict(conflict, discarded = false))
+        assertFalse(WorktreeDeletion.isConflict(conflict, discarded = true))
+        assertFalse(WorktreeDeletion.isConflict(RemoteStatusException(400, "Main checkout"), discarded = false))
+        assertFalse(WorktreeDeletion.isConflict(IllegalStateException("offline"), discarded = false))
+    }
+
+    @Test
+    fun showsTheRefusalBeforeTheDiscardWarning() {
+        val retry = WorktreeDeletion(2, refusal = "The worktree has uncommitted changes")
+        assertTrue(retry.discards)
+        assertTrue(retry.consequence.startsWith("The worktree has uncommitted changes\n\nIts 2 uncommitted changes are lost"))
+    }
+}

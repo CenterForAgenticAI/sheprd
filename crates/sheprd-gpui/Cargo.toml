@@ -41,6 +41,7 @@ sheprd-credentials.workspace    = true
 sheprd-demo.workspace           = true
 sheprd-diagnostics.workspace    = true
 sheprd-github.workspace         = true
+sheprd-greptile = { optional = true, workspace = true }
 sheprd-i18n.workspace           = true
 sheprd-mcp                      = { optional = true, workspace = true }
 sheprd-memory.workspace         = true
@@ -134,7 +135,9 @@ tmux = ["dep:sheprd-tmux", "sheprd-commands/tmux", "sheprd-remote/tmux"]
 # Opt-in client and backend adapter for Superlogical's Rex server (`sheprd-rex`).
 # Off by default; tracks Rex's unofficial client-server protocol.
 rex = ["dep:sheprd-rex"]
-default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "mcp", "moonframe", "opensandbox", "railway", "sprites", "tmux"]
+# Native Greptile and Greptile Security HTTP API integration (no CLI).
+greptile = ["dep:sheprd-greptile"]
+default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "greptile", "mcp", "moonframe", "opensandbox", "railway", "sprites", "tmux"]
 # Machines from cloud providers as devices: the shared device list, background
 # jobs, and connector. Turned on by each provider below; not useful alone.
 cloud = ["sheprd-client/cloud", "sheprd-remote/cloud", "sheprd-usage/cloud", "sheprd-vcs/cloud"]

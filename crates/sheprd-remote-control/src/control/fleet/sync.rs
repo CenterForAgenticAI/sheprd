@@ -98,6 +98,10 @@ pub struct Applied {
     /// a full log can still paginate past them to receive later removals.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub full: usize,
+    /// Why the caller's operations were refused: each distinct rule that
+    /// failed (`Error`'s message), for a phone to show. Never content.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
     /// The answer stopped at [`MAX_ANSWER_BYTES`]: ask again.
     #[serde(default)]
     pub more: bool,
@@ -208,6 +212,7 @@ pub fn answer(log: &Log, caller_heads: &[OpId], refused: usize) -> Applied {
         ops,
         refused,
         full: 0,
+        reasons: Vec::new(),
         more,
         proof: None,
         locators: log

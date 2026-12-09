@@ -526,7 +526,7 @@ fun AnswerCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = RowText.title(item),
+                            text = rememberRowMarkdown(RowText.title(item)),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

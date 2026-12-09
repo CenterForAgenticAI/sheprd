@@ -22,9 +22,12 @@ pub const VERSION: u32 = 1;
 /// `Command::CancelAuth`, 10 is agent-authored right-sidebar panels:
 /// `Transcript::rail_panels`, `Change::RailPanelUpsert`,
 /// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
-/// `Command::RemoveRailPanel`. A program sends a client of an earlier revision
+/// `Command::RemoveRailPanel`, 11 is worktree-scoped right-sidebar panels:
+/// `Transcript::worktree_rail_panels`, `Change::WorktreeRailPanels`,
+/// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`.
+/// A program sends a client of an earlier revision
 /// only what that client can decode; it names a guest's words in their text.
-pub const REVISION: u32 = 10;
+pub const REVISION: u32 = 11;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -220,6 +223,15 @@ pub enum Command {
     },
     /// Removes an agent-authored panel from the chat right sidebar by id (revision 10).
     RemoveRailPanel {
+        id: String,
+    },
+    /// Adds or replaces a worktree-scoped panel shared across every chat in the
+    /// same worktree (revision 11).
+    UpsertWorktreeRailPanel {
+        panel: Box<crate::WorktreeRailPanel>,
+    },
+    /// Removes a worktree-scoped panel by id (revision 11).
+    RemoveWorktreeRailPanel {
         id: String,
     },
 }

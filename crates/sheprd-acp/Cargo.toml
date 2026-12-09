@@ -17,6 +17,7 @@ base64.workspace              = true
 chrono.workspace              = true
 crossbeam-channel.workspace   = true
 crossterm.workspace           = true
+image.workspace               = true
 sheprd-backend = { optional = true, workspace = true }
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace        = true

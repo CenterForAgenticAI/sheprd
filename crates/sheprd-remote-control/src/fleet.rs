@@ -23,6 +23,7 @@
 
 pub(crate) mod ask;
 pub(crate) mod bluetooth;
+mod commands;
 mod error;
 pub(crate) mod grants;
 mod joining;
@@ -38,6 +39,9 @@ pub(crate) mod spread;
 mod store;
 pub(crate) mod suspensions;
 
+#[cfg(all(test, unix))]
+use commands::{loopback_client_port, scrub_with};
+pub use commands::{run_admit, run_apply, run_ask, run_scrub};
 pub use error::{Error, Result};
 
 use crate::control::fleet::{
@@ -471,8 +475,19 @@ impl Fleet {
     // fleet tests do, so a Windows test build sees it unused too.
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn receive(&self, ops: Vec<Op>, now_ms: u64) -> Result<usize> {
-        self.receive_from(ops, &[], None, now_ms)
+        self.receive_explained(ops, now_ms)
             .map(|(refused, _)| refused)
+    }
+
+    /// [`Fleet::receive`], also saying why operations were refused: each
+    /// distinct rule that failed, for a phone to show. Blocking.
+    pub(crate) fn receive_explained(
+        &self,
+        ops: Vec<Op>,
+        now_ms: u64,
+    ) -> Result<(usize, Vec<String>)> {
+        self.receive_from(ops, &[], None, now_ms)
+            .map(|(refused, _, reasons)| (refused, reasons))
     }
 
     /// [`Fleet::receive`] into the fleet `fleet` only: what a removal
@@ -487,7 +502,7 @@ impl Fleet {
             return Err(Error::NoFleet);
         }
         self.receive_from(ops, &[], None, now_ms)
-            .map(|(refused, _)| refused)
+            .map(|(refused, _, _)| refused)
     }
 
     /// [`Fleet::receive`], from a caller whose heads are `caller`: with no
@@ -496,14 +511,14 @@ impl Fleet {
     /// the `Access` denials signed with the share have arrived too.
     /// `rejoin` is set only by an explicit host share, allowing a scrubbed
     /// host to accept that shared-host handover.
-    /// Returns `(refused, capacity_refused)`.
+    /// Returns `(refused, capacity_refused, reasons)`.
     fn receive_from(
         &self,
         ops: Vec<Op>,
         caller: &[OpId],
         rejoin: Option<FleetId>,
         now_ms: u64,
-    ) -> Result<(usize, usize)> {
+    ) -> Result<(usize, usize, Vec<String>)> {
         let mut inner = self.inner();
         self.release_if_left(&mut inner)?;
         let before = inner.log.as_ref().map(|log| log.heads().to_vec());
@@ -515,11 +530,14 @@ impl Fleet {
             .as_mut()
             .map(|log| suspensions::waiting(log, now_ms))
             .unwrap_or_default();
-        let (refused, full) = match &mut inner.log {
+        let (refused, full, reasons) = match &mut inner.log {
             Some(log) => {
                 let (results, full) = log.insert_all_checked(ops, now_ms);
-                let refused = results.iter().filter(|(_, result)| result.is_err()).count();
-                (refused, full)
+                let errors = results
+                    .iter()
+                    .filter_map(|(_, result)| result.as_ref().err());
+                let reasons: BTreeSet<String> = errors.clone().map(ToString::to_string).collect();
+                (errors.count(), full, reasons.into_iter().collect())
             }
             None => {
                 let Some((log, refused)) =
@@ -533,7 +551,7 @@ impl Fleet {
                 };
                 inner.log = Some(log);
                 inner.scrubbed = None;
-                (refused, 0)
+                (refused, 0, Vec::new())
             }
         };
         let gone = inner
@@ -557,7 +575,7 @@ impl Fleet {
             }
             saved?;
         }
-        Ok((refused, full))
+        Ok((refused, full, reasons))
     }
 
     /// Takes what `fleet apply` carried and answers it from the log, or,
@@ -601,7 +619,7 @@ impl Fleet {
         };
         let rejoin = apply.rejoin.then_some(named).flatten();
         let (refused, full) = match self.receive_from(ops, &heads, rejoin, now_ms) {
-            Ok(counts) => counts,
+            Ok((refused, full, _)) => (refused, full),
             Err(Error::NotAdmitted)
                 if named.is_some_and(|named| self.inner().joining.contains_key(&named)) =>
             {
@@ -842,126 +860,6 @@ impl Fleet {
     /// Whether the last write of the fleet's files failed.
     pub(crate) fn is_unsaved(&self) -> bool {
         self.unsaved.load(Ordering::SeqCst)
-    }
-}
-
-/// `fleet apply`, run over SSH: hands `apply` to the running daemon, or,
-/// with none running, applies it to the log on disk, which the daemon
-/// reads when it starts. Blocking.
-pub fn run_apply(state_dir: &Path, apply: sync::Apply) -> Result<sync::Applied> {
-    use crate::control::{Request, Response};
-    let request = Request::Fleet(Box::new(sync::Ask::Apply(apply.clone())));
-    let deadline = std::time::Instant::now() + lock::WAIT;
-    loop {
-        match crate::control::request(&crate::control::address(state_dir), &request) {
-            Ok(Response::Fleet(answer)) => match *answer {
-                sync::Answer::Applied(applied) => return Ok(applied),
-                _ => return Err(Error::Daemon("an unexpected answer".to_owned())), // i18n: data
-            },
-            Ok(Response::Error { message, .. }) => return Err(Error::Daemon(message)),
-            Ok(_) => return Err(Error::Daemon("an unexpected answer".to_owned())), // i18n: data
-            Err(crate::control::Error::Connect(_)) => {}
-            Err(error) => return Err(error.into()),
-        }
-        // No daemon answers. Held, the lock keeps a daemon from starting
-        // and another update from writing until this one has; busy, a
-        // daemon is starting, or another update is writing, and the
-        // socket is tried again.
-        if let Some(_lock) = lock::Lock::try_acquire(state_dir)? {
-            let now = crate::web::now_ms();
-            let fleet = Fleet::load(state_dir, now)?;
-            return fleet.apply(&apply, now);
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(Error::Busy);
-        }
-        lock::pause();
-    }
-}
-
-/// `fleet bundle` or `fleet intro`, run over SSH: this computer's bundle
-/// signed for a fleet, or its host intro, from the running daemon, which
-/// holds the certificate authority's key. Blocking.
-pub fn run_ask(state_dir: &Path, ask: sync::Ask) -> Result<sync::Answer> {
-    use crate::control::{Request, Response};
-    let request = Request::Fleet(Box::new(ask));
-    match crate::control::request(&crate::control::address(state_dir), &request)? {
-        Response::Fleet(answer) => Ok(*answer),
-        Response::Error { message, .. } => Err(Error::Daemon(message)),
-        _ => Err(Error::Daemon("an unexpected answer".to_owned())), // i18n: data
-    }
-}
-
-/// `fleet admit`, run over SSH by the Sheprd of a computer in no fleet
-/// that reaches this one and joins its fleet: the person reaches this
-/// account, which proves they control it, as an invitation from here over
-/// SSH does. Only a computer joins this way; a phone joins by pairing,
-/// with a person's approval on a member. Blocking.
-pub fn run_admit(state_dir: &Path, admission: sync::Admission) -> Result<sync::Answer> {
-    let bundle = crate::control::fleet::Bundle::from_bytes(&sync::bytes(&admission.bundle)?)?;
-    if bundle.kind != crate::control::fleet::Kind::Computer {
-        return Err(Error::NotComputer);
-    }
-    let ask = sync::Ask::Admit {
-        bundle: admission.bundle,
-        signature: admission.signature,
-        method: crate::control::fleet::Method::Ssh,
-    };
-    run_ask(state_dir, ask)
-}
-
-/// `fleet scrub`, run over SSH or by hand: asks the running daemon to
-/// forget its fleet, or, with none running, forgets it here and removes
-/// the fleet's `authorized_keys` lines and relay records itself
-/// ([`scrub`]). Succeeds only once they are gone. Blocking.
-pub fn run_scrub(state_dir: &Path) -> Result<()> {
-    let session = std::env::var("SSH_CONNECTION")
-        .ok()
-        .and_then(|connection| loopback_client_port(&connection));
-    scrub_with(state_dir, session, scrub::offline)
-}
-
-/// The client port in `SSH_CONNECTION` ("client port server port") when
-/// the client is on loopback, as a fleet member's session is: the daemon
-/// spliced it to the SSH server from that port.
-pub(crate) fn loopback_client_port(connection: &str) -> Option<u16> {
-    let mut fields = connection.split_whitespace();
-    let client: std::net::IpAddr = fields.next()?.parse().ok()?;
-    let port = fields.next()?.parse().ok()?;
-    client.is_loopback().then_some(port)
-}
-
-/// [`run_scrub`] for the fleet session `session`, with `offline`
-/// forgetting the fleet when no daemon answers, run only while holding
-/// the fleet folder's lock. Blocking.
-fn scrub_with(
-    state_dir: &Path,
-    session: Option<u16>,
-    offline: impl FnOnce(&Path) -> Result<()>,
-) -> Result<()> {
-    use crate::control::{Request, Response};
-    let request = Request::Fleet(Box::new(sync::Ask::Scrub { session }));
-    let deadline = std::time::Instant::now() + lock::WAIT;
-    loop {
-        match crate::control::request(&crate::control::address(state_dir), &request) {
-            Ok(Response::Fleet(answer)) if *answer == sync::Answer::Done => return Ok(()),
-            Ok(Response::Error { message, .. }) => return Err(Error::Daemon(message)),
-            Ok(_) => return Err(Error::Daemon("an unexpected answer".to_owned())), // i18n: data
-            Err(crate::control::Error::Connect(_)) => {}
-            Err(error) => return Err(error.into()),
-        }
-        // No daemon answers. Held, the lock keeps a daemon from loading
-        // the fleet, and an offline update from writing it, until the
-        // files are gone; busy, a daemon is starting (it loads the fleet
-        // before it answers) or an update is writing, and the socket is
-        // tried again.
-        if let Some(_lock) = lock::Lock::try_acquire(state_dir)? {
-            return offline(state_dir);
-        }
-        if std::time::Instant::now() >= deadline {
-            return Err(Error::Busy);
-        }
-        lock::pause();
     }
 }
 
