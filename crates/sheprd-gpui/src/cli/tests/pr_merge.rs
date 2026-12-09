@@ -24,3 +24,29 @@ fn merge_and_queue_parse_and_need_a_queue_change() {
     assert!(LaunchOptions::parse(["pr", "queue", "jump"]).is_err());
     assert!(LaunchOptions::parse(["pr", "merge", "extra"]).is_err());
 }
+
+#[test]
+fn greptile_trigger_parses_optional_url_and_branch() {
+    assert_eq!(
+        command(&["pr", "greptile"]),
+        control::ControlCommand::Pr(control::PrCommand::Greptile {
+            url: None,
+            branch: None,
+        })
+    );
+    assert_eq!(
+        command(&[
+            "pr",
+            "greptile",
+            "https://github.com/acme/app/pull/42",
+            "--branch",
+            "develop",
+            "--json"
+        ]),
+        control::ControlCommand::Pr(control::PrCommand::Greptile {
+            url: Some("https://github.com/acme/app/pull/42".into()),
+            branch: Some("develop".into()),
+        })
+    );
+    assert!(LaunchOptions::parse(["pr", "greptile", "https://a", "extra"]).is_err());
+}

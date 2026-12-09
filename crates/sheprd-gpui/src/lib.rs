@@ -73,6 +73,7 @@ mod devices_overview;
 mod dialog_input;
 mod direction;
 mod dispatch;
+mod display;
 mod dropdown;
 mod editor;
 pub mod embed;
@@ -86,6 +87,8 @@ mod fleet;
 mod font_picker;
 mod fonts;
 mod github;
+#[cfg(feature = "greptile")]
+mod greptile;
 mod group_menu;
 mod group_terminals;
 mod herdr_settings;

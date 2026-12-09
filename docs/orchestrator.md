@@ -129,6 +129,17 @@ Each becomes a run owned by `branch`, shown like any other but never written,
 and only when no recorded run already has that branch. It opens its workspace;
 it has no Stop, Send, or Remove, since no application owns it.
 
+## Extra instructions
+
+The built-in issue and task prompts are templates (`ISSUE` and `TASK` in
+`prompt.rs`) that place the dispatch dialog's extra instructions, as
+`{{ extra_instructions }}`, right after their opening line, ahead of the
+issue's untrusted text, so they are read first and show in the prompt's
+preview. A profile may name `{{ extra_instructions }}` too; one that does not
+gets them appended at the end, as agent-launcher does. With no extra
+instructions, a paragraph naming the variable is left out, heading included.
+The built-in review prompt keeps them at its end, after its safeguards.
+
 ## Review profiles
 
 `compose_review` keeps the built-in read-only prompt and appends the chosen

@@ -21,6 +21,15 @@ pub(in crate::chat) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// How the popover says several shortcuts can be added to the draft before sending.
+fn stage_hint() -> String {
+    if cfg!(target_os = "macos") {
+        fl!("chat-shortcuts-stage-macos")
+    } else {
+        fl!("chat-shortcuts-stage")
+    }
+}
+
 impl SheprdWindow {
     /// The button beside the composer's + that opens the popover.
     pub(super) fn render_chat_shortcuts_button(
@@ -109,6 +118,11 @@ impl SheprdWindow {
             let text = shortcut.text.clone();
             let has_title = !shortcut.title.is_empty();
             let preview = safe_text(&one_line(&shortcut.text), 200);
+            let staged_count = chat
+                .pending_shortcut_uses
+                .iter()
+                .filter(|used| *used == &shortcut.id)
+                .count();
             rows.push(
                 div()
                     .id(("chat-shortcut", index))
@@ -153,6 +167,31 @@ impl SheprdWindow {
                                 .child(preview),
                         )
                     })
+                    .when(staged_count > 0, |row| {
+                        row.child(
+                            div()
+                                .debug_selector(move || format!("chat-shortcut-staged-{index}"))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .px(px(5.))
+                                .py(px(1.))
+                                .rounded(px(corners::SMALL))
+                                .bg(rgb(theme.active))
+                                .text_size(px(10.))
+                                .text_color(rgb(theme.foreground))
+                                .child(
+                                    svg()
+                                        .path("icons/check.svg")
+                                        .size(px(9.))
+                                        .text_color(rgb(theme.foreground)),
+                                )
+                                .when(staged_count > 1, |badge| {
+                                    badge.child(format!("×{staged_count}"))
+                                }),
+                        )
+                    })
                     .when(shortcut.pinned, |row| {
                         row.child(
                             div()
@@ -167,10 +206,28 @@ impl SheprdWindow {
                         )
                     })
                     .when(open, |row| {
-                        row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        row.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            this.toggle_chat_shortcuts(&pane, window, cx);
-                            this.use_chat_shortcut(&pane, &id, &text, Picked::Button, window, cx);
+                            if crate::keymap::secondary(&event.modifiers()) {
+                                this.stage_chat_shortcut(
+                                    &pane,
+                                    &id,
+                                    &text,
+                                    Picked::Button,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                this.toggle_chat_shortcuts(&pane, window, cx);
+                                this.use_chat_shortcut(
+                                    &pane,
+                                    &id,
+                                    &text,
+                                    Picked::Button,
+                                    window,
+                                    cx,
+                                );
+                            }
                         }))
                     })
                     .into_any_element(),
@@ -192,20 +249,18 @@ impl SheprdWindow {
                     .into_any_element(),
             );
         }
-        let edit = {
+        let footer = {
             let pane = pane_id.clone();
-            div()
+            let edit = div()
                 .id("chat-shortcuts-edit")
                 .debug_selector(|| "chat-shortcuts-edit".into())
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .mt(px(4.))
                 .px(px(8.))
                 .py(px(5.))
-                .border_t_1()
-                .border_color(rgb(theme.active))
+                .rounded(px(corners::SMALL))
                 .text_color(rgb(theme.subtext()))
                 .cursor_pointer()
                 .hover(|row| row.bg(rgb(theme.active)))
@@ -217,6 +272,29 @@ impl SheprdWindow {
                         cx.stop_propagation();
                         this.edit_chat_shortcuts(&pane, window, cx);
                     }))
+                });
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .mt(px(4.))
+                .pt(px(4.))
+                .border_t_1()
+                .border_color(rgb(theme.active))
+                .child(edit)
+                .when(any, |bar| {
+                    bar.child(
+                        div()
+                            .debug_selector(|| "chat-shortcuts-stage-hint".into())
+                            .min_w_0()
+                            .truncate()
+                            .pr(px(8.))
+                            .text_size(small)
+                            .text_color(rgb(theme.muted))
+                            .child(stage_hint()),
+                    )
                 })
         };
         let moving = !cfg!(test) && chat.shortcuts.moving(now);
@@ -252,7 +330,7 @@ impl SheprdWindow {
                                 .overflow_y_scroll()
                                 .children(rows),
                         )
-                        .child(edit),
+                        .child(footer),
                 )
                 .when(moving, |frame| {
                     // Draws the next frame while it is still moving.

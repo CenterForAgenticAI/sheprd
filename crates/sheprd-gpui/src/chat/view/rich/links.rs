@@ -146,6 +146,22 @@ impl Links {
         });
     }
 
+    /// Saves a copy of a local file attachment via the native save dialog,
+    /// under the same session fence as opening it.
+    pub(in crate::chat::view) fn download_attachment(&self, destination: &str, cx: &mut App) {
+        self.with_file(destination, cx, |view, file, cx| {
+            view.download_file_link(file, cx);
+        });
+    }
+
+    /// Copies a local file attachment to the pasteboard, under the same
+    /// session fence as opening it.
+    pub(in crate::chat::view) fn copy_attachment(&self, destination: &str, cx: &mut App) {
+        self.with_file(destination, cx, |view, file, cx| {
+            view.copy_file_link(file, cx);
+        });
+    }
+
     /// Runs `act` with the local file `destination` names, only while this
     /// pane's conversation and the window's selection are still current.
     fn with_file(

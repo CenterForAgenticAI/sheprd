@@ -7,12 +7,14 @@ mod diagnostics;
 mod diagrams;
 mod history;
 mod input;
+mod launcher;
 mod remeasure;
 mod retry;
 mod room;
 
 pub(crate) use connect::connect;
 pub(crate) use input::{ChatInput, SendButton};
+pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use room::Seen;
 
 use super::{
@@ -135,6 +137,9 @@ pub(crate) struct ChatPane {
     /// How much of the text shortcuts' popover shows, as it opens and
     /// closes with [`Menu::Shortcuts`].
     pub(crate) shortcuts: crate::motion::Toggle,
+    /// Shortcut IDs staged while the shortcuts popover stays open, recorded
+    /// once it closes so MostUsed ordering does not jump rows mid-selection.
+    pub(crate) pending_shortcut_uses: Vec<String>,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
     pub(super) tool_pane: super::tool_pane::ToolPane,
@@ -288,6 +293,7 @@ impl ChatPane {
             session: Session::default(),
             view_stale: false,
             shortcuts: Default::default(),
+            pending_shortcut_uses: Vec::new(),
             steps: Default::default(),
             tool_pane: Default::default(),
             target,
@@ -381,6 +387,8 @@ impl ChatPane {
         self.link = None;
         self.session.lost(error);
         self.menu = None;
+        self.menu_search = None;
+        self.shortcuts.set(false, crate::motion::now(), false);
         if error.permanent()
             || (self.target.existing.is_some()
                 && matches!(error, Error::Bye(sheprd_chat_protocol::ByeReason::Exiting)))
@@ -452,7 +460,8 @@ impl ChatPane {
         }
         if changed {
             let transcript = self.session.transcript();
-            self.rail_state.retain_panels(&transcript.rail_panels);
+            self.rail_state
+                .retain_panels(&transcript.rail_panels, &transcript.worktree_rail_panels);
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
@@ -634,27 +643,6 @@ impl ChatPane {
     }
 }
 
-/// A tab strip's deck of agents under "+": how far it is dealt, and where
-/// the pointer is. Over "+" or over the cards, it stays dealt.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LauncherDeck {
-    pub(crate) group: crate::browser::GroupId,
-    pub(crate) over_cards: bool,
-    pub(crate) over_plus: bool,
-    pub(crate) toggle: crate::motion::Toggle,
-    /// The side it deals toward, chosen as it starts to deal.
-    pub(crate) toward: Toward,
-}
-
-/// The side of "+" a deck deals its agents out to: the right while the
-/// window has room there for all of them, else the left, over the tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Toward {
-    Left,
-    #[default]
-    Right,
-}
-
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
@@ -700,6 +688,9 @@ pub(crate) struct Chats {
     pub(crate) opened_pages: u64,
     /// Pages of panes no longer attached, for the window to close.
     closed_pages: Vec<crate::browser::TabId>,
+    /// Shortcut uses deferred by popovers on panes that were detached or rested,
+    /// ready for the window to record in `text_shortcuts::Store`.
+    flushed_shortcut_uses: Vec<String>,
     /// The chat pages the window presented this frame, for the check that
     /// asks for a frame when they moved.
     pub(crate) presented: std::rc::Rc<std::cell::RefCell<Vec<crate::browser::TabId>>>,
@@ -880,6 +871,18 @@ impl Chats {
         std::mem::take(&mut self.closed_pages)
     }
 
+    /// Shortcut uses deferred by popovers that closed via detach, rest, or
+    /// connection loss, ready for the window to record in `text_shortcuts::Store`.
+    pub(crate) fn take_flushed_shortcut_uses(&mut self) -> Vec<String> {
+        let mut used = std::mem::take(&mut self.flushed_shortcut_uses);
+        for pane in &mut self.panes {
+            if pane.menu != Some(Menu::Shortcuts) && !pane.pending_shortcut_uses.is_empty() {
+                used.append(&mut pane.pending_shortcut_uses);
+            }
+        }
+        used
+    }
+
     pub(crate) fn take_released(&mut self) -> Vec<std::sync::Arc<gpui::RenderImage>> {
         std::mem::take(&mut self.released)
     }
@@ -896,6 +899,11 @@ impl Chats {
         self.panes
             .iter()
             .find(|pane| pane.target.pane_id == pane_id)
+    }
+
+    /// Whether `pane_id` is currently kept resting after being set aside for room.
+    pub(crate) fn has_resting(&self, pane_id: &str) -> bool {
+        self.resting.contains(pane_id)
     }
 
     pub(crate) fn pane_mut(&mut self, pane_id: &str) -> Option<&mut ChatPane> {

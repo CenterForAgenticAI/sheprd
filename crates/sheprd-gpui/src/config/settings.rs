@@ -37,6 +37,8 @@ pub(super) struct Settings {
     pub(super) focus_follows_mouse: Option<bool>,
     pub(super) github: GitHubConfig,
     pub(super) gitlab: GitLabConfig,
+    #[cfg(feature = "greptile")]
+    pub(super) greptile: GreptileConfig,
     pub(super) herdr_2_scrollback: Option<usize>,
     pub(super) herdr_2_terminals: Option<bool>,
     pub(super) keep_selection_after_copy: Option<bool>,

@@ -6,7 +6,7 @@ use super::{
     Location, Tab, TabId, WebUrl, Zoom,
     location::PREVIEW_SCHEME,
     page::{Drawn, Page, PageElement},
-    preview::Preview,
+    preview::{Folder, HostSource, PageLoads, Preview},
 };
 use crate::SheprdWindow;
 use gpui::{Context, Window};
@@ -133,6 +133,8 @@ pub(crate) struct Pages {
     /// Where each hidden page was before it was moved out of the window.
     #[cfg(target_os = "macos")]
     parked: HashMap<TabId, super::parking::Parked>,
+    /// What starts a new fetch budget for each host's page when it reloads.
+    host_loads: HashMap<TabId, PageLoads>,
     /// Reads local pages' files; started with the first page.
     preview: Option<Rc<Preview>>,
     /// The theme the kit serves local pages, and the colors it came from.
@@ -169,6 +171,7 @@ impl Default for Pages {
             delegates: HashMap::new(),
             #[cfg(target_os = "macos")]
             parked: HashMap::new(),
+            host_loads: HashMap::new(),
             preview: None,
             theme: Default::default(),
             light: None,
@@ -220,11 +223,14 @@ fn report(sender: &SyncSender<Event<Source>>, event: Event<Source>) {
 /// The handlers every page has, its own or a popup's, reporting as `source`.
 /// `allow_related_popup` is `false` for tabs with a local preview folder so a
 /// web popup never shares a local tab's `WebContext` / scheme handler.
+/// `loads` hears when a host's page starts loading, at the top level or on
+/// reload, which gives it a new fetch budget.
 fn with_handlers<'a>(
     builder: wry::WebViewBuilder<'a>,
     source: Source,
     outbox: &Outbox,
     allow_related_popup: bool,
+    loads: Option<PageLoads>,
 ) -> wry::WebViewBuilder<'a> {
     let (title, loaded, posted, popup) = (
         outbox.sender.clone(),
@@ -243,10 +249,13 @@ fn with_handlers<'a>(
         .with_document_title_changed_handler(move |text| {
             report(&title, Event::Title(source, text));
         })
-        .with_on_page_load_handler(move |event, url| {
-            if matches!(event, wry::PageLoadEvent::Finished) {
-                report(&loaded, Event::Loaded(source, url));
+        .with_on_page_load_handler(move |event, url| match event {
+            wry::PageLoadEvent::Started => {
+                if let Some(loads) = &loads {
+                    loads.started();
+                }
             }
+            wry::PageLoadEvent::Finished => report(&loaded, Event::Loaded(source, url)),
         })
         .with_ipc_handler(move |request| {
             // wry names the frame that posted, not the page's main frame.
@@ -287,7 +296,7 @@ fn new_window(
     {
         let key = NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let source = Source::Popup(key);
-        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true);
+        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true, None);
         let closed = outbox.closed.clone();
         let built = super::popup::build(
             builder,
@@ -322,7 +331,7 @@ fn new_window(
     {
         let key = NEXT_POPUP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let source = Source::Popup(key);
-        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true);
+        let builder = with_handlers(wry::WebViewBuilder::new(), source, outbox, true, None);
         let closed = outbox.closed.clone();
         let built = super::popup::build(builder, features.opener, &parent, move || {
             closed
@@ -496,6 +505,16 @@ impl Pages {
         else {
             return Ok(());
         };
+        // A host's page waits for a window to connect to its endpoint, which
+        // it reads through, rather than load with nothing to read.
+        if let Location::HostFile { file } = location
+            && cx
+                .try_global::<super::host_file::Hosts>()
+                .and_then(|hosts| hosts.get(file.endpoint()))
+                .is_none()
+        {
+            return Ok(());
+        }
         let id = tab.id;
         let preview = match &self.preview {
             Some(preview) => preview.clone(),
@@ -509,7 +528,13 @@ impl Pages {
         // The folder this page may read. A web page gets none, and a page
         // keeps the folder it was created with wherever it navigates.
         let root = match location {
-            Location::Local { file } => Some(file.root().to_owned()),
+            Location::Local { file } => Some(Folder::Local(file.root().to_owned())),
+            // A host's page reads through the connection of the endpoint
+            // it came from.
+            Location::HostFile { file } => cx
+                .try_global::<super::host_file::Hosts>()
+                .and_then(|hosts| hosts.get(file.endpoint()))
+                .map(|target| Folder::Host(HostSource::new(target.clone(), file))),
             Location::Web { .. }
             | Location::Review { .. }
             | Location::Code { .. }
@@ -526,11 +551,19 @@ impl Pages {
         } else {
             ""
         };
+        let loads = match &root {
+            Some(Folder::Host(page)) => Some(page.loads()),
+            Some(Folder::Local(_)) | None => None,
+        };
+        if let Some(loads) = &loads {
+            self.host_loads.insert(id, loads.clone());
+        }
         let builder = with_handlers(
             wry::WebViewBuilder::new(),
             Source::Tab(id),
             &self.outbox,
             root.is_none(),
+            loads,
         )
         .with_focused(false)
         .with_visible(false)
@@ -549,7 +582,7 @@ impl Pages {
         .with_asynchronous_custom_protocol(
             PREVIEW_SCHEME.into(),
             move |_, request, responder| {
-                preview.handle(root.as_deref(), csp, &request, responder);
+                preview.handle(root.as_ref(), csp, &request, responder);
             },
         );
         #[cfg(target_os = "macos")]
@@ -740,6 +773,7 @@ impl Pages {
             self.eval_ready.remove(&id);
         }
         self.building.remove(&id);
+        self.host_loads.remove(&id);
         self.shown.retain(|shown| *shown != id);
         self.drawn.borrow_mut().remove(&id);
         // Dropping the page hides it; the platform releases its view with
@@ -791,6 +825,11 @@ impl Pages {
     }
 
     pub(crate) fn reload(&self, id: TabId) {
+        // Before the page asks for its document again, so an exhausted
+        // budget cannot refuse it.
+        if let Some(loads) = self.host_loads.get(&id) {
+            loads.started();
+        }
         if let Some(page) = self.pages.get(&id)
             && let Some(view) = page.web()
             && let Err(error) = view.reload()

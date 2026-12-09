@@ -127,6 +127,10 @@ features! {
     #[cfg(feature = "sprites")]
     cloud_sprites: CloudSprites = true, "features-cloud-sprites",
         "features-cloud-sprites-description";
+    // Native Greptile API integration (code review and Greptile Security findings).
+    #[cfg(feature = "greptile")]
+    greptile: Greptile = true, "features-greptile",
+        "features-greptile-description";
     // `sheprd mcp`, the MCP server agents and other clients start
     // (`docs/mcp-plan.md`). The app refuses its requests while this is off.
     #[cfg(feature = "mcp")]

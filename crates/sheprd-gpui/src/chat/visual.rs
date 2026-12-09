@@ -110,6 +110,50 @@ impl Source {
     }
 }
 
+/// Validated original bytes of a picture, kept so copying to the pasteboard
+/// or saving to disk needs no re-encoding or second network fetch.
+#[derive(Clone)]
+pub(crate) struct EncodedImage {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) format: gpui::ImageFormat,
+}
+
+impl EncodedImage {
+    pub(crate) fn extension(&self) -> &'static str {
+        match self.format {
+            gpui::ImageFormat::Gif => "gif",
+            gpui::ImageFormat::Jpeg => "jpg",
+            gpui::ImageFormat::Png => "png",
+            gpui::ImageFormat::Webp => "webp",
+            gpui::ImageFormat::Bmp => "bmp",
+            gpui::ImageFormat::Tiff => "tiff",
+            gpui::ImageFormat::Svg => "svg",
+            gpui::ImageFormat::Ico => "ico",
+            gpui::ImageFormat::Pnm => "pnm",
+        }
+    }
+
+    #[cfg(all(target_os = "linux", not(test)))]
+    pub(crate) fn mime(&self) -> &'static str {
+        match self.format {
+            gpui::ImageFormat::Gif => "image/gif",
+            gpui::ImageFormat::Jpeg => "image/jpeg",
+            gpui::ImageFormat::Png => "image/png",
+            gpui::ImageFormat::Webp => "image/webp",
+            gpui::ImageFormat::Bmp => "image/bmp",
+            gpui::ImageFormat::Tiff => "image/tiff",
+            gpui::ImageFormat::Svg => "image/svg+xml",
+            gpui::ImageFormat::Ico => "image/x-icon",
+            gpui::ImageFormat::Pnm => "image/x-portable-anymap",
+        }
+    }
+
+    #[cfg(not(all(target_os = "linux", not(test))))]
+    pub(crate) fn to_gpui_image(&self) -> gpui::Image {
+        gpui::Image::from_bytes(self.format, self.bytes.clone())
+    }
+}
+
 /// A texture and the size it is drawn at, in points.
 #[derive(Clone)]
 pub(crate) struct Drawn {
@@ -118,6 +162,8 @@ pub(crate) struct Drawn {
     pub(crate) height: f32,
     /// Distance from the top to the mathematical baseline, when this is math.
     pub(crate) baseline: Option<f32>,
+    /// Original encoded image bytes for chat pictures (never math or thumbnails).
+    pub(crate) encoded: Option<Arc<EncodedImage>>,
 }
 
 /// Prepared by the same bounded worker queue; code has no GPU texture.
@@ -232,12 +278,13 @@ pub(crate) fn decode(image: &Image) -> Result<Drawn> {
         ImageType::Png => ImageFormat::Png,
         ImageType::Webp => ImageFormat::WebP,
     };
-    decode_bytes(bytes, format)
+    decode_bytes(bytes, format, true)
 }
 
-/// Decodes `bytes` of `format` within the pixel and memory caps.
-fn decode_bytes(bytes: Vec<u8>, format: ImageFormat) -> Result<Drawn> {
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+/// Decodes `bytes` of `format` within the pixel and memory caps. When
+/// `keep_encoded` is true, retains the validated original bytes for copy/save.
+fn decode_bytes(bytes: Vec<u8>, format: ImageFormat, keep_encoded: bool) -> Result<Drawn> {
+    let mut reader = ImageReader::with_format(Cursor::new(&bytes), format);
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_IMAGE_SIDE);
     limits.max_image_height = Some(MAX_IMAGE_SIDE);
@@ -246,12 +293,26 @@ fn decode_bytes(bytes: Vec<u8>, format: ImageFormat) -> Result<Drawn> {
     let pixels = reader.decode().map_err(Error::Decode)?.into_rgba8();
     let (width, height) = pixels.dimensions();
     let texture = crate::terminal_painter::texture(crate::terminal_painter::fit_bgra(pixels));
+    let encoded = keep_encoded
+        .then(|| gpui_format(format).map(|format| Arc::new(EncodedImage { bytes, format })))
+        .flatten();
     Ok(Drawn {
         texture: Arc::new(texture),
         width: width as f32,
         height: height as f32,
         baseline: None,
+        encoded,
     })
+}
+
+fn gpui_format(format: ImageFormat) -> Option<gpui::ImageFormat> {
+    match format {
+        ImageFormat::Gif => Some(gpui::ImageFormat::Gif),
+        ImageFormat::Jpeg => Some(gpui::ImageFormat::Jpeg),
+        ImageFormat::Png => Some(gpui::ImageFormat::Png),
+        ImageFormat::WebP => Some(gpui::ImageFormat::Webp),
+        _ => None,
+    }
 }
 
 enum Phase {

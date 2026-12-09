@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import org.sheprd.model.AgentInteraction
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.BubbleEffect
+import org.sheprd.model.HtmlFence
 import org.sheprd.model.InlineTextSize
 import org.sheprd.model.InteractionPayload
 import org.sheprd.model.MarkdownBlock
@@ -150,7 +151,9 @@ internal fun MarkdownBlockItem(block: MarkdownBlock, onOpenLink: (String) -> Uni
             )
         }
 
-        is MarkdownBlock.Code -> {
+        is MarkdownBlock.Code -> if (HtmlFence.isHtml(block.language)) {
+            HtmlFenceCard(block.text, onOpenLink)
+        } else {
             Surface(
                 color = SheprdColors.TerminalBackground,
                 shape = MaterialTheme.shapes.small,
@@ -294,6 +297,26 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
                     withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(text.substring(i + 1, end)) }
                     i = end + 1
                 } else { append('*'); i++ }
+            }
+            // A Markdown picture of a local file shows as its caption, as on iOS: the
+            // daemon adds the picture itself after the message. A web picture stays
+            // a link the person can open.
+            text.startsWith("![", i) && PictureLink.at(text, i) != null -> {
+                val link = PictureLink.at(text, i)!!
+                if (link.isLocal) {
+                    append(link.caption)
+                } else {
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            tag = link.target,
+                            styles = linkStyles,
+                            linkInteractionListener = { onOpenLink(link.target) },
+                        ),
+                    ) {
+                        append(link.caption.ifBlank { link.target })
+                    }
+                }
+                i = link.end + 1
             }
             text[i] == '[' -> {
                 val mid = text.indexOf("](", i + 1)
