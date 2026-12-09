@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -32,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -98,10 +98,13 @@ internal fun ChatComposerCard(
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             RoundButton(Icons.Default.Add, "Attach photos", onClick = onAttach)
-            if (imageCount > 0) {
-                ImagesChip(imageCount, onClearImages)
+            // Weighted, so the fixed-size buttons are measured first and the
+            // chip can never take the trailing button's width.
+            Box(Modifier.weight(1f)) {
+                if (imageCount > 0) {
+                    ImagesChip(imageCount, onClearImages)
+                }
             }
-            Spacer(Modifier.weight(1f))
             when (action) {
                 ComposerAction.Stop -> RoundButton(
                     Icons.Default.Stop,
@@ -138,6 +141,8 @@ private fun ImagesChip(count: Int, onClear: () -> Unit) {
             if (count == 1) "1 photo" else "$count photos",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onPrimaryContainer,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Icon(Icons.Default.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
     }
