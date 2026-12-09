@@ -376,7 +376,8 @@ android-build:
 
 # Reads the `pass` entry ANDROID_DEBUG_KEY_PASS_ENTRY (default
 # sheprd/android-debug-keystore, stored base64) into ANDROID_DEBUG_KEYSTORE_PATH
-# or ~/.config/sheprd/android-debug.keystore. Refuses to replace a different key
+# (relative to android/app, as Gradle reads it) or
+# ~/.config/sheprd/android-debug.keystore. Refuses to replace a different key
 # there unless given `--force`.
 #
 # Restore the private shared Android debug signing key from `pass`.
@@ -385,6 +386,8 @@ android-debug-key *flags:
     set -euo pipefail
     entry="${ANDROID_DEBUG_KEY_PASS_ENTRY:-sheprd/android-debug-keystore}"
     dest="${ANDROID_DEBUG_KEYSTORE_PATH:-$HOME/.config/sheprd/android-debug.keystore}"
+    # Gradle resolves a relative ANDROID_DEBUG_KEYSTORE_PATH against android/app.
+    case "$dest" in /*) ;; *) dest="$PWD/android/app/$dest" ;; esac
     force=0
     for flag in {{flags}}; do
         case "$flag" in
