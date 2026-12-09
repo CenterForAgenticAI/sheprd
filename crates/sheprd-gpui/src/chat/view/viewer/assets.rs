@@ -3,7 +3,7 @@
 
 use crate::chat::visual::EncodedImage;
 use crate::{SheprdWindow, i18n::fl, window::Flash};
-use gpui::{ClipboardItem, Context};
+use gpui::Context;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -85,18 +85,36 @@ pub(crate) fn saved_name(path: &Path) -> String {
 impl SheprdWindow {
     /// Copies `encoded` to the system pasteboard and confirms with a flash.
     pub(crate) fn copy_chat_image(&mut self, encoded: Arc<EncodedImage>, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_image(&encoded.to_gpui_image()));
         #[cfg(all(target_os = "linux", not(test)))]
         {
+            use crate::window::clipboard::write::{self, WriteOutcome};
             let mime = encoded.mime();
             let bytes = encoded.bytes.clone();
-            cx.background_executor()
-                .spawn(async move {
-                    let _ = crate::window::clipboard::write::write_bytes_linux(mime, &bytes);
-                })
-                .detach();
+            let view = cx.entity().downgrade();
+            write::write_linux_ordered(
+                cx,
+                move || write::write_bytes_linux(mime, &bytes),
+                move |outcome, cx| {
+                    let _ = view.update(cx, |this, cx| match outcome {
+                        WriteOutcome::Written => {
+                            this.show_flash(Flash::success(fl!("chat-viewer-copied")), cx);
+                        }
+                        WriteOutcome::Failed => {
+                            this.show_flash(Flash::warning(fl!("chat-asset-copy-failed")), cx);
+                        }
+                        WriteOutcome::Superseded => {}
+                    });
+                },
+            );
         }
-        self.show_flash(Flash::success(fl!("chat-viewer-copied")), cx);
+        #[cfg(not(all(target_os = "linux", not(test))))]
+        {
+            crate::window::clipboard::write::write_item(
+                gpui::ClipboardItem::new_image(&encoded.to_gpui_image()),
+                cx,
+            );
+            self.show_flash(Flash::success(fl!("chat-viewer-copied")), cx);
+        }
     }
 
     /// Prompts for a save location and writes `encoded`'s bytes off the UI

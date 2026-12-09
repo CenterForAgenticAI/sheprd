@@ -365,6 +365,7 @@ chat-viewer-position = { $index } / { $total }
 chat-asset-saved = Saved { $name }
 chat-asset-save-failed = Could not save file: { $error }
 chat-asset-no-save-dialog = Could not open the save dialog
+chat-asset-copy-failed = Could not copy to the clipboard
 
 chat-open-message-text = Open full message as a text file
 chat-message-file-error = Could not save the message as a text file: { $error }

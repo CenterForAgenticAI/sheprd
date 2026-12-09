@@ -447,12 +447,7 @@ impl SheprdWindow {
             let target = dest.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    if source == target {
-                        return Ok(());
-                    }
-                    std::fs::copy(&source, &target).map(|_| ())
-                })
+                .spawn(async move { copy_file_safely(&source, &target) })
                 .await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
@@ -509,46 +504,122 @@ impl SheprdWindow {
                         return;
                     }
                 };
-                copy_file_to_clipboard(&real, cx);
-                this.show_flash(
-                    super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
-                    cx,
-                );
+                this.copy_file_to_clipboard(real, cx);
             });
         })
         .detach();
     }
-}
 
-fn copy_file_to_clipboard(path: &Path, cx: &mut Context<SheprdWindow>) {
-    #[cfg(test)]
-    {
-        cx.write_to_clipboard(gpui::ClipboardItem {
-            entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
-                vec![path.to_owned()].into(),
-            ))],
-        });
-        return;
-    }
-    #[cfg(all(target_os = "macos", not(test)))]
-    {
-        if !crate::window::clipboard::write::write_file_macos(path) {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
+    fn copy_file_to_clipboard(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        {
+            crate::window::clipboard::write::write_item(
+                gpui::ClipboardItem {
+                    entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+                        vec![path].into(),
+                    ))],
+                },
+                cx,
+            );
+            self.show_flash(
+                super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                cx,
+            );
+        }
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            if crate::window::clipboard::write::write_file_macos(&path) {
+                self.show_flash(
+                    super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                    cx,
+                );
+            } else {
+                self.show_flash(
+                    super::flash::Flash::warning(crate::i18n::fl!("chat-asset-copy-failed")),
+                    cx,
+                );
+            }
+        }
+        #[cfg(all(target_os = "linux", not(test)))]
+        {
+            use crate::window::clipboard::write::{self, WriteOutcome};
+            let view = cx.entity().downgrade();
+            write::write_linux_ordered(
+                cx,
+                move || write::write_file_linux(&path),
+                move |outcome, cx| {
+                    let _ = view.update(cx, |this, cx| match outcome {
+                        WriteOutcome::Written => {
+                            this.show_flash(
+                                super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                                cx,
+                            );
+                        }
+                        WriteOutcome::Failed => {
+                            this.show_flash(
+                                super::flash::Flash::warning(crate::i18n::fl!(
+                                    "chat-asset-copy-failed"
+                                )),
+                                cx,
+                            );
+                        }
+                        WriteOutcome::Superseded => {}
+                    });
+                },
+            );
+        }
+        #[cfg(all(not(any(target_os = "macos", target_os = "linux")), not(test)))]
+        {
+            crate::window::clipboard::write::write_item(
+                gpui::ClipboardItem::new_string(path.display().to_string()),
+                cx,
+            );
+            self.show_flash(
+                super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                cx,
+            );
         }
     }
-    #[cfg(all(target_os = "linux", not(test)))]
-    {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
-        let owned = path.to_owned();
-        cx.background_executor()
-            .spawn(async move {
-                let _ = crate::window::clipboard::write::write_file_linux(&owned);
-            })
-            .detach();
+}
+
+/// Copies `source` to `target` without ever truncating `source` when `target`
+/// is the same file (including hard links or symlink aliases). Copies through a
+/// sibling temporary file and atomically renames it into place.
+fn copy_file_safely(source: &Path, target: &Path) -> std::io::Result<()> {
+    if same_file(source, target) {
+        return Ok(());
     }
-    #[cfg(all(not(any(target_os = "macos", target_os = "linux")), not(test)))]
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut reader = std::fs::File::open(source)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut reader, &mut temp)?;
+    std::io::Write::flush(&mut temp)?;
+    temp.persist(target).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// Whether `source` and `target` currently refer to the exact same underlying file.
+fn same_file(source: &Path, target: &Path) -> bool {
+    if source == target {
+        return true;
+    }
+    #[cfg(unix)]
     {
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.display().to_string()));
+        use std::os::unix::fs::MetadataExt as _;
+        if let (Ok(src), Ok(dst)) = (std::fs::metadata(source), std::fs::metadata(target)) {
+            return src.dev() == dst.dev() && src.ino() == dst.ino();
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        if let (Ok(src), Ok(dst)) = (std::fs::canonicalize(source), std::fs::canonicalize(target)) {
+            return src == dst;
+        }
+        false
     }
 }
 

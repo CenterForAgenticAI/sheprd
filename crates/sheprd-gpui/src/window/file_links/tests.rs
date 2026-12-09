@@ -347,3 +347,28 @@ fn a_pane_on_an_ssh_host_has_no_file_links(cx: &mut gpui::TestAppContext) {
     modifier_click(cx, position, crate::keymap::secondary_key());
     assert!(cx.opened_url().is_none());
 }
+
+#[test]
+fn copy_file_safely_preserves_original_across_same_path_and_hard_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("original.bin");
+    let contents = b"precious attachment bytes";
+    std::fs::write(&src, contents).unwrap();
+
+    // Same path is a no-op and keeps contents intact.
+    copy_file_safely(&src, &src).unwrap();
+    assert_eq!(std::fs::read(&src).unwrap(), contents);
+
+    // Hard link to the same inode must never truncate the original.
+    let alias = dir.path().join("alias.bin");
+    std::fs::hard_link(&src, &alias).unwrap();
+    copy_file_safely(&src, &alias).unwrap();
+    assert_eq!(std::fs::read(&src).unwrap(), contents);
+    assert_eq!(std::fs::read(&alias).unwrap(), contents);
+
+    // Overwriting an existing distinct file atomically replaces its contents.
+    let dest = dir.path().join("existing.bin");
+    std::fs::write(&dest, b"old").unwrap();
+    copy_file_safely(&src, &dest).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), contents);
+}

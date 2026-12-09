@@ -133,7 +133,7 @@ impl EncodedImage {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(test)))]
     pub(crate) fn mime(&self) -> &'static str {
         match self.format {
             gpui::ImageFormat::Gif => "image/gif",
