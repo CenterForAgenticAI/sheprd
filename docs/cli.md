@@ -12,7 +12,8 @@ Commands reach the app over a socket of its own,
 only your user can open; on Windows, over a named pipe (see
 [Windows](#windows)). An agent on an SSH host has no path to it; there,
 the app's managed shim at `~/.local/state/herdr/gpui/bin/herdr-gpui` offers
-`browser open` and `browser reload` through Herdr workspace metadata (see
+`browser open` (web addresses and the host's files) and `browser reload`
+through Herdr workspace metadata (see
 [remote agents](../crates/sheprd-gpui/README.md#letting-agents-open-pages)),
 and every other command exits 8 for Herdr 1 callers. Remote Herdr 2 callers
 use terminal labels over the existing core bridge for `browser open`,
@@ -177,7 +178,7 @@ opened a network socket.
 | `tab [list] [--workspace]` | Pages, code, reviews, Devices, and Herdr 2 terminal tabs with IDs. `--workspace` restricts the listing to the caller's workspace and host, includes the terminal backend in each JSON pane, per-pane agent/lifecycle status and `close_finished` eligibility, and with `--json` returns `{"tabs": [...], "omitted": N}` |
 | `tab close-finished [ID...] [--dry-run]` | Revalidate live core state and close only Herdr 2 terminal tabs in the caller's workspace and host whose panes are all definitively finished (`done` while running). Protects the caller's tab, preserves focus, rejects cross-workspace/cross-host IDs, and returns closed and skipped tabs with reasons (`--dry-run` previews without closing) |
 | `tab focus\|close ID` | |
-| `browser open\|reload\|feedback` | Files and web addresses open in a background tab. Use `--focus` to select it or `--beside` for a visible split. See [browser tabs](../crates/sheprd-gpui/README.md#browser-tabs) |
+| `browser open\|reload\|feedback` | Files and web addresses open in a background tab. Use `--focus` to select it or `--beside` for a visible split. From a Herdr 2 terminal that a Sheprd on another computer shows, a page opens in the window the person used last, there or here, and `reload` reaches both (see [remote core browser](remote-core-browser.md#where-the-person-is)). See [browser tabs](../crates/sheprd-gpui/README.md#browser-tabs) |
 | `browser list` | Page tabs only |
 | `browser navigate ID URL` | Load another address in a page tab |
 | `browser back\|forward ID` | |
@@ -231,8 +232,10 @@ the Git common directory every worktree of it shares. Each repository keeps
 at most 2000 entries; pinned ones stay, and the least recently used of the
 rest go first. Agents learn when to use it from the managed skill. In
 `sheprd-acp` chats, the note sent ahead of the first prompt also explains it
-and shows `memory index`, and each prompt after brings up to 3 entries that
-share at least two of its keywords and were not shown yet in that chat.
+and shows `memory index` and the chats started on this computer in the last
+6 hours (`memory recent`, at most 8), and each prompt after brings up to 3
+entries that share at least two of its keywords and were not shown yet in
+that chat.
 
 | Command | What it does |
 | --- | --- |
@@ -244,6 +247,7 @@ share at least two of its keywords and were not shown yet in that chat.
 | `memory index [--chars N]` | What an agent should see before it starts, within N characters (default 3000): pinned entries, the branch's own, then the most recently used, with how many more there are (no app needed) |
 | `memory get ID` | One entry with its details (no app needed) |
 | `memory add [--branch] [--kind KIND] [--name NAME] [--pin] [--details TEXT] TEXT` | Keep TEXT (at most 500 bytes; details up to 16 KiB) for the next agent in any worktree, tab, or chat of the repository, or with `--branch` for the current branch only. KIND is `fact` (default), `gotcha`, `command`, `decision`, `preference`, or `handoff`. With `--name`, a later add of that name updates the entry; the same text again only marks it used. Secrets, tokens, invisible characters, and prompt markup are refused (no app needed) |
+| `memory recent [--hours N] [--limit N]` | The chats the person started on this computer in the last N hours (default 6, 1 to 24), newest first: when, the repository (or folder) and branch, and the first prompt, flattened and cut to 300 characters. `sheprd-acp` keeps each new chat's first typed prompt (not a continued chat's, a guest's, a command, or one under 10 characters) for a day in the host's `recent.sqlite3`, most 200; prompts memory would refuse are not kept. Expired ones go when the next chat opens the file. A guest's first prompt is not shown the list. Exits 4 when there are none (no app needed) |
 | `memory pin\|unpin ID`, `memory forget ID` | Pin an entry (first in every listing, never dropped; at most 50), unpin it, or remove it; exits 5 when there is none (no app needed) |
 | `worktree [status]`, `worktree mute\|unmute` | JSON includes the worktree backend when known (`herdr`, `herdr-core`, `tmux`, or `mixed`). Reports whether your worktree's notifications are muted; silence them or let them through again |
 | `progress PERCENT [--label TEXT]` | Show how far your work has come (0 to 100, `15` or `15%`) on your space's row in the sidebar, with TEXT, at most 80 characters, such as `Running tests`. Each layout draws it its own way: Classic rows a bar under the label (normal) or a meter before the percent (compact), Minimal a fill behind the row, Superset a ring around the icon, Orca a bar along the card, and the folded rail a ring around the status dot. Report again as it moves. Reports stay in this app, in memory; nothing reaches the daemon. Works from SSH hosts' Herdr 2 terminals through the managed shim (Python 3). Exits 2 for a percent over 100 |

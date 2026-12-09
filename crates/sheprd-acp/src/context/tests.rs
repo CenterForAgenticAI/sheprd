@@ -8,6 +8,7 @@ mod launch;
 mod memory;
 mod phone_app;
 mod spoken;
+mod starts;
 mod suggest;
 
 /// The built-in text for a person at `origin`.

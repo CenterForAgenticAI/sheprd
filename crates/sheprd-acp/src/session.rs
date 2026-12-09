@@ -384,16 +384,15 @@ impl<R: FnMut(Update)> Session<R> {
         // notes whenever Antigravity is active.
         let direct = config.harness == Some(Agent::Antigravity);
         let may_annotate = !direct || config.choices.is_some();
-        let recall = if may_annotate {
-            config
-                .sheprd
-                .as_ref()
-                .and_then(|_| crate::context::Recall::open(&config.cwd))
+        let (recall, starts) = if may_annotate && config.sheprd.is_some() {
+            let new = config.load.is_none() && crate::context::unprompted(&transcript.entries);
+            crate::context::open_memory(&config.cwd, new)
         } else {
-            None
+            (None, None)
         };
         let mut context = Context::new(std::mem::take(&mut config.prompts), facts, told)
             .with_memory(config.sheprd.as_deref(), recall)
+            .with_starts(starts)
             .with_pull_requests(config.sheprd.as_deref().filter(|_| config.listens))
             .with_launch(
                 config

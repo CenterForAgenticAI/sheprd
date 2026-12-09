@@ -94,6 +94,7 @@ impl OrchestratorView {
                 outcome: Err(std::sync::Arc::new(
                     crate::orchestrator::Error::PullRequestChanged,
                 )),
+                dispatch: false,
             });
             cx.notify();
             return;
