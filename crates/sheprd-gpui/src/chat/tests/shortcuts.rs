@@ -70,10 +70,22 @@ fn prompt(text: &str) -> Command {
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    click_with(cx, selector, Modifiers::default());
+}
+
+fn click_with(cx: &mut VisualTestContext, selector: &'static str, modifiers: Modifiers) {
     let bounds = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("missing {selector}"));
-    cx.simulate_click(bounds.center(), Modifiers::default());
+    cx.simulate_click(bounds.center(), modifiers);
+}
+
+fn stage_enter_keystroke() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd-enter"
+    } else {
+        "ctrl-enter"
+    }
 }
 
 #[gpui::test]
@@ -328,4 +340,210 @@ fn popover_shortcuts_stay_one_line_and_truncate_within_width(cx: &mut TestAppCon
             popover.right()
         );
     }
+}
+
+#[gpui::test]
+fn cmd_clicking_popover_shortcuts_stages_lines_without_sending_or_closing(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-stage-hint").is_some());
+
+    // Cmd/Ctrl-clicking the second shortcut stages it with a trailing newline,
+    // keeps the popover open, marks the row, and leaves list order stable so
+    // further clicks do not hit shifted rows.
+    click_with(cx, "chat-shortcut-1", crate::keymap::secondary_key());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-staged-1").is_some());
+    let ids_and_uses = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Store::current(cx)
+                .shortcuts
+                .iter()
+                .map(|shortcut| (shortcut.id.clone(), shortcut.uses))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(
+        ids_and_uses(cx),
+        [("a".into(), 0), ("b".into(), 0)],
+        "use counts stay deferred while the popover remains open"
+    );
+
+    // Stage the first shortcut as well, then close with Escape and send.
+    click_with(cx, "chat-shortcut-0", crate::keymap::secondary_key());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-staged-0").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-staged-1").is_some());
+
+    cx.simulate_keystrokes("escape");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
+    assert_eq!(
+        ids_and_uses(cx),
+        [("a".into(), 1), ("b".into(), 1)],
+        "closing the popover flushes deferred uses"
+    );
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        next_command(&mut stream),
+        prompt("Explain what you changed\nPlease continue\n")
+    );
+}
+
+#[gpui::test]
+fn cmd_click_then_plain_click_joins_last_shortcut_and_closes(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+
+    click_with(cx, "chat-shortcut-0", crate::keymap::secondary_key());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+
+    click(cx, "chat-shortcut-1");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        next_command(&mut stream),
+        prompt("Please continue\nExplain what you changed")
+    );
+}
+
+#[gpui::test]
+fn cmd_click_then_send_button_sends_and_closes_popover(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+
+    click_with(cx, "chat-shortcut-0", crate::keymap::secondary_key());
+    click_with(cx, "chat-shortcut-1", crate::keymap::secondary_key());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+
+    click(cx, "chat-send");
+    assert_eq!(
+        next_command(&mut stream),
+        prompt("Please continue\nExplain what you changed\n")
+    );
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
+    let uses: Vec<_> = cx.update(|_, cx| {
+        Store::current(cx)
+            .shortcuts
+            .iter()
+            .map(|shortcut| (shortcut.id.clone(), shortcut.uses))
+            .collect()
+    });
+    assert_eq!(uses, [("b".into(), 1), ("a".into(), 1)]);
+}
+
+#[gpui::test]
+fn cmd_enter_in_popover_search_stages_and_clears_search(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+
+    cx.simulate_input("explain");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcut-1").is_none());
+
+    cx.simulate_keystrokes(stage_enter_keystroke());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    // Search cleared so every shortcut is visible again for the next pick.
+    assert!(cx.debug_bounds("chat-shortcut-0").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-1").is_some());
+
+    cx.simulate_input("carry");
+    poll(&view, &program, cx);
+    cx.simulate_keystrokes("enter");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_none());
+
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        next_command(&mut stream),
+        prompt("Explain what you changed\nPlease continue")
+    );
+}
+
+#[gpui::test]
+fn cmd_clicking_a_slash_shortcut_stages_it_with_newline_without_sending(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+    cx.simulate_input("/");
+    poll(&view, &program, cx);
+
+    click_with(
+        cx,
+        "chat-shortcut-completion-0",
+        crate::keymap::secondary_key(),
+    );
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-completions").is_none());
+
+    cx.simulate_input("Also check tests");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        next_command(&mut stream),
+        prompt("Please continue\nAlso check tests")
+    );
+}
+
+#[gpui::test]
+fn connection_drop_flushes_staged_shortcut_uses_and_clears_checks(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+
+    click_with(cx, "chat-shortcut-1", crate::keymap::secondary_key());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-staged-1").is_some());
+
+    // Dropping the link runs ChatPane::fail, which closes the popover and
+    // flushes deferred uses on the next poll so checks do not stick around.
+    drop(stream);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-shortcuts-popover").is_none()
+    });
+    let uses: Vec<_> = cx.update(|_, cx| {
+        Store::current(cx)
+            .shortcuts
+            .iter()
+            .map(|shortcut| (shortcut.id.clone(), shortcut.uses))
+            .collect()
+    });
+    assert_eq!(uses, [("b".into(), 1), ("a".into(), 0)]);
+
+    // Reopening the popover starts with clean checkmarks while keeping the draft.
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-staged-0").is_none());
+    assert!(cx.debug_bounds("chat-shortcut-staged-1").is_none());
 }

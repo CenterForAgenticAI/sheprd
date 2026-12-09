@@ -34,6 +34,9 @@ fn no_pr(note: Option<String>) -> crate::Result<Output> {
 }
 
 pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output> {
+    if let PrCommand::Greptile { url, branch } = command {
+        return pr_greptile(url, branch, context);
+    }
     let op = match command {
         PrCommand::Status | PrCommand::Checks => HostOp::Pr,
         PrCommand::Comments => HostOp::PrComments,
@@ -42,6 +45,7 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         PrCommand::Quota => HostOp::PrQuota,
         PrCommand::Merge => HostOp::PrMerge,
         PrCommand::Queue(change) => HostOp::PrQueue { change },
+        PrCommand::Greptile { .. } => unreachable!(),
     };
     match context.call(Request::Host, op)? {
         Response::Host {
@@ -69,6 +73,64 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         }
         response => Err(unexpected(response)),
     }
+}
+
+#[cfg(feature = "greptile")]
+fn pr_greptile(
+    url: Option<String>,
+    branch: Option<String>,
+    context: &Context,
+) -> crate::Result<Output> {
+    // A config that does not load must not silently send the saved token to
+    // the default server under the default organization.
+    let config = crate::config::Config::load()?;
+    if !config.features.greptile {
+        return Err(crate::control::Error::Rejected {
+            code: ErrorCode::Unsupported,
+            message: "Greptile is turned off in Settings > Labs".into(),
+        }
+        .into());
+    }
+    let (pr_url, default_branch) = match url {
+        Some(url) => (url, branch),
+        None => match context.call(Request::Host, HostOp::Pr)? {
+            Response::Host {
+                reply: Reply::Pr { pr: None, note },
+            } => return no_pr(note),
+            Response::Host {
+                reply: Reply::Pr { pr: Some(pr), .. },
+            } => {
+                let pr_url = pr.url;
+                let pr_base = pr.base;
+                let default_branch =
+                    branch.or_else(|| (!pr_base.trim().is_empty()).then_some(pr_base));
+                (pr_url, default_branch)
+            }
+            response => return Err(unexpected(response)),
+        },
+    };
+    let target = sheprd_greptile::PullRequestTarget::from_url(&pr_url, default_branch.as_deref())
+        .map_err(|err| crate::control::Error::Rejected {
+        code: ErrorCode::InvalidRequest,
+        message: err.to_string(),
+    })?;
+    let store = sheprd_greptile::select_store(config.greptile.allow_plaintext_credentials);
+    let mut client = crate::greptile::fresh_client(&config.greptile, store)?;
+    let queued = client.trigger_code_review(&target)?;
+    Output::data(queued.message.clone(), &queued)
+}
+
+#[cfg(not(feature = "greptile"))]
+fn pr_greptile(
+    _url: Option<String>,
+    _branch: Option<String>,
+    _context: &Context,
+) -> crate::Result<Output> {
+    Err(crate::control::Error::Rejected {
+        code: ErrorCode::Unsupported,
+        message: "Greptile support is not built in this binary".into(),
+    }
+    .into())
 }
 
 pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Output> {

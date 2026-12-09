@@ -251,6 +251,8 @@ impl SheprdWindow {
             front_watch: Default::default(),
             git: git::Git::default(),
             git_anchor: Default::default(),
+            #[cfg(feature = "greptile")]
+            greptile: Default::default(),
             gui_config_diagnostic,
             held_keys: Default::default(),
             host_drops: sidebar::HostDrops::default(),
@@ -389,6 +391,7 @@ impl SheprdWindow {
             updater: updater::Updater::default(),
             usage: Default::default(),
             version_notice_shown: false,
+            viewer: Default::default(),
             viewport_width: 0.,
             wake: endpoint::WakeClock::now(),
             wheel: WheelAccumulator::default(),

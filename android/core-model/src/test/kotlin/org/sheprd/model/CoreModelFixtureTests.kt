@@ -273,6 +273,47 @@ class CoreModelFixtureTests {
         assertTrue(encoded.contains("\"model\":\"opus\""))
         assertTrue(encoded.contains("\"thought_level\":\"high\""))
     }
+    @Test
+    fun liveTargetForPrefersDirectPaneBindingsOverWorkspaceVm() {
+        val home = Home(
+            api = 1,
+            computer = "Studio",
+            fingerprint = "AA:BB",
+            connected = true,
+            waiting = 0,
+            machines = listOf(
+                Home.Machine(
+                    name = "workspace-vm",
+                    os = "linux",
+                    state = "running",
+                    panes = listOf("w1:vm-pane"),
+                    workspaces = listOf("w1"),
+                ),
+            ),
+            displays = listOf(
+                Home.Display(
+                    id = "dsp-pixel",
+                    target = "android:emulator-5554",
+                    kind = "android_device",
+                    label = "Pixel 9",
+                    state = "device",
+                    panes = listOf("w1:android-pane"),
+                ),
+            ),
+        )
+
+        val boundDisplay = home.liveTargetFor("w1:android-pane", "w1")
+        assertEquals("dsp-pixel", boundDisplay?.displayId)
+        assertEquals("Pixel 9", boundDisplay?.name)
+
+        val boundVm = home.liveTargetFor("w1:vm-pane", "w1")
+        assertEquals(null, boundVm?.displayId)
+        assertEquals("workspace-vm", boundVm?.name)
+
+        val fallbackVm = home.liveTargetFor("w1:other", "w1")
+        assertEquals(null, fallbackVm?.displayId)
+        assertEquals("workspace-vm", fallbackVm?.name)
+    }
 
     @Test
     fun `workspace share query searches PR numbers, branches, and multi-tokens`() {

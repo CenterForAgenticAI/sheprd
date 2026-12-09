@@ -2,7 +2,7 @@
 use super::{Args, BatchCommand, CliError, ExecCommand, batch, exec, unknown};
 use sheprd_control_protocol::protocol::hosts::{PortAction, QueueOp};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrCommand {
     Status,
     Checks,
@@ -14,6 +14,11 @@ pub enum PrCommand {
     Merge,
     /// Open the merge queue confirmation.
     Queue(QueueOp),
+    /// Trigger an asynchronous Greptile code review on `url` (or the caller's branch's PR).
+    Greptile {
+        url: Option<String>,
+        branch: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,6 +145,10 @@ pub(super) fn pr(args: &mut Args) -> Result<PrCommand, CliError> {
                 _ => return Err(unknown("pr queue", change)),
             })
         }
+        Some("greptile") => PrCommand::Greptile {
+            branch: args.text_option("--branch")?,
+            url: args.optional_text()?,
+        },
         _ => return Err(unknown("pr", verb)),
     })
 }

@@ -23,6 +23,9 @@ pub(crate) struct LabelRequests {
     pub terminal: TerminalId,
     /// Name and value, as a workspace's tokens are.
     pub tokens: Vec<(String, String)>,
+    /// The terminal's presence labels, which elect the window that serves
+    /// an open (`remote_browser::presence`).
+    pub presence: BTreeMap<String, String>,
 }
 
 impl CoreTerminals {
@@ -164,11 +167,37 @@ impl CoreTerminals {
                         tab: *tab,
                         terminal: info.id.clone(),
                         tokens,
+                        presence: info
+                            .labels
+                            .iter()
+                            .filter(|(name, _)| crate::remote_browser::presence::is_label(name))
+                            .map(|(name, value)| (name.clone(), value.clone()))
+                            .collect(),
                     });
                 }
             }
         }
         found
+    }
+
+    /// Lists `names` on `terminal` as new again, so a request this window
+    /// left for another is looked at on the next tick.
+    pub(crate) fn retry_requests(
+        &mut self,
+        scope: &Scope,
+        terminal: &TerminalId,
+        names: &[String],
+    ) {
+        let Some(old) = self
+            .remote
+            .get_mut(scope)
+            .and_then(|remote| remote.old_requests.as_mut())
+        else {
+            return;
+        };
+        for name in names {
+            old.remove(&(terminal.clone(), name.clone()));
+        }
     }
 
     /// Removes `names` from `terminal` of the core on `scope`'s host, on a

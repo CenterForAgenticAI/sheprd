@@ -63,7 +63,11 @@ struct PairView: View {
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "openServerDeploy") { deployingServer = true } }
         #endif
-        .sheet(isPresented: $deployingServer) {
+        .sheet(isPresented: $deployingServer, onDismiss: {
+            if model.serverDeploy.isDeploying || model.serverDeploy.completedServerName != nil {
+                dismiss()
+            }
+        }) {
             ServerDeployView()
         }
     }

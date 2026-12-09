@@ -213,6 +213,7 @@ fn the_shipped_chat_rail_works() {
                 url: "https://github.com/sheprd-labs/sheprd/pull/123".into(),
                 tone: Some("accent".into()),
             }],
+            greptile: None,
             labels: sheprd_mods::ChatLabels {
                 plan: "計画".into(),
                 pull_requests: "プルリクエスト".into(),
@@ -257,4 +258,90 @@ fn the_shipped_chat_rail_works() {
         panic!("expected open header");
     };
     assert_eq!(pr_header_open.expanded, Some(true));
+}
+
+#[test]
+fn the_shipped_chat_rail_renders_greptile_and_security_sections() {
+    use sheprd_mods::{Chat, ChatGreptile, ChatGreptileFinding};
+    let sources = crate::mods::chat_rail::bundled_sources().unwrap();
+    let now = SystemTime::now();
+    let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
+
+    let sec = ChatGreptileFinding {
+        id: "sec-1".into(),
+        title: "SQL injection in query builder".into(),
+        severity: "P0".into(),
+        tone: "danger".into(),
+        location: Some("db/query.rs:108".into()),
+        rule: Some("CWE-89".into()),
+        url: Some("https://app.greptile.com/security/sec-1".into()),
+        is_security: true,
+    };
+    let rev = ChatGreptileFinding {
+        id: "rev-1".into(),
+        title: "Missing nil check on session".into(),
+        severity: "P1".into(),
+        tone: "warning".into(),
+        location: Some("auth/middleware.rs:42".into()),
+        rule: None,
+        url: None,
+        is_security: false,
+    };
+
+    let state = State {
+        chat: Some(Chat {
+            pane: "w1:p2".into(),
+            busy: false,
+            greptile: Some(ChatGreptile {
+                confidence_score: Some(4),
+                pr_number: Some(17),
+                triggering: false,
+                incomplete: false,
+                findings: vec![sec.clone(), rev.clone()],
+                security_findings: vec![sec],
+                review_findings: vec![rev],
+            }),
+            ..Chat::default()
+        }),
+        ..State::default()
+    };
+
+    let Some(Node::Column(root)) = module.view(&state, now).unwrap() else {
+        panic!("expected root column for Greptile chat rail");
+    };
+    // Variant D Dense Severity Feed: one unified Greptile Issues section.
+    assert_eq!(root.children.len(), 1);
+    let Node::Column(issues_col) = &root.children[0] else {
+        panic!("expected unified Greptile Issues section");
+    };
+    assert_eq!(
+        issues_col.children.len(),
+        2,
+        "header + dense severity feed body"
+    );
+    let Node::Column(body) = &issues_col.children[1] else {
+        panic!("expected body column");
+    };
+    // 2 findings + hairline divider + compact confidence/PR + Refresh footer.
+    assert_eq!(body.children.len(), 4);
+    assert!(matches!(
+        &body.children[0],
+        Node::Column(col) if col.action == Some(sheprd_mods::Action::ChatDraftGreptile("sec-1".into()))
+    ));
+    assert!(matches!(body.children[2], Node::Divider));
+    let Node::Row(footer) = &body.children[3] else {
+        panic!("expected footer row");
+    };
+    assert!(footer.children.iter().any(|child| matches!(
+        child,
+        Node::Button(b)
+            if b.id.as_deref() == Some("chat-rail-greptile-trigger")
+                && b.action == sheprd_mods::Action::ChatTriggerGreptile
+    )));
+    assert!(matches!(
+        footer.children.last(),
+        Some(Node::Button(b))
+            if b.id.as_deref() == Some("chat-rail-greptile-refresh")
+                && b.action == sheprd_mods::Action::ChatRefreshGreptile
+    ));
 }

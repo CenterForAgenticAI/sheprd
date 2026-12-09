@@ -134,13 +134,17 @@ pub(super) async fn sync(
             return Err(crate::fleet::Error::Log(crate::control::fleet::Error::Fleet).into());
         }
         let now = now_ms();
-        let refused = fleet.receive(ops, now)?;
+        let (refused, reasons) = fleet.receive_explained(ops, now)?;
         if refused > 0 {
-            tracing::info!(refused, "a phone's fleet operations were refused");
+            tracing::info!(refused, ?reasons, "a phone's fleet operations were refused");
         }
         let inner = fleet.inner();
         let log = inner.log.as_ref().ok_or(crate::fleet::Error::NoFleet)?;
-        Ok(sync::answer(log, &heads, refused))
+        // Why, so the phone can say more than that something failed.
+        Ok(Applied {
+            reasons,
+            ..sync::answer(log, &heads, refused)
+        })
     })
     .await
 }

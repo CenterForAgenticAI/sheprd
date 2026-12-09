@@ -544,6 +544,17 @@ impl Store {
         Ok(interrupted)
     }
 
+    /// Recent run IDs that ended in `interrupted`, so transient progress panels
+    /// from an unexpectedly terminated daemon can be cleaned up on startup.
+    pub fn interrupted_run_ids(&self, limit: usize) -> Result<Vec<i64>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut statement = self
+            .connection
+            .prepare("SELECT id FROM runs WHERE state = 'interrupted' ORDER BY id DESC LIMIT ?1")?;
+        let rows = statement.query_map(params![limit], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn runs(&self, path: Option<&str>, limit: usize) -> Result<Vec<RunRow>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut statement = self.connection.prepare(&format!(

@@ -48,6 +48,7 @@ impl RowLayout for Herdr {
             closed,
             dormant,
             lines,
+            monitors,
             ..
         } = row;
         let arrow = fold.map(|fold| {
@@ -65,6 +66,7 @@ impl RowLayout for Herdr {
             cx.indicators,
             removing,
             closed,
+            monitors,
             dormant,
             state,
             tree,
@@ -95,6 +97,7 @@ impl RowLayout for Herdr {
             cx.indicators,
             false,
             false,
+            0,
             false,
             state,
             RowTree::None,
