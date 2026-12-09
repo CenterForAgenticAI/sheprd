@@ -28,11 +28,17 @@ use sha2::{Digest, Sha256};
 use std::os::unix::fs::OpenOptionsExt;
 
 const MANIFEST_LIMIT: usize = 64 * 1024;
-const ARCHIVE_LIMIT: u64 = 256 * 1024 * 1024;
+/// Upper bound on any single release asset or downloaded update archive.
+/// Raised to 1 GiB (from the legacy 256 MiB cap) so future releases are not
+/// refused as universal bundles grow; release packaging still enforces the
+/// 256 MiB bridge cap while older clients remain deployed.
+const ARCHIVE_LIMIT: u64 = 1024 * 1024 * 1024;
+/// Maximum number of assets accepted on a GitHub release (raised from 128).
+const RELEASE_ASSET_LIMIT: usize = 256;
 const METADATA_LIMIT: usize = 1024 * 1024;
 /// Each listed release carries its full asset metadata (~2 KiB per asset), so
 /// the short page the beta channel reads needs more room than one release.
-const RELEASE_LIST_LIMIT: usize = 4 * 1024 * 1024;
+const RELEASE_LIST_LIMIT: usize = 8 * 1024 * 1024;
 pub const RELEASES_PAGE: &str = "https://github.com/sheprd-labs/sheprd/releases";
 /// GitHub's latest release is never a prerelease: this is the stable channel.
 const LATEST_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases/latest";
@@ -569,7 +575,7 @@ fn validate_release(mut release: Release, channel: UpdateChannel) -> Result<Rele
         return Err(Error::UnstableRelease);
     }
     release.version = version.to_owned();
-    if release.assets.len() > 128 {
+    if release.assets.len() > RELEASE_ASSET_LIMIT {
         return Err(Error::ReleaseAssetCount);
     }
     for (index, asset) in release.assets.iter().enumerate() {
