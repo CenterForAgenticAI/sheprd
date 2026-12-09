@@ -130,32 +130,8 @@ fn session_recovers_from_mismatched_delta_base_seq_by_desyncing() {
 
 #[test]
 fn chat_pane_promotes_and_demotes_stream_priority_with_visibility() {
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir.path().join("chat.sock");
-    let listener = Listener::bind(&socket).unwrap();
-    let _server = std::thread::spawn(move || {
-        while let Ok(conn) = listener.accept() {
-            let (mut reader, mut writer, _closer) = conn.split().unwrap();
-            let _ = read_frame::<_, ClientMessage>(&mut reader);
-            let _ = write_frame(
-                &mut writer,
-                &ServerMessage::Welcome {
-                    agent: "Claude".into(),
-                    pane: Some("p1".into()),
-                    version: VERSION,
-                },
-            );
-            let _ = write_frame(
-                &mut writer,
-                &ServerMessage::Snapshot {
-                    cursor: Cursor::new_epoch(),
-                    transcript: Box::new(Transcript::new("Claude")),
-                },
-            );
-            // Keep open until client drops.
-            let _ = read_frame::<_, ClientMessage>(&mut reader);
-        }
-    });
+    let mut program = Program::new();
+    let socket = program.path.clone();
 
     let target = Target {
         endpoint: EP_A.parse().unwrap(),
@@ -174,6 +150,9 @@ fn chat_pane_promotes_and_demotes_stream_priority_with_visibility() {
         |_| false,
         &mut |_, since, resend| Link::start(socket.clone(), since, resend),
     );
+    let (mut peer, _) = program.accept();
+    send(&mut peer, &welcome());
+    send(&mut peer, &snapshot(cursor(1, 0), Vec::new()));
     assert_eq!(
         chats.pane("p1").unwrap().stream_priority(),
         Priority::Background
@@ -189,6 +168,8 @@ fn chat_pane_promotes_and_demotes_stream_priority_with_visibility() {
         chats.pane("p1").unwrap().stream_priority(),
         Priority::Background
     );
+    drop(peer);
+    program.stop();
 }
 
 fn host_snapshot(panes: &[(&str, &str)]) -> ClientShellSnapshot {
