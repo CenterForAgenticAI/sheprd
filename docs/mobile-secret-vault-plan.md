@@ -34,11 +34,11 @@ confirmation before their phase starts.
 | Question | Decision |
 | --- | --- |
 | Where secrets live | On the phone only, as the source of truth. Computers hold the copies they were sent, and the vault's job ends at delivery. There is no Sheprd server, account, or cloud copy. |
-| Encryption at rest | One random 256-bit vault key per phone. The values are sealed with AES-256-GCM, each with its own nonce and its record's id and name as associated data. iOS: the vault key is a Keychain item, `WhenPasscodeSetThisDeviceOnly`, app-only (`group: nil`, so extensions and widgets cannot read it), with `SecAccessControl` `.biometryCurrentSet`. Android: an AndroidKeyStore AES key with `setUserAuthenticationRequired(true)`, `BIOMETRIC_STRONG`, `setInvalidatedByBiometricEnrollment(true)`, StrongBox when present, used through `BiometricPrompt` with a `CryptoObject`. **Biometrics only, no passcode fallback** (Decided). A phone with no enrolled biometric cannot open a vault; the app says so and offers enrollment. |
+| Encryption at rest | One random 256-bit vault key per phone. The values are sealed with AES-256-GCM, each with its own nonce and its record's id and name as associated data. iOS: the vault key is a Keychain item, `WhenPasscodeSetThisDeviceOnly`, app-only (`group: nil`, so extensions and widgets cannot read it), with `SecAccessControl` `.biometryCurrentSet`. Android: an AndroidKeyStore AES key with `setUserAuthenticationRequired(true)`, `BIOMETRIC_STRONG`, `setInvalidatedByBiometricEnrollment(true)`, StrongBox when present, used through `BiometricPrompt` with a `CryptoObject`. **Biometrics only, no passcode fallback** (Decided): unlocking needs something the person is or holds, never a typed secret alone. A phone with no enrolled biometric cannot open a vault; the app says so and offers enrollment. Desktops add hardware keys (Unlocking a desktop vault). |
 | Unlock | One biometric prompt per user action, never per secret: answering a request, a deploy's secret step, or "update everywhere" reads every value it needs under one `LAContext` (iOS) or one authorized cipher (Android). Viewing a value in the app needs its own prompt and auto-hides after 30 seconds. |
 | Metadata | Names, labels, scopes, and the delivery record are kept apart from the values, encrypted under an ordinary device-bound key with no biometric gate, so the vault lists, matches requests, and shows where things went without a prompt. No value is ever in metadata. |
 | Sync between devices | Through the fleet (Syncing between devices). Each member phone and computer publishes a vault key-agreement key in its fleet self-record; a change is sealed to every member that opted in and carried through member daemons as an opaque blob. iCloud Keychain does not carry the live vault: synchronizable items cannot hold a biometric access control or `ThisDeviceOnly`, and it does not reach Android or Linux. |
-| Backup | A recovery copy sealed under a recovery passphrase, kept in iCloud Keychain on iOS and macOS and in Google's Block Store on Android (Backup and recovery). The passphrase means the cloud account alone, or its recovery flow, does not open it. |
+| Backup | A recovery copy sealed under a recovery passphrase. A small header lives in iCloud Keychain (Apple) or Block Store (Android); the sealed bulk, which may be large, lives in the app's private CloudKit database or Google Drive app data folder (Backup and recovery). The passphrase means the cloud account alone, or its recovery flow, does not open it. |
 | Desktops | Sheprd on a computer holds a vault too, with the same records, scopes, deliveries, audit, and sync (Desktop vault). |
 | Delivery channel | Only the paired channel to a computer's `sheprd-remote-control`, after its session check, inside TLS to the daemon's own CA or the Noise tunnel. Never cloud-init `user_data`, push, Live Activities, the clipboard, or a chat message. |
 | Who writes on the target | The daemon on the host that holds the worktree, with the same confined writer the desktop uses. The desktop app is not involved, so a headless VM works. |
@@ -250,9 +250,6 @@ Android gets the card it lacks today; iOS loses "handled on your Mac".
   with `deliver`. The app links to the provider's key page when the entry
   has one (`note` may hold a URL). The old value is not kept.
 - **Deleting a vault entry** asks whether to remove its copies too.
-- **Leases** *(proposed, phase 3)*: a delivery may carry "remove after 1
-  hour / 1 day / when the chat ends"; the daemon enforces it with no
-  phone, and lists the lease in `held`.
 - A computer removed from the fleet or unpaired loses nothing by itself;
   its copies are listed for rotation on the phone.
 - Delivery records sync with their entries (Syncing between devices), so
@@ -283,16 +280,27 @@ rather than on a new service.
   rollout older state decoders require.
 - **Updates.** A change to an entry (value, metadata, scope, a delivery,
   or a deletion as a tombstone) becomes an update with the entry id and a
-  version `(counter, member id)`. It is sealed with HPKE in auth mode
-  (`DHKEM(X25519)`, `HKDF-SHA256`, `ChaCha20-Poly1305`) once per
-  recipient, so each recipient knows which member wrote it and nothing
-  else can open it. Names are inside the seal.
+  version `(counter, member id)`. A fresh content key seals it in 64 KiB
+  segments (`XChaCha20-Poly1305` STREAM), so large entries and full
+  snapshots stream instead of sitting whole in memory. The content key is
+  sealed once per recipient with HPKE in auth mode, using the hybrid
+  X25519 + ML-KEM-768 KEM (X-Wing), as the tunnel is hybrid: these blobs
+  wait at rest on daemons, the exact target of "record now, decrypt
+  later". Each recipient knows which member wrote it, and nothing else can
+  open it. Names are inside the seal.
 - **Who receives what.** Phones receive every entry. A computer receives
-  only entries whose scope includes it (Scoping), so a scoped-out secret
-  never reaches its disk, sealed or not.
+  only entries whose scope includes it (Scoping, Decided), so a
+  scoped-out secret never reaches its disk, sealed or not. A scope change
+  sends the entry to computers it now covers and a tombstone to those it
+  no longer does. If per-computer filtering proves too costly in phase 4,
+  the fallback is the whole vault on every opted-in computer, with scope
+  enforced only when offering.
+- **Always on.** Every change syncs automatically to every opted-in
+  member; there is no per-entry "this device only" (Decided).
 - **Carrying.** The writer posts sealed updates to any member daemon it
   reaches (`POST /api/v2/vault/sync`); daemons keep them per recipient in
-  `STATE_DIR/vault/outbox` (bounded: 4 MiB and 30 days per recipient) and
+  `STATE_DIR/vault/outbox` (bounded: 64 MiB and 30 days per recipient,
+  enough for a full snapshot at the vault's size cap) and
   pass them on the way fleet operations already travel. A recipient pulls
   from whichever daemon it reaches. Daemons see sender, recipient, count,
   and size; never names or values.
@@ -320,11 +328,26 @@ For a person with one phone, or whose devices are all lost at once:
   blob) and kept with the copy. The device also keeps the backup key
   inside its vault, so every change re-seals the copy without asking for
   the passphrase.
-- **Where it is kept:** iOS and macOS, a synchronizable iCloud Keychain
-  item (end-to-end encrypted by Apple, chunked if large); Android, Google
-  Block Store with cloud backup, end-to-end encrypted when a screen lock
-  is set. Linux and Windows have no platform equivalent and rely on fleet
-  sync.
+- **Large by design** (Decided). An entry holds up to 64 KiB
+  (`sheprd_credentials::LIMIT`), and a vault up to 1,000 entries, so a
+  backup can reach tens of MiB: SSH keys, certificates, kubeconfigs. The
+  copy is therefore split in two:
+  - a **header**: format version, Argon2id parameters and salt, the
+    wrapped backup key, and a manifest of chunk ids, sizes, and BLAKE3
+    hashes, a few KiB, kept where the platform keeps small secrets
+    end-to-end encrypted: a synchronizable iCloud Keychain item on iOS and
+    macOS, Google Block Store with cloud backup on Android;
+  - the **bulk**: the vault sealed in 1 MiB chunks, each its own object in
+    the app's private CloudKit database (`CKAsset`) on Apple, or files in
+    the app's Google Drive app data folder on Android. Both are private to
+    the app and the account, but neither is end-to-end encrypted by the
+    platform, which is why the bulk is sealed under the backup key and
+    the key itself lives only in the header.
+  Restore reads the header, checks each chunk against its hash, and
+  refuses a copy whose header and chunks disagree, so a tampered or
+  half-written upload is never imported. A new upload writes chunks first
+  and swaps the header last.
+- Linux and Windows have no platform equivalent and rely on fleet sync.
 - **The passphrase** is generated by the app (six words, shown once, with
   a prompt to save it in a password manager). Chosen passphrases are
   allowed only above a strength floor. It is never stored by Sheprd.
@@ -342,14 +365,7 @@ app's Settings > Vault.
 
 - **Storage.** A `vault` module in `sheprd-credentials`: sealed records in
   the app's state directory (`0600`), the vault key in the platform store.
-  On macOS, the data protection keychain with `.biometryCurrentSet`
-  (Touch ID). On Windows, wrapped by a Windows Hello key.
-- **Biometrics only, everywhere.** A Mac with no Touch ID, such as a Mac
-  mini, and Linux, which has no platform biometric store, unlock through a
-  paired phone: the desktop's vault key is sealed to the phone's vault
-  key; unlocking sends it to the phone through the tunnel, the phone opens
-  it after Face ID or a fingerprint and returns it, and the desktop keeps
-  it in memory for that one action.
+  The key is unlocked as described next.
 - **Answering locally.** The desktop's `:::secret` card gains **Fill from
   vault**, written with the shared writer, and the clipboard path becomes
   **Paste once**, which clears the clipboard after reading.
@@ -358,13 +374,32 @@ app's Settings > Vault.
   desktop writing into another, which keeps writes on the host that owns
   the worktree.
 
+### Unlocking a desktop vault
+
+Every way needs presence through a biometric or a hardware key; none
+accepts a typed password alone. A desktop may enroll several, and any one
+unlocks; each wraps the same vault key.
+
+| Platform | Ways, in the order offered |
+| --- | --- |
+| macOS | Touch ID: the data protection keychain with `.biometryCurrentSet`. A YubiKey or a paired phone where there is no Touch ID, such as a Mac mini. |
+| Windows | Windows Hello (Decided), the platform's own answer: a `KeyCredentialManager` key kept in the TPM signs a fixed challenge after face, fingerprint, or Hello PIN, and HKDF over the signature (RSA PKCS#1 v1.5, deterministic) gives the wrapping key, the pattern password managers use. A YubiKey or a paired phone where Hello is not set up. |
+| Linux | A YubiKey or another FIDO2 key, through the `hmac-secret` extension: a credential made at enrollment, a touch (and the key's PIN when it has one) returns the same 32 bytes for the vault's salt, and HKDF gives the wrapping key. GPG (Decided as an option): the vault key encrypted to a GPG key whose secret part is on a smartcard or YubiKey (OpenPGP card), opened through `gpg-agent`, which asks for the touch and the card's PIN. A paired phone. |
+| Any | **A paired phone**: the vault key is sealed to the phone's vault key; unlocking sends it through the tunnel, the phone opens it after Face ID or a fingerprint and returns it, and the desktop keeps it in memory for that one action. |
+
+A GPG key with no card behind it reduces to a passphrase, so it is
+refused, as are FIDO2 credentials without user presence. A FIDO2 key
+needs a new dependency (`libfido2` bindings or a pure Rust CTAP client);
+it goes in the root `[workspace.dependencies]` behind a `sheprd-credentials`
+feature, chosen in phase 5.
+
 ## Crates
 
 | Change | Crate |
 | --- | --- |
 | The confined writer (`resolve_safe_path`, env-file upsert and removal, `file:` writes, `SecretValue`), moved out of `agent_interactions/vault.rs`, plus `check-ignore` | `sheprd-credentials`, which already owns the store policy and private files. No GPUI, no runtime. The desktop card calls it unchanged in behavior. |
 | Wire types for the vault routes and the control requests (`VaultDeliver`, `VaultRemove`, `VaultHeld`, `VaultRequests`, receipts), available without `server` so the app and the phones' test vectors share them | `sheprd-remote-control` `control::vault` |
-| Route handlers, the pending-request index, `STATE_DIR/vault/`, the audit log, leases | `sheprd-remote-control` with `server` |
+| Route handlers, the pending-request index, `STATE_DIR/vault/`, the audit log | `sheprd-remote-control` with `server` |
 | Giving computer-scope `env` to agents at spawn | `sheprd-acp` for chats, the daemon's create path (`hub/core/create.rs`) for terminals, reading the file through `sheprd-credentials` |
 | `sheprd secret …` commands and the desktop's forwarding of `modal secret` | `sheprd-control-protocol` (`protocol`), `sheprd-gpui` (`control/server`, `control/client`) |
 | Desktop vault store, sync updates (seal, open, version order), and the backup format | `sheprd-credentials` `vault` |
@@ -384,7 +419,7 @@ in the vault UI, on a phone or in the app, behind its biometric.
 
 | Command | What it does |
 | --- | --- |
-| `sheprd secret list [--worktree]` | What this computer holds: name, target, destination, from which device, when, lease. Exits 4 when none. |
+| `sheprd secret list [--worktree]` | What this computer holds: name, target, destination, from which device, when. Exits 4 when none. |
 | `sheprd secret vault` | The desktop vault's entries (names, scopes, sync state, rotation flags), no values. Exits 4 when there is no vault. |
 | `sheprd secret open [NAME]` | Show Settings > Vault, or one entry's page, where the person adds, edits, and sends. |
 | `sheprd secret log [--from PHONE] [--since TIME]` | The computer's audit log. |
@@ -429,7 +464,7 @@ answer.
 - **Set up this computer** after pairing a new computer.
 - Computer-scope `env` at spawn in `sheprd-acp`, the daemon, and the app,
   never in herdr-core's spawn record; `secret env`.
-- Rotation, remove everywhere, offline queue, leases.
+- Rotation, remove everywhere, offline queue.
 - Tests: cloud-init output names no vault entry; a deploy with secrets
   delivers after connecting and records the VM; a chat started after an
   `env` delivery sees the variable and herdr-core's recovery document does
@@ -439,8 +474,9 @@ answer.
 
 - The vault key in fleet self-records (version-gated), sealed updates,
   the daemons' outbox and `/api/v2/vault/sync`, first sync, removal.
-- Backup to iCloud Keychain and Block Store under a recovery passphrase;
-  restore on a new device.
+- Backup: the header in iCloud Keychain and Block Store, the chunked bulk
+  in CloudKit and Drive app data, under a recovery passphrase; restore on
+  a new device.
 - Tests: an update opens only for its recipients; a scoped-out computer
   never receives an entry; version order and tombstones; a removed
   member's updates are dropped unopened; outbox bounds; backup round trip,
@@ -449,21 +485,31 @@ answer.
 ### 5. Desktop vault
 
 - `sheprd-credentials` `vault` on macOS, Windows, and Linux; Settings >
-  Vault; Fill from vault and Paste once on the desktop card; unlock
-  through a paired phone where there is no platform biometric.
+  Vault; Fill from vault and Paste once on the desktop card.
+- Unlocking: Touch ID, Windows Hello, FIDO2 `hmac-secret`, card-backed
+  GPG, and a paired phone; enrolling and removing each.
 - `sheprd secret vault|open`.
-- Tests: the desktop and phone stores share vectors; phone unlock keeps
-  the key in memory only; Paste once clears the clipboard.
+- Tests: the desktop and phone stores share vectors; every unlock way
+  wraps the same key and a removed one stops working; a software GPG key
+  and a FIDO2 credential without user presence are refused; phone unlock
+  keeps the key in memory only; Paste once clears the clipboard.
+
+## Later
+
+- **Leases**: "remove after a time" or "when the chat ends" on a
+  delivery, enforced by the daemon. Not needed for now (Decided).
 
 ## Decided
 
-The owner's answers to the first round of open questions:
+The owner's answers, in two rounds:
 
 1. **Biometrics only**, with no passcode fallback, on phones and desktops.
-   Desktops without a platform biometric unlock through a paired phone.
-2. **Encrypted backup: yes**, kept in iCloud Keychain on Apple devices and
-   Block Store on Android, under a recovery passphrase (Backup and
-   recovery).
+   Desktops also accept hardware keys: Windows Hello, a YubiKey or other
+   FIDO2 key, a card-backed GPG key, or a paired phone (Unlocking a
+   desktop vault).
+2. **Encrypted backup: yes**, planned for large vaults: a small header in
+   iCloud Keychain or Block Store, the sealed bulk in CloudKit or Drive app
+   data, under a recovery passphrase (Backup and recovery).
 3. **Fleet-backed sync: yes**, through a vault key in each member's
    self-record (Syncing between devices). It replaces the earlier
    QR-only transfer between two phones.
@@ -474,20 +520,21 @@ The owner's answers to the first round of open questions:
 6. **On disk is fine** for a VM's secrets (`0600`); no tmpfs mode.
 7. **Desktops hold a vault**, managed the same way as the phone's
    (Desktop vault).
+8. **Windows unlocks with Windows Hello**, the platform's own protected
+   path.
+9. **Computers receive only the entries scoped to them**, with the whole
+   vault as the fallback if that proves too hard.
+10. **Sync is automatic**, with no "this device only" flag.
+11. **No leases for now** (Later).
 
 ## Open questions
 
-1. **Block Store limits.** Block Store keeps small blobs; a large vault
-   (SSH keys, certificates) may not fit. Spike its limits; if they are too
-   small, keep the sealed copy in the app's Google Drive app data folder
-   and only the wrapped backup key in Block Store?
-2. **Windows.** Windows Hello where present and phone unlock otherwise, or
-   phone unlock always, for one code path?
-3. **What computers receive.** Only entries scoped to them (proposed), or
-   the whole vault on the person's own desktops, which then offer it to
-   any of their worktrees?
-4. **Sync on every change, or on demand?** Proposed: every change, to
-   every opted-in member. Is a per-entry "this phone only" flag wanted for
-   secrets that should never leave one device?
-5. **Leases.** Are "remove after a time" and "remove when the chat ends"
-   worth shipping in phase 3, or later?
+1. **Google Drive app data** needs a Google sign-in with the
+   `drive.appdata` scope, one more step during setup on Android. Is that
+   acceptable, or should Android backup stay header-only (Block Store) and
+   cap the backup at what fits there?
+2. **Phone unlock on a desktop.** One phone approval per action, as
+   proposed, or a short unlock window (such as five minutes) so a run of
+   agent requests on a Mac mini does not buzz the phone each time?
+3. **Limits.** Are 64 KiB per entry and 1,000 entries per vault enough,
+   or should file entries go higher?
