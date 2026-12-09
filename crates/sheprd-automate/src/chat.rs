@@ -207,6 +207,8 @@ pub(crate) fn handshake_stream(
             version: VERSION,
             drafts: false,
             auth: false,
+            initial_tail: 0,
+            lazy_media: false,
         },
     )?;
     loop {
@@ -233,6 +235,7 @@ pub(crate) fn handshake_stream(
             }
             ServerMessage::Change { .. }
             | ServerMessage::History { .. }
+            | ServerMessage::Media { .. }
             | ServerMessage::Ack { .. } => {}
         }
     }

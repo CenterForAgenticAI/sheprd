@@ -15,6 +15,7 @@ mod excerpt;
 mod frame;
 mod guests;
 mod harnesses;
+mod lazy_media;
 mod media;
 mod naming;
 mod next_step;

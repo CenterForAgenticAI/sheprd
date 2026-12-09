@@ -15,6 +15,7 @@ use base64::Engine as _;
 use gpui::RenderImage;
 use image::{ImageFormat, ImageReader, Limits};
 use sheprd_chat_protocol::{Image, ImageType};
+pub(crate) mod media_cache;
 mod remote;
 pub(crate) mod thumbnail;
 
@@ -40,6 +41,8 @@ pub(crate) const MAX_RUNNING: usize = 2;
 pub(crate) const MAX_RICH_VISUALS: usize = 128;
 /// Retained formula textures per pane; images keep their own limits.
 pub(crate) const MAX_MATH_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
+/// Most distinct lazy remote media IDs queued for fetch per pane.
+const MAX_PENDING_REMOTE_MEDIA: usize = 256;
 
 pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -58,6 +61,10 @@ pub(crate) enum Error {
     MathLimit,
     #[error("the formula could not be parsed")]
     MathParse(#[source] ratex_parser::ParseError),
+    #[error("the picture did not match its expected digest")]
+    MediaMismatch,
+    #[error("the picture is no longer available")]
+    MediaUnavailable,
     #[error("the address does not answer with a picture")]
     NotAnImage,
     #[error("the formula renderer failed")]
@@ -83,6 +90,18 @@ impl VisualId {
 #[derive(Clone, Debug)]
 pub(crate) enum Source {
     Image(Image),
+    /// A lazy content-addressed image ref: checked against the local disk blob
+    /// cache off the UI thread before asking the chat program.
+    LazyImage {
+        media_id: String,
+        kind: ImageType,
+    },
+    /// Full image bytes delivered by `ServerMessage::Media`, ready to verify,
+    /// persist to the local blob cache, and decode off the UI thread.
+    LazyImageData {
+        media_id: String,
+        image: Image,
+    },
     Code {
         language: String,
         source: Arc<str>,
@@ -105,7 +124,10 @@ impl Source {
             Self::Code { .. } => Kind::Code,
             Self::Math { .. } => Kind::Math,
             Self::Thumbnail(_) => Kind::Thumbnail,
-            Self::Image(_) | Self::Remote(_) => Kind::Other,
+            Self::Image(_)
+            | Self::LazyImage { .. }
+            | Self::LazyImageData { .. }
+            | Self::Remote(_) => Kind::Other,
         }
     }
 }
@@ -123,6 +145,11 @@ pub(crate) struct Drawn {
 /// Prepared by the same bounded worker queue; code has no GPU texture.
 pub(crate) enum Output {
     Image(Drawn),
+    /// Local blob cache missed; the pane must request `media_id` from the chat
+    /// program via `Command::LoadMedia`.
+    LazyMediaMiss {
+        media_id: String,
+    },
     Thumbnail(thumbnail::Preview),
     Code(Vec<Vec<crate::review::highlight::Span>>),
 }
@@ -142,7 +169,7 @@ impl Output {
                 .ok()
                 .and_then(|drawn| drawn.texture.as_bytes(0))
                 .map_or(0, |bytes| bytes.len()),
-            Self::Code(_) => 0,
+            Self::Code(_) | Self::LazyMediaMiss { .. } => 0,
         }
     }
 
@@ -155,7 +182,7 @@ impl Output {
                 .as_ref()
                 .ok()
                 .map(|drawn| drawn.texture.clone()),
-            Self::Code(_) => None,
+            Self::Code(_) | Self::LazyMediaMiss { .. } => None,
         }
     }
 }
@@ -193,6 +220,8 @@ pub(crate) struct Job {
 
 enum Work {
     Image(Image),
+    LazyImageLookup(String, ImageType),
+    LazyImageDecode(String, Image),
     Code(String, Arc<str>),
     Math(Arc<str>, MathMode, Scale, Arc<MathStyle>),
     Remote(crate::browser::WebUrl),
@@ -202,8 +231,22 @@ enum Work {
 impl Job {
     /// Runs on the background executor.
     pub(crate) fn run(self) -> (VisualId, u64, Result<Output>) {
+        self.run_with_cache(media_cache::MediaCache::default_cache().as_ref())
+    }
+
+    /// Runs using an explicit blob cache (for deterministic tests).
+    pub(crate) fn run_with_cache(
+        self,
+        cache: Option<&media_cache::MediaCache>,
+    ) -> (VisualId, u64, Result<Output>) {
         let drawn = match self.work {
             Work::Image(image) => decode(&image).map(Output::Image),
+            Work::LazyImageLookup(media_id, kind) => {
+                media_cache::lookup_cached(cache, &media_id, kind)
+            }
+            Work::LazyImageDecode(media_id, image) => {
+                media_cache::decode_and_cache(cache, &media_id, &image)
+            }
             Work::Code(language, source) => {
                 Ok(Output::Code(super::rich::highlight(&language, &source)))
             }
@@ -316,12 +359,120 @@ pub(crate) struct Visuals {
     /// What the lazy list drew last frame, which goes first and may push out
     /// history. Its sources share the prepared bodies' text.
     visible: RefCell<HashMap<VisualId, Source>>,
+    /// Image visuals currently visible in the viewport, prioritized for cache
+    /// lookup, remote `LoadMedia` fetches, and decoding.
+    visible_images: RefCell<HashSet<VisualId>>,
+    /// Lazy media IDs whose local blob cache missed and still need a remote
+    /// `Command::LoadMedia` reply, mapped to the `VisualId`s waiting on them.
+    needs_remote: HashMap<String, Vec<VisualId>>,
 }
 
 impl Visuals {
     /// Starts a frame's demand; the rows it draws then ask for their visuals.
     pub(crate) fn begin_frame(&self) {
         self.visible.borrow_mut().clear();
+        self.visible_images.borrow_mut().clear();
+    }
+
+    /// Notes that an image visual is currently drawn in the viewport so its
+    /// cache lookup, remote `LoadMedia` request, and decode run first.
+    pub(crate) fn mark_image_visible(&self, id: VisualId) {
+        let mut visible = self.visible_images.borrow_mut();
+        if visible.len() < MAX_PENDING_REMOTE_MEDIA {
+            visible.insert(id);
+        }
+    }
+
+    /// Admits an entry or tool `Image`, returning its stable [`VisualId`] and
+    /// routing lazy refs through the off-UI-thread blob cache + `LoadMedia`.
+    pub(crate) fn want_image(&mut self, image: &Image) -> VisualId {
+        if image.is_lazy()
+            && let Some(media_id) = image.id.as_deref()
+        {
+            let id = VisualId::of(("media", media_id, image.kind.mime()));
+            self.want(
+                id,
+                Source::LazyImage {
+                    media_id: media_id.to_owned(),
+                    kind: image.kind,
+                },
+            );
+            return id;
+        }
+        if !image.data.is_empty() {
+            let id = VisualId::of(&image.data);
+            self.want(id, Source::Image(image.clone()));
+            return id;
+        }
+        let id = VisualId::of(("invalid-image", image.kind.mime()));
+        self.items.entry(id).or_insert(Item {
+            checked_at: None,
+            kind: Kind::Other,
+            phase: Phase::Done,
+            shown: Some(Err(Error::MediaUnavailable)),
+            source: None,
+            refused_bytes: 0,
+        });
+        id
+    }
+
+    /// Pending lazy media IDs that missed the local disk cache, ordered with
+    /// currently visible images first so on-screen screenshots load ahead of
+    /// off-screen history.
+    pub(crate) fn pending_remote_media(&self) -> Vec<String> {
+        let visible = self.visible_images.borrow();
+        let mut on_screen = Vec::new();
+        let mut off_screen = Vec::new();
+        for (media_id, waiters) in &self.needs_remote {
+            if waiters.iter().any(|id| visible.contains(id)) {
+                on_screen.push(media_id.clone());
+            } else {
+                off_screen.push(media_id.clone());
+            }
+        }
+        on_screen.sort();
+        off_screen.sort();
+        on_screen.extend(off_screen);
+        on_screen
+    }
+
+    /// Delivers a remote `ServerMessage::Media` payload for `media_id`, queuing
+    /// all waiting visuals for off-UI-thread digest verification, disk caching,
+    /// and raster decoding.
+    pub(crate) fn deliver_remote_media(&mut self, media_id: &str, image: Image) -> bool {
+        let Some(waiters) = self.needs_remote.remove(media_id) else {
+            return false;
+        };
+        let mut queued = false;
+        for id in waiters {
+            if let Some(item) = self.items.get_mut(&id) {
+                item.phase = Phase::Queued;
+                item.source = Some(Source::LazyImageData {
+                    media_id: media_id.to_owned(),
+                    image: image.clone(),
+                });
+                queued = true;
+            }
+        }
+        queued
+    }
+
+    /// Marks every visual waiting on `media_id` as failed when the server
+    /// reports that the media is no longer available or refuses `LoadMedia`.
+    pub(crate) fn fail_remote_media(&mut self, media_id: &str) -> Vec<VisualId> {
+        let Some(waiters) = self.needs_remote.remove(media_id) else {
+            return Vec::new();
+        };
+        let mut changed = Vec::new();
+        for id in waiters {
+            if let Some(item) = self.items.get_mut(&id) {
+                item.phase = Phase::Done;
+                item.source = None;
+                item.shown = Some(Err(Error::MediaUnavailable));
+                changed.push(id);
+            }
+        }
+        changed
     }
 
     /// Notes that a row on screen draws `id`, a formula or code block. It is
@@ -437,6 +588,11 @@ impl Visuals {
     pub(crate) fn retain(&mut self, live: &HashSet<VisualId>) {
         self.charts.retain(live);
         self.visible.get_mut().retain(|id, _| live.contains(id));
+        self.visible_images.get_mut().retain(|id| live.contains(id));
+        self.needs_remote.retain(|_, waiters| {
+            waiters.retain(|id| live.contains(id));
+            !waiters.is_empty()
+        });
         let released = &mut self.released;
         let math_bytes = &mut self.math_bytes;
         let rich_count = &mut self.rich_count;
@@ -480,7 +636,7 @@ impl Visuals {
                 Ok(drawn) => Shown::Ready(drawn),
                 Err(error) => Shown::Failed(error),
             },
-            Some(Ok(Output::Code(_))) => Shown::Pending,
+            Some(Ok(Output::Code(_))) | Some(Ok(Output::LazyMediaMiss { .. })) => Shown::Pending,
             Some(Err(error)) => Shown::Failed(error),
             None => Shown::Pending,
         }
@@ -489,7 +645,7 @@ impl Visuals {
     pub(crate) fn code(&self, id: VisualId) -> Option<&[Vec<crate::review::highlight::Span>]> {
         match self.items.get(&id)?.shown.as_ref()?.as_ref().ok()? {
             Output::Code(spans) => Some(spans),
-            Output::Image(_) | Output::Thumbnail(_) => None,
+            Output::Image(_) | Output::Thumbnail(_) | Output::LazyMediaMiss { .. } => None,
         }
     }
 
@@ -546,13 +702,15 @@ impl Visuals {
             return Vec::new();
         };
         let capacity = capacity.min(MAX_RUNNING.saturating_sub(self.running.len()));
+        let visible_images = self.visible_images.borrow();
         let mut jobs = Vec::new();
         for on_screen in [true, false] {
             for (id, item) in &mut self.items {
                 if jobs.len() >= capacity {
                     return jobs;
                 }
-                if visible.contains_key(id) != on_screen || !matches!(item.phase, Phase::Queued) {
+                let is_on_screen = visible.contains_key(id) || visible_images.contains(id);
+                if is_on_screen != on_screen || !matches!(item.phase, Phase::Queued) {
                     continue;
                 }
                 let work = match item.source.take() {
@@ -571,6 +729,12 @@ impl Visuals {
                     }
                     Some(Source::Code { language, source }) => Work::Code(language, source),
                     Some(Source::Image(image)) => Work::Image(image),
+                    Some(Source::LazyImage { media_id, kind }) => {
+                        Work::LazyImageLookup(media_id, kind)
+                    }
+                    Some(Source::LazyImageData { media_id, image }) => {
+                        Work::LazyImageDecode(media_id, image)
+                    }
                     Some(Source::Remote(url)) => Work::Remote(url),
                     Some(Source::Thumbnail(file)) => {
                         let previous = match item.shown.as_ref() {
@@ -638,6 +802,20 @@ impl Visuals {
             }
         }
         item.phase = Phase::Done;
+        if let Ok(Output::LazyMediaMiss { media_id, .. }) = drawn {
+            if self.needs_remote.contains_key(&media_id)
+                || self.needs_remote.len() < MAX_PENDING_REMOTE_MEDIA
+            {
+                let waiters = self.needs_remote.entry(media_id).or_default();
+                if !waiters.contains(&id) {
+                    waiters.push(id);
+                }
+            } else {
+                item.shown = Some(Err(Error::MediaUnavailable));
+                return true;
+            }
+            return false;
+        }
         if item.kind == Kind::Thumbnail {
             item.checked_at = Some(Instant::now());
             if let (Some(Ok(Output::Thumbnail(previous))), Ok(Output::Thumbnail(next))) =

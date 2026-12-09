@@ -15,12 +15,19 @@ use std::{
 use anyhow::Context as _;
 use crossbeam_channel::{Sender, bounded};
 use sheprd_chat_protocol::{
-    Change, CommandId, Cursor, EndpointId, Rejection, ServerMessage, Transcript, VERSION,
+    Change, Command, CommandId, Cursor, EndpointId, EntryId, MAX_IMAGE_DATA, Rejection,
+    ServerMessage, Transcript, VERSION,
 };
 
 use crate::{
     cli::MirrorOptions,
-    session::{ConnId, Input},
+    session::{
+        ClientCaps, ConnId, Input,
+        media::{
+            MediaIndex, change_entry_below, change_has_image, find_in_entries, page_memory,
+            tail_snapshot,
+        },
+    },
 };
 
 /// How often a watched transcript is checked for changes.
@@ -60,9 +67,16 @@ pub(crate) fn run(options: MirrorOptions) -> anyhow::Result<()> {
     Ok(())
 }
 
+struct MirrorClient {
+    caps: ClientCaps,
+    floor: Option<EntryId>,
+    outbox: Sender<ServerMessage>,
+}
+
 pub(crate) struct Mirror {
-    clients: HashMap<ConnId, Sender<ServerMessage>>,
+    clients: HashMap<ConnId, MirrorClient>,
     cursor: Cursor,
+    media: MediaIndex,
     pane: Option<String>,
     transcript: Transcript,
 }
@@ -75,16 +89,24 @@ impl Mirror {
         Self {
             clients: HashMap::new(),
             cursor: Cursor::new_epoch(),
+            media: MediaIndex::default(),
             pane,
             transcript,
         }
     }
 
-    fn snapshot(&self) -> ServerMessage {
-        ServerMessage::Snapshot {
-            cursor: self.cursor,
-            transcript: Box::new(self.transcript.clone()),
+    fn snapshot_for(&mut self, caps: ClientCaps) -> (ServerMessage, Option<EntryId>) {
+        let (mut transcript, floor) = tail_snapshot(&self.transcript, caps.initial_tail);
+        if caps.lazy_media {
+            self.media.strip_transcript(&mut transcript);
         }
+        (
+            ServerMessage::Snapshot {
+                cursor: self.cursor,
+                transcript: Box::new(transcript),
+            },
+            floor,
+        )
     }
 
     pub(crate) fn input(&mut self, input: Input) {
@@ -98,18 +120,88 @@ impl Mirror {
                     pane: self.pane.clone(),
                     version: VERSION,
                 };
+                let (snapshot, floor) = self.snapshot_for(attach.caps);
                 if attach.outbox.try_send(welcome).is_ok()
-                    && attach.outbox.try_send(self.snapshot()).is_ok()
+                    && attach.outbox.try_send(snapshot).is_ok()
                 {
-                    self.clients.insert(attach.conn, attach.outbox);
+                    self.clients.insert(
+                        attach.conn,
+                        MirrorClient {
+                            caps: attach.caps,
+                            floor,
+                            outbox: attach.outbox,
+                        },
+                    );
                 }
             }
             Input::Detach(conn) => {
                 self.clients.remove(&conn);
             }
+            Input::Command {
+                command: Command::LoadHistory { before, limit },
+                conn,
+                id,
+            } => {
+                let lazy_media = self
+                    .clients
+                    .get(&conn)
+                    .is_some_and(|client| client.caps.lazy_media);
+                let mut page = page_memory(&self.transcript.entries, before, limit, lazy_media);
+                if lazy_media {
+                    for entry in &mut page.entries {
+                        self.media.strip_entry(entry, None);
+                    }
+                }
+                let trimmed = !page.has_more && self.transcript.truncated;
+                if let Some(client) = self.clients.get_mut(&conn) {
+                    if !page.has_more {
+                        client.floor = None;
+                    } else if let (Some(floor), Some(oldest)) = (
+                        &mut client.floor,
+                        page.entries.first().map(|entry| entry.id),
+                    ) {
+                        *floor = (*floor).min(oldest);
+                    }
+                }
+                self.send_to(
+                    conn,
+                    ServerMessage::History {
+                        id,
+                        entries: page.entries,
+                        has_more: page.has_more,
+                        trimmed,
+                    },
+                );
+                self.ack(conn, id, None);
+            }
+            Input::Command {
+                command: Command::LoadMedia { id: media_id },
+                conn,
+                id,
+            } => {
+                let image = self
+                    .media
+                    .get(&media_id)
+                    .or_else(|| {
+                        let found = find_in_entries(&self.transcript.entries, &media_id)?;
+                        self.media.insert_full(media_id.clone(), found.clone());
+                        Some(found)
+                    })
+                    .filter(|image| image.validate_inline() && image.data.len() <= MAX_IMAGE_DATA);
+                self.send_to(
+                    conn,
+                    ServerMessage::Media {
+                        id,
+                        media_id,
+                        image,
+                    },
+                );
+                self.ack(conn, id, None);
+            }
             Input::Command { conn, id, .. } | Input::Unsupported { conn, id } => {
-                // This applies to every command, including Cancel and Answer:
-                // old log records never become actionable permission requests.
+                // This applies to every mutating command, including Cancel and
+                // Answer: old log records never become actionable permission
+                // requests.
                 self.ack(conn, id, Some(Rejection::NotReady));
             }
             Input::SteerPop { reply, .. } => {
@@ -120,20 +212,70 @@ impl Mirror {
         }
     }
 
-    /// Tells client `conn` its command `id` was taken, or why not.
-    pub(crate) fn ack(&mut self, conn: ConnId, id: CommandId, rejected: Option<Rejection>) {
+    fn send_to(&mut self, conn: ConnId, message: ServerMessage) {
         if let Some(client) = self.clients.get(&conn)
-            && client
-                .try_send(ServerMessage::Ack { id, rejected })
-                .is_err()
+            && client.outbox.try_send(message).is_err()
         {
             self.clients.remove(&conn);
         }
     }
 
-    fn broadcast(&mut self, message: &ServerMessage) {
-        self.clients
-            .retain(|_, client| client.try_send(message.clone()).is_ok());
+    /// Tells client `conn` its command `id` was taken, or why not.
+    pub(crate) fn ack(&mut self, conn: ConnId, id: CommandId, rejected: Option<Rejection>) {
+        self.send_to(conn, ServerMessage::Ack { id, rejected });
+    }
+
+    fn broadcast_snapshot(&mut self) {
+        let conns: Vec<(ConnId, ClientCaps)> = self
+            .clients
+            .iter()
+            .map(|(conn, client)| (*conn, client.caps))
+            .collect();
+        for (conn, caps) in conns {
+            let (snapshot, floor) = self.snapshot_for(caps);
+            if let Some(client) = self.clients.get_mut(&conn) {
+                client.floor = floor;
+                if client.outbox.try_send(snapshot).is_err() {
+                    self.clients.remove(&conn);
+                }
+            }
+        }
+    }
+
+    fn broadcast_change(&mut self, change: Change) {
+        let cursor = self.cursor;
+        let has_lazy = self.clients.values().any(|c| c.caps.lazy_media);
+        let stripped = (has_lazy && change_has_image(&change)).then(|| {
+            let mut stripped = change.clone();
+            self.media.strip_change(&mut stripped);
+            ServerMessage::Change {
+                change: stripped,
+                cursor,
+            }
+        });
+        let full = ServerMessage::Change {
+            change: change.clone(),
+            cursor,
+        };
+        let clients_noop = ServerMessage::Change {
+            change: Change::Clients {
+                count: self.transcript.clients,
+            },
+            cursor,
+        };
+        self.clients.retain(|_, client| {
+            let message = if client
+                .floor
+                .is_some_and(|floor| change_entry_below(&change, floor))
+            {
+                &clients_noop
+            } else if client.caps.lazy_media {
+                stripped.as_ref().unwrap_or(&full)
+            } else {
+                &full
+            };
+            client.outbox.try_send(message.clone()).is_ok()
+        });
     }
 
     pub(crate) fn update(&mut self, mut next: Transcript) {
@@ -146,16 +288,13 @@ impl Mirror {
             // makes every client replace it instead of merging two histories.
             self.cursor = Cursor::new_epoch();
             self.transcript = next;
-            self.broadcast(&self.snapshot());
+            self.broadcast_snapshot();
             return;
         };
         self.transcript = next;
         for change in changes {
             self.cursor.seq += 1;
-            self.broadcast(&ServerMessage::Change {
-                change,
-                cursor: self.cursor,
-            });
+            self.broadcast_change(change);
         }
     }
 }

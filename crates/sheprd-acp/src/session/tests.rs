@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use crossbeam_channel::{Receiver, bounded};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId};
+use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId, VERSION};
 
 use super::*;
 use crate::rpc::{Inbound, Outbox};
@@ -31,6 +31,7 @@ mod history_pagination;
 mod hook_steering;
 mod kept;
 mod known;
+mod lazy_media;
 mod linked_pictures;
 mod media;
 mod muse;
@@ -199,8 +200,19 @@ impl Harness {
         local: bool,
         since: Option<Cursor>,
     ) -> Receiver<ServerMessage> {
+        self.subscribe_with(conn, local, since, ClientCaps::default())
+    }
+
+    fn subscribe_with(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        caps: ClientCaps,
+    ) -> Receiver<ServerMessage> {
         let (outbox, receiver) = bounded(64);
         self.input(Input::Attach(Attach {
+            caps,
             conn: ConnId(conn),
             local,
             outbox,

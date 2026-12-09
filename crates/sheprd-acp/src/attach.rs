@@ -18,7 +18,7 @@ use sheprd_client::private_endpoint::{Connection, Listener, release};
 
 use crate::{
     Error, Result,
-    session::{Attach, ConnId, Input},
+    session::{Attach, ClientCaps, ConnId, Input},
 };
 
 mod downgrade;
@@ -132,19 +132,26 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
         return serve_steer_pop(session_id, &mut reader, &mut writer, inputs);
     }
     let mut downgrade;
-    let since = match serde_json::from_value::<ClientMessage>(first) {
+    let (since, caps) = match serde_json::from_value::<ClientMessage>(first) {
         Ok(ClientMessage::Hello {
             auth,
             drafts,
+            initial_tail,
+            lazy_media,
             revision,
             since,
             version,
             ..
         }) if version == VERSION => {
-            downgrade = Downgrade::new(revision, drafts, auth);
+            downgrade = Downgrade::new(revision, drafts, auth).with_lazy_media(lazy_media);
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
-            since.filter(|_| downgrade.current())
+            let since = since.filter(|_| downgrade.current());
+            let caps = ClientCaps {
+                initial_tail,
+                lazy_media,
+            };
+            (since, caps)
         }
         Ok(ClientMessage::Hello { .. }) => {
             let reason = ByeReason::Version { supported: VERSION };
@@ -188,6 +195,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
             writer_closer.close();
         })?;
     let attach = Attach {
+        caps,
         conn,
         local: false,
         outbox,

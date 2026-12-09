@@ -14,7 +14,7 @@ use crate::{
     attach::Downgrade,
     cli::ObserveOptions,
     mirror::{Mirror, POLL, transcript::Source},
-    session::{Attach, ConnId, Input},
+    session::{Attach, ClientCaps, ConnId, Input},
 };
 use anyhow::{Context as _, bail};
 use crossbeam_channel::{Receiver, bounded};
@@ -54,10 +54,12 @@ fn inputs() -> io::Result<Receiver<ClientMessage>> {
 
 pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
     let receiver = inputs()?;
-    let mut downgrade = Downgrade::new(handshake(&receiver)?, false, false);
+    let (revision, caps) = handshake(&receiver)?;
+    let mut downgrade = Downgrade::new(revision, false, false).with_lazy_media(caps.lazy_media);
     let mut observer = Observer::open(options)?;
     let (outbox, outgoing) = bounded(OUTBOX);
     observer.mirror.input(Input::Attach(Attach {
+        caps,
         conn: CONN,
         local: false,
         outbox,
@@ -101,14 +103,22 @@ pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The protocol revision the client reads.
-fn handshake(receiver: &Receiver<ClientMessage>) -> anyhow::Result<u32> {
+/// The protocol revision and opt-in capabilities the client reads.
+fn handshake(receiver: &Receiver<ClientMessage>) -> anyhow::Result<(u32, ClientCaps)> {
     match receiver.recv_timeout(GREETING)? {
         ClientMessage::Hello {
+            initial_tail,
+            lazy_media,
             revision,
             version: VERSION,
             ..
-        } => Ok(revision),
+        } => Ok((
+            revision,
+            ClientCaps {
+                initial_tail,
+                lazy_media,
+            },
+        )),
         _ => bail!("the observer requires a compatible chat greeting"),
     }
 }

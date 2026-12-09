@@ -85,6 +85,7 @@ fn an_attached_client_sees_the_threads_status_change() {
     let mut mirror = Mirror::new(working.clone(), None);
     let (outbox, queue) = bounded(16);
     mirror.input(Input::Attach(crate::session::Attach {
+        caps: crate::session::ClientCaps::default(),
         conn: ConnId(1),
         local: false,
         outbox,

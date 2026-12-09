@@ -38,6 +38,10 @@ use std::{
 /// How long connecting waits for a free pipe instance on Windows.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Most recent entries requested in an initial `ServerMessage::Snapshot` so
+/// cold opens arrive quickly and page older history on demand via `LoadHistory`.
+pub(crate) const INITIAL_TAIL: u32 = 64;
+
 /// Commands queued for the writer: room for every command a session may
 /// have waiting, resent on a new connection, and as many more.
 const MAX_COMMANDS: usize = 2 * MAX_PENDING;
@@ -533,6 +537,8 @@ fn serve(
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: INITIAL_TAIL,
+        lazy_media: true,
     };
     let writer_queued = Arc::clone(queued);
     if let Err(error) = thread::Builder::new()

@@ -1,0 +1,562 @@
+use super::*;
+use crate::{attach::Downgrade, mirror::Mirror};
+use sheprd_chat_protocol::{
+    Author, EntryId, Guest, Image, REVISION, ToolContent, sha256_hex, thread::ThreadId,
+};
+
+const PNG_A: &str = "iVBORw0KGgo=";
+const PNG_B: &str = "R0lGODlhAQABAAAAACw=";
+
+fn kept_ready(dir: &std::path::Path, id: ThreadId) -> Harness {
+    let mut cfg = config();
+    cfg.cwd = kept::work();
+    cfg.harness = Some(Agent::Claude);
+    cfg.thread = Some(ThreadStart::read(dir.to_owned(), id).unwrap());
+    let mut harness = harness_with(cfg);
+    harness.session.start();
+    let init = harness.sent()[0]["id"].as_i64().unwrap();
+    harness.respond(init, json!({"protocolVersion": 1}));
+    let open = harness.sent()[0]["id"].as_i64().unwrap();
+    harness.respond(open, json!({"sessionId": "s1"}));
+    harness
+}
+
+fn load_page(
+    harness: &mut Harness,
+    conn: ConnId,
+    receiver: &Receiver<ServerMessage>,
+    before: EntryId,
+    limit: u32,
+) -> (Vec<sheprd_chat_protocol::Entry>, bool, bool) {
+    let id = CommandId::random();
+    harness.session.handle(Input::Command {
+        command: Command::LoadHistory { before, limit },
+        conn,
+        id,
+    });
+    let messages = drain(receiver);
+    let page = messages.iter().find_map(|msg| match msg {
+        ServerMessage::History {
+            id: got,
+            entries,
+            has_more,
+            trimmed,
+        } if *got == id => Some((entries.clone(), *has_more, *trimmed)),
+        _ => None,
+    });
+    assert!(
+        messages
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Ack { id: got, rejected: None } if *got == id))
+    );
+    page.expect("LoadHistory should return a History page")
+}
+
+fn load_media(
+    harness: &mut Harness,
+    conn: ConnId,
+    receiver: &Receiver<ServerMessage>,
+    media_id: &str,
+) -> Option<Image> {
+    let id = CommandId::random();
+    harness.session.handle(Input::Command {
+        command: Command::LoadMedia {
+            id: media_id.to_owned(),
+        },
+        conn,
+        id,
+    });
+    let messages = drain(receiver);
+    assert!(
+        messages
+            .iter()
+            .any(|msg| matches!(msg, ServerMessage::Ack { id: got, rejected: None } if *got == id))
+    );
+    messages
+        .iter()
+        .find_map(|msg| match msg {
+            ServerMessage::Media {
+                id: got,
+                media_id: got_media,
+                image,
+            } if *got == id && got_media == media_id => Some(image.clone()),
+            _ => None,
+        })
+        .expect("LoadMedia should return a ServerMessage::Media")
+}
+
+#[test]
+fn initial_tail_slices_snapshot_and_load_history_bridges_memory_and_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let thread = ThreadId::random();
+    let mut harness = kept_ready(dir.path(), thread);
+
+    // Push a first prompt and enough large diffs so older entries spill to disk
+    // while several recent entries remain in memory.
+    let first = prompt(&mut harness, 0, "first prompt");
+    for index in 0..24 {
+        let call = format!("d{index}");
+        let big = "x".repeat(128 * 1024);
+        harness.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": call,
+            "title": format!("Edit file {index}"),
+            "kind": "edit",
+            "status": "completed",
+            "content": [{"type": "diff", "path": format!("f{index}.rs"), "oldText": big, "newText": big}]
+        }));
+    }
+    harness.respond(first, json!({"stopReason": "end_turn"}));
+
+    let full_len = harness.transcript().entries.len();
+    assert!(harness.transcript().truncated);
+    assert!(full_len > 4);
+
+    // Legacy client receives the entire in-memory transcript.
+    let legacy_rx = harness.subscribe(1, false, None);
+    let legacy_msgs = drain(&legacy_rx);
+    let legacy_snapshot = legacy_msgs
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(legacy_snapshot.entries.len(), full_len);
+
+    // Slim client requests only the last 3 entries.
+    let slim_rx = harness.subscribe_with(
+        2,
+        false,
+        None,
+        ClientCaps {
+            initial_tail: 3,
+            lazy_media: false,
+        },
+    );
+    let slim_msgs = drain(&slim_rx);
+    let slim_snapshot = slim_msgs
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(transcript.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(slim_snapshot.entries.len(), 3);
+    assert!(slim_snapshot.truncated);
+    assert_eq!(
+        slim_snapshot.entries,
+        harness.transcript().entries[full_len - 3..]
+    );
+
+    // Page backwards seamlessly from in-memory entries into disk entries all
+    // the way back to the first prompt without gaps or duplicates.
+    let mut before = slim_snapshot.entries[0].id;
+    let mut collected = slim_snapshot.entries;
+    loop {
+        let (page, has_more, trimmed) = load_page(&mut harness, ConnId(2), &slim_rx, before, 4);
+        assert!(!trimmed);
+        assert!(!page.is_empty());
+        assert!(page.windows(2).all(|w| w[0].id < w[1].id));
+        assert!(page.last().unwrap().id < before);
+        before = page[0].id;
+        let mut combined = page;
+        combined.append(&mut collected);
+        collected = combined;
+        if !has_more {
+            break;
+        }
+    }
+    assert!(
+        matches!(&collected[0].kind, EntryKind::User { text, .. } if text == "first prompt"),
+        "paging should bridge memory and disk back to the first prompt"
+    );
+    // All entry IDs across the stitched conversation are strictly increasing.
+    assert!(collected.windows(2).all(|w| w[0].id < w[1].id));
+}
+
+#[test]
+fn initial_tail_on_unkept_session_pages_in_memory_entries_and_completes() {
+    let mut harness = ready();
+    for i in 0..8 {
+        let id = prompt(&mut harness, 0, &format!("prompt {i}"));
+        harness.agent_says(&format!("reply {i}"));
+        harness.respond(id, json!({"stopReason": "end_turn"}));
+    }
+    let total = harness.transcript().entries.len();
+    assert!(!harness.transcript().truncated);
+    assert!(total >= 16);
+
+    let rx = harness.subscribe_with(
+        1,
+        false,
+        None,
+        ClientCaps {
+            initial_tail: 4,
+            lazy_media: false,
+        },
+    );
+    let snapshot = drain(&rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(*transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(snapshot.entries.len(), 4);
+    assert!(snapshot.truncated);
+
+    let mut before = snapshot.entries[0].id;
+    let mut collected = snapshot.entries;
+    loop {
+        let (page, has_more, trimmed) = load_page(&mut harness, ConnId(1), &rx, before, 5);
+        assert!(!trimmed);
+        assert!(!page.is_empty());
+        assert!(page.last().unwrap().id < before);
+        before = page[0].id;
+        let mut combined = page;
+        combined.append(&mut collected);
+        collected = combined;
+        if !has_more {
+            break;
+        }
+    }
+    assert_eq!(collected, harness.transcript().entries);
+}
+
+#[test]
+fn slim_tail_replaces_out_of_window_mutations_with_cursor_noop() {
+    let mut harness = ready();
+    let turn = prompt(&mut harness, 0, "work");
+    harness.update(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "early-call",
+        "title": "Run step 1",
+        "kind": "execute",
+        "status": "in_progress"
+    }));
+    harness.agent_says("thinking");
+    harness.update(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "late-call",
+        "title": "Run step 2",
+        "kind": "execute",
+        "status": "completed"
+    }));
+
+    let rx = harness.subscribe_with(
+        1,
+        false,
+        None,
+        ClientCaps {
+            initial_tail: 2,
+            lazy_media: false,
+        },
+    );
+    let mut client_transcript = drain(&rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(*transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(client_transcript.entries.len(), 2);
+
+    // Updating the earlier tool call (which sits before the slim client's
+    // tail window) must NOT fail `Transcript::apply` on the slim client.
+    harness.update(json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "early-call",
+        "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text", "text": "done"}}]
+    }));
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+
+    for msg in drain(&rx) {
+        if let ServerMessage::Change { change, .. } = msg {
+            client_transcript
+                .apply(&change)
+                .expect("slim client must stay in sync without UnknownEntry");
+        }
+    }
+}
+
+#[test]
+fn lazy_media_strips_images_and_serves_load_media_while_legacy_gets_inline() {
+    let mut harness = ready();
+    let turn = prompt(&mut harness, 0, "show images");
+    harness.update(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": {"type": "image", "data": PNG_A, "mimeType": "image/png"}
+    }));
+    harness.update(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "shot",
+        "title": "Take screenshot",
+        "kind": "execute",
+        "status": "completed",
+        "content": [{"type": "content", "content": {"type": "image", "data": PNG_B, "mimeType": "image/gif"}}]
+    }));
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+
+    let expected_a = Image::new("image/png", PNG_A.to_owned())
+        .unwrap()
+        .content_meta()
+        .unwrap();
+    let expected_b = Image::new("image/gif", PNG_B.to_owned())
+        .unwrap()
+        .content_meta()
+        .unwrap();
+
+    // Legacy client gets full inline base64.
+    let legacy_rx = harness.subscribe(1, false, None);
+    let legacy_snap = drain(&legacy_rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(*transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert!(legacy_snap.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Image { image, .. } if image.data == PNG_A && image.id.is_none()
+    )));
+    assert!(legacy_snap.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Tool(tool) if tool.content.iter().any(|c| matches!(
+            c,
+            ToolContent::Image { image } if image.data == PNG_B && image.id.is_none()
+        ))
+    )));
+
+    // Lazy client receives stripped refs in snapshot.
+    let lazy_rx = harness.subscribe_with(
+        2,
+        false,
+        None,
+        ClientCaps {
+            initial_tail: 0,
+            lazy_media: true,
+        },
+    );
+    let lazy_snap = drain(&lazy_rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(*transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert!(lazy_snap.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Image { image, .. }
+            if image.is_lazy()
+                && image.id.as_deref() == Some(expected_a.0.as_str())
+                && image.byte_len == Some(expected_a.1)
+    )));
+    assert!(lazy_snap.entries.iter().any(|entry| matches!(
+        &entry.kind,
+        EntryKind::Tool(tool) if tool.content.iter().any(|c| matches!(
+            c,
+            ToolContent::Image { image }
+                if image.is_lazy()
+                    && image.id.as_deref() == Some(expected_b.0.as_str())
+                    && image.byte_len == Some(expected_b.1)
+        ))
+    )));
+
+    // Command::LoadMedia returns full bytes matching the content digest.
+    let fetched_a = load_media(&mut harness, ConnId(2), &lazy_rx, &expected_a.0).unwrap();
+    assert_eq!(fetched_a.data, PNG_A);
+    assert_eq!(sha256_hex(&fetched_a.decode_bytes().unwrap()), expected_a.0);
+    let fetched_b = load_media(&mut harness, ConnId(2), &lazy_rx, &expected_b.0).unwrap();
+    assert_eq!(fetched_b.data, PNG_B);
+
+    // Unknown valid hash and malformed path traversal ID return None safely.
+    assert!(load_media(&mut harness, ConnId(2), &lazy_rx, &"0".repeat(64)).is_none());
+    assert!(load_media(&mut harness, ConnId(2), &lazy_rx, "../etc/passwd").is_none());
+
+    // Live streamed image change is stripped for lazy client, inline for legacy.
+    let _ = drain(&legacy_rx);
+    let _ = drain(&lazy_rx);
+    let turn2 = prompt(&mut harness, 0, "another");
+    harness.update(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": {"type": "image", "data": PNG_A, "mimeType": "image/png"}
+    }));
+    harness.respond(turn2, json!({"stopReason": "end_turn"}));
+    assert!(drain(&legacy_rx).iter().any(|msg| matches!(
+        msg,
+        ServerMessage::Change {
+            change: Change::Push { entry },
+            ..
+        } if matches!(&entry.kind, EntryKind::Image { image, .. } if image.data == PNG_A)
+    )));
+    assert!(drain(&lazy_rx).iter().any(|msg| matches!(
+        msg,
+        ServerMessage::Change {
+            change: Change::Push { entry },
+            ..
+        } if matches!(&entry.kind, EntryKind::Image { image, .. } if image.is_lazy())
+    )));
+
+    // Guest connections cannot call LoadMedia.
+    let guest_rx = harness.subscribe_with(
+        3,
+        false,
+        None,
+        ClientCaps {
+            initial_tail: 0,
+            lazy_media: true,
+        },
+    );
+    let _ = drain(&guest_rx);
+    let guest_prompt = CommandId::random();
+    harness.session.handle(Input::Command {
+        command: Command::GuestPrompt {
+            guest: Guest::new("Alice", "cli"),
+            text: "hi".into(),
+        },
+        conn: ConnId(3),
+        id: guest_prompt,
+    });
+    let _ = drain(&guest_rx);
+    let guest_media = CommandId::random();
+    harness.session.handle(Input::Command {
+        command: Command::LoadMedia {
+            id: expected_a.0.clone(),
+        },
+        conn: ConnId(3),
+        id: guest_media,
+    });
+    let guest_msgs = drain(&guest_rx);
+    assert!(guest_msgs.iter().any(|msg| matches!(
+        msg,
+        ServerMessage::Ack {
+            id,
+            rejected: Some(Rejection::GuestOnly)
+        } if *id == guest_media
+    )));
+    assert!(
+        !guest_msgs
+            .iter()
+            .any(|m| matches!(m, ServerMessage::Media { .. }))
+    );
+}
+
+#[test]
+fn downgrade_blocks_server_media_for_non_lazy_clients() {
+    let media = ServerMessage::Media {
+        id: CommandId::random(),
+        media_id: "a".repeat(64),
+        image: Image::new("image/png", PNG_A.to_owned()),
+    };
+    let mut non_lazy = Downgrade::new(REVISION, false, false);
+    assert!(non_lazy.message(media.clone()).is_none());
+
+    let mut lazy = Downgrade::new(REVISION, false, false).with_lazy_media(true);
+    assert_eq!(lazy.message(media.clone()), Some(media));
+}
+
+#[test]
+fn mirror_supports_initial_tail_load_history_and_lazy_media() {
+    let mut transcript = Transcript::new("Codex");
+    transcript.read_only = true;
+    let img = Image::new("image/png", PNG_A.to_owned()).unwrap();
+    let (media_id, _) = img.content_meta().unwrap();
+    transcript.entries = vec![
+        sheprd_chat_protocol::Entry {
+            id: EntryId(1),
+            kind: EntryKind::Image {
+                author: Author::Agent,
+                image: img,
+                caption: None,
+            },
+        },
+        sheprd_chat_protocol::Entry {
+            id: EntryId(2),
+            kind: EntryKind::Agent {
+                text: "second".into(),
+            },
+        },
+        sheprd_chat_protocol::Entry {
+            id: EntryId(3),
+            kind: EntryKind::Agent {
+                text: "third".into(),
+            },
+        },
+    ];
+    let mut mirror = Mirror::new(transcript, None);
+    let (outbox, rx) = bounded(16);
+    mirror.input(Input::Attach(Attach {
+        caps: ClientCaps {
+            initial_tail: 1,
+            lazy_media: true,
+        },
+        conn: ConnId(1),
+        local: false,
+        outbox,
+        since: None,
+    }));
+    let msgs = drain(&rx);
+    let snap = msgs
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(*transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(snap.entries.len(), 1);
+    assert_eq!(snap.entries[0].id, EntryId(3));
+    assert!(snap.truncated);
+
+    // Load older history -> returns entries 1 and 2 with entry 1's image stripped.
+    let hist_id = CommandId::random();
+    mirror.input(Input::Command {
+        command: Command::LoadHistory {
+            before: EntryId(3),
+            limit: 10,
+        },
+        conn: ConnId(1),
+        id: hist_id,
+    });
+    let hist_msgs = drain(&rx);
+    let hist_entries = hist_msgs
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::History {
+                id,
+                entries,
+                has_more,
+                ..
+            } if id == hist_id => {
+                assert!(!has_more);
+                Some(entries)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(hist_entries.len(), 2);
+    assert!(matches!(
+        &hist_entries[0].kind,
+        EntryKind::Image { image, .. } if image.is_lazy() && image.id.as_deref() == Some(media_id.as_str())
+    ));
+
+    // Fetch image bytes via LoadMedia on the mirror.
+    let media_cmd = CommandId::random();
+    mirror.input(Input::Command {
+        command: Command::LoadMedia {
+            id: media_id.clone(),
+        },
+        conn: ConnId(1),
+        id: media_cmd,
+    });
+    let media_msgs = drain(&rx);
+    assert!(media_msgs.iter().any(|m| matches!(
+        m,
+        ServerMessage::Media {
+            id,
+            media_id: got,
+            image: Some(image),
+        } if *id == media_cmd && *got == media_id && image.data == PNG_A
+    )));
+}

@@ -7,6 +7,7 @@ mod diagnostics;
 mod diagrams;
 mod history;
 mod input;
+mod media;
 mod remeasure;
 mod retry;
 mod room;
@@ -456,6 +457,8 @@ impl ChatPane {
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
+        changed |= self.apply_received_media();
+        self.flush_media_requests();
         if shown && self.should_auto_load_history() {
             changed |= self.load_earlier_history();
         }

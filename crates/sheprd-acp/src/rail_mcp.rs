@@ -200,6 +200,8 @@ fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
         auth: false,
         client: ClientKind::Cli,
         drafts: false,
+        initial_tail: 0,
+        lazy_media: false,
         revision: REVISION,
         since: None,
         version: VERSION,

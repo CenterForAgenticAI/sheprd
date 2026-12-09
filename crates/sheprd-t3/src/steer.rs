@@ -308,7 +308,9 @@ pub fn dispatch(
         | Command::RemoveRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
-        Command::LoadHistory { .. } => return Err(Rejection::Unsupported),
+        Command::LoadHistory { .. } | Command::LoadMedia { .. } => {
+            return Err(Rejection::Unsupported);
+        }
     };
     Ok(Dispatch {
         command_id: format!("sheprd:{}", id.0),

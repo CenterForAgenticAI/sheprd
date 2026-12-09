@@ -55,6 +55,10 @@ impl<R: FnMut(Update)> Session<R> {
             );
             return;
         }
+        if let Command::LoadMedia { id: media_id } = command {
+            self.load_media(conn, id, media_id);
+            return;
+        }
         if let Some((_, rejected)) = self.handled.iter().find(|(handled, _)| *handled == id) {
             let rejected = *rejected;
             return self.send_to(
@@ -102,8 +106,10 @@ impl<R: FnMut(Update)> Session<R> {
             Command::CancelAuth => self.cancel_auth(),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
-            // Taken by `LoadHistory` or `guest_command` above.
-            Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
+            // Taken by `LoadHistory`, `LoadMedia`, or `guest_command` above.
+            Command::LoadHistory { .. }
+            | Command::LoadMedia { .. }
+            | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
         self.ack(conn, id, rejected);

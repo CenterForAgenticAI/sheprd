@@ -97,6 +97,16 @@ pub enum ClientMessage {
         /// the remote control daemon reads them for phones that ask.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auth: bool,
+        /// Maximum number of most-recent entries to send in an initial
+        /// `ServerMessage::Snapshot`; 0 (the default) sends the full
+        /// in-memory transcript.
+        #[serde(default, skip_serializing_if = "is_zero_u32")]
+        initial_tail: u32,
+        /// Whether this client accepts lazy content-addressed image references
+        /// (empty `Image::data` with `Image::id`) and fetches image payloads
+        /// on demand with [`Command::LoadMedia`].
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lazy_media: bool,
     },
     Command {
         command: Command,
@@ -196,12 +206,17 @@ pub enum Command {
         editor: crate::EditorId,
     },
     /// Requests a page of older entries strictly before `before` from the
-    /// chat's kept on-disk thread (revision 8).
+    /// chat's kept on-disk thread (revision 8) or in-memory transcript.
     LoadHistory {
         before: crate::EntryId,
         /// Maximum entries requested; 0 asks for the server's default page size.
         #[serde(default)]
         limit: u32,
+    },
+    /// Requests the full image payload for a content-addressed lazy image
+    /// reference (`Hello::lazy_media`).
+    LoadMedia {
+        id: String,
     },
     /// Starts an interactive agent sign-in flow (revision 9).
     StartAuth {
@@ -255,6 +270,17 @@ pub enum ServerMessage {
         /// thread file itself.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         trimmed: bool,
+    },
+    /// Full image payload answering [`Command::LoadMedia`], sent only to the
+    /// client that requested it (`Hello::lazy_media`).
+    Media {
+        /// The command that requested this image.
+        id: CommandId,
+        /// The requested content-addressed SHA-256 media id.
+        media_id: String,
+        /// The image bytes, or `None` when the program no longer holds them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<crate::Image>,
     },
     /// The outcome of one command.
     Ack {
@@ -345,4 +371,8 @@ pub enum ByeReason {
     Exiting,
     /// The first message was not `Hello`.
     Handshake,
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }

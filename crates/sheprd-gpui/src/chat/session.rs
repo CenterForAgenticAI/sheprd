@@ -5,8 +5,8 @@
 
 use super::{Error, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
-    Change, ClientMessage, Command, CommandId, Cursor, EntryId, Rejection, ServerMessage,
-    Transcript, VERSION,
+    Change, ClientMessage, Command, CommandId, Cursor, EntryId, Image, Rejection, ServerMessage,
+    Transcript, VERSION, valid_media_id,
 };
 use std::collections::{HashMap, VecDeque};
 
@@ -18,6 +18,11 @@ const SENDS: u8 = 2;
 /// Recent command acknowledgements kept for callers waiting on a specific
 /// `CommandId` (such as `sheprd chat switch`).
 const MAX_ACKS: usize = 64;
+/// Most concurrent `Command::LoadMedia` fetches in flight on one chat link so
+/// visible images stay prioritized without flooding the stream.
+const MAX_IN_FLIGHT_MEDIA: usize = 4;
+/// Bounded queue of received `ServerMessage::Media` replies awaiting view handoff.
+const MAX_RECEIVED_MEDIA: usize = 64;
 
 /// A command sent and not yet acknowledged, resent on a new connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,10 +61,14 @@ pub(crate) struct Session {
     history_loaded: bool,
     /// Current state of backward history pagination.
     history_state: HistoryState,
+    /// In-flight `Command::LoadMedia` requests keyed by SHA-256 media id.
+    in_flight_media: HashMap<String, CommandId>,
     /// Wall-clock timestamp of the most recent live turn update while the
     /// session is working; `None` when idle or not yet synced.
     last_activity_ms: Option<u64>,
     pending: Vec<Pending>,
+    /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
+    received_media: VecDeque<(String, Option<Image>)>,
     /// The last command the program refused, shown until the next one.
     rejection: Option<Rejection>,
     /// The revision each entry last changed at, so the view redraws only
@@ -89,6 +98,7 @@ impl Session {
     /// asks for a snapshot; the transcript stays on screen meanwhile.
     pub(crate) fn lost(&mut self, error: &Error) {
         self.welcomed = false;
+        self.in_flight_media.clear();
         if matches!(self.history_state, HistoryState::Loading(_)) {
             self.history_state = HistoryState::Available;
         }
@@ -145,6 +155,41 @@ impl Session {
         if matches!(self.history_state, HistoryState::Loading(_)) {
             self.history_state = HistoryState::Available;
         }
+    }
+
+    /// Starts a deduplicated `Command::LoadMedia` request for `media_id` when
+    /// connected and within the in-flight cap, returning the wire message.
+    pub(crate) fn request_media(&mut self, media_id: &str) -> Option<ClientMessage> {
+        if !self.welcomed
+            || !valid_media_id(media_id)
+            || self.in_flight_media.contains_key(media_id)
+            || self.in_flight_media.len() >= MAX_IN_FLIGHT_MEDIA
+        {
+            return None;
+        }
+        let id = CommandId::random();
+        self.in_flight_media.insert(media_id.to_owned(), id);
+        Some(ClientMessage::Command {
+            command: Command::LoadMedia {
+                id: media_id.to_owned(),
+            },
+            id,
+        })
+    }
+
+    /// Cancels an unsent `Command::LoadMedia` slot.
+    pub(crate) fn cancel_media_request(&mut self, media_id: &str) {
+        self.in_flight_media.remove(media_id);
+    }
+
+    /// Drains received `ServerMessage::Media` replies for the view's visual pipeline.
+    pub(crate) fn take_received_media(&mut self) -> Vec<(String, Option<Image>)> {
+        self.received_media.drain(..).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_flight_media_count(&self) -> usize {
+        self.in_flight_media.len()
     }
 
     /// Wall-clock milliseconds when the running turn last received a live
@@ -345,6 +390,21 @@ impl Session {
                         got: cursor,
                     });
                 }
+                let below_window = (self.transcript.truncated
+                    || self.history_state != HistoryState::Complete)
+                    && self
+                        .transcript
+                        .entries
+                        .first()
+                        .is_some_and(|oldest| match &change {
+                            Change::Replace { entry } => entry.id < oldest.id,
+                            Change::Append { id, .. } => *id < oldest.id,
+                            _ => false,
+                        });
+                if below_window {
+                    self.cursor = Some(cursor);
+                    return Ok(false);
+                }
                 if matches!(change, Change::Truncate { .. })
                     && (self.history_loaded
                         || matches!(self.history_state, HistoryState::Loading(_)))
@@ -373,6 +433,19 @@ impl Session {
                 has_more,
                 trimmed,
             } => Ok(self.receive_history(id, entries, has_more, trimmed)),
+            ServerMessage::Media {
+                id,
+                media_id,
+                image,
+            } => {
+                self.in_flight_media
+                    .retain(|key, cmd_id| *cmd_id != id && key != &media_id);
+                if self.received_media.len() >= MAX_RECEIVED_MEDIA {
+                    self.received_media.pop_front();
+                }
+                self.received_media.push_back((media_id, image));
+                Ok(true)
+            }
             ServerMessage::Ack { id, rejected } => {
                 if self.history_state == HistoryState::Loading(id) {
                     self.history_state = if self.transcript.truncated {
@@ -381,6 +454,21 @@ impl Session {
                         HistoryState::Complete
                     };
                     return Ok(true);
+                }
+                if let Some(media_id) = self
+                    .in_flight_media
+                    .iter()
+                    .find_map(|(media_id, cmd_id)| (*cmd_id == id).then(|| media_id.clone()))
+                {
+                    self.in_flight_media.remove(&media_id);
+                    if rejected.is_some() {
+                        if self.received_media.len() >= MAX_RECEIVED_MEDIA {
+                            self.received_media.pop_front();
+                        }
+                        self.received_media.push_back((media_id, None));
+                        return Ok(true);
+                    }
+                    return Ok(false);
                 }
                 self.pending.retain(|pending| pending.id != id);
                 self.record_ack(id, rejected);

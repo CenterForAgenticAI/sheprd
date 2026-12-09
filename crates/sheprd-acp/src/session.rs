@@ -15,6 +15,7 @@ mod guests;
 mod harness;
 mod keep;
 mod known;
+pub(crate) mod media;
 mod picks;
 mod pictures;
 mod pull_requests;
@@ -30,16 +31,17 @@ use std::{
 };
 
 use acp::v1 as wire;
-use crossbeam_channel::{Sender, TrySendError};
+use crossbeam_channel::Sender;
 use sheprd_chat_protocol::{
     Agent, ByeReason, Change, Command, CommandId, Cursor, Draft, Harnesses, Origin, PermissionId,
-    Queued, Rejection, ServerMessage, Status, Transcript, VERSION,
+    Queued, Rejection, ServerMessage, Status, Transcript,
 };
 use uuid::Uuid;
 
 use crate::{context::Context, project::Projector, rpc};
 
 pub(crate) use keep::Start as ThreadStart;
+pub(crate) use media::ClientCaps;
 
 /// Changes kept for clients that reconnect with a cursor.
 const LOG: usize = 8192;
@@ -118,6 +120,7 @@ pub(crate) struct SteerLease {
 
 #[derive(Debug)]
 pub(crate) struct Attach {
+    pub caps: ClientCaps,
     pub conn: ConnId,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
@@ -228,7 +231,11 @@ enum Pending {
 }
 
 struct Subscriber {
+    caps: ClientCaps,
     conn: ConnId,
+    /// Oldest entry id sent to a slim-tail subscriber; mutations to older
+    /// entries are replaced with a no-op cursor advance until paged in.
+    floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
     outbox: Sender<ServerMessage>,
 }
@@ -294,6 +301,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     log: VecDeque<(u64, Change)>,
     /// What the logged changes weigh, by [`change_size`].
     log_bytes: usize,
+    media: media::MediaIndex,
     next_permission: u64,
     next_request: i64,
     outbox: rpc::Outbox,
@@ -433,6 +441,7 @@ impl<R: FnMut(Update)> Session<R> {
             legacy_model_option: false,
             log: VecDeque::new(),
             log_bytes: 0,
+            media: media::MediaIndex::default(),
             next_permission: 0,
             next_request: 0,
             outbox,
@@ -663,19 +672,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.log_bytes += size;
         self.log.push_back((self.seq, change.clone()));
-        let message = ServerMessage::Change {
-            change: change.clone(),
-            cursor: self.cursor(),
-        };
         let before = self.remote_clients();
         // A client that cannot keep up is dropped; its connection closes and
         // it reconnects with its cursor.
-        self.subscribers.retain(
-            |subscriber| match subscriber.outbox.try_send(message.clone()) {
-                Ok(()) => true,
-                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
-            },
-        );
+        self.fan_out_change(&change);
         if matches!(
             change,
             Change::Push { .. } | Change::Append { .. } | Change::Replace { .. }
@@ -764,64 +764,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn attach(&mut self, attach: Attach) {
-        let Attach {
-            conn,
-            local,
-            outbox,
-            since,
-        } = attach;
-        let welcome = ServerMessage::Welcome {
-            agent: self.config.agent.clone(),
-            pane: self.config.pane.clone(),
-            version: VERSION,
-        };
-        if outbox.try_send(welcome).is_err() {
-            return;
-        }
-        let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
-        let catch_up = since.filter(|since| {
-            since.epoch == self.epoch
-                && since.seq <= self.seq
-                && since.seq + 1 >= first
-                && self.seq - since.seq <= CATCH_UP
-        });
-        let sent = match catch_up {
-            Some(since) => {
-                self.log
-                    .iter()
-                    .filter(|(seq, _)| *seq > since.seq)
-                    .all(|(seq, change)| {
-                        outbox
-                            .try_send(ServerMessage::Change {
-                                change: change.clone(),
-                                cursor: Cursor {
-                                    epoch: self.epoch,
-                                    seq: *seq,
-                                },
-                            })
-                            .is_ok()
-                    })
-            }
-            None => outbox
-                .try_send(ServerMessage::Snapshot {
-                    cursor: self.cursor(),
-                    transcript: Box::new(self.transcript.clone()),
-                })
-                .is_ok(),
-        };
-        if !sent {
-            return;
-        }
-        self.subscribers.push(Subscriber {
-            conn,
-            local,
-            outbox,
-        });
-        if !local {
-            self.emit(Change::Clients {
-                count: self.remote_clients(),
-            });
-        }
+        self.attach_client(attach);
     }
 
     fn detach(&mut self, conn: ConnId) {
@@ -963,7 +906,7 @@ pub(crate) fn entry_size(entry: &sheprd_chat_protocol::Entry) -> usize {
 }
 
 /// The image data an entry adds to a snapshot, counted apart from its text.
-fn entry_media(entry: &sheprd_chat_protocol::Entry) -> usize {
+pub(crate) fn entry_media(entry: &sheprd_chat_protocol::Entry) -> usize {
     use sheprd_chat_protocol::{EntryKind, ToolContent};
     match &entry.kind {
         EntryKind::Image { image, .. } => image.data.len(),
