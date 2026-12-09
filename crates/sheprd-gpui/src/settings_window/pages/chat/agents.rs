@@ -567,6 +567,20 @@ impl SettingsWindow {
         row.switch(switch)
     }
 
+    /// Whether the Pi program picker's row is on: the Pi agent must be
+    /// allowed for the host the Agents section shows. A pick re-checks this
+    /// before saving, because an open list can outlive the row a toggle
+    /// disables or removes.
+    pub(in crate::settings_window) fn chat_pi_program_on(&self, cx: &App) -> bool {
+        let (hosts, selected_index) = self.chat_agent_hosts(cx);
+        hosts.get(selected_index).is_some_and(|host| {
+            self.config
+                .chat
+                .agents_for_host(host.key.as_deref())
+                .allows(Agent::Pi)
+        })
+    }
+
     /// Which pi-family program Pi chats start, directly under the Pi
     /// agent's switch: every chat this window starts carries the choice
     /// in its environment, and the row dims while Pi itself is off.

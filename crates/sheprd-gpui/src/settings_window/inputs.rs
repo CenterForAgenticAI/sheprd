@@ -226,6 +226,12 @@ impl SettingsWindow {
                     cx.notify();
                     return;
                 };
+                // The row can turn off while its list is open — the Pi
+                // agent's switch does — and a disabled picker saves nothing.
+                if !self.chat_pi_program_on(cx) {
+                    cx.notify();
+                    return;
+                }
                 Preference::ChatPiProgram(*program)
             }
         };

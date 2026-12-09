@@ -2,6 +2,7 @@
 //! agents chats offer, and the last one on stays on.
 use super::*;
 use crate::config::{ChatAgents, PiProgram, preferences::Preference};
+use crate::settings_window::inputs::DropdownField;
 use gpui::{px, size};
 use sheprd_chat_protocol::Agent;
 use std::sync::{Arc, Mutex};
@@ -302,6 +303,28 @@ fn the_pi_program_picker_follows_the_pi_agent_switch(cx: &mut TestAppContext) {
     draw(cx);
     assert!(view.read_with(cx, |view, _| view.dropdown.is_some()));
     cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert!(view.dropdown.is_none()));
+    assert_eq!(
+        edits.lock().unwrap().last(),
+        Some(&Preference::ChatPiProgram(PiProgram::PiBolt))
+    );
+
+    // A pick re-checks the row's gate: a list left open while Pi turns off
+    // in the meantime saves nothing, hidden list or not.
+    let control = cx.debug_bounds("chat-pi-program-control").unwrap().center();
+    cx.simulate_click(control, Default::default());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.dropdown.is_some()));
+    view.update(cx, |view, cx| {
+        view.config.chat.agents = ChatAgents::only(&[Agent::Claude]);
+        cx.notify();
+    });
+    draw(cx);
+    view.update(cx, |view, cx| {
+        view.pick_dropdown(DropdownField::PiProgram, 2, cx)
+    });
     cx.run_until_parked();
     view.read_with(cx, |view, _| assert!(view.dropdown.is_none()));
     assert_eq!(
