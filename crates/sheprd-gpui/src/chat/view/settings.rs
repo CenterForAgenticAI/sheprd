@@ -242,7 +242,7 @@ impl SheprdWindow {
         if let Some(focus) = focus {
             window.focus(&focus, cx);
         }
-        if was_shortcuts && !shortcuts {
+        if was_shortcuts != shortcuts {
             self.flush_chat_shortcut_uses(pane_id, cx);
         }
         cx.notify();

@@ -160,6 +160,10 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        let flushed_uses = self.chats.take_flushed_shortcut_uses();
+        if !flushed_uses.is_empty() {
+            crate::text_shortcuts::Store::record_uses(cx, &flushed_uses);
+        }
         changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
@@ -928,14 +932,14 @@ impl SheprdWindow {
             Ok(_) => {
                 pane.error = None;
                 pane.attachments.clear();
-                let used = (pane.menu == Some(chats::Menu::Shortcuts)).then(|| {
+                if pane.menu == Some(chats::Menu::Shortcuts) {
                     pane.menu = None;
                     pane.menu_search = None;
                     pane.shortcuts.set(false, crate::motion::now(), false);
-                    std::mem::take(&mut pane.pending_shortcut_uses)
-                });
+                }
+                let used = std::mem::take(&mut pane.pending_shortcut_uses);
                 input.update(cx, |input, cx| input.clear(cx));
-                if let Some(used) = used {
+                if !used.is_empty() {
                     crate::text_shortcuts::Store::record_uses(cx, &used);
                 }
             }

@@ -509,3 +509,41 @@ fn cmd_clicking_a_slash_shortcut_stages_it_with_newline_without_sending(cx: &mut
         prompt("Please continue\nAlso check tests")
     );
 }
+
+#[gpui::test]
+fn connection_drop_flushes_staged_shortcut_uses_and_clears_checks(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let stream = attach_with(&view, &program, with_commands(), cx);
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+
+    click_with(cx, "chat-shortcut-1", crate::keymap::secondary_key());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-staged-1").is_some());
+
+    // Dropping the link runs ChatPane::fail, which closes the popover and
+    // flushes deferred uses on the next poll so checks do not stick around.
+    drop(stream);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.debug_bounds("chat-shortcuts-popover").is_none()
+    });
+    let uses: Vec<_> = cx.update(|_, cx| {
+        Store::current(cx)
+            .shortcuts
+            .iter()
+            .map(|shortcut| (shortcut.id.clone(), shortcut.uses))
+            .collect()
+    });
+    assert_eq!(uses, [("b".into(), 1), ("a".into(), 0)]);
+
+    // Reopening the popover starts with clean checkmarks while keeping the draft.
+    click(cx, "chat-shortcuts");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-shortcuts-popover").is_some());
+    assert!(cx.debug_bounds("chat-shortcut-staged-0").is_none());
+    assert!(cx.debug_bounds("chat-shortcut-staged-1").is_none());
+}
