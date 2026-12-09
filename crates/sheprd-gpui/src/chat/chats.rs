@@ -585,7 +585,7 @@ pub(crate) struct Chats {
     /// Whether the app's local disk transcript cache is active.
     cache_enabled: bool,
     /// Snapshots queued for the disk cache when panes are rested.
-    pending_cache_writes: Vec<(Target, Cursor, sheprd_chat_protocol::Transcript)>,
+    pending_cache_writes: Vec<(Target, super::cache::CachedTranscript)>,
     /// Per-route pacing for background remote dials.
     remote_dial: schedule::RemoteDialGate,
     /// The terminal agent moving into a chat, one at a time.

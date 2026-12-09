@@ -89,7 +89,12 @@ impl Session {
     /// live connection finishes handshaking. The session becomes `synced()` so
     /// the view renders immediately, while remaining not `live()` until the
     /// live link greets and replays from `cursor`.
-    pub(crate) fn seed_cached(&mut self, cursor: Cursor, transcript: Transcript) {
+    pub(crate) fn seed_cached(
+        &mut self,
+        cursor: Cursor,
+        transcript: Transcript,
+        history_loaded: bool,
+    ) {
         if self.snapshots > 0 {
             return;
         }
@@ -99,13 +104,18 @@ impl Session {
         self.revisions.clear();
         self.snapshots = 1;
         self.summary_revision += 1;
-        self.history_loaded = false;
+        self.history_loaded = history_loaded;
         self.history_state = if self.transcript.truncated {
             HistoryState::Available
         } else {
             HistoryState::Complete
         };
         self.welcomed = false;
+    }
+
+    /// Whether older history has been paged in ahead of the live window.
+    pub(crate) fn history_loaded(&self) -> bool {
+        self.history_loaded
     }
 
     /// The connection ended. After a change that did not fit, the next one

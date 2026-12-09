@@ -36,7 +36,7 @@ const DIR_NAME: &str = "chat-transcript-cache-v1";
 pub(crate) const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum decompressed JSON bytes per cached chat file (32 MiB) to guard
 /// against zip-bomb corruption.
-const MAX_DECOMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_DECOMPRESSED_BYTES: u64 = 32 * 1024 * 1024;
 /// Maximum total bytes across all cached chat files on disk (128 MiB).
 pub(crate) const MAX_CACHE_BYTES: u64 = 128 * 1024 * 1024;
 /// Maximum number of cached chat files kept on disk.
@@ -52,6 +52,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Limits {
     pub(crate) max_file_bytes: u64,
+    pub(crate) max_decompressed_bytes: u64,
     pub(crate) max_cache_bytes: u64,
     pub(crate) max_cache_files: usize,
 }
@@ -60,10 +61,19 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             max_file_bytes: MAX_FILE_BYTES,
+            max_decompressed_bytes: MAX_DECOMPRESSED_BYTES,
             max_cache_bytes: MAX_CACHE_BYTES,
             max_cache_files: MAX_CACHE_FILES,
         }
     }
+}
+
+/// Snapshot persisted in and restored from the local disk transcript cache.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct CachedTranscript {
+    pub(crate) cursor: Cursor,
+    pub(crate) transcript: Transcript,
+    pub(crate) history_loaded: bool,
 }
 
 /// Safe, fixed-width cache key derived from a chat's canonical route and
@@ -169,6 +179,8 @@ struct CachedEntry {
     key_hash: [u8; 32],
     cursor: Cursor,
     transcript: Transcript,
+    #[serde(default)]
+    history_loaded: bool,
 }
 
 /// On-disk cache storage rooted at a private directory. All methods perform
@@ -190,10 +202,10 @@ impl Store {
         }
     }
 
-    /// Reads and validates a cached `(Cursor, Transcript)` for `key`.
+    /// Reads and validates a [`CachedTranscript`] for `key`.
     /// Corrupt, wrong-version, oversized, or unreadable entries fall back
     /// gracefully to `None` (cleaning up corrupt cache files best-effort).
-    pub(crate) fn load(&self, key: &Key) -> Option<(Cursor, Transcript)> {
+    pub(crate) fn load(&self, key: &Key) -> Option<CachedTranscript> {
         if !dir_is_private(&self.root) {
             return None;
         }
@@ -214,7 +226,7 @@ impl Store {
             let _ = fs::remove_file(&path);
             return None;
         }
-        match decode(&raw, key) {
+        match decode(&raw, key, self.limits.max_decompressed_bytes) {
             Some(parsed) => {
                 touch_mtime(&path);
                 Some(parsed)
@@ -226,28 +238,23 @@ impl Store {
         }
     }
 
-    /// Compresses and atomically persists `(cursor, transcript)` for `key`,
-    /// then enforces total cache byte and file-count caps via LRU eviction.
-    pub(crate) fn save(
-        &self,
-        key: &Key,
-        cursor: Cursor,
-        transcript: &Transcript,
-    ) -> io::Result<()> {
+    /// Compresses and atomically persists `item` for `key`, trimming older
+    /// entries if needed so both uncompressed JSON and compressed sizes stay
+    /// within [`Limits`], then enforces total cache caps via LRU eviction.
+    pub(crate) fn save(&self, key: &Key, item: &CachedTranscript) -> io::Result<()> {
         let _guard = self
             .write_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         ensure_private_dir(&self.root)?;
-        let encoded = encode(key, cursor, transcript)?;
         let file_name = key.file_name();
         let dest = self.root.join(&file_name);
-        if encoded.len() as u64 > self.limits.max_file_bytes {
-            // Do not keep a stale older snapshot if the current one exceeds
-            // the per-file ceiling.
+        let Some(encoded) = encode_bounded(key, item, self.limits)? else {
+            // Do not keep a stale older snapshot if even the newest entry
+            // exceeds the per-file limits.
             let _ = fs::remove_file(&dest);
             return Ok(());
-        }
+        };
         let tmp_name = format!(
             ".tmp-{}-{}",
             std::process::id(),
@@ -324,36 +331,131 @@ impl Store {
     }
 }
 
-fn encode(key: &Key, cursor: Cursor, transcript: &Transcript) -> io::Result<Vec<u8>> {
-    let entry = CachedEntry {
-        protocol_version: VERSION,
-        key_hash: key.hash,
-        cursor,
-        transcript: transcript.clone(),
-    };
-    let mut out = Vec::with_capacity(4096);
-    out.extend_from_slice(MAGIC);
-    let mut encoder = GzEncoder::new(out, Compression::fast());
-    serde_json::to_writer(&mut encoder, &entry)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    encoder.finish()
+/// Writer that caps buffered bytes so serializing an oversized transcript
+/// aborts immediately rather than allocating unbounded memory.
+struct LimitedVec {
+    buf: Vec<u8>,
+    limit: usize,
 }
 
-fn decode(bytes: &[u8], key: &Key) -> Option<(Cursor, Transcript)> {
+impl LimitedVec {
+    fn new(limit: u64) -> Self {
+        let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+        Self {
+            buf: Vec::with_capacity(limit.min(4096)),
+            limit,
+        }
+    }
+}
+
+impl Write for LimitedVec {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.buf.len().saturating_add(data.len()) > self.limit {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Serializes and compresses `entry`, returning `Ok(None)` if either the
+/// uncompressed JSON exceeds `limits.max_decompressed_bytes` or the compressed
+/// output exceeds `limits.max_file_bytes`.
+fn try_encode(entry: &CachedEntry, limits: Limits) -> io::Result<Option<Vec<u8>>> {
+    let mut json = LimitedVec::new(limits.max_decompressed_bytes);
+    match serde_json::to_writer(&mut json, entry) {
+        Ok(()) => {}
+        Err(error) if error.io_error_kind() == Some(io::ErrorKind::WriteZero) => return Ok(None),
+        Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidData, error)),
+    }
+    let mut out = Vec::with_capacity(MAGIC.len() + (json.buf.len() / 3).max(256));
+    out.extend_from_slice(MAGIC);
+    let mut encoder = GzEncoder::new(out, Compression::fast());
+    encoder.write_all(&json.buf)?;
+    let encoded = encoder.finish()?;
+    if encoded.len() as u64 > limits.max_file_bytes {
+        return Ok(None);
+    }
+    Ok(Some(encoded))
+}
+
+/// Encodes `item` within both compressed and uncompressed limits. When a long
+/// conversation exceeds either limit, binary-searches the largest recent tail
+/// of entries that fits (marking `truncated = true` and `history_loaded = false`
+/// so older messages can still be paged on demand).
+fn encode_bounded(
+    key: &Key,
+    item: &CachedTranscript,
+    limits: Limits,
+) -> io::Result<Option<Vec<u8>>> {
+    let full = CachedEntry {
+        protocol_version: VERSION,
+        key_hash: key.hash,
+        cursor: item.cursor,
+        transcript: item.transcript.clone(),
+        history_loaded: item.history_loaded,
+    };
+    if let Some(encoded) = try_encode(&full, limits)? {
+        return Ok(Some(encoded));
+    }
+    let total = item.transcript.entries.len();
+    if total <= 1 {
+        return Ok(None);
+    }
+    let mut base = item.transcript.clone();
+    base.entries.clear();
+    base.truncated = true;
+    let mut lo = 1usize;
+    let mut hi = total - 1;
+    let mut best: Option<Vec<u8>> = None;
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2;
+        base.entries.clear();
+        base.entries
+            .extend_from_slice(&item.transcript.entries[total - mid..]);
+        let candidate = CachedEntry {
+            protocol_version: VERSION,
+            key_hash: key.hash,
+            cursor: item.cursor,
+            transcript: base.clone(),
+            history_loaded: false,
+        };
+        if let Some(encoded) = try_encode(&candidate, limits)? {
+            best = Some(encoded);
+            lo = mid + 1;
+        } else {
+            if mid <= 1 {
+                break;
+            }
+            hi = mid - 1;
+        }
+    }
+    Ok(best)
+}
+
+fn decode(bytes: &[u8], key: &Key, max_decompressed_bytes: u64) -> Option<CachedTranscript> {
     let payload = bytes.strip_prefix(MAGIC)?;
     let mut json = Vec::new();
     GzDecoder::new(payload)
-        .take(MAX_DECOMPRESSED_BYTES.saturating_add(1))
+        .take(max_decompressed_bytes.saturating_add(1))
         .read_to_end(&mut json)
         .ok()?;
-    if json.len() as u64 > MAX_DECOMPRESSED_BYTES {
+    if json.len() as u64 > max_decompressed_bytes {
         return None;
     }
     let entry: CachedEntry = serde_json::from_slice(&json).ok()?;
     if entry.protocol_version != VERSION || entry.key_hash != key.hash {
         return None;
     }
-    Some((entry.cursor, entry.transcript))
+    Some(CachedTranscript {
+        cursor: entry.cursor,
+        transcript: entry.transcript,
+        history_loaded: entry.history_loaded,
+    })
 }
 
 #[cfg(unix)]
@@ -481,7 +583,7 @@ fn touch_mtime(path: &Path) {
 struct WriteQueue {
     closed: bool,
     order: VecDeque<Key>,
-    items: HashMap<Key, (Cursor, Transcript)>,
+    items: HashMap<Key, CachedTranscript>,
 }
 
 struct CacheWriter {
@@ -504,16 +606,13 @@ impl CacheWriter {
                             queue = ready.wait(queue).unwrap_or_else(PoisonError::into_inner);
                         }
                         if let Some(key) = queue.order.pop_front() {
-                            queue
-                                .items
-                                .remove(&key)
-                                .map(|(cursor, transcript)| (key, cursor, transcript))
+                            queue.items.remove(&key).map(|item| (key, item))
                         } else {
                             break;
                         }
                     };
-                    if let Some((key, cursor, transcript)) = next
-                        && let Err(error) = store.save(&key, cursor, &transcript)
+                    if let Some((key, item)) = next
+                        && let Err(error) = store.save(&key, &item)
                     {
                         tracing::debug!(%error, "Cannot write chat transcript cache entry");
                     }
@@ -522,16 +621,13 @@ impl CacheWriter {
         Ok(Self { state, worker })
     }
 
-    fn enqueue(&self, key: Key, cursor: Cursor, transcript: Transcript) {
+    fn enqueue(&self, key: Key, item: CachedTranscript) {
         let (lock, ready) = &*self.state;
         let mut queue = lock.lock().unwrap_or_else(PoisonError::into_inner);
         if queue.closed {
             return;
         }
-        let existed = queue
-            .items
-            .insert(key.clone(), (cursor, transcript))
-            .is_some();
+        let existed = queue.items.insert(key.clone(), item).is_some();
         if !existed {
             if queue.order.len() >= MAX_PENDING_WRITES
                 && let Some(evicted) = queue.order.pop_front()
@@ -614,14 +710,14 @@ impl TranscriptCache {
             .and_then(|cache| cache.store.clone())
     }
 
-    pub(crate) fn save(cx: &App, target: &Target, cursor: Cursor, transcript: Transcript) {
+    pub(crate) fn save(cx: &App, target: &Target, item: CachedTranscript) {
         let Some(writer) = cx
             .try_global::<Self>()
             .and_then(|cache| cache.writer.as_ref())
         else {
             return;
         };
-        writer.enqueue(Key::for_target(target), cursor, transcript);
+        writer.enqueue(Key::for_target(target), item);
     }
 
     #[cfg(test)]

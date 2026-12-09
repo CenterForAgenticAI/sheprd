@@ -7,10 +7,11 @@ use super::{overlay, *};
 use crate::{
     browser::TabId,
     chat::{
-        cache::{Key, Limits, Store, TranscriptCache},
+        cache::{CachedTranscript, Key, Limits, Store, TranscriptCache},
         chats::{ChatPane, LOCAL_LOADING_GRACE, MAX_REMOTE_BG_CONNECTING, REMOTE_BG_PACE},
         discovery,
         link::Link,
+        session::Session,
     },
     core_terminals::panes::Panes,
     endpoint::Endpoint,
@@ -526,7 +527,14 @@ fn disk_cache_hydrates_cold_remote_pane_immediately_and_dials_with_since(cx: &mu
 
     // Pre-populate disk cache before opening the window (simulating app restart).
     Store::new(cache_root.clone(), Limits::default())
-        .save(&Key::for_target(&target), cached_cursor, &cached_transcript)
+        .save(
+            &Key::for_target(&target),
+            &CachedTranscript {
+                cursor: cached_cursor,
+                transcript: cached_transcript,
+                history_loaded: false,
+            },
+        )
         .unwrap();
 
     let (view, _peer, cx) = overlay::open(
@@ -578,4 +586,81 @@ fn disk_cache_hydrates_cold_remote_pane_immediately_and_dials_with_since(cx: &mu
         })
     });
     assert!(cx.debug_bounds("chat-syncing").is_none());
+}
+
+#[test]
+fn cached_history_loaded_survives_live_truncate_and_same_epoch_snapshot() {
+    let mut session = Session::default();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "older-1"), agent(2, "older-2"), agent(3, "live-3")];
+    session.seed_cached(cursor(50, 3), transcript, true);
+    assert!(session.history_loaded());
+
+    // Live connection greets and sends a Truncate past entry 3: paged older entries stay.
+    session.begin();
+    session.receive(welcome()).unwrap();
+    session
+        .receive(change(
+            Change::Truncate { before: EntryId(3) },
+            cursor(50, 4),
+        ))
+        .unwrap();
+    let ids: Vec<EntryId> = session
+        .transcript()
+        .entries
+        .iter()
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(ids, [EntryId(1), EntryId(2), EntryId(3)]);
+
+    // A same-epoch snapshot starting at EntryId(3) also preserves the paged prefix.
+    session
+        .receive(snapshot(
+            cursor(50, 5),
+            vec![agent(3, "live-3"), agent(4, "live-4")],
+        ))
+        .unwrap();
+    let ids: Vec<EntryId> = session
+        .transcript()
+        .entries
+        .iter()
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(ids, [EntryId(1), EntryId(2), EntryId(3), EntryId(4)]);
+}
+
+#[gpui::test]
+fn use_terminal_on_loading_acp_pane_focuses_inactive_split(cx: &mut TestAppContext) {
+    let (view, mut peer, cx) = overlay::open(
+        cx,
+        ConnectTarget::Ssh {
+            target: "penso@studio".into(),
+            session: "default".into(),
+        },
+    );
+    view.update(cx, |view, _| {
+        // Focus is on another pane while `w1:p1` is an inactive split on screen.
+        Arc::make_mut(view.live.snapshot.as_mut().unwrap()).focused_pane_id =
+            Some("w1:other".into());
+    });
+    let program = Program::new();
+    overlay::poll(&view, &program, cx);
+    let (_stream, _) = program.accept();
+    // Input waits for the daemon's frame to match the window.
+    selection::acknowledge_size(&view, cx);
+    overlay::poll(&view, &program, cx);
+
+    let button = cx.debug_bounds("chat-loading-terminal").unwrap();
+    cx.simulate_click(button.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+
+    assert!(view.read_with(cx, |view, _| view.chats.raw("w1:p1")));
+    assert!(cx.update(|window, cx| view.read(cx).focus.is_focused(window)));
+    // Clicking "Use terminal" in an inactive split sends a pane.focus request for `w1:p1`.
+    let focus = std::iter::repeat_with(|| peer.request())
+        .take(8)
+        .find(|request| request["method"] == sheprd_client::Method::PaneFocus.as_str())
+        .expect("a pane focus request");
+    assert_eq!(focus["params"]["pane_id"], "w1:p1");
 }

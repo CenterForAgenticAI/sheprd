@@ -219,6 +219,10 @@ impl SheprdWindow {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
+                        this.focus_chat_surface(&pane_id, cx);
+                        if this.core_chat_tab(&pane_id).is_none() {
+                            window.focus(&this.focus, cx);
+                        }
                         this.set_chat_raw(&pane_id, true, window, cx);
                     })),
             )

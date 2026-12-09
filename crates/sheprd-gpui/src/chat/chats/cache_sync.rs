@@ -2,8 +2,8 @@
 //! happens off the UI thread in [`crate::chat::cache`]).
 
 use super::{ChatPane, Chats};
-use crate::chat::Target;
-use sheprd_chat_protocol::{Cursor, Status, Transcript};
+use crate::chat::{Target, cache::CachedTranscript};
+use sheprd_chat_protocol::Status;
 use std::time::{Duration, Instant};
 
 /// Wait after an idle/non-working update before flushing the transcript cache.
@@ -42,14 +42,14 @@ impl ChatPane {
     /// snapshot has arrived first. Returns whether the pane state changed.
     pub(in crate::chat) fn seed_from_cache(
         &mut self,
-        cursor: Cursor,
-        transcript: Transcript,
+        cached: CachedTranscript,
         shown: bool,
     ) -> bool {
         if self.session.synced() {
             return false;
         }
-        self.session.seed_cached(cursor, transcript);
+        self.session
+            .seed_cached(cached.cursor, cached.transcript, cached.history_loaded);
         self.cache_saved_change = self.session.changes();
         self.cache_dirty_since = None;
         self.syncing = true;
@@ -65,7 +65,7 @@ impl ChatPane {
 
     /// Snapshot payload ready to persist if this pane is a native ACP chat
     /// with unsaved transcript changes.
-    pub(super) fn dirty_cache_snapshot(&self) -> Option<(Target, Cursor, Transcript)> {
+    pub(super) fn dirty_cache_snapshot(&self) -> Option<(Target, CachedTranscript)> {
         if self.target.existing.is_some() {
             return None;
         }
@@ -75,8 +75,11 @@ impl ChatPane {
         }
         Some((
             self.target.clone(),
-            cursor,
-            self.session.transcript().clone(),
+            CachedTranscript {
+                cursor,
+                transcript: self.session.transcript().clone(),
+                history_loaded: self.session.history_loaded(),
+            },
         ))
     }
 }
@@ -114,7 +117,7 @@ impl Chats {
     pub(in crate::chat) fn finish_cache_lookup(
         &mut self,
         target: &Target,
-        loaded: Option<(Cursor, Transcript)>,
+        loaded: Option<CachedTranscript>,
         shown: bool,
     ) -> bool {
         let Some(pane) = self.panes.iter_mut().find(|pane| pane.target == *target) else {
@@ -122,7 +125,7 @@ impl Chats {
         };
         pane.cache_lookup = CacheLookup::Done;
         match loaded {
-            Some((cursor, transcript)) => pane.seed_from_cache(cursor, transcript, shown),
+            Some(cached) => pane.seed_from_cache(cached, shown),
             None => false,
         }
     }
@@ -144,7 +147,7 @@ impl Chats {
     pub(in crate::chat) fn take_cache_writes(
         &mut self,
         now: Instant,
-    ) -> Vec<(Target, Cursor, Transcript)> {
+    ) -> Vec<(Target, CachedTranscript)> {
         if !self.cache_enabled {
             self.pending_cache_writes.clear();
             return Vec::new();
@@ -172,8 +175,11 @@ impl Chats {
             {
                 writes.push((
                     pane.target.clone(),
-                    cursor,
-                    pane.session.transcript().clone(),
+                    CachedTranscript {
+                        cursor,
+                        transcript: pane.session.transcript().clone(),
+                        history_loaded: pane.session.history_loaded(),
+                    },
                 ));
                 pane.cache_saved_change = current;
                 pane.cache_dirty_since = None;
