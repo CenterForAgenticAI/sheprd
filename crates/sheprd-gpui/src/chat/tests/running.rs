@@ -158,3 +158,138 @@ fn the_agent_row_spins_while_a_shell_runs_after_the_turn(cx: &mut TestAppContext
         Some(AgentStatus::Idle)
     );
 }
+
+fn monitor(call_id: &str, state: ActivityState) -> Activity {
+    Activity {
+        call_id: call_id.into(),
+        detail: None,
+        finished_ms: (state != ActivityState::Running).then_some(now_ms()),
+        kind: ActivityKind::Monitor,
+        label: "gh pr checks --watch".into(),
+        started_ms: now_ms().saturating_sub(5_000),
+        state,
+        stoppable: true,
+    }
+}
+
+/// Polls chats and draws a normal (cached-sidebar) frame, without forcing a
+/// full rebuild of the sidebar.
+fn poll_cached(view: &Entity<SheprdWindow>, program: &Program, cx: &mut VisualTestContext) {
+    let path = program.path.clone();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.poll_chats_with(
+                &mut |_, since, resend| crate::chat::link::Link::start(path.clone(), since, resend),
+                window,
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[gpui::test]
+fn the_cached_sidebar_refreshes_when_a_chats_running_monitors_change(cx: &mut TestAppContext) {
+    use sheprd_client::protocol::AgentStatus;
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, cx| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.workspaces[0].label = "herdr".into();
+        snapshot.workspaces[0].agent_status = AgentStatus::Idle;
+        snapshot.agents[0].agent_status = AgentStatus::Idle;
+        cx.notify();
+    });
+    let sidebar = cx.update(|_, cx| view.read(cx).sidebar_view.clone());
+    let renders = |cx: &mut VisualTestContext| cx.update(|_, cx| sidebar.read(cx).renders);
+
+    let program = Program::new();
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Idle;
+    transcript.entries = vec![agent(1, "Watching CI.")];
+    transcript.activities = vec![monitor("toolu_mon_1", ActivityState::Running)];
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        },
+        cx,
+    );
+    assert!(
+        cx.debug_bounds("monitor-herdr").is_some(),
+        "pulse shown initially"
+    );
+    // Let startup probes (`locate_chat_program`, `probe_chat_agents`) settle
+    // so only chat updates below can touch the window.
+    cx.run_until_parked();
+    for _ in 0..2 {
+        poll_cached(&view, &program, cx);
+    }
+    let settled = renders(cx);
+
+    // An ordinary transcript update that leaves running monitors unchanged
+    // must keep the sidebar cached.
+    send(
+        &mut stream,
+        &ServerMessage::Change {
+            change: Change::Append {
+                id: EntryId(1),
+                text: " Still watching.".into(),
+            },
+            cursor: cursor(1, 1),
+        },
+    );
+    wait_until(|| {
+        poll_cached(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .is_some_and(|pane| pane.session.since() == Some(cursor(1, 1)))
+        })
+    });
+    assert_eq!(renders(cx), settled, "ordinary chat update keeps cache");
+
+    // When the monitor ends while the agent stays idle, the cached sidebar
+    // must rebuild and clear the pulse without any other window notification.
+    send(
+        &mut stream,
+        &ServerMessage::Change {
+            change: Change::Activity {
+                activity: monitor("toolu_mon_1", ActivityState::Finished),
+            },
+            cursor: cursor(1, 2),
+        },
+    );
+    wait_until(|| {
+        poll_cached(&view, &program, cx);
+        renders(cx) > settled
+    });
+    let after_end = renders(cx);
+    // Re-paint bounds so debug_bounds reflects the updated sidebar tree.
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("monitor-herdr").is_none(),
+        "pulse cleared once monitor ended"
+    );
+
+    // Starting another monitor while idle must rebuild the cached sidebar
+    // and show the pulse again.
+    send(
+        &mut stream,
+        &ServerMessage::Change {
+            change: Change::Activity {
+                activity: monitor("toolu_mon_2", ActivityState::Running),
+            },
+            cursor: cursor(1, 3),
+        },
+    );
+    wait_until(|| {
+        poll_cached(&view, &program, cx);
+        renders(cx) > after_end
+    });
+    assert!(
+        cx.debug_bounds("monitor-herdr").is_some(),
+        "pulse shown once new monitor started"
+    );
+}

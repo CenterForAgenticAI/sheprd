@@ -137,6 +137,7 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
+        let monitors = self.running_monitor_counts();
         let mut changed = self.chats.reconcile_within(targets, &known, now, connect) || discovered;
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
@@ -324,6 +325,11 @@ impl SheprdWindow {
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
         changed |= self.poll_chat_rail(window, cx);
+        // Running-monitor counts feed the cached sidebar's workspace rows,
+        // which a terminal-only redraw deliberately skips.
+        if self.running_monitor_counts() != monitors {
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
+        }
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.
         if changed {
