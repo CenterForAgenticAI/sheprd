@@ -181,7 +181,10 @@ public enum RowMarkdown {
         var j = mid + 2
         while j < text.count {
             let c = text[j]
-            if c == "(" {
+            if c == "\\" {
+                // An escaped `\(` or `\)` is the target's own character.
+                j += 1
+            } else if c == "(" {
                 depth += 1
             } else if c == ")" {
                 if depth == 0 { return j > mid + 2 ? (String(label), j + 1) : nil }

@@ -161,6 +161,8 @@ object RowMarkdown {
         var j = mid + 2
         while (j < text.length) {
             when (text[j]) {
+                // An escaped `\(` or `\)` is the target's own character.
+                '\\' -> j++
                 '(' -> depth++
                 ')' -> if (depth == 0) return if (j > mid + 2) label to j + 1 else null else depth--
                 else -> if (text[j].isWhitespace()) return null

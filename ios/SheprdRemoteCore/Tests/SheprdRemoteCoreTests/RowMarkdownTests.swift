@@ -68,6 +68,10 @@ import Testing
         ])
     }
 
+    @Test func linkTargetKeepsEscapedParentheses() {
+        #expect(RowMarkdown.spans(#"[doc](https://example.com/a\(b) next"#) == [RowSpan("doc", link: true), RowSpan(" next")])
+    }
+
     @Test func longTextIsCutToWhatARowShows() {
         let spans = RowMarkdown.spans(String(repeating: "[", count: 16_000))
         #expect(spans.map(\.text).joined() == String(repeating: "[", count: RowMarkdown.maxCharacters) + "…")

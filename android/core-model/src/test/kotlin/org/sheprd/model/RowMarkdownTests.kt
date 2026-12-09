@@ -93,6 +93,14 @@ class RowMarkdownTests {
     }
 
     @Test
+    fun linkTargetKeepsEscapedParentheses() {
+        assertEquals(
+            listOf(RowSpan("doc", link = true), RowSpan(" next")),
+            RowMarkdown.spans("[doc](https://example.com/a\\(b) next"),
+        )
+    }
+
+    @Test
     fun longTextIsCutToWhatARowShows() {
         val spans = RowMarkdown.spans("[".repeat(16_000))
         assertEquals("[".repeat(RowMarkdown.MAX_CHARS) + "…", spans.joinToString("") { it.text })
