@@ -8,6 +8,7 @@ pub mod auth;
 pub mod brief;
 mod change;
 mod delta;
+pub mod directive;
 pub mod display;
 mod draft;
 mod endpoint;

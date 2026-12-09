@@ -143,6 +143,10 @@ pub(super) fn home() -> Home {
             number: 870,
             url: "https://github.com/penso/herdr-gpui/pull/870".into(),
             tone: Tone::Waiting,
+            title: String::new(),
+            state: Default::default(),
+            details: None,
+            head_oid: String::new(),
         }],
         unopened: vec![UnopenedBranch {
             workspace_id: "w3".into(),
@@ -155,6 +159,7 @@ pub(super) fn home() -> Home {
             cwd: "/work-spaces-tab".into(),
             branch: "worktree/spaces-tab".into(),
         }],
+        absent: Vec::new(),
     };
     let mut home = Home::project(Sources {
         labels: &Default::default(),

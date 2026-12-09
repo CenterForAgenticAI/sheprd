@@ -78,13 +78,10 @@ fn card_buttons_follow_keyboard_focus_and_activate_once(cx: &mut gpui::TestAppCo
 
 #[test]
 fn parses_all_interaction_directives_and_cues() {
-    let (dir, title) = parse::opening(":::urgent Tap your YubiKey").unwrap();
-    assert_eq!(dir, BlockDirective::Urgent);
-    assert_eq!(title, "Tap your YubiKey");
-
+    let dir = BlockDirective::Urgent;
     let urgent = parse::parse_block(
         dir,
-        &title,
+        "Tap your YubiKey",
         "preset: yubikey\nWaiting on git push origin main",
     );
     assert_eq!(urgent.scope, ModalScope::All);
@@ -92,8 +89,6 @@ fn parses_all_interaction_directives_and_cues() {
     assert_eq!(urgent.cue, Some(CueKind::Yubikey));
     assert!(urgent.auto_clear);
     assert_eq!(urgent.body, "Waiting on git push origin main");
-    assert_eq!(parse::cue_line("::cue yubikey"), Some(CueKind::Yubikey));
-    assert_eq!(parse::cue_line(":::cue yubikey"), None);
 
     let modal = parse::parse_block(
         BlockDirective::Modal,

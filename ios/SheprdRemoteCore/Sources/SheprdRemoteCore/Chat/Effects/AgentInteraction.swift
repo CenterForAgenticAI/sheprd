@@ -17,14 +17,7 @@ public enum InteractionCue: String, CaseIterable, Codable, Hashable, Sendable {
     // keep-sorted end
 
     public init?(line: String) {
-        let indent = line.prefix { $0 == " " || $0 == "\t" }
-        guard indent.count <= 3, !indent.contains("\t") else { return nil }
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix("::"), !trimmed.hasPrefix(":::") else { return nil }
-        let rest = String(trimmed.dropFirst(2))
-        guard rest.hasPrefix("cue ") else { return nil }
-        let name = rest.dropFirst(4).trimmingCharacters(in: .whitespaces)
-        guard let parsed = Self(rawValue: name) else { return nil }
+        guard case let .cue(name) = ChatDirective(line: line), let parsed = Self(rawValue: name) else { return nil }
         self = parsed
     }
 
@@ -206,17 +199,7 @@ public struct AgentInteraction: Hashable, Sendable {
 
     /// Parses an opening line such as `:::urgent Tap your YubiKey`.
     public static func opening(_ line: String) -> (InteractionDirective, String)? {
-        let indent = line.prefix { $0 == " " || $0 == "\t" }
-        guard indent.count <= 3, !indent.contains("\t") else { return nil }
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard trimmed.hasPrefix(":::") else { return nil }
-        let rest = String(trimmed.dropFirst(3))
-        guard !rest.isEmpty else { return nil }
-        let parts = rest.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
-        guard let first = parts.first, let directive = InteractionDirective(rawValue: String(first)) else {
-            return nil
-        }
-        let title = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
+        guard case let .interaction(directive, title) = ChatDirective(line: line) else { return nil }
         return (directive, String(title.prefix(200)))
     }
 

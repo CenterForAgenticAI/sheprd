@@ -28,9 +28,14 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
             number: 7,
             url: "https://github.com/o/r/pull/7".into(),
             tone: Tone::Ready,
+            title: String::new(),
+            state: Default::default(),
+            details: None,
+            head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     }
 }
 
@@ -115,6 +120,7 @@ fn commits_without_a_pull_request_show_only_for_the_same_boot_and_branch() {
             commits: 4,
         }],
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     };
     let commits =
         |update: &PullRequests| project(HashMap::new(), update).workspaces[0].unopened_commits;
