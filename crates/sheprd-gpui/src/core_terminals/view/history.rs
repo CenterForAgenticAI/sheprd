@@ -111,7 +111,10 @@ impl CoreTerminalView {
                         tracing::info!("A herdr-core selection moved before it was copied");
                     }
                     Ok(HistoryAnswer::Text(text)) => {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                        crate::window::clipboard::write::write_item(
+                            gpui::ClipboardItem::new_string(text),
+                            cx,
+                        );
                         if let Some(selection) = reading.announce {
                             self.copied = Some(selection);
                         }

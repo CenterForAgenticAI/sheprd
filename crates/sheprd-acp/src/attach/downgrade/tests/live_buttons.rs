@@ -49,20 +49,31 @@ fn panel() -> RailPanel {
     }
 }
 
+fn shared() -> sheprd_chat_protocol::WorktreeRailPanel {
+    sheprd_chat_protocol::WorktreeRailPanel {
+        panel: panel(),
+        source: Default::default(),
+        owner: None,
+        run_id: None,
+        updated_at: None,
+    }
+}
+
 #[test]
-fn a_revision_ten_client_gets_panels_without_live_buttons() {
+fn a_client_before_live_buttons_gets_panels_without_them() {
     let epoch = Cursor::new_epoch();
     let mut transcript = Transcript::new("Claude");
     transcript.rail_panels = vec![panel()];
+    transcript.worktree_rail_panels = vec![shared()];
     let snapshot = ServerMessage::Snapshot {
         cursor: epoch,
         transcript: Box::new(transcript),
     };
-    let mut revision_ten = Downgrade::new(10, false, false);
-    let Some(ServerMessage::Snapshot { transcript, .. }) = revision_ten.message(snapshot.clone())
-    else {
+    let mut older = Downgrade::new(LIVE_BUTTONS - 1, false, false);
+    let Some(ServerMessage::Snapshot { transcript, .. }) = older.message(snapshot.clone()) else {
         panic!("a snapshot");
     };
+    assert!(!transcript.worktree_rail_panels[0].panel.has_live_buttons());
     let shown = &transcript.rail_panels[0];
     assert!(!shown.has_live_buttons());
     assert_eq!(shown.body.len(), 1, "an emptied action row goes");
@@ -74,11 +85,22 @@ fn a_revision_ten_client_gets_panels_without_live_buttons() {
     let Some(ServerMessage::Change {
         change: Change::RailPanelUpsert { panel: sent },
         ..
-    }) = revision_ten.message(change(upsert.clone(), 1, epoch))
+    }) = older.message(change(upsert.clone(), 1, epoch))
     else {
         panic!("the upsert");
     };
     assert!(!sent.has_live_buttons());
+    let worktree = Change::WorktreeRailPanels {
+        panels: vec![shared()],
+    };
+    let Some(ServerMessage::Change {
+        change: Change::WorktreeRailPanels { panels },
+        ..
+    }) = older.message(change(worktree, 2, epoch))
+    else {
+        panic!("the worktree panels");
+    };
+    assert!(!panels[0].panel.has_live_buttons());
 
     let mut current = Downgrade::new(REVISION, false, false);
     assert_eq!(current.message(snapshot.clone()), Some(snapshot));

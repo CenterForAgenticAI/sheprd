@@ -44,6 +44,15 @@ struct DeveloperSettingsSection: View {
                 Label { Text("PRs Tab") } icon: { SettingsIcon(symbol: "hammer.fill", color: .gray) }
             }
             .pickerStyle(.menu)
+            #if DEBUG
+            NavigationLink {
+                CatalogIndex().navigationDestination(for: CatalogPage.self) { page in
+                    page.screen.navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
+                }
+            } label: {
+                Label { Text("Design Catalog") } icon: { SettingsIcon(symbol: "paintpalette.fill", color: .pink) }
+            }
+            #endif
         } header: {
             Text("Developer")
         } footer: {

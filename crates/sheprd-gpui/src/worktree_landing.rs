@@ -70,8 +70,7 @@ fn terminal_agent(agent: Agent) -> Option<AgentKind> {
 }
 
 /// The chat `herdr-acp` runs for `kind`, if it runs one.
-#[cfg(test)]
-fn chat_agent(kind: AgentKind) -> Option<Agent> {
+pub(crate) fn chat_agent(kind: AgentKind) -> Option<Agent> {
     match kind {
         AgentKind::Antigravity => Some(Agent::Antigravity),
         AgentKind::Claude => Some(Agent::Claude),

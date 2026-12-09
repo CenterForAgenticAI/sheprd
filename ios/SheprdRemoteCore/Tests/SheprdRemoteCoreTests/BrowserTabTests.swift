@@ -88,6 +88,24 @@ struct BrowserTabTests {
         #expect(html.contains("location.replace("))
         #expect(!html.contains("</script><"))
     }
+
+    @Test func schemeErrorKeepsLocalizedDescriptionAcrossProcessBoundaries() {
+        enum SampleError: Error, LocalizedError {
+            case offline(String)
+            var errorDescription: String? {
+                switch self {
+                case let .offline(name): "\(name) is not connected."
+                }
+            }
+        }
+        let wrapped = BrowserTabURL.schemeError(SampleError.offline("m4max"))
+        // Simulates WebKit copying only domain, code, and userInfo over XPC.
+        let roundTripped = NSError(domain: wrapped.domain, code: wrapped.code, userInfo: wrapped.userInfo)
+        #expect(roundTripped.localizedDescription == "m4max is not connected.")
+
+        let cancelled = BrowserTabURL.schemeError(URLError(.cancelled))
+        #expect(!BrowserNavigation.reports(cancelled))
+    }
 }
 
 struct ServedNavigationTests {

@@ -347,3 +347,41 @@ fn a_pane_on_an_ssh_host_has_no_file_links(cx: &mut gpui::TestAppContext) {
     modifier_click(cx, position, crate::keymap::secondary_key());
     assert!(cx.opened_url().is_none());
 }
+
+#[test]
+fn copy_file_safely_preserves_original_across_same_path_and_hard_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("original.bin");
+    let contents = b"precious attachment bytes";
+    std::fs::write(&src, contents).unwrap();
+
+    // Same path is a no-op and keeps contents intact.
+    copy_file_safely(&src, &src).unwrap();
+    assert_eq!(std::fs::read(&src).unwrap(), contents);
+
+    // Hard link to the same inode must never truncate the original.
+    let alias = dir.path().join("alias.bin");
+    std::fs::hard_link(&src, &alias).unwrap();
+    copy_file_safely(&src, &alias).unwrap();
+    assert_eq!(std::fs::read(&src).unwrap(), contents);
+    assert_eq!(std::fs::read(&alias).unwrap(), contents);
+
+    // Overwriting an existing distinct file atomically replaces its contents.
+    let dest = dir.path().join("existing.bin");
+    std::fs::write(&dest, b"old").unwrap();
+    copy_file_safely(&src, &dest).unwrap();
+    assert_eq!(std::fs::read(&dest).unwrap(), contents);
+
+    // Permissions (including execute bits on Unix) are preserved on the copy.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let script = dir.path().join("tool.sh");
+        std::fs::write(&script, b"#!/bin/sh\necho ok\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let copied = dir.path().join("tool-copy.sh");
+        copy_file_safely(&script, &copied).unwrap();
+        let mode = std::fs::metadata(&copied).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755);
+    }
+}

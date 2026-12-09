@@ -176,7 +176,8 @@ fn what_cannot_travel_is_refused_before_herdr_runs() {
     let path = file.to_str().unwrap();
     let too_long = format!("https://a.test/{}", "x".repeat(960));
     let cases: [Case; 12] = [
-        (&["browser", "open", path], &[], 8),
+        // tempfile's folder is hidden (`.tmp…`), which a window refuses.
+        (&["browser", "open", path], &[], 2),
         (&["browser", "open", "--beside", "a.test"], &[], 8),
         (&["browser", "open", "file:///etc/passwd"], &[], 2),
         (&["browser", "open", "https://a.test/a b"], &[], 2),
@@ -203,7 +204,7 @@ fn what_cannot_travel_is_refused_before_herdr_runs() {
     // Errors are JSON when asked for.
     let output = host.run(&["browser", "open", path, "--json"], &[]);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(json["error"]["code"], "unsupported");
+    assert_eq!(json["error"]["code"], "usage");
 }
 
 #[test]

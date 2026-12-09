@@ -25,6 +25,58 @@ fn location(page: &Page) -> Result<Location, Response> {
     }
 }
 
+/// Opens the page where the person is: in a window here, or, when they
+/// last used a window on another computer showing the caller's terminal,
+/// there (`forward`).
+pub(super) fn open(request: &BrowserOpen, incoming: socket::Incoming, cx: &mut App) {
+    let forward = valid_caller(&request.caller)
+        .then(|| forward::open_target(&request.caller, cx))
+        .flatten();
+    let address = match (forward.is_some(), location(&request.page)) {
+        (true, Ok(Location::Web { url })) => Some(url.as_str().to_owned()),
+        // A path on a POSIX host names the same file to every window there.
+        (true, Ok(Location::Local { file })) if cfg!(unix) => file
+            .path()
+            .to_str()
+            .map(crate::browser::host_file::HostFile::address),
+        _ => None,
+    };
+    match (forward, address) {
+        (Some(forward), Some(address)) => forward::send(
+            forward,
+            crate::remote_browser::Action::Open {
+                address,
+                focus: request.focus,
+            },
+            incoming,
+            forward::opened(),
+        ),
+        _ => incoming.respond(open_browser(request, cx)),
+    }
+}
+
+/// Reloads the caller's pages here and asks windows elsewhere that showed
+/// its terminal to reload theirs.
+pub(super) fn reload_everywhere(caller: &Caller, incoming: socket::Incoming, cx: &mut App) {
+    let response = reload(caller, cx);
+    let Response::Reloaded { tabs, .. } = response else {
+        incoming.respond(response);
+        return;
+    };
+    match forward::reload_target(caller, cx) {
+        Some(forward) => forward::send(
+            forward,
+            crate::remote_browser::Action::Reload,
+            incoming,
+            Response::Reloaded {
+                tabs,
+                forwarded: true,
+            },
+        ),
+        None => incoming.respond(response),
+    }
+}
+
 pub(super) fn open_browser(request: &BrowserOpen, cx: &mut App) -> Response {
     if !valid_caller(&request.caller) {
         return Response::error(
@@ -251,7 +303,10 @@ pub(super) fn reload(caller: &Caller, cx: &mut App) -> Response {
     for handle in main_windows(cx) {
         let _ = handle.update(cx, |view, _, _| view.reload_browser_tabs(&tabs));
     }
-    Response::Reloaded { tabs: tabs.len() }
+    Response::Reloaded {
+        tabs: tabs.len(),
+        forwarded: false,
+    }
 }
 
 /// Notes are pasted into an agent's prompt, so they keep their line breaks
@@ -489,6 +544,8 @@ pub(super) fn serve_waiters(waiters: &mut Vec<Waiter>, cx: &mut App) {
         cx.default_global::<Feedback>().set_waiting(panes);
     }
 }
+
+mod forward;
 
 #[cfg(test)]
 mod tests;

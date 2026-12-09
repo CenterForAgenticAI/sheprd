@@ -26,3 +26,5 @@ machine-remote-input-full = Too much input is waiting for the other computer; so
 machine-display-connecting = Connecting display for { $name }…
 machine-display-keys-captured = { $width }x{ $height } · Keys captured
 machine-display-capture-keys = { $width }x{ $height } · Capture keys
+machine-display-custom-no-iso = No installer ISO is attached and the disk is empty. Attach an ISO or edit qemu.json in Settings, then restart.
+machine-display-open-settings = Open Settings

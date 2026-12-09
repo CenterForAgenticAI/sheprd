@@ -603,7 +603,10 @@ impl SheprdWindow {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            crate::window::clipboard::write::write_item(
+                                ClipboardItem::new_string(copy_text.clone()),
+                                cx,
+                            );
                             this.show_flash(
                                 crate::window::Flash::success(crate::i18n::fl!("chat-rail-copied")),
                                 cx,

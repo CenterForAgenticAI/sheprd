@@ -16,7 +16,7 @@ orchestrator-filter-placeholder = Filter: title, id, author, label, body…
 orchestrator-message-placeholder = Send a message to the agent…
 orchestrator-comment-placeholder = Leave a comment…
 orchestrator-branch-placeholder = Branch name
-orchestrator-extra-placeholder = Extra instructions, appended verbatim (optional)
+orchestrator-extra-placeholder = Extra instructions for the agent (optional)
 orchestrator-model-placeholder = Agent default
 # Under an empty Model field: the model the agent starts with instead of its own default.
 orchestrator-model-picked = Empty starts it with { $model }, last picked in a chat
@@ -384,6 +384,7 @@ orchestrator-delete = Delete
 orchestrator-dismiss = Dismiss
 
 # What a finished action did, in the banner.
+orchestrator-starting-agent = Starting agent…
 orchestrator-done-started = Agent started
 orchestrator-done-recovered = Agent terminal recovered; the initial prompt was not resent
 orchestrator-done-adopted = Control granted over the verified current process

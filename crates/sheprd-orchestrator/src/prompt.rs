@@ -1,11 +1,13 @@
 //! The prompt a dispatched agent starts with, composed as agent-launcher
 //! composes it: a prompt profile from agent-launcher's
 //! `~/.config/agent-launcher/agents/<name>/prompt.md` replaces the built-in
-//! issue prompt, and extra instructions are appended verbatim. Both
-//! applications therefore send the same text for the same choice.
+//! issue prompt.
 //!
-//! Profiles use `{{ issue_title }}`-style variables. Only those are filled
-//! in here; other template syntax is left as written.
+//! Profiles and the built-in prompts are templates with `{{ issue_title }}`-
+//! style variables. Only those are filled in here; other template syntax is
+//! left as written. `{{ extra_instructions }}` places the dialog's extra
+//! instructions; a paragraph naming it is left out when there are none, and a
+//! template that does not name it gets them appended, as agent-launcher does.
 //!
 //! A review keeps the built-in prompt and appends the profile, unless the
 //! profile's first line is `review: replace`: then the profile alone is the
@@ -90,58 +92,77 @@ pub fn load_profiles(home: &Path) -> Vec<Profile> {
     profiles
 }
 
-/// agent-launcher's built-in prompt for an issue.
+/// The variable that places the dialog's extra instructions.
+const EXTRA: &str = "extra_instructions";
+
+/// The built-in issue prompt. Its `title`, `description`, and `url` are its
+/// own: the title is a fenced block here, not a quoted line.
+const ISSUE: &str = "Implement this issue.\n\n\
+     Extra instructions from the person who dispatched you:\n{{ extra_instructions }}\n\n\
+     Provider: {{ issue_provider }}\n\
+     Repository: {{ issue_repository }}\n\
+     Identifier: {{ issue_identifier }}\n\
+     Title: {{ title }}\n\
+     Description: {{ description }}\n\
+     URL: {{ url }}";
+
+/// The built-in prompt for a bead, with `issue_title`-style variables of its
+/// own, as in [`ISSUE`].
+const TASK: &str = "Work on this Beads task.\n\n\
+     Extra instructions from the person who dispatched you:\n{{ extra_instructions }}\n\n\
+     Task: {{ issue_identifier }}\n\
+     Project: {{ issue_repository }}\n\
+     Title: {{ title }}\n\
+     Description: {{ description }}\n\
+     Acceptance criteria: {{ acceptance }}\n\
+     Blocked by: {{ blockers }}\n\n\
+     {{ rules }}";
+
+/// agent-launcher's built-in prompt for an issue, or the task prompt for a
+/// bead, with `extra` after its opening line.
 ///
 /// Unlike agent-launcher's, the title and description are fenced as
 /// untrusted data: anyone who can file an issue writes them, so they must
 /// not read as part of the instructions.
-pub fn built_in(item: &Item) -> String {
-    if item.key.source.provider == Provider::Beads {
-        return task(item);
-    }
+pub fn built_in(item: &Item, extra: &str) -> String {
     let nonce = nonce();
+    let beads = item.key.source.provider == Provider::Beads;
+    let template = without_unused_extra(if beads { TASK } else { ISSUE }, extra);
     let description = bounded(item.description.as_deref().unwrap_or(""), MAX_DESCRIPTION);
-    format!(
-        "Implement this issue.\n\nProvider: {}\nRepository: {}\nIdentifier: {}\nTitle: {}\nDescription: {}\nURL: {}",
-        provider(item.key.source.provider),
-        item.key.source.repository,
-        item.identifier,
-        fence(&item.title, &nonce),
-        fence(description, &nonce),
-        item.url.as_deref().unwrap_or(""),
-    )
+    fill(&template, |name| {
+        Some(match name {
+            "title" => fence(&item.title, &nonce),
+            "description" => fence(description, &nonce),
+            "url" => item.url.clone().unwrap_or_default(),
+            "acceptance" => fence(
+                bounded(item.acceptance.as_deref().unwrap_or(""), MAX_DESCRIPTION),
+                &nonce,
+            ),
+            "blockers" => blockers(item),
+            "rules" => task_rules(item),
+            EXTRA => bounded(extra, MAX_EXTRA).trim().to_owned(),
+            _ => return issue_variable(name, item, &nonce),
+        })
+    })
 }
 
-/// The prompt for a bead: the task, and how to work it with `bd`. Beads
-/// stays the record of the work, so an agent reports through it, and only
-/// finished work closes the task.
-fn task(item: &Item) -> String {
-    let nonce = nonce();
-    let description = bounded(item.description.as_deref().unwrap_or(""), MAX_DESCRIPTION);
-    let acceptance = bounded(item.acceptance.as_deref().unwrap_or(""), MAX_DESCRIPTION);
-    // Outside the fences, so only what can be an id.
+/// A bead's blockers, outside the fences, so only what can be an id.
+fn blockers(item: &Item) -> String {
     let blockers: Vec<&str> = item
         .blocked_by
         .iter()
         .map(String::as_str)
         .filter(|id| super::beads::valid_id(id))
         .collect();
-    let blockers = match blockers.as_slice() {
+    match blockers.as_slice() {
         [] => "none".to_owned(),
         ids => ids.join(", "),
-    };
-    format!(
-        "Work on this Beads task.\n\nTask: {id}\nProject: {repository}\nTitle: {title}\nDescription: {description}\nAcceptance criteria: {acceptance}\nBlocked by: {blockers}\n\n{rules}",
-        id = item.identifier,
-        repository = item.key.source.repository,
-        title = fence(&item.title, &nonce),
-        description = fence(description, &nonce),
-        acceptance = fence(acceptance, &nonce),
-        rules = task_rules(item),
-    )
+    }
 }
 
-/// How an agent works a bead, whichever prompt it starts from.
+/// How an agent works a bead, whichever prompt it starts from. Beads stays
+/// the record of the work, so an agent reports through it, and only finished
+/// work closes the task.
 fn task_rules(item: &Item) -> String {
     let id = &item.identifier;
     format!(
@@ -177,18 +198,22 @@ pub fn fence(text: &str, nonce: &str) -> String {
     )
 }
 
-/// The full prompt: `profile` rendered for `item` or the built-in prompt,
-/// then `extra` on its own paragraph when given.
+/// The full prompt: `profile` rendered for `item`, or the built-in prompt,
+/// with `extra` where the template names it or else at the end.
 pub fn compose(item: &Item, profile: Option<&Profile>, extra: &str) -> String {
-    let mut prompt = match profile {
-        Some(profile) => render(&profile.template, item).trim().to_owned(),
-        None => built_in(item),
+    let Some(profile) = profile else {
+        return built_in(item, extra);
     };
-    if profile.is_some() && item.key.source.provider == Provider::Beads {
+    let mut prompt = render_with(&profile.template, item, extra)
+        .trim()
+        .to_owned();
+    if item.key.source.provider == Provider::Beads {
         prompt.push_str("\n\n");
         prompt.push_str(&task_rules(item));
     }
-    push_extra(&mut prompt, extra);
+    if !names_extra(&profile.template) {
+        push_extra(&mut prompt, extra);
+    }
     prompt
 }
 
@@ -199,6 +224,60 @@ fn push_extra(prompt: &mut String, extra: &str) {
         prompt.push_str("\n\n");
         prompt.push_str(extra);
     }
+}
+
+/// Whether `template` places the extra instructions itself.
+fn names_extra(template: &str) -> bool {
+    let named = std::cell::Cell::new(false);
+    fill(template, |name| {
+        named.set(named.get() || name == EXTRA);
+        None
+    });
+    named.get()
+}
+
+/// `template` without the paragraphs naming the extra instructions when
+/// there are none, so no empty heading is left behind. Paragraphs are split
+/// at blank lines whatever their line endings, since a profile written on
+/// Windows ends its lines with `\r\n`; the rest keeps its own line endings.
+fn without_unused_extra(template: &str, extra: &str) -> String {
+    if !extra.trim().is_empty() {
+        return template.to_owned();
+    }
+    let mut kept = String::with_capacity(template.len());
+    // The blank lines before the paragraph being read, and that paragraph.
+    let mut gap = String::new();
+    let mut paragraph = String::new();
+    let mut dropped_first = false;
+    let mut keep = |gap: &mut String, paragraph: &mut String| {
+        if names_extra(paragraph) {
+            // Its gap goes with it; with nothing kept yet, so does the next
+            // one, which would otherwise lead the prompt with blank lines.
+            dropped_first |= kept.is_empty();
+        } else {
+            if !(dropped_first && kept.is_empty()) {
+                kept.push_str(gap);
+            }
+            kept.push_str(paragraph);
+        }
+        gap.clear();
+        paragraph.clear();
+    };
+    for line in template.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            if !paragraph.is_empty() {
+                keep(&mut gap, &mut paragraph);
+            }
+            gap.push_str(line);
+        } else {
+            paragraph.push_str(line);
+        }
+    }
+    if !paragraph.is_empty() {
+        keep(&mut gap, &mut paragraph);
+    }
+    kept.push_str(&gap);
+    kept
 }
 
 /// agent-launcher's read-only review prompt for a pull request: the agent
@@ -276,36 +355,56 @@ pub fn compose_review(
 ) -> String {
     let mut prompt = match profile {
         Some(profile) if profile.review == Review::Replace => {
-            render_review(&profile.template, item, pr).trim().to_owned()
+            render_review(&profile.template, item, pr, extra)
+                .trim()
+                .to_owned()
         }
         Some(profile) => {
             let mut prompt = review(item, pr, remote_url);
             prompt.push_str(
                 "\n\nSelected profile customization (read-only review safeguards still apply):\n",
             );
-            prompt.push_str(render(&profile.template, item).trim());
+            prompt.push_str(render_with(&profile.template, item, extra).trim());
             prompt
         }
         None => review(item, pr, remote_url),
     };
-    push_extra(&mut prompt, extra);
+    if !profile.is_some_and(|profile| names_extra(&profile.template)) {
+        push_extra(&mut prompt, extra);
+    }
     prompt
 }
 
 /// Fills the variables agent-launcher defines into `template`.
 pub fn render(template: &str, item: &Item) -> String {
+    render_with(template, item, "")
+}
+
+/// [`render`], with `extra` as `{{ extra_instructions }}`.
+fn render_with(template: &str, item: &Item, extra: &str) -> String {
     let nonce = nonce();
-    fill(template, |name| issue_variable(name, item, &nonce))
+    let template = without_unused_extra(template, extra);
+    fill(&template, |name| {
+        extra_variable(name, extra).or_else(|| issue_variable(name, item, &nonce))
+    })
 }
 
 /// Fills `template` for a review that replaces the built-in prompt: the
 /// `pr_` variables, and agent-launcher's as anywhere else. A pull request's
 /// author writes its title and body, so both stay marked as untrusted.
-fn render_review(template: &str, item: &Item, pr: &PullRequest) -> String {
+fn render_review(template: &str, item: &Item, pr: &PullRequest, extra: &str) -> String {
     let nonce = nonce();
-    fill(template, |name| {
-        pr_variable(name, item, pr, &nonce).or_else(|| issue_variable(name, item, &nonce))
+    let template = without_unused_extra(template, extra);
+    fill(&template, |name| {
+        extra_variable(name, extra)
+            .or_else(|| pr_variable(name, item, pr, &nonce))
+            .or_else(|| issue_variable(name, item, &nonce))
     })
+}
+
+/// The dialog's extra instructions, as written by the person dispatching.
+fn extra_variable(name: &str, extra: &str) -> Option<String> {
+    (name == EXTRA).then(|| bounded(extra, MAX_EXTRA).trim().to_owned())
 }
 
 fn issue_variable(name: &str, item: &Item, nonce: &str) -> Option<String> {

@@ -224,6 +224,10 @@ fn begin_target(
     }));
     cx.refresh_windows();
     cx.spawn(async move |cx: &mut AsyncApp| {
+        #[cfg(target_os = "linux")]
+        let auto_open = !matches!(target, Target::Custom(None));
+        #[cfg(not(target_os = "linux"))]
+        let auto_open = true;
         let made = match target {
             #[cfg(target_os = "macos")]
             Target::Macos => run(&name, &counter, cx).await,
@@ -237,7 +241,9 @@ fn begin_target(
             match made {
                 Ok(()) => {
                     CURRENT.set(None);
-                    crate::browser::open_machine_in(&source, name.clone(), cx);
+                    if auto_open {
+                        crate::browser::open_machine_in(&source, name.clone(), cx);
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%name, %error, "Cannot make a machine");

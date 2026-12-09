@@ -76,6 +76,22 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge
     ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    /// `URLSession.bytes(for:)` uses an internal task delegate that dispatches
+    /// server-trust challenges only to the task-level method, bypassing
+    /// session-level `didReceive:`. Answering both keeps streaming requests
+    /// (such as served browser pages) pinned to the computer's CA.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    private func respond(to challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust
         else { return (.performDefaultHandling, nil) }
@@ -184,53 +200,6 @@ final class RemoteClient: Sendable {
     /// A chat's whole transcript (`GET /api/v2/chat/{pane}`).
     func chat(_ pane: String, bearer: String) async throws -> ChatSnapshot {
         try await send("GET", "/api/v2/chat/\(Self.segment(pane))", bearer: bearer)
-    }
-
-    /// Fetches one scaled live VM frame (`GET /api/v2/machines/{name}/frame`),
-    /// returning `.unchanged` (0-byte `304 Not Modified`) when the screen matches `since`.
-    func machineFrame(
-        name: String,
-        hostId: String? = nil,
-        width: Int,
-        quality: Int,
-        since: String?,
-        bearer: String
-    ) async throws -> MachineFrameResult {
-        var params = ["width": "\(width)", "quality": "\(quality)"]
-        if let hostId, !hostId.isEmpty {
-            params["host"] = hostId
-        }
-        if let since, !since.isEmpty {
-            params["since"] = since
-        }
-        guard let url = URL(string: origin + "/api/v2/machines/\(Self.segment(name))/frame?\(Self.query(params))") else {
-            throw RemoteError.unreachable
-        }
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-        if let since, !since.isEmpty {
-            request.setValue("\"\(since)\"", forHTTPHeaderField: "If-None-Match")
-        }
-        let (data, response) = try await session.data(for: Self.tagged(request))
-        guard let http = response as? HTTPURLResponse else {
-            throw RemoteError.unreachable
-        }
-        let etag = (http.value(forHTTPHeaderField: "ETag") ?? since ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
-        let screenWidth = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Width") ?? "") ?? 0
-        let screenHeight = Int(http.value(forHTTPHeaderField: "X-Sheprd-Screen-Height") ?? "") ?? 0
-        if http.statusCode == 304 {
-            return .unchanged(hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
-        }
-        if http.statusCode == 200, !data.isEmpty {
-            return .image(data: data, hash: etag, screenWidth: screenWidth, screenHeight: screenHeight)
-        }
-        if http.statusCode == 401 || http.statusCode == 403 {
-            throw LinkError.unauthorized
-        }
-        let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-            ?? "Couldn't load virtual machine frame (HTTP \(http.statusCode))."
-        throw RemoteError.status(http.statusCode, message)
     }
 
     /// Download directly to disk through the same pinned session as the chat.
@@ -685,7 +654,7 @@ final class RemoteClient: Sendable {
         "/api/v2/workspaces/\(segment(workspace))/changes"
     }
 
-    private static func query(_ items: [String: String]) -> String {
+    static func query(_ items: [String: String]) -> String {
         var components = URLComponents()
         components.queryItems = items.sorted { $0.key < $1.key }.map(URLQueryItem.init)
         // A query string reads `+` as a space.
@@ -899,7 +868,7 @@ final class RemoteClient: Sendable {
         return try decode(data, response)
     }
 
-    private static func tagged(_ request: URLRequest) -> URLRequest {
+    static func tagged(_ request: URLRequest) -> URLRequest {
         guard let tags = callTags else { return request }
         var request = request
         request.setValue(tags.next(), forHTTPHeaderField: PathFailure.tagHeader)

@@ -495,6 +495,12 @@ pub(super) fn upsert_input_schema() -> Value {
         "additionalProperties": false,
         "required": ["id", "title", "body"],
         "properties": {
+            "scope": {
+                "type": "string",
+                "enum": ["tab", "worktree"],
+                "default": "tab",
+                "description": "`tab` (default) shows the panel in this chat tab only; `worktree` shares it across every chat tab in the same worktree."
+            },
             "id": id_str(),
             "title": label_str(),
             "icon": opt_label_str(),

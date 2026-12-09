@@ -28,10 +28,12 @@ const HISTORY: u32 = 8;
 const AUTH: u32 = 9;
 /// The revision that added agent-authored right-sidebar panels.
 const RAIL_PANELS: u32 = 10;
+/// The revision that added worktree-scoped right-sidebar panels.
+const WORKTREE_RAIL_PANELS: u32 = 11;
 /// The revision that added live rail buttons: `RailButton::when` and
 /// `RailAction::MergePullRequest`, which an earlier client's panel would not
 /// decode, so they are left out of its panels.
-const LIVE_BUTTONS: u32 = 11;
+const LIVE_BUTTONS: u32 = 12;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -91,6 +93,13 @@ impl Downgrade {
                         panel.without_live_buttons();
                     }
                 }
+                if self.revision < WORKTREE_RAIL_PANELS {
+                    transcript.worktree_rail_panels.clear();
+                } else if self.revision < LIVE_BUTTONS {
+                    for shared in &mut transcript.worktree_rail_panels {
+                        shared.panel.without_live_buttons();
+                    }
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
@@ -113,6 +122,12 @@ impl Downgrade {
                     Change::RailPanelUpsert { mut panel } if self.revision < LIVE_BUTTONS => {
                         panel.without_live_buttons();
                         Change::RailPanelUpsert { panel }
+                    }
+                    Change::WorktreeRailPanels { mut panels } if self.revision < LIVE_BUTTONS => {
+                        for shared in &mut panels {
+                            shared.panel.without_live_buttons();
+                        }
+                        Change::WorktreeRailPanels { panels }
                     }
                     change => change,
                 };
@@ -140,6 +155,7 @@ fn since(change: &Change) -> u32 {
         Change::Draft { .. } => DRAFTS,
         Change::Auth { .. } => AUTH,
         Change::RailPanelUpsert { .. } | Change::RailPanelRemove { .. } => RAIL_PANELS,
+        Change::WorktreeRailPanels { .. } => WORKTREE_RAIL_PANELS,
         _ => 0,
     }
 }

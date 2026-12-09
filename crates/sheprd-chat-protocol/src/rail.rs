@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum agent-authored panels kept per chat transcript.
 pub const MAX_RAIL_PANELS: usize = 8;
+/// Maximum worktree-scoped panels shared across chats in one worktree.
+pub const MAX_WORKTREE_RAIL_PANELS: usize = 8;
 /// Maximum top-level components in one panel body.
 pub const MAX_PANEL_COMPONENTS: usize = 48;
 /// Maximum items in a checklist, list, stat strip, kv table, group, or table rows.
@@ -168,14 +170,14 @@ pub enum RailAction {
     OpenUrl { url: String },
     /// Copies `text` to the clipboard.
     Copy { text: String },
-    /// Merges the GitHub pull request at `url` (protocol revision 11). Only a
+    /// Merges the GitHub pull request at `url` (protocol revision 12). Only a
     /// button carries it; clients ask the user to confirm, and merge only a
     /// pull request they see open, green, and free of conflicts.
     MergePullRequest { url: String },
 }
 
 /// A state of a GitHub pull request, or of its review, that a client checks
-/// live (protocol revision 11): a button naming some shows while any holds,
+/// live (protocol revision 12): a button naming some shows while any holds,
 /// even after the agent stopped, and hides while none does or the client
 /// cannot tell.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -262,13 +264,13 @@ pub struct RailButton {
     pub tone: RailTone,
     pub action: RailAction,
     /// Shown only while one of these holds; always shown when empty
-    /// (protocol revision 11).
+    /// (protocol revision 12).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<RailWhen>,
 }
 
 impl RailButton {
-    /// Whether the button needs protocol revision 11 to be read.
+    /// Whether the button needs protocol revision 12 to be read.
     pub fn is_live(&self) -> bool {
         !self.when.is_empty() || matches!(self.action, RailAction::MergePullRequest { .. })
     }
@@ -399,6 +401,56 @@ pub struct RailPanel {
     pub below_header: Option<RailProgress>,
     #[serde(default)]
     pub body: Vec<RailComponent>,
+}
+
+/// Scope of a right-sidebar panel: this chat tab only, or every chat in the
+/// same worktree.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RailScope {
+    #[default]
+    Tab,
+    Worktree,
+}
+
+/// Who published a worktree-scoped right-sidebar panel.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RailSource {
+    #[default]
+    Agent,
+    Automation,
+}
+
+/// A right-sidebar panel shared by every chat in a worktree.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeRailPanel {
+    pub panel: RailPanel,
+    #[serde(default)]
+    pub source: RailSource,
+    /// Optional human-readable owner (such as an automation script or agent name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Optional automation run ID when owned by a `sheprd-automate` run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<i64>,
+    /// Unix timestamp in seconds when created or last updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+}
+
+impl WorktreeRailPanel {
+    /// Checks the underlying panel and optional owner metadata.
+    pub fn validate(&self) -> Result<(), RailError> {
+        self.panel.validate()?;
+        if let Some(owner) = &self.owner
+            && (owner.is_empty() || !valid_text(owner, MAX_LABEL_BYTES, false))
+        {
+            return Err(RailError::InvalidText("owner"));
+        }
+        Ok(())
+    }
 }
 
 /// Whether `id` is a safe ASCII slug for a panel or control.
@@ -781,7 +833,7 @@ fn validate_component(component: &RailComponent) -> Result<(), RailError> {
 }
 
 impl RailPanel {
-    /// The panel as a client before protocol revision 11 reads it: without
+    /// The panel as a client before protocol revision 12 reads it: without
     /// the buttons that merge or show on a condition, and without an action
     /// row left empty.
     pub fn without_live_buttons(&mut self) {
@@ -794,7 +846,7 @@ impl RailPanel {
         });
     }
 
-    /// Whether any button needs protocol revision 11.
+    /// Whether any button needs protocol revision 12.
     pub fn has_live_buttons(&self) -> bool {
         self.body.iter().any(|component| {
             matches!(component, RailComponent::Actions { buttons } if buttons.iter().any(RailButton::is_live))
