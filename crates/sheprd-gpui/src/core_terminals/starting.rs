@@ -134,6 +134,11 @@ impl SheprdWindow {
                     return;
                 };
                 self.sync_core_views(cx);
+                // Tabs opened in an unfocused workspace are skipped by
+                // `sync_core_views`, which only loads the shown workspace;
+                // load this tab without changing focus so background chats
+                // attach and receive their prompt.
+                self.load_core_tab(id, cx);
                 if focus {
                     self.show_browser_tab_in(group, id, window, cx);
                 }

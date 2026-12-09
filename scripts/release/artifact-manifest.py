@@ -59,6 +59,9 @@ def host_agent_archive(version):
 
 UPDATER_SIGNATURES = ("update-manifest.sig", "package-manifest.sig", "windows-manifest.sig",
                       "host-manifest.sig")
+# Installed updaters reject any GitHub release carrying an asset larger than
+# 256 MiB (crates/sheprd-updater/src/release.rs: ARCHIVE_LIMIT).
+ASSET_SIZE_LIMIT = 268435456
 
 
 def package_aliases(version, legacy=False):
@@ -97,12 +100,20 @@ def asset_names(version, legacy=False, host_chats=True, host_agents=True):
     return sorted(names)
 
 
-def check_files(directory, names):
+def check_files(directory, names, *, max_size=None):
     files = list(directory.iterdir())
     if {p.name for p in files} != set(names) or any(
         p.is_symlink() or not p.is_file() or not p.stat().st_size for p in files
     ):
         raise ValueError("Missing, empty, symlink, or unexpected release artifact")
+    if max_size is not None:
+        for path in sorted(files):
+            size = path.stat().st_size
+            if size > max_size:
+                raise ValueError(
+                    f"Release asset exceeds installed updaters' {max_size}-byte limit: "
+                    f"{path.name} ({size} bytes)"
+                )
     for signature in UPDATER_SIGNATURES:
         if signature in names and (directory / signature).stat().st_size != 64:
             raise ValueError("Updater signature must be raw 64-byte Ed25519")
@@ -118,7 +129,8 @@ def consolidate_checksums(directory, version, legacy=False):
     bases = base_names(version, legacy)
     aliases = package_aliases(version, legacy)
     check_files(directory, [name + suffix for name in bases
-                            for suffix in ("", ".sha256", ".sha512", ".sig", ".crt")] + list(aliases))
+                            for suffix in ("", ".sha256", ".sha512", ".sig", ".crt")] + list(aliases),
+                max_size=ASSET_SIZE_LIMIT)
     check_aliases(directory, version, legacy)
     lines = []
     for name in bases:
@@ -175,7 +187,8 @@ def main():
         print("\n".join(names + ["SHA256SUMS"]))
         return
     if args.mode == "base":
-        check_files(directory, bases + list(package_aliases(version, args.legacy_names)))
+        check_files(directory, bases + list(package_aliases(version, args.legacy_names)),
+                    max_size=ASSET_SIZE_LIMIT)
         check_aliases(directory, version, args.legacy_names)
         return
     if args.mode == "dmg":
@@ -194,7 +207,8 @@ def main():
         if len(names) + 1 >= 128:
             raise ValueError("Release must have fewer than 128 assets for installed updaters")
         consolidate_checksums(directory, version, args.legacy_names)
-    check_files(directory, names + ([] if args.mode == "create" else ["SHA256SUMS"]))
+    check_files(directory, names + ([] if args.mode == "create" else ["SHA256SUMS"]),
+                max_size=ASSET_SIZE_LIMIT if args.mode == "create" else None)
     check_aliases(directory, version, args.legacy_names)
     sha512_lines = []
     for name in bases:

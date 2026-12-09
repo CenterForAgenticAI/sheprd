@@ -220,3 +220,49 @@ fn prune_stale_uploads_removes_only_expired_files() {
     catalog::prune_stale_uploads_in(dir.path(), Duration::ZERO);
     assert!(!file.exists());
 }
+
+#[test]
+fn worktree_labels_resolve_saved_local_and_wsl_entries_and_skip_remote() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let local_key =
+        sheprd_remote_control::app::labels::worktree_key("", "/src/sheprd").expect("local key");
+    let wsl_key = sheprd_remote_control::app::labels::worktree_key("Ubuntu", "/home/me/app")
+        .expect("wsl key");
+    let saved = std::collections::BTreeMap::from([
+        (local_key, vec!["urgent".to_owned(), "ios".to_owned()]),
+        (wsl_key, vec!["linux".to_owned()]),
+    ]);
+    std::fs::write(
+        sheprd_remote_control::app::labels::file(dir.path()),
+        serde_json::to_vec(&saved).expect("encode"),
+    )
+    .expect("write");
+
+    let loaded = sheprd_remote_control::app::labels::load(dir.path());
+    assert_eq!(
+        catalog::labels_for_worktree(&ConnectTarget::Local, "/src/sheprd", &loaded),
+        vec!["urgent", "ios"]
+    );
+    assert_eq!(
+        catalog::labels_for_worktree(
+            &ConnectTarget::Wsl {
+                distro: "Ubuntu".into(),
+                session: "default".into(),
+            },
+            "/home/me/app",
+            &loaded
+        ),
+        vec!["linux"]
+    );
+    assert!(
+        catalog::labels_for_worktree(
+            &ConnectTarget::Ssh {
+                target: "box".into(),
+                session: "default".into(),
+            },
+            "/src/sheprd",
+            &loaded
+        )
+        .is_empty()
+    );
+}
