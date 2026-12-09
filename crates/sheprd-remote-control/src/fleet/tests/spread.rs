@@ -34,3 +34,54 @@ async fn a_change_reaches_every_member_through_the_tunnel() {
         );
     }
 }
+
+fn online(node: &Node) -> usize {
+    node.view().online.len()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn members_follow_their_anchor_and_see_who_is_online() {
+    let (a, b, c) = three().await;
+    for node in [&a, &b, &c] {
+        tokio::spawn(crate::fleet::spread::run(node.fleet.clone()));
+    }
+    // Every member sees all three online: its own session and the
+    // anchor's roster.
+    until(30, || [&a, &b, &c].iter().all(|node| online(node) == 3)).await;
+    let (http, _, _) = relay().await;
+    let d = Node::new(http, 4).await;
+    join(&c, &d);
+    until(15, || holds(&a, &d) && holds(&b, &d)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_ranked_takes_over_when_the_anchor_is_away() {
+    let (http, _, _) = relay().await;
+    let mut nodes = vec![
+        Node::new(http, 1).await,
+        Node::new(http, 2).await,
+        Node::new(http, 3).await,
+    ];
+    assert_eq!(nodes[0].ask(Ask::Found), Answer::Done);
+    join(&nodes[0], &nodes[1]);
+    join(&nodes[0], &nodes[2]);
+    for at in 1..3 {
+        let ops = nodes[0].ops();
+        nodes[at].fleet.receive(ops, now_ms()).unwrap();
+    }
+    let fleet = nodes[0].fleet.inner().log.as_ref().unwrap().fleet();
+    let ranked =
+        crate::control::fleet::exchange::rank(fleet, nodes.iter().map(|node| node.fleet.me()));
+    // The anchor is away: never listening anywhere. The other two start.
+    nodes.retain(|node| node.fleet.me() != ranked[0]);
+    for node in &mut nodes {
+        node.start().await;
+        tokio::spawn(crate::fleet::spread::run(node.fleet.clone()));
+    }
+    let (first, second) = (&nodes[0], &nodes[1]);
+    // They find each other: the second ranked is the anchor of both.
+    until(45, || online(first) == 2 && online(second) == 2).await;
+    let d = Node::new(http, 4).await;
+    join(first, &d);
+    until(15, || holds(second, &d)).await;
+}
