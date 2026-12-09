@@ -25,9 +25,11 @@ use std::time::Duration;
 /// highlight answers at once.
 const OPEN_DELAY: Duration = Duration::from_millis(150);
 /// Width of the flyout listing several automations.
-const FLYOUT_WIDTH: f32 = 260.;
+const FLYOUT_WIDTH: f32 = 280.;
 /// Widest the single-match card grows.
-const CARD_MAX_WIDTH: f32 = 280.;
+const CARD_MAX_WIDTH: f32 = 300.;
+/// Widest a target badge grows, so the automation's title keeps the room.
+const BADGE_MAX_WIDTH: f32 = 110.;
 /// Transparent strip between the icon and the card, part of the drawer, so
 /// the pointer crossing it does not close the drawer.
 const BRIDGE: f32 = 6.;
@@ -282,6 +284,7 @@ impl SheprdWindow {
             .border_1()
             .border_color(rgb(theme.active))
             .shadow_lg()
+            .text_start()
     }
 
     /// One match: says what releasing runs, and is itself a drop target.
@@ -367,7 +370,10 @@ impl SheprdWindow {
                             .truncate()
                             .child(safe_text(&item.title, 60)),
                     )
-                    .child(self.target_badge(&item.target_summary, item.direct)),
+                    // The header already names a lone file or item.
+                    .when(item.target_summary != label, |row| {
+                        row.child(self.target_badge(&item.target_summary, item.direct))
+                    }),
                 item,
                 cx,
             )
@@ -404,7 +410,10 @@ impl SheprdWindow {
     fn target_badge(&self, text: &str, strong: bool) -> Div {
         let theme = &self.theme;
         div()
-            .flex_none()
+            .debug_selector(|| "droplet-target-badge".into())
+            .flex_shrink_0()
+            .max_w(px(BADGE_MAX_WIDTH))
+            .truncate()
             .px(px(5.))
             .rounded(px(corners::SMALL))
             .bg(rgb(if strong {

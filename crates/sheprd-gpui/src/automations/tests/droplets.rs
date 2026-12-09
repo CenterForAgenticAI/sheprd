@@ -97,6 +97,9 @@ fn one_match_shows_a_card_beside_the_icon_after_a_rest(cx: &mut TestAppContext) 
     assert!(drawer.size.height < px(80.), "{drawer:?}");
     assert!(cx.debug_bounds("droplet-drawer-item-0").is_some());
     assert!(cx.debug_bounds("droplet-drawer-item-1").is_none());
+    // The card names its target, kept narrow so the title has the room.
+    let badge = cx.debug_bounds("droplet-target-badge").unwrap();
+    assert!(badge.size.width <= px(110.), "{badge:?}");
 }
 
 #[gpui::test]
@@ -107,6 +110,8 @@ fn several_matches_list_and_close_when_the_pointer_leaves(cx: &mut TestAppContex
     rest(cx);
     let first = cx.debug_bounds("droplet-drawer-item-0").unwrap();
     assert!(cx.debug_bounds("droplet-drawer-item-1").is_some());
+    // The header names the lone file, so no row repeats it in a badge.
+    assert!(cx.debug_bounds("droplet-target-badge").is_none());
     // Onto a row, across the strip between icon and drawer: it stays.
     move_to(cx, point(icon.right() + px(2.), icon.center().y));
     move_to(cx, first.center());
