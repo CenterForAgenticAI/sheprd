@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -200,8 +201,9 @@ internal fun WorkspacesScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
-    var query by remember { mutableStateOf("") }
-    var selectedTag by remember { mutableStateOf<String?>(null) }
+    // Saved, so the search and tag filter come back after a pushed screen or a rotation.
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
     val settings by fleet.settings.collectAsState()
     // Local copy so a tap folds at once; persisted so folds survive leaving the tab or app.
     // Each tap saves only its own change onto the latest stored set, and saved values are

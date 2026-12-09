@@ -421,6 +421,7 @@ class FleetController(
     }
 
     fun observeChat(key: PaneKey): StateFlow<ChatViewState> {
+        paneViewOwners.acquire(LiveView.Chat(key.pane) to key.device)
         val flow = chats.getOrPut(key) { MutableStateFlow(ChatViewState(key)) }
         if (DemoData.owns(key.device)) {
             val transcript = DemoData.transcript(key.pane)
@@ -456,12 +457,15 @@ class FleetController(
         return flow.asStateFlow()
     }
 
+    /** Closes one screen's hold on [key]'s chat; the subscription ends with the last one. */
     fun closeChat(key: PaneKey) {
+        if (!paneViewOwners.release(LiveView.Chat(key.pane) to key.device)) return
         resetChatFlush(key)
         if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Chat(key.pane))
     }
 
     fun observeTerm(key: PaneKey, size: TermSize? = null): StateFlow<TermViewState> {
+        paneViewOwners.acquire(LiveView.Term(key.pane) to key.device)
         val flow = terms.getOrPut(key) { MutableStateFlow(TermViewState(key, size = size)) }
         if (DemoData.owns(key.device)) {
             val screen = DemoData.screen(key.pane)
@@ -472,7 +476,9 @@ class FleetController(
         return flow.asStateFlow()
     }
 
+    /** Closes one screen's hold on [key]'s terminal; the subscription ends with the last one. */
     fun closeTerm(key: PaneKey) {
+        if (!paneViewOwners.release(LiveView.Term(key.pane) to key.device)) return
         if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Term(key.pane))
     }
 
@@ -1074,6 +1080,9 @@ class FleetController(
         cachedSessions.clear()
         relayManager.closeAll()
     }
+
+    // Screens holding each chat or terminal view, keyed by view and device.
+    private val paneViewOwners = ViewOwners<Pair<LiveView, String>>()
 
     private fun subscribe(device: String, view: LiveView, size: TermSize? = null) {
         subscribedViews.getOrPut(device) { ConcurrentHashMap.newKeySet() }.add(view)

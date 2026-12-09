@@ -7,12 +7,14 @@ use crate::control::protocol::hosts::{
 };
 use serde::{Deserialize, Serialize};
 
-/// Which page the Usage section shows: agents' plan limits, or machines'
-/// CPU and memory.
+/// Which page the Usage section shows: agents' estimated cost or tokens,
+/// their plan limits, or machines' CPU and memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Page {
     #[default]
+    Cost,
+    Tokens,
     Plans,
     Machines,
 }
