@@ -41,6 +41,37 @@ internal fun pixelsBelowViewport(
     else -> (lastVisibleEnd - viewportEnd).coerceAtLeast(0)
 }
 
+/**
+ * Estimated pixels of content below the viewport's end: the last visible item's hidden tail plus
+ * [averageItemSize] for each item not laid out yet. Short trailing rows (a turn footer) then count
+ * as short instead of infinitely far away.
+ */
+internal fun estimatedPixelsBelowViewport(
+    lastVisibleIndex: Int,
+    totalItems: Int,
+    lastVisibleEnd: Int,
+    viewportEnd: Int,
+    averageItemSize: Int,
+): Int {
+    if (totalItems == 0) return 0
+    val unseenItems = (totalItems - 1 - lastVisibleIndex).coerceAtLeast(0).toLong()
+    val estimate = (lastVisibleEnd - viewportEnd).coerceAtLeast(0) + unseenItems * averageItemSize.coerceAtLeast(0)
+    return estimate.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+}
+
+private fun LazyListState.estimatedPixelsBelowViewport(): Int {
+    val info = layoutInfo
+    val visible = info.visibleItemsInfo
+    val last = visible.lastOrNull() ?: return 0
+    return estimatedPixelsBelowViewport(
+        lastVisibleIndex = last.index,
+        totalItems = info.totalItemsCount,
+        lastVisibleEnd = last.offset + last.size,
+        viewportEnd = info.viewportEndOffset - info.afterContentPadding,
+        averageItemSize = visible.sumOf { it.size + info.mainAxisItemSpacing } / visible.size,
+    )
+}
+
 private fun LazyListState.pixelsBelowViewport(): Int? {
     val info = layoutInfo
     val last = info.visibleItemsInfo.lastOrNull() ?: return 0
@@ -79,7 +110,7 @@ fun JumpToLatestFab(
     val scope = rememberCoroutineScope()
     val thresholdPx = with(LocalDensity.current) { threshold.roundToPx() }
     val visible by remember(listState, thresholdPx) {
-        derivedStateOf { (listState.pixelsBelowViewport() ?: Int.MAX_VALUE) > thresholdPx }
+        derivedStateOf { listState.estimatedPixelsBelowViewport() > thresholdPx }
     }
 
     AnimatedVisibility(
