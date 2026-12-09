@@ -5,8 +5,12 @@ import base64
 import json
 import subprocess
 import sys
+import io
 import tempfile
 import unittest
+import urllib.error
+import urllib.parse
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import play_upload  # noqa: E402
@@ -110,6 +114,96 @@ class HelperTests(unittest.TestCase):
         claims = json.loads(base64.urlsafe_b64decode(claims_part + b"=" * (-len(claims_part) % 4)))
         self.assertEqual(claims["scope"], play_upload.SCOPE)
         self.assertEqual(claims["exp"] - claims["iat"], 3600)
+
+
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+def http_error(url, code, body):
+    return urllib.error.HTTPError(url, code, "error", {}, io.BytesIO(body))
+
+
+class HttpTests(unittest.TestCase):
+    """Replace urlopen itself so the real request-building code runs."""
+
+    def test_token_request_posts_a_signed_jwt_bearer_assertion(self):
+        seen = {}
+
+        def urlopen(request, timeout):
+            seen["request"], seen["timeout"] = request, timeout
+            return FakeResponse(b'{"access_token": "tok"}')
+
+        account = {"client_email": "sa@example.iam.gserviceaccount.com", "private_key": "k"}
+        with mock.patch.object(play_upload, "sign_rs256", return_value=b"sig"), \
+                mock.patch("urllib.request.urlopen", urlopen):
+            self.assertEqual(play_upload.access_token(account), "tok")
+        request = seen["request"]
+        self.assertEqual(request.full_url, play_upload.TOKEN_URL)
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("Content-type"), "application/x-www-form-urlencoded")
+        form = urllib.parse.parse_qs(request.data.decode())
+        self.assertEqual(form["grant_type"], ["urn:ietf:params:oauth:grant-type:jwt-bearer"])
+        header, claims, signature = form["assertion"][0].split(".")
+        self.assertTrue(header and claims)
+        self.assertEqual(signature, play_upload.b64url(b"sig"))
+
+    def test_token_errors_report_the_status(self):
+        def urlopen(request, timeout):
+            raise http_error(request.full_url, 400, b'{"error": "invalid_grant"}')
+
+        account = {"client_email": "sa@example.iam.gserviceaccount.com", "private_key": "k"}
+        with mock.patch.object(play_upload, "sign_rs256", return_value=b"sig"), \
+                mock.patch("urllib.request.urlopen", urlopen):
+            with self.assertRaisesRegex(play_upload.PlayError, "HTTP 400: .*invalid_grant"):
+                play_upload.access_token(account)
+
+    def test_upload_request_sends_bearer_token_and_bundle_bytes(self):
+        seen = {}
+
+        def urlopen(request, timeout):
+            seen["request"], seen["timeout"] = request, timeout
+            return FakeResponse(b'{"versionCode": 42}')
+
+        play = play_upload.Play("org.sheprd.remote", "tok")
+        with mock.patch("urllib.request.urlopen", urlopen):
+            result = play.request("POST", "https://example.invalid/bundles?uploadType=media",
+                                  b"bundle", content_type="application/octet-stream", timeout=600)
+        self.assertEqual(result, {"versionCode": 42})
+        request = seen["request"]
+        self.assertEqual(request.get_header("Authorization"), "Bearer tok")
+        self.assertEqual(request.get_header("Content-type"), "application/octet-stream")
+        self.assertEqual(request.data, b"bundle")
+        self.assertEqual(seen["timeout"], 600)
+
+    def test_empty_responses_and_requests_without_body(self):
+        seen = {}
+
+        def urlopen(request, timeout):
+            seen["request"] = request
+            return FakeResponse(b"")
+
+        play = play_upload.Play("org.sheprd.remote", "tok")
+        with mock.patch("urllib.request.urlopen", urlopen):
+            self.assertEqual(play.request("DELETE", "https://example.invalid/edits/e1"), {})
+        self.assertIsNone(seen["request"].get_header("Content-type"))
+
+    def test_api_errors_name_the_call_and_status_without_the_token(self):
+        def urlopen(request, timeout):
+            raise http_error(request.full_url, 403, b"The caller does not have permission")
+
+        play = play_upload.Play("org.sheprd.remote", "secret-token")
+        with mock.patch("urllib.request.urlopen", urlopen):
+            with self.assertRaises(play_upload.PlayError) as raised:
+                play.request("GET", "https://example.invalid/edits/e1/bundles?x=1")
+        message = str(raised.exception)
+        self.assertIn("GET https://example.invalid/edits/e1/bundles failed: HTTP 403", message)
+        self.assertIn("does not have permission", message)
+        self.assertNotIn("secret-token", message)
 
 
 if __name__ == "__main__":

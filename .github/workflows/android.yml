@@ -229,45 +229,6 @@ jobs:
           path: dist/*
           if-no-files-found: error
           retention-days: 30
-      # Dev builds reach Play internal testers (auto-update, data kept) on
-      # every main push. The bundle is the exact signed AAB attached to the
-      # GitHub prerelease, with Play versionCode = run number; production is
-      # this same bundle promoted in Play Console. Forks, pull requests, and
-      # unsigned runs never reach this job's secrets or skip with a notice.
-      - name: Upload Play bundle to Google Play internal testing
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          SIGNED: ${{ steps.build.outputs.signed }}
-          AAB_PATH: ${{ steps.build.outputs.aab_path }}
-          VERSION: ${{ steps.build.outputs.version }}
-          PLAY_VERSION_CODE: ${{ steps.build.outputs.play_version_code }}
-          SHORT_SHA: ${{ steps.build.outputs.short_sha }}
-        run: |
-          set -euo pipefail
-          set +x
-          if [[ "$SIGNED" != true || -z "$AAB_PATH" ]]; then
-            echo "::notice::Skipping Google Play upload: ANDROID_KEYSTORE_* signing secrets are not set."
-            exit 0
-          fi
-          if [[ -z "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]]; then
-            echo "::notice::Skipping Google Play upload: PLAY_SERVICE_ACCOUNT_JSON is not set in the android environment."
-            exit 0
-          fi
-          # Check the bundle actually uploaded, not only the merged manifest.
-          bundle_manifest="$RUNNER_TEMP/play-bundle-manifest.pb"
-          unzip -p "$AAB_PATH" base/manifest/AndroidManifest.xml > "$bundle_manifest"
-          test -s "$bundle_manifest"
-          if grep -aq "REQUEST_INSTALL_PACKAGES" "$bundle_manifest"; then
-            echo "::error::Play bundle must not declare REQUEST_INSTALL_PACKAGES"
-            exit 1
-          fi
-          python3 -I android/tools/play_upload.py \
-            --package org.sheprd.remote \
-            --aab "$AAB_PATH" \
-            --version-code "$PLAY_VERSION_CODE" \
-            --track internal \
-            --release-name "$VERSION" \
-            --notes "Sheprd ${VERSION} (commit ${SHORT_SHA}) from main."
       - name: Publish GitHub prerelease for direct Android installation
         env:
           GH_TOKEN: ${{ github.token }}
@@ -315,3 +276,44 @@ jobs:
             --notes-file "$notes" \
             dist/*
           gh release edit "$tag" --draft=false
+      # Dev builds reach Play internal testers (auto-update, data kept) on
+      # every main push. The bundle is the exact signed AAB attached to the
+      # GitHub prerelease, with Play versionCode = run number; production is
+      # this same bundle promoted in Play Console. Forks, pull requests, and
+      # unsigned runs never reach this job's secrets or skip with a notice.
+      # It runs after the GitHub prerelease so a Play outage or rejection
+      # still fails the job visibly without withholding the signed files.
+      - name: Upload Play bundle to Google Play internal testing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          SIGNED: ${{ steps.build.outputs.signed }}
+          AAB_PATH: ${{ steps.build.outputs.aab_path }}
+          VERSION: ${{ steps.build.outputs.version }}
+          PLAY_VERSION_CODE: ${{ steps.build.outputs.play_version_code }}
+          SHORT_SHA: ${{ steps.build.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ "$SIGNED" != true || -z "$AAB_PATH" ]]; then
+            echo "::notice::Skipping Google Play upload: ANDROID_KEYSTORE_* signing secrets are not set."
+            exit 0
+          fi
+          if [[ -z "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]]; then
+            echo "::notice::Skipping Google Play upload: PLAY_SERVICE_ACCOUNT_JSON is not set in the android environment."
+            exit 0
+          fi
+          # Check the bundle actually uploaded, not only the merged manifest.
+          bundle_manifest="$RUNNER_TEMP/play-bundle-manifest.pb"
+          unzip -p "$AAB_PATH" base/manifest/AndroidManifest.xml > "$bundle_manifest"
+          test -s "$bundle_manifest"
+          if grep -aq "REQUEST_INSTALL_PACKAGES" "$bundle_manifest"; then
+            echo "::error::Play bundle must not declare REQUEST_INSTALL_PACKAGES"
+            exit 1
+          fi
+          python3 -I android/tools/play_upload.py \
+            --package org.sheprd.remote \
+            --aab "$AAB_PATH" \
+            --version-code "$PLAY_VERSION_CODE" \
+            --track internal \
+            --release-name "$VERSION" \
+            --notes "Sheprd ${VERSION} (commit ${SHORT_SHA}) from main."
