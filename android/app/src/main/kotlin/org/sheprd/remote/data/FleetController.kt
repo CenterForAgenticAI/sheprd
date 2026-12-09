@@ -868,6 +868,14 @@ class FleetController(
         }
     }
 
+    suspend fun loadDisplayFrame(device: String, id: String, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
+        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
+        return runCatching {
+            val (client, bearer) = sessionFor(device)
+            client.getDisplayFrame(id, width, quality, since, bearer)
+        }
+    }
+
     suspend fun sendFailingCheckLog(device: String, workspaceId: String, job: Long, targetPane: String): Result<Unit> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {

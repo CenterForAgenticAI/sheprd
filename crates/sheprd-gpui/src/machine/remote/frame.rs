@@ -85,8 +85,52 @@ pub(crate) fn transcode_jpeg(
     quality: u8,
     since: Option<&str>,
 ) -> Result<Frame, Error> {
+    transcode_jpeg_sized(
+        source_jpeg,
+        screen,
+        source_hash,
+        width,
+        quality,
+        since,
+        |dims| scaled_size(dims, width),
+    )
+}
+
+/// Derives a lower-resolution / lower-quality JPEG from a higher-resolution
+/// display-stream JPEG while bounding the **longest edge** to `max_dim`
+/// (matching [`sheprd_chat_protocol::screen::StreamSpec::scaled_dimensions`]),
+/// so portrait phone screens shrink to the requested Eco pixel budget.
+pub(crate) fn transcode_jpeg_longest_edge(
+    source_jpeg: &[u8],
+    screen: (u32, u32),
+    source_hash: &str,
+    max_dim: u32,
+    quality: u8,
+    since: Option<&str>,
+) -> Result<Frame, Error> {
+    let spec = sheprd_chat_protocol::screen::StreamSpec::new(max_dim, quality, 1);
+    transcode_jpeg_sized(
+        source_jpeg,
+        screen,
+        source_hash,
+        max_dim,
+        quality,
+        since,
+        |dims| spec.scaled_dimensions(dims.0, dims.1),
+    )
+}
+
+fn transcode_jpeg_sized(
+    source_jpeg: &[u8],
+    screen: (u32, u32),
+    source_hash: &str,
+    bound: u32,
+    quality: u8,
+    since: Option<&str>,
+    target_size: impl FnOnce((u32, u32)) -> (u32, u32),
+) -> Result<Frame, Error> {
     let quality = quality.clamp(20, 95);
-    let hash = format!("{source_hash}-{width}-{quality}");
+    let hash = format!("{source_hash}-{bound}-{quality}");
     if since == Some(hash.as_str()) {
         return Ok(Frame {
             hash,
@@ -102,7 +146,7 @@ pub(crate) fn transcode_jpeg(
         .map_err(Error::Decode)?
         .into_rgb8();
     let dims = decoded.dimensions();
-    let target = scaled_size(dims, width);
+    let target = target_size(dims);
     let scaled = if target == dims {
         decoded
     } else {

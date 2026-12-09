@@ -39,12 +39,12 @@ struct ChatScreen: View {
         observer.terminal.map { .term(key, title: $0.terminal.label) }
     }
 
-    /// The active Sheprd VM bound to this chat (or its workspace), if any.
+    /// The active Sheprd VM, remote host display, or Android device bound to this chat.
     private var activeMachine: Home.Machine? {
         model.fleet.machines
             .first { $0.id == key.device }?
             .home?
-            .machine(forPane: key.pane, workspace: observer.workspacePill?.id)
+            .liveTarget(forPane: key.pane, workspace: observer.workspacePill?.id)
     }
 
     /// The phone's stay near the chat's computer (presence); `nil` away.

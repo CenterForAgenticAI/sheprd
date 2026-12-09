@@ -58,6 +58,9 @@ chat-vm-compact = Compact
 chat-vm-open-tab = Open Tab
 # $name is the virtual machine's name.
 chat-vm-connecting = Connecting to { $name }…
+chat-display-offline = { $name } is offline
+chat-display-unauthorized = Tap Allow USB Debugging on { $name }
+chat-display-update-acp = Update sheprd-acp on this host to stream displays
 chat-show-chat = Chat
 chat-jump-to-end = Scroll to the latest message
 chat-jump-waiting = New output below

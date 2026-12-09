@@ -27,6 +27,7 @@ pub mod picks;
 mod private;
 pub mod rail;
 pub mod restore;
+pub mod screen;
 mod settings;
 pub mod sharing;
 pub mod thread;

@@ -7,12 +7,14 @@ mod diagnostics;
 mod diagrams;
 mod history;
 mod input;
+mod launcher;
 mod remeasure;
 mod retry;
 mod room;
 
 pub(crate) use connect::connect;
 pub(crate) use input::{ChatInput, SendButton};
+pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use room::Seen;
 
 use super::{
@@ -641,27 +643,6 @@ impl ChatPane {
     }
 }
 
-/// A tab strip's deck of agents under "+": how far it is dealt, and where
-/// the pointer is. Over "+" or over the cards, it stays dealt.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct LauncherDeck {
-    pub(crate) group: crate::browser::GroupId,
-    pub(crate) over_cards: bool,
-    pub(crate) over_plus: bool,
-    pub(crate) toggle: crate::motion::Toggle,
-    /// The side it deals toward, chosen as it starts to deal.
-    pub(crate) toward: Toward,
-}
-
-/// The side of "+" a deck deals its agents out to: the right while the
-/// window has room there for all of them, else the left, over the tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Toward {
-    Left,
-    #[default]
-    Right,
-}
-
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
@@ -918,6 +899,11 @@ impl Chats {
         self.panes
             .iter()
             .find(|pane| pane.target.pane_id == pane_id)
+    }
+
+    /// Whether `pane_id` is currently kept resting after being set aside for room.
+    pub(crate) fn has_resting(&self, pane_id: &str) -> bool {
+        self.resting.contains(pane_id)
     }
 
     pub(crate) fn pane_mut(&mut self, pane_id: &str) -> Option<&mut ChatPane> {
