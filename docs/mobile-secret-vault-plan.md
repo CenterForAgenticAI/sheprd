@@ -342,7 +342,9 @@ For a person with one phone, or whose devices are all lost at once:
     the app's Google Drive app data folder on Android. Both are private to
     the app and the account, but neither is end-to-end encrypted by the
     platform, which is why the bulk is sealed under the backup key and
-    the key itself lives only in the header.
+    the key itself lives only in the header. Turning backup on asks for a
+    Google sign-in with only the `drive.appdata` scope (Decided); a person
+    who declines keeps fleet sync and no cloud backup.
   Restore reads the header, checks each chunk against its hash, and
   refuses a copy whose header and chunks disagree, so a tampered or
   half-written upload is never imported. A new upload writes chunks first
@@ -385,7 +387,28 @@ unlocks; each wraps the same vault key.
 | macOS | Touch ID: the data protection keychain with `.biometryCurrentSet`. A YubiKey or a paired phone where there is no Touch ID, such as a Mac mini. |
 | Windows | Windows Hello (Decided), the platform's own answer: a `KeyCredentialManager` key kept in the TPM signs a fixed challenge after face, fingerprint, or Hello PIN, and HKDF over the signature (RSA PKCS#1 v1.5, deterministic) gives the wrapping key, the pattern password managers use. A YubiKey or a paired phone where Hello is not set up. |
 | Linux | A YubiKey or another FIDO2 key, through the `hmac-secret` extension: a credential made at enrollment, a touch (and the key's PIN when it has one) returns the same 32 bytes for the vault's salt, and HKDF gives the wrapping key. GPG (Decided as an option): the vault key encrypted to a GPG key whose secret part is on a smartcard or YubiKey (OpenPGP card), opened through `gpg-agent`, which asks for the touch and the card's PIN. A paired phone. |
-| Any | **A paired phone**: the vault key is sealed to the phone's vault key; unlocking sends it through the tunnel, the phone opens it after Face ID or a fingerprint and returns it, and the desktop keeps it in memory for that one action. |
+| Any | **A paired phone**: the vault key is sealed to the phone's vault key; unlocking sends it through the tunnel, the phone opens it after Face ID or a fingerprint and returns it, and the desktop keeps it in memory for the approved action or window (Unlock windows). |
+
+#### Unlock windows
+
+Every desktop unlock, by any way above, asks how long it lasts, with the
+choice made at that moment (Decided):
+
+- **Just this once** (the default): the key is used for the action that
+  asked and dropped.
+- **Allow for 10 minutes**: the desktop keeps the vault key in memory for
+  ten minutes, so a run of agent requests on a Mac mini does not buzz the
+  phone or ask for the key each time. Each request is still shown and
+  answered by the person on the desktop or phone; the window only skips
+  the unlock, never the approval.
+
+On the phone, the approval sheet names the desktop and offers both
+choices beside the Face ID prompt. A window shows as a countdown in the
+desktop's status bar with **Lock now**, and it ends early when the
+screen locks, the computer sleeps, the person switches user, the phone
+that granted it is removed, or Sheprd quits. The key is held in locked,
+zeroized memory, never written. Each window, its grantor, and its end are
+in the audit log.
 
 A GPG key with no card behind it reduces to a passphrase, so it is
 refused, as are FIDO2 credentials without user presence. A FIDO2 key
@@ -492,7 +515,9 @@ answer.
 - Tests: the desktop and phone stores share vectors; every unlock way
   wraps the same key and a removed one stops working; a software GPG key
   and a FIDO2 credential without user presence are refused; phone unlock
-  keeps the key in memory only; Paste once clears the clipboard.
+  keeps the key in memory only; an unlock window ends at ten minutes, on
+  screen lock, sleep, Lock now, and removal of its phone; Paste once
+  clears the clipboard.
 
 ## Later
 
@@ -527,13 +552,11 @@ The owner's answers, in two rounds:
 10. **Sync is automatic**, with no "this device only" flag.
 11. **No leases for now** (Later).
 12. **Limits are enough**: 64 KiB per entry, 1,000 entries per vault.
+13. **Google sign-in is acceptable** on Android for the Drive part of the
+    backup.
+14. **Desktop unlocks choose their length when approved**: just this
+    once, or allow for 10 minutes (Unlock windows).
 
 ## Open questions
 
-1. **Google Drive app data** needs a Google sign-in with the
-   `drive.appdata` scope, one more step during setup on Android. Is that
-   acceptable, or should Android backup stay header-only (Block Store) and
-   cap the backup at what fits there?
-2. **Phone unlock on a desktop.** One phone approval per action, as
-   proposed, or a short unlock window (such as five minutes) so a run of
-   agent requests on a Mac mini does not buzz the phone each time?
+None remain from review. New ones go here as phases start.
