@@ -60,6 +60,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,8 +75,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.sheprd.fleetlog.HostLink
 import org.sheprd.fleetlog.HostState
 import org.sheprd.model.Computer
@@ -199,7 +202,32 @@ internal fun WorkspacesScreen(
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
     var query by remember { mutableStateOf("") }
     var selectedTag by remember { mutableStateOf<String?>(null) }
-    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    val settings by fleet.settings.collectAsState()
+    // Local copy so a tap folds at once; persisted so folds survive leaving the tab or app.
+    // Each tap saves only its own change onto the latest stored set, and saved values are
+    // adopted only once no write is pending, so an older save never undoes a newer tap.
+    var collapsed by remember { mutableStateOf(settings.collapsedComputers) }
+    var pendingFoldWrites by remember { mutableIntStateOf(0) }
+    LaunchedEffect(settings.collapsedComputers, pendingFoldWrites) {
+        if (pendingFoldWrites == 0) collapsed = settings.collapsedComputers
+    }
+    fun setFolded(devices: Set<String>, fold: Boolean) {
+        collapsed = if (fold) collapsed + devices else collapsed - devices
+        pendingFoldWrites++
+        scope.launch {
+            try {
+                // Finish the save even if the person leaves the tab right after tapping.
+                withContext(NonCancellable) {
+                    fleet.repository.updateSettings {
+                        val saved = it.collapsedComputers
+                        it.copy(collapsedComputers = if (fold) saved + devices else saved - devices)
+                    }
+                }
+            } finally {
+                pendingFoldWrites--
+            }
+        }
+    }
     var forgetting by remember { mutableStateOf<Computer?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
@@ -350,11 +378,7 @@ internal fun WorkspacesScreen(
             if (query.isEmpty() && machines.isNotEmpty()) {
                 IconButton(
                     onClick = {
-                        collapsed = if (allCollapsed) {
-                            emptySet()
-                        } else {
-                            machines.mapTo(mutableSetOf()) { it.computer.device }
-                        }
+                        setFolded(machines.mapTo(mutableSetOf()) { it.computer.device }, fold = !allCollapsed)
                     },
                 ) {
                     Icon(
@@ -475,7 +499,7 @@ internal fun WorkspacesScreen(
                                 isSingle = row.isSingle,
                                 cardBg = cardBg,
                                 onToggleCollapse = {
-                                    collapsed = if (row.collapsed) collapsed - dev else collapsed + dev
+                                    setFolded(setOf(dev), fold = !row.collapsed)
                                 },
                                 onOpenComputer = { onOpenComputer(dev) },
                                 onNewProject = { onNewProject(dev) },

@@ -11777,6 +11777,7 @@ dependencies = [
  "sheprd-demo",
  "sheprd-diagnostics",
  "sheprd-github",
+ "sheprd-greptile",
  "sheprd-i18n",
  "sheprd-mcp",
  "sheprd-memory",
@@ -11822,6 +11823,29 @@ dependencies = [
  "winresource",
  "x11rb",
  "zed-font-kit",
+]
+
+[[package]]
+name = "sheprd-greptile"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "percent-encoding",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-client",
+ "sheprd-credentials",
+ "sheprd-updater",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "ureq",
+ "url",
+ "zeroize",
 ]
 
 [[package]]

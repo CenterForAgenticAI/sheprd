@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.File
 import java.security.KeyStore
@@ -71,6 +72,8 @@ data class UserSettings(
     val githubLogin: String = "",
     val githubSection: String = "pullRequests",
     val recentAgent: String = "",
+    /** Computer device ids folded in the Workspaces list. */
+    val collapsedComputers: Set<String> = emptySet(),
 ) {
     companion object {
         val defaultRelays = listOf(
@@ -121,6 +124,7 @@ class AppRepository(private val context: Context) {
             githubLogin = p[KEY_GH_LOGIN] ?: "",
             githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
             recentAgent = p[KEY_RECENT_AGENT] ?: "",
+            collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
         )
     }
 
@@ -158,6 +162,7 @@ class AppRepository(private val context: Context) {
                 githubLogin = p[KEY_GH_LOGIN] ?: "",
                 githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
                 recentAgent = p[KEY_RECENT_AGENT] ?: "",
+                collapsedComputers = p[KEY_COLLAPSED_COMPUTERS] ?: emptySet(),
             )
             val next = transform(current)
             p[KEY_APPEARANCE] = next.appearance.name
@@ -190,6 +195,7 @@ class AppRepository(private val context: Context) {
             p[KEY_GH_LOGIN] = next.githubLogin
             p[KEY_GH_SECTION] = next.githubSection
             p[KEY_RECENT_AGENT] = next.recentAgent
+            p[KEY_COLLAPSED_COMPUTERS] = next.collapsedComputers
         }
     }
 
@@ -304,5 +310,6 @@ class AppRepository(private val context: Context) {
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
         private val KEY_GH_SECTION = stringPreferencesKey("github_section")
         private val KEY_RECENT_AGENT = stringPreferencesKey("recent_agent")
+        private val KEY_COLLAPSED_COMPUTERS = stringSetPreferencesKey("collapsed_computers")
     }
 }
