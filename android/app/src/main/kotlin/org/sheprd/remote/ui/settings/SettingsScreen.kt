@@ -2,16 +2,8 @@ package org.sheprd.remote.ui.settings
 
 import android.content.Intent
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -68,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,6 +86,7 @@ import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.push.PushUiState
+import org.sheprd.remote.ui.navigation.PushStackHost
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.design.SettingsBannerCard
 import org.sheprd.remote.ui.design.SettingsCardItem
@@ -183,6 +177,7 @@ fun SettingsScreen(
     val vaultState by vault.state.collectAsState()
     LaunchedEffect(vault) { vault.load() }
     var page by remember(initialPage) { mutableStateOf(initialPage) }
+    val pageStates = rememberSaveableStateHolder()
     // The root view follows the page, for agents asking which is in front.
     LaunchedEffect(page) { onPageChange(page) }
     val providerEntries by ProviderUsageStore.entries.collectAsState()
@@ -224,10 +219,6 @@ fun SettingsScreen(
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-    BackHandler(enabled = page != SettingsPage.HUB) {
-        page = SettingsPage.HUB
-    }
-
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Column(
@@ -256,16 +247,13 @@ fun SettingsScreen(
             )
         }
 
-        AnimatedContent(
-            targetState = page,
-            transitionSpec = {
-                val forward = targetState != SettingsPage.HUB && initialState == SettingsPage.HUB
-                val enter = slideInHorizontally(animationSpec = tween(220)) { if (forward) it / 8 else -it / 8 } +
-                    fadeIn(animationSpec = tween(160, delayMillis = 60))
-                val exit = slideOutHorizontally(animationSpec = tween(120)) { if (forward) -it / 12 else it / 12 } +
-                    fadeOut(animationSpec = tween(90))
-                enter togetherWith exit
-            },
+        // A page pushes over the hub like any stacked screen, and Back (or its
+        // predictive gesture) returns to the hub.
+        PushStackHost(
+            stack = if (page == SettingsPage.HUB) listOf(SettingsPage.HUB) else listOf(SettingsPage.HUB, page),
+            onPop = { page = SettingsPage.HUB },
+            stateHolder = pageStates,
+            stateKey = { it.name },
             label = "settings_page",
             modifier = Modifier
                 .fillMaxSize()

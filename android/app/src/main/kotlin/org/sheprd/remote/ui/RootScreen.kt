@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
@@ -48,6 +49,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,32 +70,23 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.AgentScreen
 import org.sheprd.model.PaneKey
-import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.system.BiometricGuard
-import org.sheprd.remote.ui.chat.ChatScreen
 import org.sheprd.remote.ui.components.AgentBannerCard
 import org.sheprd.remote.ui.components.AgentGuideBar
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LocalAgentHighlight
-import org.sheprd.remote.ui.github.GitHubScreen
-import org.sheprd.remote.ui.home.HomeScreen
+import org.sheprd.remote.ui.navigation.PushStackHost
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.ui.deploy.ServerDeploySheet
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
-import org.sheprd.remote.ui.settings.SettingsScreen
-import org.sheprd.remote.ui.terminal.TerminalScreen
 import org.sheprd.remote.ui.voice.VoiceCommandSheet
-import org.sheprd.remote.ui.workspaces.ChangesScreen
-import org.sheprd.remote.ui.workspaces.ComputerDetailScreen
 import org.sheprd.remote.ui.workspaces.DeployingServerRow
 import org.sheprd.remote.ui.workspaces.NewProjectSheet
 import org.sheprd.remote.ui.workspaces.NewWorkspaceSheet
-import org.sheprd.remote.ui.workspaces.WorkspaceDetailScreen
-import org.sheprd.remote.ui.workspaces.WorkspacesScreen
 
 enum class RootTab(
     val label: String,
@@ -105,22 +99,24 @@ enum class RootTab(
     SETTINGS("Settings", icon = Icons.Default.Settings),
 }
 
+/** A tab's icon; Home carries a badge with how many agents wait on the person. */
 @Composable
-private fun RootTabIcon(tab: RootTab) {
+private fun RootTabIcon(tab: RootTab, waitingCount: Int) {
+    if (tab == RootTab.HOME && waitingCount > 0) {
+        BadgedBox(badge = { Badge { Text("$waitingCount") } }) { RootTabGlyph(tab) }
+    } else {
+        RootTabGlyph(tab)
+    }
+}
+
+@Composable
+private fun RootTabGlyph(tab: RootTab) {
     val vector = tab.icon
     if (vector != null) {
         Icon(vector, contentDescription = tab.label)
     } else if (tab.iconRes != null) {
         Icon(painter = painterResource(tab.iconRes), contentDescription = tab.label, modifier = Modifier.size(24.dp))
     }
-}
-
-sealed class DetailRoute {
-    data class Chat(val key: PaneKey, val title: String) : DetailRoute()
-    data class Term(val key: PaneKey, val title: String) : DetailRoute()
-    data class Workspace(val key: WorkspaceKey) : DetailRoute()
-    data class Changes(val key: WorkspaceKey) : DetailRoute()
-    data class Computer(val device: String) : DetailRoute()
 }
 
 data class PendingDeepLink(
@@ -151,23 +147,20 @@ fun RootScreen(
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
-    var tab by remember { mutableStateOf(RootTab.HOME) }
+    // Saved, so a rotation or an appearance change keeps the open screens.
+    val nav = rememberRootNavigation()
+    // Each tab root and pushed screen keeps its own saved state (search, filters, scroll).
+    val screenStates = rememberSaveableStateHolder()
     var tabRetapTick by remember { mutableIntStateOf(0) }
-    var settingsPage by remember { mutableStateOf(SettingsPage.HUB) }
-    var detailStack by remember { mutableStateOf<List<DetailRoute>>(emptyList()) }
-    var showPair by remember { mutableStateOf(false) }
-    var showDeployServer by remember { mutableStateOf(false) }
-    var showVoice by remember { mutableStateOf(false) }
-    var newWorkspaceTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) }
-    var newProjectDevice by remember { mutableStateOf<String?>(null) }
-    var unlocked by remember(settings.requireBiometricLock) { mutableStateOf(!settings.requireBiometricLock) }
+    var unlocked by rememberSaveable(settings.requireBiometricLock) { mutableStateOf(!settings.requireBiometricLock) }
     var lockMessage by remember { mutableStateOf<String?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Re-lock whenever Sheprd leaves the foreground while app lock is enabled.
+    // Re-lock whenever Sheprd leaves the foreground while app lock is enabled; a
+    // rotation stops the activity too, but does not leave the foreground.
     DisposableEffect(lifecycleOwner, settings.requireBiometricLock) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && settings.requireBiometricLock) {
+            if (event == Lifecycle.Event.ON_STOP && settings.requireBiometricLock && activity?.isChangingConfigurations != true) {
                 unlocked = false
                 fleet.driver.unlocked = false
             }
@@ -176,21 +169,16 @@ fun RootScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // A screen that left the stack forgets its saved state, so the next one opened fresh.
+    var shownEntries by remember { mutableStateOf(nav.entries) }
+    LaunchedEffect(nav.entries) {
+        val kept = nav.entries.mapTo(HashSet()) { it.id }
+        shownEntries.filter { it.id !in kept }.forEach { screenStates.removeState(it.stateKey) }
+        shownEntries = nav.entries
+    }
+
     fun selectTab(target: RootTab) {
-        if (tab == target) {
-            tabRetapTick++
-        } else {
-            tab = target
-            if (target != RootTab.SETTINGS) settingsPage = SettingsPage.HUB
-        }
-    }
-
-    fun push(route: DetailRoute) {
-        detailStack = detailStack + route
-    }
-
-    fun pop() {
-        if (detailStack.isNotEmpty()) detailStack = detailStack.dropLast(1)
+        if (nav.selectTab(target)) tabRetapTick++
     }
 
     // What agents driving this app (`sheprd phone`) may know of, and the screens they open.
@@ -199,34 +187,30 @@ fun RootScreen(
     val agentHighlight by fleet.driver.highlight.collectAsState()
 
     fun showAgent(navigation: AgentDriver.Navigation) {
-        // A tab at its root: an agent asking for a tab means the tab, not
-        // the page last open over it.
-        fun showTab(target: RootTab) {
-            detailStack = emptyList()
-            tab = target
-        }
         when (val route = navigation.route) {
-            is AgentRoute.Chat -> detailStack = listOf(DetailRoute.Chat(route.key, route.title))
-            is AgentRoute.Term -> detailStack = listOf(DetailRoute.Term(route.key, route.title))
-            is AgentRoute.Workspace -> detailStack = listOf(DetailRoute.Workspace(route.key))
-            is AgentRoute.Changes -> detailStack = listOf(DetailRoute.Changes(route.key))
+            is AgentRoute.Chat -> nav.replace(DetailRoute.Chat(route.key, route.title))
+            is AgentRoute.Term -> nav.replace(DetailRoute.Term(route.key, route.title))
+            is AgentRoute.Workspace -> nav.replace(DetailRoute.Workspace(route.key))
+            is AgentRoute.Changes -> nav.replace(DetailRoute.Changes(route.key))
+            // A tab at its root: an agent asking for a tab means the tab, not
+            // the page last open over it.
             null -> when (val screen = navigation.screen) {
-                AgentScreen.Home -> showTab(RootTab.HOME)
-                AgentScreen.Workspaces -> showTab(RootTab.WORKSPACES)
-                AgentScreen.PullRequests -> showTab(RootTab.GITHUB)
-                AgentScreen.Settings -> { showTab(RootTab.SETTINGS); settingsPage = SettingsPage.HUB }
-                is AgentScreen.SettingsPage -> { showTab(RootTab.SETTINGS); settingsPage = SettingsPage.of(screen.page) }
-                AgentScreen.NewWorkspace -> newWorkspaceTarget = navigation.device to null
+                AgentScreen.Home -> nav.showTab(RootTab.HOME)
+                AgentScreen.Workspaces -> nav.showTab(RootTab.WORKSPACES)
+                AgentScreen.PullRequests -> nav.showTab(RootTab.GITHUB)
+                AgentScreen.Settings -> { nav.showTab(RootTab.SETTINGS); nav.settingsPage = SettingsPage.HUB }
+                is AgentScreen.SettingsPage -> { nav.showTab(RootTab.SETTINGS); nav.settingsPage = SettingsPage.of(screen.page) }
+                AgentScreen.NewWorkspace -> nav.newWorkspaceTarget = navigation.device to null
                 is AgentScreen.Computer ->
-                    if (detailStack.lastOrNull() != DetailRoute.Computer(screen.computer)) push(DetailRoute.Computer(screen.computer))
+                    if (nav.front != DetailRoute.Computer(screen.computer)) nav.push(DetailRoute.Computer(screen.computer))
                 else -> Unit
             }
         }
     }
 
     LaunchedEffect(unlocked) { fleet.driver.unlocked = unlocked }
-    LaunchedEffect(tab, detailStack, settingsPage, newWorkspaceTarget, showVoice) {
-        fleet.driver.front = agentFront(tab, settingsPage, detailStack.lastOrNull(), newWorkspaceTarget, showVoice)
+    LaunchedEffect(nav.tab, nav.entries, nav.settingsPage, nav.newWorkspaceTarget, nav.showVoice) {
+        fleet.driver.front = agentFront(nav.tab, nav.settingsPage, nav.front, nav.newWorkspaceTarget, nav.showVoice)
     }
     LaunchedEffect(fleet) { fleet.driver.navigations.collect(::showAgent) }
     fun tappedAgent(item: AgentDriver.Banner) {
@@ -241,9 +225,9 @@ fun RootScreen(
 
     LaunchedEffect(deepLink) {
         if (deepLink == null) return@LaunchedEffect
-        if (deepLink.openVoice) showVoice = true
-        if (deepLink.openNewWorkspace) newWorkspaceTarget = null to null
-        deepLink.openChat?.let { key -> push(DetailRoute.Chat(key, "Chat")) }
+        if (deepLink.openVoice) nav.showVoice = true
+        if (deepLink.openNewWorkspace) nav.newWorkspaceTarget = null to null
+        deepLink.openChat?.let { key -> nav.push(DetailRoute.Chat(key, "Chat")) }
         onDeepLinkConsumed()
     }
 
@@ -297,7 +281,9 @@ fun RootScreen(
         return
     }
 
-    BackHandler(enabled = detailStack.isNotEmpty()) { pop() }
+    // Lowest priority: the stack and the screens' own handlers come first. A tab
+    // other than Home goes to Home before Back leaves the app.
+    BackHandler(enabled = nav.entries.isEmpty() && nav.tab != RootTab.HOME) { nav.back() }
 
     CompositionLocalProvider(LocalAgentHighlight provides agentHighlight) {
     Column(modifier = Modifier.fillMaxSize()) {
@@ -313,6 +299,50 @@ fun RootScreen(
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp && showsTabs
+        // The split layout replaces its detail pane; the phone pushes over the tab.
+        val open: (DetailRoute) -> Unit = if (isWide) nav::replace else nav::push
+        val actions = TabRootActions(
+            onOpenChat = { k, t -> open(DetailRoute.Chat(k, t)) },
+            onOpenTerm = { k, t -> open(DetailRoute.Term(k, t)) },
+            onOpenWorkspace = { k -> open(DetailRoute.Workspace(k)) },
+            onOpenComputer = { d -> open(DetailRoute.Computer(d)) },
+            onOpenPullRequest = { pr -> open(DetailRoute.PullRequest(pr)) },
+            onOpenIssue = { issue -> open(DetailRoute.Issue(issue)) },
+            onOpenPair = { nav.showPair = true },
+            onOpenDeployServer = { nav.showDeployServer = true },
+            onDismissFailedDeploy = deployController::dismissFailedDeploy,
+            onOpenVoice = { nav.showVoice = true },
+            onNewWorkspace = { d, f -> nav.newWorkspaceTarget = d to f },
+            onNewProject = { d -> nav.newProjectDevice = d },
+            onOpenGitHubSettings = { selectTab(RootTab.SETTINGS); nav.settingsPage = SettingsPage.GITHUB },
+            onSettingsPageChange = { nav.settingsPage = it },
+        )
+        val deploying = DeployingServerRow.from(deployUi)
+
+        @Composable
+        fun TabRoot(tab: RootTab) {
+            TabRootContent(
+                tab = tab,
+                scrollToTopTrigger = tabRetapTick,
+                settingsPage = nav.settingsPage,
+                fleet = fleet,
+                activity = activity,
+                deploying = deploying,
+                actions = actions,
+            )
+        }
+
+        @Composable
+        fun Detail(entry: DetailEntry, showBack: Boolean) {
+            DetailContent(
+                route = entry.route,
+                fleet = fleet,
+                activity = activity,
+                showBack = showBack,
+                onBack = { nav.pop() },
+                onPush = nav::push,
+            )
+        }
 
         if (isWide) {
             // Foldable / Tablet Adaptive Split View: NavigationRail + List Pane + Detail Pane
@@ -324,49 +354,29 @@ fun RootScreen(
                     NavigationRail {
                         RootTab.entries.forEach { t ->
                             NavigationRailItem(
-                                selected = tab == t,
+                                selected = nav.tab == t,
                                 onClick = { selectTab(t) },
                                 label = { Text(t.label) },
-                                icon = {
-                                    if (t == RootTab.HOME && state.waitingCount > 0) {
-                                        BadgedBox(badge = { Badge { Text("${state.waitingCount}") } }) {
-                                            RootTabIcon(t)
-                                        }
-                                    } else {
-                                        RootTabIcon(t)
-                                    }
-                                },
+                                icon = { RootTabIcon(t, state.waitingCount) },
                             )
                         }
                     }
                     VerticalDivider()
                     Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
-                        TabRootContent(
-                            tab = tab,
-                            scrollToTopTrigger = tabRetapTick,
-                            settingsPage = settingsPage,
-                            fleet = fleet,
-                            activity = activity,
-                            onOpenChat = { k, t -> detailStack = listOf(DetailRoute.Chat(k, t)) },
-                            onOpenTerm = { k, t -> detailStack = listOf(DetailRoute.Term(k, t)) },
-                            onOpenWorkspace = { k -> detailStack = listOf(DetailRoute.Workspace(k)) },
-                            onOpenComputer = { d -> detailStack = listOf(DetailRoute.Computer(d)) },
-                            onOpenPair = { showPair = true },
-                            onOpenDeployServer = { showDeployServer = true },
-                            deploying = DeployingServerRow.from(deployUi),
-                            onDismissFailedDeploy = deployController::dismissFailedDeploy,
-                            onOpenVoice = { showVoice = true },
-                            onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
-                            onNewProject = { d -> newProjectDevice = d },
-                            onOpenGitHubSettings = { tab = RootTab.SETTINGS; settingsPage = SettingsPage.GITHUB },
-                            onSettingsPageChange = { settingsPage = it },
-                        )
+                        screenStates.SaveableStateProvider(StackLayer.Tab(nav.tab).stateKey) { TabRoot(nav.tab) }
                     }
                     VerticalDivider()
-                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                        val current = detailStack.lastOrNull()
-                        if (current == null) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    PushStackHost(
+                        stack = listOf<StackLayer>(StackLayer.Empty) + nav.entries.map(StackLayer::Detail),
+                        onPop = { nav.pop() },
+                        stateHolder = screenStates,
+                        stateKey = StackLayer::stateKey,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        label = "detail_pane",
+                    ) { layer ->
+                        when (layer) {
+                            is StackLayer.Detail -> Detail(layer.entry, showBack = nav.entries.size > 1)
+                            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 EmptyStateView(
                                     title = "Pick a chat or workspace",
                                     subtitle = "Agents waiting on your approval appear at the top of Home.",
@@ -374,79 +384,55 @@ fun RootScreen(
                                     accent = MaterialTheme.colorScheme.primary,
                                 )
                             }
-                        } else {
-                            DetailContent(
-                                route = current,
-                                fleet = fleet,
-                                activity = activity,
-                                showBack = detailStack.size > 1,
-                                onBack = ::pop,
-                                onPush = ::push,
-                            )
                         }
                     }
                 }
             }
         } else {
-            // Compact Phone Layout: Material 3 NavigationBar + Full-screen Detail Stack
-            val currentDetail = detailStack.lastOrNull()
+            // Compact Phone Layout: Material 3 NavigationBar + Full-screen Detail Stack.
+            // The bar belongs to the tab's layer, so it leaves and returns with the tab
+            // instead of resizing the screen being pushed or popped.
+            val tabBarShown = nav.entries.isEmpty() && showsTabs
             Scaffold(
-                snackbarHost = { SnackbarHost(snackbar) },
-                contentWindowInsets = WindowInsets.navigationBars,
-                bottomBar = {
-                    if (currentDetail == null && showsTabs) {
-                        NavigationBar {
-                            RootTab.entries.forEach { t ->
-                                NavigationBarItem(
-                                    selected = tab == t,
-                                    onClick = { selectTab(t) },
-                                    label = { Text(t.label) },
-                                    icon = {
-                                        if (t == RootTab.HOME && state.waitingCount > 0) {
-                                            BadgedBox(badge = { Badge { Text("${state.waitingCount}") } }) {
-                                                RootTabIcon(t)
-                                            }
-                                        } else {
-                                            RootTabIcon(t)
-                                        }
-                                    },
-                                )
+                snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (tabBarShown) TabBarHeight else 0.dp)) },
+                contentWindowInsets = WindowInsets(0),
+            ) { padding ->
+                // The tab stays at the bottom of the stack, so popping back reveals it as it was left.
+                PushStackHost(
+                    stack = listOf<StackLayer>(StackLayer.Tab(nav.tab)) + nav.entries.map(StackLayer::Detail),
+                    onPop = { nav.pop() },
+                    stateHolder = screenStates,
+                    stateKey = StackLayer::stateKey,
+                    modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                    label = "detail_stack",
+                ) { layer ->
+                    when (layer) {
+                        is StackLayer.Tab -> Column(Modifier.fillMaxSize()) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (showsTabs) Modifier.consumeWindowInsets(WindowInsets.navigationBars)
+                                        else Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+                                    ),
+                            ) { TabRoot(layer.tab) }
+                            if (showsTabs) {
+                                NavigationBar {
+                                    RootTab.entries.forEach { t ->
+                                        NavigationBarItem(
+                                            selected = nav.tab == t,
+                                            onClick = { selectTab(t) },
+                                            label = { Text(t.label) },
+                                            icon = { RootTabIcon(t, state.waitingCount) },
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                },
-            ) { padding ->
-                Box(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
-                    if (currentDetail != null) {
-                        DetailContent(
-                            route = currentDetail,
-                            fleet = fleet,
-                            activity = activity,
-                            showBack = true,
-                            onBack = ::pop,
-                            onPush = ::push,
-                        )
-                    } else {
-                        TabRootContent(
-                            tab = tab,
-                            scrollToTopTrigger = tabRetapTick,
-                            settingsPage = settingsPage,
-                            fleet = fleet,
-                            activity = activity,
-                            onOpenChat = { k, t -> push(DetailRoute.Chat(k, t)) },
-                            onOpenTerm = { k, t -> push(DetailRoute.Term(k, t)) },
-                            onOpenWorkspace = { k -> push(DetailRoute.Workspace(k)) },
-                            onOpenComputer = { d -> push(DetailRoute.Computer(d)) },
-                            onOpenPair = { showPair = true },
-                            onOpenDeployServer = { showDeployServer = true },
-                            deploying = DeployingServerRow.from(deployUi),
-                            onDismissFailedDeploy = deployController::dismissFailedDeploy,
-                            onOpenVoice = { showVoice = true },
-                            onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
-                            onNewProject = { d -> newProjectDevice = d },
-                            onOpenGitHubSettings = { tab = RootTab.SETTINGS; settingsPage = SettingsPage.GITHUB },
-                            onSettingsPageChange = { settingsPage = it },
-                        )
+                        is StackLayer.Detail -> Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
+                            Detail(layer.entry, showBack = true)
+                        }
+                        StackLayer.Empty -> Unit
                     }
                 }
             }
@@ -464,202 +450,66 @@ fun RootScreen(
     }
     }
 
-    if (showPair) {
+    if (nav.showPair) {
         PairSheet(
             fleet = fleet,
-            onDismiss = { showPair = false },
-            onOpenDeployServer = { showDeployServer = true },
+            onDismiss = { nav.showPair = false },
+            onOpenDeployServer = { nav.showDeployServer = true },
         )
     }
 
-    if (showDeployServer) {
+    if (nav.showDeployServer) {
         ServerDeploySheet(
             controller = deployController,
-            onDismiss = { showDeployServer = false },
+            onDismiss = { nav.showDeployServer = false },
             onOpenWorkspaces = {
-                showDeployServer = false
-                showPair = false
+                nav.showDeployServer = false
+                nav.showPair = false
                 selectTab(RootTab.WORKSPACES)
             },
         )
     }
 
-    if (showVoice) {
+    if (nav.showVoice) {
         VoiceCommandSheet(
             fleet = fleet,
-            onDismiss = { showVoice = false },
-            onOpenChat = { key, title -> push(DetailRoute.Chat(key, title)) },
+            onDismiss = { nav.showVoice = false },
+            onOpenChat = { key, title -> nav.push(DetailRoute.Chat(key, title)) },
         )
     }
 
-    newWorkspaceTarget?.let { (dev, folder) ->
+    nav.newWorkspaceTarget?.let { (dev, folder) ->
         NewWorkspaceSheet(
             fleet = fleet,
             initialDevice = dev,
             initialFolder = folder,
-            onDismiss = { newWorkspaceTarget = null },
-            onCreated = { pane -> if (pane != null) push(DetailRoute.Chat(pane, "New Chat")) },
+            onDismiss = { nav.newWorkspaceTarget = null },
+            onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
         )
     }
 
-        newProjectDevice?.let { dev ->
-            NewProjectSheet(fleet = fleet, device = dev, onDismiss = { newProjectDevice = null })
+        nav.newProjectDevice?.let { dev ->
+            NewProjectSheet(fleet = fleet, device = dev, onDismiss = { nav.newProjectDevice = null })
         }
     }
 }
 
-/**
- * The screen in front, as an agent driving this app reads it: null for one
- * no `control::phone::Screen` names, such as the voice sheet.
- */
-private fun agentFront(
-    tab: RootTab,
-    settingsPage: SettingsPage,
-    detail: DetailRoute?,
-    newWorkspace: Pair<String?, String?>?,
-    voice: Boolean,
-): AgentDriver.Front? = when {
-    newWorkspace != null -> AgentDriver.Front(AgentScreen.NewWorkspace.toJson(), newWorkspace.first)
-    voice -> null
-    else -> when (detail) {
-        null -> when (tab) {
-            RootTab.HOME -> AgentDriver.Front(AgentScreen.Home.toJson())
-            RootTab.WORKSPACES -> AgentDriver.Front(AgentScreen.Workspaces.toJson())
-            RootTab.GITHUB -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
-            RootTab.SETTINGS -> when {
-                settingsPage == SettingsPage.HUB -> AgentDriver.Front(AgentScreen.Settings.toJson())
-                else -> settingsPage.agentPage?.let { AgentDriver.Front(AgentScreen.SettingsPage(it).toJson()) }
-            }
-        }
-        // Another computer hears nothing of which computer's page is open.
-        is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device), detail.device)
-        is DetailRoute.Chat -> AgentDriver.paneScreen("chat", "pane", detail.key.pane, detail.key.device)
-        is DetailRoute.Term -> AgentDriver.paneScreen("term", "pane", detail.key.pane, detail.key.device)
-        is DetailRoute.Workspace -> AgentDriver.paneScreen("workspace", "workspace", detail.key.workspace, detail.key.device)
-        is DetailRoute.Changes -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
+/** Material 3's navigation bar height, which a snackbar clears while the bar shows. */
+private val TabBarHeight = 80.dp
+
+/** One layer of a push stack: a tab's root, a pushed screen, or the split layout's empty pane. */
+private sealed class StackLayer {
+    abstract val stateKey: String
+
+    data class Tab(val tab: RootTab) : StackLayer() {
+        override val stateKey: String get() = "tab:${tab.name}"
     }
-}
 
-@Composable
-private fun TabRootContent(
-    tab: RootTab,
-    scrollToTopTrigger: Int,
-    settingsPage: SettingsPage,
-    fleet: FleetController,
-    activity: FragmentActivity?,
-    onOpenChat: (PaneKey, String) -> Unit,
-    onOpenTerm: (PaneKey, String) -> Unit,
-    onOpenWorkspace: (WorkspaceKey) -> Unit,
-    onOpenComputer: (String) -> Unit,
-    onOpenPair: () -> Unit,
-    onOpenDeployServer: () -> Unit,
-    deploying: DeployingServerRow?,
-    onDismissFailedDeploy: () -> Unit,
-    onOpenVoice: () -> Unit,
-    onNewWorkspace: (String?, String?) -> Unit,
-    onNewProject: (String) -> Unit,
-    onOpenGitHubSettings: () -> Unit,
-    onSettingsPageChange: (SettingsPage) -> Unit,
-) {
-    when (tab) {
-        RootTab.HOME -> HomeScreen(
-            fleet = fleet,
-            activity = activity,
-            scrollToTopTrigger = scrollToTopTrigger,
-            onOpenChat = onOpenChat,
-            onOpenTerm = onOpenTerm,
-            onOpenWorkspace = onOpenWorkspace,
-            onOpenPair = onOpenPair,
-            onOpenDeployServer = onOpenDeployServer,
-            onOpenVoice = onOpenVoice,
-            onNewWorkspace = { onNewWorkspace(null, null) },
-        )
-
-        RootTab.WORKSPACES -> WorkspacesScreen(
-            fleet = fleet,
-            scrollToTopTrigger = scrollToTopTrigger,
-            deploying = deploying,
-            onOpenDeployServer = onOpenDeployServer,
-            onDismissFailedDeploy = onDismissFailedDeploy,
-            onOpenWorkspace = onOpenWorkspace,
-            onOpenComputer = onOpenComputer,
-            onNewProject = onNewProject,
-            onNewWorkspace = onNewWorkspace,
-        )
-
-        RootTab.GITHUB -> GitHubScreen(
-            fleet = fleet,
-            scrollToTopTrigger = scrollToTopTrigger,
-            onOpenWorkspace = onOpenWorkspace,
-            onOpenChat = onOpenChat,
-            onOpenTerm = onOpenTerm,
-            onOpenGitHubSettings = onOpenGitHubSettings,
-        )
-
-        RootTab.SETTINGS -> SettingsScreen(
-            fleet = fleet,
-            activity = activity,
-            initialPage = settingsPage,
-            onPageChange = onSettingsPageChange,
-            scrollToTopTrigger = scrollToTopTrigger,
-            onOpenPair = onOpenPair,
-            onOpenDeployServer = onOpenDeployServer,
-            onOpenComputer = onOpenComputer,
-        )
+    data class Detail(val entry: DetailEntry) : StackLayer() {
+        override val stateKey: String get() = entry.stateKey
     }
-}
 
-@Composable
-private fun DetailContent(
-    route: DetailRoute,
-    fleet: FleetController,
-    activity: FragmentActivity?,
-    showBack: Boolean,
-    onBack: () -> Unit,
-    onPush: (DetailRoute) -> Unit,
-) {
-    when (route) {
-        is DetailRoute.Chat -> ChatScreen(
-            fleet = fleet,
-            key = route.key,
-            fallbackTitle = route.title,
-            activity = activity,
-            showBack = showBack,
-            onBack = onBack,
-            onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
-            onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
-        )
-
-        is DetailRoute.Term -> TerminalScreen(
-            fleet = fleet,
-            key = route.key,
-            title = route.title,
-            showBack = showBack,
-            onBack = onBack,
-            onSwitchPane = { k, t -> onPush(DetailRoute.Term(k, t)) },
-            onOpenConvertedChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
-        )
-
-        is DetailRoute.Workspace -> WorkspaceDetailScreen(
-            fleet = fleet,
-            key = route.key,
-            onBack = onBack,
-            onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
-            onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
-            onOpenChanges = { onPush(DetailRoute.Changes(it)) },
-            onOpenComputer = { onPush(DetailRoute.Computer(it)) },
-        )
-
-        is DetailRoute.Changes -> ChangesScreen(
-            fleet = fleet,
-            key = route.key,
-            onBack = onBack,
-        )
-
-        is DetailRoute.Computer -> ComputerDetailScreen(
-            fleet = fleet,
-            device = route.device,
-            onBack = onBack,
-        )
+    data object Empty : StackLayer() {
+        override val stateKey: String get() = "empty"
     }
 }

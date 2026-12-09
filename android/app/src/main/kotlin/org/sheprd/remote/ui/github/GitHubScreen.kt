@@ -1,6 +1,5 @@
 package org.sheprd.remote.ui.github
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +51,7 @@ import org.sheprd.github.PullRequestSort
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.components.openWebLink
 
 /** Which segment the GitHub tab shows: Pull Requests or Issues (mirrors iOS `GitHubTabSection`). */
@@ -76,6 +77,8 @@ fun GitHubScreen(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
+    onOpenPullRequest: (GitHubPullSummary) -> Unit,
+    onOpenIssue: (GitHubIssueSummary) -> Unit,
     onOpenGitHubSettings: () -> Unit,
 ) {
     val settings by fleet.settings.collectAsState()
@@ -95,15 +98,14 @@ fun GitHubScreen(
         mutableStateOf(GitHubTabSection.fromWire(settings.githubSection))
     }
 
-    var prQuery by remember { mutableStateOf("") }
-    var prFilter by remember { mutableStateOf(PullRequestFilter()) }
-    var prSort by remember { mutableStateOf(PullRequestSort.UPDATED) }
-    var selectedPr by remember { mutableStateOf<GitHubPullSummary?>(null) }
+    // Saved, so the lists come back as they were after a pushed pull request or issue, or a rotation.
+    var prQuery by rememberSaveable { mutableStateOf("") }
+    var prFilter by rememberSaveable(stateSaver = jsonSaver(PullRequestFilter.serializer())) { mutableStateOf(PullRequestFilter()) }
+    var prSort by rememberSaveable { mutableStateOf(PullRequestSort.UPDATED) }
 
-    var issueQuery by remember { mutableStateOf("") }
-    var issueFilter by remember { mutableStateOf(IssueFilter()) }
-    var issueSort by remember { mutableStateOf(IssueSort.UPDATED) }
-    var selectedIssue by remember { mutableStateOf<GitHubIssueSummary?>(null) }
+    var issueQuery by rememberSaveable { mutableStateOf("") }
+    var issueFilter by rememberSaveable(stateSaver = jsonSaver(IssueFilter.serializer())) { mutableStateOf(IssueFilter()) }
+    var issueSort by rememberSaveable { mutableStateOf(IssueSort.UPDATED) }
     var creatingWorktreeFor by remember { mutableStateOf<GitHubIssueSummary?>(null) }
 
     var showSortMenu by remember { mutableStateOf(false) }
@@ -115,43 +117,8 @@ fun GitHubScreen(
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger != lastRetap) {
             lastRetap = scrollToTopTrigger
-            if (selectedPr != null) {
-                selectedPr = null
-            } else if (selectedIssue != null) {
-                selectedIssue = null
-            } else {
-                listScrollTrigger++
-            }
+            listScrollTrigger++
         }
-    }
-
-    BackHandler(enabled = selectedPr != null || selectedIssue != null) {
-        if (selectedPr != null) selectedPr = null
-        else if (selectedIssue != null) selectedIssue = null
-    }
-
-    selectedPr?.let { pr ->
-        PullRequestDetailView(
-            fleet = fleet,
-            pr = pr,
-            onBack = { selectedPr = null },
-            onOpenBrowser = { openWebLink(context, pr.url, settings.linkOpening) },
-        )
-        return
-    }
-
-    selectedIssue?.let { issue ->
-        IssueDetailView(
-            fleet = fleet,
-            issue = issue,
-            computers = computers,
-            onBack = { selectedIssue = null },
-            onOpenWorkspace = onOpenWorkspace,
-            onCreatedChat = onOpenChat,
-            onCreatedTerm = onOpenTerm,
-            onOpenBrowser = { url -> openWebLink(context, url, settings.linkOpening) },
-        )
-        return
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -329,7 +296,7 @@ fun GitHubScreen(
                 filter = prFilter,
                 onFilterChange = { prFilter = it },
                 sort = prSort,
-                onSelectPr = { selectedPr = it },
+                onSelectPr = onOpenPullRequest,
                 onStartSignIn = { showSignInSheet = true },
                 onOpenGitHubSettings = onOpenGitHubSettings,
             )
@@ -343,7 +310,7 @@ fun GitHubScreen(
                 filter = issueFilter,
                 onFilterChange = { issueFilter = it },
                 sort = issueSort,
-                onSelectIssue = { selectedIssue = it },
+                onSelectIssue = onOpenIssue,
                 onCreateWorktree = { creatingWorktreeFor = it },
                 onOpenWorkspace = onOpenWorkspace,
                 onOpenBrowser = { url -> openWebLink(context, url, settings.linkOpening) },

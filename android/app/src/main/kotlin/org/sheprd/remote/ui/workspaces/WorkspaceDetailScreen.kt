@@ -1,8 +1,6 @@
 package org.sheprd.remote.ui.workspaces
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -60,27 +57,23 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
-import org.sheprd.model.ChangedFile
 import org.sheprd.model.ChatItem
-import org.sheprd.model.DiffLine
-import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.PaneKey
@@ -442,20 +435,18 @@ fun ChangesScreen(
     fleet: FleetController,
     key: WorkspaceKey,
     onBack: () -> Unit,
+    onOpenFile: (path: String, scope: ChangeScope) -> Unit,
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var changeScope by remember { mutableStateOf(ChangeScope.UNCOMMITTED) }
+    var changeScope by rememberSaveable { mutableStateOf(ChangeScope.UNCOMMITTED) }
     var changes by remember { mutableStateOf<ChangeList?>(null) }
     var checks by remember { mutableStateOf<PullRequestChecks?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var selectedFile by remember { mutableStateOf<ChangedFile?>(null) }
-    var fileDiff by remember { mutableStateOf<FileDiff?>(null) }
-    var diffLoading by remember { mutableStateOf(false) }
 
     val workspace = state.machines.firstOrNull { it.computer.device == key.device }
         ?.home?.workspaces?.firstOrNull { it.id == key.workspace }
@@ -470,77 +461,6 @@ fun ChangesScreen(
         loading = false
     }
 
-    if (selectedFile != null) {
-        LaunchedEffect(selectedFile, changeScope) {
-            diffLoading = true
-            fileDiff = fleet.loadFileDiff(key.device, key.workspace, selectedFile!!.path, changeScope).getOrNull()
-            diffLoading = false
-        }
-        Column(Modifier.fillMaxSize()) {
-            TopAppBar(
-                title = { Text(selectedFile!!.path.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = { selectedFile = null; fileDiff = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to files")
-                    }
-                },
-            )
-            if (diffLoading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            } else {
-                val diff = fileDiff
-                val lines = diff?.lines.orEmpty()
-                val note = diff?.note
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize().background(SheprdColors.TerminalBackground).horizontalScroll(rememberScrollState()),
-                    contentPadding = PaddingValues(12.dp),
-                ) {
-                    if (note != null) {
-                        item {
-                            Text(
-                                text = note,
-                                color = Color(0xFF8B949E),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
-                        }
-                    }
-                    items(lines) { line ->
-                        val bg = when (line.kind) {
-                            DiffLine.Kind.ADDED -> Color(0xFF133A23)
-                            DiffLine.Kind.REMOVED -> Color(0xFF44181E)
-                            DiffLine.Kind.HUNK -> Color(0xFF1A2A42)
-                            DiffLine.Kind.CONTEXT, DiffLine.Kind.META -> Color.Transparent
-                        }
-                        val fg = when (line.kind) {
-                            DiffLine.Kind.ADDED -> Color(0xFF7EE787)
-                            DiffLine.Kind.REMOVED -> Color(0xFFFF7B72)
-                            DiffLine.Kind.HUNK -> Color(0xFF79C0FF)
-                            DiffLine.Kind.META -> Color(0xFF8B949E)
-                            DiffLine.Kind.CONTEXT -> SheprdColors.TerminalForeground
-                        }
-                        val numPrefix = when (line.kind) {
-                            DiffLine.Kind.HUNK, DiffLine.Kind.META -> ""
-                            else -> {
-                                val oldCol = line.old?.toString()?.padStart(4) ?: "    "
-                                val newCol = line.new?.toString()?.padStart(4) ?: "    "
-                                "$oldCol $newCol "
-                            }
-                        }
-                        val rendered = "$numPrefix${line.mark}${line.text}"
-                        Text(
-                            text = rendered.ifEmpty { " " },
-                            color = fg,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                            modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 4.dp, vertical = 1.dp),
-                        )
-                    }
-                }
-            }
-        }
-        return
-    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -641,7 +561,7 @@ fun ChangesScreen(
 
                     items(files, key = { it.path }) { file ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable { selectedFile = file },
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenFile(file.path, changeScope) },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
