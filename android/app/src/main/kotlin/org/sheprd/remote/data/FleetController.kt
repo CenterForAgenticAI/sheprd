@@ -653,6 +653,21 @@ class FleetController(
         }
     }
 
+    /**
+     * Closes a row's agent on its computer: a chat's pane, which stops its
+     * agent, or a terminal agent's whole tab. The next `home` drops the row
+     * on every device; a refusal shows as a notice.
+     */
+    fun closeAgent(key: PaneKey, wholeTab: Boolean) {
+        if (DemoData.owns(key.device)) return
+        scope.launch {
+            runCatching {
+                val (client, bearer) = sessionFor(key.device)
+                client.termAction(if (wholeTab) TermAction.CLOSE_TAB else TermAction.CLOSE_PANE, key.pane, bearer)
+            }.onFailure { err -> _state.update { it.copy(notice = err.message ?: "It did not close") } }
+        }
+    }
+
     suspend fun closeWorkspace(device: String, workspaceId: String): Result<Unit> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {

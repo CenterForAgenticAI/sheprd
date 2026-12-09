@@ -126,6 +126,17 @@ fun HomeScreen(
     var selectedScope by remember { mutableStateOf<AgentFilterScope?>(null) }
     var collapsedSections by remember { mutableStateOf(setOf<String>()) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var closing by remember { mutableStateOf<CloseRequest?>(null) }
+    closing?.let { request ->
+        CloseAgentDialog(
+            request = request,
+            onConfirm = {
+                fleet.closeAgent(request.key, request.wholeTab)
+                closing = null
+            },
+            onDismiss = { closing = null },
+        )
+    }
     var showFilterMenu by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
 
@@ -633,6 +644,7 @@ fun HomeScreen(
                                                 onToggleRead = { fleet.setRead(row.item.computer.device, listOf(row.item.chat.pane), row.item.unread) },
                                                 onSummarize = { fleet.summarizeChat(row.item.key) },
                                                 onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
+                                                onAskClose = { closing = it },
                                             )
                                         }
                                     }
@@ -656,6 +668,10 @@ fun HomeScreen(
                                                 { fleet.setFavorite(PaneKey(row.item.computer.device, pane), !row.item.favorite) }
                                             },
                                             onOpenWorkspace = { onOpenWorkspace(WorkspaceKey(row.item.computer.device, row.item.workspace.id)) },
+                                            onToggleRead = favPane?.let { pane ->
+                                                { fleet.setRead(row.item.computer.device, listOf(pane), row.item.unread) }
+                                            },
+                                            onAskClose = { closing = it },
                                         )
                                     }
                                 }
