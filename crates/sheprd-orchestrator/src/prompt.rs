@@ -237,16 +237,47 @@ fn names_extra(template: &str) -> bool {
 }
 
 /// `template` without the paragraphs naming the extra instructions when
-/// there are none, so no empty heading is left behind.
+/// there are none, so no empty heading is left behind. Paragraphs are split
+/// at blank lines whatever their line endings, since a profile written on
+/// Windows ends its lines with `\r\n`; the rest keeps its own line endings.
 fn without_unused_extra(template: &str, extra: &str) -> String {
     if !extra.trim().is_empty() {
         return template.to_owned();
     }
-    template
-        .split("\n\n")
-        .filter(|paragraph| !names_extra(paragraph))
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    let mut kept = String::with_capacity(template.len());
+    // The blank lines before the paragraph being read, and that paragraph.
+    let mut gap = String::new();
+    let mut paragraph = String::new();
+    let mut dropped_first = false;
+    let mut keep = |gap: &mut String, paragraph: &mut String| {
+        if names_extra(paragraph) {
+            // Its gap goes with it; with nothing kept yet, so does the next
+            // one, which would otherwise lead the prompt with blank lines.
+            dropped_first |= kept.is_empty();
+        } else {
+            if !(dropped_first && kept.is_empty()) {
+                kept.push_str(gap);
+            }
+            kept.push_str(paragraph);
+        }
+        gap.clear();
+        paragraph.clear();
+    };
+    for line in template.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            if !paragraph.is_empty() {
+                keep(&mut gap, &mut paragraph);
+            }
+            gap.push_str(line);
+        } else {
+            paragraph.push_str(line);
+        }
+    }
+    if !paragraph.is_empty() {
+        keep(&mut gap, &mut paragraph);
+    }
+    kept.push_str(&gap);
+    kept
 }
 
 /// agent-launcher's read-only review prompt for a pull request: the agent

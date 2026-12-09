@@ -84,3 +84,44 @@ fn a_replacing_review_profile_can_place_extra_instructions() {
         "Review 369. Focus on tests. Report only."
     );
 }
+
+#[test]
+fn a_windows_profile_loses_only_its_extra_paragraph() {
+    let issue = item(&github(), "377", "Icons");
+    let profile = Profile::parse(
+        "mine".into(),
+        "Fix #377.\r\n\r\nAlso:\r\n{{ extra_instructions }}\r\n\r\nThen open a PR.\r\n",
+    );
+    assert_eq!(
+        compose(&issue, Some(&profile), ""),
+        "Fix #377.\r\n\r\nThen open a PR."
+    );
+    assert_eq!(
+        compose(&issue, Some(&profile), "Be brief."),
+        "Fix #377.\r\n\r\nAlso:\r\nBe brief.\r\n\r\nThen open a PR."
+    );
+}
+
+#[test]
+fn an_extra_paragraph_first_or_last_leaves_no_blank_lines_behind() {
+    let issue = item(&github(), "377", "Icons");
+    for (template, expected) in [
+        ("{{ extra_instructions }}\n\n\nFix #377.\n", "Fix #377."),
+        (
+            "Fix #377.\n\nNotes:\n{{ extra_instructions }}\n",
+            "Fix #377.",
+        ),
+        ("Only {{ extra_instructions }}", ""),
+    ] {
+        let profile = Profile {
+            name: "mine".into(),
+            template: template.into(),
+            review: Review::Append,
+        };
+        assert_eq!(
+            compose(&issue, Some(&profile), " "),
+            expected,
+            "{template:?}"
+        );
+    }
+}
