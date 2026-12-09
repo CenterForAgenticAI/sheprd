@@ -29,10 +29,35 @@ pub(crate) struct RailMerge {
     url: Option<String>,
 }
 
-/// A merge button's first click, waiting for its second.
+/// A merge button's first click, waiting for its second. It holds what the
+/// user saw armed: a panel re-sent with another address in the same place,
+/// or a branch that moved, needs a new first click.
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Confirm {
+    pane: String,
     button: String,
+    url: String,
+    head: String,
     until: Instant,
+}
+
+/// Which button merges what: the chat, the button's place in its panel,
+/// the pull request's address, and the head commit its checks are for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Armed<'a> {
+    pub(crate) pane: &'a str,
+    pub(crate) button: &'a str,
+    pub(crate) url: &'a str,
+}
+
+impl Confirm {
+    fn holds(&self, armed: Armed<'_>, head: &str, now: Instant) -> bool {
+        self.pane == armed.pane
+            && self.button == armed.button
+            && self.url == armed.url
+            && self.head == head
+            && now < self.until
+    }
 }
 
 /// How a merge button shows.
@@ -67,60 +92,66 @@ fn merge_action(pr: &PullRequest) -> Option<Action> {
 }
 
 impl RailMerge {
-    /// How button `button`, which merges `pr` (`None` when the app has not
-    /// looked it up), shows at `now`.
+    /// How the `armed` button, whose pull request is `pr` (`None` when the
+    /// app has not looked it up), shows at `now`.
     pub(crate) fn button(
         &self,
-        button: &str,
-        url: &str,
+        armed: Armed<'_>,
         pr: Option<&PullRequest>,
         now: Instant,
     ) -> MergeButton {
-        if self.actions.running().is_some() && self.url.as_deref() == Some(url) {
+        if self.actions.running().is_some() && self.url.as_deref() == Some(armed.url) {
             return MergeButton::Merging;
         }
-        if !pr.is_some_and(ready) {
+        let Some(pr) = pr.filter(|pr| ready(pr)) else {
             return MergeButton::Blocked;
-        }
+        };
         match &self.confirm {
-            Some(confirm) if confirm.button == button && now < confirm.until => {
-                MergeButton::Confirm
-            }
+            Some(confirm) if confirm.holds(armed, &pr.head_ref_oid, now) => MergeButton::Confirm,
             _ => MergeButton::Ready,
         }
     }
 
-    /// Arms button `button`'s confirmation until [`CONFIRM_FOR`] from `now`.
-    fn arm(&mut self, button: &str, now: Instant) {
+    /// Arms the `armed` button for `head` until [`CONFIRM_FOR`] from `now`.
+    fn arm(&mut self, armed: Armed<'_>, head: &str, now: Instant) {
         self.confirm = Some(Confirm {
-            button: button.to_owned(),
+            pane: armed.pane.to_owned(),
+            button: armed.button.to_owned(),
+            url: armed.url.to_owned(),
+            head: head.to_owned(),
             until: now + CONFIRM_FOR,
         });
     }
 
-    /// Whether button `button` was armed and still is at `now`; it is
-    /// disarmed either way.
-    fn take_confirmed(&mut self, button: &str, now: Instant) -> bool {
+    /// Whether the `armed` button was armed for `head` and still is at
+    /// `now`; it is disarmed either way.
+    fn take_confirmed(&mut self, armed: Armed<'_>, head: &str, now: Instant) -> bool {
         self.confirm
             .take()
-            .is_some_and(|confirm| confirm.button == button && now < confirm.until)
+            .is_some_and(|confirm| confirm.holds(armed, head, now))
     }
 }
 
 impl SheprdWindow {
-    /// A click on agent rail button `button` that merges the pull request at
-    /// `url`: the first arms it, the second, within [`CONFIRM_FOR`], merges.
+    /// A click on agent rail button `button` of chat `pane` that merges the
+    /// pull request at `url`: the first arms it for the head the app sees,
+    /// the second, within [`CONFIRM_FOR`] and at that same head, merges it.
     pub(crate) fn click_rail_merge(
         &mut self,
+        pane: &str,
         button: &str,
         url: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let now = Instant::now();
-        let shown = {
+        let armed = Armed { pane, button, url };
+        let (shown, head) = {
             let pr = self.menu.pr_cache.by_url(url);
-            self.rail_merge.button(button, url, pr.as_deref(), now)
+            (
+                self.rail_merge.button(armed, pr.as_deref(), now),
+                pr.map(|pr| pr.head_ref_oid.clone()).unwrap_or_default(),
+            )
         };
         match shown {
             MergeButton::Merging => {}
@@ -128,7 +159,7 @@ impl SheprdWindow {
                 self.show_flash(Flash::warning(fl!("chat-rail-merge-not-ready")), cx);
             }
             MergeButton::Ready => {
-                self.rail_merge.arm(button, now);
+                self.rail_merge.arm(armed, &head, now);
                 // Redraw once the confirmation lapses, so it does not linger.
                 cx.spawn_in(window, async move |this, cx| {
                     cx.background_executor().timer(CONFIRM_FOR).await;
@@ -137,22 +168,24 @@ impl SheprdWindow {
                 .detach();
             }
             MergeButton::Confirm => {
-                if self.rail_merge.take_confirmed(button, now) {
-                    self.start_rail_merge(url, cx);
+                if self.rail_merge.take_confirmed(armed, &head, now) {
+                    self.start_rail_merge(url, &head, cx);
                 }
             }
         }
         cx.notify();
     }
 
-    /// Merges the pull request at `url`, checked once more to be ready.
-    fn start_rail_merge(&mut self, url: &str, cx: &mut Context<Self>) {
+    /// Merges the pull request at `url`, checked once more to be ready at
+    /// the confirmed `head`, which the merge names so GitHub refuses it if
+    /// the branch moved since.
+    fn start_rail_merge(&mut self, url: &str, head: &str, cx: &mut Context<Self>) {
         let result = (|| -> crate::Result<()> {
             let pr = self
                 .menu
                 .pr_cache
                 .by_url(url)
-                .filter(|pr| ready(pr))
+                .filter(|pr| ready(pr) && !head.is_empty() && pr.head_ref_oid == head)
                 .map(|pr| pr.clone())
                 .ok_or(pr_actions::Error::MergeChanged)?;
             let action = merge_action(&pr).ok_or(pr_actions::Error::MergeMethod)?;

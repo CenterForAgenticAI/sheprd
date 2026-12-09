@@ -7,7 +7,7 @@ use crate::{
     SheprdWindow,
     chat::{
         chats::ChatPane,
-        rail_merge::{self, MergeButton},
+        rail_merge::{self, Armed, MergeButton},
     },
     i18n::fl,
     pull_request::{MergeState, Outcome, PullRequest},
@@ -62,17 +62,22 @@ impl SheprdWindow {
                 .any(|when| self.rail_when_holds(chat, when))
     }
 
-    /// How merge button `id`, which merges `url`, shows now, and its label.
+    /// How merge button `id` of chat `pane`, which merges `url`, shows now,
+    /// and its label.
     pub(super) fn rail_merge_button(
         &self,
+        pane: &str,
         id: &str,
         url: &str,
         label: &str,
     ) -> (MergeButton, String) {
         let pr = self.menu.pr_cache.by_url(url);
-        let shown = self
-            .rail_merge
-            .button(id, url, pr.as_deref(), Instant::now());
+        let armed = Armed {
+            pane,
+            button: id,
+            url,
+        };
+        let shown = self.rail_merge.button(armed, pr.as_deref(), Instant::now());
         let label = match shown {
             MergeButton::Confirm => fl!(
                 "chat-rail-merge-confirm",

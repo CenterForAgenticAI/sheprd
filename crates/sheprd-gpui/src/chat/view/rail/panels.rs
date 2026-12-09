@@ -115,6 +115,8 @@ impl SheprdWindow {
     }
 
     /// Executes a user-triggered [`RailAction`] from a rail button or list row.
+    /// A row's `send` only drafts: a row shows no prompt before its click, so
+    /// only a button, whose hover shows it, sends (`send_rail_prompt`).
     pub(super) fn run_rail_action(
         &mut self,
         pane_id: &str,
@@ -123,28 +125,9 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         match action {
-            // `draft` places the agent-authored prompt in the composer for
-            // the user to edit and send.
-            RailAction::Draft { prompt } => {
+            // The prompt goes in the composer for the user to read and send.
+            RailAction::Draft { prompt } | RailAction::Send { prompt } => {
                 self.add_chat_result(pane_id, prompt.clone(), window, cx);
-            }
-            // `send` is the user's click on a button whose prompt its hover
-            // showed: it goes to the agent as their next turn, queued while
-            // the agent works.
-            RailAction::Send { prompt } => {
-                let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin()) else {
-                    return;
-                };
-                self.chat_send(
-                    pane_id,
-                    sheprd_chat_protocol::Command::Prompt {
-                        attachments: Vec::new(),
-                        origin: Some(origin),
-                        text: prompt.clone(),
-                    },
-                    cx,
-                );
-                self.show_flash(Flash::success(fl!("chat-rail-sent")), cx);
             }
             // Only a button merges, through its confirmation.
             RailAction::MergePullRequest { .. } => {}
@@ -161,5 +144,23 @@ impl SheprdWindow {
                 );
             }
         }
+    }
+
+    /// A `send` button's click: its prompt, which the button's hover showed,
+    /// goes to the agent as the user's next turn, queued while it works.
+    pub(super) fn send_rail_prompt(&mut self, pane_id: &str, prompt: &str, cx: &mut Context<Self>) {
+        let Some(origin) = self.chats.pane(pane_id).map(|chat| chat.target.origin()) else {
+            return;
+        };
+        self.chat_send(
+            pane_id,
+            sheprd_chat_protocol::Command::Prompt {
+                attachments: Vec::new(),
+                origin: Some(origin),
+                text: prompt.to_owned(),
+            },
+            cx,
+        );
+        self.show_flash(Flash::success(fl!("chat-rail-sent")), cx);
     }
 }

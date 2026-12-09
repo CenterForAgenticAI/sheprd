@@ -31,33 +31,60 @@ fn a_merge_uses_the_queue_or_the_first_allowed_method() {
 }
 
 #[test]
-fn a_first_click_arms_the_button_for_a_few_seconds() {
+fn a_first_click_arms_only_that_button_for_that_pull_request_and_head() {
     let pr = green_fixture().unwrap();
     let mut merge = RailMerge::default();
     let now = Instant::now();
     let url = pr.url.clone();
-    assert_eq!(merge.button("a", &url, Some(&pr), now), MergeButton::Ready);
-    assert_eq!(merge.button("a", &url, None, now), MergeButton::Blocked);
-    merge.arm("a", now);
+    let armed = Armed {
+        pane: "w1:p1",
+        button: "rail-btn-ship-0-0",
+        url: &url,
+    };
+    let head = pr.head_ref_oid.clone();
+    assert_eq!(merge.button(armed, Some(&pr), now), MergeButton::Ready);
+    assert_eq!(merge.button(armed, None, now), MergeButton::Blocked);
+    merge.arm(armed, &head, now);
+    assert_eq!(merge.button(armed, Some(&pr), now), MergeButton::Confirm);
+
+    // Another chat, another button, or the same place re-sent with another
+    // pull request is not armed.
+    for other in [
+        Armed {
+            pane: "w1:p2",
+            ..armed
+        },
+        Armed {
+            button: "rail-btn-ship-0-1",
+            ..armed
+        },
+        Armed {
+            url: "https://github.com/example/project/pull/9",
+            ..armed
+        },
+    ] {
+        assert_eq!(merge.button(other, Some(&pr), now), MergeButton::Ready);
+    }
+    // A branch that moved needs a new first click.
+    let mut moved = pr.clone();
+    moved.head_ref_oid = "f".repeat(40);
+    assert_eq!(merge.button(armed, Some(&moved), now), MergeButton::Ready);
+    assert!(!merge.take_confirmed(armed, &moved.head_ref_oid, now));
+
+    // It lapses, and a confirmation is used once.
+    merge.arm(armed, &head, now);
     assert_eq!(
-        merge.button("a", &url, Some(&pr), now),
-        MergeButton::Confirm
+        merge.button(armed, Some(&pr), now + CONFIRM_FOR),
+        MergeButton::Ready
     );
-    assert_eq!(
-        merge.button("b", &url, Some(&pr), now),
-        MergeButton::Ready,
-        "only the clicked button"
-    );
-    assert_eq!(
-        merge.button("a", &url, Some(&pr), now + CONFIRM_FOR),
-        MergeButton::Ready,
-        "it lapses"
-    );
-    assert!(!merge.take_confirmed("a", now + CONFIRM_FOR));
-    merge.arm("a", now);
-    assert!(merge.take_confirmed("a", now));
-    assert!(
-        !merge.take_confirmed("a", now),
-        "a confirmation is used once"
-    );
+    assert!(!merge.take_confirmed(armed, &head, now + CONFIRM_FOR));
+    merge.arm(armed, &head, now);
+    let swapped = Armed {
+        url: "https://github.com/example/project/pull/9",
+        ..armed
+    };
+    assert!(!merge.take_confirmed(swapped, &head, now));
+    merge.arm(armed, &head, now);
+    assert!(merge.take_confirmed(armed, &head, now));
+    assert!(!merge.take_confirmed(armed, &head, now));
 }

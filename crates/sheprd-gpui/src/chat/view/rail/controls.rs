@@ -317,7 +317,12 @@ impl SheprdWindow {
                     let merge = merge_url(button).map(|url| {
                         (
                             url.to_owned(),
-                            self.rail_merge_button(&btn_id, url, &button.label),
+                            self.rail_merge_button(
+                                &chat.target.pane_id,
+                                &btn_id,
+                                url,
+                                &button.label,
+                            ),
                         )
                     });
                     let (state, label) = match &merge {
@@ -398,7 +403,10 @@ impl SheprdWindow {
                             cx.stop_propagation();
                             match &action {
                                 RailAction::MergePullRequest { url } => {
-                                    this.click_rail_merge(&click_id, url, window, cx);
+                                    this.click_rail_merge(&pane, &click_id, url, window, cx);
+                                }
+                                RailAction::Send { prompt } => {
+                                    this.send_rail_prompt(&pane, prompt, cx);
                                 }
                                 action => this.run_rail_action(&pane, action, window, cx),
                             }

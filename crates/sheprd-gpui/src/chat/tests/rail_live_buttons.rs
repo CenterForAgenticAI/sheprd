@@ -7,10 +7,10 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
-use crate::chat::rail_merge::MergeButton;
+use crate::chat::rail_merge::{self, MergeButton};
 use gpui::{Modifiers, TestAppContext};
 use sheprd_chat_protocol::{
-    Command, RailAction, RailButton, RailComponent, RailPanel, RailTone, RailWhen,
+    Command, RailAction, RailButton, RailComponent, RailListItem, RailPanel, RailTone, RailWhen,
 };
 use sheprd_client::ConnectTarget;
 use std::time::Instant;
@@ -39,34 +39,50 @@ fn panel() -> RailPanel {
         badge: None,
         pinned: true,
         below_header: None,
-        body: vec![RailComponent::Actions {
-            buttons: vec![
-                button(
-                    "Merge PR",
-                    merge(READY),
-                    RailWhen::PrReady { url: READY.into() },
-                ),
-                button(
-                    "Merge it too",
-                    merge(CONFLICTING),
-                    RailWhen::PrReady {
-                        url: CONFLICTING.into(),
-                    },
-                ),
-                button(
-                    "Fix this",
-                    send("Resolve the conflicts on #2108"),
-                    RailWhen::PrConflicts {
-                        url: CONFLICTING.into(),
-                    },
-                ),
-                button(
-                    "Fix that",
-                    send("Nothing to fix"),
-                    RailWhen::PrConflicts { url: READY.into() },
-                ),
-            ],
-        }],
+        body: vec![
+            RailComponent::Actions {
+                buttons: vec![
+                    button(
+                        "Merge PR",
+                        merge(READY),
+                        RailWhen::PrReady { url: READY.into() },
+                    ),
+                    button(
+                        "Merge it too",
+                        merge(CONFLICTING),
+                        RailWhen::PrReady {
+                            url: CONFLICTING.into(),
+                        },
+                    ),
+                    button(
+                        "Fix this",
+                        send("Resolve the conflicts on #2108"),
+                        RailWhen::PrConflicts {
+                            url: CONFLICTING.into(),
+                        },
+                    ),
+                    button(
+                        "Fix that",
+                        send("Nothing to fix"),
+                        RailWhen::PrConflicts { url: READY.into() },
+                    ),
+                ],
+            },
+            // A row shows no prompt before its click, so its send only drafts.
+            RailComponent::List {
+                id: None,
+                items: vec![RailListItem {
+                    title: "Ask about #2108".into(),
+                    subtitle: None,
+                    dot: RailTone::Normal,
+                    value: None,
+                    spark: None,
+                    badge: None,
+                    action: Some(send("Explain the conflict on #2108")),
+                    mono: false,
+                }],
+            },
+        ],
     }
 }
 
@@ -141,13 +157,27 @@ fn buttons_follow_the_pull_requests_and_act_on_click(cx: &mut TestAppContext) {
     });
     assert_eq!(prompt.as_deref(), Some("Resolve the conflicts on #2108"));
 
+    let row = cx.debug_bounds("rail-list-ship-1-0").unwrap();
+    cx.simulate_click(row.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    let draft = view.read_with(cx, |window, cx| {
+        let pane = window.chats.pane("w1:p1").unwrap();
+        pane.composer.as_ref().unwrap().read(cx).text().to_owned()
+    });
+    assert_eq!(draft, "Explain the conflict on #2108");
+
     // A merge button's first click only arms it.
     let state = |cx: &mut gpui::VisualTestContext| {
         view.read_with(cx, |window, _| {
             let pr = window.menu.pr_cache.by_url(READY);
+            let armed = rail_merge::Armed {
+                pane: "w1:p1",
+                button: "rail-btn-ship-0-0",
+                url: READY,
+            };
             window
                 .rail_merge
-                .button("rail-btn-ship-0-0", READY, pr.as_deref(), Instant::now())
+                .button(armed, pr.as_deref(), Instant::now())
         })
     };
     assert_eq!(state(cx), MergeButton::Ready);
