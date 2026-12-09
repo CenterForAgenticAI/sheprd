@@ -159,14 +159,8 @@ enum class BubbleEffect(val wire: String, val label: String, val durationMs: Lon
     SLAM("slam", "Slam", 900L);
 
     companion object {
-        fun fromOpening(line: String): BubbleEffect? {
-            val trimmed = directiveLine(line) ?: return null
-            if (!trimmed.startsWith(":::")) return null
-            val name = trimmed.drop(3)
-            return entries.firstOrNull { it.wire == name }
-        }
-
-        fun closes(line: String): Boolean = line.trim() == ":::"
+        /** The effect a line such as `:::slam` opens ([ChatDirective]). */
+        fun fromOpening(line: String): BubbleEffect? = (ChatDirective.of(line) as? ChatDirective.Bubble)?.effect
     }
 }
 
@@ -183,12 +177,7 @@ enum class ScreenEffect(val wire: String, val label: String, val durationMs: Lon
     ZAP("zap", "Zap", 4600L);
 
     companion object {
-        fun fromLine(line: String): ScreenEffect? {
-            val trimmed = directiveLine(line) ?: return null
-            if (!trimmed.startsWith("::") || trimmed.startsWith(":::")) return null
-            val name = trimmed.drop(2)
-            return entries.firstOrNull { it.wire == name }
-        }
+        fun fromLine(line: String): ScreenEffect? = (ChatDirective.of(line) as? ChatDirective.Screen)?.effect
     }
 }
 
@@ -201,9 +190,7 @@ enum class InteractionCue(val wire: String) {
 
     companion object {
         fun fromLine(line: String): InteractionCue? {
-            val trimmed = directiveLine(line) ?: return null
-            if (!trimmed.startsWith("::cue ")) return null
-            val name = trimmed.removePrefix("::cue ").trim()
+            val name = (ChatDirective.of(line) as? ChatDirective.Cue)?.name ?: return null
             return entries.firstOrNull { it.wire == name }
         }
     }
@@ -224,14 +211,8 @@ enum class InteractionDirective(val wire: String, val defaultTitle: String) {
 
     companion object {
         fun opening(line: String): Pair<InteractionDirective, String>? {
-            val trimmed = directiveLine(line) ?: return null
-            if (!trimmed.startsWith(":::")) return null
-            val rest = trimmed.drop(3).trimStart()
-            if (rest.isEmpty()) return null
-            val parts = rest.split(Regex("\\s+"), limit = 2)
-            val dir = entries.firstOrNull { it.wire == parts[0] } ?: return null
-            val title = parts.getOrNull(1)?.trim().orEmpty().take(200)
-            return dir to title
+            val hit = ChatDirective.of(line) as? ChatDirective.Interaction ?: return null
+            return hit.kind to hit.title.take(200)
         }
     }
 }
@@ -719,7 +700,7 @@ data class AgentMessage(
                         val l = lines[i++]
                         if (innerFence != null) {
                             if (MarkdownBlock.closesFence(l, innerFence.first, innerFence.second)) innerFence = null
-                        } else if (BubbleEffect.closes(l)) {
+                        } else if (ChatDirective.closes(l)) {
                             break
                         } else if (hidesNext(l)) {
                             continue
@@ -731,16 +712,21 @@ data class AgentMessage(
                     parts.add(Part.Interaction(AgentInteraction.parse(interHit.first, interHit.second, inner.joinToString("\n"))))
                     continue
                 }
-                val bubbleHit = BubbleEffect.fromOpening(line)
+                val bubbleHit = ChatDirective.of(line) as? ChatDirective.Bubble
                 if (bubbleHit != null) {
                     flush()
                     val inner = mutableListOf<String>()
-                    var innerFence: Pair<Char, Int>? = null
-                    while (i < lines.size) {
+                    if (bubbleHit.text.isNotEmpty()) inner.add(bubbleHit.text)
+                    // Text beside the effect's name may open a code fence itself.
+                    var innerFence: Pair<Char, Int>? =
+                        if (bubbleHit.closed) null else MarkdownBlock.parseFence(bubbleHit.text)?.let { it.first to it.second }
+                    while (!bubbleHit.closed && i < lines.size) {
                         val l = lines[i++]
+                        val end = if (innerFence == null) ChatDirective.bubbleEnd(l) else null
                         if (innerFence != null) {
                             if (MarkdownBlock.closesFence(l, innerFence.first, innerFence.second)) innerFence = null
-                        } else if (BubbleEffect.closes(l)) {
+                        } else if (end != null) {
+                            if (end.isNotEmpty()) inner.add(end)
                             break
                         } else if (hidesNext(l)) {
                             continue
@@ -758,7 +744,7 @@ data class AgentMessage(
                     if (blocks.isNotEmpty()) {
                         if (bubbles < MAX_BUBBLES) {
                             bubbles++
-                            parts.add(Part.Bubble(bubbleHit, blocks))
+                            parts.add(Part.Bubble(bubbleHit.effect, blocks))
                         } else {
                             parts.add(Part.Markdown(blocks))
                         }
