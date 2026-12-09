@@ -646,16 +646,7 @@ impl SheprdWindow {
             return;
         }
         if self.chat_viewer_open(pane_id) {
-            if !event.keystroke.modifiers.modified() {
-                match event.keystroke.key.as_str() {
-                    "escape" => {
-                        self.close_chat_viewer(pane_id, window, cx);
-                    }
-                    "left" => self.step_chat_viewer(pane_id, false, cx),
-                    "right" => self.step_chat_viewer(pane_id, true, cx),
-                    _ => {}
-                }
-            }
+            self.chat_viewer_key(pane_id, event, window, cx);
             cx.stop_propagation();
             window.prevent_default();
             return;

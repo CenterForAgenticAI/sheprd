@@ -32,11 +32,19 @@ fn reorder_moves_dragged_section_before_target_or_to_end() {
 fn hidden_group_hides_matching_agent_panels_and_toggles() {
     let mut hidden = Vec::new();
     assert!(!is_hidden(&hidden, "agent:qa"));
+    assert!(!is_hidden(&hidden, "worktree:sec"));
     toggle_hidden(&mut hidden, "agent");
     assert!(is_hidden(&hidden, "agent:qa"));
+    assert!(!is_hidden(&hidden, "worktree:sec"));
     assert!(!is_hidden(&hidden, "shells"));
     toggle_hidden(&mut hidden, "agent");
     assert!(!is_hidden(&hidden, "agent:qa"));
+
+    toggle_hidden(&mut hidden, "worktree");
+    assert!(is_hidden(&hidden, "worktree:sec"));
+    assert!(!is_hidden(&hidden, "agent:qa"));
+    toggle_hidden(&mut hidden, "worktree");
+    assert!(!is_hidden(&hidden, "worktree:sec"));
 }
 
 #[core::prelude::v1::test]

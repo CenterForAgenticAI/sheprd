@@ -65,3 +65,36 @@ fn shortcuts_list_in_order_with_their_labels(cx: &mut gpui::TestAppContext) {
         assert!(!shortcuts[1].pinned);
     });
 }
+
+#[gpui::test]
+fn shortcuts_leave_out_the_reserved_issue_prompt(cx: &mut gpui::TestAppContext) {
+    use sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID;
+    let (_view, cx) = cx.add_window_view(fixture_window);
+    cx.cx.update(|cx| {
+        let shortcut = |id: &str, title: &str| TextShortcut {
+            id: id.into(),
+            title: title.into(),
+            text: "Work on #{number}".into(),
+            uses: 0,
+            pinned: false,
+        };
+        Store::hold(
+            cx,
+            TextShortcuts::new(
+                [
+                    shortcut(ISSUE_PROMPT_ID, "Issue worktree prompt"),
+                    shortcut("a", "Carry on"),
+                ],
+                1,
+            ),
+        );
+        let Response::Chat {
+            reply: Reply::Shortcuts { shortcuts, .. },
+        } = serve(call(ChatOp::Shortcuts), cx)
+        else {
+            panic!("not a list of shortcuts");
+        };
+        let ids: Vec<_> = shortcuts.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["a"]);
+    });
+}

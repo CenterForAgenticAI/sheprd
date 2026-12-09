@@ -664,7 +664,15 @@ long_message_lines = 12      # 1–999
 
 Write normal Markdown and TeX in user and agent messages. Rich chat supports
 headings, lists, links, aligned tables with horizontal scrolling, Mermaid and
-Graphviz diagrams, attached images, and explicitly loaded remote pictures. Conversation prose uses
+Graphviz diagrams, attached images, and explicitly loaded remote pictures.
+A Markdown image's alt text and optional quoted title
+(`![Variant A · glass pill](/path/a.png "Matches the viewer's buttons")`) render
+as a caption over the image in the conversation and in the full-screen viewer,
+so agents do not need to bake labels into screenshots or mockups. Hovering an
+image or opening it full screen offers **Copy** (pasteboard, `Cmd/Ctrl+C` in the
+viewer) and **Download** (`Cmd/Ctrl+S` in the viewer); local file attachment
+cards offer **Download** and **Copy** alongside **Open** and **Show in
+Finder**/**Show in Folder**. Conversation prose uses
 the UI font (the terminal font in **Terminal** layout), at the terminal's
 configured font size with the same zoom controls. Inline code and code fences
 use the terminal font. Code blocks

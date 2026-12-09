@@ -117,6 +117,8 @@ struct RootView: View {
         .onDisappear { model.bluetooth.look(false, for: window) }
         #if DEBUG
         .task { await followLaunchArguments() }
+        // The Design Catalog over the window (`-catalog YES`).
+        .catalogOnLaunch()
         #endif
         // The microphone never stays open behind the app, or its lock.
         .onChange(of: scenePhase) { _, phase in

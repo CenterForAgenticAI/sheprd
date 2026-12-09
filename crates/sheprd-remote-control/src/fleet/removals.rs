@@ -62,7 +62,7 @@ async fn exchange_in(fleet: &Arc<Fleet>, io: &mut (impl AsyncRead + AsyncWrite +
     let Some(serving) = fleet.inner().log.as_ref().map(Log::fleet) else {
         return;
     };
-    let mut received: Vec<OpId> = Vec::new();
+    let mut received: Vec<Op> = Vec::new();
     for round in 0..=MAX_ROUNDS {
         let Ok(Message::Removal(ops)) = read(io).await else {
             return;
@@ -77,7 +77,7 @@ async fn exchange_in(fleet: &Arc<Fleet>, io: &mut (impl AsyncRead + AsyncWrite +
         received.extend(
             ops.iter()
                 .filter(|op| matches!(op.body(), Body::Remove(_)))
-                .map(Op::id),
+                .cloned(),
         );
         let taken = fleet.clone();
         // A removal not saved is not acknowledged: the dialer keeps it and
@@ -110,9 +110,17 @@ async fn exchange_in(fleet: &Arc<Fleet>, io: &mut (impl AsyncRead + AsyncWrite +
     }
     let held: Vec<OpId> = {
         let inner = fleet.inner();
+        let Some(log) = inner.log.as_ref() else {
+            return;
+        };
+        let tombstones = &log.state().tombstones;
         received
             .into_iter()
-            .filter(|id| inner.log.as_ref().is_some_and(|log| log.get(id).is_some()))
+            .filter(|op| {
+                log.get(&op.id()).is_some()
+                    || matches!(op.body(), Body::Remove(remove) if remove.targets().all(|t| tombstones.contains(t)))
+            })
+            .map(|op| op.id())
             .take(MAX_OPS)
             .collect()
     };
@@ -157,24 +165,73 @@ fn rand_quarter() -> u8 {
 /// do not name ([`Message::Also`]).
 pub(super) type Owed = (Holder, Record, Vec<Op>, Vec<(OpId, MemberId)>);
 
-/// What each live computer member and plain host is owed: the removals
-/// the log holds that it has not said it holds, and the record to dial it
-/// at. A plain host is owed only the removals that took effect, since its
-/// agent acts on what it is sent without checking it, and with each the
-/// members the log removes with it beyond those it names: a member's
-/// daemon works those out from the log, an agent cannot.
-pub(super) fn owed(fleet: &Fleet) -> Vec<Owed> {
-    let inner = fleet.inner();
-    let Some(log) = &inner.log else {
-        return Vec::new();
-    };
+/// Whether any `Body::Remove` operation currently in `log.ops()` is still
+/// unacknowledged by a live computer member or plain host.
+pub(super) fn has_owed_in_log(inner: &super::Inner, log: &Log, me: MemberId) -> bool {
+    let state = log.state();
     let removals: Vec<&Op> = log
         .ops()
         .filter(|op| matches!(op.body(), Body::Remove(_)))
         .collect();
     if removals.is_empty() {
+        return false;
+    }
+    let member_owes = state
+        .members
+        .iter()
+        .filter(|(id, member)| **id != me && member.bundle.host.is_some())
+        .any(|(id, _)| {
+            let held = inner.held.get(&Holder::Member(*id));
+            removals
+                .iter()
+                .any(|op| held.is_none_or(|held| !held.contains(&op.id())))
+        });
+    if member_owes {
+        return true;
+    }
+    let own_effective: Vec<&Op> = removals
+        .into_iter()
+        .filter(|op| op.signer() == me && access::for_agents(state, op))
+        .collect();
+    if own_effective.is_empty() {
+        return false;
+    }
+    state
+        .hosts
+        .iter()
+        .filter(|(_, host)| host.intro.kind == HostKind::Agent)
+        .any(|(id, _)| {
+            let held = inner.held.get(&Holder::Host(*id));
+            own_effective
+                .iter()
+                .any(|op| held.is_none_or(|held| !held.contains(&op.id())))
+        })
+}
+
+/// What each live computer member and plain host is owed: the removals
+/// the log holds (and any removal proofs retained across checkpoint pruning)
+/// that it has not said it holds, and the record to dial it at. A plain host
+/// is owed only the removals that took effect, since its agent acts on what
+/// it is sent without checking it, and with each the members the log removes
+/// with it beyond those it names: a member's daemon works those out from the
+/// log, an agent cannot.
+pub(super) fn owed(fleet: &Fleet) -> Vec<Owed> {
+    let inner = fleet.inner();
+    let Some(log) = &inner.log else {
+        return Vec::new();
+    };
+    let mut removals_by_id: BTreeMap<OpId, &Op> = log
+        .ops()
+        .filter(|op| matches!(op.body(), Body::Remove(_)))
+        .map(|op| (op.id(), op))
+        .collect();
+    for (id, retained) in &inner.retained_removals {
+        removals_by_id.entry(*id).or_insert(&retained.op);
+    }
+    if removals_by_id.is_empty() {
         return Vec::new();
     }
+    let removals: Vec<&Op> = removals_by_id.into_values().collect();
     let state = log.state();
     let unheld = |holder: &Holder, ops: &mut dyn Iterator<Item = &&Op>| -> Vec<Op> {
         let held = inner.held.get(holder);
@@ -194,9 +251,16 @@ pub(super) fn owed(fleet: &Fleet) -> Vec<Owed> {
             let ops = unheld(&holder, &mut removals.iter());
             Some((holder, record, ops, Vec::new()))
         });
-    // What each removal in effect removes; none when the log cannot say,
-    // and the access file then carries it.
-    let removed_by = log.removed_by().unwrap_or_default();
+    // What each removal in effect removes; combine in-log reach with retained
+    // reach for removals pruned into a checkpoint.
+    let mut removed_by = log.removed_by().unwrap_or_default();
+    for (id, retained) in &inner.retained_removals {
+        let entry = removed_by.entry(*id).or_default();
+        if let Body::Remove(remove) = retained.op.body() {
+            entry.extend(remove.targets().copied());
+        }
+        entry.extend(retained.also.iter().copied());
+    }
     let hosts = state
         .hosts
         .iter()
@@ -386,6 +450,72 @@ async fn push(
 pub(crate) fn acknowledged(sent: &[Op], held: Vec<OpId>) -> Vec<OpId> {
     let sent: std::collections::BTreeSet<OpId> = sent.iter().map(Op::id).collect();
     held.into_iter().filter(|id| sent.contains(id)).collect()
+}
+
+impl Fleet {
+    /// Records that `peer`, a member's daemon or a plain host's agent,
+    /// holds the removals `ids`, of those the log holds, and forgets what
+    /// no longer matters: members no longer members, plain hosts no longer
+    /// in the fleet, and removals the log no longer holds. At most
+    /// [`super::MAX_HELD_PER_PEER`] per peer; one forgotten is only sent again.
+    /// For a plain host's agent, also the members beyond those each
+    /// removal names that it took with them (`also`), of the removals it
+    /// holds, at most [`super::MAX_HELD_PER_PEER`] per host. Blocking.
+    pub(crate) fn held(
+        &self,
+        peer: Holder,
+        ids: impl IntoIterator<Item = OpId>,
+        also: impl IntoIterator<Item = (OpId, MemberId)>,
+    ) -> super::Result<()> {
+        let mut inner = self.inner();
+        let super::Inner {
+            log,
+            held,
+            held_also,
+            retained_removals,
+            ..
+        } = &mut *inner;
+        let Some(log) = log.as_ref() else {
+            return Ok(());
+        };
+        let known_removal = |id: &OpId| log.get(id).is_some() || retained_removals.contains_key(id);
+        let ids: std::collections::BTreeSet<OpId> = ids.into_iter().filter(known_removal).collect();
+        if let Holder::Host(host) = peer {
+            let kept = held_also.entry(host).or_default();
+            for (id, member) in also.into_iter().filter(|(id, _)| ids.contains(id)) {
+                kept.entry(id).or_default().insert(member);
+            }
+        }
+        held.entry(peer).or_default().extend(ids);
+        held.retain(|peer, ids| {
+            ids.retain(|id| log.get(id).is_some() || retained_removals.contains_key(id));
+            while ids.len() > super::MAX_HELD_PER_PEER {
+                ids.pop_last();
+            }
+            let current = match peer {
+                Holder::Member(member) => log.is_member(member),
+                Holder::Host(host) => log.state().hosts.contains_key(host),
+            };
+            current && !ids.is_empty()
+        });
+        // What a host took with a removal goes with the removal: forgetting
+        // it only sends that removal again.
+        held_also.retain(|host, kept| {
+            let ids = held.get(&Holder::Host(*host));
+            kept.retain(|id, _| ids.is_some_and(|ids| ids.contains(id)));
+            let mut room = super::MAX_HELD_PER_PEER;
+            kept.retain(|_, members| {
+                let fits = members.len() <= room;
+                room = room.saturating_sub(members.len());
+                fits
+            });
+            !kept.is_empty()
+        });
+        if let Some(log_clone) = inner.log.clone() {
+            super::checkpoint::gc_retained(&mut inner, &log_clone, self.me);
+        }
+        self.save(&inner)
+    }
 }
 
 async fn read(io: &mut (impl AsyncRead + Unpin)) -> crate::control::fleet::Result<Message> {

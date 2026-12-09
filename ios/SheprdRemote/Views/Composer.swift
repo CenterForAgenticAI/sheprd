@@ -182,7 +182,7 @@ struct Composer: View {
         AttachMenu(
             clipboardHasImage: clipboardHasImage,
             full: pictures.count >= 4,
-            shortcuts: model.shortcuts.shortcuts.filter(\.isUsable),
+            shortcuts: model.shortcuts.visible.filter(\.isUsable),
             readOnly: readOnly,
             paste: pastePhotos,
             choose: { choosingPhotos = true },

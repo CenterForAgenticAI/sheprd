@@ -83,6 +83,8 @@ mod local_counts_chip;
 #[cfg(test)]
 mod mark_sizes;
 #[cfg(test)]
+mod merged_hosts;
+#[cfg(test)]
 mod minimal_pull_requests;
 #[cfg(test)]
 mod mod_places;

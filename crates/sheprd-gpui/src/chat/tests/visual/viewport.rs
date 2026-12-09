@@ -147,6 +147,7 @@ fn visible_math_reclaims_offscreen_texture_bytes_and_budget_failures_retry_once_
         width: 512.,
         height: 512.,
         baseline: Some(20.),
+        encoded: None,
     };
     let source = Source::Math {
         source: "x".into(),
@@ -211,6 +212,7 @@ fn a_formula_past_the_whole_budget_evicts_nothing_and_is_not_retried() {
         width: 1.,
         height: 1.,
         baseline: None,
+        encoded: None,
     };
     let source = Source::Math {
         source: "x".into(),

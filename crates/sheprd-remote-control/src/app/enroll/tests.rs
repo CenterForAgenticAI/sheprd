@@ -189,3 +189,50 @@ fn unmigrated_herdr_overrides_are_kept_and_turned_on_when_sheprd_has_none() {
 }
 
 mod settings_order;
+
+#[test]
+#[cfg(unix)]
+fn a_service_an_older_sheprd_release_wrote_is_still_sheprds() {
+    let share = Path::new("/home/me/.local/share/herdr-remote-control/bin");
+    let program = share.join("20261205.1/herdr-remote-control");
+    let old = format!(
+        "ExecStart=\"{}\" \"serve\"\n",
+        share.join("20261102.2/herdr-remote-control").display()
+    );
+    assert!(ours(&old, &program));
+    let current = format!("ExecStart=\"{}\" \"serve\"\n", program.display());
+    assert!(ours(&current, &program));
+    // Another installer's service stays theirs.
+    assert!(!ours(
+        "ExecStart=\"/usr/bin/herdr-remote-control\" \"serve\"\n",
+        &program
+    ));
+    // A folder merely named like Sheprd's release folders is not Sheprd's.
+    let elsewhere = Path::new("/opt/bin/1.0/herdr-remote-control");
+    assert!(!ours(
+        "ExecStart=\"/opt/bin/0.9/herdr-remote-control\"\n",
+        elsewhere
+    ));
+}
+
+#[test]
+#[cfg(unix)]
+fn an_older_release_in_a_home_that_needs_escaping_is_still_sheprds() {
+    let share = Path::new("/home/100%$ & <me>/.local/share/herdr-remote-control/bin");
+    let program = share.join("20261205.1/herdr-remote-control");
+    let plan = service::Plan {
+        program: share.join("20261102.2/herdr-remote-control"),
+        state_dir: "/home/100%$ & <me>/.local/state/remote".into(),
+        config: RemoteConfig::default(),
+        herdr_socket: None,
+        chat_dir: None,
+        wsl_catalog: None,
+        core_endpoint: Default::default(),
+    };
+    let unit = service::files::systemd_unit(&plan).unwrap();
+    assert!(unit.contains("100%%$$"));
+    assert!(ours(&unit, &program));
+    let agent = service::files::launch_agent(&plan).unwrap();
+    assert!(agent.contains("&amp; &lt;me&gt;"));
+    assert!(ours(&agent, &program));
+}

@@ -14,6 +14,8 @@ import org.sheprd.relay.SavedRelay
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.data.UserSettings
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.settingsPositionFor
 
 class SettingsFormattingTest {
     private fun fakeMachine(id: String, status: MachineLinkState): MachineState =

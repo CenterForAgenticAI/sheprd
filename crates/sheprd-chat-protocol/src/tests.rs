@@ -30,6 +30,7 @@ mod settings;
 mod switch;
 mod threads;
 mod wire;
+mod worktree_rail;
 
 fn text(id: u64, kind: fn(String) -> EntryKind, value: &str) -> Entry {
     Entry {

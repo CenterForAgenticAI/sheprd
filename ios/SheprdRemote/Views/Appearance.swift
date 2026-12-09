@@ -74,10 +74,16 @@ extension AppFont {
 
 /// Applies the appearance, typeface, and text size chosen in Settings to a window.
 struct Appearance: ViewModifier {
+    /// Draws in this scheme instead of the saved one, without changing it.
+    private let forced: ColorScheme?
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(AppFont.key) private var appFont = AppFont.system
     @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
     @Environment(\.dynamicTypeSize) private var inheritedDynamicTypeSize
+
+    init(forced: ColorScheme? = nil) {
+        self.forced = forced
+    }
 
     func body(content: Content) -> some View {
         // Keep a single unconditional modifier chain: branching on whether a
@@ -94,7 +100,8 @@ struct Appearance: ViewModifier {
     }
 
     private var scheme: ColorScheme? {
-        switch appearance {
+        if let forced { return forced }
+        return switch appearance {
         case .system: nil
         case .light: .light
         case .dark: .dark

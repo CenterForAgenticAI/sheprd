@@ -22,11 +22,13 @@ pub const VERSION: u32 = 1;
 /// `Command::CancelAuth`, 10 is agent-authored right-sidebar panels:
 /// `Transcript::rail_panels`, `Change::RailPanelUpsert`,
 /// `Change::RailPanelRemove`, `Command::UpsertRailPanel`, and
-/// `Command::RemoveRailPanel`, 11 is entry-level delta snapshots:
-/// `ServerMessage::DeltaSnapshot`. A program sends a client of an earlier
-/// revision only what that client can decode; it names a guest's words in
-/// their text.
-pub const REVISION: u32 = 11;
+/// `Command::RemoveRailPanel`, 11 is worktree-scoped right-sidebar panels:
+/// `Transcript::worktree_rail_panels`, `Change::WorktreeRailPanels`,
+/// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`,
+/// 12 is entry-level delta snapshots: `ServerMessage::DeltaSnapshot`. A program
+/// sends a client of an earlier revision only what that client can decode; it
+/// names a guest's words in their text.
+pub const REVISION: u32 = 12;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -224,6 +226,15 @@ pub enum Command {
     RemoveRailPanel {
         id: String,
     },
+    /// Adds or replaces a worktree-scoped panel shared across every chat in the
+    /// same worktree (revision 11).
+    UpsertWorktreeRailPanel {
+        panel: Box<crate::WorktreeRailPanel>,
+    },
+    /// Removes a worktree-scoped panel by id (revision 11).
+    RemoveWorktreeRailPanel {
+        id: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -243,7 +254,7 @@ pub enum ServerMessage {
         transcript: Box<Transcript>,
     },
     /// Entries created or modified since `base_seq` plus current transcript
-    /// metadata, bringing a revision 11+ client up to `cursor` in one frame.
+    /// metadata, bringing a revision 12+ client up to `cursor` in one frame.
     DeltaSnapshot(Box<crate::DeltaSnapshot>),
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },
