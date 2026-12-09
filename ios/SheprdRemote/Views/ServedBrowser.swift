@@ -46,6 +46,7 @@ private struct ServedPage: View {
     let key: BrowserKey
     let title: String
     @State private var page: WebPage?
+    @State private var startURL: URL?
     @State private var opener = ServedOpener()
     /// Why the last load the screen started failed, until another starts.
     @State private var failure: Error?
@@ -92,7 +93,7 @@ private struct ServedPage: View {
             } description: {
                 Text(failure.localizedDescription)
             } actions: {
-                Button("Try Again") { if let page { follow(page.reload()) } }.buttonStyle(.borderedProminent)
+                Button("Try Again", action: retry).buttonStyle(.borderedProminent)
             }
             .background(.background)
         }
@@ -108,9 +109,19 @@ private struct ServedPage: View {
                 if page.isLoading {
                     Button("Stop", systemImage: "xmark") { page.stopLoading() }
                 } else {
-                    Button("Reload", systemImage: "arrow.clockwise") { follow(page.reload()) }
+                    Button("Reload", systemImage: "arrow.clockwise", action: retry)
                 }
             }
+        }
+    }
+
+    /// Loads the tab's start again when nothing ever showed, else the page.
+    private func retry() {
+        guard let page else { return }
+        if page.url == nil, let startURL {
+            follow(page.load(URLRequest(url: startURL)))
+        } else {
+            follow(page.reload())
         }
     }
 
@@ -128,6 +139,7 @@ private struct ServedPage: View {
         let made = WebPage(configuration: configuration, navigationDecider: ServedDecider(opener: opener, host: host, proxied: proxied))
         opener.page = made
         opener.outside = { openURL($0) }
+        startURL = url
         page = made
         follow(made.load(URLRequest(url: url)))
     }
@@ -199,7 +211,7 @@ private struct TabSchemeHandler: URLSchemeHandler {
                     try await serve(request, hops: 0, into: continuation)
                     continuation.finish()
                 } catch {
-                    continuation.finish(throwing: error)
+                    continuation.finish(throwing: BrowserTabURL.schemeError(error))
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -215,6 +227,7 @@ private struct TabSchemeHandler: URLSchemeHandler {
         // which a handler cannot change, so its relative links get the
         // address it moved to as their base.
         let moved = hops > 0 && (request.value(forHTTPHeaderField: "Accept") ?? "").contains("text/html")
+        await fleet.waitWhileConnecting(device)
         let redirect: (url: URL, keepsMethod: Bool)? = try await fleet.call(device) { client, token in
             let (bytes, response) = try await client.browserPage(path, method: method, headers: headers, body: body, bearer: token)
             if (300..<400).contains(response.statusCode), let location = response.value(forHTTPHeaderField: "Location") {
@@ -229,7 +242,7 @@ private struct TabSchemeHandler: URLSchemeHandler {
             }
             continuation.yield(.response(answer))
             // A moved page's opening gets its base, then the rest streams.
-            var opening = moved && (fields["Content-Type"] ?? "").lowercased().contains("text/html")
+            var opening = moved && (response.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("text/html")
             var buffer = Data()
             buffer.reserveCapacity(Self.chunk)
             for try await byte in bytes {
