@@ -18,6 +18,12 @@
 //! connected and the [`LEVEL`] each said it runs; the side that dialed
 //! sends [`Message::Below`], those connected through it.
 //!
+//! Builds before [`LEVEL`] 1 read the same frames but for `Roster` and
+//! `Below`: `Hello` carries the level as one more locator, which they look
+//! up and do not find, and a side sends `Roster` and `Below` with levels
+//! only to one whose `Hello` said it reads them; to another, it sends the
+//! older [`Message::Members`] instead, or nothing up.
+//!
 //! Each message is one frame: its length as a big-endian `u32`, then its
 //! bytes. Sans-I/O: `fleet::spread` drives it.
 
@@ -30,7 +36,8 @@ pub const MAX_BATCH: usize = 64;
 /// `Ops` frames one side sends in one exchange: the whole log at most.
 pub const MAX_BATCHES: usize = super::MAX_OPS.div_ceil(MAX_BATCH) + 1;
 /// What this build understands beyond the first sync: 1 takes fleets of
-/// up to [`super::MAX_COMPUTERS`] computers. Sent in `Hello` and `Done`.
+/// up to [`super::MAX_COMPUTERS`] computers, and `Roster` and `Below` with
+/// levels. Sent in `Hello`.
 pub const LEVEL: u8 = 1;
 /// Members one `Roster` names.
 pub const MAX_ROSTER: usize = 1024;
@@ -42,16 +49,19 @@ const OPS: u8 = 2;
 const DONE: u8 = 3;
 const PING: u8 = 4;
 const PONG: u8 = 5;
-const ROSTER: u8 = 6;
+const MEMBERS: u8 = 6;
 const BELOW: u8 = 7;
+const ROSTER: u8 = 8;
 const ID_LEN: usize = 32;
 const DIGEST: &[u8] = b"sync-digest";
 const ANCHOR: &[u8] = b"anchor";
+const LEVEL_MARK: &[u8] = b"sync-level";
 
 /// One message of a sync exchange.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Message {
-    /// The sender's heads, digested, and its locators.
+    /// The sender's heads, digested, the [`LEVEL`] it runs, and its
+    /// locators, at most one fewer than [`MAX_LOCATORS`] with a level.
     Hello {
         digest: [u8; 32],
         level: u8,
@@ -61,12 +71,16 @@ pub enum Message {
     /// on the final frame.
     Ops { ops: Vec<Vec<u8>>, last: bool },
     /// The listener's heads, digested, once it took what came.
-    Done { digest: [u8; 32], level: u8 },
+    Done { digest: [u8; 32] },
     /// Is the session still open?
     Ping,
     /// It is.
     Pong,
-    /// The members connected to the anchor that sends it, itself included.
+    /// The members connected to the anchor that sends it, itself included,
+    /// as builds before [`LEVEL`] 1 read and send it.
+    Members(Vec<MemberId>),
+    /// Every member the sender knows is connected, itself included, with
+    /// what each runs.
     Roster(Vec<(MemberId, u8)>),
     /// The members connected to the anchor through the sender, itself
     /// included, sent up to the one it follows.
@@ -83,14 +97,15 @@ impl Message {
                 level,
                 locators,
             } => {
-                if locators.len() > MAX_LOCATORS {
+                let mark = (*level > 0).then(|| level_mark(*level));
+                let count = locators.len() + usize::from(mark.is_some());
+                if count > MAX_LOCATORS {
                     return Err(super::Error::Bounds);
                 }
                 bytes.push(HELLO);
                 bytes.extend_from_slice(digest);
-                bytes.push(*level);
-                bytes.push(u8::try_from(locators.len()).map_err(|_| super::Error::Bounds)?);
-                for locator in locators {
+                bytes.push(u8::try_from(count).map_err(|_| super::Error::Bounds)?);
+                for locator in locators.iter().chain(&mark) {
                     bytes.extend_from_slice(&locator.0);
                 }
             }
@@ -107,13 +122,23 @@ impl Message {
                     bytes.extend_from_slice(op);
                 }
             }
-            Self::Done { digest, level } => {
+            Self::Done { digest } => {
                 bytes.push(DONE);
                 bytes.extend_from_slice(digest);
-                bytes.push(*level);
             }
             Self::Ping => bytes.push(PING),
             Self::Pong => bytes.push(PONG),
+            Self::Members(members) => {
+                if members.len() > MAX_ROSTER {
+                    return Err(super::Error::Bounds);
+                }
+                bytes.push(MEMBERS);
+                let count = u16::try_from(members.len()).map_err(|_| super::Error::Bounds)?;
+                bytes.extend_from_slice(&count.to_be_bytes());
+                for member in members {
+                    bytes.extend_from_slice(&member.0);
+                }
+            }
             Self::Roster(members) | Self::Below(members) => {
                 if members.len() > MAX_ROSTER {
                     return Err(super::Error::Bounds);
@@ -143,15 +168,18 @@ impl Message {
         let message = match kind {
             HELLO => {
                 let (digest, rest) = take_id(rest)?;
-                let (&level, rest) = rest.split_first().ok_or(super::Error::Encoding)?;
                 let (&count, mut rest) = rest.split_first().ok_or(super::Error::Encoding)?;
                 if usize::from(count) > MAX_LOCATORS {
                     return Err(super::Error::Bounds);
                 }
+                let mut level = 0;
                 let mut locators = Vec::with_capacity(usize::from(count));
                 for _ in 0..count {
                     let (id, tail) = take_id(rest)?;
-                    locators.push(OpId(id));
+                    match marked_level(&id) {
+                        Some(marked) => level = level.max(marked),
+                        None => locators.push(OpId(id)),
+                    }
                     rest = tail;
                 }
                 finish(rest)?;
@@ -194,15 +222,14 @@ impl Message {
             }
             DONE => {
                 let (digest, rest) = take_id(rest)?;
-                let (&level, rest) = rest.split_first().ok_or(super::Error::Encoding)?;
                 finish(rest)?;
-                Self::Done { digest, level }
+                Self::Done { digest }
             }
             PING | PONG => {
                 finish(rest)?;
                 if kind == PING { Self::Ping } else { Self::Pong }
             }
-            ROSTER | BELOW => {
+            MEMBERS | ROSTER | BELOW => {
                 let (count, mut rest) = rest.split_at_checked(2).ok_or(super::Error::Encoding)?;
                 let count = usize::from(u16::from_be_bytes(
                     count.try_into().map_err(|_| super::Error::Encoding)?,
@@ -213,15 +240,20 @@ impl Message {
                 let mut members = Vec::with_capacity(count);
                 for _ in 0..count {
                     let (id, tail) = take_id(rest)?;
-                    let (&level, tail) = tail.split_first().ok_or(super::Error::Encoding)?;
+                    let (level, tail) = if kind == MEMBERS {
+                        (0, tail)
+                    } else {
+                        let (&level, tail) = tail.split_first().ok_or(super::Error::Encoding)?;
+                        (level, tail)
+                    };
                     members.push((MemberId(id), level));
                     rest = tail;
                 }
                 finish(rest)?;
-                if kind == ROSTER {
-                    Self::Roster(members)
-                } else {
-                    Self::Below(members)
+                match kind {
+                    MEMBERS => Self::Members(members.into_iter().map(|(id, _)| id).collect()),
+                    ROSTER => Self::Roster(members),
+                    _ => Self::Below(members),
                 }
             }
             _ => return Err(super::Error::Encoding),
@@ -235,6 +267,20 @@ impl Message {
         let length = u32::try_from(bytes.len()).map_err(|_| super::Error::Bounds)?;
         Ok([&length.to_be_bytes()[..], &bytes].concat())
     }
+}
+
+/// The locator that says a `Hello`'s sender runs `level`: no operation's
+/// id, so a build that does not know it finds nothing for it.
+fn level_mark(level: u8) -> OpId {
+    let mut id = sha256(&[DOMAIN, LEVEL_MARK]);
+    id[ID_LEN - 1] = level;
+    OpId(id)
+}
+
+/// The level `id` says, when it is a [`level_mark`].
+fn marked_level(id: &[u8; ID_LEN]) -> Option<u8> {
+    let level = id[ID_LEN - 1];
+    (level > 0 && level_mark(level).0 == *id).then_some(level)
 }
 
 fn take_id(bytes: &[u8]) -> super::Result<([u8; ID_LEN], &[u8])> {
@@ -270,7 +316,7 @@ pub fn hello(log: &Log) -> Message {
     Message::Hello {
         digest: digest(log.heads()),
         level: LEVEL,
-        locators: log.sync_locators(MAX_LOCATORS),
+        locators: log.sync_locators(MAX_LOCATORS - 1),
     }
 }
 

@@ -93,7 +93,7 @@ struct Shared {
     /// they are up, whatever a failed dial said.
     alive: BTreeSet<MemberId>,
     /// What each member's build said it understands
-    /// ([`exchange::LEVEL`]), in its last `Hello` or `Done`.
+    /// ([`exchange::LEVEL`]), in its last `Hello`.
     levels: BTreeMap<MemberId, u8>,
 }
 
@@ -617,8 +617,7 @@ async fn dial(fleet: &Arc<Fleet>, serving: FleetId, peer: MemberId, record: &Rec
     }
     let theirs = match read(io).await {
         // Already alike.
-        Ok(Message::Done { level, .. }) => {
-            fleet.peers.heard(peer, level);
+        Ok(Message::Done { .. }) => {
             if let Some(digest) = with_log(fleet, serving, |log| exchange::digest(log.heads())) {
                 fleet.peers.synced(peer, digest);
             }
@@ -701,11 +700,7 @@ async fn answer(
         return;
     };
     if digest == mine {
-        let done = Message::Done {
-            digest: mine,
-            level: exchange::LEVEL,
-        };
-        if write(io, &done).await.is_ok() {
+        if write(io, &Message::Done { digest: mine }).await.is_ok() {
             fleet.peers.synced(member, mine);
         }
         return;
@@ -724,11 +719,7 @@ async fn answer(
     let Some(now) = with_log(fleet, serving, |log| exchange::digest(log.heads())) else {
         return;
     };
-    let done = Message::Done {
-        digest: now,
-        level: exchange::LEVEL,
-    };
-    if write(io, &done).await.is_err() {
+    if write(io, &Message::Done { digest: now }).await.is_err() {
         return;
     }
     fleet.peers.synced(member, now);

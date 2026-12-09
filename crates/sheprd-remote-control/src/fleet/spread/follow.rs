@@ -145,11 +145,14 @@ pub(super) async fn run(
     let mut given: Vec<OpId> = Vec::new();
     let mut said: Option<[u8; 32]> = None;
     // Who is connected, as last told the other side.
-    let mut told: Option<Vec<(MemberId, u8)>> = None;
+    let mut told: Option<Message> = None;
+    // What the other side said it runs: until it says, it may be a build
+    // that reads no levels.
+    let mut level = 0;
     if !hello(fleet, serving, io, &mut said).await {
         return false;
     }
-    if !tell(fleet, io, outbound, &mut told).await {
+    if !tell(fleet, io, outbound, level, &mut told).await {
         return false;
     }
     loop {
@@ -158,17 +161,26 @@ pub(super) async fn run(
                 let Some(message) = message else { break };
                 heard = Instant::now();
                 let ok = match message {
-                    Message::Hello { digest, level, locators } => {
-                        fleet.peers.heard(peer, level);
+                    Message::Hello { digest, level: said_level, locators } => {
+                        fleet.peers.heard(peer, said_level);
                         given.clear();
                         let ok = answer(fleet, serving, peer, io, digest, &locators, &mut said).await;
                         theirs = Some(locators);
-                        ok
+                        let retell = said_level != level;
+                        level = said_level;
+                        ok && (!retell || tell(fleet, io, outbound, level, &mut told).await)
                     }
                     Message::Ops { ops, .. } => take(fleet, serving, ops, &mut given).await,
                     Message::Ping => write(io, &Message::Pong).await.is_ok(),
                     Message::Roster(members) => {
                         if outbound {
+                            fleet.peers.take_roster(peer, members);
+                        }
+                        true
+                    }
+                    Message::Members(members) => {
+                        if outbound {
+                            let members = members.into_iter().map(|member| (member, 0)).collect();
                             fleet.peers.take_roster(peer, members);
                         }
                         true
@@ -199,7 +211,7 @@ pub(super) async fn run(
                 }
             }
             result = roster.changed() => {
-                if result.is_err() || !tell(fleet, io, outbound, &mut told).await {
+                if result.is_err() || !tell(fleet, io, outbound, level, &mut told).await {
                     break;
                 }
             }
@@ -344,12 +356,15 @@ fn remember(given: &mut Vec<OpId>, ids: Vec<OpId>) {
 
 /// Tells the other side who is connected, unless it was told the same:
 /// up to the one this computer follows, those connected through it; down
-/// to one that follows it, every member it knows is connected.
+/// to one that follows it, every member it knows is connected. To a side
+/// whose build reads no levels (it said `level` 0, or nothing yet), it
+/// says only who, and nothing up.
 async fn tell(
     fleet: &Fleet,
     io: &mut (impl AsyncWrite + Unpin),
     outbound: bool,
-    told: &mut Option<Vec<(MemberId, u8)>>,
+    level: u8,
+    told: &mut Option<Message>,
 ) -> bool {
     let mut members = if outbound {
         fleet.peers.below_me(fleet.me())
@@ -357,16 +372,18 @@ async fn tell(
         fleet.peers.everyone(fleet.me())
     };
     members.truncate(exchange::MAX_ROSTER);
-    if told.as_ref() == Some(&members) {
+    let message = match (outbound, level > 0) {
+        (true, true) => Message::Below(members),
+        (true, false) => return true,
+        (false, true) => Message::Roster(members),
+        (false, false) => Message::Members(members.into_iter().map(|(member, _)| member).collect()),
+    };
+    if told.as_ref() == Some(&message) {
         return true;
     }
-    *told = Some(members.clone());
-    let message = if outbound {
-        Message::Below(members)
-    } else {
-        Message::Roster(members)
-    };
-    write(io, &message).await.is_ok()
+    let sent = write(io, &message).await.is_ok();
+    *told = Some(message);
+    sent
 }
 
 #[cfg(test)]

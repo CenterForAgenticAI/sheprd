@@ -111,13 +111,20 @@ for MLS, whose commits need one orderer at a time.
   relay's 64 for its own paired devices. Going further needs the relay
   change of Phase 5.
 - **Older builds.** A build before this one refuses the 17th computer's
-  admission, and then everything signed after it. So `Hello` and `Done`
-  carry a level (`exchange::LEVEL`, 1), the tree passes on what each
-  computer said (`Roster` down, `Below` up), and a daemon admits a computer
-  past 16 only once every other live computer said it runs level 1
+  admission, and then everything signed after it. So `Hello` carries a
+  level (`exchange::LEVEL`, 1), the tree passes on what each computer said
+  (`Roster` down, `Below` up), and a daemon admits a computer past 16 only
+  once every other live computer said it runs level 1
   (`spread::room_for`); until then it names the computers to update. A
   computer just admitted counts too, so past 16 they join one at a time,
-  each once the one before came online.
+  each once the one before came online. A 17th computer is seated only
+  when its admitter had seen 16, so had checked them: two admitted at once
+  into a fleet of 15 keep the first only, as an older build does.
+- **Mixed builds still sync.** The level rides in `Hello` as one more
+  locator, which an older build looks up and does not find, and `Done`
+  keeps its shape; levelled `Roster` and `Below` go only to a side whose
+  `Hello` said level 1, an older one getting the ids-only roster it reads
+  and nothing up. Revocations reach every computer during a rollout.
 - **A tree, not a star.** A relay lets one route hold 32 sessions, so an
   anchor followed by 31 computers would leave none for its own SSH. The
   computers, ranked, form a tree laid out as a heap with at most 16 below

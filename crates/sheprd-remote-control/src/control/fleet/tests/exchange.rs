@@ -50,11 +50,11 @@ fn messages_read_back_as_written() {
         ops: vec![vec![1, 2, 3], Vec::new()],
         last: true,
     };
-    let done = Message::Done {
-        digest: [9; 32],
-        level: 1,
-    };
-    for message in [hello, ops, done] {
+    let done = Message::Done { digest: [9; 32] };
+    let roster = Message::Roster(vec![(MemberId([3; 32]), 1)]);
+    let below = Message::Below(vec![(MemberId([4; 32]), 0)]);
+    let members = Message::Members(vec![MemberId([5; 32])]);
+    for message in [hello, ops, done, roster, below, members] {
         let frame = message.frame().unwrap();
         assert_eq!(
             u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize,
@@ -82,12 +82,13 @@ fn frames_out_of_bounds_are_refused() {
         last: false,
     };
     assert_eq!(large.encode(), Err(Error::Bounds));
-    let mut trailing = Message::Done {
+    let full = Message::Hello {
         digest: [0; 32],
         level: 1,
-    }
-    .encode()
-    .unwrap();
+        locators: vec![OpId([0; 32]); sync::MAX_LOCATORS],
+    };
+    assert_eq!(full.encode(), Err(Error::Bounds));
+    let mut trailing = Message::Done { digest: [0; 32] }.encode().unwrap();
     trailing.push(0);
     assert_eq!(Message::decode(&trailing), Err(Error::Encoding));
     let mut unsure = Message::Ops {
@@ -108,6 +109,66 @@ fn frames_out_of_bounds_are_refused() {
     assert!(Message::decode(&lying).is_err());
     assert_eq!(Message::decode(&[]), Err(Error::Encoding));
     assert_eq!(Message::decode(&[9]), Err(Error::Encoding));
+}
+
+/// A `Hello` as builds before levels write and read it: its digest, its
+/// locator count, its locators.
+fn levelless_hello(digest: [u8; 32], locators: &[OpId]) -> Vec<u8> {
+    let mut bytes = vec![1];
+    bytes.extend_from_slice(&digest);
+    bytes.push(u8::try_from(locators.len()).unwrap());
+    for locator in locators {
+        bytes.extend_from_slice(&locator.0);
+    }
+    bytes
+}
+
+#[test]
+fn builds_before_levels_still_sync() {
+    // What an older build sends reads as level 0.
+    let locators = vec![OpId([1; 32]), OpId([2; 32])];
+    assert_eq!(
+        Message::decode(&levelless_hello([7; 32], &locators)).unwrap(),
+        Message::Hello {
+            digest: [7; 32],
+            level: 0,
+            locators: locators.clone(),
+        }
+    );
+    // What this build sends is shaped as an older one reads it: the level
+    // is one more locator, naming no operation.
+    let founder = computer(1);
+    let mut log = found(&founder);
+    admit(&mut log, &founder, &computer(2));
+    let Message::Hello {
+        digest: mine,
+        locators: real,
+        ..
+    } = hello(&log)
+    else {
+        unreachable!()
+    };
+    let bytes = hello(&log).encode().unwrap();
+    assert_eq!(bytes[33], u8::try_from(real.len() + 1).unwrap());
+    assert_eq!(bytes.len(), 34 + 32 * (real.len() + 1));
+    let mark = OpId(bytes[bytes.len() - 32..].try_into().unwrap());
+    assert!(!real.contains(&mark));
+    let mut with_mark = real.clone();
+    with_mark.push(mark);
+    assert_eq!(bytes, levelless_hello(mine, &with_mark));
+    assert_eq!(log.missing_for(&[mark]).len(), log.missing_for(&[]).len());
+    // `Done` keeps its older shape, and so does the roster an older build
+    // sends, read with no levels.
+    assert_eq!(
+        Message::Done { digest: [9; 32] }.encode().unwrap().len(),
+        33
+    );
+    let mut members = vec![6, 0, 1];
+    members.extend_from_slice(&[5; 32]);
+    assert_eq!(
+        Message::decode(&members).unwrap(),
+        Message::Members(vec![MemberId([5; 32])])
+    );
 }
 
 #[test]
