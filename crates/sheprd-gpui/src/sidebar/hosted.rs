@@ -433,6 +433,16 @@ impl SheprdWindow {
                 })
             })
             .collect();
+        let workspaces = self.hosted_workspaces(cx);
+        // CI on the default branch for the Details pane's worktree, when it
+        // has that branch out; asking keeps it read.
+        let main_ci = workspaces
+            .iter()
+            .find(|row| row["focused"] == true)
+            .and_then(|row| row["local_folder"].as_str())
+            .filter(|_| self.config.features.moonframe_tools && self.details_position.visible())
+            .and_then(|folder| self.main_ci.want(folder))
+            .map(crate::chat::main_ci::json_view);
         let theme = &self.theme;
         HostedState {
             load: self.hosted_load(),
@@ -492,7 +502,8 @@ impl SheprdWindow {
                 },
                 "status_bar_visible": self.status_bar_visible,
                 "usage": self.hosted_usage(),
-            "workspaces": self.hosted_workspaces(cx),
+                "workspaces": workspaces,
+                "main_ci": main_ci,
                 "devices": self.hosted_devices(cx),
                 "device_picker": self.hosted_device_picker(),
                 "multi": self.endpoints.len() > 1,

@@ -12,7 +12,7 @@ use crate::{
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
-use sheprd_github::pull_request::{BranchChecks, Outcome};
+use sheprd_github::pull_request::Outcome;
 
 /// The glyph and hue a check's outcome shows with.
 fn mark(outcome: Option<Outcome>, hues: &Hues, muted: u32, accent: u32) -> (&'static str, u32) {
@@ -21,18 +21,6 @@ fn mark(outcome: Option<Outcome>, hues: &Hues, muted: u32, accent: u32) -> (&'st
         Some(Outcome::Failed) => ("✕", hues.red),
         Some(Outcome::Pending) => ("◌", accent),
         Some(Outcome::Skipped) | None => ("–", muted),
-    }
-}
-
-/// The header's verdict for the run.
-pub(super) fn summary(checks: &BranchChecks) -> String {
-    let [passed, failed, pending, _] = checks.counts();
-    let total = passed + failed + pending;
-    match checks.outcome() {
-        None => fl!("chat-rail-main-ci-none"),
-        Some(Outcome::Failed) => fl!("chat-rail-main-ci-failed", count = failed),
-        Some(Outcome::Pending) => fl!("chat-rail-main-ci-running", count = pending),
-        Some(_) => fl!("chat-rail-main-ci-passed", passed = passed, total = total),
     }
 }
 
@@ -155,7 +143,7 @@ impl SheprdWindow {
                 below_header: None,
                 full: (chat_section_rows(count) + 1.) * LINE,
                 step: None,
-                summary: summary(checks),
+                summary: crate::chat::main_ci::summary(checks),
                 title: fl!("chat-rail-main-ci", branch = checks.branch.clone()),
             },
             body,

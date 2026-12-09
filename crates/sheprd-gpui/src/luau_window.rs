@@ -259,8 +259,21 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
+        .or_else(|| main_ci(message))
         .or_else(|| text("usage").map(Action::Usage))
         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))
+}
+
+/// A click in the Details pane's CI block: `open_main_ci = true` opens the
+/// branch's runs, and with `check = n` (from 1, as Luau counts) that check.
+fn main_ci(message: &Data) -> Option<Action> {
+    message.get("open_main_ci").and_then(Data::as_bool)?;
+    let check = match message.get("check").and_then(Data::as_f64) {
+        Some(n) if n >= 1.0 && n.fract() == 0.0 => Some(n as usize - 1),
+        Some(_) => return None,
+        None => None,
+    };
+    Some(Action::OpenMainCi(check))
 }
 
 /// A drag of the sidebar's edge: `pointer = { sidebar_width = true }` sends

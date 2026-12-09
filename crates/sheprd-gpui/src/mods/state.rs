@@ -243,6 +243,13 @@ impl SheprdWindow {
                 })
                 .collect(),
             greptile: self.chat_greptile_mod_state(chat),
+            main_ci: chat
+                .target
+                .is_local()
+                .then(|| crate::chat::view::chat_cwd(chat))
+                .flatten()
+                .and_then(|cwd| self.main_ci.get(cwd))
+                .map(crate::chat::main_ci::mod_view),
             labels: ChatLabels {
                 plan: fl!("chat-rail-plan"),
                 pull_requests: fl!("chat-rail-pull-requests"),

@@ -5,6 +5,8 @@
 //! With the `mockup` feature, the app's pull request lookups know three of
 //! them, so their rows show titles and badge colors; the fourth, reviewed
 //! on an enterprise managed user's fork, shows as one no lookup knows.
+//! `pull-requests-ci` runs the chat in a checkout of the default branch,
+//! whose CI the rail shows above them: one check failed, one still runs.
 
 use sheprd_chat_protocol::{
     Entry, EntryId, EntryKind, PullRequest, PullRequestAction, Tool, ToolContent, ToolKind,
@@ -122,4 +124,35 @@ pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
         };
         cache.seed(input, pr, now);
     }
+}
+
+/// The checkout `pull-requests-ci` runs in, on the default branch.
+const MAIN_CHECKOUT: &str = "/projects/sheprd"; // i18n: data
+
+/// Runs the chat in [`MAIN_CHECKOUT`].
+pub(super) fn on_main(transcript: &mut Transcript) {
+    transcript.session = Some(sheprd_chat_protocol::SessionInfo {
+        can_steer: false,
+        continued: None,
+        cwd: Some(MAIN_CHECKOUT.into()),
+        id: "preview-main".into(), // i18n: data
+        title: None,
+    });
+}
+
+/// What the default branch's CI read found for [`MAIN_CHECKOUT`].
+#[cfg(feature = "mockup")]
+pub(super) fn seed_main_ci(ci: &mut crate::chat::main_ci::MainCi) {
+    use sheprd_github::pull_request::{Outcome, branch_fixture};
+    let checks = branch_fixture(
+        "main",
+        &[
+            ("Rust checks (macos-26)", Outcome::Passed), // i18n: data
+            ("Rust checks (ubuntu-24.04)", Outcome::Failed), // i18n: data
+            ("iOS build", Outcome::Pending),             // i18n: data
+            ("Android tests and APK build", Outcome::Passed), // i18n: data
+            ("Workflow Security", Outcome::Passed),      // i18n: data
+        ],
+    );
+    ci.seed(MAIN_CHECKOUT, checks);
 }
