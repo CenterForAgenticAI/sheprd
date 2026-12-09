@@ -32,6 +32,12 @@ pub enum MemoryCommand {
     Forget {
         id: i64,
     },
+    /// The chats the person started on this host in the last `hours`, with
+    /// their first prompts, newest first.
+    Recent {
+        hours: u32,
+        limit: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +53,8 @@ pub struct MemoryAdd {
 const DEFAULT_LIMIT: usize = 20;
 /// The index's default budget, about what a chat's first note carries.
 const DEFAULT_INDEX_CHARS: usize = 3000;
+/// How far back `memory recent` looks by default, as a new chat's note does.
+const DEFAULT_RECENT_HOURS: u32 = 6;
 
 fn id(args: &mut Args) -> Result<i64, CliError> {
     args.required_text("ID")?
@@ -99,7 +107,7 @@ pub(super) fn memory(args: &mut Args) -> Result<MemoryCommand, CliError> {
     let listing = || {
         if all || given.is_some() {
             return Err(CliError::InvalidValue(
-                "--all and --limit go with memory list and memory search",
+                "--all and --limit go with memory list and memory search; --limit with memory recent",
             ));
         }
         Ok(())
@@ -138,6 +146,19 @@ pub(super) fn memory(args: &mut Args) -> Result<MemoryCommand, CliError> {
             MemoryCommand::Pin {
                 id: id(args)?,
                 pinned: verb == "pin",
+            }
+        }
+        Some("recent") => {
+            if all {
+                return Err(CliError::InvalidValue(
+                    "--all goes with memory list and memory search",
+                ));
+            }
+            MemoryCommand::Recent {
+                hours: args
+                    .number("--hours", 1..=24)?
+                    .unwrap_or(DEFAULT_RECENT_HOURS),
+                limit,
             }
         }
         Some("forget") => {

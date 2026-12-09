@@ -43,12 +43,14 @@ data class FleetMember(
     val name: String,
     val kind: String = "computer",
     val active: Boolean = true,
+    @SerialName("admitted_by") val admittedBy: String? = null,
 )
 
 @Serializable
 data class FleetView(
     @SerialName("fleet_id") val fleetId: String = "",
     val members: List<FleetMember> = emptyList(),
+    val hosts: List<FleetApiHost> = emptyList(),
     val seq: Long = 0L,
 )
 
@@ -58,6 +60,19 @@ data class FleetStatus(
     val pending: Boolean = false,
     val view: FleetView? = null,
     val error: String? = null,
+    val myMemberId: String? = null,
+    val throughDevice: String? = null,
+    val throughName: String? = null,
+    val joinableDevice: String? = null,
+    val joinableName: String? = null,
+    val joinableFleetId: String? = null,
+    val joinableHostCount: Int = 0,
+    val linkedHostIds: Set<String> = emptySet(),
+    val offers: List<FleetApiHost> = emptyList(),
+    val busy: Boolean = false,
+    /** What a running add is doing now, shown on the fleet card while [busy]. */
+    val step: String? = null,
+    val offerDismissed: Boolean = false,
 ) {
     val summary: String
         get() = when {
@@ -66,6 +81,7 @@ data class FleetStatus(
                 if (n == 1) "1 member" else "$n members"
             }
             pending -> "Waiting"
+            joinableDevice != null -> "Available"
             else -> "Not joined"
         }
 

@@ -91,6 +91,10 @@ pub(crate) struct Summary {
     pub(crate) last_turn_ended_ms: Option<u64>,
     pub(crate) agent: String,
     pub(crate) usage_percent: Option<u8>,
+    /// Work the agent started that runs on past its turn, such as a
+    /// background shell ([`Transcript::still_running`]): a row keeps its
+    /// working mark until it ends.
+    pub(crate) running: usize,
 }
 
 /// When the latest turn ended: `None` when none has, or the program that
@@ -343,7 +347,10 @@ impl Chat {
                 .iter()
                 .rev()
                 .find_map(|entry| match &entry.kind {
-                    sheprd_chat_protocol::EntryKind::Agent { text } => Some(excerpt(text, 140)),
+                    sheprd_chat_protocol::EntryKind::Agent { text } => Some(excerpt(
+                        &crate::push::directives::without_next_steps(text),
+                        140,
+                    )),
                     _ => None,
                 }),
             first_prompt: first_prompt(transcript),
@@ -355,6 +362,7 @@ impl Chat {
                 .usage
                 .as_ref()
                 .map(sheprd_chat_protocol::Usage::percent),
+            running: transcript.still_running(),
         }
     }
 
@@ -444,6 +452,7 @@ impl Chat {
             since,
             version: VERSION,
             drafts: true,
+            auth: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())

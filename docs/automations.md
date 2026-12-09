@@ -143,6 +143,8 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 | `pr_check("ci_passed", { wait?, check?, timeout? })` | In a `for_each = "pr"` trigger, check the pass's pull request: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`. With `wait = "30m"` it asks GitHub again every 30 seconds while the answer is pending (checks running, mergeability unknown, no Greptile review of the commit yet); pending at the end counts as failed. It refreshes `{failed_checks}` and `{greptile_score}` for the steps after it |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent pane, herdr-core terminal, or native chat |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if it is dirty or has diverged |
+| `rail_panel { id, title, cwd?, badge?, pinned?, below_header?, body }` | Add or update a structured panel (progress bar, findings list, checklist, callout, actions, etc.) in the worktree's ACP chat right sidebar; `cwd` defaults to the current pass's worktree or repository |
+| `rail_remove(id, { cwd? })` | Remove a worktree-scoped right-sidebar panel by `id` |
 | `run("setup")`, `run("run")` | Run the setup or run script from `.herdr/worktree.toml` |
 | `sh("command")` | Run a shell command; the plan marks it as an arbitrary command |
 | `usage_check("claude", { window?, spare?, max_used? })` | Check an AI provider's plan usage on this host (below) |
@@ -292,6 +294,20 @@ Every command takes `--json`; errors are then `{"ok": false, "message": ...}`.
   logged; a timeout or `stop` ends the whole process group. `worktree`,
   `agent` and `notify` drive the host's Herdr (below); when a step needs it
   and it is not running, the daemon starts it.
+- While a run executes on a worktree (for example a `space`, `pane`, or
+  repository pass), `sheprd-automate` publishes a live step progress bar to
+  that worktree's ACP chat right sidebar and removes it once the run ends.
+  Scripts can also call `rail_panel { ... }` and `rail_remove(id)` directly
+  to publish custom progress bars or persistent panels (suppressing the
+  automatic progress bar for that pass), and any agent tab running in the
+  same worktree can add shared findings via `sheprd-rail` MCP (`scope =
+  "worktree"`) or `sheprd chat rail upsert --worktree`.
+- Each ACP chat right sidebar also includes an **Automations** section
+  showing runs attached to that tab/agent (such as runs started from the
+  composer's automations button or targeted at that pane, with live step
+  progress and Stop/Dismiss controls) alongside upcoming scheduled
+  automations that apply to the worktree or agent (sorted soonest first with
+  countdowns like `in 5 min` and a quick Run button).
 - Personal scripts have no fixed repository, so they cannot call `run(...)`
   (which executes `.herdr/worktree.toml`). When declared with `accepts`, each
   pass inherits the repository of its input item; without `accepts`, they can
@@ -321,19 +337,26 @@ Besides each script's caps, the host has its own in
 ```toml
 max_agents = 3                # agents automations may run at once
 max_tokens_per_day = 10000000 # every script together
-# terminals = "herdr-core"    # drive Herdr 2 instead of Herdr 1 (below)
+# terminals = "herdr-core"    # "herdr", "herdr-core" or "tmux" (below)
 # herdr = "/path/to/herdr"    # when not on PATH
 # herdr_session = "work"      # a Herdr session other than the default
 # herdr_core = "/path/to/herdr-core" # started when no core runs, if not on PATH
 # gh = "/path/to/gh"          # GitHub CLI for pr_agents/issue_agents, if not on PATH
 ```
 
-### Herdr 1 or Herdr 2
+### Herdr 1, Herdr 2 or tmux
 
-`terminals` chooses which Herdr runs the agents: `"herdr"` (Herdr 1, through
-the `herdr` command line) or `"herdr-core"` (Herdr 2, through its socket).
-Without it, the daemon drives Herdr 1 when `herdr` is installed and Herdr 2
-otherwise; the daemon's log says which when it starts.
+`terminals` chooses what runs the agents: `"herdr"` (Herdr 1, through the
+`herdr` command line), `"herdr-core"` (Herdr 2, through its socket) or
+`"tmux"` (Sheprd's own tmux server). Without it, the daemon follows the
+terminal backend Sheprd on the same host is set to (`terminal_backend`, or
+the older `herdr_2_terminals`, in `config-gpui.local.toml`), so scheduled
+agents land where your own do. With neither, it drives Herdr 1 when `herdr`
+is installed and Herdr 2 otherwise. The daemon reads the choice again with
+its settings, so a change applies from the next run, and its log says which
+when it starts or changes. Each step and agent keeps the one it ran on, so a
+run's page still opens an agent, and its use is still sampled, after the
+setting changes.
 
 On Herdr 2, which keeps no workspaces, `worktree` and `agent` make the
 checkout where Herdr 1 would (`~/.herdr/worktrees/REPO/BRANCH`), and `agent`
@@ -347,6 +370,16 @@ no workspace for one. `notify` shows a system notification (macOS and
 Linux; Windows needs Herdr 1). The agent counts as done once its terminal
 finishes or is removed; its tokens come from its recent session files, as
 herdr-core reports no session.
+
+On tmux, likewise without workspaces, checkouts are made the same way and
+each agent starts in a tmux session of its own with the same label. tmux
+reports nothing about a program but its name, so it cannot say when a
+terminal agent is ready for its prompt; only Sheprd chats publish their
+status there. Agent steps on tmux therefore need `mode = "chat"`: a terminal
+agent step fails before making its checkout, naming that and `terminals =
+"herdr-core"` as the ways forward, and only chats are listed and prompted by
+`agent_prompt`, `pr_agents` and `issue_agents`. A chat counts as done once
+its session ends.
 
 A run halts before an agent step that would cross the script's
 `agents_per_run`, the host's `max_agents`, or a daily token budget; a script

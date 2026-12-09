@@ -6,6 +6,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod agent_choice;
+pub mod agent_manage;
 mod catalog;
 pub mod clipboard;
 mod compat;
@@ -47,6 +48,7 @@ pub mod sessions;
 pub mod settings_files;
 pub mod ssh;
 mod surface_images;
+pub mod task_scheduler;
 pub mod terminal_attach;
 pub mod text;
 mod transport;
@@ -93,7 +95,7 @@ pub use method::Method;
 pub use options::ConnectOptions;
 #[cfg(windows)]
 pub use process::CREATE_NO_WINDOW;
-pub use process::new_command;
+pub use process::{new_command, seal_commands};
 pub use remote_host::RemoteHost;
 pub use script::{
     ScriptHost, ScriptLimits, quoted_line, run_script, run_script_command, shell_quote,

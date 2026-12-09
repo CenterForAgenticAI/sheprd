@@ -5,6 +5,7 @@ mod brief;
 mod core_routing;
 mod favorite;
 mod like;
+mod switch;
 mod unread;
 mod voice;
 use crate::{

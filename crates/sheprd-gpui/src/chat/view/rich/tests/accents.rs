@@ -176,6 +176,7 @@ fn headings_take_the_accent_and_quotes_own_a_readable_surface(cx: &mut TestAppCo
                     links: Links::new(view, "fixture", cx),
                     selection: &selection,
                     size,
+                    message: size,
                     cx,
                 };
                 let mut heading = view.rich_paragraph(

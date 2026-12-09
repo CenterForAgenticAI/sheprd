@@ -147,3 +147,33 @@ pub fn local_path() -> OsString {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+/// The daemon's own config file, resolved exactly as herdr resolves it. Every
+/// reader of those settings, the app and `sheprd-notify`, shares this answer.
+pub fn herdr_config_path(get: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    if let Some(path) = get("HERDR_CONFIG_PATH") {
+        return path.into();
+    }
+    let root = get("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            #[cfg(windows)]
+            {
+                if let Some(root) = get("APPDATA") {
+                    return PathBuf::from(root);
+                }
+                get("HOME")
+                    .or_else(|| get("USERPROFILE"))
+                    .map(PathBuf::from)
+                    .map(|home| home.join("AppData/Roaming"))
+                    .unwrap_or_else(std::env::temp_dir)
+            }
+            #[cfg(not(windows))]
+            get("HOME")
+                .map(PathBuf::from)
+                .map(|home| home.join(".config"))
+                .unwrap_or_else(std::env::temp_dir)
+        });
+    // Share production TUI settings even in a debug GUI build or SSH session.
+    root.join("herdr/config.toml")
+}

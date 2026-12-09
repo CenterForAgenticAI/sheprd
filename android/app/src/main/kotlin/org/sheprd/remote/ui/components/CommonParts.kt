@@ -4,83 +4,46 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.PriorityHigh
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.WifiOff
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.fragment.app.FragmentActivity
-import kotlinx.coroutines.launch
-import org.sheprd.model.AgentMark
-import org.sheprd.model.ChatItem
-import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
-import org.sheprd.model.Permission
-import org.sheprd.model.PermissionKind
-import org.sheprd.model.PermissionOption
 import org.sheprd.remote.data.MachineLinkState
-import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.theme.SheprdColors
 import kotlin.math.abs
 
@@ -97,179 +60,6 @@ fun openWebLink(context: Context, url: String, opening: LinkOpening) {
     }
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-}
-
-/** Brand-colored agent avatar tile with corner status badge (matching iOS `AgentIcon` + `StatusMark`). */
-@Composable
-fun AgentBadgeIcon(
-    agent: String?,
-    status: Home.AgentStatus,
-    asking: Boolean = false,
-    size: Dp = 36.dp,
-) {
-    val mark = AgentMark.named(agent)
-    val tileColor = when (mark) {
-        "claude" -> SheprdColors.AgentClaude
-        "codex" -> SheprdColors.AgentCodex
-        "gemini" -> SheprdColors.AgentGemini
-        "copilot" -> SheprdColors.AgentCopilot
-        else -> MaterialTheme.colorScheme.secondaryContainer
-    }
-    val inkColor = if (mark in setOf("claude", "codex", "gemini", "copilot")) Color.White
-    else MaterialTheme.colorScheme.onSecondaryContainer
-
-    val shownStatus = if (asking) Home.AgentStatus.BLOCKED else status
-
-    Box(modifier = Modifier.size(size)) {
-        Box(
-            modifier = Modifier
-                .size(size)
-                .clip(RoundedCornerShape(size * 0.30f))
-                .background(tileColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = mark.first().uppercase(),
-                color = inkColor,
-                fontWeight = FontWeight.Bold,
-                fontSize = (size.value * 0.44f).sp,
-            )
-        }
-        if (shownStatus == Home.AgentStatus.BLOCKED || shownStatus == Home.AgentStatus.WORKING || shownStatus == Home.AgentStatus.DONE) {
-            val badgeColor = SheprdColors.statusColor(shownStatus)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 3.dp, y = 3.dp)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(2.dp)
-                    .clip(CircleShape)
-                    .background(badgeColor),
-                contentAlignment = Alignment.Center,
-            ) {
-                val icon = when (shownStatus) {
-                    Home.AgentStatus.BLOCKED -> Icons.Default.PriorityHigh
-                    Home.AgentStatus.WORKING -> Icons.Default.MoreHoriz
-                    else -> Icons.Default.Check
-                }
-                Icon(icon, contentDescription = shownStatus.label, tint = Color.White, modifier = Modifier.size(10.dp))
-            }
-        }
-    }
-}
-
-/** Synchronized 900ms working orbit arc matching Sheprd desktop and iOS. */
-@Composable
-fun WorkingOrbit(
-    color: Color = SheprdColors.StatusWorking,
-    size: Dp = 12.dp,
-) {
-    val transition = rememberInfiniteTransition(label = "orbit")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-        label = "angle",
-    )
-    Canvas(modifier = Modifier.size(size)) {
-        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(color = color.copy(alpha = 0.28f), style = stroke)
-        drawArc(color = color, startAngle = -90f + angle, sweepAngle = 90f, useCenter = false, style = stroke)
-    }
-}
-
-@Composable
-fun WorkspaceStatusMark(workspace: Home.Workspace) {
-    when {
-        workspace.asking || workspace.status == Home.AgentStatus.BLOCKED ->
-            Box(Modifier.size(10.dp).clip(CircleShape).background(SheprdColors.StatusBlocked))
-        workspace.status == Home.AgentStatus.WORKING ->
-            WorkingOrbit(size = 11.dp)
-        workspace.status == Home.AgentStatus.DONE ->
-            Box(Modifier.size(10.dp).clip(CircleShape).background(SheprdColors.StatusDone))
-        workspace.status == Home.AgentStatus.IDLE ->
-            Box(Modifier.size(10.dp).border(1.5.dp, SheprdColors.StatusIdle, CircleShape))
-        else ->
-            Box(Modifier.size(10.dp).border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
-    }
-}
-
-@Composable
-fun RepositoryAvatar(label: String, size: Dp = 24.dp) {
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.30f))
-            .background(SheprdColors.repoTint(label)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label.firstOrNull()?.uppercase() ?: "?",
-            color = Color.White,
-            fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.52f).sp,
-        )
-    }
-}
-
-@Composable
-fun PullRequestPill(pr: Home.PullRequest) {
-    val color = SheprdColors.prToneColor(pr.tone)
-    Surface(
-        color = color.copy(alpha = 0.16f),
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            text = "#${pr.number}",
-            color = color,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
-
-@Composable
-fun UnopenedPrPill(commits: Int) {
-    val color = SheprdColors.PrWaiting
-    Surface(color = color.copy(alpha = 0.16f), shape = RoundedCornerShape(50)) {
-        Text(
-            text = "+PR ($commits)",
-            color = color,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
-
-@Composable
-fun UncommittedMark() {
-    val color = SheprdColors.PrWaiting
-    Box(
-        modifier = Modifier
-            .size(20.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(color.copy(alpha = 0.16f))
-            .border(1.dp, color.copy(alpha = 0.55f), RoundedCornerShape(6.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Icons.Default.Edit, contentDescription = "Uncommitted changes", tint = color, modifier = Modifier.size(11.dp))
-    }
-}
-
-@Composable
-fun TagPill(tag: String) {
-    val tint = SheprdColors.repoTint(tag)
-    Surface(color = tint.copy(alpha = 0.15f), shape = RoundedCornerShape(50)) {
-        Text(
-            text = tag,
-            color = tint,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            maxLines = 1,
-        )
     }
 }
 
@@ -340,176 +130,65 @@ fun ContextRing(percent: Int, onClick: () -> Unit) {
     }
 }
 
-/** Inline permission card on Home & Chat allowing one-tap approval (with BiometricPrompt for `allow_always`). */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Styled location metadata (`host · workspace`) shared across agent rows and answer cards:
+ * - Host computer name in muted *italic* so it reads as quiet context.
+ * - Workspace title in crisp Medium weight (or merged purple once its PR has merged).
+ */
 @Composable
-fun AnswerCard(
-    item: ChatItem,
-    question: Permission,
-    activity: FragmentActivity?,
-    onOpenChat: () -> Unit,
-    onAnswer: suspend (PermissionOption) -> String?,
-    onAnswerQuestion: suspend (List<String>) -> String? = { "This question cannot be answered here." },
+fun PlaceLabel(
+    computerName: String?,
+    workspaceLabel: String?,
+    workspaceMerged: Boolean = false,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.labelMedium,
 ) {
-    val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var chosenOptions by remember(question.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var customAnswer by remember(question.id) { mutableStateOf("") }
+    val hostColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    val sepColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    val workspaceColor = if (workspaceMerged) {
+        SheprdColors.PrMerged
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
+    }
+    val hasHost = !computerName.isNullOrBlank()
+    val hasWorkspace = !workspaceLabel.isNullOrBlank()
+    if (!hasHost && !hasWorkspace) return
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.30f)),
-        border = BorderStroke(1.dp, SheprdColors.StatusBlocked.copy(alpha = 0.40f)),
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenChat),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+    val annotated = buildAnnotatedString {
+        if (hasHost) {
+            withStyle(
+                SpanStyle(
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Normal,
+                    color = hostColor,
+                ),
             ) {
-                AgentBadgeIcon(agent = item.chat.agent, status = Home.AgentStatus.BLOCKED, asking = true, size = 32.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        item.chat.title.ifBlank { item.chat.agent ?: "Agent" },
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "${item.computer.name} · ${item.workspace.label}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
+                append(computerName)
             }
-
-            val tags = item.workspace.rowLabels(item.chat.labels)
-            if (tags.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    tags.forEach { TagPill(it) }
-                }
+        }
+        if (hasHost && hasWorkspace) {
+            withStyle(SpanStyle(color = sepColor)) {
+                append(" · ")
             }
-
-            val asked = question.question
-            if (asked != null) {
-                asked.header?.takeIf { it.isNotBlank() }?.let { hdr ->
-                    Text(hdr, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                Text(
-                    text = asked.text.ifBlank { question.title },
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    modifier = Modifier.clickable(onClick = onOpenChat),
-                )
-                if (asked.options.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        asked.options.forEach { opt ->
-                            val selected = opt.label in chosenOptions
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    chosenOptions = if (asked.multiple) {
-                                        if (selected) chosenOptions - opt.label else chosenOptions + opt.label
-                                    } else {
-                                        if (selected) emptySet() else setOf(opt.label)
-                                    }
-                                },
-                                label = {
-                                    Column {
-                                        Text(opt.label, maxLines = 2)
-                                        opt.description?.takeIf { it.isNotBlank() }?.let { desc ->
-                                            Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = customAnswer,
-                    onValueChange = { customAnswer = it },
-                    label = { Text(if (asked.options.isEmpty()) "Your answer" else "Or type your own answer") },
-                    singleLine = false,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val readyAnswers = asked.answers(chosenOptions, customAnswer)
-                Button(
-                    enabled = !sending && readyAnswers.isNotEmpty(),
-                    onClick = {
-                        sending = true
-                        problem = null
-                        scope.launch {
-                            problem = onAnswerQuestion(readyAnswers)
-                            sending = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SheprdColors.StatusBlocked),
-                ) {
-                    Text(if (sending) "Sending…" else "Send Answer")
-                }
-            } else {
-                Text(
-                    text = question.title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    modifier = Modifier.clickable(onClick = onOpenChat),
-                )
-
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    question.options.forEach { opt ->
-                        val onClickOpt = {
-                            if (!sending) {
-                                sending = true
-                                problem = null
-                                scope.launch {
-                                    val needsAuth = opt.kind == PermissionKind.ALLOW_ALWAYS || opt.kind == PermissionKind.REJECT_ALWAYS
-                                    val allowed = if (needsAuth) {
-                                        if (activity == null) {
-                                            problem = "Device authentication is required for permanent approvals."
-                                            false
-                                        } else {
-                                            val unavailable = BiometricGuard.availabilityMessage(activity)
-                                            if (unavailable != null) {
-                                                problem = unavailable
-                                                false
-                                            } else {
-                                                BiometricGuard.confirm(
-                                                    activity = activity,
-                                                    title = if (opt.kind == PermissionKind.ALLOW_ALWAYS) "Always allow?" else "Always deny?",
-                                                    subtitle = "Confirm to apply \"${opt.name}\" for \"${question.title}\".",
-                                                )
-                                            }
-                                        }
-                                    } else true
-                                    if (allowed) {
-                                        problem = onAnswer(opt)
-                                    }
-                                    sending = false
-                                }
-                            }
-                        }
-                        if (opt.kind == PermissionKind.ALLOW_ONCE) {
-                            Button(
-                                onClick = onClickOpt,
-                                enabled = !sending,
-                                colors = ButtonDefaults.buttonColors(containerColor = SheprdColors.StatusBlocked),
-                            ) { Text(opt.name, maxLines = 1) }
-                        } else {
-                            FilledTonalButton(onClick = onClickOpt, enabled = !sending) {
-                                Text(opt.name, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-            if (problem != null) {
-                Text(problem!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        if (hasWorkspace) {
+            withStyle(
+                SpanStyle(
+                    fontWeight = FontWeight.Medium,
+                    color = workspaceColor,
+                ),
+            ) {
+                append(workspaceLabel)
             }
         }
     }
+    Text(
+        text = annotated,
+        style = style,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
 }
 
 fun relativeTimeLabel(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {

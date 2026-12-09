@@ -239,13 +239,15 @@ impl SheprdWindow {
             }
         }
         let connected = self.github_auth().connected();
-        let mut changed = self.menu.github.poll();
+        // The quota's counts show only on the GitHub page.
+        let quota = self.menu.page == Some(super::Page::GitHub);
+        let mut changed = self.menu.github.poll_showing_quota(quota);
         changed |= self.menu.pr_cache.poll_countdown(now);
         for auth in self.menu.github_hosts.values_mut() {
-            changed |= auth.poll();
+            changed |= auth.poll_showing_quota(quota);
         }
         for account in &mut self.menu.github_accounts {
-            changed |= account.auth.poll();
+            changed |= account.auth.poll_showing_quota(quota);
         }
         let menu = &mut self.menu;
         let avatars = std::iter::once(&menu.github)
@@ -337,7 +339,10 @@ impl SheprdWindow {
             }
             Action::Copy => {
                 if let Some(code) = self.github_auth_mut().copy_code() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.to_owned()));
+                    crate::window::clipboard::write::write_item(
+                        ClipboardItem::new_string(code.to_owned()),
+                        cx,
+                    );
                 }
             }
             Action::Open => cx.open_url(crate::github::VERIFY_URL),

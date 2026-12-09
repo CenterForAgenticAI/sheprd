@@ -18,6 +18,10 @@ sidebar-host-paused = paused
 # they all are; its tooltip and its name for screen readers.
 sidebar-collapse-all-hosts = Collapse all hosts
 sidebar-expand-all-hosts = Expand all hosts
+# The heading's button that pauses every saved remote host (leaving Local
+# connected), or resumes them all when every one of them is already paused.
+sidebar-pause-all-but-local = Pause all but local
+sidebar-resume-all-remote = Resume all remote hosts
 # Shown in place of the agents list when it is empty.
 sidebar-no-agents = no agents
 sidebar-no-matching-agents = no matching agents
@@ -134,3 +138,10 @@ sidebar-agent-watching = { $count ->
 # Hovering the lock mark on a workspace row that comes from the Herdr desktop
 # app's read-only document.
 sidebar-herdr-app-read-only-hint = Owned by the Herdr app (read-only). Open new tabs and splits there.
+
+# The pulse in a workspace row's status slot while a chat in it runs a
+# monitor, as the chat's right rail lists them under Monitors.
+sidebar-monitors-running = { $count ->
+    [one] A monitor is running
+   *[other] { $count } monitors are running
+}

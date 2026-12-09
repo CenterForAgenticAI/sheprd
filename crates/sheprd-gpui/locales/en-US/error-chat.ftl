@@ -28,7 +28,8 @@ error-chat-version = the chat program speaks protocol version { $version }
 
 # $agent is an agent's name, such as Claude Code.
 error-chat-start-agent-missing = { $agent } is not installed on this host
-error-chat-start-brief-remote = a brief can only start a chat on this machine
+error-chat-start-brief-host = the brief is not on the chat's host
+error-chat-start-brief-unsupported = this computer's sheprd-acp predates briefs; update Sheprd to start a chat with one
 error-chat-start-resume-remote = a session can only be resumed on this machine
 error-chat-start-resume-starting = a chat for this session is still starting
 error-chat-start-disabled = ACP chats are off in Settings
@@ -58,6 +59,7 @@ error-chat-convert-no-agent = the pane runs no agent
 error-chat-convert-no-core-session = No verified session is available for { $agent }; install its Sheprd session integration and restart the agent
 error-chat-convert-no-home = no home folder to find the agent's session in
 error-chat-convert-core = herdr-core: { $error }
+error-chat-convert-tmux = tmux: { $error }
 # $command is the agent's name as the `herdr` command takes it, such as claude.
 error-chat-convert-no-session = Herdr reports no session for { $agent } in this pane; run `herdr integration install { $command }`, then restart the agent
 error-chat-convert-no-shell = { $agent } is the terminal's own program, with no shell to start its chat in
@@ -107,6 +109,8 @@ error-chat-rejection-agent-fixed = the chat's agent cannot change while it is wo
 error-chat-rejection-agent-missing = that agent is not installed where the chat runs
 error-chat-rejection-invalid-pull-request = that is not a GitHub pull request address, such as https://github.com/OWNER/REPO/pull/7
 error-chat-rejection-too-many-pull-requests = the chat already lists { $count } pull requests
+error-chat-rejection-invalid-rail-panel = the right-sidebar panel is invalid or exceeds size and component limits
+error-chat-rejection-too-many-rail-panels = the chat already keeps { $count } right-sidebar panels
 # $count is the most files one prompt takes.
 error-chat-rejection-too-many-attachments = a prompt takes at most { $count } files
 error-chat-rejection-queue-full = too many prompts are waiting; wait for the turn to end

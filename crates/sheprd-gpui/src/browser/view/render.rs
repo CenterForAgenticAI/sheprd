@@ -53,6 +53,7 @@ impl SheprdWindow {
                     (_, Some(Location::Code { .. })) => "icons/code.svg",
                     (_, Some(Location::Orchestrator { .. })) => "icons/pulse.svg",
                     (_, Some(Location::Devices)) => "icons/devices.svg",
+                    (_, Some(Location::DemoJournal)) => "icons/pulse.svg",
                     (_, Some(Location::CoreTerminal { .. })) => "icons/terminal.svg",
                     (_, Some(Location::Machine { .. })) => "icons/computer.svg",
                     _ => GLOBE,
@@ -172,8 +173,18 @@ impl SheprdWindow {
             Some(Location::Web { url }) => Some(url.clone()),
             _ => None,
         };
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let external_local = match &tab.location {
+            Some(Location::Local { file }) => {
+                Some((file.clone(), tab.scope.clone(), tab.origin.clone()))
+            }
+            _ => None,
+        };
         #[cfg(any(target_os = "macos", windows))]
-        let (annotate_button, panel) = {
+        let external_enabled = external.is_some();
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let external_enabled = external.is_some() || external_local.is_some();
+        let (annotate_button, panel) = if crate::browser::embedded() {
             let annotating = self.browser.annotations.armed(id);
             // The panel slides open and closed beside the page: its content
             // keeps its width and the edge moves.
@@ -191,9 +202,9 @@ impl SheprdWindow {
                     .into_any_element()
             });
             let button = {
-                // Annotating needs the page itself, so a blank tab or a
-                // build without pages has nothing to annotate.
-                let enabled = loaded && crate::browser::EMBEDDED;
+                // Annotating needs the page itself, so a blank tab has nothing
+                // to annotate.
+                let enabled = loaded && crate::browser::embedded();
                 let color = if annotating {
                     self.theme.text_on(self.theme.primary_wash())
                 } else if enabled {
@@ -232,19 +243,15 @@ impl SheprdWindow {
                     })
             };
             (Some(button), panel)
+        } else {
+            (None, None)
         };
-        // Linux builds show no pages, so there is nothing to annotate.
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let (annotate_button, panel): (Option<Stateful<Div>>, Option<AnyElement>) = (None, None);
-        #[cfg(any(target_os = "macos", windows))]
         let page = self.browser.pages.element(id);
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let page: Option<AnyView> = None;
         let failure = self.browser.failed.get(&id).cloned();
         let placeholder: SharedString = match (&failure, loaded) {
             (Some(message), _) => fl!("browser-page-failed", error = message.to_string()).into(),
             (None, false) => fl!("browser-page-empty").into(),
-            (None, true) if !crate::browser::EMBEDDED => fl!("browser-page-unsupported").into(),
+            (None, true) if !crate::browser::embedded() => fl!("browser-page-unsupported").into(),
             (None, true) => fl!("browser-page-loading").into(),
         };
         let toolbar = div()
@@ -266,10 +273,7 @@ impl SheprdWindow {
                 loaded,
                 cx,
                 move |this, _, _| {
-                    #[cfg(any(target_os = "macos", windows))]
                     this.browser.pages.back(id);
-                    #[cfg(not(any(target_os = "macos", windows)))]
-                    let _ = this;
                 },
             ))
             .child(self.toolbar_button(
@@ -279,10 +283,7 @@ impl SheprdWindow {
                 loaded,
                 cx,
                 move |this, _, _| {
-                    #[cfg(any(target_os = "macos", windows))]
                     this.browser.pages.forward(id);
-                    #[cfg(not(any(target_os = "macos", windows)))]
-                    let _ = this;
                 },
             ))
             .child(self.toolbar_button(
@@ -292,10 +293,7 @@ impl SheprdWindow {
                 loaded,
                 cx,
                 move |this, _, _| {
-                    #[cfg(any(target_os = "macos", windows))]
                     this.browser.pages.reload(id);
-                    #[cfg(not(any(target_os = "macos", windows)))]
-                    let _ = this;
                 },
             ))
             .child(
@@ -336,12 +334,40 @@ impl SheprdWindow {
                 slot,
                 "browser-external",
                 "icons/external.svg",
-                external.is_some(),
+                external_enabled,
                 cx,
-                move |_, _, cx| {
+                move |this, window, cx| {
                     if let Some(url) = &external {
                         cx.open_url(url.as_str());
+                        return;
                     }
+                    #[cfg(not(any(target_os = "macos", windows)))]
+                    if let Some((file, scope, origin)) = &external_local {
+                        let page = crate::browser::loopback::ServedPage {
+                            file: file.clone(),
+                            recipient: origin.clone().map(|pane_id| crate::browser::FeedbackKey {
+                                scope: scope.clone(),
+                                pane_id,
+                            }),
+                            daemon: None,
+                            window: Some(window.window_handle().window_id().as_u64()),
+                        };
+                        let theme = this.theme.clone();
+                        let url = {
+                            let loopback =
+                                cx.default_global::<crate::browser::loopback::Loopback>();
+                            loopback.set_theme(&theme);
+                            loopback.register(page)
+                        };
+                        match url {
+                            Ok(url) => cx.open_url(&url),
+                            Err(error) => {
+                                tracing::warn!(%error, "Could not serve local page over loopback");
+                            }
+                        }
+                    }
+                    #[cfg(any(target_os = "macos", windows))]
+                    let _ = (this, window);
                 },
             ));
         let content = match (page, &failure, tab.place.editor()) {
@@ -492,8 +518,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         Store::update(cx, |store| store.visited(id, Some(location.clone()), None));
-        #[cfg(any(target_os = "macos", windows))]
-        {
+        if crate::browser::embedded() {
             // A page still being built goes there once built.
             self.browser.pages.load(id, &location);
             self.browser.pages.focus(id);

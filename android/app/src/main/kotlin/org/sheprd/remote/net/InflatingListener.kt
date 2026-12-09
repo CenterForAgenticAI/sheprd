@@ -1,5 +1,6 @@
 package org.sheprd.remote.net
 
+import android.util.Log
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -24,6 +25,7 @@ internal class InflatingListener(private val listener: WebSocketListener) : WebS
         val text = try {
             inflater.inflate(bytes.toByteArray())
         } catch (e: DataFormatException) {
+            Log.w("SheprdLive", "Failed to inflate binary live frame (${bytes.size} bytes): ${e.message}")
             webSocket.cancel()
             return
         }

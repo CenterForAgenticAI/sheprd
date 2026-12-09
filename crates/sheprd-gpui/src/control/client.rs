@@ -4,6 +4,7 @@
 mod app;
 mod browser;
 mod chat;
+mod display;
 mod events;
 mod fleet;
 mod help;
@@ -19,11 +20,14 @@ mod open;
 mod phone;
 mod remote;
 mod settings;
+mod share;
+mod spaces;
 mod tabs;
 mod work;
 
 #[cfg(feature = "mockup")]
 pub(crate) use notes::send_notes;
+pub(super) use open::directory as open_directory;
 
 use super::{
     ErrorCode,
@@ -274,8 +278,9 @@ fn send(request: &Request) -> crate::Result<Response> {
     Ok(socket::call(&path, &relayed)?)
 }
 
-/// Hands a `herdr-gpui://` link to the running app; what it did, for a
-/// person. [`crate::control::Error::Unavailable`] means no app is running.
+/// Hands a `sheprd://` (or legacy `herdr-gpui://`) link to the running app;
+/// what it did, for a person. [`crate::control::Error::Unavailable`] means no
+/// app is running.
 pub(crate) fn send_link(link: &crate::link::Link) -> crate::Result<String> {
     hand_off(&Request::Link(Call {
         caller: Caller::default(),
@@ -286,13 +291,13 @@ pub(crate) fn send_link(link: &crate::link::Link) -> crate::Result<String> {
 /// Brings the running app's window forward, for a plain launch while it
 /// runs; what it did, for a person. [`crate::control::Error::Unavailable`]
 /// means no app is running.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn send_focus() -> crate::Result<String> {
     hand_off(&focus_request())
 }
 
 /// `app focus` for no workspace in particular: the frontmost window.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 fn focus_request() -> Request {
     Request::App(Call {
         caller: Caller::default(),
@@ -353,6 +358,9 @@ pub(crate) fn status(error: &crate::Error) -> u8 {
         crate::Error::LinkInput(crate::control::link_input::Error::Read(_)) => exit::REFUSED,
         crate::Error::LinkInput(_) => exit::USAGE,
         crate::Error::Control(crate::control::Error::Unavailable { .. }) => exit::NOT_RUNNING,
+        // No demo to stop or read is nothing yet, not Sheprd missing.
+        crate::Error::Demo(crate::demo::Error::NotRunning) => exit::NOTHING,
+        crate::Error::Demo(crate::demo::Error::Unsupported) => exit::UNSUPPORTED,
         crate::Error::ChatPullRequests(error) => chat_pull_requests_status(error),
         // A file that could not be read is a failure; a brief that is not
         // one is the caller's to fix.
@@ -388,7 +396,9 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
         | Error::Rejected(Rejection::InvalidPullRequest) => exit::USAGE,
         Error::Connect(_) => exit::NOT_RUNNING,
         Error::Timeout => exit::TIMEOUT,
-        Error::Rejected(Rejection::Unsupported) => exit::UNSUPPORTED,
+        Error::Rejected(
+            Rejection::Unsupported | Rejection::AgentMissing | Rejection::AgentFixed,
+        ) => exit::UNSUPPORTED,
         Error::Closed
         | Error::Io(_)
         | Error::NoEndpointDir
@@ -575,6 +585,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),
         ControlCommand::Worktree(command) => work::worktree(command, context),
+        ControlCommand::Space(command) => spaces::space(command, context),
         ControlCommand::Progress(command) => work::progress(command, context),
         ControlCommand::Feedback { wait } => browser::feedback(wait, context),
         ControlCommand::Checkpoint(command) => work::checkpoint(command, context),
@@ -590,14 +601,17 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Processes { pane, terminal } => {
             local::processes(pane.as_deref(), terminal.as_deref())
         }
+        ControlCommand::Notifications => local::notifications(),
         ControlCommand::Usage => hosts::usage(context),
         ControlCommand::UsagePick => hosts::usage_pick(context),
         ControlCommand::System => hosts::system(context),
+        ControlCommand::Capacity { range } => hosts::capacity(context, range),
         ControlCommand::Security(command) => hosts::security(command, context),
         ControlCommand::Automation(command) => hosts::automation(command, context),
         ControlCommand::Remote(command) => remote::remote(command, context),
         ControlCommand::Fleet(command) => fleet::fleet(command, context),
         ControlCommand::Phone(command) => phone::phone(command, context),
+        ControlCommand::Share(command) => share::run(command, context),
         ControlCommand::Mod(command) => mods::run(command, context),
         ControlCommand::Modal(command) => modal::run(command, context),
         ControlCommand::Search {
@@ -621,6 +635,8 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         } => events::events(after, follow, wait, kinds, context),
         ControlCommand::Wait { what, timeout } => events::wait(what, timeout, context),
         ControlCommand::Logs { path, lines } => local::logs(path, lines),
+        ControlCommand::Demo(command) => local::demo(command),
+        ControlCommand::Display(command) => display::display(command, context),
         ControlCommand::Update(command) => settings::update(command, context),
         ControlCommand::Diagnostics { output } => local::diagnostics(&output),
         ControlCommand::Integrations(command) => settings::integrations(command, context),

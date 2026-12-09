@@ -13,15 +13,18 @@ mod fleet;
 mod fleet_joins;
 mod github;
 mod idle;
+mod name;
 mod presence_verb;
 mod push_relay;
 mod push_relay_revoke;
 mod push_status;
 mod push_status_verb;
 mod relay_enroll;
+mod relay_info_verb;
 mod relay_options;
 mod shutdown;
 mod test_push;
+mod watchdog;
 
 fn args(list: &[&str]) -> Vec<OsString> {
     std::iter::once("herdr-remote-control")

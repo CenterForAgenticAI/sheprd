@@ -135,7 +135,7 @@ pub(crate) fn home(lists: &Lists<'_>) -> Markup {
                                     @if summary.questions > 0 {
                                         span class="pill-amber" { "Answer" }
                                     }
-                                    (status_mark(chat.status, lists.indicators))
+                                    (status_mark(chat.status.while_running(summary.running), lists.indicators))
                                     span class="text-faint" { (icons::chevron_right(18)) }
                                 }))
                             }
@@ -215,7 +215,7 @@ pub(crate) fn board(lists: &Lists<'_>) -> Markup {
             let summary = lists.summary(&chat.pane);
             let group = if summary.questions > 0 {
                 &mut needs
-            } else if summary.status == Status::Working {
+            } else if summary.status == Status::Working || summary.running > 0 {
                 &mut working
             } else {
                 &mut rest
@@ -247,7 +247,7 @@ pub(crate) fn board(lists: &Lists<'_>) -> Markup {
                                         }
                                     }
                                 }
-                                (status_mark(chat.status, lists.indicators))
+                                (status_mark(chat.status.while_running(summary.running), lists.indicators))
                                 span class="text-faint" { (icons::chevron_right(18)) }
                             }))
                         }

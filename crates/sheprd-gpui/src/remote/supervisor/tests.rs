@@ -2,12 +2,54 @@ use super::*;
 use gpui::TestAppContext;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+impl Supervisor {
+    /// A supervisor whose service is in line with `config` and that asks
+    /// `send`, as tests use.
+    pub(crate) fn fixture(cx: &mut App, config: RemoteConfig, send: Send) {
+        cx.set_global(Self {
+            address: Some(PathBuf::from("remote-control.sock")),
+            synced: Some(config.clone()),
+            config,
+            loaded: true,
+            check_approval: || Approval::Lasting,
+            reconcile: |_, _| Ok(Outcome::Unchanged),
+            restart: |_| Ok(Outcome::Started),
+            send,
+            ..Self::default()
+        });
+    }
+
+    /// Takes settings as the config watcher would, as tests outside this
+    /// module do.
+    pub(crate) fn apply_config_for_tests(cx: &mut App, config: RemoteConfig) {
+        Self::apply_config(cx, config);
+    }
+
+    /// Replaces the restart, as tests outside this module do.
+    pub(crate) fn set_restart_for_tests(&mut self, restart: Restart) {
+        self.restart = restart;
+    }
+
+    /// Takes a firewall check's answer, as tests outside this module do.
+    pub(crate) fn set_approval_for_tests(cx: &mut App, approval: Approval) {
+        cx.global_mut::<Self>().approval = approval;
+    }
+
+    /// Takes a status and device list as a poll would have.
+    pub(crate) fn set_health(cx: &mut App, health: Health, devices: Option<Vec<Device>>) {
+        let supervisor = cx.global_mut::<Self>();
+        supervisor.health = health;
+        supervisor.devices = devices;
+    }
+}
+
 pub(super) fn status(connected: usize) -> Status {
     Status {
         boot_id: String::new(),
         address_details: Default::default(),
         version: "dev".into(),
         port: 7443,
+        port_held_by: None,
         addresses: vec!["https://192.168.1.20:7443".into()],
         fingerprint: "5F:2A".into(),
         computer: String::new(),
@@ -224,6 +266,7 @@ fn a_failed_change_waits_for_retry(cx: &mut TestAppContext) {
 mod changes;
 mod firewall;
 mod github;
+mod heal;
 mod host_push;
 mod indicators;
 mod push_status;

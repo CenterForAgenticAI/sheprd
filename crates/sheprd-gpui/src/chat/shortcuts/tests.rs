@@ -6,6 +6,8 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         id: id.into(),
         title: title.into(),
         text: text.into(),
+        uses: 0,
+        pinned: false,
     }
 }
 
@@ -128,4 +130,22 @@ fn resume_comes_after_the_agents_commands_and_replaces_its_own() {
             .iter()
             .all(|row| *row != Completion::Resume)
     );
+}
+
+#[test]
+fn the_reserved_issue_prompt_is_never_offered() {
+    use sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID;
+    let shortcuts = [
+        shortcut(ISSUE_PROMPT_ID, "Issue worktree prompt", "Work on {url}"),
+        shortcut("a", "Carry on", "Please continue"),
+    ];
+    let transcript = transcript(&[]);
+    assert_eq!(
+        completions(&shortcuts, &transcript, "/", false),
+        [Completion::Shortcut(&shortcuts[1])]
+    );
+    assert!(completions(&shortcuts, &transcript, "/issue", false).is_empty());
+    let ids: Vec<_> = found(&shortcuts, "").map(|own| own.id.as_str()).collect();
+    assert_eq!(ids, ["a"]);
+    assert_eq!(found(&shortcuts, "worktree").count(), 0);
 }

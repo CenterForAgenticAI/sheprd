@@ -10,7 +10,7 @@ use {
     futures_lite::future::or,
     moonframe::{
         Data, Handle, HostView, Moonframe, Native, ViewInit,
-        gpui_kit::{prelude::*, *},
+        gpui_kit::{component::window_paddings, prelude::*, *},
     },
     serde_json::Value,
     std::{
@@ -132,6 +132,7 @@ impl Native for Bridge {
 #[derive(Clone)]
 struct Feeds {
     details_scope: details::Scope,
+    device_load: Feed,
     load: Feed,
     main: Feed,
     theme: Feed,
@@ -140,6 +141,7 @@ struct Feeds {
 /// What each of [`Feeds`] last took.
 #[derive(Default)]
 struct Published {
+    device_load: Option<Value>,
     load: Option<Value>,
     main: Option<Value>,
     theme: Option<Value>,
@@ -159,10 +161,13 @@ impl Feeds {
         if let Ok(mut current) = self.details_scope.lock() {
             *current = scope.map(str::to_owned);
         }
+        let device_load = self
+            .device_load
+            .offer(&mut last.device_load, state.device_load);
         let load = self.load.offer(&mut last.load, state.load);
         let main = self.main.offer(&mut last.main, state.main);
         let theme = self.theme.offer(&mut last.theme, state.theme);
-        load && main && theme
+        device_load && load && main && theme
     }
 }
 
@@ -387,6 +392,7 @@ pub(crate) fn run() -> ExitCode {
     let details = details::Details::default();
     let feeds = Feeds {
         details_scope: details.scope.clone(),
+        device_load: Feed::new(wake.clone()),
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
@@ -395,7 +401,11 @@ pub(crate) fn run() -> ExitCode {
         actions,
         feed: feeds.main.clone(),
     };
-    let (load, theme) = (feeds.load.clone(), feeds.theme.clone());
+    let (device_load, load, theme) = (
+        feeds.device_load.clone(),
+        feeds.load.clone(),
+        feeds.theme.clone(),
+    );
     let shared = Rc::new(RefCell::new(Shared {
         actions: received,
         feeds,
@@ -433,6 +443,7 @@ pub(crate) fn run() -> ExitCode {
         .log_layer(crate::embed::log_layer())
         .native("sheprd", move || bridge.clone())
         .native("sheprd_details", move || details.clone())
+        .native("sheprd_device_load", move || device_load.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("sheprd", move |init: &ViewInit, window, cx| {
@@ -474,6 +485,7 @@ impl SheprdRegion {
             Some("devices") => Some(Region::Devices),
             Some("full_header") => Some(Region::FullHeader),
             Some("header") => Some(Region::Header),
+            Some("menu_bar") => Some(Region::MenuBar),
             Some("sidebar") => Some(Region::Sidebar),
             Some("sidebar_title") => Some(Region::SidebarTitle),
             Some("status") => Some(Region::StatusBar),
@@ -500,9 +512,11 @@ impl SheprdRegion {
                         ("devices", f64::from(sizes.devices).into()),
                         ("full_header", sizes.full_header.into()),
                         ("header", f64::from(sizes.header).into()),
+                        ("header_right", f64::from(sizes.header_right).into()),
                         ("header_top", f64::from(sizes.header_top).into()),
                         ("height", f64::from(sizes.height).into()),
                         ("left", f64::from(sizes.left).into()),
+                        ("menu_bar", f64::from(sizes.menu_bar).into()),
                         ("sidebar_region", sizes.sidebar_region.into()),
                         ("zen", sizes.zen.into()),
                         ("sidebar_title", f64::from(sizes.sidebar_title).into()),
@@ -520,7 +534,7 @@ impl SheprdRegion {
         });
         let overlay = region.is_none().then(|| host.region(Region::Overlay, cx));
         let focus = match region {
-            None => keep_terminal_focus(host.focus_handle(cx), window, cx),
+            None => keep_terminal_focus(host.clone(), window, cx),
             Some(_) => Vec::new(),
         };
         if region.is_none() {
@@ -551,37 +565,46 @@ impl SheprdRegion {
 /// would leave typing going nowhere until the terminal is clicked. A field
 /// in the layout, or one of Sheprd's own, has a focus of its own that does
 /// not contain the terminals, and keeps the keyboard.
-fn keep_terminal_focus(
-    terminal: FocusHandle,
+fn keep_terminal_focus<V: 'static>(
+    host: Host,
     window: &mut Window,
-    cx: &mut Context<SheprdRegion>,
+    cx: &mut Context<V>,
 ) -> Vec<Subscription> {
-    reclaim_focus(terminal.clone(), window, cx);
-    let (out, lost, active) = (terminal.clone(), terminal.clone(), terminal);
+    let terminal = host.focus_handle(cx);
+    let menu = host.menu_focus_handle(cx);
+    reclaim_focus(&host, window, cx);
+    let (terminal_out, menu_out, lost, active) = (host.clone(), host.clone(), host.clone(), host);
     vec![
-        cx.on_focus_out(&out.clone(), window, move |_, _, window, cx| {
-            reclaim_focus(out.clone(), window, cx);
+        cx.on_focus_out(&terminal, window, move |_, _, window, cx| {
+            reclaim_focus(&terminal_out, window, cx);
+        }),
+        cx.on_focus_out(&menu, window, move |_, _, window, cx| {
+            reclaim_focus(&menu_out, window, cx);
         }),
         cx.on_focus_lost(window, move |_, window, cx| {
-            reclaim_focus(lost.clone(), window, cx);
+            reclaim_focus(&lost, window, cx);
         }),
         cx.observe_window_activation(window, move |_, window, cx| {
             if window.is_window_active() {
-                reclaim_focus(active.clone(), window, cx);
+                reclaim_focus(&active, window, cx);
             }
         }),
     ]
 }
 
-/// Once the focus settles, gives it to `terminal` if it rests on nothing or
-/// on something containing it.
-fn reclaim_focus(terminal: FocusHandle, window: &mut Window, cx: &mut Context<SheprdRegion>) {
+/// Once the focus settles, gives it to the open menu or `terminal` if it
+/// rests on nothing or on something containing it.
+fn reclaim_focus<V: 'static>(host: &Host, window: &mut Window, cx: &mut Context<V>) {
+    let host = host.clone();
     window.defer(cx, move |window, cx| {
-        let idle = window
-            .focused(cx)
-            .is_none_or(|focused| focused != terminal && focused.contains(&terminal, window));
+        let terminal = host.focus_handle(cx);
+        let target = host.idle_focus_handle(cx);
+        let idle = window.focused(cx).is_none_or(|focused| {
+            focused != target
+                && (focused.contains(&terminal, window) || focused.contains(&target, window))
+        });
         if idle {
-            window.focus(&terminal, cx);
+            window.focus(&target, cx);
         }
     });
 }
@@ -684,20 +707,45 @@ fn terminal_keys() -> [KeyBinding; 2] {
 
 impl HostView for SheprdRegion {}
 
+/// The visible window frame inside any client-side shadow margin.
+///
+/// On Linux compositors without server-side decorations (such as GNOME
+/// Wayland), Moonframe's `WindowBorder` pads untiled edges with a transparent
+/// shadow band. Anchoring the window overlay to this frame keeps Edge Light,
+/// toasts, menus, and backdrops flush with the visible window instead of
+/// floating in the shadow margin.
+fn overlay_bounds(window: &Window) -> Bounds<Pixels> {
+    overlay_bounds_for(window.viewport_size(), window_paddings(window))
+}
+
+fn overlay_bounds_for(viewport: Size<Pixels>, paddings: Edges<Pixels>) -> Bounds<Pixels> {
+    let width = (viewport.width - paddings.left - paddings.right).max(px(0.));
+    let height = (viewport.height - paddings.top - paddings.bottom).max(px(0.));
+    Bounds::new(point(paddings.left, paddings.top), size(width, height))
+}
+
+fn anchored_overlay(bounds: Bounds<Pixels>, overlay: impl IntoElement) -> Deferred {
+    deferred(
+        anchored()
+            .position_mode(AnchoredPositionMode::Window)
+            .position(bounds.origin)
+            .child(
+                div()
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .child(overlay),
+            ),
+    )
+}
 impl Render for SheprdRegion {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // Menus and toasts use window coordinates and cover every region. They
         // are painted here rather than placed by Luau: they are not part of the
         // layout, and as an element they would cover it for Inspect.
-        let overlay = self.overlay.clone().map(|overlay| {
-            let size = window.viewport_size();
-            deferred(
-                anchored()
-                    .position_mode(AnchoredPositionMode::Window)
-                    .position(point(px(0.), px(0.)))
-                    .child(div().w(size.width).h(size.height).child(overlay)),
-            )
-        });
+        let overlay = self
+            .overlay
+            .clone()
+            .map(|overlay| anchored_overlay(overlay_bounds(window), overlay));
         // `Terminal` keeps Moonframe's Escape off: it belongs to the terminal.
         native_region::NativeRegion(
             div()

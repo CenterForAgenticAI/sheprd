@@ -6,7 +6,6 @@
 //! carry that.
 
 use crate::SheprdWindow;
-#[cfg(any(target_os = "macos", windows))]
 use crate::browser::TabId;
 use gpui::*;
 
@@ -24,7 +23,7 @@ pub(crate) enum Overlay {
 /// drew the frame before, and one that draws anywhere else asks for another
 /// frame. One that no longer shows is left out at once, from the window's
 /// state, so its page comes back without waiting a frame.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 #[derive(Default)]
 pub(in crate::browser) struct Overlays {
     /// Drawn since the pages were last presented.
@@ -35,7 +34,7 @@ pub(in crate::browser) struct Overlays {
 
 /// Whether a page drawn at `page` must be hidden: a menu or tooltip band
 /// `cover` covers it, or it reaches under one of `overlays`.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 pub(in crate::browser) fn covered(
     cover: Option<crate::menu::Cover>,
     overlays: &[Bounds<Pixels>],
@@ -46,7 +45,7 @@ pub(in crate::browser) fn covered(
 }
 
 /// How far above the status bar its tooltips may reach.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 const TOOLTIP_BAND: Pixels = px(320.);
 
 impl SheprdWindow {
@@ -54,47 +53,41 @@ impl SheprdWindow {
     /// Returns whether another frame is needed to settle, while a menu that
     /// hides pages is first laid out.
     pub(crate) fn present_browser(&mut self, cx: &mut Context<Self>) -> bool {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            self.browser.pages.set_theme(&self.theme);
-            let live = self.presentable_pages(cx);
-            // A tab's zoom may change in any window, or from the command
-            // line, so each window's pages follow the store as they show.
-            if let Some(store) = super::store(cx) {
-                self.browser
-                    .pages
-                    .follow_zoom(&live, |id| store.get(id).map(|tab| tab.zoom));
-            }
-            // On macOS every live page shows, beneath whatever the window
-            // draws over it. A menu or dialog covers the whole window and
-            // takes every click, so pages refuse drops while one is open.
-            #[cfg(target_os = "macos")]
-            let (shown, settling) = {
-                self.browser
-                    .pages
-                    .refuse_drops(self.menu.page.is_some() || self.tour_drawn());
-                (live, false)
-            };
-            #[cfg(windows)]
-            let (shown, settling) = self.uncovered(live);
-            self.browser.pages.present(&shown);
-            // The pages record where they draw as this frame lays out.
-            self.browser.pages.next_frame();
-            settling
+        if !crate::browser::embedded() {
+            return false;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = cx;
-            false
+        self.browser.pages.set_theme(&self.theme);
+        let live = self.presentable_pages(cx);
+        // A tab's zoom may change in any window, or from the command
+        // line, so each window's pages follow the store as they show.
+        if let Some(store) = super::store(cx) {
+            self.browser
+                .pages
+                .follow_zoom(&live, |id| store.get(id).map(|tab| tab.zoom));
         }
+        // On macOS every live page shows, beneath whatever the window
+        // draws over it. A menu or dialog covers the whole window and
+        // takes every click, so pages refuse drops while one is open.
+        #[cfg(target_os = "macos")]
+        let (shown, settling) = {
+            self.browser
+                .pages
+                .refuse_drops(self.menu.page.is_some() || self.tour_drawn());
+            (live, false)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let (shown, settling) = self.uncovered(live);
+        self.browser.pages.present(&shown);
+        // The pages record where they draw as this frame lays out.
+        self.browser.pages.next_frame();
+        settling
     }
 
     /// The pages the window draws this frame, before any covered on
-    /// Windows are left out. A section or mod app takes the body and draws
-    /// no groups or chats, so none is laid out: a page left shown would keep
-    /// its last place, or wry's top left corner if it never had one, and take
-    /// the clicks there from the section drawn over it.
-    #[cfg(any(target_os = "macos", windows))]
+    /// Windows or Linux X11 are left out. A section or mod app takes the body
+    /// and draws no groups or chats, so none is laid out: a page left shown
+    /// would keep its last place, or wry's top left corner if it never had
+    /// one, and take the clicks there from the section drawn over it.
     pub(crate) fn presentable_pages(&self, cx: &App) -> Vec<TabId> {
         if self.activity_section().is_some() || self.mod_app().is_some() {
             self.chats.presented.borrow_mut().clear();
@@ -110,7 +103,7 @@ impl SheprdWindow {
     /// The pages of `live` that nothing the window draws reaches, and
     /// whether another frame must settle first: a popover covers what it
     /// covers only once it is laid out.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     fn uncovered(&mut self, live: Vec<TabId>) -> (Vec<TabId>, bool) {
         use crate::menu::Cover;
         let open = self.menu.page;
@@ -144,7 +137,7 @@ impl SheprdWindow {
 
     /// Whether something the window draws hides pages: an open menu, a
     /// status bar tooltip, a toast, a notice card, or the file-transfer card.
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, not(target_os = "macos")))]
     pub(in crate::browser) fn pages_covered(&self) -> bool {
         self.menu.page.is_some()
             || self.tour_drawn()
@@ -153,14 +146,14 @@ impl SheprdWindow {
     }
 
     /// The overlays pages were last presented around, for tests.
-    #[cfg(all(test, windows))]
+    #[cfg(all(test, not(target_os = "macos")))]
     pub(crate) fn presented_overlays(&self) -> Vec<Bounds<Pixels>> {
         self.browser.overlays.borrow().presented.clone()
     }
 
     /// Where the overlays that still show drew, which this frame's pages are
     /// presented around.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     fn present_overlays(&self) -> Vec<Bounds<Pixels>> {
         let mut overlays = self.browser.overlays.borrow_mut();
         let drawn = std::mem::take(&mut overlays.drawn);
@@ -173,11 +166,14 @@ impl SheprdWindow {
     }
 
     /// Records where a stack of toasts, a notice card, or the file-transfer
-    /// card draws, filling it, so the pages it reaches hide while it shows. Only Windows
-    /// records it: elsewhere no page draws above the window.
+    /// card draws, filling it, so the pages it reaches hide while it shows.
+    /// Windows and Linux X11 record it: on macOS pages draw beneath the window.
     pub(crate) fn overlay_probe(&self, overlay: Overlay) -> Option<impl IntoElement> {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         {
+            if !crate::browser::embedded() {
+                return None;
+            }
             let overlays = self.browser.overlays.clone();
             Some(
                 canvas(
@@ -198,7 +194,7 @@ impl SheprdWindow {
                 .inset_0(),
             )
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
             let _ = overlay;
             None::<Div>
@@ -206,11 +202,14 @@ impl SheprdWindow {
     }
 
     /// Notes whether the pointer is over the status bar, whose tooltips show
-    /// in the band above it. On Windows the pages in the band hide; elsewhere
-    /// nothing needs the note.
+    /// in the band above it. On Windows and Linux X11 the pages in the band
+    /// hide; on macOS nothing needs the note.
     pub(crate) fn hover_status_bar(&mut self, hovered: bool, cx: &mut Context<Self>) {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         {
+            if !crate::browser::embedded() {
+                return;
+            }
             let band = self
                 .browser
                 .status_bar
@@ -227,15 +226,18 @@ impl SheprdWindow {
                 cx.notify();
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         let _ = (hovered, cx);
     }
 
-    /// Records where the status bar draws, filling it. Only Windows records
-    /// it, for the band above the bar where its pages hide.
+    /// Records where the status bar draws, filling it. Windows and Linux X11
+    /// record it, for the band above the bar where pages hide.
     pub(crate) fn status_bar_probe(&self) -> Option<impl IntoElement> {
-        #[cfg(windows)]
+        #[cfg(not(target_os = "macos"))]
         {
+            if !crate::browser::embedded() {
+                return None;
+            }
             let bar = self.browser.status_bar.clone();
             Some(
                 canvas(move |bounds, _, _| bar.set(Some(bounds)), |_, _, _, _| {})
@@ -243,7 +245,7 @@ impl SheprdWindow {
                     .inset_0(),
             )
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         None::<Div>
     }
 }

@@ -52,6 +52,8 @@ impl SheprdWindow {
         };
         // Found by what looks for main windows, whatever the window's root.
         super::main_window::MainWindow::register(window, cx);
+        #[cfg(target_os = "linux")]
+        crate::browser::linux::observe_window(window);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Created by the first window; each later one shares its PR answers.
@@ -126,6 +128,8 @@ impl SheprdWindow {
             this.active = window.is_window_active();
             if this.active {
                 this.publish_server_keymap(cx);
+                // Checkouts removed while another app was in front.
+                this.recheck_removed_closed_projects(cx);
             } else {
                 this.shift_taps.cancel();
                 this.recent_panes.finish();
@@ -181,6 +185,7 @@ impl SheprdWindow {
             app_update_notes: Default::default(),
             app_update_notes_scroll: ScrollHandle::new(),
             arrival: None,
+            auto_rename: Default::default(),
             automations: Default::default(),
             avatars: None,
             backdrop: Default::default(),
@@ -190,6 +195,8 @@ impl SheprdWindow {
             catalog,
             cell_width: 9.,
             chat_drafts,
+            chat_rail_hidden: Vec::new(),
+            chat_rail_order: Vec::new(),
             chat_rail_width: crate::panel_resize::CHAT_RAIL,
             chat_turns: Default::default(),
             chats: Default::default(),
@@ -212,6 +219,7 @@ impl SheprdWindow {
             creations: Default::default(),
             daemon_text: Default::default(),
             deliveries: Default::default(),
+            demo_journal: Default::default(),
             details_position: Default::default(),
             device_drag: None,
             device_filter: Default::default(),
@@ -243,11 +251,15 @@ impl SheprdWindow {
             front_watch: Default::default(),
             git: git::Git::default(),
             git_anchor: Default::default(),
+            #[cfg(feature = "greptile")]
+            greptile: Default::default(),
             gui_config_diagnostic,
             held_keys: Default::default(),
             host_drops: sidebar::HostDrops::default(),
             hosted: false,
             hosted_full_header: None,
+            hosted_menu_bar: false,
+            hosted_menu_bar_seen: Default::default(),
             hosts_popover: false,
             hover: None,
             hover_menu: None,
@@ -272,6 +284,7 @@ impl SheprdWindow {
             local_error: error,
             local_ports: Default::default(),
             local_ports_search,
+            machines: Default::default(),
             mark_layer,
             marked: String::new(),
             marked_selection: None,
@@ -292,7 +305,7 @@ impl SheprdWindow {
             orchestrator_live: Default::default(),
             orchestrator_sampling: false,
             orchestrators: Default::default(),
-            overview: Default::default(),
+            overview: crate::overview::Page::new(cx),
             painter: Default::default(),
             pane_carry: None,
             pending_images: Vec::new(),
@@ -379,6 +392,7 @@ impl SheprdWindow {
             updater: updater::Updater::default(),
             usage: Default::default(),
             version_notice_shown: false,
+            viewer: Default::default(),
             viewport_width: 0.,
             wake: endpoint::WakeClock::now(),
             wheel: WheelAccumulator::default(),

@@ -42,6 +42,8 @@ struct BlockView: View {
         case let .heading(level, text):
             SizedMarkdown(text: text, style: style(level)).font(font(level)).padding(.top, level <= 2 ? 6 : 2)
                 .accessibilityAddTraits(.isHeader)
+        case let .code(language, text) where HTMLFence.isHTML(language):
+            HTMLFenceCard(code: text)
         case let .code(language, text):
             CodeBlock(language: language, text: text)
         case let .list(ordered, start, items):
@@ -105,6 +107,7 @@ struct BlockView: View {
 /// Code that scrolls sideways rather than wrapping, with its language and
 /// a Copy button.
 struct CodeBlock: View {
+    @Environment(\.appFont) private var appFont
     let language: String?
     let text: String
     @State private var copied = false
@@ -112,7 +115,7 @@ struct CodeBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(language ?? "code").font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(language ?? "code").font(appFont.codeFont(size: 12, relativeTo: .caption)).foregroundStyle(.secondary)
                 Spacer()
                 Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
                     UIPasteboard.general.string = text
@@ -128,7 +131,7 @@ struct CodeBlock: View {
             }
             .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(text).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                Text(text).font(appFont.codeFont(size: 13, relativeTo: .footnote)).textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 12).padding(.bottom, 10)
             }

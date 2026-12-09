@@ -154,28 +154,22 @@ impl SettingsWindow {
         let theme = &self.theme;
         let ready = !self.quitting && self.closing.is_none();
         let preview = self.render_mini_preview();
-        let drill_card = ui::card(theme)
-            .child(self.drill_row(
-                "workspace-drill-tabs",
-                super::super::Section::Tabs,
-                None,
-                false,
+        let drill_card = self
+            .drill_card(
+                &[
+                    ("workspace-drill-tabs", super::super::Section::Tabs),
+                    (
+                        "workspace-drill-status-bar",
+                        super::super::Section::StatusBar,
+                    ),
+                    (
+                        "workspace-drill-indicators",
+                        super::super::Section::Indicators,
+                    ),
+                ],
                 cx,
-            ))
-            .child(self.drill_row(
-                "workspace-drill-status-bar",
-                super::super::Section::StatusBar,
-                None,
-                false,
-                cx,
-            ))
-            .child(self.drill_row(
-                "workspace-drill-indicators",
-                super::super::Section::Indicators,
-                None,
-                true,
-                cx,
-            ));
+            )
+            .debug_selector(|| "workspace-drill-card".into());
         let layout_card = ui::card(theme)
             .child(
                 ui::row(theme, "sidebar-layout", fl!("settings-sidebar-layout"))

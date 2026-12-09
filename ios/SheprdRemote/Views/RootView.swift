@@ -117,6 +117,8 @@ struct RootView: View {
         .onDisappear { model.bluetooth.look(false, for: window) }
         #if DEBUG
         .task { await followLaunchArguments() }
+        // The Design Catalog over the window (`-catalog YES`).
+        .catalogOnLaunch()
         #endif
         // The microphone never stays open behind the app, or its lock.
         .onChange(of: scenePhase) { _, phase in
@@ -129,7 +131,7 @@ struct RootView: View {
             model.talk(saying: talk.words)
         }
         // Forgetting the last computer leaves only Home, which offers pairing.
-        .onChange(of: model.hasComputers) { _, has in
+        .onChange(of: showsTabs) { _, has in
             if !has { tab = .home }
         }
         .onChange(of: model.pendingTab) { _, wanted in
@@ -159,10 +161,7 @@ struct RootView: View {
                 workspacesPath.append(route)
             } else {
                 tab = .home
-                if let replaced { homePath.removeAll { $0.showsTerminal(replaced) } }
-                if homePath.last?.opensSameTab(as: route) != true {
-                    homePath.append(route)
-                }
+                Route.navigate(route, in: &homePath, replacing: replaced)
             }
             model.pendingRoute = nil
         }
@@ -206,6 +205,10 @@ struct RootView: View {
         ).looking
     }
 
+    private var showsTabs: Bool {
+        model.hasComputers || model.serverDeploy.hasWorkspaceEntry
+    }
+
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
@@ -214,10 +217,10 @@ struct RootView: View {
                 }
                 .environment(\.workspaceDestination, .pending)
                 // No tabs until there is something to show in them.
-                .slidesTabBar(hidden: !homePath.isEmpty || !model.hasComputers)
+                .slidesTabBar(hidden: !homePath.isEmpty || !showsTabs)
                 .connectionToast(pairing: $window.pairing)
             }
-            .badge(model.fleet.waiting)
+            .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 NavigationStack(path: $workspacesPath) { WorkspacesTab(query: $workspacesQuery).makesRoomForConnectionToast().withRoutes() }
                     .slidesTabBar(hidden: !workspacesPath.isEmpty)
@@ -259,7 +262,13 @@ extension RootView {
         let defaults = UserDefaults.standard
         // `-demo YES` explores the demo, as its button does, and
         // `-demoChat PANE` then opens one of its chats (`DemoData`).
-        if defaults.bool(forKey: "demo") { model.startDemo() }
+        if defaults.bool(forKey: "demo") {
+            model.startDemo()
+            if defaults.bool(forKey: "demoRelayRequest") {
+                model.agents.perform(1, .addRelay(endpoint: "https://relay.example.org", token: "simulated-listen-token"),
+                                     from: DemoData.studio, model: model)
+            }
+        }
         // `-demoChurn YES` has its computers report every 0.3 s, as live
         // ones do with each agent's status (`MenuScrollTests`).
         if defaults.bool(forKey: "demoChurn") {
@@ -283,6 +292,9 @@ extension RootView {
             // Lets the first home arrive, so the chat has its title.
             try? await Task.sleep(for: .seconds(2))
             model.open(url)
+        }
+        if defaults.bool(forKey: "openPair") {
+            window.pairing = true
         }
         switch defaults.string(forKey: "tab") {
         case "workspaces": tab = .workspaces
@@ -335,6 +347,8 @@ extension RootView {
             model.pendingRoute = .chat(.activitySample, title: "Rail on iOS")
         } else if defaults.string(forKey: "sampleChat") == "effects" {
             model.pendingRoute = .chat(.effectsSample, title: "Release checks")
+        } else if defaults.string(forKey: "sampleChat") == "bench" {
+            model.pendingRoute = .chat(.benchSample, title: "Scroll performance")
         } else if defaults.bool(forKey: "sampleChat") {
             model.pendingRoute = .chat(.sample, title: "Weather widget")
         }
@@ -345,6 +359,7 @@ extension RootView {
             }
         }
         await PullRequestsBench.runIfAsked(model: model)
+        await HomeBench.runIfAsked()
     }
 }
 #endif

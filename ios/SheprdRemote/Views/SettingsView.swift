@@ -9,11 +9,13 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
+    @AppStorage(AppFont.key) private var appFont = AppFont.system
     @AppStorage(LinkOpening.key) private var linkOpening = LinkOpening.sheprd
     #if DEBUG
     @State private var showingComputers = false
     @State private var showingRelays = false
     @State private var showingGitHub = false
+    @State private var showingProviders = false
     @State private var showingNotifications = false
     #endif
 
@@ -42,6 +44,7 @@ struct SettingsView: View {
                 SettingsLink("Relays", symbol: "antenna.radiowaves.left.and.right", color: .teal,
                              value: "\(model.savedRelays.relays.count)", page: .relays)
                 GitHubSettingsRow()
+                ProvidersSettingsRow()
             }
             Section {
                 SettingsLink("Notifications", symbol: "bell.badge.fill", color: .red, page: .notifications)
@@ -58,6 +61,15 @@ struct SettingsView: View {
                     Label { Text("Appearance") } icon: { SettingsIcon(symbol: "circle.lefthalf.filled", color: .blue) }
                 }
                 .pickerStyle(.menu)
+                NavigationLink {
+                    FontSettingsView().makesRoomForConnectionToast()
+                } label: {
+                    LabeledContent {
+                        Text(appFont.title)
+                    } label: {
+                        Label { Text("Font & Text Size") } icon: { SettingsIcon(symbol: "textformat", color: .purple) }
+                    }
+                }
                 Picker(selection: $linkOpening) {
                     ForEach(LinkOpening.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -65,6 +77,13 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 SettingsLink("Privacy & Storage", symbol: "hand.raised.fill", color: .blue, page: .privacy)
+                // Not an `AgentSettingsPage`: agents do not open the vault.
+                NavigationLink {
+                    VaultView().makesRoomForConnectionToast()
+                } label: {
+                    Label { Text("Vault") } icon: { SettingsIcon(symbol: "lock.rectangle.stack.fill", color: .gray) }
+                }
+                .accessibilityIdentifier("vault")
             } footer: {
                 Text("Terminals stay dark in either appearance.")
             }
@@ -84,6 +103,8 @@ struct SettingsView: View {
         .task { if UserDefaults.standard.bool(forKey: "openRelays") { showingRelays = true } }
         .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openGitHub") { showingGitHub = true } }
+        .navigationDestination(isPresented: $showingProviders) { ProvidersUsageView().makesRoomForConnectionToast() }
+        .task { if UserDefaults.standard.bool(forKey: "openProviders") { showingProviders = true } }
         .navigationDestination(isPresented: $showingNotifications) { NotificationSettingsView().makesRoomForConnectionToast() }
         .task { if UserDefaults.standard.bool(forKey: "openNotifications") { showingNotifications = true } }
         #endif
@@ -100,20 +121,6 @@ struct SettingsView: View {
     }
 }
 
-/// A row icon in a colored rounded square, as the system's Settings draws.
-struct SettingsIcon: View {
-    let symbol: String
-    let color: Color
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 28, height: 28)
-            .background(color, in: RoundedRectangle(cornerRadius: 7))
-            .accessibilityHidden(true)
-    }
-}
 
 /// One of the hub's rows: an icon, a title, a value, and the page it opens.
 private struct SettingsLink: View {
@@ -157,5 +164,62 @@ private struct ProblemRow: View {
         } icon: {
             SettingsIcon(symbol: "exclamationmark.triangle.fill", color: .orange)
         }
+    }
+}
+
+/// Settings > Font & Text Size: live-previewed system & geek monospace fonts plus text scaling.
+private struct FontSettingsView: View {
+    @AppStorage(AppFont.key) private var appFont = AppFont.system
+    @AppStorage(AppTextSize.key) private var textSize = AppTextSize.standard
+
+    var body: some View {
+        List {
+            Section("Preview") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Sheprd · \(appFont.title)")
+                        .font(appFont.font(for: .headline, weight: .semibold))
+                    Text("The quick brown fox jumps over 0123456789 -> != []")
+                        .font(appFont.font(for: .subheadline))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+            }
+            Section("Text Size") {
+                Picker("Text Size", selection: $textSize) {
+                    ForEach(AppTextSize.allCases) { size in
+                        Text(size.title).tag(size)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+            Section("Typeface") {
+                ForEach(AppFont.allCases) { font in
+                    Button {
+                        appFont = font
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(font.title)
+                                    .font(font.font(for: .body, weight: .medium))
+                                    .foregroundStyle(.primary)
+                                Text(font.subtitle)
+                                    .font(font.font(for: .footnote))
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if appFont == font {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                                    .fontWeight(.semibold)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .navigationTitle("Font & Text Size")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

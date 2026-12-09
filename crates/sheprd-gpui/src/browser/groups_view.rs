@@ -537,7 +537,6 @@ impl SheprdWindow {
     }
 
     /// The group `pick` is live in, if any.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn group_showing(&self, pick: &Pick, cx: &App) -> Option<GroupId> {
         self.group_slots()
             .into_iter()
@@ -550,7 +549,6 @@ impl SheprdWindow {
     }
 
     /// The pages live in some group, which the window presents.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn live_pages(&self, cx: &App) -> Vec<TabId> {
         self.drawn_group_slots()
             .into_iter()
@@ -790,16 +788,17 @@ impl SheprdWindow {
         if let Some(editor) = tab.place.editor() {
             self.ensure_editor_page(editor, window, cx);
         } else {
-            #[cfg(any(target_os = "macos", windows))]
             self.create_page(&tab, window, cx);
         }
         self.sync_address(group, Some(&tab), true, window, cx);
-        if tab.location.is_none() && !tab.place.is_editor() {
-            let focus = self.group_address(group, cx).read(cx).focus.clone();
-            window.focus(&focus, cx);
-        }
-        if let Some(Location::CoreTerminal { .. }) = &tab.location {
-            self.focus_core_terminal(id, window, cx);
+        if self.menu.page.is_none() && self.menu.application.is_none() {
+            if tab.location.is_none() && !tab.place.is_editor() {
+                let focus = self.group_address(group, cx).read(cx).focus.clone();
+                window.focus(&focus, cx);
+            }
+            if let Some(Location::CoreTerminal { .. }) = &tab.location {
+                self.focus_core_terminal(id, window, cx);
+            }
         }
         cx.notify();
     }

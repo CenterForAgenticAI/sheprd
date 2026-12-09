@@ -242,8 +242,10 @@ impl SettingsWindow {
         self.sync_px0_field(cx);
         self.sync_chat_env_field(cx);
         self.sync_remote_fields(cx);
+        self.refresh_server_deploy_appearance(cx);
         #[cfg(feature = "cloud")]
         self.sync_cloud_fields(cx);
+        self.sync_provider_fields(cx);
         if let Some(edit) = &self.number_edit {
             edit.input.update(cx, |input, cx| {
                 input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
@@ -350,12 +352,16 @@ impl SettingsWindow {
             Section::TextShortcuts => self.render_text_shortcuts(cx),
             Section::Labs => self.render_labs(cx),
             Section::Configuration => self.render_configuration(cx),
-            Section::Theme | Section::Integrations | Section::Plugins | Section::Code => div(),
+            Section::Theme
+            | Section::Integrations
+            | Section::Plugins
+            | Section::Providers
+            | Section::Code => div(),
             #[cfg(feature = "cloud")]
             Section::CloudDevices => div(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Section::Machines => div(),
-            Section::RemoteControl | Section::Fleet => div(),
+            Section::RemoteControl | Section::ServerDeploy | Section::Fleet => div(),
         };
         div().flex().flex_col().min_w_0().child(content)
     }

@@ -3,7 +3,10 @@ local desktop = {
 	sidebar_title_height = 32, details_visible = true, moonframe_tools = true,
 	workspaces = { { id = "web", endpoint = "local", focused = true, local_folder = "/projects", label = "Web", project_group = "tools" } },
 	devices = { { selected = true, project_groups = { { id = "tools", name = "Tools", color = "#998877" } } } },
-	agents = { { pane = "agent", workspace = "web", endpoint = "local", name = "Builder", status = "working" } },
+	agents = {
+		{ pane = "agent", workspace = "web", endpoint = "local", name = "Builder", status = "working" },
+		{ pane = "agent-2", workspace = "web", endpoint = "local", name = "Antigravity", title = "Improve details panel", activity = "Editing details/main.luau", status = "working", focused = true },
+	},
 }
 table.insert(desktop.workspaces, { id = "linked", endpoint = "local", label = "Feature", linked = true, project_key = "/repo" })
 local app = {
@@ -44,7 +47,11 @@ return mod {
 		details.update(pane, {tab = "files"})
 		assert(has(details.view(pane, app), "src"))
 		details.update(pane, {tab = "agents"})
-		assert(has(details.view(pane, app), "Builder"))
+		local agents_view = details.view(pane, app)
+		assert(has(agents_view, "Builder"))
+		assert(has(agents_view, "Improve details panel"))
+		assert(has(agents_view, "Editing details/main.luau"))
+		assert(not has(agents_view, "Antigravity"))
 		app.sheprd_details.scope = "/other"
 		details.update(pane, {tab = "git"})
 		assert(not has(details.view(pane, app), "notes.md"))

@@ -110,6 +110,7 @@
               ./scripts/release/herdr-core.json
               # The Linux guest agent a virtual machine seed installs is compiled in.
               ./linux/sheprd-machine-agent/agent.py
+              ./linux/sheprd-machine-agent/stream.py
               ./linux/sheprd-machine-agent/wayland.py
             ];
           };
@@ -138,8 +139,9 @@
           '';
           # The app starts chats with the sheprd-acp beside its executable,
           # runs the sheprd-remote-control beside it as a user service, runs
-          # automations in the sheprd-automate there, and starts sheprd-nearby
-          # for nearby pairing and presence over Bluetooth.
+          # automations in the sheprd-automate there, posts notifications
+          # while it is closed through the sheprd-notify there, and starts
+          # sheprd-nearby for nearby pairing and presence over Bluetooth.
           cargoBuildFlags = [
             "-p"
             "sheprd-gpui"
@@ -149,6 +151,8 @@
             "sheprd-remote-control"
             "-p"
             "sheprd-automate"
+            "-p"
+            "sheprd-notify"
           ]
           ++ lib.optionals isLinux [
             "-p"
@@ -174,8 +178,11 @@
               pkgs.alsa-lib
               pkgs.fontconfig
               pkgs.freetype
+              pkgs.gtk3
+              pkgs.libsoup_3
               pkgs.libxkbcommon
               pkgs.libxcb
+              pkgs.webkitgtk_4_1
             ]
             ++ runtimeLibraries
             ++ lib.optionals isDarwin [
@@ -196,7 +203,7 @@
                 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
                 # Relocate compiled executables into the macOS app bundle
-                for bin in sheprd sheprd-acp sheprd-remote-control sheprd-automate; do
+                for bin in sheprd sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify; do
                   mv "$out/bin/$bin" "$app/Contents/MacOS/$bin"
                 done
                 install -Dm755 ${nearby}/bin/sheprd-nearby "$app/Contents/MacOS/sheprd-nearby"
@@ -224,7 +231,7 @@
 
                 # Expose binaries on PATH via symlinks pointing into the bundle
                 mkdir -p $out/bin
-                for executable in sheprd sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby; do
+                for executable in sheprd sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby; do
                   ln -s "$app/Contents/MacOS/$executable" "$out/bin/$executable"
                 done
                 ln -s "$app/Contents/MacOS/sheprd" "$out/bin/herdr-gpui"

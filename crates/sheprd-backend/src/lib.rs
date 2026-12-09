@@ -3,6 +3,7 @@
 mod choice;
 mod error;
 mod history;
+mod osc;
 mod terminal;
 
 #[cfg(test)]
@@ -17,6 +18,10 @@ pub use history::{
     CopyMotion, History, HistoryAnswer, MAX_SEARCH_MATCHES, MAX_SEARCH_QUERY_BYTES, Matches,
     ScrollMetrics, Search, SearchDirection, TextPoint, TextRange,
 };
+pub use osc::{
+    BlockedKind, ProgramState, ProgramStatus, ProgressState, PromptMark, ResumeCommand,
+    ResumeReport, TerminalNotification, TerminalProgress, WorkingDirectory,
+};
 pub use sheprd_protocol::{
     AgentStatus, ClientKeyCode, ClientKeyKind, ClientMouseButton, ClientMouseKind,
     ClientMousePosition, ClientPaneInputEvent, CursorState, FrameData, PaneSurfacePatchRow,
@@ -26,15 +31,6 @@ pub use terminal::{
     Change, Exit, KeyReporting, MAX_CELLS, MAX_SIDE, MAX_TERMINAL_ID, Process, Role, RunState,
     Size, Spawn, SurfaceUpdate, TerminalId, TerminalInfo,
 };
-
-/// Which Herdr runs a host's terminals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Generation {
-    /// The Herdr 1 daemon: it owns workspaces, tabs, and panes and sends rendered cells.
-    Herdr1,
-    /// herdr-core (`hc`): it owns terminals only and streams their raw output.
-    Herdr2,
-}
 
 /// The lifecycle of one host's terminals.
 ///

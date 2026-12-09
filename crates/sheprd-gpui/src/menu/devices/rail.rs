@@ -477,6 +477,47 @@ impl SheprdWindow {
                     })),
             );
         }
+        rail = rail.child(
+            div()
+                .id("add-device-deploy-server")
+                .debug_selector(|| "add-device-deploy-server".into())
+                .mt(px(6.))
+                .pt(px(6.))
+                .border_t_1()
+                .border_color(rgb(theme.active))
+                .child(
+                    div()
+                        .id("add-device-deploy-server-btn")
+                        .p(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .rounded(px(crate::config::corners::CONTROL))
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgb(theme.active)))
+                        .child(
+                            svg()
+                                .flex_none()
+                                .size(px(14.))
+                                .path("icons/globe.svg")
+                                .text_color(rgb(theme.primary())),
+                        )
+                        .when(!compact, |row| {
+                            row.child(
+                                div()
+                                    .flex_grow(1.)
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(fl!("server-deploy-add-device")),
+                            )
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.dismiss_menu(window, cx);
+                            crate::settings_window::open_server_deploy(cx.weak_entity(), cx);
+                        })),
+                ),
+        );
         rail
     }
 

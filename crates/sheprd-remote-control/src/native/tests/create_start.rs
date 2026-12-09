@@ -246,7 +246,13 @@ async fn nothing_to_start_with_takes_at_once() {
 #[test]
 fn the_phones_fields_are_read() {
     let start: Start = serde_json::from_value(json!({
-        "mode": "build", "option": "mode", "auto_accept": true
+        "mode": "build",
+        "option": "mode",
+        "auto_accept": true,
+        "model": "claude-opus-4-6",
+        "model_option": "model",
+        "thought_level": "high",
+        "thought_option": "effort"
     }))
     .unwrap();
     assert_eq!(
@@ -255,6 +261,127 @@ fn the_phones_fields_are_read() {
             auto_accept: true,
             mode: Some("build".into()),
             option: Some("mode".into()),
+            model: Some("claude-opus-4-6".into()),
+            model_option: Some("model".into()),
+            thought_level: Some("high".into()),
+            thought_option: Some("effort".into()),
         }
     );
+}
+
+#[tokio::test]
+async fn model_and_thought_level_go_before_mode_and_auto_accept() {
+    let start = Start {
+        auto_accept: true,
+        mode: Some("plan".into()),
+        option: Some("mode".into()),
+        model: Some("claude-sonnet-4-5".into()),
+        model_option: Some("model".into()),
+        thought_level: Some("high".into()),
+        thought_option: Some("effort".into()),
+    };
+    let (took, sent) = run(&start, WAIT, Vec::new()).await;
+    assert!(took);
+    assert_eq!(
+        sent,
+        vec![
+            Command::SetOption {
+                id: "model".into(),
+                value: OptionValue::Choice {
+                    id: "claude-sonnet-4-5".into(),
+                },
+            },
+            Command::SetOption {
+                id: "effort".into(),
+                value: OptionValue::Choice { id: "high".into() },
+            },
+            Command::SetOption {
+                id: "mode".into(),
+                value: OptionValue::Choice { id: "plan".into() },
+            },
+            Command::SetAutoAccept { on: true },
+        ]
+    );
+}
+
+#[test]
+fn shown_in_checks_model_and_thought_level() {
+    let mut transcript = Transcript::new("Claude");
+    transcript.options = vec![
+        ConfigOption {
+            category: OptionCategory::Model,
+            description: None,
+            id: "model".into(),
+            kind: OptionKind::Select {
+                choices: vec![Choice {
+                    description: None,
+                    group: None,
+                    id: "opus".into(),
+                    name: "Opus".into(),
+                }],
+                current: "opus".into(),
+            },
+            name: "Model".into(),
+        },
+        ConfigOption {
+            category: OptionCategory::ThoughtLevel,
+            description: None,
+            id: "effort".into(),
+            kind: OptionKind::Select {
+                choices: vec![Choice {
+                    description: None,
+                    group: None,
+                    id: "high".into(),
+                    name: "High".into(),
+                }],
+                current: "high".into(),
+            },
+            name: "Effort".into(),
+        },
+    ];
+    let matched = Start {
+        model: Some("opus".into()),
+        thought_level: Some("high".into()),
+        ..Start::default()
+    };
+    assert!(matched.shown_in(&transcript));
+    let wrong_model = Start {
+        model: Some("sonnet".into()),
+        ..matched.clone()
+    };
+    assert!(!wrong_model.shown_in(&transcript));
+    let wrong_thought = Start {
+        thought_level: Some("low".into()),
+        ..matched
+    };
+    assert!(!wrong_thought.shown_in(&transcript));
+}
+
+#[tokio::test]
+async fn blank_start_fields_are_ignored() {
+    let start = Start {
+        auto_accept: false,
+        mode: Some("  ".into()),
+        option: Some(String::new()),
+        model: Some(String::new()),
+        model_option: Some(" ".into()),
+        thought_level: Some(String::new()),
+        thought_option: Some(String::new()),
+    };
+    let transcript = Transcript::new("Claude");
+    assert!(start.shown_in(&transcript));
+
+    let sent = std::sync::Mutex::new(Vec::new());
+    let applied = apply_start(
+        &start,
+        Duration::from_millis(50),
+        |command| {
+            sent.lock().unwrap().push(command);
+            async { Ok(None) }
+        },
+        || false,
+    )
+    .await;
+    assert!(applied);
+    assert!(sent.lock().unwrap().is_empty());
 }

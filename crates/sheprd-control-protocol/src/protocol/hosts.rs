@@ -2,6 +2,12 @@
 //! forwarded ports, plan usage, load, Dependabot alerts, and automations.
 use serde::{Deserialize, Serialize};
 
+mod capacity;
+pub use capacity::{
+    CAPACITY_MOST_STEPS, CAPACITY_SLOT_SECONDS, CAPACITY_SLOTS_PER_DAY, Capacity, CapacityHost,
+    CapacityMetric, CapacityRange, CapacityReason, CapacityVerdict,
+};
+
 /// How long a pull request's comments may take to load.
 pub const COMMENTS_WAIT_SECONDS: u64 = 20;
 /// How long `ports open` may wait for a new forward to listen.
@@ -40,6 +46,11 @@ pub enum HostOp {
         tag: String,
         paused: bool,
     },
+    /// Pause every saved SSH or cloud device, leaving Local connected (or
+    /// resume them all when `paused` is false).
+    PauseAll {
+        paused: bool,
+    },
     /// Replaces the tags that group `id` in the sidebar.
     Tag {
         id: String,
@@ -56,6 +67,10 @@ pub enum HostOp {
     /// running Sheprd and this computer. Only the dialog opens: the user
     /// confirms there.
     UpdateAll,
+    /// Open the window that sets up every other host like this computer:
+    /// herdr-core, `sheprd-acp`, its coding agents, and its repositories.
+    /// Only the window opens: the user picks and confirms there.
+    Setup,
     /// The pull request of the caller's workspace's branch.
     Pr,
     /// Its review comments, loaded on request.
@@ -102,6 +117,12 @@ pub enum HostOp {
     /// usage on the selected host, and the room each installed agent has.
     UsagePick,
     System,
+    /// Every sampled host's CPU and memory over `range` (30 days when
+    /// absent), and whether it needs replacing.
+    Capacity {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<CapacityRange>,
+    },
     /// The Dependabot alerts the Security section last read.
     Security,
     /// Show an alert's (`item` a number) or a private report's (`item` a
@@ -163,7 +184,7 @@ impl HostOp {
             Self::OpenPort { .. } => FORWARD_WAIT_SECONDS,
             // A command waits for a fresh scan before it lists or asks.
             Self::LocalPorts | Self::SignalPort { .. } => LOCAL_PORTS_WAIT_SECONDS,
-            Self::PauseTag { .. } => PAUSE_TAG_WAIT_SECONDS,
+            Self::PauseTag { .. } | Self::PauseAll { .. } => PAUSE_TAG_WAIT_SECONDS,
             _ => 0,
         }
     }
@@ -478,6 +499,7 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    Capacity(Box<Capacity>),
     Security {
         repositories: Vec<SecurityRepoInfo>,
         /// Why the listing may be empty or cut short.
@@ -498,6 +520,10 @@ pub enum Reply {
         targets: Vec<UpdateTarget>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skipped: Vec<UpdateSkipped>,
+    },
+    /// `host setup`: the hosts the open setup window reads, by label.
+    Setup {
+        hosts: Vec<String>,
     },
 }
 

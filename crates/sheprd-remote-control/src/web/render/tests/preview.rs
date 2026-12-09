@@ -269,6 +269,7 @@ fn write_preview_pages() {
         "question.html",
         chat(&layout.workspaces[0], &row("p1"), &view, 72_000),
     );
+    write_vm_previews(&dir, &layout.workspaces[0]);
     let folders = Folders {
         home: None,
         recent: vec!["/code/herdr-gpui".into(), "/code/moltis".into()],
@@ -290,4 +291,108 @@ fn write_preview_pages() {
             "5F:2A:01:C1:9E",
         ),
     );
+}
+
+fn write_vm_previews(dir: &std::path::Path, workspace: &Workspace) {
+    let mut transcript = Transcript::new("Claude");
+    transcript.status = Status::Working;
+    transcript.turn = Some(Turn { started_ms: 0 });
+    transcript.usage = Some(Usage {
+        cost: None,
+        size: 200_000,
+        used: 64_000,
+    });
+    transcript.entries = vec![
+        entry(
+            1,
+            EntryKind::User {
+                guest: None,
+                text: "Open the local dashboard in the linux-dev VM and verify the layout".into(),
+                files: 0,
+                note: None,
+            },
+        ),
+        entry(
+            2,
+            EntryKind::Tool(Tool {
+                call_id: "vm-1".into(),
+                content: vec![],
+                kind: ToolKind::Execute,
+                locations: vec![],
+                parent: None,
+                started_ms: None,
+                status: ToolStatus::Completed,
+                title: "machine_click linux-dev (780, 520)".into(),
+            }),
+        ),
+        entry(
+            3,
+            EntryKind::Agent {
+                text: "Connected to **linux-dev** via the guest stream agent. Dismissing the default-browser dialog and verifying the layout in Epiphany.".into(),
+            },
+        ),
+    ];
+    let view = View {
+        transcript,
+        connected: true,
+    };
+    let mut chat_row = row("p1");
+    chat_row.title = "Verify linux-dev dashboard".into();
+    let machine = crate::control::machines::MachineSession {
+        name: "linux-dev".into(),
+        os: "linux".into(),
+        state: "running".into(),
+        host: None,
+        host_id: None,
+        panes: vec!["p1".into()],
+        workspaces: Vec::new(),
+        action_seq: 4,
+        last_action: Some("Clicking (780, 520)".into()),
+    };
+    let base = chat_with_machine(workspace, &chat_row, &view, 18_000, Some(&machine)).into_string();
+    let live = base
+        .replace(
+            "id=\"chat-vm-panel\" class=\"hidden ",
+            "id=\"chat-vm-panel\" class=\"",
+        )
+        .replace(
+            "data-vm-status>Live<",
+            "data-vm-status>Live · 38 KB<",
+        )
+        .replace(
+            "class=\"hidden w-full h-auto max-w-full max-h-[55vh] object-contain\" alt=\"Live VM session\" data-vm-img",
+            "class=\"w-full h-auto max-w-full max-h-[55vh] object-contain\" src=\"vm-frame.png\" alt=\"Live VM session\" data-vm-img",
+        )
+        .replace(
+            "class=\"text-xs text-muted px-3 py-8 text-center\" data-vm-placeholder",
+            "class=\"hidden text-xs text-muted px-3 py-8 text-center\" data-vm-placeholder",
+        );
+    page(dir, "chat-vm-live.html", PreEscaped(live));
+
+    let on_action = base
+        .replace(
+            "id=\"chat-vm-panel\" class=\"hidden ",
+            "id=\"chat-vm-panel\" class=\"",
+        )
+        .replace(
+            "data-vm-status>Live<",
+            "data-vm-status>On action · 38 KB<",
+        )
+        .replace(
+            "data-vm-speed>Live<",
+            "data-vm-speed>On action<",
+        )
+        .replace(
+            "class=\"hidden px-2 py-0.5 rounded-full bg-bg text-xs shrink-0\" data-vm-refresh",
+            "class=\"px-2 py-0.5 rounded-full bg-bg text-xs shrink-0\" data-vm-refresh",
+        )
+        .replace(
+            "class=\"hidden w-full h-auto max-w-full max-h-[55vh] object-contain\" alt=\"Live VM session\" data-vm-img",
+            "class=\"w-full h-auto max-w-full max-h-[55vh] object-contain\" src=\"vm-frame.png\" alt=\"Live VM session\" data-vm-img",
+        )
+        .replace(
+            "class=\"text-xs text-muted px-3 py-8 text-center\" data-vm-placeholder",
+            "class=\"hidden text-xs text-muted px-3 py-8 text-center\" data-vm-placeholder",
+        );
+    page(dir, "chat-vm-on-action.html", PreEscaped(on_action));
 }

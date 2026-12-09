@@ -1,6 +1,8 @@
 import Foundation
 import os
 import SheprdRemoteCore
+import UIKit
+import UniformTypeIdentifiers
 
 private let log = Logger(subsystem: "so.pen.herdr.remote", category: "agents")
 
@@ -34,11 +36,33 @@ final class AgentControl {
     }
     private var guidingDevice: String?
 
+    var visibleBanner: Banner? {
+        if let banner, banner.showsOverGuide { return banner }
+        return guide ?? banner
+    }
+
+    func dismiss(_ item: Banner) {
+        guard visibleBanner?.id == item.id else { return }
+        banner = nil
+        if guide?.id == item.id { clearGuide() }
+    }
+
     func clearGuide() {
         guide = nil
         highlight = nil
         guidingDevice = nil
     }
+
+    /// One request at a time, held only in memory until the person decides in Settings.
+    struct RelayRequest: Identifiable {
+        let id = UUID()
+        let relay: RelayEndpoint
+        let token: String?
+        let device: String
+        let fingerprint: Fingerprint
+        let computerName: String
+    }
+    var relayRequest: RelayRequest?
 
     /// What the window shows, as the root view reports it.
     @ObservationIgnored var front = Front()
@@ -57,6 +81,9 @@ final class AgentControl {
         /// opens.
         var from: AgentScreen? = nil
         var device: String? = nil
+
+        /// Clipboard changes need a visible confirmation even during a guide.
+        var showsOverGuide = false
 
         /// How long it stays unless tapped away.
         var shown: Duration { note ? .seconds(8) : .seconds(3) }
@@ -79,12 +106,13 @@ final class AgentControl {
     func set(_ on: Bool, for computer: Computer, fleet: Fleet) {
         if on { turnedOff.remove(computer.fingerprint.hex) } else { turnedOff.insert(computer.fingerprint.hex) }
         fleet.setAgentControl(on, device: computer.device)
+        if !on, relayRequest?.device == computer.device { relayRequest = nil }
         if !on, guidingDevice == computer.device { clearGuide() }
     }
 
     /// Does what `computer`'s agent asked and answers it.
     func perform(_ id: UInt64, _ command: AgentCommand, from computer: Computer, model: AppModel) {
-        let answer = { (outcome: AgentOutcome) in model.fleet.driven(id, outcome, device: computer.device) }
+        let answer = { (outcome: AgentOutcome) in _ = model.fleet.driven(id, outcome, device: computer.device) }
         guard allows(computer) else { return answer(.refused(.off)) }
         let locked = LockState.shared.hidesNames
         switch command {
@@ -92,6 +120,23 @@ final class AgentControl {
             answer(.done(state(for: computer, model: model)))
         case .unknown:
             answer(.refused(.other))
+        // Retrying shows nothing, so it is allowed behind the lock too;
+        // there a name is not looked up, so the answer never says which
+        // computers are paired: every link not online retries instead.
+        case let .retry(name):
+            var device: String?
+            if let name, !locked {
+                guard let named = Self.device(named: name, model: model) else { return answer(.refused(.notFound)) }
+                device = named
+            }
+            log.notice("an agent on \(computer.name, privacy: .public) asked to retry links")
+            if !locked {
+                banner = Banner(computer: model.displayName(computer), text: "Reconnecting, asked by an agent on \(model.displayName(computer))", note: false)
+            }
+            // Answered first: restarting the asking computer's own link
+            // would drop the answer.
+            let reply = model.fleet.driven(id, .done(state(for: computer, model: model)), device: computer.device)
+            model.fleet.retry(only: device, after: reply)
         case _ where locked:
             answer(.refused(.locked))
         case .clearGuide:
@@ -116,8 +161,30 @@ final class AgentControl {
             )
             showHighlight(target, model: model)
             answerAfterNavigation(computer, model: model, answer: answer)
+        case let .addRelay(endpoint, token, _):
+            guard relayRequest == nil, let relay = RelayEndpoint(endpoint) else { return answer(.refused(.other)) }
+            if let token {
+                guard relay.secure, PrivateRelayTokens.token(token) != nil else { return answer(.refused(.other)) }
+            }
+            relayRequest = RelayRequest(relay: relay, token: token, device: computer.device,
+                                        fingerprint: computer.fingerprint, computerName: model.displayName(computer))
+            _ = open(.settingsPage(.relays), on: computer.device, model: model)
+            answer(.done(state(for: computer, model: model)))
         case let .show(text, from):
             banner = Banner(computer: model.displayName(computer), text: text, note: true, from: from, device: computer.device)
+            answer(.done(state(for: computer, model: model)))
+        case let .paste(text, from):
+            guard Self.copy(text, to: .general, while: UIApplication.shared.applicationState) else {
+                return answer(.refused(.other))
+            }
+            log.notice("an agent on \(computer.name, privacy: .public) put \(text.count) characters on the clipboard")
+            // Says what happened without repeating the text, which may be
+            // a secret on a screen others can see.
+            banner = Banner(
+                computer: model.displayName(computer),
+                text: "Copied to the clipboard for 10 minutes. Paste it where you need it.",
+                note: true, from: from, device: computer.device, showsOverGuide: true
+            )
             answer(.done(state(for: computer, model: model)))
         case let .luau(screen, files):
             #if DEBUG
@@ -142,6 +209,10 @@ final class AgentControl {
             #else
             answer(.refused(.other))
             #endif
+        case let .links(name):
+            guard let links = Self.links(name, asking: computer.device, model: model) else { return answer(.refused(.notFound)) }
+            log.notice("an agent on \(computer.name, privacy: .public) read the links")
+            answer(.links(links))
         case let .open(screen):
             guard open(screen, on: computer.device, model: model) else { return answer(.refused(.notFound)) }
             log.notice("an agent on \(computer.name, privacy: .public) opened \(String(describing: screen), privacy: .public)")
@@ -150,11 +221,21 @@ final class AgentControl {
         }
     }
 
+    /// Only change the clipboard while the person can see the confirmation.
+    static func copy(_ text: String, to pasteboard: UIPasteboard, while state: UIApplication.State) -> Bool {
+        guard state == .active, AgentCommand.validPaste(text) else { return false }
+        pasteboard.setItems(
+            [[UTType.utf8PlainText.identifier: text]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(AgentCommand.pasteLifetime)]
+        )
+        return true
+    }
+
     /// A tap on `banner`: dismisses it and opens the chat or terminal of
     /// the agent that showed it, when it named one this app still lists.
     func tapped(_ banner: Banner, model: AppModel) {
-        self.banner = nil
-        clearGuide()
+        guard visibleBanner?.id == banner.id else { return }
+        dismiss(banner)
         guard let from = banner.from, let device = banner.device,
               let computer = model.computers.first(where: { $0.device == device }), allows(computer),
               !LockState.shared.hidesNames
@@ -223,6 +304,11 @@ final class AgentControl {
             guard Self.lists(workspace, on: device, fleet: model.fleet) else { return false }
             model.pendingTab = .home
             model.pendingWorkspace = WorkspaceKey(device: device, workspace: workspace)
+        case let .computer(name):
+            guard let shown = Self.device(named: name, model: model) else { return false }
+            // Before the tab, whose change clears an iPad's workspace sheet.
+            model.pendingComputer = shown
+            model.pendingTab = .workspaces
         }
         return true
     }
@@ -244,7 +330,7 @@ final class AgentControl {
             lists(workspace, on: device, fleet: fleet) ? .workspace(WorkspaceKey(device: device, workspace: workspace)) : nil
         case let .changes(workspace):
             lists(workspace, on: device, fleet: fleet) ? .changes(WorkspaceKey(device: device, workspace: workspace)) : nil
-        case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace: nil
+        case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace, .computer: nil
         }
     }
 
@@ -256,10 +342,13 @@ final class AgentControl {
         if let item = fleet.chatItems.first(where: { $0.computer.device == device && ScreenLink.pane($0.chat.pane, isNamed: pane) }) {
             return .chat(PaneKey(device: device, pane: item.chat.pane), title: item.chat.title)
         }
-        let terminal = fleet.terminalItems.first { item in
-            item.computer.device == device && item.agent?.pane.map { ScreenLink.pane($0, isNamed: pane) } == true
+        for item in fleet.terminalItems where item.computer.device == device {
+            if let listed = item.terminal.panes.first(where: { ScreenLink.pane($0.pane, isNamed: pane) }),
+               item.terminal.opensAsChat(pane: listed.pane) {
+                let title = item.agent?.pane == listed.pane ? item.title : (listed.label ?? item.terminal.label)
+                return .chat(PaneKey(device: device, pane: listed.pane), title: title)
+            }
         }
-        if case let .chat(key, title)? = terminal?.route { return .chat(key, title: title) }
         return nil
     }
 
@@ -304,7 +393,8 @@ final class AgentControl {
 
     static func showsOnly(_ screen: AgentScreen?, device: String, paired: [String]) -> Bool {
         switch screen {
-        case nil: false
+        // A computer's page may be another's.
+        case nil, .computer: false
         case .chat, .term, .workspace, .changes: true
         case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace:
             paired.allSatisfy { $0 == device }

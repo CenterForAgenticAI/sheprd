@@ -216,4 +216,16 @@ public enum BrowserTabURL {
         let script = quoted.replacingOccurrences(of: "</", with: "<\\/")
         return Data("<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=\(attribute)\"><script>location.replace(\(script))</script>".utf8)
     }
+
+    /// An `NSError` that keeps `error`'s `localizedDescription` across
+    /// WebKit's process boundary: Swift `LocalizedError` values bridge with
+    /// an empty `userInfo`, so WebKit otherwise strips their message and
+    /// surfaces only `"Domain error N."`.
+    public static func schemeError(_ error: any Error) -> NSError {
+        let bridged = error as NSError
+        if bridged.userInfo[NSLocalizedDescriptionKey] is String { return bridged }
+        var info = bridged.userInfo
+        info[NSLocalizedDescriptionKey] = error.localizedDescription
+        return NSError(domain: bridged.domain, code: bridged.code, userInfo: info)
+    }
 }

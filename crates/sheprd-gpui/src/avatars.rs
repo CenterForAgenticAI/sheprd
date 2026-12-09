@@ -204,11 +204,14 @@ impl Avatars {
         }
     }
 
-    /// Drain completed requests without blocking. Misses also count as
-    /// updates; a host that could not be read is retried after `now`.
+    /// Drain completed requests without blocking; a host that could not be
+    /// read is retried after `now`. Whether any shown avatar changed: a host
+    /// failing again, or the same image read again, redraws nothing, since
+    /// every redraw of the window rebuilds the sidebar.
     pub fn poll(&mut self, now: Instant) -> bool {
         let mut changed = false;
         while let Ok((checkout, lookup)) = self.results.try_recv() {
+            let before = self.shown(checkout.as_deref());
             // A read that failed after its device reconnected missed that
             // connection's snapshot, which found it still pending, so it is
             // asked again here rather than waiting for another snapshot.
@@ -225,15 +228,19 @@ impl Avatars {
                     retry_at: now + RETRY_AFTER,
                 },
             };
+            self.insert(checkout.clone(), slot);
+            changed |= self.shown(checkout.as_deref()) != before;
             if reconnected {
-                self.insert(checkout.clone(), slot);
                 self.request(checkout.as_deref(), now);
-            } else {
-                self.insert(checkout, slot);
             }
-            changed = true;
         }
         changed
+    }
+
+    /// What the sidebar shows for `checkout`: its image's id, which hashes
+    /// its bytes, or nothing.
+    fn shown(&self, checkout: Checkout<&str>) -> Option<u64> {
+        self.image(checkout).map(|image| image.id())
     }
 
     pub(crate) fn image(&self, checkout: Checkout<&str>) -> Option<Arc<Image>> {
@@ -427,6 +434,9 @@ fn download(agent: &ureq::Agent, url: &str) -> Option<Arc<Image>> {
 /// Downloads one picture, checked, with its bytes for the disk cache. The
 /// caller has checked `url`.
 fn fetch(agent: &ureq::Agent, url: &str) -> Option<(Arc<Image>, Vec<u8>)> {
+    if crate::demo::active() {
+        return None;
+    }
     let mut response = agent.get(url).call().ok()?;
     if !response.status().is_success() {
         return None;

@@ -22,6 +22,7 @@ mod agent_row_rescroll;
 mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;
+mod auto_rename_spaces;
 mod automations;
 mod carry;
 mod chats;
@@ -57,6 +58,7 @@ mod layouts;
 mod link;
 mod list;
 mod loading;
+mod luau;
 mod menus;
 mod notices;
 mod observed_status;
@@ -84,6 +86,7 @@ mod sent_notes;
 mod session;
 mod shared_drafts;
 mod shortcuts;
+mod space_title;
 mod start;
 mod start_background;
 mod start_brief;
@@ -97,8 +100,10 @@ mod tool_glance;
 mod tool_indent;
 mod tool_pane;
 mod tool_pane_groups;
+mod tool_pane_live_fold;
 mod tool_pane_narrow;
 mod tool_previews;
+mod top_gap;
 mod turns;
 mod typography;
 mod uploads;
@@ -299,6 +304,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         since,
         version: VERSION,
         drafts: false,
+        auth: false,
     }
 }
 

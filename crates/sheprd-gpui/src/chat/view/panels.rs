@@ -289,6 +289,7 @@ impl SheprdWindow {
             let pane_id = chat.target.pane_id.clone();
             let row = match completion {
                 Completion::Shortcut(shortcut) => {
+                    let id = shortcut.id.clone();
                     let text = shortcut.text.clone();
                     row.debug_selector(move || format!("chat-shortcut-completion-{index}"))
                         .child(
@@ -299,6 +300,19 @@ impl SheprdWindow {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(safe_text(&shortcut.label(), 60)),
                         )
+                        .when(shortcut.pinned, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(corners::SMALL))
+                                    .bg(rgb(theme.active))
+                                    .text_size(px(10.))
+                                    .text_color(rgb(theme.subtext()))
+                                    .child(fl!("chat-shortcuts-pinned")),
+                            )
+                        })
                         .child(
                             div()
                                 .min_w_0()
@@ -306,9 +320,27 @@ impl SheprdWindow {
                                 .text_color(rgb(theme.subtext()))
                                 .child(safe_text(&one_line(&shortcut.text), 200)),
                         )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            this.use_chat_shortcut(&pane_id, &text, Picked::Slash, window, cx);
+                            if crate::keymap::secondary(&event.modifiers()) {
+                                this.stage_chat_shortcut(
+                                    &pane_id,
+                                    &id,
+                                    &text,
+                                    Picked::Slash,
+                                    window,
+                                    cx,
+                                );
+                            } else {
+                                this.use_chat_shortcut(
+                                    &pane_id,
+                                    &id,
+                                    &text,
+                                    Picked::Slash,
+                                    window,
+                                    cx,
+                                );
+                            }
                         }))
                 }
                 Completion::Resume => {

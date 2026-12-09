@@ -25,3 +25,32 @@ fn branches_read_on_opening_are_not_read_again_by_the_next_sync() {
     worker.sync(None);
     assert!(worker.snapshot.branches.is_empty(), "later syncs read them");
 }
+
+#[test]
+fn refresh_branches_reads_newly_created_local_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_service, mut worker, _host) = opened(dir.path());
+    let checkout = dir.path().join("app");
+    let branch = "agent/review-2029-fix-live-tools-14edc990";
+    for args in [
+        &["config", "user.email", "test@example.com"][..],
+        &["config", "user.name", "Test"][..],
+        &["commit", "--allow-empty", "-m", "init"][..],
+        &["branch", branch][..],
+    ] {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&checkout)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    }
+    assert!(worker.snapshot.branches.is_empty());
+    assert!(worker.refresh_branches());
+    assert_eq!(*worker.snapshot.branches, [branch]);
+    assert!(
+        !worker.refresh_branches(),
+        "unchanged branch list reports false"
+    );
+}

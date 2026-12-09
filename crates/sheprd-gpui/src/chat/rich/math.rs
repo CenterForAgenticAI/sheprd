@@ -35,7 +35,8 @@ pub(in crate::chat) fn draw(source: &str, mode: MathMode, size: f32, color: u32)
     let list = to_display_list(&tree);
     // KaTeX's lowercase height is about .44em versus .54em in our sans
     // prose. Match their optical sizes, including baselines and raster bounds.
-    let size = (size * 1.22).clamp(10., 64.);
+    let wanted = size * 1.22;
+    let size = wanted.clamp(10., 64.);
     let width = list.width as f32 * size + 2. * PADDING;
     let height = (list.height + list.depth) as f32 * size + 2. * PADDING;
     // Includes the 2x raster: at most 4 MiB per formula and atlas-safe sides.
@@ -63,14 +64,18 @@ pub(in crate::chat) fn draw(source: &str, mode: MathMode, size: f32, color: u32)
     let pixels = image::load_from_memory(&png)
         .map_err(Error::Decode)?
         .into_rgba8();
-    let width = pixels.width() as f32 / 2.;
-    let height = pixels.height() as f32 / 2.;
+    // Past the cap, report the size asked for, so the view sets the formula
+    // as large as its text and stretches the capped raster to fit.
+    let stretch = (wanted / size).max(1.);
+    let width = pixels.width() as f32 / 2. * stretch;
+    let height = pixels.height() as f32 / 2. * stretch;
     let texture = crate::terminal_painter::texture(crate::terminal_painter::fit_bgra(pixels));
     Ok(Drawn {
         texture: Arc::new(texture),
         width,
         height,
-        baseline: Some(list.height as f32 * size + PADDING),
+        baseline: Some((list.height as f32 * size + PADDING) * stretch),
+        encoded: None,
     })
 }
 

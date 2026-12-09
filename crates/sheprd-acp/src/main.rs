@@ -1,6 +1,7 @@
 //! `herdr-acp`: runs an ACP agent in a terminal pane, draws the conversation
 //! there, and lets Sheprd attach to it.
 
+mod agent_auth;
 mod agents;
 mod app;
 mod attach;
@@ -9,6 +10,7 @@ mod claude;
 mod cli;
 mod codex;
 mod context;
+mod display;
 mod error;
 mod files;
 mod harness;
@@ -27,6 +29,7 @@ mod pictures;
 mod process;
 mod project;
 mod pull_requests;
+mod rail_mcp;
 mod relay;
 mod restore;
 mod resume;
@@ -57,6 +60,13 @@ fn main() -> ExitCode {
             println!("sheprd-acp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        Ok(cli::Parsed::Display(command)) => match display::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Agents { json }) => {
             let path = agents::search_path(
                 std::env::var_os("PATH").as_deref(),
@@ -121,6 +131,13 @@ fn main() -> ExitCode {
             }
         },
         Ok(cli::Parsed::ThreadMcp(id)) => match thread_mcp::run(id) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::RailMcp(id)) => match rail_mcp::run(id) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");

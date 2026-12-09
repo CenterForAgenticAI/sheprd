@@ -31,6 +31,8 @@ fn a_page_steps_aside_only_for_the_overlays_it_reaches() {
 
 #[gpui::test]
 fn a_toast_covers_the_pages_it_reaches_while_it_shows(cx: &mut gpui::TestAppContext) {
+    #[cfg(target_os = "linux")]
+    let _embedded = crate::browser::linux::set_embedded_for_test(true);
     let (view, cx) = window(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     draw(cx);
@@ -68,6 +70,8 @@ fn a_toast_covers_the_pages_it_reaches_while_it_shows(cx: &mut gpui::TestAppCont
 
 #[gpui::test]
 fn a_notice_covers_the_pages_it_reaches_until_it_is_dismissed(cx: &mut gpui::TestAppContext) {
+    #[cfg(target_os = "linux")]
+    let _embedded = crate::browser::linux::set_embedded_for_test(true);
     let (view, cx) = window(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     draw(cx);
@@ -105,6 +109,8 @@ fn a_notice_covers_the_pages_it_reaches_until_it_is_dismissed(cx: &mut gpui::Tes
 
 #[gpui::test]
 fn a_closed_toast_leaves_at_once_while_a_notice_stays(cx: &mut gpui::TestAppContext) {
+    #[cfg(target_os = "linux")]
+    let _embedded = crate::browser::linux::set_embedded_for_test(true);
     let (view, cx) = window(cx);
     cx.simulate_resize(size(px(1400.), px(800.)));
     view.update(cx, |view, cx| {

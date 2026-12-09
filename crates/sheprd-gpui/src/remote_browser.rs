@@ -19,14 +19,13 @@
 mod core;
 mod feedback;
 mod install;
+pub(crate) mod presence;
 mod window;
 
 pub(crate) use feedback::retire as retire_feedback;
 pub(crate) use window::Forwarding;
 
 /// The command installed on the caller's host, never the desktop executable.
-/// Only page notes use it, and Linux builds show no pages.
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn reload_command() -> String {
     format!("{} browser reload", install::SHIM_COMMAND) // i18n: data
 }
@@ -43,6 +42,8 @@ use std::collections::VecDeque;
 const PREFIX: &str = "herdr-gpui-";
 const PART: char = '_';
 const URL_CHUNKS: usize = 12;
+/// The most characters of an address one token holds.
+const CHUNK: usize = 80;
 /// Herdr's bound on a token's name, which holds the prefix, the ID, and a
 /// part number.
 const MAX_KEY: usize = 32;
@@ -134,6 +135,47 @@ impl Request {
             })
             .collect()
     }
+}
+
+/// A new request's ID: the time and a random part, so requests from this
+/// computer made in the same second stand apart, as the shim's do.
+pub(crate) fn new_id() -> String {
+    let mut bytes = [0_u8; 2];
+    let random = match getrandom::fill(&mut bytes) {
+        Ok(()) => u16::from_le_bytes(bytes),
+        Err(_) => u16::try_from(std::process::id() & 0xffff).unwrap_or_default(),
+    };
+    format!("{}-{random:04x}", presence::unix_now())
+}
+
+/// `action` under `id` as the labels a window elsewhere reads, the inverse of
+/// [`Request::all`]; `None` when the ID cannot name tokens or the address
+/// does not fit in [`URL_CHUNKS`] parts. Feedback has its own route.
+pub(crate) fn request_labels(id: &str, action: &Action) -> Option<Vec<(String, String)>> {
+    if !valid_id(id) {
+        return None;
+    }
+    let name = format!("{PREFIX}{id}");
+    let header = match action {
+        Action::Open { focus: true, .. } => "open",
+        Action::Open { focus: false, .. } => "open-background",
+        Action::Reload => "reload",
+        Action::Feedback { .. } => return None,
+    };
+    let mut labels = vec![(name.clone(), header.to_owned())];
+    if let Action::Open { address, .. } = action {
+        let chars: Vec<char> = address.chars().collect();
+        if chars.is_empty() || chars.len() > CHUNK * URL_CHUNKS {
+            return None;
+        }
+        labels.extend(
+            chars
+                .chunks(CHUNK)
+                .enumerate()
+                .map(|(index, part)| (format!("{name}{PART}{index}"), part.iter().collect())),
+        );
+    }
+    Some(labels)
 }
 
 /// Requests already acted on, so a request is served once although its

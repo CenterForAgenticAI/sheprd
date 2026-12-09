@@ -4,7 +4,10 @@
 use super::{Action, Request, Seen, SeenKey};
 use crate::{
     SheprdWindow,
-    browser::{Location, Store, WebUrl},
+    browser::{
+        Location, Store, WebUrl,
+        host_file::{self, HostFile},
+    },
     i18n::{Localize, fl},
     port_forward::State,
     usage::Host,
@@ -61,6 +64,11 @@ impl SheprdWindow {
                 }
             }
         }
+        // Restored tabs of hosts' files fetch through these.
+        let hosts = cx.default_global::<host_file::Hosts>();
+        for endpoint in &self.endpoints {
+            hosts.remember(&endpoint.id, &endpoint.connection.target);
+        }
         let window_id = window.window_handle().window_id().as_u64();
         for (index, workspace, request) in requests {
             let key = SeenKey {
@@ -111,6 +119,18 @@ impl SheprdWindow {
             Action::Open { address, focus } => (address, focus),
         };
         let label = self.endpoints[index].label.clone();
+        if address.starts_with('/') {
+            self.open_host_file(
+                index,
+                &workspace,
+                pane.as_deref(),
+                &address,
+                focus,
+                window,
+                cx,
+            );
+            return;
+        }
         let Ok(url) = WebUrl::from_typed(&address) else {
             self.show_flash(
                 Flash::warning(fl!("remote-browser-bad-address", device = label)),
@@ -224,6 +244,51 @@ impl SheprdWindow {
         }
     }
 
+    /// Opens a file on the endpoint's host, whose page and sibling files
+    /// are fetched through the endpoint's own connection as the page asks.
+    #[allow(clippy::too_many_arguments)]
+    fn open_host_file(
+        &mut self,
+        index: usize,
+        workspace: &str,
+        pane: Option<&str>,
+        address: &str,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let endpoint = &self.endpoints[index];
+        let label = endpoint.label.clone();
+        let Ok(file) = HostFile::from_path(&endpoint.id, address) else {
+            self.show_flash(
+                Flash::warning(fl!("remote-browser-bad-address", device = label)),
+                cx,
+            );
+            return;
+        };
+        let target = endpoint.connection.target.clone();
+        if !crate::browser::embedded() || !host_file::reachable(&target) {
+            self.show_flash(
+                Flash::warning(fl!(
+                    "remote-browser-file-unsupported",
+                    device = label,
+                    path = file.path()
+                )),
+                cx,
+            );
+            return;
+        }
+        cx.default_global::<host_file::Hosts>()
+            .remember(file.endpoint(), &target);
+        let location = Location::HostFile { file };
+        if self
+            .open_agent_tab(index, workspace, pane, &location, focus, window, cx)
+            .is_none()
+        {
+            self.show_flash(Flash::warning(fl!("remote-browser-too-many-tabs")), cx);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn open_remote_page(
         &mut self,
@@ -235,7 +300,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if focus && !crate::browser::EMBEDDED {
+        if focus && !crate::browser::embedded() {
             cx.open_url(url.as_str());
             return;
         }

@@ -1,6 +1,7 @@
 //! `pr`, `host`, `cloud`, `ports`, `usage`, `system`, `security`, and
 //! `automation`.
 mod batch;
+mod capacity;
 mod cloud;
 pub(super) mod exec;
 mod text;
@@ -20,6 +21,7 @@ use crate::{
         hosts::{HostOp, Reply},
     },
 };
+pub(super) use capacity::capacity;
 
 /// No pull request: said on stderr, exiting [`super::exit::NOTHING`].
 fn no_pr(note: Option<String>) -> crate::Result<Output> {
@@ -32,6 +34,9 @@ fn no_pr(note: Option<String>) -> crate::Result<Output> {
 }
 
 pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output> {
+    if let PrCommand::Greptile { url, branch } = command {
+        return pr_greptile(url, branch, context);
+    }
     let op = match command {
         PrCommand::Status | PrCommand::Checks => HostOp::Pr,
         PrCommand::Comments => HostOp::PrComments,
@@ -40,6 +45,7 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
         PrCommand::Quota => HostOp::PrQuota,
         PrCommand::Merge => HostOp::PrMerge,
         PrCommand::Queue(change) => HostOp::PrQueue { change },
+        PrCommand::Greptile { .. } => unreachable!(),
     };
     match context.call(Request::Host, op)? {
         Response::Host {
@@ -69,6 +75,64 @@ pub(super) fn pr(command: PrCommand, context: &Context) -> crate::Result<Output>
     }
 }
 
+#[cfg(feature = "greptile")]
+fn pr_greptile(
+    url: Option<String>,
+    branch: Option<String>,
+    context: &Context,
+) -> crate::Result<Output> {
+    // A config that does not load must not silently send the saved token to
+    // the default server under the default organization.
+    let config = crate::config::Config::load()?;
+    if !config.features.greptile {
+        return Err(crate::control::Error::Rejected {
+            code: ErrorCode::Unsupported,
+            message: "Greptile is turned off in Settings > Labs".into(),
+        }
+        .into());
+    }
+    let (pr_url, default_branch) = match url {
+        Some(url) => (url, branch),
+        None => match context.call(Request::Host, HostOp::Pr)? {
+            Response::Host {
+                reply: Reply::Pr { pr: None, note },
+            } => return no_pr(note),
+            Response::Host {
+                reply: Reply::Pr { pr: Some(pr), .. },
+            } => {
+                let pr_url = pr.url;
+                let pr_base = pr.base;
+                let default_branch =
+                    branch.or_else(|| (!pr_base.trim().is_empty()).then_some(pr_base));
+                (pr_url, default_branch)
+            }
+            response => return Err(unexpected(response)),
+        },
+    };
+    let target = sheprd_greptile::PullRequestTarget::from_url(&pr_url, default_branch.as_deref())
+        .map_err(|err| crate::control::Error::Rejected {
+        code: ErrorCode::InvalidRequest,
+        message: err.to_string(),
+    })?;
+    let store = sheprd_greptile::select_store(config.greptile.allow_plaintext_credentials);
+    let mut client = crate::greptile::fresh_client(&config.greptile, store)?;
+    let queued = client.trigger_code_review(&target)?;
+    Output::data(queued.message.clone(), &queued)
+}
+
+#[cfg(not(feature = "greptile"))]
+fn pr_greptile(
+    _url: Option<String>,
+    _branch: Option<String>,
+    _context: &Context,
+) -> crate::Result<Output> {
+    Err(crate::control::Error::Rejected {
+        code: ErrorCode::Unsupported,
+        message: "Greptile support is not built in this binary".into(),
+    }
+    .into())
+}
+
 pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
         HostCommand::List => HostOp::List,
@@ -76,9 +140,11 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
         HostCommand::Mute { host, muted } => HostOp::Mute { host, muted },
         HostCommand::Pause { host, paused } => HostOp::Pause { host, paused },
         HostCommand::PauseTag { tag, paused } => HostOp::PauseTag { tag, paused },
+        HostCommand::PauseAll { paused } => HostOp::PauseAll { paused },
         HostCommand::Tag { id, tags } => HostOp::Tag { id, tags },
         HostCommand::Update(host) => HostOp::Update { host },
         HostCommand::UpdateAll => HostOp::UpdateAll,
+        HostCommand::Setup => HostOp::Setup,
     };
     match context.call(Request::Host, op)? {
         Response::Done { message } => Ok(Output::message(message)),
@@ -104,6 +170,12 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
             } else {
                 output
             })
+        }
+        Response::Host {
+            reply: Reply::Setup { hosts },
+        } => {
+            let json = serde_json::json!({ "hosts": hosts });
+            Output::data(text::setup_opened(&hosts), &json)
         }
         response => Err(unexpected(response)),
     }

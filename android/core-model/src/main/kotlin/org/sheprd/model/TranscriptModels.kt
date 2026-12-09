@@ -28,6 +28,7 @@ data class Cursor(
 data class Transcript(
     val activities: List<AgentActivity> = emptyList(),
     val agent: String,
+    val auth: AuthPrompt? = null,
     @SerialName("auto_accept") val autoAccept: Boolean = false,
     val briefs: List<Brief> = emptyList(),
     val clients: Int = 0,
@@ -307,7 +308,12 @@ enum class Author {
 data class ChatImage(
     val data: String,
     @SerialName("mime_type") val mimeType: String,
-)
+) {
+    companion object {
+        /** The most base64 text one image carries, as `MAX_IMAGE_DATA` in `sheprd-chat-protocol`. */
+        const val MAX_DATA = 5 * 1024 * 1024
+    }
+}
 
 @Serializable
 data class QuestionAnswer(

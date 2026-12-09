@@ -37,6 +37,8 @@ mod files;
 mod font_weight;
 mod fonts;
 mod github;
+#[cfg(feature = "greptile")]
+mod greptile;
 mod herdr_2;
 mod keybindings;
 mod layout;
@@ -47,6 +49,7 @@ mod omarchy;
 mod opensandbox;
 mod option_as_alt;
 mod padding;
+mod power;
 pub(crate) mod preferences;
 pub(crate) use sheprd_remote_control::app::config as remote;
 mod settings;
@@ -78,11 +81,12 @@ mod worktrees;
 mod zen;
 
 pub use accent::Accent;
+pub(crate) use accent::follow_system as follow_system_accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use automations::AutomationsConfig;
 pub use backdrop::{Backdrop, Material};
-pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, HtmlRender};
+pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, ChatRailMode, HtmlRender};
 pub use cloud::CloudConfig;
 #[cfg(test)]
 use daemon::MAX_DAEMON_CONFIG_BYTES;
@@ -115,9 +119,12 @@ use notifications::{ClipboardToastSettings, NotificationSettings};
 pub use option_as_alt::{OptionAsAlt, OptionKeys};
 pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
+pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
+#[cfg(feature = "greptile")]
+pub use sheprd_greptile::Config as GreptileConfig;
 pub use sheprd_orchestrator::azure::Config as AzureDevOpsConfig;
 pub use sheprd_orchestrator::gitlab::Config as GitLabConfig;
 pub use sheprd_remote::config::AzureConfig;
@@ -185,6 +192,9 @@ pub struct Config {
     pub agent_skill: AgentSkillConfig,
     /// Where the sidebar lists agents while `show_agents` is on.
     pub agents_placement: AgentsPlacement,
+    /// Periodically fetch remotes and fast-forward the main branch and all
+    /// other local branches with a configured upstream when clean and idle.
+    pub auto_pull: bool,
     /// Cross-host personal script sync and pinned sidebar droplets.
     pub automations: AutomationsConfig,
     /// What shows behind the main window's terminals and chrome.
@@ -232,6 +242,9 @@ pub struct Config {
     pub github: GitHubConfig,
     /// Where GitLab tokens pasted in the account menu are saved.
     pub gitlab: GitLabConfig,
+    /// Native Greptile API and security findings configuration.
+    #[cfg(feature = "greptile")]
+    pub greptile: GreptileConfig,
     /// Lines of output each Herdr 2 terminal keeps to scroll back through.
     pub herdr_2_scrollback: usize,
     /// New tabs run in herdr-core (Herdr 2) rather than Herdr 1, for their
@@ -276,7 +289,13 @@ pub struct Config {
     /// The `[pane_keys]` table `keybindings` was built from, for the same
     /// reason.
     pub(crate) pane_keys: PaneKeys,
+    pub power: Power,
     pub(crate) px0: crate::px0::Config,
+    /// Record each connected host's CPU and memory for the 90 days of history
+    /// the Usage section's Machines page shows, keeping hosts sampled even
+    /// with `show_system_load` off. Unset, it follows `show_system_load`, so
+    /// turning that off still stops all sampling.
+    pub record_capacity: bool,
     /// Remote control from a phone, through the `herdr-remote-control` daemon.
     pub remote: RemoteConfig,
     /// Whether a linked worktree whose pull request is merged is removed, and
@@ -456,6 +475,7 @@ impl Default for Config {
             agent_checkpoints: true,
             agent_skill: AgentSkillConfig::default(),
             agents_placement: AgentsPlacement::default(),
+            auto_pull: false,
             automations: AutomationsConfig::default(),
             azure: AzureConfig::default(),
             azure_devops: AzureDevOpsConfig::default(),
@@ -484,6 +504,8 @@ impl Default for Config {
             focus_follows_mouse: true,
             github: GitHubConfig::default(),
             gitlab: GitLabConfig::default(),
+            #[cfg(feature = "greptile")]
+            greptile: GreptileConfig::default(),
             herdr_2_scrollback: HERDR_2_SCROLLBACK,
             herdr_2_terminals: false,
             icon_font_missing: false,
@@ -507,7 +529,9 @@ impl Default for Config {
             option_as_alt: OptionAsAlt::default(),
             palette: crate::palette::PaletteConfig::default(),
             pane_keys: PaneKeys::new(),
+            power: Power::default(),
             px0: crate::px0::Config::default(),
+            record_capacity: true,
             remote: RemoteConfig::default(),
             remove_merged_worktrees: false,
             show_agents: true,
@@ -772,6 +796,11 @@ impl Config {
         config.github = settings.github;
         config.azure_devops = settings.azure_devops;
         config.gitlab = settings.gitlab;
+        #[cfg(feature = "greptile")]
+        {
+            let _ = settings.greptile.resolved_api_url()?;
+            config.greptile = settings.greptile;
+        }
         #[cfg(feature = "azure")]
         settings.azure.check()?;
         config.azure = settings.azure;
@@ -809,10 +838,8 @@ impl Config {
             .favorite_themes
             .retain(|name| starred.insert(name.clone()));
         config.features = settings.features;
-        config.notification_overrides = settings.notifications;
-        config.notifications = settings
-            .notifications
-            .resolve(NotificationConfig::default());
+        config.notification_overrides = settings.notifications.with_legacy(base.legacy_delivery);
+        config.notifications = notifications::resolve(&config.notification_overrides);
         config.clipboard_overrides = settings.clipboard_toast;
         config.clipboard_toast = settings.clipboard_toast.resolve(base.clipboard_toast);
         config.bell = settings.bell;
@@ -851,10 +878,15 @@ impl Config {
         }
         // keep-sorted start
         config.agent_checkpoints = settings.agent_checkpoints.unwrap_or(true);
+        config.auto_pull = settings.auto_pull.unwrap_or(false);
         config.confirm_close_pane = settings.confirm_close_pane.unwrap_or(true);
         config.confirm_close_tab = settings.confirm_close_tab.unwrap_or(true);
         config.confirm_close_workspace = settings.confirm_close_workspace.unwrap_or(true);
         config.focus_follows_mouse = settings.focus_follows_mouse.unwrap_or(true);
+        config.record_capacity = settings
+            .record_capacity
+            .or(settings.show_system_load)
+            .unwrap_or(true);
         config.remove_merged_worktrees = settings.remove_merged_worktrees.unwrap_or(false);
         config.show_agents = settings.show_agents.unwrap_or(true);
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
@@ -886,6 +918,7 @@ impl Config {
         let (status_icons, legacy_rail) = status_icons::SavedIcons::resolve(settings.status_icons);
         config.status_icons = status_icons;
         config.edge_light = settings.edge_light;
+        config.power = settings.power;
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
         config.undo_close_tab = settings.undo_close_tab.try_into()?;

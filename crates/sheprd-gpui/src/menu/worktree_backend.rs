@@ -7,17 +7,27 @@ use sheprd_session::Keeper;
 pub(crate) use sheprd_backend::WorktreeBackend as Backend;
 
 impl SheprdWindow {
+    /// The backend the open dialog creates on: the one picked in it, else
+    /// the one the last worktree was created on where this destination can
+    /// run it, else the destination's own default.
     pub(crate) fn worktree_backend(&self) -> Backend {
-        if let Some(choice) = self.menu.worktree.as_ref().and_then(|form| form.backend) {
+        let form = self.menu.worktree.as_ref();
+        if let Some(choice) = form.and_then(|form| form.backend) {
             return choice;
         }
-        let keeps = match self
+        let destination = self
             .menu
             .dispatch
             .as_ref()
             .filter(|_| !self.worktree_listing())
-            .map(|p| p.destination())
+            .map(|p| p.destination());
+        if let Some(last) = form
+            .and_then(|form| form.last_backend)
+            .filter(|last| self.worktree_backend_serves(*last, destination.as_ref()))
         {
+            return last;
+        }
+        let keeps = match destination {
             Some(Destination::Host(host)) => self.dispatch_keeps(&host.endpoint_id),
             Some(Destination::Sandbox(_)) => self.new_workspaces_use_core(),
             _ => self
@@ -30,6 +40,157 @@ impl SheprdWindow {
             self.kept_worktree_backend()
         } else {
             Backend::HERDR
+        }
+    }
+
+    /// Whether `backend` can create a checkout at `destination`, the shown
+    /// host when `None`: a Herdr 1 that is installed and current, a
+    /// herdr-core the host was not found to lack, a build with tmux, chats
+    /// for T3 Code. A new machine is not known yet, so only the build and
+    /// settings decide there.
+    pub(in crate::menu) fn worktree_backend_serves(
+        &self,
+        backend: Backend,
+        destination: Option<&Destination>,
+    ) -> bool {
+        let index = match destination {
+            Some(Destination::Host(host)) => self
+                .endpoints
+                .iter()
+                .position(|endpoint| endpoint.id == host.endpoint_id),
+            Some(Destination::Sandbox(_)) => None,
+            Some(Destination::Here) | None => Some(self.selected_endpoint),
+        };
+        let host = index.map(|index| {
+            crate::core_terminals::Host::of(&crate::browser::scope(&self.endpoints[index]))
+        });
+        let core = || {
+            host.as_ref()
+                .is_none_or(|host| !self.core_terminals.lacks_core(host))
+        };
+        let tmux_host_ok = || {
+            if !cfg!(feature = "tmux") {
+                return false;
+            }
+            if let Some(index) = index
+                && let Some(endpoint) = self.endpoints.get(index)
+            {
+                let scope = crate::browser::scope(endpoint);
+                let target = self
+                    .saved_target(&scope)
+                    .unwrap_or(&endpoint.connection.target);
+                if target.is_remote() && !crate::core_terminals::target_supports_tmux(target) {
+                    return false;
+                }
+            }
+            host.as_ref().is_none_or(|host| {
+                self.core_terminals.tmux_state(host)
+                    != crate::core_terminals::TmuxState::Unsupported
+            })
+        };
+        match backend {
+            Backend::HERDR => match (destination, index) {
+                (Some(Destination::Sandbox(_)), _) => true,
+                (_, Some(index)) => !self.live_at(index).herdr_1_unavailable(),
+                (_, None) => false,
+            },
+            Backend::CORE => core(),
+            Backend::TMUX => tmux_host_ok(),
+            Backend::T3 => {
+                self.config.features.acp_chats
+                    && (self.config.terminal_backend == TerminalBackend::Tmux || core())
+            }
+        }
+    }
+
+    /// Remembers `backend` as the one the next dialog offers first, once the
+    /// open dialog's creation was sent on it. Picking a backend alone, or a
+    /// creation without the dialog, remembers nothing.
+    pub(in crate::menu) fn remember_worktree_backend(&self, backend: Backend, cx: &mut App) {
+        if self.menu.worktree.is_some() {
+            crate::worktree_landing::Remembered::record_backend(backend, cx);
+        }
+    }
+
+    /// The backend a creation without the dialog uses when none is named:
+    /// preserves a remembered T3 Code dialog choice where the host can run it,
+    /// otherwise uses the latest terminal backend from either a worktree or
+    /// space creation, else the backend with the most open spaces, else the
+    /// app's terminal backend for its own workspaces and Herdr 1 for Herdr 1's.
+    pub(crate) fn cli_worktree_backend(&self, keeper: Keeper, cx: &App) -> Backend {
+        let tmux_state = self
+            .space_backend_availability(self.selected_endpoint, cx)
+            .tmux;
+        self.cli_worktree_backend_with_tmux(keeper, tmux_state, cx)
+    }
+
+    /// Whether `worktree create --yes` on the selected host should probe an
+    /// unprobed tmux host off the UI thread before deciding the backend.
+    pub(crate) fn cli_worktree_needs_tmux_probe(&self, keeper: Keeper, cx: &App) -> bool {
+        let tmux_state = self
+            .space_backend_availability(self.selected_endpoint, cx)
+            .tmux;
+        tmux_state == crate::core_terminals::TmuxState::Unknown
+            && self.cli_worktree_backend_with_tmux(
+                keeper,
+                crate::core_terminals::TmuxState::Available,
+                cx,
+            ) == Backend::TMUX
+    }
+
+    fn cli_worktree_backend_with_tmux(
+        &self,
+        keeper: Keeper,
+        tmux_state: crate::core_terminals::TmuxState,
+        cx: &App,
+    ) -> Backend {
+        if crate::worktree_landing::Remembered::backend(cx) == Some(Backend::T3)
+            && self.worktree_backend_serves(Backend::T3, None)
+        {
+            return Backend::T3;
+        }
+        let auto_serves = |backend: Backend| match backend {
+            Backend::TMUX => {
+                tmux_state == crate::core_terminals::TmuxState::Available
+                    && self.worktree_backend_serves(Backend::TMUX, None)
+            }
+            other => self.worktree_backend_serves(other, None),
+        };
+        if let Some(last) = crate::worktree_landing::Remembered::space_backend(cx)
+            .map(Backend::Terminal)
+            .filter(|last| auto_serves(*last))
+        {
+            return last;
+        }
+        if let Some(last) =
+            crate::worktree_landing::Remembered::backend(cx).filter(|last| auto_serves(*last))
+        {
+            return last;
+        }
+        let available = crate::space_backend::Availability {
+            herdr: self.worktree_backend_serves(Backend::HERDR, None),
+            core: self.worktree_backend_serves(Backend::CORE, None),
+            tmux: if self.worktree_backend_serves(Backend::TMUX, None) {
+                tmux_state
+            } else {
+                crate::core_terminals::TmuxState::Unsupported
+            },
+        };
+        let caller = match keeper {
+            Keeper::App => Some(match self.kept_worktree_backend() {
+                Backend::Terminal(terminal) => terminal,
+                Backend::T3 => TerminalBackend::Core,
+            }),
+            Keeper::Herdr1 => Some(TerminalBackend::Herdr),
+        };
+        if let Some(most) =
+            self.most_used_space_backend(self.selected_endpoint, caller, available, cx)
+        {
+            return Backend::Terminal(most);
+        }
+        match keeper {
+            Keeper::App => self.kept_worktree_backend(),
+            Keeper::Herdr1 => Backend::HERDR,
         }
     }
 
@@ -261,12 +422,18 @@ impl SheprdWindow {
         match result {
             // Created in the background: the dialog closes on the next poll.
             Ok(None) => {
+                if !pending.opens() {
+                    self.remember_worktree_backend(Backend::HERDR, cx);
+                }
                 self.menu.error = None;
                 self.local_error = None;
                 self.close_dialog_for_creation();
                 cx.notify();
             }
             Ok(Some(id)) => {
+                if !pending.opens() {
+                    self.remember_worktree_backend(Backend::HERDR, cx);
+                }
                 self.menu.creation = Some(id);
                 self.menu.error = None;
                 self.local_error = None;

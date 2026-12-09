@@ -7,7 +7,7 @@ use crate::config::{
     Axis, Config, Feature, Side, preferences::Preference, remote::Edit as RemoteEdit,
 };
 use crate::contrast::Contrast;
-use crate::herdr_settings::{TabBarPosition, ToastDelivery};
+use crate::herdr_settings::TabBarPosition;
 use gpui::{prelude::*, *};
 
 impl SettingsWindow {
@@ -113,6 +113,7 @@ impl SettingsWindow {
             "general-copied-toast" => c.clipboard_overrides.enabled().is_some(),
             "general-clipboard-position" => c.clipboard_overrides.position().is_some(),
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
+            "general-auto-pull" => c.auto_pull != d.auto_pull,
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-update-beta" => c.updates.channel != d.updates.channel,
             "tabs-layout" => c.tab_layout != d.tab_layout,
@@ -130,10 +131,12 @@ impl SettingsWindow {
             "tabs-herdr-2-scrollback" => c.herdr_2_scrollback != d.herdr_2_scrollback,
             "tabs-pane-history" => shared.is_some_and(|s| s.pane_history),
             "chat-layout" => c.chat.layout != d.chat.layout,
+            "chat-rail" => c.chat.rail != d.chat.rail,
             "chat-full-width" | "chat-width" => c.chat.max_width != d.chat.max_width,
             "chat-agents" => c.chat.agents != d.chat.agents || !c.chat.host_agents.is_empty(),
             "chat-launcher" => c.chat.launcher != d.chat.launcher,
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
+            "chat-auto-rename-spaces" => c.chat.auto_rename_spaces != d.chat.auto_rename_spaces,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
             "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
@@ -146,11 +149,12 @@ impl SettingsWindow {
             "chat-render-html" => c.chat.render_html != d.chat.render_html,
             "code-mode" => c.code.mode != d.code.mode || c.code.url != d.code.url,
             "notif-delivery" => {
-                shared.is_some_and(|s| s.toast_delivery != ToastDelivery::default())
+                c.notification_overrides.delivery()
+                    != crate::config::NotificationDelivery::default()
             }
+            "notif-when-closed" => !c.notification_overrides.when_closed(),
             "notif-finished" => c.notifications.finished != d.notifications.finished,
             "notif-quiet-hours" => c.notifications.quiet_hours != d.notifications.quiet_hours,
-            "notif-show" => c.notification_overrides.enabled().is_some(),
             "notif-delay" => c.notification_overrides.delay_seconds().is_some(),
             "notif-position" => c.notification_overrides.position().is_some(),
             "notif-sound" => shared.is_some_and(|s| !s.sound_enabled),
@@ -233,6 +237,7 @@ impl SettingsWindow {
                         c.remove_merged_worktrees,
                         Preference::RemoveMergedWorktrees(!c.remove_merged_worktrees),
                     ),
+                    "general-auto-pull" => (c.auto_pull, Preference::AutoPull(!c.auto_pull)),
                     "general-auto-update" => (
                         c.updates.auto_update,
                         Preference::AutoUpdate(!c.updates.auto_update),
@@ -339,6 +344,10 @@ impl SettingsWindow {
                     "chat-auto-convert" => (
                         c.chat.auto_convert,
                         Preference::ChatAutoConvert(!c.chat.auto_convert),
+                    ),
+                    "chat-auto-rename-spaces" => (
+                        c.chat.auto_rename_spaces,
+                        Preference::ChatAutoRenameSpaces(!c.chat.auto_rename_spaces),
                     ),
                     "chat-glide" => (c.chat.glide, Preference::ChatGlide(!c.chat.glide)),
                     "chat-message-effects" => (

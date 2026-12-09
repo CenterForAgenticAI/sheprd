@@ -11,15 +11,23 @@ if (file("google-services.json").exists()) {
 
 android {
     namespace = "org.sheprd.remote"
-    compileSdk = 35
+    compileSdk = 36
 
     val ciVersionCode = System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+    val ciPlayVersionCode = System.getenv("ANDROID_PLAY_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: ciVersionCode
     val ciVersionName = System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
 
     val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
     val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
     val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
     val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    // An explicitly configured shared debug keystore must exist: silently falling back to the
+    // computer's own debug key would build an OTA that cannot upgrade the installed debug app.
+    val sharedDebugKeystore = System.getenv("ANDROID_DEBUG_KEYSTORE_PATH")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { file(it) }
+        ?.also { require(it.isFile) { "ANDROID_DEBUG_KEYSTORE_PATH points to a missing file: $it" } }
+        ?: File(System.getProperty("user.home"), ".config/sheprd/android-debug.keystore").takeIf { it.isFile }
     val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
         !releaseKeystorePassword.isNullOrBlank() &&
         !releaseKeyAlias.isNullOrBlank() &&
@@ -28,7 +36,7 @@ android {
     defaultConfig {
         applicationId = "org.sheprd.remote"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = ciVersionCode
         versionName = ciVersionName
 
@@ -39,6 +47,17 @@ android {
     }
 
     signingConfigs {
+        // Private debug key shared across the developer's own computers, kept out of
+        // the public repo: a debug OTA built anywhere then upgrades the installed `.debug` app in
+        // place and keeps its pairings. Without it, AGP's per-computer debug key is used.
+        if (sharedDebugKeystore != null) {
+            getByName("debug") {
+                storeFile = sharedDebugKeystore
+                storePassword = System.getenv("ANDROID_DEBUG_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("ANDROID_DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("ANDROID_DEBUG_KEY_PASSWORD") ?: "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)
@@ -50,6 +69,20 @@ android {
                 enableV3Signing = true
                 enableV4Signing = true
             }
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") {
+            dimension = "distribution"
+            isDefault = true
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "true")
+        }
+        create("play") {
+            dimension = "distribution"
+            versionCode = ciPlayVersionCode
+            buildConfigField("boolean", "ALLOW_IN_APP_APK_INSTALL", "false")
         }
     }
 
@@ -68,6 +101,16 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+        }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-perf"
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
         }
     }
 
@@ -98,6 +141,10 @@ android {
     }
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
+}
+
 dependencies {
     implementation(project(":core-model"))
     implementation(project(":core-tunnel"))
@@ -117,6 +164,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.browser)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.datastore.preferences)
 
     implementation(platform(libs.androidx.compose.bom))
@@ -140,6 +188,7 @@ dependencies {
 
     implementation(libs.coil.compose)
     implementation(libs.firebase.messaging)
+    implementation(libs.androidx.profileinstaller)
     implementation(libs.okhttp)
     implementation(libs.bouncycastle.prov)
     implementation(libs.kotlinx.coroutines.android)

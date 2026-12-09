@@ -1,7 +1,6 @@
 //! Internal failures retain their categories and sources until presentation.
 use std::{io, path::PathBuf};
 
-#[cfg(any(target_os = "macos", windows))]
 use wry::raw_window_handle::HandleError as WindowHandleError;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -85,6 +84,8 @@ pub enum Error {
     Daemon(#[from] crate::daemon::Error),
     #[error("Checkout lookup failed. Dismiss and reopen the menu.")]
     DeletionLookup,
+    #[error(transparent)]
+    Demo(#[from] crate::demo::Error),
     #[error("HEAD is detached. Check a branch out first.")]
     DetachedHead,
     #[error(transparent)]
@@ -111,6 +112,9 @@ pub enum Error {
         "[github] {0} must not be in the config. Sign in from the app, or use GH_TOKEN / GITHUB_TOKEN."
     )]
     GitHubSecretInConfig(&'static str),
+    #[cfg(feature = "greptile")]
+    #[error(transparent)]
+    Greptile(#[from] sheprd_greptile::Error),
     #[error("Oversized GIF, WebP, and animated PNG images cannot be resized safely.")]
     ImageAnimationResize,
     #[error("Could not decode the oversized image.")]
@@ -173,7 +177,7 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Keymap(#[from] crate::keymap::Error),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[error(transparent)]
     LaunchAtLogin(#[from] crate::launch_at_login::Error),
     #[error("File not found: {}", path.display())]
@@ -264,7 +268,7 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[error("The page that opened a popup is no longer in a window")]
     PopupOpener,
     #[error(transparent)]
@@ -370,10 +374,8 @@ pub enum Error {
     /// to `GitHub`, where callers match it.
     #[error(transparent)]
     Vcs(sheprd_vcs::Error),
-    #[cfg(any(target_os = "macos", windows))]
     #[error("Could not create the page: {0}")]
     WebView(#[from] wry::Error),
-    #[cfg(any(target_os = "macos", windows))]
     #[error("Could not reach the native window for the page: {0}")]
     WindowHandle(#[from] WindowHandleError),
     #[error(transparent)]

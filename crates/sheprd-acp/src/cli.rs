@@ -8,6 +8,7 @@ use std::{
 
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
+mod display;
 mod session_helpers;
 mod traces;
 
@@ -86,6 +87,8 @@ pub(crate) enum Parsed {
     Observe(ObserveOptions),
     /// Follow and steer a T3 Code thread, without starting any agent.
     T3(T3Options),
+    /// List or stream this host's desktop displays and attached ADB Android devices.
+    Display(crate::display::Command),
     /// List the agents installed here, one name per line or as JSON with
     /// cached models, modes, and picks.
     Agents {
@@ -96,6 +99,8 @@ pub(crate) enum Parsed {
     Traces(crate::traces::Command),
     /// Serve a thread's transcript file to its agent over MCP on stdio.
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
+    /// Serve right-sidebar panel tools for a chat endpoint over MCP on stdio.
+    RailMcp(sheprd_chat_protocol::EndpointId),
     /// Pop any pending hook-steered prompts from the active chat endpoint.
     SteerPop(crate::steer_hook::PopOptions),
     /// Install or remove this host's hook-based steering integration.
@@ -217,6 +222,12 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
+  sheprd-acp display list [--json]
+                        List this host's desktop displays and ADB Android devices.
+  sheprd-acp display stream --target host[:ID]|android:SERIAL [--width W] [--quality Q] [--fps F]
+                        Push SHFM JPEG frames on stdout and read SHCF control on stdin.
+  sheprd-acp display frame --target host[:ID]|android:SERIAL [--width W] [--quality Q] [--since HASH]
+                        Capture one conditional scaled JPEG frame as JSON.
   sheprd-acp agents [--json]
                          List the agents installed here (one per line, or JSON
                          with cached models, thinking levels, modes, and picks)
@@ -355,6 +366,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 }
             });
         }
+        Some("display") => {
+            args.next();
+            return display::parse(args);
+        }
         Some("agents") => {
             args.next();
             let mut json = false;
@@ -406,6 +421,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some(crate::thread_mcp::COMMAND) => {
             args.next();
             return crate::thread_mcp::parse(args).map(Parsed::ThreadMcp);
+        }
+        Some(crate::rail_mcp::COMMAND) => {
+            args.next();
+            return crate::rail_mcp::parse(args).map(Parsed::RailMcp);
         }
         Some(crate::steer_hook::POP_COMMAND) => {
             args.next();

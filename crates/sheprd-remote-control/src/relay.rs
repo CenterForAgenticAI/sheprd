@@ -31,6 +31,7 @@
 //! reconnects with the new one.
 
 mod error;
+pub(crate) mod install;
 pub(crate) mod keys;
 mod listen;
 mod nearest;
@@ -106,6 +107,12 @@ pub(crate) struct Relays {
     /// What `[remote] relays` calls each relay, by endpoint; unlabelled
     /// relays are left out.
     labels: BTreeMap<String, RelayLabel>,
+    /// Install links open now ([`install`]).
+    installs: Mutex<install::Open>,
+    /// The relays listened on that serve install links, by endpoint, together
+    /// with the dial keys each relay has acknowledged (`None` when seeded
+    /// directly in unit tests without a listener session).
+    install_relays: Mutex<BTreeMap<String, Option<Vec<Key>>>>,
     /// The QUIC certificate pin `[remote] relays` gives a relay, by
     /// endpoint: its listener trusts only that certificate.
     pins: BTreeMap<String, [u8; 32]>,
@@ -164,6 +171,8 @@ impl Relays {
         Ok(Self {
             changed: watch::Sender::new(0),
             configured: relays.into_iter().map(|relay| relay.endpoint).collect(),
+            installs: Mutex::default(),
+            install_relays: Mutex::default(),
             keys: keys::Keys::load_or_create(state_dir)?,
             labels,
             pins,
@@ -251,7 +260,7 @@ impl Relays {
 
     /// The listen token to present on `endpoint`: this computer's own, else
     /// one a sharing computer sent; `None` on an open relay.
-    fn token(&self, endpoint: &Endpoint) -> Option<ListenToken> {
+    pub(crate) fn token(&self, endpoint: &Endpoint) -> Option<ListenToken> {
         let own = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(token) = own.get(endpoint) {
             return Some(token.clone());
@@ -347,12 +356,25 @@ impl Relays {
         self: &Arc<Self>,
         offer: control::relays::Offer,
     ) -> std::result::Result<Vec<String>, shared::Error> {
+        self.share_if(offer, || true)
+    }
+
+    /// Recheck a phone's pairing under the same lock that serializes
+    /// withdrawals, so an already-authenticated PUT cannot undo revocation.
+    pub(crate) fn share_if(
+        self: &Arc<Self>,
+        offer: control::relays::Offer,
+        allowed: impl FnOnce() -> bool,
+    ) -> std::result::Result<Vec<String>, shared::Error> {
         let before = self.presented();
         {
             // The file is what stands, not this copy: a command that could
             // not reach this daemon (a busy pipe looks the same as none)
             // wrote its offer there, and it is built on, never written over.
             let _file = shared::lock(&self.shared_file)?;
+            if !allowed() {
+                return Err(shared::Error::Revoked);
+            }
             let mut next = shared::load(&self.shared_file);
             if next.offer(offer)? {
                 shared::save(&self.shared_file, &next)?;
@@ -451,13 +473,15 @@ impl Relays {
     }
 
     /// Whether anyone can dial in: a device or fleet computer that gave its
-    /// relay keys, or an open pairing.
+    /// relay keys, an open pairing, or an open install link.
     fn needed(&self, served: &Served) -> bool {
         #[cfg(test)]
         if self.eager.load(std::sync::atomic::Ordering::Relaxed) {
             return true;
         }
-        self.pairing_key().is_some() || listen::any_dial_key(&served.state)
+        self.pairing_key().is_some()
+            || listen::any_dial_key(&served.state)
+            || !self.install_keys().is_empty()
     }
 
     /// Listens whether or not anyone can dial in, for tests about
@@ -480,12 +504,13 @@ impl Relays {
     /// [`SHARED_RECHECK`], for an offer a command wrote there while this
     /// daemon ran but did not answer.
     pub(crate) fn start(self: &Arc<Self>, served: Served, stopped: watch::Receiver<bool>) {
-        self.reload();
         let runtime = Handle::current();
         let mut until = stopped.clone();
         let mut changed = self.changed.subscribe();
         let mut pairing = self.pairing_changed.subscribe();
-        let mut revoked = served.state.auth().watch_revocations();
+        let state = served.state.clone();
+        let mut revoked = state.auth().watch_revocations();
+        self.reload(&state);
         self.running
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -510,7 +535,15 @@ impl Relays {
                         }
                     }
                     Ok(()) = changed.changed() => this.follow(),
-                    Ok(()) = revoked.changed() => this.follow(),
+                    Ok(()) = revoked.changed() => {
+                        let (relay, state) = (Arc::clone(&this), state.clone());
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let before = relay.presented();
+                            relay.reload(&state);
+                            relay.reconnect_changed(&before);
+                            relay.follow();
+                        }).await;
+                    }
                     Ok(()) = pairing.changed() => {
                         lapse = Some(tokio::time::Instant::now() + PAIRING + Duration::from_secs(1));
                         this.follow();
@@ -525,10 +558,10 @@ impl Relays {
                         this.follow();
                     }
                     _ = recheck.tick() => {
-                        let this = Arc::clone(&this);
+                        let (this, state) = (Arc::clone(&this), state.clone());
                         let _ = tokio::task::spawn_blocking(move || {
                             let before = this.presented();
-                            if this.reload() {
+                            if this.reload(&state) {
                                 this.reconnect_changed(&before);
                                 this.follow();
                             }
@@ -546,7 +579,7 @@ impl Relays {
     /// changed. The file's lock is held until the copy in memory is
     /// replaced, as [`Self::share`] holds it, so an offer saved meanwhile is
     /// never undone by the older file read before it. Blocking.
-    fn reload(&self) -> bool {
+    fn reload(&self, state: &crate::web::State) -> bool {
         let _file = match shared::lock(&self.shared_file) {
             Ok(file) => file,
             Err(error) => {
@@ -554,7 +587,24 @@ impl Relays {
                 return false;
             }
         };
-        let saved = shared::load(&self.shared_file);
+        let mut saved = shared::load(&self.shared_file);
+        // Read pairings under the file lock also used to admit a phone offer.
+        // A delayed offer and a revocation therefore cannot undo each other.
+        let pruned = {
+            let auth = state.auth();
+            saved.retain_sources(|source| {
+                source
+                    .strip_prefix(control::relays::PHONE_SOURCE)
+                    .is_none_or(|id| {
+                        auth.devices()
+                            .get(&control::DeviceId(id.to_owned()))
+                            .is_some()
+                    })
+            })
+        };
+        if pruned && let Err(error) = shared::save(&self.shared_file, &saved) {
+            tracing::warn!(%error, "Could not persist revoked relay removal; retrying on reload");
+        }
         let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         if *shared == saved {
             return false;

@@ -19,6 +19,7 @@ mod notify;
 mod paths;
 mod pr_gate;
 mod process;
+mod rail_progress;
 mod report;
 mod runner;
 mod sampler;
@@ -31,6 +32,7 @@ mod store;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
 mod testing;
+mod tmux;
 mod usage;
 mod usage_gate;
 

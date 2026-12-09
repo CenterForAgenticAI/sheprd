@@ -320,7 +320,16 @@ impl SheprdWindow {
         let name = self.worktree_name(cx);
         if let Some(target) = self.dispatch_choice(action) {
             match self.submit_dispatch(action, &target, name) {
-                Ok(()) => self.local_error = None,
+                Ok(()) => {
+                    self.local_error = None;
+                    if let Some(backend) = self
+                        .dispatch_job
+                        .as_ref()
+                        .and_then(|job| job.worktree_backend)
+                    {
+                        self.remember_worktree_backend(backend, cx);
+                    }
+                }
                 Err(error) => self.menu.error = Some(error.to_string()),
             }
             cx.notify();
@@ -485,7 +494,11 @@ impl SheprdWindow {
                     target.boot_id.clone_from(&boot);
                 }
                 let opens = action == WorkspaceAction::OpenWorktree;
-                let Some(id) = self.request_checkout(&boot, method, params, opens)? else {
+                let id = self.request_checkout(&boot, method, params, opens)?;
+                if !opens {
+                    self.remember_worktree_backend(sheprd_backend::WorktreeBackend::HERDR, cx);
+                }
+                let Some(id) = id else {
                     // Created in the background: the sidebar follows it.
                     return Ok(Submission::Queued {
                         focus_changed: false,
@@ -502,25 +515,41 @@ impl SheprdWindow {
             }
             let close_members =
                 (action == WorkspaceAction::Close).then(|| target.close_members.clone());
-            let handle = self.endpoints[self.selected_endpoint]
-                .connection
-                .handle
-                .as_ref()
-                .ok_or(crate::Error::NotConnected)?;
-            handle
-                .request(&target.boot_id, method, params)
-                .map(|_| {
-                    if let Some(members) = close_members {
-                        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
-                        crate::browser::Store::update(cx, |store| {
-                            store.mark_closing_herdr_workspaces(&scope, &members)
-                        });
-                    }
-                    Submission::Queued {
-                        focus_changed: action != WorkspaceAction::Rename,
-                    }
-                })
-                .map_err(|source| crate::Error::Request { method, source })
+            let rename_target = (action == WorkspaceAction::Rename).then(|| {
+                (
+                    self.endpoints[self.selected_endpoint].id.clone(),
+                    target.boot_id.clone(),
+                    target.id.clone(),
+                )
+            });
+            let boot_id = target.boot_id.clone();
+            let queued = {
+                let handle = self.endpoints[self.selected_endpoint]
+                    .connection
+                    .handle
+                    .as_ref()
+                    .ok_or(crate::Error::NotConnected)?;
+                handle.request(&boot_id, method, params)
+            };
+            queued.map_err(|source| crate::Error::Request { method, source })?;
+            if let Some((endpoint_id, boot_id, workspace_id)) = rename_target {
+                self.note_manual_herdr_rename(&endpoint_id, &boot_id, &workspace_id, cx);
+            }
+            if let Some(members) = close_members {
+                let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                crate::browser::Store::update(cx, |store| {
+                    store.mark_closing_herdr_workspaces(&scope, &members)
+                });
+            }
+            if action == WorkspaceAction::NewWorkspace {
+                crate::worktree_landing::Remembered::record_space_backend(
+                    crate::config::TerminalBackend::Herdr,
+                    cx,
+                );
+            }
+            Ok(Submission::Queued {
+                focus_changed: action != WorkspaceAction::Rename,
+            })
         })();
         match result {
             Ok(submission) => {

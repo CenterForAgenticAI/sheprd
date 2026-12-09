@@ -100,6 +100,19 @@ pub(super) fn ask_all(
     }
 }
 
+/// `host setup`: opens the setup window, which reads each host before the
+/// user picks and confirms what installs there.
+pub(super) fn ask_setup(
+    view: &mut SheprdWindow,
+    window: &mut Window,
+    cx: &mut Context<SheprdWindow>,
+) -> Response {
+    let hosts = view.open_host_setup(window, cx);
+    Response::Host {
+        reply: Reply::Setup { hosts },
+    }
+}
+
 fn nothing(host: String, note: Option<String>) -> Response {
     Response::Host {
         reply: Reply::Update {

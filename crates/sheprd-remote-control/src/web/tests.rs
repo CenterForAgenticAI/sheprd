@@ -19,6 +19,8 @@ mod attention;
 mod browser_pages;
 mod changes;
 mod convert;
+mod demo;
+mod displays;
 #[cfg(unix)]
 mod echo;
 mod empty_core;
@@ -34,6 +36,8 @@ mod hosts;
 mod indicators;
 mod layout;
 mod lend;
+mod load_history;
+mod machines;
 mod nearby;
 mod new_terminal;
 mod origins;
@@ -42,9 +46,11 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod relay_share;
 mod rename;
 mod routes;
 mod service_worker;
+mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
@@ -61,6 +67,7 @@ mod typed;
 mod unread;
 mod update;
 mod uploads;
+mod usage;
 mod workspace;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
@@ -103,6 +110,7 @@ pub(crate) fn state_lending(
         creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
+        demo: false,
         drivers: Default::default(),
         labels: labels::Labels::load(dir),
         favorites: Favorites::load(crate::app::favorites::file(dir)),
@@ -114,15 +122,21 @@ pub(crate) fn state_lending(
         lending,
         live_activities: crate::app::config::ActivityDetail::default(),
         load: tokio::sync::watch::channel(None).1,
+        load_history: Arc::new(crate::load::history::Store::in_memory()),
         look: Look::load(dir),
         names: RwLock::new(names),
         near: Mutex::default(),
         opened: crate::web::attention::Opened::default(),
         port: 7443,
+        port_held: Default::default(),
         previews: Default::default(),
         privacy: Privacy::Generic,
         pull_requests,
         browser_tabs,
+        machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        machine_frames: Default::default(),
+        displays: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        display_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),
@@ -135,6 +149,8 @@ pub(crate) fn state_lending(
         typed: Typed::default(),
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
+        usage: Default::default(),
+        agents: Default::default(),
     })
 }
 

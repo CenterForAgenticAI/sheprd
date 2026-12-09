@@ -74,31 +74,27 @@ impl PairingDialog {
     }
 }
 
-impl SheprdWindow {
+impl PairingWindow {
     pub(super) fn set_other_addresses(&mut self, open: bool, cx: &mut Context<Self>) {
-        if let Some(dialog) = &mut self.menu.remote_pairing {
-            dialog.other_addresses.set(open, motion::now(), cfg!(test));
-            if !cfg!(test) {
-                dialog._addresses_task = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        let moving = this.update(cx, |view, cx| {
-                            cx.notify();
-                            view.menu
-                                .remote_pairing
-                                .as_ref()
-                                .is_some_and(|dialog| dialog.other_addresses.moving(motion::now()))
-                        });
-                        if !matches!(moving, Ok(true)) {
-                            break;
-                        }
-                        cx.background_executor()
-                            .timer(Duration::from_millis(16))
-                            .await;
+        let dialog = &mut self.dialog;
+        dialog.other_addresses.set(open, motion::now(), cfg!(test));
+        if !cfg!(test) {
+            dialog._addresses_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    let moving = this.update(cx, |view, cx| {
+                        cx.notify();
+                        view.dialog.other_addresses.moving(motion::now())
+                    });
+                    if !matches!(moving, Ok(true)) {
+                        break;
                     }
-                }));
-            }
-            cx.notify();
+                    cx.background_executor()
+                        .timer(Duration::from_millis(16))
+                        .await;
+                }
+            }));
         }
+        cx.notify();
     }
 
     pub(super) fn pairing_selected_address(&self, offer: &Offer) -> Div {
@@ -131,9 +127,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn pairing_addresses(&self, offer: &Offer, cx: &mut Context<Self>) -> Div {
-        let Some(dialog) = &self.menu.remote_pairing else {
-            return div();
-        };
+        let dialog = &self.dialog;
         if offer.addresses.is_empty() {
             return div();
         }
@@ -228,11 +222,7 @@ impl SheprdWindow {
                         ))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
-                            let open = this
-                                .menu
-                                .remote_pairing
-                                .as_ref()
-                                .is_some_and(|dialog| dialog.other_addresses.is_open());
+                            let open = this.dialog.other_addresses.is_open();
                             this.set_other_addresses(!open, cx);
                         })),
                 )

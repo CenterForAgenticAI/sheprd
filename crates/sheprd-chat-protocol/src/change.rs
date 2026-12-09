@@ -100,6 +100,22 @@ pub enum Change {
     Draft {
         draft: crate::Draft,
     },
+    /// Agent authentication state changed (revision 9).
+    Auth {
+        auth: Option<crate::AuthPrompt>,
+    },
+    /// An agent added or updated a panel in the chat right sidebar (revision 10).
+    RailPanelUpsert {
+        panel: Box<crate::RailPanel>,
+    },
+    /// An agent removed a panel from the chat right sidebar (revision 10).
+    RailPanelRemove {
+        id: String,
+    },
+    /// The worktree's shared right-sidebar panels changed (revision 11).
+    WorktreeRailPanels {
+        panels: Vec<crate::WorktreeRailPanel>,
+    },
 }
 
 impl Transcript {
@@ -194,7 +210,39 @@ impl Transcript {
                 self.thread = Some(thread.clone());
             }
             Change::Draft { draft } => self.draft = Some(draft.clone()),
+            Change::Auth { auth } => self.auth.clone_from(auth),
+            Change::RailPanelUpsert { panel } => self.upsert_rail_panel(panel)?,
+            Change::RailPanelRemove { id } => {
+                self.rail_panels.retain(|panel| panel.id != *id);
+            }
+            Change::WorktreeRailPanels { panels } => {
+                if panels.len() > crate::MAX_WORKTREE_RAIL_PANELS {
+                    return Err(Error::RailPanelLimit);
+                }
+                for entry in panels {
+                    entry.validate()?;
+                }
+                self.worktree_rail_panels.clone_from(panels);
+            }
         }
+        Ok(())
+    }
+
+    /// Inserts or replaces an agent-authored rail panel by its stable `id`.
+    fn upsert_rail_panel(&mut self, panel: &crate::RailPanel) -> Result<()> {
+        panel.validate()?;
+        if let Some(existing) = self
+            .rail_panels
+            .iter_mut()
+            .find(|existing| existing.id == panel.id)
+        {
+            existing.clone_from(panel);
+            return Ok(());
+        }
+        if self.rail_panels.len() >= crate::MAX_RAIL_PANELS {
+            return Err(Error::RailPanelLimit);
+        }
+        self.rail_panels.push(panel.clone());
         Ok(())
     }
 

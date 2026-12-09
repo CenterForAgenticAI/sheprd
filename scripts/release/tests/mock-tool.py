@@ -17,6 +17,14 @@ with open(os.environ["MOCK_LOG"], "a") as log:
     log.write(json.dumps([tool, *args]) + "\n")
 if os.environ.get("MOCK_FAIL") == tool:
     sys.exit(1)
+# The first MOCK_CODESIGN_FAILURES codesign --force calls fail, like a dropped
+# Apple timestamp server connection.
+if tool == "codesign" and "--force" in args and os.environ.get("MOCK_CODESIGN_FAILURES"):
+    counter = Path(os.environ["HOME"]) / "codesign-failures"
+    failed = int(counter.read_text()) if counter.exists() else 0
+    if failed < int(os.environ["MOCK_CODESIGN_FAILURES"]):
+        counter.write_text(str(failed + 1))
+        sys.exit(1)
 # The first MOCK_XCRUN_FAILURES xcrun calls fail, like a dropped connection.
 if tool == "xcrun" and os.environ.get("MOCK_XCRUN_FAILURES"):
     counter = Path(os.environ["HOME"]) / "xcrun-failures"
@@ -63,8 +71,12 @@ elif tool == "ditto":
         shutil.copytree(args[0], args[1])
 elif tool == "xcrun" and args[:2] == ["notarytool", "submit"]:
     print(os.environ.get("MOCK_NOTARY_JSON", '{"status":"Accepted"}'))
-elif tool == "xcrun" and args[:2] == ["stapler", "staple"] and Path(args[-1]).is_dir():
-    (Path(args[-1]) / "Contents/CodeResources").write_bytes(b"mock stapled ticket")
+elif tool == "xcrun" and args[:2] == ["stapler", "staple"]:
+    target = Path(args[-1])
+    if target.is_dir():
+        (target / "Contents/CodeResources").write_bytes(b"mock stapled ticket")
+    elif target.is_file() and (size := os.environ.get("MOCK_STAPLER_DMG_SIZE")):
+        os.truncate(target, int(size))
 elif tool == "codesign" and args[0] == "--force" and Path(args[-1]).is_dir():
     signature = Path(args[-1]) / "Contents/_CodeSignature"
     signature.mkdir()
@@ -74,4 +86,7 @@ elif tool == "hdiutil":
     assert (image / "Applications").is_symlink()
     assert os.readlink(image / "Applications") == "/Applications"
     assert (image / "Sheprd.app").is_dir()
-    Path(args[-1]).write_text("mock dmg")
+    dmg = Path(args[-1])
+    dmg.write_text("mock dmg")
+    if size := os.environ.get("MOCK_HDIUTIL_SIZE"):
+        os.truncate(dmg, int(size))

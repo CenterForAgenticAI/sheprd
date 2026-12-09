@@ -6,11 +6,7 @@ pub enum Error {
     Folder,
     #[error(transparent)]
     Io(#[from] std::io::Error),
-    /// Only builds that show no pages open a file in the system browser.
-    #[cfg_attr(
-        all(any(target_os = "macos", windows), not(test)),
-        expect(dead_code, reason = "pages show in the window here")
-    )]
+    /// Used when opening a chat page in the system browser fallback.
     #[error("not a file path")]
     NotFile,
     #[error("the page is too large")]

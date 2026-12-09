@@ -94,6 +94,16 @@ pub(crate) struct Sealed {
     /// open. Left out otherwise, and dropped before the payload fails to fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pr: Option<String>,
+    /// The message the agent suggested sending next (`::next`), which the
+    /// phone offers as an action on a finished turn. Left out otherwise, and
+    /// dropped before `pr` when the payload does not fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) next: Option<String>,
+    /// Whether a terminal agent's conversation opens as a read-only chat on
+    /// its pane, beside the terminal. Left out otherwise, as older phones
+    /// expect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) transcript: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -164,6 +174,8 @@ impl Sealed {
             event: Some(notification.event.as_str().to_owned()),
             subtitle: notification.subtitle.clone(),
             pr: notification.pr.clone().filter(|url| pull_request_url(url)),
+            next: notification.next.clone(),
+            transcript: notification.transcript,
         }
     }
 
@@ -186,6 +198,8 @@ impl Sealed {
             event: Some(EventId::new().as_str().to_owned()),
             subtitle: String::new(),
             pr: None,
+            next: None,
+            transcript: false,
         }
     }
 }
@@ -271,8 +285,8 @@ pub(crate) fn push(
         // lose three quarters of the excess.
         let excess = (body.len() - MAX_PAYLOAD).div_ceil(4) * 3;
         let shorter = shorten(&sealed.body, excess);
-        // Optional extras (the instant question preview or Open PR action)
-        // go before the notification's own body is erased.
+        // Optional extras (the instant question preview, the next step, or
+        // the Open PR action) go before the notification's own body is erased.
         if shorter.is_empty() && drop_extras(&mut sealed) {
             continue;
         }
@@ -291,7 +305,7 @@ fn drop_extras(sealed: &mut Sealed) -> bool {
     {
         return true;
     }
-    sealed.pr.take().is_some()
+    sealed.next.take().is_some() || sealed.pr.take().is_some()
 }
 
 /// The outer JSON for `sealed`.

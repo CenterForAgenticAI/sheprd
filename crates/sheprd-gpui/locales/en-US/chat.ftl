@@ -21,7 +21,7 @@ chat-launcher-off = Off
 # How an agent's HTML block starts out (Settings > Chat).
 chat-html-render-always = Always
 chat-html-render-never = Never
-chat-html-render-default = Default
+chat-html-render-default = On click
 
 # A chat pane's header: the agent's state, the clients watching it, and the
 # button back to the chat from the agent's own terminal.
@@ -40,6 +40,27 @@ chat-reconnecting = Reconnecting…
 chat-share = Share
 chat-sharing = Sharing
 chat-sharing-watching = Sharing · { $count } watching
+chat-vm-live = Live
+# $kb is the size of the latest compressed frame in kilobytes.
+chat-vm-live-size = Live · { $kb } KB
+chat-vm-idle = Live · idle
+chat-vm-slow = Eco
+chat-vm-slow-size = Eco · { $kb } KB
+chat-vm-paused = Paused
+chat-vm-starting = Starting…
+chat-vm-stopped = Stopped
+chat-vm-mode-live = Live
+chat-vm-mode-slow = Eco
+chat-vm-pause = Pause
+chat-vm-resume = Resume
+chat-vm-expand = Expand
+chat-vm-compact = Compact
+chat-vm-open-tab = Open Tab
+# $name is the virtual machine's name.
+chat-vm-connecting = Connecting to { $name }…
+chat-display-offline = { $name } is offline
+chat-display-unauthorized = Tap Allow USB Debugging on { $name }
+chat-display-update-acp = Update sheprd-acp on this host to stream displays
 chat-show-chat = Chat
 chat-jump-to-end = Scroll to the latest message
 chat-jump-waiting = New output below
@@ -226,6 +247,15 @@ chat-page-opened = Opened the page in your browser
 # $host is an SSH host's name.
 chat-page-remote = That page is on { $host }; open it there to see it
 chat-page-failed = The page could not be shown: { $error }
+chat-page-add-result = Add result to message
+chat-result-added = Added a result to your message; send it when ready
+chat-result-no-composer = A result came in, but this chat has no message box to put it in
+chat-luau-title = Luau component
+chat-luau-run = Run component
+chat-luau-starting = Starting…
+chat-luau-paused = Paused to make room for other components
+chat-luau-restart = Run again
+chat-luau-failed = The component stopped: { $error }
 chat-picture = Picture
 chat-picture-web = A picture on the web
 # $host is the web server the picture comes from.
@@ -249,6 +279,8 @@ chat-summary-hide = Hide
 
 # The side rail: the agent's plan, the files it changed, and the pull
 # requests it worked on.
+chat-rail-mode-luau = Session (Luau)
+chat-rail-mode-classic = Classic
 chat-rail-plan = Plan
 chat-rail-changed = Changed
 chat-rail-pull-requests = Pull requests
@@ -258,6 +290,10 @@ chat-rail-tasks = Tasks
 chat-rail-monitors = Monitors
 chat-rail-running = { $count } running
 chat-rail-ended = { $count } ended
+chat-rail-status-working = working
+chat-rail-status-running = running
+chat-rail-status-watching = watching
+chat-rail-status-done = done
 chat-rail-stop = Stop { $what }
 chat-rail-files = { $count ->
     [one] { $count } file
@@ -318,10 +354,21 @@ chat-file-open = Open
 # Selects the attachment in Finder (macOS) or its folder elsewhere.
 chat-file-reveal = Show in Finder
 chat-file-reveal-folder = Show in Folder
+chat-file-download = Download
+chat-file-copy = Copy
+chat-file-copied = File copied
 chat-file-on-host = File on the agent’s computer
 
 chat-viewer-previous = Previous
 chat-viewer-next = Next
+chat-viewer-copy = Copy
+chat-viewer-download = Download
+chat-viewer-copied = Image copied
+chat-viewer-position = { $index } / { $total }
+chat-asset-saved = Saved { $name }
+chat-asset-save-failed = Could not save file: { $error }
+chat-asset-no-save-dialog = Could not open the save dialog
+chat-asset-copy-failed = Could not copy to the clipboard
 
 chat-open-message-text = Open full message as a text file
 chat-message-file-error = Could not save the message as a text file: { $error }

@@ -91,11 +91,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
 
     // MARK: UNUserNotificationCenterDelegate
 
+    /// The app is in front. An alert for the chat or terminal on screen
+    /// only updates the badge: the person is already reading it.
     func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound, .badge]
+        let info = notification.request.content.userInfo
+        if let computer = info[AlertKeys.computer] as? String,
+           let pane = info[AlertKeys.pane] as? String,
+           model.shows(computer: computer, pane: pane) {
+            return [.badge]
+        }
+        return [.banner, .list, .sound, .badge]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -120,7 +128,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         }
         let permission = (info[AlertKeys.permission] as? NSNumber).map { PermissionId($0.uint64Value) }
         let text = (response as? UNTextInputNotificationResponse)?.userText
-        guard let command = AlertPresentation.command(action: response.actionIdentifier, permission: permission, text: text) else { return }
+        let next = info[AlertKeys.next] as? String
+        guard let command = AlertPresentation.command(
+            action: response.actionIdentifier, permission: permission, text: text, next: next
+        ) else { return }
         do {
             try await BackgroundCommands.send(command, computer: computer, pane: pane)
         } catch {

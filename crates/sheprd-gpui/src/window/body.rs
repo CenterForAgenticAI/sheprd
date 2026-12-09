@@ -26,7 +26,8 @@ impl SheprdWindow {
         let rail_drop = (self.sidebar_mode() == crate::sidebar::SidebarMode::Rail
             && self.showing_host_drop_zones(cx))
         .then(|| self.render_rail_drop_drawer(rail_width, top_inset, cx));
-        let droplet_drawer = self.render_droplet_drawer(crate::sidebar::BAR_WIDTH, top_inset, cx);
+        self.forget_ended_droplet_drag(cx);
+        let droplet_drawer = self.render_droplet_drawer(cx);
         let sidebar = sidebar.map(|(sidebar, width)| {
             let column = match merged {
                 true => self.sidebar_column(sidebar, window, cx).into_any_element(),
@@ -35,6 +36,7 @@ impl SheprdWindow {
             self.sliding_sidebar(column, width)
         });
         let drag_view = cx.entity().downgrade();
+        let prompt = self.render_tailscale_prompt(cx);
         div()
             .debug_selector(|| "window-body".into())
             // The sidebar leads, on the right in a right-to-left language; the
@@ -75,7 +77,7 @@ impl SheprdWindow {
                             .min_w_0()
                             .min_h_0()
                             .child(content)
-                            .children(self.render_tailscale_prompt()),
+                            .children(prompt),
                     )
                     .children(self.render_notices(cx))
                     .when(!self.hosted, |column| {

@@ -14,7 +14,7 @@ use crate::{
 };
 use sheprd_chat_protocol::{
     Author, EDIT_OMITTED, EntryId, EntryKind, MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT,
-    QuestionAnswer, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
+    QuestionAnswer, Tool, ToolContent, ToolKind, ToolStatus, Transcript, next_step::next_line,
 };
 use std::{
     borrow::Cow,
@@ -24,6 +24,7 @@ use std::{
 };
 
 mod files;
+mod picture;
 pub(crate) mod tool;
 
 /// Lines of a tool call's text output shown under it.
@@ -217,6 +218,11 @@ pub(crate) enum Part {
     Html {
         code: tool::Code,
     },
+    /// A `sheprd-luau` fence: a component running in the message, or its
+    /// source as code (`super::widgets::luau`).
+    Luau {
+        code: tool::Code,
+    },
     /// A picture on the agent's machine; herdr-acp adds it after the
     /// message, so the message only names it.
     Picture {
@@ -227,6 +233,7 @@ pub(crate) enum Part {
         id: VisualId,
         url: crate::browser::WebUrl,
         alt: String,
+        caption: Option<String>,
     },
 }
 
@@ -260,7 +267,9 @@ impl Body {
             .flat_map(|part| {
                 let (own, blocks): (_, &[super::rich::Block]) = match part {
                     Part::Remote { id, .. } => (Some(*id), &[]),
-                    Part::Html { code } | Part::Diagram { code, .. } => (Some(code.id), &[]),
+                    Part::Html { code } | Part::Luau { code } | Part::Diagram { code, .. } => {
+                        (Some(code.id), &[])
+                    }
                     Part::File { id, blocks, .. } => (Some(*id), &blocks[..]),
                     Part::Rich(blocks) | Part::Bubble(_, blocks) => (None, blocks),
                     Part::Text(_)
@@ -353,6 +362,15 @@ impl Prepared {
         })
     }
 
+    /// Whether the message part at `key` is a Luau component of `source`.
+    pub(crate) fn shows_luau(&self, (entry, part): super::widgets::Key, source: &str) -> bool {
+        self.bodies.get(&entry).is_some_and(|(_, body)| {
+            matches!(&**body, Body::Message(parts)
+                if matches!(parts.get(part), Some(Part::Luau { code })
+                    if &*code.source == source))
+        })
+    }
+
     pub(crate) fn changed(&self) -> &[DiffSummary] {
         &self.changed
     }
@@ -434,7 +452,7 @@ impl Prepared {
                                 block.request_visible(&self.visuals);
                             }
                         }
-                        Part::Html { code } | Part::Diagram { code, .. } => {
+                        Part::Html { code } | Part::Luau { code } | Part::Diagram { code, .. } => {
                             code.request_visible(&self.visuals)
                         }
                         _ => {}
@@ -693,6 +711,10 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             continue;
         }
         if author == Author::Agent {
+            // A suggested next message is for a phone's button, never shown.
+            if next_line(line).is_some() {
+                continue;
+            }
             // Only the first pane effect plays; later ones are dropped too.
             if let Some(effect) = super::effects::screen_line(line) {
                 screen = screen.or(Some(effect));
@@ -712,6 +734,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                         Some(fence) if fence.closes(line) => code = None,
                         Some(_) => {}
                         None if super::effects::bubble_closing(line) => break,
+                        None if next_line(line).is_some() => continue,
                         None => code = Fence::open(line),
                     }
                     inner.push_str(line);
@@ -735,6 +758,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                         Some(fence) if fence.closes(line) => code = None,
                         Some(_) => {}
                         None if super::effects::bubble_closing(line) => break,
+                        None if next_line(line).is_some() => continue,
                         None => code = Fence::open(line),
                     }
                     inner.push_str(line);
@@ -749,7 +773,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                 continue;
             }
         }
-        if let Some(part) = picture(line) {
+        if let Some(part) = picture::parse(line) {
             flush(&mut markdown, &mut parts, visuals);
             parts.push(part);
             continue;
@@ -768,6 +792,11 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             && widgets < WIDGETS
         {
             Embed::Widget
+        } else if author == Author::Agent
+            && info.eq_ignore_ascii_case(super::widgets::luau::FENCE)
+            && widgets < WIDGETS
+        {
+            Embed::Luau
         } else {
             Embed::Code
         };
@@ -786,6 +815,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             Embed::Diagram => super::diagram::MAX_SOURCE,
             Embed::Page => MAX_PAGE,
             Embed::Widget => super::widgets::MAX_SOURCE,
+            Embed::Luau => super::widgets::luau::MAX_SOURCE,
             Embed::Code => MESSAGE.body,
         };
         if !closed || source.trim().is_empty() || source.len() > limit {
@@ -814,6 +844,13 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                     }
                     None => markdown.push_str(&block),
                 }
+            }
+            Embed::Luau => {
+                flush(&mut markdown, &mut parts, visuals);
+                widgets += 1;
+                parts.push(Part::Luau {
+                    code: tool::Code::new("luau", source.into()),
+                });
             }
             Embed::Page => {
                 flush(&mut markdown, &mut parts, visuals);
@@ -847,58 +884,20 @@ enum Embed {
     Diagram,
     Page,
     Widget,
+    Luau,
 }
 
 /// Bubble effects per message; later openings stay text.
 const BUBBLES: usize = 8;
 
-/// Cards per message; excess cards remain readable source.
+/// Cards and Luau components per message; excess ones remain readable
+/// source.
 const WIDGETS: usize = 4;
 
 /// Pages per message; later HTML fences stay code.
 const PAGES: usize = 4;
 /// Bytes of an HTML fence shown as a page; a longer one stays code.
 pub(crate) const MAX_PAGE: usize = 256 * 1024;
-
-/// A line that is only a Markdown picture, `![alt](target)`: a web address
-/// to fetch on request, or a file herdr-acp shows after the message.
-fn picture(line: &str) -> Option<Part> {
-    let inner = line.trim().strip_prefix("![")?.strip_suffix(')')?;
-    let (alt, target) = inner.split_once("](")?;
-    if alt.contains(['[', ']']) || target.contains(['(', ')']) {
-        return None;
-    }
-    let target = target.trim();
-    let target = target
-        .strip_prefix('<')
-        .and_then(|inner| inner.strip_suffix('>'))
-        .unwrap_or_else(|| target.split_whitespace().next().unwrap_or(""));
-    let alt = crate::notifications::safe_text(alt.trim(), 200);
-    if target.is_empty() || target.starts_with("data:") {
-        return None;
-    }
-    if target.starts_with("http://") || target.starts_with("https://") {
-        let url = crate::browser::WebUrl::try_from(target).ok()?;
-        return Some(Part::Remote {
-            id: VisualId::of(url.as_str()),
-            url,
-            alt,
-        });
-    }
-    // herdr-acp reads a path or a file URL; any other scheme stays text. A
-    // Windows drive letter looks like a one-letter scheme.
-    let scheme = target.split_once(':').map(|(scheme, _)| scheme);
-    if scheme.is_some_and(|scheme| {
-        scheme.len() > 1
-            && scheme != "file"
-            && scheme
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || "+-.".contains(ch))
-    }) {
-        return None;
-    }
-    Some(Part::Picture { alt })
-}
 
 pub(crate) fn summarize(
     content: &[ToolContent],

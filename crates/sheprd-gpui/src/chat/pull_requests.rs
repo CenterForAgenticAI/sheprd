@@ -38,18 +38,30 @@ pub(crate) fn address(value: Option<&OsStr>) -> Result<PathBuf> {
     sheprd_chat_protocol::endpoint_address(&chat).ok_or(Error::NoEndpointDir)
 }
 
-/// The pull requests the chat lists, oldest first.
-pub(crate) fn list(chat: &Path) -> Result<Vec<PullRequest>> {
-    let (mut reader, _writer) = connect(chat)?;
+/// Reads the greeting's pane id (if any) and initial transcript snapshot.
+pub(super) fn read_snapshot(
+    reader: &mut impl Read,
+) -> Result<(Option<String>, sheprd_chat_protocol::Transcript)> {
     let deadline = Instant::now() + WAIT;
+    let mut pane = None;
     for _ in 0..MAX_MESSAGES {
-        match next(&mut reader, deadline)? {
-            ServerMessage::Snapshot { transcript, .. } => return Ok(transcript.pull_requests),
+        match next(reader, deadline)? {
+            ServerMessage::Welcome {
+                pane: welcome_pane, ..
+            } => pane = welcome_pane,
+            ServerMessage::Snapshot { transcript, .. } => return Ok((pane, *transcript)),
             ServerMessage::Bye { .. } => return Err(Error::Refused),
             _ => {}
         }
     }
     Err(Error::Timeout)
+}
+
+/// The pull requests the chat lists, oldest first.
+pub(crate) fn list(chat: &Path) -> Result<Vec<PullRequest>> {
+    let (mut reader, _writer) = connect(chat)?;
+    let (_, transcript) = read_snapshot(&mut reader)?;
+    Ok(transcript.pull_requests)
 }
 
 /// Adds the pull request at `url` to the chat's list; what it lists after.
@@ -103,6 +115,7 @@ pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
         since: None,
         version: VERSION,
         drafts: false,
+        auth: false,
     };
     write_frame(&mut writer, &hello)?;
     writer.flush()?;
@@ -110,7 +123,7 @@ pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
 }
 
 /// The chat's next message, before `deadline`.
-fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
+pub(super) fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
     if Instant::now() >= deadline {
         return Err(Error::Timeout);
     }

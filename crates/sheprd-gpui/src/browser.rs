@@ -8,14 +8,10 @@
 //! right of its groups, or as a tab in its groups.
 // i18n: migrated
 
-#[cfg(any(target_os = "macos", windows, test))]
 mod annotate;
-// Linux builds show no pages, so there is nothing to annotate there.
-#[cfg(any(target_os = "macos", windows))]
 mod annotate_view;
 #[cfg(windows)]
 mod building;
-#[cfg(any(target_os = "macos", windows))]
 mod chat_pages;
 mod closed;
 mod code;
@@ -24,41 +20,44 @@ mod code_host;
 mod code_start;
 mod code_view;
 mod editor;
-#[cfg(any(target_os = "macos", windows))]
 mod favicon;
 mod feedback;
 mod group_motion;
 mod groups;
 mod groups_view;
 mod hidden;
-#[cfg(any(target_os = "macos", windows, test))]
+pub(crate) mod host_file;
 mod kit;
 mod layouts;
+#[cfg(target_os = "linux")]
+pub(crate) mod linux;
+mod local_files;
 mod location;
-#[cfg(target_os = "macos")]
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+pub(crate) mod loopback;
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+mod loopback_confirm;
+#[cfg(target_os = "linux")]
+mod machine_display;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod machine_guide;
 mod machine_tab;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use machine_tab::open_in as open_machine_in;
-#[cfg(any(target_os = "macos", windows, test))]
 mod markdown;
-#[cfg(any(target_os = "macos", windows))]
 mod native;
-#[cfg(any(target_os = "macos", windows))]
 mod page;
 #[cfg(target_os = "macos")]
 mod page_keys;
 #[cfg(target_os = "macos")]
 mod parking;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod popup;
-#[cfg(any(target_os = "macos", windows))]
 mod preview;
 mod px0;
 mod remote_machine_tab;
-#[cfg(any(target_os = "macos", windows))]
 mod shown_pages;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod snapshot;
 #[cfg(target_os = "macos")]
 mod stacking;
@@ -75,10 +74,8 @@ mod view;
 mod view_tests;
 mod zoom;
 
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) use annotate_view::Annotations;
-#[cfg(any(target_os = "macos", windows))]
-pub(crate) use chat_pages::chat_page_visible;
+pub(crate) use chat_pages::{ChatPagePost, chat_page_visible};
 pub(crate) use closed::ClosedHerdrTab;
 pub(crate) use editor::Editor;
 pub(crate) use feedback::{Batch, Feedback, FeedbackKey, FeedbackLease};
@@ -88,16 +85,16 @@ pub(crate) use group_motion::Fold;
 pub(crate) use groups::GroupIds;
 pub(crate) use groups::{GroupId, Pick, Shown, Slot};
 pub(crate) use layouts::Layouts;
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) use location::PostedFrom;
 pub(crate) use location::{LocalFile, Location, OrchestratorRepo, ReviewCheckout};
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) use native::Pages;
 #[cfg(target_os = "macos")]
 pub(crate) use page_keys::bind as bind_page_keys;
 /// A page screenshot as PNG, for `browser screenshot`.
-#[cfg(target_os = "macos")]
-pub(crate) use snapshot::png as page_png;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) use snapshot::{Capture as PageCapture, png as page_png};
+#[cfg(feature = "rex")]
+pub(crate) use store::rex_space_id;
 pub(crate) use store::spaces as shared;
 pub(crate) use store::{
     ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, Tab, TabId,
@@ -114,24 +111,30 @@ pub(crate) use view::present::Overlay;
 pub(crate) use view::{Browser, PageOpened, scope};
 pub(crate) use zoom::Zoom;
 
-/// Whether this build can show a page inside the window. Elsewhere a browser
-/// tab request opens the system browser instead.
-pub(crate) const EMBEDDED: bool = cfg!(any(target_os = "macos", windows));
+/// Whether this session can show a page inside the window: always true on
+/// macOS and Windows, and true on Linux when running on X11/XWayland with GTK
+/// initialized. Elsewhere (such as Wayland) pages open in the system browser
+/// (with local pages served over loopback HTTP).
+pub(crate) fn embedded() -> bool {
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        true
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::embedded()
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+    {
+        false
+    }
+}
 
 const MAX_URL_BYTES: usize = 8192;
 
-/// The explainer kit's theme sheet for `theme`, as local pages get it;
-/// empty where pages are not shown in the window.
+/// The explainer kit's theme sheet for `theme`, as local pages get it.
 pub(crate) fn kit_theme(theme: &crate::config::Theme) -> String {
-    #[cfg(any(target_os = "macos", windows, test))]
-    {
-        kit::theme_css(theme)
-    }
-    #[cfg(not(any(target_os = "macos", windows, test)))]
-    {
-        let _ = theme;
-        String::new()
-    }
+    kit::theme_css(theme)
 }
 
 /// An address a browser tab may show: http or https with a host, bounded,

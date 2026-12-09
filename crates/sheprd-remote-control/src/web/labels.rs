@@ -10,14 +10,13 @@ use crate::{
 };
 use sheprd_client::device_tags::{MAX_TAG_CHARS, MAX_TAGS, same};
 use std::{
-    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 use tokio::sync::watch;
 
-pub(crate) type Snapshot = BTreeMap<String, Vec<String>>;
+pub(crate) type Snapshot = app::labels::Snapshot;
 const MAX_TARGETS: usize = 4096;
 
 pub(crate) struct Labels {
@@ -28,10 +27,10 @@ pub(crate) struct Labels {
 
 impl Labels {
     pub(crate) fn load(dir: &Path) -> Self {
-        let file = dir.join("agent-labels.json");
+        let file = app::labels::file(dir);
         let saved = fs::File::open(&file).and_then(|reader| {
             // Bound startup even if a different program damaged the private file.
-            if reader.metadata()?.len() > 64 * 1024 * 1024 {
+            if reader.metadata()?.len() > app::labels::MAX_FILE_BYTES {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "labels file too large",
@@ -128,8 +127,7 @@ pub(crate) fn chat_key(endpoint: &str) -> String {
 pub(crate) fn worktree_key(w: &Workspace) -> Option<String> {
     let cwd = w.checkout_folder()?;
     let distro = hub::wsl_distribution(&w.id).unwrap_or_default();
-    (cwd.len() <= 4096 && !cwd.chars().any(char::is_control))
-        .then(|| format!("worktree:{distro}:{cwd}"))
+    app::labels::worktree_key(distro, cwd)
 }
 
 fn resolve(hub: &Hub, layout: &Layout, target: Target, worktree: bool) -> Option<String> {

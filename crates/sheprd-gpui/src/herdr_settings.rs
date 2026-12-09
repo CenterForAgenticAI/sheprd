@@ -26,7 +26,6 @@ use gpui::Modifiers;
 pub(crate) use remote::RemotePaneHistory;
 use serde::{Deserialize, Deserializer};
 use sheprd_client::protocol::AgentStatus;
-pub(crate) use sheprd_client::protocol::ToastHerdrPosition as ToastPosition;
 use std::{env, num::NonZeroU16, path::PathBuf};
 use toml_edit::{DocumentMut, Item, Value};
 
@@ -140,16 +139,6 @@ impl Default for NamePrompts {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ToastDelivery {
-    #[default]
-    Off,
-    Herdr,
-    Terminal,
-    System,
-}
-
 /// Where the desktop tab row sits, as Herdr's `ui.tab_bar_position` places it.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -246,7 +235,6 @@ impl Default for Sound {
 pub(crate) enum Edit {
     Theme(String),
     Sound(bool),
-    Toasts(ToastDelivery),
     CopyOnSelect(bool),
     TabBarPosition(TabBarPosition),
     HideSingleTabBar(bool),
@@ -288,9 +276,6 @@ pub(crate) struct Settings {
     pub sound_enabled: bool,
     pub tab_bar_position: TabBarPosition,
     pub theme_name: String,
-    pub toast_delay_seconds: u64,
-    pub toast_delivery: ToastDelivery,
-    pub toast_position: ToastPosition,
     // keep-sorted end
 }
 
@@ -345,38 +330,13 @@ struct Ui {
     right_click_passthrough_modifier: RightClickPassthrough,
 }
 
+/// `[ui.toast]`: only the clipboard flash is shared; where agent notices
+/// go is Sheprd's own setting.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct RawToast {
     #[serde(deserialize_with = "crate::lenient::or_default")]
-    delivery: Option<ToastDelivery>,
-    #[serde(deserialize_with = "crate::lenient::or_default")]
-    enabled: Option<bool>,
-    #[serde(deserialize_with = "crate::lenient::or_default")]
-    delay_seconds: Option<u64>,
-    #[serde(deserialize_with = "crate::lenient::or_default")]
-    herdr: HerdrToast,
-    #[serde(deserialize_with = "crate::lenient::or_default")]
     clipboard: ClipboardToast,
-}
-
-#[derive(Deserialize)]
-#[serde(default)]
-struct HerdrToast {
-    #[serde(deserialize_with = "bottom_right")]
-    position: ToastPosition,
-}
-
-fn bottom_right<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ToastPosition, D::Error> {
-    Ok(crate::lenient::value(deserializer)?.unwrap_or(ToastPosition::BottomRight))
-}
-
-impl Default for HerdrToast {
-    fn default() -> Self {
-        Self {
-            position: ToastPosition::BottomRight,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -447,11 +407,6 @@ impl Settings {
                 .unwrap_or(defaults.workspace),
         };
         let toast = parsed.ui.toast;
-        // Herdr refuses a longer delay and keeps its default, so this does too.
-        let delay = toast
-            .delay_seconds
-            .filter(|delay| *delay <= 3600)
-            .unwrap_or(1);
         let theme_name = parsed.theme.name.as_deref().unwrap_or("catppuccin");
         let legacy_accent = parsed
             .ui
@@ -485,13 +440,6 @@ impl Settings {
             // The card name the theme grid lists, so a saved alias such as
             // `tokyonight` locates and outlines its `tokyo-night` card.
             theme_name: palette::canonical(theme_name).unwrap_or(theme_name).into(),
-            toast_delay_seconds: delay,
-            toast_delivery: toast.delivery.unwrap_or(if toast.enabled == Some(true) {
-                ToastDelivery::Herdr
-            } else {
-                ToastDelivery::Off
-            }),
-            toast_position: toast.herdr.position,
             // keep-sorted end
         })
     }
@@ -544,45 +492,6 @@ impl Settings {
                     &["experimental", "pane_history"],
                     enabled.into(),
                 )?,
-                Edit::Toasts(delivery) => {
-                    set(
-                        &mut document,
-                        &["ui", "toast", "delivery"],
-                        match delivery {
-                            ToastDelivery::Off => "off",
-                            ToastDelivery::Herdr => "herdr",
-                            ToastDelivery::Terminal => "terminal",
-                            ToastDelivery::System => "system",
-                        }
-                        .into(),
-                    )?;
-                    let mut comments = String::new();
-                    if let Some(table) = document["ui"]["toast"].as_table_like_mut() {
-                        if let Some(key) = table.key("enabled")
-                            && let Some(prefix) =
-                                key.leaf_decor().prefix().and_then(|raw| raw.as_str())
-                            && prefix.contains('#')
-                        {
-                            comments.push_str(prefix);
-                        }
-                        if let Some(Item::Value(value)) = table.remove("enabled")
-                            && let Some(suffix) =
-                                value.decor().suffix().and_then(|raw| raw.as_str())
-                            && suffix.contains('#')
-                        {
-                            comments.push_str(suffix);
-                            comments.push('\n');
-                        }
-                    }
-                    // The deleted legacy key has no place to keep its decor;
-                    // retain its comments at EOF rather than discarding them.
-                    if !comments.is_empty() {
-                        document.set_trailing(format!(
-                            "{}\n{comments}",
-                            document.trailing().as_str().unwrap_or("")
-                        ));
-                    }
-                }
             }
             let text = document.to_string();
             // Validate before performing any writes, including directory creation.

@@ -1,15 +1,17 @@
-//! Settings > Text Shortcuts: the list in order, and adding, editing,
-//! reordering, and deleting a shortcut through the shared store.
+//! Settings > Text Shortcuts: the list ordered most used first, and adding,
+//! editing, and deleting a shortcut through the shared store.
 use super::*;
 use crate::text_shortcuts::Store;
 use gpui::{px, size};
-use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
+use sheprd_remote_control::control::shortcuts::{ShortcutSort, TextShortcut, TextShortcuts};
 
 fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
     TextShortcut {
         id: id.into(),
         title: title.into(),
         text: text.into(),
+        uses: 0,
+        pinned: false,
     }
 }
 
@@ -19,7 +21,13 @@ fn page(cx: &mut TestAppContext) -> (Entity<SettingsWindow>, &mut VisualTestCont
             cx,
             TextShortcuts::new(
                 [
-                    shortcut("a", "Carry on", "Please continue"),
+                    TextShortcut {
+                        id: "a".into(),
+                        title: "Carry on".into(),
+                        text: "Please continue".into(),
+                        uses: 3,
+                        pinned: false,
+                    },
                     shortcut("b", "", "Review the diff"),
                 ],
                 10,
@@ -70,14 +78,43 @@ fn the_page_lists_shortcuts_in_order(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn moving_and_deleting_edit_the_shared_list(cx: &mut TestAppContext) {
+fn deleting_edits_the_shared_list(cx: &mut TestAppContext) {
     let (_view, cx) = page(cx);
-    click(cx, "text-shortcut-down-0");
-    assert_eq!(ids(cx), ["b", "a"]);
+    click(cx, "text-shortcut-delete-0");
+    assert_eq!(ids(cx), ["b"]);
     let stamped = cx.update(|_, cx| Store::current(cx).updated_ms);
     assert!(stamped > 10, "an edit here is stamped now");
-    click(cx, "text-shortcut-delete-1");
-    assert_eq!(ids(cx), ["b"]);
+}
+
+#[gpui::test]
+fn pinning_keeps_a_shortcut_at_the_top_and_manual_sort_enables_moving(cx: &mut TestAppContext) {
+    let (_view, cx) = page(cx);
+    // In MostUsed mode, Up/Down buttons are hidden.
+    assert!(cx.debug_bounds("text-shortcut-up-0").is_none());
+    assert!(cx.debug_bounds("text-shortcut-down-0").is_none());
+
+    // Pinning the second shortcut (`b`, 0 uses) moves it above `a` (3 uses).
+    click(cx, "text-shortcut-pin-1");
+    assert_eq!(ids(cx), ["b", "a"]);
+    assert!(cx.debug_bounds("text-shortcut-pinned-0").is_some());
+
+    // Switching to Manual sort shows Up/Down buttons; pinned `b` still stays
+    // above unpinned `a` and cannot move below it.
+    cx.update(|_, cx| Store::set_sort(cx, ShortcutSort::Manual));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| Store::current(cx).sort),
+        ShortcutSort::Manual
+    );
+    assert!(cx.debug_bounds("text-shortcut-down-0").is_some());
+    click(cx, "text-shortcut-down-0");
+    assert_eq!(ids(cx), ["b", "a"], "pinned stays above unpinned");
+
+    // Unpinning `b` lets manual reordering move `b` and `a` freely.
+    click(cx, "text-shortcut-pin-0");
+    assert_eq!(ids(cx), ["b", "a"]);
+    click(cx, "text-shortcut-down-0");
+    assert_eq!(ids(cx), ["a", "b"]);
 }
 
 #[gpui::test]
@@ -117,6 +154,7 @@ fn editing_keeps_the_shortcuts_place(cx: &mut TestAppContext) {
     let list = cx.update(|_, cx| Store::current(cx));
     assert_eq!(list.shortcuts[0].id, "a");
     assert_eq!(list.shortcuts[0].text, "Please continue now");
+    assert_eq!(list.shortcuts[0].uses, 3);
 }
 
 #[gpui::test]
@@ -169,4 +207,49 @@ fn a_new_shortcut_is_kept_when_another_device_fills_the_list(cx: &mut TestAppCon
     let list = cx.update(|_, cx| Store::current(cx));
     assert_eq!(list.shortcuts.len(), max);
     assert!(list.shortcuts.iter().all(|own| own.text == "go"));
+}
+
+fn page_with_issue_prompt(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    use sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID;
+    cx.update(|cx| {
+        Store::hold(
+            cx,
+            TextShortcuts::with_sort(
+                [
+                    shortcut("a", "Carry on", "Please continue"),
+                    shortcut(ISSUE_PROMPT_ID, "Issue worktree prompt", "Work on {url}"),
+                    shortcut("b", "", "Review the diff"),
+                ],
+                ShortcutSort::Manual,
+                10,
+            ),
+        );
+    });
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    view.update_in(cx, |view, window, cx| {
+        view.select_section(Section::TextShortcuts, window, cx);
+    });
+    cx.simulate_resize(size(px(960.), px(1200.)));
+    draw(cx);
+    cx
+}
+
+#[gpui::test]
+fn the_issue_prompt_is_hidden_and_kept_through_edits(cx: &mut TestAppContext) {
+    use sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID;
+    let cx = page_with_issue_prompt(cx);
+    // Two rows, not three: the reserved prompt is not listed.
+    assert!(cx.debug_bounds("text-shortcut-1").is_some());
+    assert!(cx.debug_bounds("text-shortcut-2").is_none());
+    // `b` moves up past the hidden prompt, which stays in the list.
+    click(cx, "text-shortcut-up-1");
+    assert_eq!(ids(cx), ["b", ISSUE_PROMPT_ID, "a"]);
+    click(cx, "text-shortcut-pin-1");
+    assert!(ids(cx).iter().any(|id| id == ISSUE_PROMPT_ID));
+    click(cx, "text-shortcut-delete-0");
+    assert!(ids(cx).iter().any(|id| id == ISSUE_PROMPT_ID));
+    click(cx, "text-shortcut-delete-0");
+    assert_eq!(ids(cx), [ISSUE_PROMPT_ID]);
+    // Only the hidden prompt is left: the page reads as empty.
+    assert!(cx.debug_bounds("text-shortcuts-empty").is_some());
 }

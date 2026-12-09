@@ -31,8 +31,70 @@ data class Home(
     val tags: Tags? = null,
     @SerialName("shortcuts_ms") val shortcutsMs: Long? = null,
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
+    val machines: List<Machine> = emptyList(),
+    val displays: List<Display> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
+
+    fun machineFor(pane: String, workspaceId: String?): Machine? =
+        machines.firstOrNull { pane in it.panes }
+            ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
+
+    fun displayFor(pane: String): Display? =
+        displays.firstOrNull { pane in it.panes }
+
+    fun liveTargetFor(pane: String, workspaceId: String?): Machine? =
+        machines.firstOrNull { pane in it.panes }
+            ?: displayFor(pane)?.asLiveMachine()
+            ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
+
+    @Serializable
+    data class Machine(
+        val name: String,
+        val os: String,
+        val state: String,
+        val host: String? = null,
+        @SerialName("host_id") val hostId: String? = null,
+        val panes: List<String> = emptyList(),
+        val workspaces: List<String> = emptyList(),
+        @SerialName("action_seq") val actionSeq: Long = 0L,
+        @SerialName("last_action") val lastAction: String? = null,
+        val displayId: String? = null,
+    ) {
+        val isRunning: Boolean get() = state == "running" || state == "ready" || state == "device"
+        val isAndroid: Boolean get() = os == "android"
+    }
+
+    @Serializable
+    data class Display(
+        val id: String,
+        val target: String,
+        val kind: String,
+        val label: String,
+        val state: String,
+        val host: String? = null,
+        @SerialName("host_id") val hostId: String? = null,
+        val model: String? = null,
+        val panes: List<String> = emptyList(),
+        @SerialName("action_seq") val actionSeq: Long = 0L,
+        @SerialName("last_action") val lastAction: String? = null,
+    ) {
+        val isAndroid: Boolean get() = kind == "android_device"
+        val isOnline: Boolean get() = state == "device" || state == "ready"
+
+        fun asLiveMachine(): Machine = Machine(
+            name = label,
+            os = if (isAndroid) "android" else "desktop",
+            state = state,
+            host = host,
+            hostId = hostId,
+            panes = panes,
+            workspaces = emptyList(),
+            actionSeq = actionSeq,
+            lastAction = lastAction,
+            displayId = id,
+        )
+    }
 
     @Serializable
     data class Tags(
@@ -58,8 +120,10 @@ data class Home(
     data class GitHubRepository(
         val host: String = "github.com",
         val owner: String,
-        val name: String,
+        @SerialName("repo") val name: String,
         val branch: String? = null,
+        val head: String? = null,
+        @SerialName("head_owner") val headOwner: String? = null,
     ) {
         val fullName: String get() = "$owner/$name"
     }
@@ -104,6 +168,32 @@ data class Home(
         fun rowLabels(agent: List<String>?): List<String> {
             val seen = HashSet<String>()
             return ((agent.orEmpty()) + (labels.orEmpty())).filter { seen.add(it.lowercase()) }
+        }
+
+        /**
+         * Multi-token search matcher for choosing an existing worktree in the
+         * Share Sheet. Searches worktree name, branch, repository name, path,
+         * labels, and PR numbers (e.g. `2048`, `#2048`, `pr#2048`, `pr 2048`).
+         */
+        fun matchesShareQuery(query: String): Boolean {
+            val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return true
+            val haystack = buildList {
+                add(label.lowercase())
+                add(cwd.lowercase())
+                branch?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                worktree?.label?.takeIf { it.isNotEmpty() }?.let { add(it.lowercase()) }
+                labels.orEmpty().filter { it.isNotEmpty() }.forEach { add(it.lowercase()) }
+                pullRequest?.number?.let { num ->
+                    val digits = num.toString()
+                    add(digits)
+                    add("#$digits")
+                    add("pr$digits")
+                    add("pr#$digits")
+                    add("pr")
+                }
+            }
+            return tokens.all { token -> haystack.any { it.contains(token) } }
         }
     }
 
@@ -286,9 +376,36 @@ data class Home(
 
 /** Options for starting a new workspace, project, or chat (`GET /api/v2/new`). */
 @Serializable
+data class OptionChoice(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+)
+
+@Serializable
 data class AgentChoice(
     val id: String,
     val name: String,
+    val models: List<OptionChoice> = emptyList(),
+    @SerialName("model_option") val modelOption: String? = null,
+    @SerialName("default_model") val defaultModel: String? = null,
+    @SerialName("thought_levels") val thoughtLevels: List<OptionChoice> = emptyList(),
+    @SerialName("thought_option") val thoughtOption: String? = null,
+    @SerialName("default_thought") val defaultThought: String? = null,
+    val modes: List<OptionChoice> = emptyList(),
+    @SerialName("mode_option") val modeOption: String? = null,
+    @SerialName("default_mode") val defaultMode: String? = null,
+)
+
+@Serializable
+data class ChatStart(
+    val mode: String? = null,
+    val option: String? = null,
+    @SerialName("auto_accept") val autoAccept: Boolean = false,
+    val model: String? = null,
+    @SerialName("model_option") val modelOption: String? = null,
+    @SerialName("thought_level") val thoughtLevel: String? = null,
+    @SerialName("thought_option") val thoughtOption: String? = null,
 )
 
 @Serializable
@@ -315,8 +432,17 @@ data class NewOptions(
     /** Project root directories offered for `POST /api/v2/projects`. */
     val rootPaths: List<String> get() = roots.map { it.path }
 
-    fun agent(preferring: String): AgentChoice? =
-        agents.firstOrNull { it.id == preferring } ?: agents.firstOrNull()
+    fun agent(preferring: String): AgentChoice? = agent(listOf(preferring))
+
+    /** Keeps the first offered agent named in [preferring], skipping blank/null entries, else the first available one. */
+    fun agent(preferring: List<String?>): AgentChoice? {
+        for (id in preferring) {
+            if (!id.isNullOrBlank()) {
+                agents.firstOrNull { it.id == id }?.let { return it }
+            }
+        }
+        return agents.firstOrNull()
+    }
 }
 
 @Serializable
@@ -354,6 +480,8 @@ data class NewWorkspaceRequest(
     val branch: String = "",
     val agent: String,
     val prompt: String = "",
+    val attachments: List<String> = emptyList(),
+    val start: ChatStart? = null,
     val session: String? = null,
     val title: String? = null,
     val source: Source? = null,
@@ -393,6 +521,22 @@ data class NewWorkspaceRequest(
 data class NewChatRequest(
     val agent: String,
     val prompt: String = "",
+    val attachments: List<String> = emptyList(),
+    val start: ChatStart? = null,
+)
+
+@Serializable
+data class CreationAccepted(
+    val id: String,
+    val step: String,
+)
+
+@Serializable
+data class CreationStatus(
+    val step: String,
+    @SerialName("elapsed_ms") val elapsedMs: Long = 0,
+    val created: Created? = null,
+    val error: String? = null,
 )
 
 @Serializable

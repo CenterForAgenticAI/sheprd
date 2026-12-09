@@ -9,7 +9,10 @@ name: SheprdRemote
 options:
   bundleIdPrefix: so.pen
   deploymentTarget:
-    iOS: "26.0"
+    # iOS 26.4 fixes the Swift concurrency StopLookupScope malloc crash on
+    # isolated deinits emitted by MoonKit's default MainActor isolation
+    # (swiftlang/swift#88036).
+    iOS: "26.4"
   createIntermediateGroups: true
 
 settings:
@@ -82,7 +85,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         CFBundleURLTypes:
           - CFBundleURLName: so.pen.herdr.remote
-            CFBundleURLSchemes: [herdr-remote]
+            CFBundleURLSchemes: [sheprd, herdr-remote]
         # ATS checks a non-local IP address, such as Tailscale's 100.x, against
         # the system roots even after PinnedTrust accepts it, and fails it
         # (-1200, TLS -9802). NSAllowsLocalNetworking does not cover those
@@ -92,7 +95,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: Sheprd reads the pairing QR code Sheprd shows on your computer, and takes photos you send to a chat.
-        NSFaceIDUsageDescription: Sheprd asks for Face ID before a chat allows every tool call without asking.
+        NSFaceIDUsageDescription: Sheprd asks for Face ID before a chat allows every tool call without asking, and before it opens a secret in your vault.
         NSMicrophoneUsageDescription: Sheprd listens while you dictate a prompt or talk to it, transcribing it on your phone.
         NSSpeechRecognitionUsageDescription: Sheprd transcribes your dictated prompts and spoken commands on your phone.
         NSLocalNetworkUsageDescription: Sheprd talks to Sheprd on your computers over your local network.
@@ -113,6 +116,17 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        UIAppFonts:
+          - FiraCode-Regular.ttf
+          - FiraCode-Bold.ttf
+          - MonaspaceNeon-Regular.otf
+          - MonaspaceNeon-Bold.otf
+          - MonaspaceKrypton-Regular.otf
+          - MonaspaceKrypton-Bold.otf
+          - VictorMono-Regular.otf
+          - VictorMono-Bold.otf
+          - FantasqueSansMono-Regular.otf
+          - FantasqueSansMono-Bold.otf
     entitlements:
       path: SheprdRemote/SheprdRemote.entitlements
       properties:
@@ -166,11 +180,13 @@ targets:
     sources:
       - SheprdRemoteShare
       - path: Shared/WidgetSummary.swift
+      - path: Shared/ShareOptionsCache.swift
       - path: SheprdRemote/BackgroundCommands.swift
       - path: SheprdRemote/DeviceKey.swift
       - path: SheprdRemote/Keychain.swift
       - path: SheprdRemote/PreparedImage.swift
       - path: SheprdRemote/RemoteClient.swift
+      - path: SheprdRemote/Sessions.swift
     dependencies:
       - package: SheprdRemoteCore
     info:

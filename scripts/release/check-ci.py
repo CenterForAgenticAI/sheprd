@@ -10,8 +10,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 REPO = "sheprd-labs/sheprd"
+# Transient GitHub API errors (for example HTTP 502) kill `gh run watch` while
+# CI is still running; retry watching a pending run before failing the gate.
+WATCH_RETRIES = 10
+WATCH_RETRY_DELAY = 10
 # Job names are the API contract with ci.yml. Missing/renamed jobs fail closed.
 # Windows packaging is path-selected and also runs in the release workflow;
 # the macOS release builds run before merge only, since the release
@@ -61,28 +66,32 @@ def missing_jobs(jobs):
 
 
 def require_ci(sha, wait=False):
-    runs = api(f"actions/workflows/ci.yml/runs?head_sha={sha}&per_page=50")
-    candidates = [run for run in runs["workflow_runs"] if eligible(run, sha)]
-    for run in candidates:
-        if run["status"] != "completed" or run["conclusion"] != "success":
-            continue
-        pages = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100", paginate=True)
-        missing = missing_jobs(job for page in pages for job in page["jobs"])
-        if not missing:
-            print(f"Full CI passed: https://github.com/{REPO}/actions/runs/{run['id']}")
-            return
-        print(f"CI run {run['id']} lacks successful jobs: {', '.join(sorted(missing))}",
-              file=sys.stderr)
-    if wait:
+    max_attempts = WATCH_RETRIES + 1 if wait else 1
+    for attempt in range(max_attempts):
+        runs = api(f"actions/workflows/ci.yml/runs?head_sha={sha}&per_page=50")
+        candidates = [run for run in runs["workflow_runs"] if eligible(run, sha)]
+        for run in candidates:
+            if run["status"] != "completed" or run["conclusion"] != "success":
+                continue
+            pages = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100", paginate=True)
+            missing = missing_jobs(job for page in pages for job in page["jobs"])
+            if not missing:
+                print(f"Full CI passed: https://github.com/{REPO}/actions/runs/{run['id']}")
+                return
+            print(f"CI run {run['id']} lacks successful jobs: {', '.join(sorted(missing))}",
+                  file=sys.stderr)
+        if not wait or attempt >= WATCH_RETRIES:
+            break
         pending = next((run for run in candidates if run["status"] != "completed"), None)
-        if pending:
-            print(f"Waiting for CI: https://github.com/{REPO}/actions/runs/{pending['id']}", flush=True)
-            # The release's ci-gate job can watch for over an hour on the
-            # workflow token's hourly API budget; poll every 30s, not 3s.
-            gh("run", "watch", str(pending["id"]), "--repo", REPO, "--exit-status", "--interval", "30",
-               check=False, stdout=subprocess.DEVNULL)
-            # Re-query jobs even when watch succeeds: the run may have skipped them.
-            return require_ci(sha)
+        if not pending:
+            break
+        if attempt > 0:
+            time.sleep(WATCH_RETRY_DELAY)
+        print(f"Waiting for CI: https://github.com/{REPO}/actions/runs/{pending['id']}", flush=True)
+        # The release's ci-gate job can watch for over an hour on the
+        # workflow token's hourly API budget; poll every 30s, not 3s.
+        gh("run", "watch", str(pending["id"]), "--repo", REPO, "--exit-status", "--interval", "30",
+           check=False, stdout=subprocess.DEVNULL)
     raise CiError(f"No full successful CI run for {sha}. Run "
                   f"`gh workflow run ci.yml --repo {REPO} --ref release/{sha}`, "
                   "wait for it, then retry the release.")

@@ -103,7 +103,6 @@ pub(in crate::settings_window) enum DropdownField {
     ClipboardEnabled,
     ClipboardPosition,
     Language,
-    ToastEnabled,
     ToastPosition,
     QuietHours,
     SpeechVoice,
@@ -117,7 +116,6 @@ impl DropdownField {
             Self::ClipboardEnabled => "general-copied-toast-control",
             Self::ClipboardPosition => "general-clipboard-position-control",
             Self::Language => "general-language-control",
-            Self::ToastEnabled => "notif-show-control",
             Self::ToastPosition => "notif-position-control",
             Self::SpeechVoice => "voice-choice",
             Self::QuietHours => "notif-quiet-hours-control",
@@ -217,7 +215,6 @@ impl SettingsWindow {
                     .and_then(|i| CLIPBOARD_POSITIONS.get(i))
                     .map(|(p, _)| *p),
             ),
-            DropdownField::ToastEnabled => Preference::NotificationEnabled(flag),
             DropdownField::ToastPosition => Preference::NotificationPosition(
                 local.and_then(|i| TOAST_POSITIONS.get(i)).map(|(p, _)| *p),
             ),

@@ -17,10 +17,11 @@ run *args:
     set -euo pipefail
     if [ "$(uname -s)" != Darwin ]; then
         # The app starts chats with the sheprd-acp, finds the automation
-        # daemon, starts Remote control with the sheprd-remote-control, and
+        # daemon, starts Remote control with the sheprd-remote-control,
+        # notifications while it is closed with the sheprd-notify, and
         # Bluetooth pairing and presence with the sheprd-nearby, all beside
         # its own executable.
-        cargo build --locked --release -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-remote-control
+        cargo build --locked --release -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
         exec cargo run --locked --release -p sheprd-gpui -- {{args}}
     fi
     {{just_executable()}} bundle release
@@ -42,7 +43,7 @@ run-debug *args:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ "$(uname -s)" != Darwin ]; then
-        cargo build --locked -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-remote-control
+        cargo build --locked -p sheprd-acp -p sheprd-automate -p sheprd-nearby -p sheprd-notify -p sheprd-remote-control
         exec cargo run --locked -p sheprd-gpui -- {{args}}
     fi
     {{just_executable()}} bundle debug
@@ -108,6 +109,12 @@ test-sidebar:
     cargo test --locked -p sheprd-gpui --features integration-test --test live_gui native_sidebar -- --ignored --nocapture --test-threads=1
 
 # Native hover/scroll CPU scene budget in milliseconds, calibrated for this machine.
+# Opens a demo in a private state folder, shows every panel and tab, and
+# fails if it started a process or opened a network socket. Needs a desktop.
+test-demo:
+    cargo build --locked -p sheprd-gpui
+    bash scripts/demo-check.sh target/debug/sheprd
+
 test-perf budget="30":
     cargo build --locked --release -p sheprd-gpui --features integration-test
     HERDR_PERF_P95_MS="{{budget}}" target/release/sheprd --performance-test
@@ -141,7 +148,7 @@ mockup file="" feedback="" capture="":
     exec target/debug/sheprd "${args[@]}"
 
 build-release:
-    cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-automate -p sheprd-remote-control
+    cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-automate -p sheprd-notify -p sheprd-remote-control
 
 # Compile and install the release executable into Cargo's bin directory.
 [unix]
@@ -149,6 +156,7 @@ install:
     cargo install --locked --force --path crates/sheprd-gpui --bin sheprd
     cargo install --locked --force --path crates/sheprd-acp
     cargo install --locked --force --path crates/sheprd-automate
+    cargo install --locked --force --path crates/sheprd-notify
     cargo install --locked --force --path crates/sheprd-remote-control
 
 # Only installation bypasses the POSIX shell used by the other recipes.
@@ -160,6 +168,7 @@ install:
     cargo install --locked --force --path crates/sheprd-launcher || exit /b 1
     cargo install --locked --force --path crates/sheprd-acp || exit /b 1
     cargo install --locked --force --path crates/sheprd-automate || exit /b 1
+    cargo install --locked --force --path crates/sheprd-notify || exit /b 1
     cargo install --locked --force --path crates/sheprd-remote-control
 
 # Regenerate circular Linux artwork on any platform (Python standard library).
@@ -193,13 +202,13 @@ bundle profile="release" features="":
     esac
     app=target/{{profile}}/Sheprd.app
     cargo build --locked $flags --target-dir target -p sheprd-gpui --features "{{features}}" -p sheprd-acp
-    cargo build --locked $flags --target-dir target -p sheprd-automate -p sheprd-remote-control
+    cargo build --locked $flags --target-dir target -p sheprd-automate -p sheprd-notify -p sheprd-remote-control
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     # Replace the executables rather than rewrite them in place: macOS keeps
     # a signed file's old signature with its inode, so reading the rewritten
     # pages kills the reader, and a chat still running the old sheprd-acp
     # keeps its own copy.
-    rm -f "$app/Contents/MacOS/sheprd" "$app/Contents/MacOS/sheprd-acp" "$app/Contents/MacOS/sheprd-automate" "$app/Contents/MacOS/sheprd-remote-control" "$app/Contents/MacOS/sheprd-nearby"
+    rm -f "$app/Contents/MacOS/sheprd" "$app/Contents/MacOS/sheprd-acp" "$app/Contents/MacOS/sheprd-automate" "$app/Contents/MacOS/sheprd-remote-control" "$app/Contents/MacOS/sheprd-notify" "$app/Contents/MacOS/sheprd-nearby"
     cp target/{{profile}}/sheprd "$app/Contents/MacOS/sheprd"
     # The automation daemon, found beside the app's executable.
     cp target/{{profile}}/sheprd-automate "$app/Contents/MacOS/sheprd-automate"
@@ -208,10 +217,26 @@ bundle profile="release" features="":
     cp target/{{profile}}/sheprd-acp "$app/Contents/MacOS/sheprd-acp"
     # Remote control runs the sheprd-remote-control beside it as a user service.
     cp target/{{profile}}/sheprd-remote-control "$app/Contents/MacOS/sheprd-remote-control"
+    # Notifications post from the sheprd-notify beside it while it is closed.
+    cp target/{{profile}}/sheprd-notify "$app/Contents/MacOS/sheprd-notify"
     # Bluetooth pairing and presence run the Swift helper beside it; without
     # it the app pairs over the network only.
     xcrun swiftc -O -swift-version 6 macos/sheprd-nearby/main.swift macos/sheprd-nearby/Framing.swift \
         macos/sheprd-nearby/Bonjour.swift macos/sheprd-nearby/Central.swift -o "$app/Contents/MacOS/sheprd-nearby"
+    # macOS Share Sheet extension (Sheprd.app/Contents/PlugIns/SheprdShare.appex).
+    share_appex="$app/Contents/PlugIns/SheprdShare.appex"
+    rm -rf "$share_appex"
+    mkdir -p "$share_appex/Contents/MacOS"
+    xcrun swiftc -O -swift-version 6 -module-name SheprdShare -parse-as-library \
+        -Xlinker -e -Xlinker _NSExtensionMain \
+        -framework AppKit -framework SwiftUI -framework Foundation -framework UniformTypeIdentifiers \
+        macos/sheprd-share/Models.swift macos/sheprd-share/ControlSocket.swift \
+        macos/sheprd-share/ShareViewController.swift macos/sheprd-share/ShareView.swift \
+        -o "$share_appex/Contents/MacOS/SheprdShare"
+    cp macos/sheprd-share/Info.plist "$share_appex/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string so.pen.herdr-gpui.dev.share "$share_appex/Contents/Info.plist"
+    plutil -lint "$share_appex/Contents/Info.plist"
+    codesign --force --sign - --entitlements assets/macos/SheprdShare.entitlements "$share_appex"
     # Every virtual Mac mounts this disk: the installer of Sheprd Agent,
     # which lets agents work inside it.
     bash scripts/build-machine-agent.sh "$app/Contents/Resources/MachineAgent.img"
@@ -275,6 +300,16 @@ check-i18n:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_check_i18n.py
     python3 scripts/check-i18n.py
 
+# Fail when the generated mobile design tokens differ from
+# design/mobile-tokens.json (docs/mobile-design-system.md).
+check-mobile-tokens:
+    PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_mobile_tokens.py
+    python3 scripts/mobile-tokens.py --check
+
+# Regenerate the iOS and Android design tokens from design/mobile-tokens.json.
+mobile-tokens:
+    python3 scripts/mobile-tokens.py
+
 # Sort every `keep-sorted start`/`end` region in place.
 sort:
     python3 scripts/check-sorted.py --fix
@@ -328,9 +363,20 @@ ios-testflight: ios-fleet-ffi
     echo "Credentials ready (key $ASC_KEY_ID, team $APPLE_TEAM_ID)."
     sh ios/tools/testflight.sh
 
+# Build Sheprd for the team's devices and share it with paired phones, to
+# install over the air through a relay that serves install links.
+ios-ota: ios-fleet-ffi
+    sh ios/tools/ota.sh
+
 # Render the native screen mockups in a headless simulator.
 ios-mockups appearance="dark" round="2":
     ios/Mockups/render.sh {{appearance}} {{round}}
+
+# Screenshot every Design Catalog page, dark and light, on an iOS simulator
+# and a running Android emulator (docs/mobile-design-system.md).
+mobile-catalog-shots:
+    sh ios/tools/catalog-shots.sh
+    bash android/tools/catalog-shots.sh
 
 # The Android app (android/README.md).
 android-fleet-ffi:
@@ -340,9 +386,52 @@ android-fleet-ffi:
 android-test:
     cd android && ./gradlew :core-tunnel:test :core-model:test :core-nearby:test :core-relay:test :core-terminal:test :core-github:test :core-voice:test :core-fleet-log:test
 
-# Assemble the Android debug APK.
+# Assemble the Android direct (sideload / OTA) debug APK.
 android-build:
-    cd android && ./gradlew :app:assembleDebug
+    cd android && ./gradlew :app:assembleDirectDebug
+
+# Reads the `pass` entry ANDROID_DEBUG_KEY_PASS_ENTRY (default
+# sheprd/android-debug-keystore, stored base64) into ANDROID_DEBUG_KEYSTORE_PATH
+# (relative to android/app, as Gradle reads it) or
+# ~/.config/sheprd/android-debug.keystore. Refuses to replace a different key
+# there unless given `--force`.
+#
+# Restore the private shared Android debug signing key from `pass`.
+android-debug-key *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    entry="${ANDROID_DEBUG_KEY_PASS_ENTRY:-sheprd/android-debug-keystore}"
+    dest="${ANDROID_DEBUG_KEYSTORE_PATH:-$HOME/.config/sheprd/android-debug.keystore}"
+    # Gradle resolves a relative ANDROID_DEBUG_KEYSTORE_PATH against android/app.
+    case "$dest" in /*) ;; *) dest="$PWD/android/app/$dest" ;; esac
+    force=0
+    for flag in {{flags}}; do
+        case "$flag" in
+            --force) force=1 ;;
+            *) echo "unknown flag: $flag (expected --force)" >&2; exit 2 ;;
+        esac
+    done
+    command -v pass >/dev/null || { echo "pass is not installed" >&2; exit 1; }
+    mkdir -p "$(dirname "$dest")"
+    tmp="$(mktemp "$dest.XXXXXX")"
+    trap 'rm -f "$tmp"' EXIT
+    pass show "$entry" | base64 -d > "$tmp"
+    [ -s "$tmp" ] || { echo "pass entry $entry decoded to an empty file" >&2; exit 1; }
+    chmod 600 "$tmp"
+    if [ -e "$dest" ]; then
+        if cmp -s "$tmp" "$dest"; then echo "$dest already holds the shared debug key"; exit 0; fi
+        if [ "$force" -ne 1 ]; then
+            echo "$dest holds a different key; rerun with --force to replace it" >&2; exit 1
+        fi
+    fi
+    mv "$tmp" "$dest"
+    trap - EXIT
+    echo "Restored the shared debug key to $dest"
+
+# Build the Android direct APK and share it with paired phones for over-the-air
+# install (encrypted in-app download + temporary relay install page).
+android-ota:
+    bash android/tools/ota.sh
 
 test-mockup-wait:
     python3 .claude/skills/gpui-mockup/scripts/test_wait.py
@@ -451,7 +540,7 @@ test-push-relay-deploy:
 test-relays:
     PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_relays.py
 
-ci: format-check check-file-size check-sorted check-i18n check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays
+ci: format-check check-file-size check-sorted check-i18n check-mobile-tokens check-artwork lint test test-mockup-wait test-pr-closure test-relay-deploy test-push-relay-deploy test-relays
 
 # Tools are listed in scripts/setup-ci.sh; Docker for lint-linux is only checked.
 # Install the tools local CI-equivalent runs need, on macOS or Ubuntu.

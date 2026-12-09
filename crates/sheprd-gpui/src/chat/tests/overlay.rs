@@ -98,6 +98,7 @@ pub(super) fn attach_with(
     wait_until(|| {
         poll(view, program, cx);
         cx.debug_bounds("chat-view").is_some()
+            && !view.read_with(cx, |window, _| window.chat_rail_pending())
     });
     stream
 }
@@ -108,6 +109,7 @@ fn a_local_chat_pane_is_drawn_over_its_cells(cx: &mut TestAppContext) {
     let program = Program::new();
     let _stream = attach(&view, &program, cx);
     let chat = cx.debug_bounds("chat-view").unwrap();
+    let outer = cx.debug_bounds("terminal").unwrap();
     let terminal = view.read_with(cx, |view, _| view.bounds);
     let pane = pane_bounds(
         sheprd_client::protocol::SurfaceRect {
@@ -119,8 +121,12 @@ fn a_local_chat_pane_is_drawn_over_its_cells(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.cell_width),
         view.read_with(cx, |view, _| view.config.terminal.line_height()),
     );
-    assert_eq!(chat.origin, terminal.origin + pane.origin);
-    assert_eq!(chat.size, pane.size);
+    // A top-edge chat extends into `bottom_rows`'s top remainder so it sits
+    // flush with `#terminal`'s top while its bottom stays aligned to its rows.
+    assert_eq!(chat.left(), terminal.left() + pane.left());
+    assert_eq!(chat.top(), outer.top());
+    assert_eq!(chat.size.width, pane.size.width);
+    assert_eq!(chat.bottom(), terminal.top() + pane.bottom());
     assert!(cx.debug_bounds("chat-agent").is_some());
 }
 

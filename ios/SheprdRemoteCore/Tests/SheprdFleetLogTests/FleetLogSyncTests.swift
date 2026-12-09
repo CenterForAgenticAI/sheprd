@@ -30,21 +30,29 @@ struct FleetLogSyncTests {
                     guard request.fleet == replica.fleet else { throw URLError(.badServerResponse) }
                     let now = Date(timeIntervalSince1970: 1_800_000_000)
                     if !self.ignoring.withLock({ $0 }) {
-                        replica = try replica.applying(request.ops, at: now)
+                        replica = try replica.applying(request.ops, checkpoint: request.checkpoint, at: now)
                     }
                     // The answer to a post is lost on its way back.
                     if self.offline.withLock({ $0 }) { throw URLError(.networkConnectionLost) }
                     let missing = try replica.missing(for: request.heads, at: now)
-                    let answer: [String: Any] = [
+                    var answer: [String: Any] = [
                         "fleet": replica.fleet, "heads": replica.status.heads, "ops": missing.ops,
                         "refused": replica.refused, "more": missing.more,
                     ]
+                    if let cp = missing.checkpoint {
+                        answer["checkpoint"] = ["op": cp.op, "state": cp.state]
+                    }
                     return try JSONSerialization.data(withJSONObject: answer)
                 }
             }
         }
 
-        struct Posted: Decodable { let fleet: String; let heads: [String]; let ops: [String] }
+        struct Posted: Decodable {
+            let fleet: String
+            let heads: [String]
+            let ops: [String]
+            let checkpoint: API.FleetCheckpoint?
+        }
     }
 
     @Test func aPhoneWithNoCopyStartsOneFromAnyComputer() async throws {
@@ -163,5 +171,66 @@ struct FleetLogSyncTests {
         #expect(outcome.undelivered)
         // The phone's copy keeps it for the next computer.
         #expect(outcome.replica.status.heads == signed.status.heads)
+    }
+
+    @Test func paginatedPullAdvancesPastAlreadyKnownFirstPage() async throws {
+        let vector = try Vector()
+        let now = vector.now
+        let shared = Array(vector.ops.dropLast())
+        let base = try FleetReplica.apply(fleet: vector.fleet, me: vector.me, log: nil, ops: shared, at: now)
+        // Phone diverges by signing an op the computer does not know yet, while
+        // the computer holds the final op of `vector.ops` (adding `vector.host`).
+        let (_, phoneSigned) = try base.signing(
+            base.draft([.remove(member: vector.removedMember, reason: .lost)], issued: now, at: now),
+            with: vector.sign, at: now
+        )
+        let computerReplica = try vector.replica()
+        let pageSize = shared.count
+        let calls = Mutex(0)
+        let client = FleetClient { _, path, body in
+            guard path == "/api/v2/fleet/sync" else { throw URLError(.badURL) }
+            calls.withLock { $0 += 1 }
+            let request = try JSONDecoder().decode(Computer.Posted.self, from: body ?? Data())
+            let missing = try computerReplica.missing(for: request.heads, at: now)
+            let page = Array(missing.ops.prefix(pageSize))
+            let more = missing.more || missing.ops.count > pageSize
+            let answer: [String: Any] = [
+                "fleet": computerReplica.fleet,
+                "heads": computerReplica.status.heads,
+                "ops": page,
+                "refused": 0,
+                "more": more,
+            ]
+            return try JSONSerialization.data(withJSONObject: answer)
+        }
+        let outcome = try await FleetLogSync.run(fleet: vector.fleet, me: vector.me, replica: phoneSigned, with: client) { now }
+        #expect(outcome.replica.status.view?.hosts.contains { $0.id == vector.host } == true)
+        #expect(calls.withLock { $0 } >= 2)
+    }
+
+    @Test func oversizedCheckpointInSyncAnswerIsRefusedAndLeavesCopyUnchanged() async throws {
+        let vector = try Vector()
+        let now = vector.now
+        let replica = try vector.replica()
+        let fleet = vector.fleet
+        let huge = FleetClient { _, _, _ in
+            let answer: [String: Any] = [
+                "fleet": fleet,
+                "heads": [],
+                "ops": [],
+                "refused": 0,
+                "more": false,
+                "checkpoint": [
+                    "op": String(repeating: "A", count: FleetLogSync.maxCheckpointOpText + 1),
+                    "state": "AA",
+                ],
+            ]
+            return try JSONSerialization.data(withJSONObject: answer)
+        }
+        await #expect(throws: FleetLogSyncError.bounds) {
+            _ = try await FleetLogSync.run(fleet: fleet, me: vector.me, replica: replica, with: huge) { now }
+        }
+        let reopened = try FleetReplica.open(fleet: fleet, me: vector.me, log: replica.log, at: now)
+        #expect(reopened.status == replica.status)
     }
 }

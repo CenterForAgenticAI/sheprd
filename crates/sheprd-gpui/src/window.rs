@@ -45,6 +45,7 @@ mod links;
 mod monitors;
 pub(crate) use links::PressedLink;
 mod mouse;
+mod notices;
 mod pending_input;
 mod plugin_selection;
 pub(crate) mod prefix;
@@ -53,7 +54,8 @@ mod reconnecting;
 mod regions;
 mod rename_offer;
 mod render;
-pub(crate) use render::NoticeCard;
+mod update_actions;
+pub(crate) use notices::NoticeCard;
 mod report_issue;
 mod select_hint;
 mod selection;
@@ -160,6 +162,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) app_update_notes_scroll: ScrollHandle,
     /// A tab torn off another window, waiting for its host to be listed.
     pub(crate) arrival: Option<tab_tear::TornTab>,
+    /// Automatic background renaming of unnamed spaces after an agent round trip.
+    pub(crate) auto_rename: crate::naming::AutoRename,
     /// The activity bar's Automations section: every host's
     /// `herdr-automate` scripts and runs.
     pub(crate) automations: crate::automations::Automations,
@@ -174,6 +178,10 @@ pub(crate) struct SheprdWindow {
     pub(crate) cell_width: f32,
     /// The chats holding an unsent draft, on any listed host.
     pub(crate) chat_drafts: std::sync::Arc<crate::chat::drafts::Marks>,
+    /// Section keys the user hid from the chat right sidebar.
+    pub(crate) chat_rail_hidden: Vec<String>,
+    /// Section keys of the chat right sidebar, in user-dragged order.
+    pub(crate) chat_rail_order: Vec<String>,
     /// Native views of the `herdr-acp` chats in this daemon's panes.
     /// The rail beside an agent chat, shared by every chat in the window.
     pub(crate) chat_rail_width: crate::panel_resize::PanelWidth,
@@ -215,6 +223,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) daemon_text: crate::release_notes::DaemonText,
     /// Notes waiting for their agents to be ready for them.
     pub(crate) deliveries: crate::agent_notes::Deliveries,
+    pub(crate) demo_journal: crate::demo::journal_tab::JournalTabState,
     /// Whether the details pane a hosting layout draws beside the main view
     /// is open; its toggle ends the title bar while hosted.
     pub(crate) details_position: preferences::DetailsPosition,
@@ -266,6 +275,9 @@ pub(crate) struct SheprdWindow {
     /// Where the titlebar's Git button last painted. The window owns it so a
     /// shortcut and a click open the Git menu at the same place.
     pub(crate) git_anchor: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
+    /// Native Greptile review and security findings cache for ACP chat rails.
+    #[cfg(feature = "greptile")]
+    pub(crate) greptile: crate::greptile::GreptileStore,
     /// Unknown keys in the GUI config, ignored but reported; follows `config`.
     pub(crate) gui_config_diagnostic: crate::config_diagnostic::ConfigDiagnostic,
     pub(crate) held_keys: crate::terminal::HeldKeys,
@@ -277,6 +289,13 @@ pub(crate) struct SheprdWindow {
     /// A split-header host draws the standalone title bar above all its columns.
     /// None keeps the standalone bar in the main view for older layouts.
     pub(crate) hosted_full_header: Option<bool>,
+    /// A host that mounts `Region::MenuBar` draws the in-window menu bar above
+    /// all its columns rather than inside the main body region.
+    pub(crate) hosted_menu_bar: bool,
+    /// Set whenever `Region::MenuBar` renders in the current frame; cleared in
+    /// paint so removing `region "menu_bar"` on a layout reload restores the
+    /// body fallback.
+    pub(crate) hosted_menu_bar_seen: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the status bar's Devices popover is open.
     pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.
@@ -321,6 +340,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports: crate::local_ports::LocalPorts,
     /// The Ports section's search field.
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
+    /// The Usage section's Machines page, read while the section shows.
+    pub(crate) machines: crate::usage::machines::Prepared,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -515,6 +536,8 @@ pub(crate) struct SheprdWindow {
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
+    /// Where the person is, for pages agents elsewhere ask for.
+    pub(crate) viewer: crate::remote_browser::presence::Viewer,
     /// The window's width at its last render, which caps side panels.
     pub(crate) viewport_width: f32,
     /// Tells a sleep from the clocks, so connections are checked on waking.
@@ -625,6 +648,12 @@ impl SheprdWindow {
         if self.chat_rail_width.chosen().is_none() {
             self.chat_rail_width.restore(chrome.chat_rail_width);
         }
+        if self.chat_rail_order.is_empty() {
+            self.chat_rail_order = chrome.chat_rail_order;
+        }
+        if self.chat_rail_hidden.is_empty() {
+            self.chat_rail_hidden = chrome.chat_rail_hidden;
+        }
         if self.details_position == preferences::DetailsPosition::Initial {
             self.details_position = chrome.details_position;
         }
@@ -655,7 +684,7 @@ impl SheprdWindow {
         if self.updater.poll() {
             match self.updater.commit_restart() {
                 Ok(true) => {
-                    cx.quit();
+                    crate::machine::request_quit(cx);
                     return;
                 }
                 Ok(false) => {}
@@ -743,6 +772,7 @@ impl SheprdWindow {
         self.poll_remote_browser(window, cx);
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
+        self.poll_auto_rename_spaces(cx);
         // The welcome tour comes before the other one-time offers, which
         // wait while it shows.
         self.tick_tour(window, cx);
@@ -757,7 +787,7 @@ impl SheprdWindow {
         self.poll_copy_mode(window, cx);
         #[cfg(windows)]
         crate::taskbar::button::track(window);
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         crate::app_badge::sync(window.window_handle().window_id(), &self.endpoints, cx);
         self.observe_agent_work(window, cx);
         self.cancel_stale_image();
@@ -816,6 +846,7 @@ impl SheprdWindow {
         }
         self.publish_remote_pull_requests(cx);
         self.publish_remote_browser_tabs(cx);
+        self.publish_remote_machines(cx);
         self.publish_github_account(cx);
         self.sync_remote_hosts(window, cx);
         self.reach_device_tags(cx);
@@ -825,13 +856,19 @@ impl SheprdWindow {
         if self.update_git() {
             cx.notify();
         }
+        self.update_auto_pull(cx);
         if self.follow_changes_panel(cx) {
             cx.notify();
         }
         if self.update_usage(cx) {
             cx.notify();
         }
+        self.publish_remote_usage(cx);
+        if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
+            self.poll_machines(false);
+        }
         self.poll_devices_overview(cx);
+        self.poll_demo_journal(cx);
         self.poll_core_terminals(window, cx);
         self.poll_overview(cx);
         self.poll_security(cx);

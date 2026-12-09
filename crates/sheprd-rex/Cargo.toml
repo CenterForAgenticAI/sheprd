@@ -1,0 +1,25 @@
+[package]
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-rex"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace          = true
+serde.workspace           = true
+serde_json.workspace      = true
+sheprd-backend.workspace  = true
+sheprd-session.workspace  = true
+sheprd-terminal.workspace = true
+thiserror.workspace       = true
+tracing.workspace         = true
+tungstenite.workspace     = true
+url.workspace             = true
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true

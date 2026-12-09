@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="500" viewBox="0 0 1024 500">
+  <title>Sheprd for Android — Google Play Feature Graphic</title>
+  <defs>
+    <linearGradient id="brand" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#f39a5a"/>
+      <stop offset="1" stop-color="#d65f2a"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#fbaf75"/>
+      <stop offset="1" stop-color="#c85529"/>
+    </linearGradient>
+    <g id="paw" fill="#fff8f0">
+      <path d="M50 50 C60 50 70 60 72 68 C74 76 68 80 61 79 C56 78 54 76 50 76 C46 76 44 78 39 79 C32 80 26 76 28 68 C30 60 40 50 50 50Z"/>
+      <ellipse cx="27" cy="45" rx="7" ry="9" transform="rotate(-25 27 45)"/>
+      <ellipse cx="41" cy="31" rx="7" ry="10" transform="rotate(-8 41 31)"/>
+      <ellipse cx="59" cy="31" rx="7" ry="10" transform="rotate(8 59 31)"/>
+      <ellipse cx="73" cy="45" rx="7" ry="9" transform="rotate(25 73 45)"/>
+    </g>
+  </defs>
+
+  <rect width="1024" height="500" fill="#fff8f0"/>
+
+  <!-- Brand badge -->
+  <g transform="translate(64 48)">
+    <rect width="48" height="48" rx="12" fill="url(#brand)"/>
+    <use href="#paw" transform="scale(0.48)"/>
+    <text x="62" y="33" font-family="Helvetica Neue, Arial, sans-serif" font-size="26" font-weight="600" fill="#34241c">Sheprd</text>
+  </g>
+
+  <!-- Headline & subhead -->
+  <g font-family="Helvetica Neue, Arial, sans-serif" fill="#34241c">
+    <text x="62" y="210" font-size="74" letter-spacing="-3" font-weight="700">Your agents,</text>
+    <text x="62" y="286" font-size="74" letter-spacing="-3" font-weight="700">in your pocket.</text>
+    <text x="65" y="344" font-size="24" fill="#795b49">Follow chats, diffs, PRs, and terminals on Android</text>
+    <text x="65" y="446" font-size="20" font-weight="600" fill="#34241c">sheprd.org</text>
+  </g>
+
+  <!-- Stylized Android handset -->
+  <g transform="translate(696 66) rotate(10 135 220)">
+    <rect x="8" y="12" width="268" height="520" rx="44" fill="#e6c5aa"/>
+    <rect width="268" height="520" rx="44" fill="#2c211b"/>
+    <rect x="9" y="9" width="250" height="502" rx="36" fill="url(#screen)"/>
+    <!-- Punch-hole camera -->
+    <circle cx="134" cy="28" r="7" fill="#2c211b"/>
+    <!-- Center app icon tile -->
+    <g transform="translate(49 138)">
+      <rect width="170" height="170" rx="38" fill="url(#brand)" stroke="#fff8f0" stroke-opacity="0.28" stroke-width="2"/>
+      <use href="#paw" transform="scale(1.70)"/>
+    </g>
+  </g>
+</svg>

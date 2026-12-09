@@ -3,21 +3,25 @@
 
 use super::Tab;
 #[cfg(target_os = "macos")]
-use super::{Location, Store, TabId};
-#[cfg(target_os = "macos")]
+use super::TabId;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use super::{Location, Store};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::machine::Name;
 use crate::{SheprdWindow, i18n::fl, window::Flash};
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, div, rgb};
-#[cfg(target_os = "macos")]
 use gpui::{
-    App, InteractiveElement, Stateful, StatefulInteractiveElement, WeakEntity,
-    prelude::FluentBuilder as _, px, svg,
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    rgb,
+};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use gpui::{
+    App, Stateful, StatefulInteractiveElement, WeakEntity, prelude::FluentBuilder as _, px, svg,
 };
 
 impl SheprdWindow {
     /// Shows machine `name` in a tab of the focused workspace, or brings back
     /// the one already showing it there, and starts it if it is stopped.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn open_machine(&mut self, name: Name, window: &mut Window, cx: &mut Context<Self>) {
         let Some((scope, workspace)) = self.browser_key() else {
             self.show_flash(Flash::warning(fl!("machine-no-workspace")), cx);
@@ -46,7 +50,7 @@ impl SheprdWindow {
     /// only one running. With none, or a choice to make, Settings lists them
     /// and offers to make one.
     pub(crate) fn open_some_machine(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             let read = cx
                 .background_executor()
@@ -73,18 +77,18 @@ impl SheprdWindow {
             })
             .detach();
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = window;
             self.show_flash(Flash::warning(fl!("error-machine-unsupported")), cx);
         }
     }
 
-    /// Settings > Virtual Macs, whose first row makes a machine.
+    /// Settings > Virtual Machines, whose first row makes a machine.
     pub(crate) fn offer_new_machine(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         crate::settings_window::open_machines(cx.entity().downgrade(), None, cx);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         self.show_flash(Flash::warning(fl!("error-machine-unsupported")), cx);
     }
 
@@ -94,12 +98,12 @@ impl SheprdWindow {
             Ok(display) => display,
             Err(notice) => notice,
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(Location::Machine { name }) = &tab.location
             && tab.scope.is_local()
             && let Some(guide) = self.render_machine_guide(name, cx)
         {
-            // The display shrinks to make room, and Apple's view follows it.
+            // The display shrinks to make room beside the docked setup guide.
             return div()
                 .size_full()
                 .flex()
@@ -113,6 +117,7 @@ impl SheprdWindow {
 
     fn machine_notice(&self, message: String) -> Div {
         div()
+            .debug_selector(|| "machine-notice".into())
             .size_full()
             .flex()
             .flex_col()
@@ -124,9 +129,10 @@ impl SheprdWindow {
             .child(message)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn machine_display(&self, tab: &Tab, cx: &mut Context<Self>) -> Result<AnyElement, AnyElement> {
         use crate::machine::{Status, status};
+        #[cfg(target_os = "macos")]
         if let Some(message) = self.browser.failed.get(&tab.id) {
             return Err(self.machine_notice(message.to_string()).into_any_element());
         }
@@ -140,9 +146,17 @@ impl SheprdWindow {
         }
         let (message, startable) = match status(name) {
             Status::Running => {
+                #[cfg(target_os = "macos")]
                 return Ok(match self.browser.pages.element(tab.id) {
                     Some(page) => page.into_any_element(),
                     None => div().size_full().into_any_element(),
+                });
+                #[cfg(target_os = "linux")]
+                return Ok(match crate::machine::display_session(name) {
+                    Some(session) => self.render_kvm_display(tab, name, session, cx),
+                    None => self
+                        .machine_notice(fl!("machine-starting", name = name.as_str()))
+                        .into_any_element(),
                 });
             }
             Status::Starting => (fl!("machine-starting", name = name.as_str()), false),
@@ -175,7 +189,7 @@ impl SheprdWindow {
             .into_any_element())
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     fn machine_display(&self, _: &Tab, _: &mut Context<Self>) -> Result<AnyElement, AnyElement> {
         Err(self
             .machine_notice(fl!("error-machine-unsupported"))
@@ -198,7 +212,7 @@ impl SheprdWindow {
 
     /// Says which machines are running, tab or no tab: each takes memory and
     /// CPU until it is suspended. Opens their settings.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn render_machines_status(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let running = crate::machine::running();
         let capacity = crate::machine::capacity();
@@ -242,21 +256,22 @@ impl SheprdWindow {
 }
 
 /// Opens machine `name` in the window `source` names, from the Settings
-/// window, which has no tabs of its own.
-#[cfg(target_os = "macos")]
+/// window, which has no tabs of its own. Falls back to the frontmost open
+/// main window if `source` has closed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) fn open_in(source: &WeakEntity<SheprdWindow>, name: Name, cx: &mut App) {
     let source = source.clone();
     cx.defer(move |cx| {
-        let windows = cx.windows();
+        let windows = crate::window::main_window::MainWindow::all(cx);
         let window = windows
             .iter()
-            .filter_map(|window| window.downcast::<SheprdWindow>())
             .find(|window| {
-                window.read_with(cx, |_, _| ()).is_ok()
-                    && window
-                        .entity(cx)
-                        .is_ok_and(|entity| entity.downgrade() == source)
-            });
+                window
+                    .entity(cx)
+                    .is_ok_and(|entity| entity.downgrade() == source)
+            })
+            .or_else(|| windows.first())
+            .cloned();
         if let Some(window) = window {
             let _ = window.update(cx, |view, window, cx| {
                 window.activate_window();

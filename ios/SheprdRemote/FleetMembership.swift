@@ -57,6 +57,10 @@ final class FleetMembership {
         /// lost some of the phone's own operations (damaged, or started
         /// again) can never make it sign one number twice.
         var signedSeq: UInt64?
+        /// Fleet computer member ids trusted to sign a pruned checkpoint when
+        /// bootstrapping or rebuilding without `Body::Found`, pinned from the
+        /// computer the user joined through and updated only from verified logs.
+        var trustedSigners: [String]?
     }
 
     private(set) var record: Record?
@@ -93,6 +97,9 @@ final class FleetMembership {
     /// back from the file, taken in and checked again.
     @ObservationIgnored private var damaged = false
     @ObservationIgnored private var salvaged: [String] = []
+    /// Live computer member ids reported per paired device on `GET /api/v2/fleet`,
+    /// kept isolated by device so an untrusted computer cannot pollute `through`.
+    @ObservationIgnored private var computerMembers: [String: [String]] = [:]
     private let sessions: Sessions
     private let store: FleetLogStore
     /// The paired computers' live links, which fleet calls go through.
@@ -167,6 +174,11 @@ final class FleetMembership {
             let member = record.flatMap { FleetLog.data(hex: $0.member) }
             let status = try await client(computer).status(member: member)
             fleets[computer.device] = status.view?.fleet
+            if let view = status.view {
+                computerMembers[computer.device] = view.members
+                    .filter { $0.kind == .computer }
+                    .map(\.id)
+            }
             // The membership may have changed while the read was out (a join
             // cancelled and made again with a new key): an answer about the
             // key it asked for says nothing about the one held now.
@@ -204,10 +216,12 @@ final class FleetMembership {
             // Kept before the join is sent: if its answer is lost, the
             // daemon may hold a join for this key, and only this key can
             // become that member.
+            let trusted = computerMembers[computer.device]
             save(Record(
                 keyKind: key.kind, keyData: key.data, member: bundle.id.hexString, fleet: fleet,
                 through: computer.device, admitted: false,
-                relayDial: relay.dialKey, relayTunnel: relay.tunnelKey
+                relayDial: relay.dialKey, relayTunnel: relay.tunnelKey,
+                trustedSigners: trusted?.isEmpty == false ? trusted : nil
             ))
         } catch {
             problem = Self.describe(error)
@@ -413,8 +427,19 @@ final class FleetMembership {
         }
         let client = client(computer)
         let fleet = record.fleet, me = record.member
+        let trustedSigners: [String]
+        if let pinned = record.trustedSigners, !pinned.isEmpty, record.admitted {
+            trustedSigners = Array(pinned.prefix(16))
+        } else if computer.device == record.through, let throughMembers = computerMembers[computer.device], !throughMembers.isEmpty {
+            trustedSigners = Array(throughMembers.prefix(16))
+        } else {
+            trustedSigners = Array((record.trustedSigners ?? []).prefix(16))
+        }
         do {
-            var outcome = try await FleetLogSync.run(fleet: fleet, me: me, replica: replica, with: client)
+            var outcome = try await FleetLogSync.run(
+                fleet: fleet, me: me, replica: replica, with: client,
+                trustedSigners: trustedSigners
+            )
             // What the phone signed that its copy lost or never held (signed
             // before it kept one) joins it, checked again, and goes over.
             // Those still waiting for history this computer lacks stay in
@@ -454,6 +479,12 @@ final class FleetMembership {
         guard var record, new.fleet == record.fleet, new.me == record.member else { return }
         if new.status.join == .member { record.admitted = true }
         if let computer { record.through = computer.device }
+        if let view = new.status.view {
+            let verifiedComputers = view.members.filter { $0.kind == .computer }.map(\.id)
+            if !verifiedComputers.isEmpty {
+                record.trustedSigners = verifiedComputers
+            }
+        }
         // The copy holds the phone's own operations up to `next - 1`.
         if let next = new.status.next, next.seq > 1 {
             record.signedSeq = max(record.signedSeq ?? 0, next.seq - 1)
@@ -695,5 +726,6 @@ extension FleetMembership.Record {
         let (carried, seq) = earlier.carried(member: member, unconfirmed: unconfirmed)
         self.unconfirmed = carried.isEmpty ? nil : carried
         self.signedSeq = [signedSeq, seq].compactMap { $0 }.max()
+        trustedSigners = try c.decodeIfPresent([String].self, forKey: .trustedSigners)
     }
 }

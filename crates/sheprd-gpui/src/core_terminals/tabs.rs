@@ -83,6 +83,13 @@ pub(super) fn should_retry_kill(error: &super::Error) -> bool {
     ) {
         return false;
     }
+    #[cfg(feature = "rex")]
+    if matches!(
+        error,
+        super::Error::Rex(sheprd_rex::Error::InvalidAddress | sheprd_rex::Error::Backend(_))
+    ) {
+        return false;
+    }
     true
 }
 
@@ -416,8 +423,7 @@ impl SheprdWindow {
         for (tab, title) in titles {
             let stale = cx
                 .try_global::<Store>()
-                .and_then(|store| store.get(tab))
-                .is_some_and(|shown| shown.title != title);
+                .is_some_and(|store| store.retitles(tab, &title));
             if stale {
                 Store::update(cx, |store| store.visited(tab, None, Some(&title)));
             }
@@ -425,7 +431,7 @@ impl SheprdWindow {
     }
 
     /// What `tab`'s strip shows: the name the user gave the tab, else that
-    /// of its pane in use, else the title its program set, if any.
+    /// of its pane in use, else the title its program or backend reported, if any.
     pub(super) fn core_tab_title(&self, tab: TabId, shown: &TabPanes, cx: &App) -> Option<String> {
         (shown.name.clone())
             .or_else(|| shown.names.get(&shown.active).cloned())
@@ -435,6 +441,13 @@ impl SheprdWindow {
                     .views
                     .get(&(tab, shown.active.clone()))?;
                 view.read(cx).title().map(str::to_owned)
+            })
+            .or_else(|| {
+                self.core_terminals
+                    .info(tab, &shown.active)
+                    .and_then(|info| info.title.as_deref())
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_owned)
             })
     }
 
@@ -528,7 +541,9 @@ impl SheprdWindow {
     /// Ends a terminal of `host`'s core on a worker thread, so herdr-core's
     /// answer is never awaited on the UI thread.
     pub(super) fn end_core_terminal(&self, host: &Host, terminal: TerminalId) {
-        if !crate::config::TerminalBackend::owner(&terminal).available(cfg!(feature = "tmux")) {
+        if !crate::config::TerminalBackend::owner(&terminal).available(cfg!(feature = "tmux"))
+            || (terminal.is_rex() && !cfg!(feature = "rex"))
+        {
             return;
         }
         let unended = std::sync::Arc::clone(&self.core_terminals.unended);
@@ -639,9 +654,20 @@ impl SheprdWindow {
         {
             unended.extend(unreached);
         }
-        if !cx
+        let Some((queued, drops)) = cx
             .try_global::<Store>()
-            .is_some_and(|store| store.has_ending())
+            .filter(|store| store.has_ending())
+            .map(|store| (store.pending_ending(), store.ending_drops()))
+        else {
+            return;
+        };
+        // While every queued terminal still waits for its core, the queue is
+        // left as it is: taking it and putting it back wrote the store, and
+        // redrew every window, on every tick a host stayed unreached.
+        if !drops
+            && !queued
+                .iter()
+                .any(|(host, terminal)| self.ending_ready(host, terminal))
         {
             return;
         }
@@ -651,7 +677,9 @@ impl SheprdWindow {
         // so its terminals are left to it.
         let mut waiting = Vec::new();
         for (host, terminal) in Store::update(cx, Store::take_ending) {
-            if !crate::config::TerminalBackend::owner(&terminal).available(cfg!(feature = "tmux")) {
+            if !crate::config::TerminalBackend::owner(&terminal).available(cfg!(feature = "tmux"))
+                || (terminal.is_rex() && !cfg!(feature = "rex"))
+            {
                 continue;
             }
             if self
@@ -661,7 +689,7 @@ impl SheprdWindow {
             {
                 self.end_core_terminal(&host, terminal);
             } else if let Some(hub) = self.core_hub(&host) {
-                if !terminal.is_tmux() {
+                if !terminal.is_tmux() && !terminal.is_rex() {
                     hub.connect(Start::Join);
                 }
                 waiting.push((host, terminal));
@@ -670,6 +698,28 @@ impl SheprdWindow {
         if !waiting.is_empty() {
             Store::update(cx, |store| store.end_terminals(waiting));
         }
+    }
+
+    /// Whether a queued terminal can leave the queue now: ended by the core
+    /// that holds it, or dropped. One still waiting has its core joined.
+    fn ending_ready(&mut self, host: &Host, terminal: &TerminalId) -> bool {
+        if !crate::config::TerminalBackend::owner(terminal).available(cfg!(feature = "tmux")) {
+            return true;
+        }
+        if self
+            .core_terminals
+            .owner(host, terminal, self.config.herdr_2_scrollback)
+            .is_some()
+        {
+            return true;
+        }
+        let Some(hub) = self.core_hub(host) else {
+            return true;
+        };
+        if !terminal.is_tmux() {
+            hub.connect(Start::Join);
+        }
+        false
     }
 
     /// Writes changed layouts into their tabs, which saves them.
@@ -689,6 +739,51 @@ impl SheprdWindow {
         for (tab, location) in changed {
             Store::update(cx, |store| store.visited(tab, Some(location), None));
         }
+    }
+
+    /// How the window draws terminals, for its herdr-core views.
+    pub(crate) fn core_look(&self) -> super::Look {
+        let shared = self.settings.shared.as_ref();
+        super::Look {
+            background: self.fill().base(self.terminal_theme().background),
+            cell_height: self.config.terminal.line_height(),
+            cell_width: self.cell_width,
+            chrome: std::rc::Rc::new(super::view::Chrome {
+                theme: self.theme.clone(),
+                ui: self.config.ui.clone(),
+            }),
+            copy_on_select: shared.is_none_or(|shared| shared.copy_on_select),
+            font: self.config.terminal.font(),
+            ground: self.ground(),
+            keep_selection: self.config.keep_selection_after_copy,
+            option_as_alt: self.config.option_as_alt,
+            padding: self.config.terminal_padding,
+            right_click_passthrough: shared
+                .map(|shared| shared.right_click_passthrough)
+                .unwrap_or_default(),
+            scroll_lines: shared.map_or(
+                crate::herdr_settings::DEFAULT_MOUSE_SCROLL_LINES,
+                |shared| shared.mouse_scroll_lines,
+            ),
+            smooth_scroll: self.config.smooth_scroll,
+        }
+    }
+
+    /// Keeps every view drawing as the window does after a font, theme, or
+    /// option change.
+    pub(super) fn refresh_core_looks(&mut self, cx: &mut Context<Self>) {
+        if self.core_terminals.shown().next().is_none() {
+            return;
+        }
+        let look = self.core_look();
+        if self.core_terminals.look.as_ref() == Some(&look) {
+            return;
+        }
+        let views: Vec<Entity<CoreTerminalView>> = self.core_terminals.shown().cloned().collect();
+        for view in views {
+            view.update(cx, |view, cx| view.set_look(look.clone(), cx));
+        }
+        self.core_terminals.look = Some(look);
     }
 }
 

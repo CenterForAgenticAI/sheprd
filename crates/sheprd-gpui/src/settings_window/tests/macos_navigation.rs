@@ -20,7 +20,29 @@ fn drill_down_breadcrumb_and_history_navigate_between_parent_and_subpage(cx: &mu
     assert!(cx.debug_bounds("settings-mini-preview").is_some());
     assert!(cx.debug_bounds("settings-breadcrumb-parent").is_none());
 
-    let tabs_drill = cx.debug_bounds("workspace-drill-tabs").unwrap().center();
+    let drill_card = cx.debug_bounds("workspace-drill-card").unwrap();
+    let first_drill = cx.debug_bounds("workspace-drill-tabs").unwrap();
+    let last_drill = cx.debug_bounds("workspace-drill-indicators").unwrap();
+    for (label, row) in [("first", first_drill), ("last", last_drill)] {
+        assert!(
+            (row.left() - (drill_card.left() + px(1.))).abs() < px(0.5),
+            "{label} drill row should span card left edge: row={row:?} card={drill_card:?}"
+        );
+        assert!(
+            (row.right() - (drill_card.right() - px(1.))).abs() < px(0.5),
+            "{label} drill row should span card right edge: row={row:?} card={drill_card:?}"
+        );
+    }
+    assert!(
+        (first_drill.top() - (drill_card.top() + px(1.))).abs() < px(0.5),
+        "first drill row should touch card top border: row={first_drill:?} card={drill_card:?}"
+    );
+    assert!(
+        (last_drill.bottom() - (drill_card.bottom() - px(1.))).abs() < px(0.5),
+        "last drill row should touch card bottom border: row={last_drill:?} card={drill_card:?}"
+    );
+
+    let tabs_drill = first_drill.center();
     cx.simulate_click(tabs_drill, Default::default());
     cx.run_until_parked();
     view.read_with(cx, |view, _| assert_eq!(view.section, Section::Tabs));
@@ -379,11 +401,12 @@ fn modified_reports_individual_padding_sides_and_changed_shared_settings(cx: &mu
             "tabs-position",
             "tabs-hide-single",
             "tabs-pane-history",
-            "notif-delivery",
             "notif-sound",
         ] {
             assert!(view.is_modified(id), "{id} should be marked modified");
         }
+        // Herdr's own delivery is not Sheprd's.
+        assert!(!view.is_modified("notif-delivery"));
     });
 }
 
@@ -440,11 +463,11 @@ fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut Test
         "Fleet is a top-level pane, not a drill-down sub-page"
     );
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let machines_row = cx
             .debug_bounds(leak(Pane::Machines.selector()))
-            .unwrap_or_else(|| panic!("Virtual Macs pane in sidebar"))
+            .unwrap_or_else(|| panic!("Virtual machines pane in sidebar"))
             .center();
         cx.simulate_click(machines_row, Default::default());
         cx.run_until_parked();
@@ -452,7 +475,7 @@ fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut Test
         cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
         assert!(
             cx.debug_bounds("settings-breadcrumb-parent").is_none(),
-            "Virtual Macs is a top-level pane, not a drill-down sub-page"
+            "Virtual machines is a top-level pane, not a drill-down sub-page"
         );
     }
 }

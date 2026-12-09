@@ -214,3 +214,32 @@ fn cli_memory_reads_refuse_non_private_files_and_symlinks() {
         .is_err()
     );
 }
+
+#[test]
+fn recent_lists_the_starts_within_the_hours_and_creates_nothing_when_missing() {
+    use sheprd_memory::recent::{Place, Recent};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/recent.sqlite3");
+    let now = 1_700_000_000;
+
+    let empty = memory::recent_at(&path, 6, 20, now).unwrap();
+    assert_eq!(empty.json["starts"], serde_json::json!([]));
+    assert!(!path.exists());
+
+    let place = Place {
+        folder: "/work/app",
+        name: "app",
+        branch: Some("android/login"),
+    };
+    let mut recent = Recent::open(&path).unwrap();
+    recent
+        .record(&place, "Fix the Android login", now - 1800)
+        .unwrap();
+    recent.record(&place, "Older work", now - 3 * 3600).unwrap();
+
+    let found = memory::recent_at(&path, 2, 20, now).unwrap();
+    assert_eq!(found.json["starts"].as_array().unwrap().len(), 1);
+    assert_eq!(found.json["starts"][0]["branch"], "android/login");
+    let all = memory::recent_at(&path, 6, 20, now).unwrap();
+    assert_eq!(all.json["starts"].as_array().unwrap().len(), 2);
+}

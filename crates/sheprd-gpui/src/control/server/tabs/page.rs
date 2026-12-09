@@ -2,7 +2,7 @@
 //! address, go back or forward, zoom it, read its text, and picture it. Only
 //! builds that show pages have any; the rest answer that they cannot.
 use super::{find, kind};
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 use crate::control::server::{Watches, socket};
 use crate::{
     browser::{Location, Store, Tab, WebUrl},
@@ -13,16 +13,13 @@ use crate::{
 };
 use gpui::App;
 
-#[cfg(any(target_os = "macos", windows))]
 mod embedded;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) use embedded::screenshot;
-#[cfg(any(target_os = "macos", windows))]
 pub(super) use embedded::{history, text};
 
 /// The most a page's text may take in an answer, as JSON, leaving room
 /// for the rest of the answer within the socket's bound.
-#[cfg(any(target_os = "macos", windows))]
 const MAX_TEXT_JSON: usize = 240 * 1024;
 
 fn no_pages() -> Response {
@@ -45,7 +42,6 @@ fn page_tab(id: u64, cx: &App) -> Result<Tab, Response> {
 }
 
 /// `text` cut at a character boundary until its JSON form fits `limit`.
-#[cfg(any(target_os = "macos", windows, test))]
 fn bounded_text(text: &str, limit: usize) -> String {
     let mut text = text;
     loop {
@@ -66,7 +62,7 @@ fn bounded_text(text: &str, limit: usize) -> String {
 /// Loads another web address in a page tab. A window that made the page
 /// loads it at once; any other shows it when it next makes the page.
 pub(super) fn navigate(caller: &Caller, id: u64, url: &str, cx: &mut App) -> Response {
-    if !crate::browser::EMBEDDED {
+    if !crate::browser::embedded() {
         return no_pages();
     }
     let location = match WebUrl::try_from(url) {
@@ -94,7 +90,7 @@ pub(super) fn navigate(caller: &Caller, id: u64, url: &str, cx: &mut App) -> Res
 /// Zooms a page tab. The zoom is the tab's, so every window's page for it
 /// follows, and a window that makes the page later makes it at that zoom.
 pub(super) fn zoom(caller: &Caller, id: u64, change: ZoomChange, cx: &mut App) -> Response {
-    if !crate::browser::EMBEDDED {
+    if !crate::browser::embedded() {
         return no_pages();
     }
     let tab = match page_tab(id, cx) {
@@ -122,7 +118,6 @@ pub(super) fn zoom(caller: &Caller, id: u64, change: ZoomChange, cx: &mut App) -
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
 fn load_everywhere(tab: &Tab, location: &Location, cx: &mut App) {
     for handle in crate::control::main_windows(cx) {
         let _ = handle.update(cx, |view, _, _| {
@@ -131,22 +126,9 @@ fn load_everywhere(tab: &Tab, location: &Location, cx: &mut App) {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
-fn load_everywhere(_: &Tab, _: &Location, _: &mut App) {}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-pub(super) fn history(_: &Caller, _: u64, _: bool, _: &mut App) -> Response {
-    no_pages()
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-pub(super) fn text(_: Caller, _: u64, incoming: socket::Incoming, _: &mut Watches, _: &mut App) {
-    incoming.respond(no_pages());
-}
-
-/// WebKit's snapshot is the one way to picture a page, and only macOS
+/// WebKit's snapshot is the one way to picture a page; macOS and Linux X11
 /// builds call it.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn screenshot(
     _: Caller,
     _: u64,
@@ -157,7 +139,7 @@ pub(super) fn screenshot(
 ) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
-        "Screenshots of pages need the macOS build",
+        "Screenshots of pages need macOS or Linux X11",
     ));
 }
 

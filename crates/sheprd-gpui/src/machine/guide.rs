@@ -12,7 +12,11 @@
 //! machine is marked ready, and so is every image saved from it. The guide
 //! lives here, in memory, so every window showing the machine agrees.
 
-use super::{Name, Status, agent, image, status, store};
+use super::{
+    Name, Status, agent, image,
+    metadata::{self, GuestOs},
+    status, store,
+};
 use crate::i18n::Localize as _;
 use gpui::{App, AsyncApp};
 use std::{
@@ -49,7 +53,7 @@ pub(crate) enum Step {
 }
 
 impl Step {
-    /// The steps the guide lists, in order; `Ready` is past the last.
+    /// The steps the macOS guide lists, in order; `Ready` is past the last.
     pub(crate) const LISTED: [Self; 5] = [
         Self::SignIn,
         Self::Install,
@@ -58,25 +62,70 @@ impl Step {
         Self::Save,
     ];
 
-    /// The step a machine is on: the agent's answer settles the first four,
-    /// and an image kept from it the last.
+    /// The steps non-macOS guests list: Linux, Windows, and custom guests do
+    /// not use macOS Accessibility or Screen Recording permission panes.
+    pub(crate) const GUEST_LISTED: [Self; 3] = [Self::SignIn, Self::Install, Self::Save];
+
+    /// The steps the guide lists for `guest_os`, in order.
+    pub(crate) const fn listed(guest_os: GuestOs) -> &'static [Self] {
+        match guest_os {
+            GuestOs::Macos => &Self::LISTED,
+            GuestOs::Linux | GuestOs::Windows | GuestOs::Custom => &Self::GUEST_LISTED,
+        }
+    }
+
+    /// The step a macOS machine is on: the agent's answer settles the first
+    /// four, and an image kept from it the last.
+    #[cfg(test)]
     fn of(signed_in: bool, permissions: Option<(bool, bool)>, saved: bool) -> Self {
-        match permissions {
-            _ if saved => Self::Ready,
-            None if signed_in => Self::Install,
-            None => Self::SignIn,
-            Some((false, _)) => Self::Accessibility,
-            Some((true, false)) => Self::ScreenRecording,
-            Some((true, true)) => Self::Save,
+        Self::of_for(GuestOs::Macos, signed_in, permissions, saved)
+    }
+
+    /// The step a machine running `guest_os` is on.
+    pub(crate) fn of_for(
+        guest_os: GuestOs,
+        signed_in: bool,
+        permissions: Option<(bool, bool)>,
+        saved: bool,
+    ) -> Self {
+        if saved {
+            return Self::Ready;
+        }
+        match guest_os {
+            GuestOs::Macos => match permissions {
+                None if signed_in => Self::Install,
+                None => Self::SignIn,
+                Some((false, _)) => Self::Accessibility,
+                Some((true, false)) => Self::ScreenRecording,
+                Some((true, true)) => Self::Save,
+            },
+            GuestOs::Linux | GuestOs::Windows | GuestOs::Custom => match permissions {
+                Some((true, true)) => Self::Save,
+                Some(_) => Self::Install,
+                None if signed_in => Self::Install,
+                None => Self::SignIn,
+            },
         }
     }
 }
 
-#[derive(Default)]
+const fn default_guest_os() -> GuestOs {
+    #[cfg(target_os = "linux")]
+    {
+        GuestOs::Linux
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        GuestOs::Macos
+    }
+}
+
 struct Guide {
     /// Which opening of the guide this is: its watcher stops once another
     /// replaced it.
     generation: u64,
+    /// Guest OS of this machine, which determines the guide steps and text.
+    guest_os: GuestOs,
     /// The user said they signed in; the agent answering says it too.
     signed_in: bool,
     /// The agent's last answer: Accessibility, then Screen Recording. A
@@ -96,9 +145,28 @@ struct Guide {
     failure: Option<String>,
 }
 
+impl Default for Guide {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            guest_os: default_guest_os(),
+            signed_in: false,
+            permissions: None,
+            asking: false,
+            quiet: false,
+            from_image: false,
+            running_since: None,
+            saving: false,
+            saved: None,
+            failure: None,
+        }
+    }
+}
+
 /// What a machine's guide shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Shown {
+    pub(crate) guest_os: GuestOs,
     pub(crate) step: Step,
     pub(crate) saving: bool,
     /// The image it was kept as, once it was.
@@ -121,7 +189,13 @@ pub(crate) fn shown(name: &Name) -> Option<Shown> {
         let guides = guides.borrow();
         let guide = guides.get(name).filter(|guide| !guide.quiet);
         guide.map(|guide| Shown {
-            step: Step::of(guide.signed_in, guide.permissions, guide.saved.is_some()),
+            guest_os: guide.guest_os,
+            step: Step::of_for(
+                guide.guest_os,
+                guide.signed_in,
+                guide.permissions,
+                guide.saved.is_some(),
+            ),
             saving: guide.saving,
             saved: guide.saved.clone(),
             failure: guide.failure.clone(),
@@ -129,9 +203,49 @@ pub(crate) fn shown(name: &Name) -> Option<Shown> {
     })
 }
 
-/// Opens machine `name`'s guide as `opening` says, and starts asking its
-/// agent. Asking for one open quietly shows it.
+/// Opens machine `name`'s guide as `opening` says, loading its guest OS off
+/// the main thread and starting to ask its agent. Asking for one open quietly
+/// shows it.
 pub(crate) fn begin(name: &Name, opening: Opening, cx: &mut App) {
+    let generation = begin_inner(name, default_guest_os(), opening, cx);
+    if let Some(generation) = generation {
+        let read_name = name.clone();
+        let read = cx.background_executor().spawn(async move {
+            store::folder(&read_name)
+                .and_then(|folder| metadata::read_in(&folder))
+                .map(|guest| guest.os)
+                .ok()
+        });
+        let name = name.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let Some(guest_os) = read.await else {
+                return;
+            };
+            cx.update(|cx| {
+                let updated = with(&name, |guide| {
+                    if guide.generation == generation && guide.guest_os != guest_os {
+                        guide.guest_os = guest_os;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+                if updated {
+                    cx.refresh_windows();
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+/// Opens machine `name`'s guide when its `guest_os` is already known.
+pub(crate) fn begin_for(name: &Name, guest_os: GuestOs, opening: Opening, cx: &mut App) {
+    let _ = begin_inner(name, guest_os, opening, cx);
+}
+
+fn begin_inner(name: &Name, guest_os: GuestOs, opening: Opening, cx: &mut App) -> Option<u64> {
     let fresh = GUIDES.with(|guides| {
         let mut guides = guides.borrow_mut();
         if let Some(guide) = guides.get_mut(name) {
@@ -145,6 +259,7 @@ pub(crate) fn begin(name: &Name, opening: Opening, cx: &mut App) {
             name.clone(),
             Guide {
                 generation,
+                guest_os,
                 quiet: opening == Opening::Quiet,
                 from_image: opening == Opening::Quiet,
                 ..Guide::default()
@@ -156,6 +271,7 @@ pub(crate) fn begin(name: &Name, opening: Opening, cx: &mut App) {
         watch(name.clone(), generation, cx);
     }
     cx.refresh_windows();
+    fresh
 }
 
 /// Drops machine `name`'s guide, as the machine was deleted: one made later
@@ -310,7 +426,8 @@ fn watch(name: Name, generation: u64, cx: &mut App) {
                     (guide.generation == generation).then(|| {
                         let shows = guide.waited(running, Instant::now());
                         let waiting = !guide.asking
-                            && Step::of(guide.signed_in, guide.permissions, false) < Step::Save;
+                            && Step::of_for(guide.guest_os, guide.signed_in, guide.permissions, false)
+                                < Step::Save;
                         (waiting, shows)
                     })
                 })??;
@@ -327,9 +444,7 @@ fn watch(name: Name, generation: u64, cx: &mut App) {
                         agent::hello(&name, cx)
                     });
                     let answer = asked.await;
-                    let permissions = answer
-                        .ok()
-                        .map(|hello| (hello.accessibility, hello.screen_recording));
+                    let permissions = answer.ok().as_ref().map(hello_permissions);
                     cx.update(|cx| {
                         let answered = with(&name, |guide| {
                             (guide.generation == generation).then(|| {
@@ -359,6 +474,17 @@ fn watch(name: Name, generation: u64, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Maps a guest agent's `hello` reply to the guide's `(input, screen)`
+/// readiness pair, supporting both legacy macOS booleans and capability-based
+/// agents on Linux/Windows/custom guests.
+fn hello_permissions(hello: &agent::Hello) -> (bool, bool) {
+    let caps = hello.effective_capabilities();
+    let input =
+        hello.accessibility || (caps.desktop_ready && caps.pointer && caps.keyboard && caps.text);
+    let screen = hello.screen_recording || (caps.desktop_ready && caps.screenshot);
+    (input, screen)
 }
 
 #[cfg(test)]

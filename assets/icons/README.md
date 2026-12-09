@@ -35,6 +35,7 @@ rsvg-convert -w 1024 -h 1024 assets/icons/sheprd-avatar.svg \
 | `Sheprd{,-worktree}.car` | macOS 26+ Icon Composer catalogs |
 | `Sheprd{,-worktree}.ico` | Windows executable / installer icons |
 | `sheprd-worktree-1024.png`, `sheprd-square-worktree-1024.png` | Development About / square exports |
+| `Sheprd-demo.icns`, `sheprd-demo-1024.png` | The demo app's Dock icon and About image (`sheprd --demo`), on violet `#8b7bff` → `#4b3bc4`; `swift scripts/generate-icons.swift demo` renders only these |
 | `windows/wizard{-small,}-*.png` | Inno Setup page artwork |
 
 Worktree builds use a visibly distinct berry-red gradient (`#df4b62` →
@@ -87,6 +88,13 @@ translucency, and shadows disabled. macOS supplies the outer mask. The bundle's
 display name is Sheprd and executable is `sheprd`; its deployed
 `so.pen.herdr-gpui` identity is retained for in-place updates.
 
+The standard macOS 26+ app uses `sheprd-ember.svg` for dark icons, with an
+orange paw on charcoal. Choose **System Settings → Appearance → Icon & widget
+style → Dark**, then **Always** or **Auto**. The default appearance uses the
+cream paw on orange. Worktree builds keep their berry-red tile in both styles.
+
+![Default and dark macOS icon appearances, rendered with Icon Composer](../../docs/screenshots/rebranding/macos-icon-appearances.png)
+
 ### Linux and Windows
 
 The Linux circle is 896px across, with a 64px transparent margin on the 1024px
@@ -107,7 +115,7 @@ desktop margins must not be baked into these images. The paw fits both masks.
 
 ## Interface and service marks
 
-`plus.svg`, `close.svg`, `pencil.svg`, `trash.svg`, `chevron-up.svg`,
+`plus.svg`, `close.svg`, `pencil.svg`, `trash.svg`, `download.svg`, `chevron-up.svg`,
 `chevron-down.svg`, `collapse-all.svg`, `expand-all.svg`, `git-branch.svg`, `sessions.svg`, `file.svg`, `teleport.svg`,
 `teleport-back.svg`, `zoom.svg`, the `window-*.svg` controls, `pull-request.svg`,
 `issue.svg`, `beads.svg`, `user.svg`, `cpu.svg`, `brain.svg`, and voice mode's

@@ -102,10 +102,12 @@ impl SettingsWindow {
             catalog::Availability::FollowingSystemTheme => {
                 ThemeName::follows_system(self.drafted_theme())
             }
-            catalog::Availability::Windows => cfg!(windows),
+            catalog::Availability::LaunchAtLogin => cfg!(any(windows, target_os = "linux")),
             catalog::Availability::MessageEffects => self.config.chat.message_effects,
             #[cfg(feature = "cloud")]
             catalog::Availability::CloudProviders => !crate::cloud::enabled().is_empty(),
+            #[cfg(feature = "greptile")]
+            catalog::Availability::Greptile => self.config.features.greptile,
         }
     }
 
@@ -189,6 +191,7 @@ impl SettingsWindow {
         cx.default_global::<RowBounds>().0.clear();
         self.select_section(entry.section, window, cx);
         let id = entry.id;
+        self.select_provider_for_row(id);
         cx.on_next_frame(window, move |_, window, cx| {
             cx.on_next_frame(window, move |this, _, cx| this.scroll_to_row(id, cx));
         });
@@ -223,11 +226,14 @@ impl SettingsWindow {
             );
         }
         let total = results.len();
-        let mut card = ui::card(theme);
+        let mut card =
+            ui::flush_card(theme).debug_selector(|| "settings-search-results-card".into());
         for (n, index) in results.into_iter().enumerate() {
             let Some(entry) = catalog::CATALOG.get(index) else {
                 continue;
             };
+            let first = n == 0;
+            let last = n + 1 == total;
             let id = format!("settings-search-result-{n}");
             let title = fl!(
                 "settings-search-result",
@@ -239,7 +245,7 @@ impl SettingsWindow {
             if !description.is_empty() {
                 row = row.description(description.clone());
             }
-            if n + 1 == total {
+            if last {
                 row = row.last();
             }
             if let Some(inline) = self.inline_search_control(entry.id, cx) {
@@ -262,7 +268,7 @@ impl SettingsWindow {
                 );
             }
             card = card.child(
-                row.into_div()
+                ui::flush_row(row.into_div(), 6., first, last)
                     .id(ElementId::Name(id.into()))
                     .role(Role::Button)
                     .aria_label(title)

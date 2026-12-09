@@ -7,18 +7,23 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -35,10 +40,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,21 +53,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.annotation.DrawableRes
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentRoute
+import org.sheprd.model.AgentScreen
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.R
+import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.chat.ChatScreen
-import org.sheprd.remote.ui.github.PullRequestsScreen
+import org.sheprd.remote.ui.components.AgentBannerCard
+import org.sheprd.remote.ui.components.AgentGuideBar
+import org.sheprd.remote.ui.components.EmptyStateView
+import org.sheprd.remote.ui.components.LocalAgentHighlight
+import org.sheprd.remote.ui.github.GitHubScreen
 import org.sheprd.remote.ui.home.HomeScreen
+import org.sheprd.remote.SheprdApp
+import org.sheprd.remote.ui.deploy.ServerDeploySheet
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
 import org.sheprd.remote.ui.settings.SettingsScreen
@@ -68,16 +88,31 @@ import org.sheprd.remote.ui.terminal.TerminalScreen
 import org.sheprd.remote.ui.voice.VoiceCommandSheet
 import org.sheprd.remote.ui.workspaces.ChangesScreen
 import org.sheprd.remote.ui.workspaces.ComputerDetailScreen
+import org.sheprd.remote.ui.workspaces.DeployingServerRow
 import org.sheprd.remote.ui.workspaces.NewProjectSheet
 import org.sheprd.remote.ui.workspaces.NewWorkspaceSheet
 import org.sheprd.remote.ui.workspaces.WorkspaceDetailScreen
 import org.sheprd.remote.ui.workspaces.WorkspacesScreen
 
-enum class RootTab(val label: String, val icon: ImageVector) {
-    HOME("Home", Icons.Default.Home),
-    WORKSPACES("Workspaces", Icons.Default.Layers),
-    PRS("PRs", Icons.Default.AccountTree),
-    SETTINGS("Settings", Icons.Default.Settings),
+enum class RootTab(
+    val label: String,
+    val icon: ImageVector? = null,
+    @DrawableRes val iconRes: Int? = null,
+) {
+    HOME("Home", icon = Icons.Default.Home),
+    WORKSPACES("Workspaces", icon = Icons.Default.Layers),
+    GITHUB("GitHub", iconRes = R.drawable.ic_github_mark),
+    SETTINGS("Settings", icon = Icons.Default.Settings),
+}
+
+@Composable
+private fun RootTabIcon(tab: RootTab) {
+    val vector = tab.icon
+    if (vector != null) {
+        Icon(vector, contentDescription = tab.label)
+    } else if (tab.iconRes != null) {
+        Icon(painter = painterResource(tab.iconRes), contentDescription = tab.label, modifier = Modifier.size(24.dp))
+    }
 }
 
 sealed class DetailRoute {
@@ -109,13 +144,19 @@ fun RootScreen(
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
+    val deployController = SheprdApp.from(LocalContext.current).serverDeploy
+    val deployUi by deployController.ui.collectAsState()
+    // A server being deployed is listed in Workspaces, so the tabs show for it too.
+    val showsTabs = state.hasComputers || deployUi.showsInWorkspaces
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
 
     var tab by remember { mutableStateOf(RootTab.HOME) }
+    var tabRetapTick by remember { mutableIntStateOf(0) }
     var settingsPage by remember { mutableStateOf(SettingsPage.HUB) }
     var detailStack by remember { mutableStateOf<List<DetailRoute>>(emptyList()) }
     var showPair by remember { mutableStateOf(false) }
+    var showDeployServer by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     var newWorkspaceTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) }
     var newProjectDevice by remember { mutableStateOf<String?>(null) }
@@ -128,10 +169,20 @@ fun RootScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && settings.requireBiometricLock) {
                 unlocked = false
+                fleet.driver.unlocked = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun selectTab(target: RootTab) {
+        if (tab == target) {
+            tabRetapTick++
+        } else {
+            tab = target
+            if (target != RootTab.SETTINGS) settingsPage = SettingsPage.HUB
+        }
     }
 
     fun push(route: DetailRoute) {
@@ -140,6 +191,46 @@ fun RootScreen(
 
     fun pop() {
         if (detailStack.isNotEmpty()) detailStack = detailStack.dropLast(1)
+    }
+
+    // What agents driving this app (`sheprd phone`) may know of, and the screens they open.
+    val agentBanner by fleet.driver.banner.collectAsState()
+    val agentGuide by fleet.driver.guide.collectAsState()
+    val agentHighlight by fleet.driver.highlight.collectAsState()
+
+    fun showAgent(navigation: AgentDriver.Navigation) {
+        // A tab at its root: an agent asking for a tab means the tab, not
+        // the page last open over it.
+        fun showTab(target: RootTab) {
+            detailStack = emptyList()
+            tab = target
+        }
+        when (val route = navigation.route) {
+            is AgentRoute.Chat -> detailStack = listOf(DetailRoute.Chat(route.key, route.title))
+            is AgentRoute.Term -> detailStack = listOf(DetailRoute.Term(route.key, route.title))
+            is AgentRoute.Workspace -> detailStack = listOf(DetailRoute.Workspace(route.key))
+            is AgentRoute.Changes -> detailStack = listOf(DetailRoute.Changes(route.key))
+            null -> when (val screen = navigation.screen) {
+                AgentScreen.Home -> showTab(RootTab.HOME)
+                AgentScreen.Workspaces -> showTab(RootTab.WORKSPACES)
+                AgentScreen.PullRequests -> showTab(RootTab.GITHUB)
+                AgentScreen.Settings -> { showTab(RootTab.SETTINGS); settingsPage = SettingsPage.HUB }
+                is AgentScreen.SettingsPage -> { showTab(RootTab.SETTINGS); settingsPage = SettingsPage.of(screen.page) }
+                AgentScreen.NewWorkspace -> newWorkspaceTarget = navigation.device to null
+                is AgentScreen.Computer ->
+                    if (detailStack.lastOrNull() != DetailRoute.Computer(screen.computer)) push(DetailRoute.Computer(screen.computer))
+                else -> Unit
+            }
+        }
+    }
+
+    LaunchedEffect(unlocked) { fleet.driver.unlocked = unlocked }
+    LaunchedEffect(tab, detailStack, settingsPage, newWorkspaceTarget, showVoice) {
+        fleet.driver.front = agentFront(tab, settingsPage, detailStack.lastOrNull(), newWorkspaceTarget, showVoice)
+    }
+    LaunchedEffect(fleet) { fleet.driver.navigations.collect(::showAgent) }
+    fun tappedAgent(item: AgentDriver.Banner) {
+        fleet.driver.tapped(item, state.machines)?.let(::showAgent)
     }
 
     LaunchedEffect(state.notice) {
@@ -208,26 +299,41 @@ fun RootScreen(
 
     BackHandler(enabled = detailStack.isNotEmpty()) { pop() }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWide = maxWidth >= 600.dp && state.hasComputers
+    CompositionLocalProvider(LocalAgentHighlight provides agentHighlight) {
+    Column(modifier = Modifier.fillMaxSize()) {
+    agentGuide?.let { guide ->
+        AgentGuideBar(guide, onOpen = { tappedAgent(guide) }, onDismiss = { fleet.driver.dismiss(guide) })
+    }
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            // The guide's bar takes the status bar's room above the app.
+            .then(if (agentGuide != null) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 600.dp && showsTabs
 
         if (isWide) {
             // Foldable / Tablet Adaptive Split View: NavigationRail + List Pane + Detail Pane
-            Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { padding ->
-                Row(modifier = Modifier.fillMaxSize().padding(padding)) {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbar) },
+                contentWindowInsets = WindowInsets.navigationBars,
+            ) { padding ->
+                Row(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     NavigationRail {
                         RootTab.entries.forEach { t ->
                             NavigationRailItem(
                                 selected = tab == t,
-                                onClick = { tab = t },
+                                onClick = { selectTab(t) },
                                 label = { Text(t.label) },
                                 icon = {
                                     if (t == RootTab.HOME && state.waitingCount > 0) {
                                         BadgedBox(badge = { Badge { Text("${state.waitingCount}") } }) {
-                                            Icon(t.icon, contentDescription = t.label)
+                                            RootTabIcon(t)
                                         }
                                     } else {
-                                        Icon(t.icon, contentDescription = t.label)
+                                        RootTabIcon(t)
                                     }
                                 },
                             )
@@ -237,6 +343,7 @@ fun RootScreen(
                     Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
                         TabRootContent(
                             tab = tab,
+                            scrollToTopTrigger = tabRetapTick,
                             settingsPage = settingsPage,
                             fleet = fleet,
                             activity = activity,
@@ -245,24 +352,27 @@ fun RootScreen(
                             onOpenWorkspace = { k -> detailStack = listOf(DetailRoute.Workspace(k)) },
                             onOpenComputer = { d -> detailStack = listOf(DetailRoute.Computer(d)) },
                             onOpenPair = { showPair = true },
+                            onOpenDeployServer = { showDeployServer = true },
+                            deploying = DeployingServerRow.from(deployUi),
+                            onDismissFailedDeploy = deployController::dismissFailedDeploy,
                             onOpenVoice = { showVoice = true },
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
                             onOpenGitHubSettings = { tab = RootTab.SETTINGS; settingsPage = SettingsPage.GITHUB },
+                            onSettingsPageChange = { settingsPage = it },
                         )
                     }
                     VerticalDivider()
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         val current = detailStack.lastOrNull()
                         if (current == null) {
-                            Column(
-                                modifier = Modifier.fillMaxSize().padding(32.dp),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text("Pick a chat or workspace", style = MaterialTheme.typography.titleLarge)
-                                Spacer(Modifier.height(6.dp))
-                                Text("Agents waiting on you appear at the top of Home.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                EmptyStateView(
+                                    title = "Pick a chat or workspace",
+                                    subtitle = "Agents waiting on your approval appear at the top of Home.",
+                                    icon = Icons.Rounded.Forum,
+                                    accent = MaterialTheme.colorScheme.primary,
+                                )
                             }
                         } else {
                             DetailContent(
@@ -282,24 +392,22 @@ fun RootScreen(
             val currentDetail = detailStack.lastOrNull()
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
+                contentWindowInsets = WindowInsets.navigationBars,
                 bottomBar = {
-                    if (currentDetail == null && state.hasComputers) {
+                    if (currentDetail == null && showsTabs) {
                         NavigationBar {
                             RootTab.entries.forEach { t ->
                                 NavigationBarItem(
                                     selected = tab == t,
-                                    onClick = {
-                                        tab = t
-                                        if (t != RootTab.SETTINGS) settingsPage = SettingsPage.HUB
-                                    },
+                                    onClick = { selectTab(t) },
                                     label = { Text(t.label) },
                                     icon = {
                                         if (t == RootTab.HOME && state.waitingCount > 0) {
                                             BadgedBox(badge = { Badge { Text("${state.waitingCount}") } }) {
-                                                Icon(t.icon, contentDescription = t.label)
+                                                RootTabIcon(t)
                                             }
                                         } else {
-                                            Icon(t.icon, contentDescription = t.label)
+                                            RootTabIcon(t)
                                         }
                                     },
                                 )
@@ -308,7 +416,7 @@ fun RootScreen(
                     }
                 },
             ) { padding ->
-                Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                Box(modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     if (currentDetail != null) {
                         DetailContent(
                             route = currentDetail,
@@ -321,6 +429,7 @@ fun RootScreen(
                     } else {
                         TabRootContent(
                             tab = tab,
+                            scrollToTopTrigger = tabRetapTick,
                             settingsPage = settingsPage,
                             fleet = fleet,
                             activity = activity,
@@ -329,19 +438,50 @@ fun RootScreen(
                             onOpenWorkspace = { k -> push(DetailRoute.Workspace(k)) },
                             onOpenComputer = { d -> push(DetailRoute.Computer(d)) },
                             onOpenPair = { showPair = true },
+                            onOpenDeployServer = { showDeployServer = true },
+                            deploying = DeployingServerRow.from(deployUi),
+                            onDismissFailedDeploy = deployController::dismissFailedDeploy,
                             onOpenVoice = { showVoice = true },
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
                             onOpenGitHubSettings = { tab = RootTab.SETTINGS; settingsPage = SettingsPage.GITHUB },
+                            onSettingsPageChange = { settingsPage = it },
                         )
                     }
                 }
             }
         }
+        // A passing note shows unless a guide holds the top.
+        agentBanner?.takeIf { agentGuide == null }?.let { banner ->
+            AgentBannerCard(
+                banner,
+                onOpen = { tappedAgent(banner) },
+                onDismiss = { fleet.driver.dismiss(banner) },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
+    }
+    }
     }
 
     if (showPair) {
-        PairSheet(fleet = fleet, onDismiss = { showPair = false })
+        PairSheet(
+            fleet = fleet,
+            onDismiss = { showPair = false },
+            onOpenDeployServer = { showDeployServer = true },
+        )
+    }
+
+    if (showDeployServer) {
+        ServerDeploySheet(
+            controller = deployController,
+            onDismiss = { showDeployServer = false },
+            onOpenWorkspaces = {
+                showDeployServer = false
+                showPair = false
+                selectTab(RootTab.WORKSPACES)
+            },
+        )
     }
 
     if (showVoice) {
@@ -362,14 +502,48 @@ fun RootScreen(
         )
     }
 
-    newProjectDevice?.let { dev ->
-        NewProjectSheet(fleet = fleet, device = dev, onDismiss = { newProjectDevice = null })
+        newProjectDevice?.let { dev ->
+            NewProjectSheet(fleet = fleet, device = dev, onDismiss = { newProjectDevice = null })
+        }
+    }
+}
+
+/**
+ * The screen in front, as an agent driving this app reads it: null for one
+ * no `control::phone::Screen` names, such as the voice sheet.
+ */
+private fun agentFront(
+    tab: RootTab,
+    settingsPage: SettingsPage,
+    detail: DetailRoute?,
+    newWorkspace: Pair<String?, String?>?,
+    voice: Boolean,
+): AgentDriver.Front? = when {
+    newWorkspace != null -> AgentDriver.Front(AgentScreen.NewWorkspace.toJson(), newWorkspace.first)
+    voice -> null
+    else -> when (detail) {
+        null -> when (tab) {
+            RootTab.HOME -> AgentDriver.Front(AgentScreen.Home.toJson())
+            RootTab.WORKSPACES -> AgentDriver.Front(AgentScreen.Workspaces.toJson())
+            RootTab.GITHUB -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
+            RootTab.SETTINGS -> when {
+                settingsPage == SettingsPage.HUB -> AgentDriver.Front(AgentScreen.Settings.toJson())
+                else -> settingsPage.agentPage?.let { AgentDriver.Front(AgentScreen.SettingsPage(it).toJson()) }
+            }
+        }
+        // Another computer hears nothing of which computer's page is open.
+        is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device), detail.device)
+        is DetailRoute.Chat -> AgentDriver.paneScreen("chat", "pane", detail.key.pane, detail.key.device)
+        is DetailRoute.Term -> AgentDriver.paneScreen("term", "pane", detail.key.pane, detail.key.device)
+        is DetailRoute.Workspace -> AgentDriver.paneScreen("workspace", "workspace", detail.key.workspace, detail.key.device)
+        is DetailRoute.Changes -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
     }
 }
 
 @Composable
 private fun TabRootContent(
     tab: RootTab,
+    scrollToTopTrigger: Int,
     settingsPage: SettingsPage,
     fleet: FleetController,
     activity: FragmentActivity?,
@@ -378,33 +552,47 @@ private fun TabRootContent(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit,
+    deploying: DeployingServerRow?,
+    onDismissFailedDeploy: () -> Unit,
     onOpenVoice: () -> Unit,
     onNewWorkspace: (String?, String?) -> Unit,
     onNewProject: (String) -> Unit,
     onOpenGitHubSettings: () -> Unit,
+    onSettingsPageChange: (SettingsPage) -> Unit,
 ) {
     when (tab) {
         RootTab.HOME -> HomeScreen(
             fleet = fleet,
             activity = activity,
+            scrollToTopTrigger = scrollToTopTrigger,
             onOpenChat = onOpenChat,
             onOpenTerm = onOpenTerm,
             onOpenWorkspace = onOpenWorkspace,
             onOpenPair = onOpenPair,
+            onOpenDeployServer = onOpenDeployServer,
             onOpenVoice = onOpenVoice,
             onNewWorkspace = { onNewWorkspace(null, null) },
         )
 
         RootTab.WORKSPACES -> WorkspacesScreen(
             fleet = fleet,
+            scrollToTopTrigger = scrollToTopTrigger,
+            deploying = deploying,
+            onOpenDeployServer = onOpenDeployServer,
+            onDismissFailedDeploy = onDismissFailedDeploy,
             onOpenWorkspace = onOpenWorkspace,
             onOpenComputer = onOpenComputer,
             onNewProject = onNewProject,
             onNewWorkspace = onNewWorkspace,
         )
 
-        RootTab.PRS -> PullRequestsScreen(
+        RootTab.GITHUB -> GitHubScreen(
             fleet = fleet,
+            scrollToTopTrigger = scrollToTopTrigger,
+            onOpenWorkspace = onOpenWorkspace,
+            onOpenChat = onOpenChat,
+            onOpenTerm = onOpenTerm,
             onOpenGitHubSettings = onOpenGitHubSettings,
         )
 
@@ -412,7 +600,10 @@ private fun TabRootContent(
             fleet = fleet,
             activity = activity,
             initialPage = settingsPage,
+            onPageChange = onSettingsPageChange,
+            scrollToTopTrigger = scrollToTopTrigger,
             onOpenPair = onOpenPair,
+            onOpenDeployServer = onOpenDeployServer,
             onOpenComputer = onOpenComputer,
         )
     }

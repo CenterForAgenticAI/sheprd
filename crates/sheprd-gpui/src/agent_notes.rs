@@ -500,7 +500,7 @@ impl SheprdWindow {
             origin,
             text: text.to_owned(),
         }) {
-            Ok(()) => true,
+            Ok(_) => true,
             Err(error) => {
                 tracing::warn!(%error, "Could not send notes to the chat");
                 false
@@ -722,7 +722,7 @@ impl SheprdWindow {
                 .filter_map(Copies::text)
                 .collect::<Vec<_>>()
                 .join("\n");
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         }
         if stale {
             self.show_flash(Flash::warning(fl!("agent-notes-daemon-not-selected")), cx);

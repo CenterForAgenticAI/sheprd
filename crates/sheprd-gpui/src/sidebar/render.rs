@@ -282,6 +282,7 @@ impl SheprdWindow {
             // under it whichever backend keeps each.
             let merged = sessions.merged();
             let sharing = crate::shared_checkout::HostSharing::of_sessions([&*merged]);
+            let monitored = self.monitored_workspaces(endpoint_index, &sessions);
             let activity = (!multi || !endpoint.collapsed).then(|| {
                 self.device_activity(endpoint_index, endpoint, selected, &merged, kept_front, cx)
             });
@@ -611,6 +612,12 @@ impl SheprdWindow {
                         status: shown_status,
                         lines,
                         progress: super::progress::of(cx, &endpoint_id, &id),
+                        monitors: super::monitors::shown(
+                            monitored.get(id.as_str()).copied().unwrap_or(0),
+                            shown_status,
+                            removing_row,
+                            closed_project,
+                        ),
                     })),
                     &row_cx,
                 )
@@ -885,7 +892,7 @@ impl SheprdWindow {
                             .flex_1()
                             .min_w_0(),
                     )
-                    .children(self.fold_hosts_button(look, cx)),
+                    .children(self.sidebar_heading_buttons(look, cx)),
             )
             .children(headed.then(|| self.tag_switch(cx)).flatten())
             // The wrapper clips the pinned header as the next host's

@@ -11,10 +11,11 @@ use crate::i18n::fl;
 use gpui::{App, Bounds, Entity, FocusHandle, Pixels, Point, ScrollHandle, Subscription};
 use sheprd_client::protocol::ClientShellSnapshot;
 
-/// What an open menu covers, as its last frame laid it out. Windows pages
-/// draw above GPUI and would hide it, so the ones it covers hide instead.
-/// Tests and native checks read it too, to find the menu in the window.
-#[cfg(any(windows, test, feature = "integration-test"))]
+/// What an open menu covers, as its last frame laid it out. Embedded pages on
+/// Windows and Linux draw above GPUI and would hide it, so the ones it covers
+/// hide instead. Tests and native checks read it too, to find the menu in the
+/// window.
+#[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Cover {
     /// Not laid out yet.
@@ -26,7 +27,7 @@ pub(crate) enum Cover {
     Panel(Bounds<Pixels>),
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(not(target_os = "macos"), test))]
 impl Cover {
     /// Whether a page drawn at `page` would hide this menu. Before the menu
     /// is laid out nothing is, so pages keep showing for that one frame.
@@ -40,7 +41,7 @@ impl Cover {
 
     /// This cover if it was measured for `open`, the page open now; one
     /// measured for another page is stale until this one is laid out.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn settled(self, measured_for: Option<Page>, open: Option<Page>) -> Self {
         if measured_for == open {
             self
@@ -56,8 +57,8 @@ pub(crate) struct MenuState {
     pub(crate) application_bar: crate::menus::in_window::Geometry,
     /// How the open popup, or the dimming a closed dialog left, moves.
     pub(crate) appear: super::appear::Appear,
-    /// Written by the menu's layout, read when presenting Windows pages.
-    #[cfg(any(windows, test, feature = "integration-test"))]
+    /// Written by the menu's layout, read when presenting Windows/Linux pages.
+    #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
     pub(crate) cover: std::rc::Rc<std::cell::Cell<Cover>>,
     pub(super) device_setup: Option<super::devices::Setup>,
     /// The provider whose Settings tab Add Device last asked for. Unit tests
@@ -113,8 +114,6 @@ pub(crate) struct MenuState {
         Option<crate::cloud::batch::Pending<Vec<crate::cloud::batch::Target>>>,
     #[cfg(feature = "coder")]
     pub(super) coder: Option<super::devices::coder::Wizard>,
-    /// The open pairing dialog. Dropping it cancels its pairing.
-    pub(crate) remote_pairing: Option<crate::remote::PairingDialog>,
     /// The device the revoke question is about.
     pub(crate) remote_revoke: Option<crate::remote::Revoke>,
     /// A phone's request for another machine, waiting for the user.
@@ -124,7 +123,7 @@ pub(crate) struct MenuState {
     /// Whether to borrow another computer's virtual Mac. Dropping it
     /// unanswered declines.
     pub(crate) machine_borrow: Option<crate::machine::borrow::Ask>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) machine_settings_request: Option<crate::machine::settings_request::Request>,
     pub(super) devices_scroll: ScrollHandle,
     /// The picker line to scroll into view once the list has been laid out:
@@ -401,7 +400,7 @@ impl MenuState {
             application: None,
             application_bar: Default::default(),
             appear: Default::default(),
-            #[cfg(any(windows, test, feature = "integration-test"))]
+            #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
             cover: Default::default(),
             device_setup: None,
             #[cfg(all(test, feature = "cloud"))]
@@ -430,12 +429,11 @@ impl MenuState {
             cloud_destroy: None,
             #[cfg(feature = "coder")]
             coder: None,
-            remote_pairing: None,
             remote_revoke: None,
             remote_host_ask: None,
             remote_share: None,
             machine_borrow: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             machine_settings_request: None,
             devices_scroll: ScrollHandle::new(),
             devices_reveal: std::cell::Cell::new(None),
@@ -517,7 +515,7 @@ impl MenuState {
 
     pub fn reset(&mut self) {
         self.application = None;
-        #[cfg(any(windows, test, feature = "integration-test"))]
+        #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         self.cover.set(Cover::Unknown);
         self.device_setup = None;
         self.wsl_setup = None;
@@ -541,7 +539,6 @@ impl MenuState {
         {
             self.coder = None;
         }
-        self.remote_pairing = None;
         self.remote_revoke = None;
         self.remote_host_ask = None;
         self.remote_share = None;
@@ -608,6 +605,11 @@ impl MenuState {
         self.landing = None;
         self.pr.clear();
         self.pr_connection = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_checkout_path(&self) -> Option<&std::path::Path> {
+        self.open_checkout.as_deref()
     }
 }
 

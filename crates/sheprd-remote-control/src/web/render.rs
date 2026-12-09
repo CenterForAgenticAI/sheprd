@@ -15,7 +15,11 @@ mod status;
 mod terminal;
 
 pub(crate) use ansi::screen;
-pub(crate) use chat::{Turn, TurnPatch, chat, chat_history, chat_patches};
+#[cfg(test)]
+pub(crate) use chat::chat_with_machine;
+pub(crate) use chat::{Turn, TurnPatch, chat_history, chat_patches_with_live, chat_with_live};
+#[cfg(test)]
+pub(crate) use chat::{chat, chat_patches};
 pub(crate) use home::{Lists, board, home, no_match, search, urlencode};
 pub(crate) use pages::{Folders, devices, new_chat, new_workspace};
 pub(crate) use status::status_mark;

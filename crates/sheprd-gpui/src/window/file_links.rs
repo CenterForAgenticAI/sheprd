@@ -188,7 +188,7 @@ fn opened(path: &Path) -> Option<PathBuf> {
 impl FileLink {
     /// A regular, non-executable local file for a background thumbnail job.
     /// Use the same symlink/network policy as the explicit file opener.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(crate) fn thumbnail_path(&self) -> Option<PathBuf> {
         let home = crate::config::home().ok();
         let real = real_path(&self.resolve(home.as_deref())?).ok()?;
@@ -386,6 +386,255 @@ impl SheprdWindow {
             });
         })
         .detach();
+    }
+
+    /// Saves a copy of the local file `link` names to a user-chosen path,
+    /// under the same symlink and network-share checks as opening it.
+    pub(crate) fn download_file_link(&mut self, link: FileLink, cx: &mut Context<Self>) {
+        let selection_epoch = self.selection_epoch;
+        let found = cx.background_executor().spawn(async move {
+            let home = crate::config::home().ok();
+            regular_file(&link.resolve(home.as_deref())?)
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(found) = found.await else {
+                tracing::debug!("Downloaded file path is not a readable regular file");
+                return;
+            };
+            let source = match found {
+                Ok(real) => real,
+                Err(path) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.selection_epoch == selection_epoch {
+                            this.show_flash(
+                                super::flash::Flash::warning(
+                                    crate::Error::LinkedFileMissing { path }.to_string(),
+                                ),
+                                cx,
+                            );
+                        }
+                    });
+                    return;
+                }
+            };
+            let filename = crate::chat::view::viewer::assets::saved_name(&source);
+            let directory = crate::chat::view::viewer::assets::downloads_dir();
+            let picker = this
+                .update(cx, |this, cx| {
+                    (this.selection_epoch == selection_epoch)
+                        .then(|| cx.prompt_for_new_path(&directory, Some(&filename)))
+                })
+                .ok()
+                .flatten();
+            let Some(picker) = picker else {
+                return;
+            };
+            let dest = match picker.await {
+                Ok(Ok(Some(dest))) => dest,
+                Ok(Ok(None)) => return,
+                Err(_) | Ok(Err(_)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.show_flash(
+                            super::flash::Flash::warning(crate::i18n::fl!(
+                                "chat-asset-no-save-dialog"
+                            )),
+                            cx,
+                        );
+                    });
+                    return;
+                }
+            };
+            let target = dest.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { copy_file_safely(&source, &target) })
+                .await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    let name = crate::chat::view::viewer::assets::saved_name(&dest);
+                    this.show_flash(
+                        super::flash::Flash::success(crate::i18n::fl!(
+                            "chat-asset-saved",
+                            name = name
+                        )),
+                        cx,
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!(kind = ?error.kind(), "Saving chat file failed");
+                    this.show_flash(
+                        super::flash::Flash::warning(crate::i18n::fl!(
+                            "chat-asset-save-failed",
+                            error = error.kind().to_string()
+                        )),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Copies the local file `link` names to the system pasteboard so it can
+    /// be pasted into Finder, Slack, Mail, or another chat.
+    pub(crate) fn copy_file_link(&mut self, link: FileLink, cx: &mut Context<Self>) {
+        let selection_epoch = self.selection_epoch;
+        let found = cx.background_executor().spawn(async move {
+            let home = crate::config::home().ok();
+            regular_file(&link.resolve(home.as_deref())?)
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(found) = found.await else {
+                tracing::debug!("Copied file path is not a readable regular file");
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.selection_epoch != selection_epoch {
+                    return;
+                }
+                let real = match found {
+                    Ok(real) => real,
+                    Err(path) => {
+                        this.show_flash(
+                            super::flash::Flash::warning(
+                                crate::Error::LinkedFileMissing { path }.to_string(),
+                            ),
+                            cx,
+                        );
+                        return;
+                    }
+                };
+                this.copy_file_to_clipboard(real, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn copy_file_to_clipboard(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        {
+            crate::window::clipboard::write::write_item(
+                gpui::ClipboardItem {
+                    entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(
+                        vec![path].into(),
+                    ))],
+                },
+                cx,
+            );
+            self.show_flash(
+                super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                cx,
+            );
+        }
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            if crate::window::clipboard::write::write_file_macos(&path) {
+                self.show_flash(
+                    super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                    cx,
+                );
+            } else {
+                self.show_flash(
+                    super::flash::Flash::warning(crate::i18n::fl!("chat-asset-copy-failed")),
+                    cx,
+                );
+            }
+        }
+        #[cfg(all(target_os = "linux", not(test)))]
+        {
+            use crate::window::clipboard::write::{self, WriteOutcome};
+            let view = cx.entity().downgrade();
+            write::write_linux_ordered(
+                cx,
+                move || write::write_file_linux(&path),
+                move |outcome, cx| {
+                    let _ = view.update(cx, |this, cx| match outcome {
+                        WriteOutcome::Written => {
+                            this.show_flash(
+                                super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                                cx,
+                            );
+                        }
+                        WriteOutcome::Failed => {
+                            this.show_flash(
+                                super::flash::Flash::warning(crate::i18n::fl!(
+                                    "chat-asset-copy-failed"
+                                )),
+                                cx,
+                            );
+                        }
+                        WriteOutcome::Superseded => {}
+                    });
+                },
+            );
+        }
+        #[cfg(all(not(any(target_os = "macos", target_os = "linux")), not(test)))]
+        {
+            crate::window::clipboard::write::write_item(
+                gpui::ClipboardItem::new_string(path.display().to_string()),
+                cx,
+            );
+            self.show_flash(
+                super::flash::Flash::success(crate::i18n::fl!("chat-file-copied")),
+                cx,
+            );
+        }
+    }
+}
+
+/// Copies `source` to `target` without ever truncating `source` when `target`
+/// is the same file (including hard links or symlink aliases). Copies through a
+/// sibling temporary file and atomically renames it into place.
+fn copy_file_safely(source: &Path, target: &Path) -> std::io::Result<()> {
+    if same_file(source, target) {
+        return Ok(());
+    }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut reader = std::fs::File::open(source)?;
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::copy(&mut reader, &mut temp)?;
+    std::io::Write::flush(&mut temp)?;
+    temp.as_file()
+        .set_permissions(reader.metadata()?.permissions())?;
+    temp.persist(target).map_err(|error| error.error)?;
+    Ok(())
+}
+
+/// Whether `source` and `target` currently refer to the exact same underlying file.
+fn same_file(source: &Path, target: &Path) -> bool {
+    if source == target {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if let (Ok(src), Ok(dst)) = (std::fs::metadata(source), std::fs::metadata(target)) {
+            return src.dev() == dst.dev() && src.ino() == dst.ino();
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        if let (Ok(src), Ok(dst)) = (std::fs::canonicalize(source), std::fs::canonicalize(target)) {
+            return src == dst;
+        }
+        false
+    }
+}
+
+/// The real path of a regular file at `path`, or `Err(path)` when nothing is
+/// there. `None` for directories, symlinks to shares, or unreadable paths.
+fn regular_file(path: &Path) -> Option<Result<PathBuf, PathBuf>> {
+    match real_path(path) {
+        Ok(real) => std::fs::metadata(&real)
+            .ok()
+            .filter(Metadata::is_file)
+            .map(|_| Ok(real)),
+        Err(Unresolved::Missing) => Some(Err(path.to_owned())),
+        Err(_) => None,
     }
 }
 

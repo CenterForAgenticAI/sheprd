@@ -88,12 +88,18 @@ jobs:
           echo "iOS SDK $sdk"
           [ "${sdk%%.*}" -ge 27 ] || { echo "::error::iOS SDK $sdk is older than 27"; exit 1; }
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          for attempt in 1 2 3; do
+            brew install xcodegen && exit 0
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::brew install xcodegen failed (attempt $attempt of 3); retrying in 15s"
+            sleep 15
+          done
       - name: Build the fleet log library from Rust
         # The phone replays its own copy of the fleet log with the same Rust
         # code as every computer (ios/tools/build-fleet-ffi.sh).
         run: |
-          command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
+          command -v rustup >/dev/null || { curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
           sh ios/tools/build-fleet-ffi.sh
       - name: Relay client tests (vectors shared with the relay's Rust tests)
         run: cd crates/sheprd-relay/swift && swift test
@@ -109,6 +115,7 @@ jobs:
           python3 tools/test_app_store_connect.py
           python3 tools/test_testflight_distribution.py
           python3 tools/test_signing.py
+          python3 tools/test_testflight.py
           python3 tools/test_privacy.py
           python3 tools/test_app_store.py
           xcodebuild -project SheprdRemote.xcodeproj -scheme SheprdRemote \
@@ -127,8 +134,8 @@ jobs:
     # GitHub's Xcode 27 image, never our own Macs: this job imports signing
     # keys, and our runners keep their disks between jobs.
     runs-on: xcode-27
-    # The archive, notes processing, and build processing for group assignment.
-    timeout-minutes: 90
+    # The archive (with retries), notes processing, and build processing for group assignment.
+    timeout-minutes: 120
     environment: testflight
     permissions:
       contents: read
@@ -147,10 +154,16 @@ jobs:
           echo "iOS SDK $sdk"
           [ "${sdk%%.*}" -ge 27 ] || { echo "::error::iOS SDK $sdk is older than 27"; exit 1; }
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          for attempt in 1 2 3; do
+            brew install xcodegen && exit 0
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::brew install xcodegen failed (attempt $attempt of 3); retrying in 15s"
+            sleep 15
+          done
       - name: Build the fleet log library from Rust
         run: |
-          command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
+          command -v rustup >/dev/null || { curl --retry 3 --retry-delay 5 --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"; }
           sh ios/tools/build-fleet-ffi.sh
       - name: Archive and upload
         env:

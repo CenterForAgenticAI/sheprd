@@ -303,7 +303,7 @@ impl SheprdWindow {
         let Some(text) = self.reviews.get(&id).and_then(Review::selected_code) else {
             return false;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         self.show_flash(Flash::success(fl!("review-copied")), cx);
         true
     }
@@ -372,7 +372,7 @@ impl SheprdWindow {
 
     /// Writes `text` to the clipboard and says what it was.
     pub(super) fn copy_review_text(&mut self, text: String, what: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         self.show_flash(Flash::success(what), cx);
     }
 

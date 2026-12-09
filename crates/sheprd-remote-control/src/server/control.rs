@@ -12,7 +12,10 @@ use std::{
     io::{BufReader, BufWriter, Write},
     net::IpAddr,
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -25,6 +28,17 @@ pub(super) mod test_push;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the check for a daemon already serving waits.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+/// Pause after a failed `accept` so the control listener thread does not spin.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Clears the liveness flag if the control accept thread exits or unwinds.
+struct AliveGuard(Arc<AtomicBool>);
+
+impl Drop for AliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 /// The version Sheprd compares to restart an older daemon.
 pub(crate) fn version() -> &'static str {
@@ -40,7 +54,7 @@ pub(super) fn serve(
     state_dir: &Path,
     state: Arc<State>,
     stop: watch::Sender<bool>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Arc<AtomicBool>> {
     let address = control::address(state_dir);
     // A daemon already serving this state answers here; taking its socket
     // would leave it running where Sheprd can no longer reach it.
@@ -55,13 +69,21 @@ pub(super) fn serve(
     // Test pushes are sent on the daemon's runtime; a socket served
     // without one, as some tests do, refuses them.
     let runtime = Handle::try_current().ok();
+    let alive = Arc::new(AtomicBool::new(true));
+    let thread_alive = Arc::clone(&alive);
     // Accepts for the life of the process; not joined.
     thread::Builder::new()
         .name("herdr-remote-control".into())
         .spawn(move || {
+            let _alive = AliveGuard(thread_alive);
             loop {
-                let Ok(connection) = listener.accept() else {
-                    continue;
+                let connection = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        tracing::warn!(%error, "Control socket accept failed");
+                        thread::sleep(ACCEPT_BACKOFF);
+                        continue;
+                    }
                 };
                 let (state, stop, runtime) = (state.clone(), stop.clone(), runtime.clone());
                 let _ = thread::Builder::new()
@@ -91,7 +113,7 @@ pub(super) fn serve(
                     });
             }
         })?;
-    Ok(())
+    Ok(alive)
 }
 
 pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request) -> Response {
@@ -114,6 +136,41 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             return Response::Done;
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
+        Request::RelayInfo => {
+            let Some(info) = state
+                .relay
+                .as_ref()
+                .and_then(|relay| relay.offer())
+                .filter(control::host_relay::Info::valid)
+            else {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "this computer listens on no relay".into(), // i18n: data
+                };
+            };
+            return Response::RelayInfo(Box::new(control::RelayInfoReport {
+                computer: state.computer.clone(),
+                fingerprint: state.fingerprint.clone(),
+                origins: state.origins(),
+                identity: info.identity,
+                route: info.route,
+                relays: info.relays,
+            }));
+        }
+        Request::InstallLink { file } => {
+            use crate::relay::install::{Refusal, open};
+            return match open(state, &file) {
+                Ok(link) => Response::InstallLink(link),
+                Err(refusal) => Response::Error {
+                    code: match refusal {
+                        Refusal::Gone => ErrorCode::Other,
+                        Refusal::NotAnApp(_) => ErrorCode::NotAnApp,
+                        Refusal::NoRelay | Refusal::Full => ErrorCode::NoRelays,
+                    },
+                    message: refusal.to_string(),
+                },
+            };
+        }
         // `serve` answers these on the daemon's runtime; here there is none.
         Request::TestPush
         | Request::ShareList
@@ -471,6 +528,84 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             return Response::Done;
         }
+        Request::Displays { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid display sessions".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            state.display_frames.seen();
+            if state.displays.borrow().as_ref() != &snapshot {
+                state.displays.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
+        Request::DisplayFrameAsks => {
+            return Response::DisplayFrameAsks {
+                asks: state.display_frames.take(control::ASK_WAIT),
+            };
+        }
+        Request::DisplayFrameAnswer { id, answer } => {
+            if !answer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid display frame answer".into(),
+                };
+            }
+            state.display_frames.answer(id, answer);
+            return Response::Done;
+        }
+        Request::Usage { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid usage snapshot".into(),
+                };
+            }
+            let refresh_requested = state.usage.report_desktop(snapshot, Instant::now());
+            return Response::Usage { refresh_requested };
+        }
+        Request::Machines { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid virtual machine sessions".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            state.machine_frames.seen();
+            if state.machines.borrow().as_ref() != &snapshot {
+                state.machines.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
+        Request::MachineFrameAsks => {
+            return Response::MachineFrameAsks {
+                asks: state.machine_frames.take(control::ASK_WAIT),
+            };
+        }
+        Request::MachineFrameAnswer { id, answer } => {
+            if !answer.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid virtual machine frame answer".into(),
+                };
+            }
+            state.machine_frames.answer(id, answer);
+            return Response::Done;
+        }
         Request::PullRequests { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {
@@ -748,6 +883,11 @@ fn status(state: &State) -> Status {
         address_details,
         version: version().to_owned(),
         port: state.port,
+        port_held_by: state
+            .port_held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone(),
         addresses,
         fingerprint: state.fingerprint.clone(),
         computer: state.computer.clone(),

@@ -6,10 +6,11 @@
 
 use super::{Effect, Spec, integer, string};
 use crate::cli::control::{
-    BrowserCommand, CheckpointCommand, CodeCommand, ControlCommand, FanOut, FileAt, MemoryAdd,
-    MemoryCommand, NotesCommand, Placement, PortsCommand, WorktreeCommand,
+    BrowserCommand, ChatCommand, CheckpointCommand, CodeCommand, ControlCommand, FanOut, FileAt,
+    MemoryAdd, MemoryCommand, NotesCommand, Placement, PortsCommand, WorktreeCommand,
 };
 use serde_json::json;
+use sheprd_chat_protocol::Agent;
 use sheprd_memory::{Kind, MAX_DETAILS, MAX_NAME, MAX_TEXT};
 
 /// The longest prompt, note, address, or path, as the CLI bounds them.
@@ -75,6 +76,43 @@ pub(super) const TOOLS: &[Spec] = &[
         properties: super::none,
         required: &[],
         build: |_| Ok(ControlCommand::Browser(BrowserCommand::Reload)),
+    },
+    Spec {
+        name: "chat_switch",
+        title: "Switch chat provider or model",
+        description: "Switch a sheprd-acp chat to another installed ACP provider/agent (such as claude, codex, gemini, antigravity, opencode, pi) and/or select a model. Switching to another agent while a turn is running takes effect when that turn finishes.",
+        effect: Effect::Changes,
+        properties: || {
+            json!({
+                "agent": {
+                    "type": "string",
+                    "enum": Agent::NAMES,
+                    "description": "The ACP agent/provider to switch to; absent keeps the current agent.",
+                },
+                "model": string("The model id or display name to select; absent keeps the agent's default or last-picked model.", crate::control::protocol::chat::MAX_MODEL_NAME),
+                "pane": string("The chat's pane id; absent, the caller's own chat or the focused one.", SHORT_TEXT),
+            })
+        },
+        required: &[],
+        build: |arguments| {
+            let agent = arguments.choice(
+                "agent",
+                "antigravity, claude, codex, copilot, gemini, kimi, muse, opencode, pi",
+                |name| name.to_ascii_lowercase().parse::<Agent>().ok(),
+            )?;
+            let model = arguments.text("model", crate::control::protocol::chat::MAX_MODEL_NAME)?;
+            if let Some(model) = &model
+                && !crate::control::protocol::chat::valid_model(model)
+            {
+                return Err(super::Error::Missing { name: "model" });
+            }
+            let pane = arguments.text("pane", SHORT_TEXT)?;
+            Ok(ControlCommand::Chat(ChatCommand::Switch {
+                agent,
+                model,
+                pane,
+            }))
+        },
     },
     Spec {
         name: "checkpoint_create",

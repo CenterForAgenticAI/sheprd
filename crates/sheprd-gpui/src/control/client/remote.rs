@@ -41,7 +41,7 @@ pub(super) fn remote(command: RemoteCommand, context: &Context) -> crate::Result
 
 /// The listen token piped on standard input. A terminal is refused: what
 /// is typed there would be shown on screen.
-fn piped_token() -> crate::Result<sheprd_remote_control::control::relays::ListenToken> {
+pub(super) fn piped_token() -> crate::Result<sheprd_remote_control::control::relays::ListenToken> {
     let stdin = std::io::stdin();
     if stdin.is_terminal() {
         return Err(crate::control::listen_token::Error::Terminal.into());
@@ -208,6 +208,12 @@ fn status_text(enabled: bool, status: Option<&Status>, error: Option<&str>) -> S
         ),
         format!("Chats: {}", status.chats),
     ];
+    if let Some(holder) = &status.port_held_by {
+        lines.push(format!(
+            "Port {} is held by {holder}: phones reach this computer through its relays until it frees",
+            status.port
+        ));
+    }
     if !status.herdr {
         lines.push("Herdr is not running on this computer".to_owned());
     }

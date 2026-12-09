@@ -29,7 +29,10 @@ impl SheprdWindow {
         match AppRename::bundle(cx).cloned() {
             Some(Legacy::Standalone(_)) => self.rename_app(window, cx),
             Some(Legacy::Homebrew(homebrew)) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(homebrew.commands()));
+                crate::window::clipboard::write::write_item(
+                    ClipboardItem::new_string(homebrew.commands()),
+                    cx,
+                );
                 AppRename::choose(Choice::Copied, cx).detach();
                 self.close_app_rename(window, cx);
                 let flash = Flash::success(fl!("window-notices-rename-commands-copied"));

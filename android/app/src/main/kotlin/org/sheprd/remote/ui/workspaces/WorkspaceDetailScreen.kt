@@ -6,8 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,12 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Difference
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
@@ -35,6 +30,9 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -57,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -73,29 +71,43 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentChoice
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
 import org.sheprd.model.ChangedFile
+import org.sheprd.model.ChatItem
 import org.sheprd.model.DiffLine
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.RowLines
+import org.sheprd.model.TerminalItem
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AgentBadgeIcon
+import org.sheprd.remote.data.MachineState
+import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
 import org.sheprd.remote.ui.components.MachineStatusBadge
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.TagPill
-import org.sheprd.remote.ui.components.UncommittedMark
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.ChatAgentRow
+import org.sheprd.remote.ui.design.PullRequestPill
+import org.sheprd.remote.ui.design.TagPill
+import org.sheprd.remote.ui.design.TerminalAgentRow
+import org.sheprd.remote.ui.design.UncommittedMark
 import org.sheprd.remote.ui.theme.SheprdColors
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Immutable
+private data class WorkspaceDetailSlice(
+    val machine: MachineState? = null,
+    val workspace: Home.Workspace? = null,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WorkspaceDetailScreen(
     fleet: FleetController,
@@ -106,13 +118,23 @@ fun WorkspaceDetailScreen(
     onOpenChanges: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
 ) {
-    val state by fleet.state.collectAsState()
+    // Scope observation strictly to this workspace so unrelated HomeEvent updates across the
+    // rest of the fleet never recompose an open workspace detail screen.
+    val detail by remember(key) {
+        fleet.state
+            .map { st ->
+                val m = st.machines.firstOrNull { it.computer.device == key.device }
+                val ws = m?.home?.workspaces?.firstOrNull { it.id == key.workspace }
+                WorkspaceDetailSlice(m, ws)
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = WorkspaceDetailSlice())
     val settings by fleet.settings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val machine = state.machines.firstOrNull { it.computer.device == key.device }
-    val workspace = machine?.home?.workspaces?.firstOrNull { it.id == key.workspace }
+    val machine = detail.machine
+    val workspace = detail.workspace
 
     var agents by remember { mutableStateOf<List<AgentChoice>>(emptyList()) }
     var changedCount by remember { mutableStateOf<Int?>(null) }
@@ -120,7 +142,8 @@ fun WorkspaceDetailScreen(
     var newName by remember { mutableStateOf("") }
     var confirmingClose by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
+    var deleteRefusal by remember { mutableStateOf<String?>(null) }
+    var starting by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(key, machine?.status) {
@@ -146,13 +169,16 @@ fun WorkspaceDetailScreen(
         )
 
         if (machine == null || workspace == null) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(32.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("This workspace is gone", style = MaterialTheme.typography.titleMedium)
-                Text("It was closed in Sheprd or its computer is offline.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                EmptyStateView(
+                    title = "This workspace is gone",
+                    subtitle = "It was closed in Sheprd or its paired computer is currently offline.",
+                    icon = Icons.Rounded.FolderOff,
+                    accent = MaterialTheme.colorScheme.onSurfaceVariant,
+                    primaryActionLabel = "Go Back",
+                    onPrimaryAction = onBack,
+                    prominentPrimary = false,
+                )
             }
             return
         }
@@ -163,7 +189,7 @@ fun WorkspaceDetailScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // Summary card
-            item {
+            item(key = "ws-summary", contentType = "summary") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -198,7 +224,7 @@ fun WorkspaceDetailScreen(
             }
 
             // Tabs section
-            item {
+            item(key = "ws-tabs-hdr", contentType = "header") {
                 val count = workspace.chats.size + workspace.terminals.size
                 Text(
                     if (count == 1) "1 tab" else "$count tabs",
@@ -207,36 +233,70 @@ fun WorkspaceDetailScreen(
                 )
             }
 
-            items(workspace.chats, key = { "c:${it.pane}" }) { chat ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenChat(PaneKey(key.device, chat.pane), chat.title) },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        AgentBadgeIcon(chat.agent, chat.status, asking = chat.summary?.question != null)
-                        Column(Modifier.weight(1f)) {
-                            Text(chat.title.ifBlank { chat.agent ?: "Chat" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(chat.summary?.lastText ?: chat.status.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
+            items(workspace.chats, key = { "c:${it.pane}" }, contentType = { "chat_row" }) { chat ->
+                val item = ChatItem(machine.computer, workspace, chat)
+                ChatAgentRow(
+                    item = item,
+                    titleLines = RowLines.clamp(settings.titleLines),
+                    detailLines = RowLines.clamp(settings.detailLines),
+                    showsComputer = false,
+                    showsWorkspace = false,
+                    showsPullRequest = false,
+                    onClick = { onOpenChat(item.key, chat.title) },
+                    onToggleFavorite = { fleet.setFavorite(item.key, !item.favorite) },
+                    onSummarize = { fleet.summarizeChat(item.key) },
+                    onToggleRead = { fleet.setRead(key.device, listOf(chat.pane), item.unread) },
+                )
             }
 
-            items(workspace.terminals, key = { "t:${it.tab}" }) { term ->
+            items(workspace.terminals, key = { "t:${it.tab}" }, contentType = { "term_row" }) { term ->
                 val pane = term.agentPane?.pane ?: return@items
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        if (term.agent?.opensAsChat == true) onOpenChat(PaneKey(key.device, pane), term.agent?.title ?: term.label)
-                        else onOpenTerm(PaneKey(key.device, pane), term.label)
-                    },
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (term.agent != null) AgentBadgeIcon(term.agent!!.name, term.agent!!.status)
-                        else Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(32.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(term.agent?.title ?: term.label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(term.agent?.preview ?: term.cwd ?: "Terminal", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                if (term.agent != null) {
+                    val item = TerminalItem(machine.computer, workspace, term)
+                    val favPane = item.agent?.pane
+                    TerminalAgentRow(
+                        item = item,
+                        titleLines = RowLines.clamp(settings.titleLines),
+                        detailLines = RowLines.clamp(settings.detailLines),
+                        showsComputer = false,
+                        showsWorkspace = false,
+                        showsPullRequest = false,
+                        onClick = {
+                            val paneKey = PaneKey(key.device, pane)
+                            if (item.opensAsChat) onOpenChat(paneKey, item.title)
+                            else onOpenTerm(paneKey, item.title)
+                        },
+                        onToggleFavorite = favPane?.let { targetPane ->
+                            { fleet.setFavorite(PaneKey(key.device, targetPane), !item.favorite) }
+                        },
+                    )
+                } else {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenTerm(PaneKey(key.device, pane), term.label) },
+                        shape = MaterialTheme.shapes.medium,
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 15.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Terminal,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(term.label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    term.cwd ?: "Terminal",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -244,71 +304,44 @@ fun WorkspaceDetailScreen(
 
             // Start new tab launcher
             item {
-                Text("Start a tab", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(
-                        enabled = !busy,
-                        onClick = {
-                            busy = true
-                            scope.launch {
-                                fleet.startTerminal(key.device, key.workspace)
-                                    .onSuccess { onOpenTerm(it, "Terminal") }
-                                    .onFailure { error = it.message }
-                                busy = false
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Terminal")
-                    }
-                    agents.forEach { agent ->
-                        Button(
-                            enabled = !busy,
-                            onClick = {
-                                busy = true
-                                scope.launch {
-                                    fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
-                                        .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
-                                        .onFailure { error = it.message }
-                                    busy = false
-                                }
-                            },
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(agent.name)
+                WorkspaceLauncher(
+                    agents = agents,
+                    recentAgent = settings.recentAgent,
+                    enabled = starting == null,
+                    starting = starting,
+                    onTerminal = {
+                        starting = TERMINAL_LAUNCH_ID
+                        scope.launch {
+                            fleet.startTerminal(key.device, key.workspace)
+                                .onSuccess { onOpenTerm(it, "Terminal") }
+                                .onFailure { error = it.message }
+                            starting = null
                         }
-                    }
-                }
+                    },
+                    onAgent = { agent ->
+                        starting = agent.id
+                        scope.launch {
+                            fleet.startChat(key.device, key.workspace, NewChatRequest(agent = agent.id))
+                                .onSuccess { pane -> if (pane != null) onOpenChat(pane, agent.name) }
+                                .onFailure { error = it.message }
+                            starting = null
+                        }
+                    },
+                )
             }
 
             if (error != null) {
                 item { Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
 
-            // Danger zone: Close Workspace / Delete Linked Worktree
+            // Close Workspace / Delete Linked Worktree
             item {
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { confirmingClose = true }, enabled = !busy) {
-                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Close Workspace")
-                    }
-                    if (workspace.worktree?.linked == true) {
-                        Button(
-                            onClick = { confirmingDelete = true },
-                            enabled = !busy,
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Delete Worktree")
-                        }
-                    }
-                }
+                WorkspaceEndings(
+                    linked = workspace.worktree?.linked == true,
+                    enabled = starting == null,
+                    onClose = { confirmingClose = true },
+                    onDelete = { confirmingDelete = true },
+                )
             }
         }
     }
@@ -367,17 +400,38 @@ fun WorkspaceDetailScreen(
     }
 
     if (confirmingDelete) {
+        val deletion = WorktreeDeletion(changedCount ?: 0, refusal = deleteRefusal)
         AlertDialog(
-            onDismissRequest = { confirmingDelete = false },
-            title = { Text("Delete linked worktree?") },
-            text = { Text("Removes this Git worktree directory and closes its tabs.") },
+            onDismissRequest = { confirmingDelete = false; deleteRefusal = null },
+            title = { Text(deletion.question) },
+            text = { Text(deletion.consequence) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingDelete = false
-                    scope.launch { fleet.removeWorktree(key.device, key.workspace, discard = false).onSuccess { onBack() }.onFailure { error = it.message } }
-                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    deleteRefusal = null
+                    scope.launch {
+                        fleet.removeWorktree(key.device, key.workspace, discard = deletion.discards)
+                            .onSuccess { onBack() }
+                            .onFailure { failure ->
+                                // Changes made since the phone counted them are a conflict (409):
+                                // recount and offer to discard them, as iOS does.
+                                val recount = if (WorktreeDeletion.isConflict(failure, deletion.discards)) {
+                                    fleet.loadChanges(key.device, key.workspace, ChangeScope.UNCOMMITTED).getOrNull()?.total
+                                } else {
+                                    null
+                                }
+                                if (recount != null && recount > 0) {
+                                    changedCount = recount
+                                    deleteRefusal = failure.message
+                                    confirmingDelete = true
+                                } else {
+                                    error = failure.message
+                                }
+                            }
+                    }
+                }) { Text(deletion.action, color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmingDelete = false; deleteRefusal = null }) { Text("Cancel") } },
         )
     }
 }
@@ -507,7 +561,15 @@ fun ChangesScreen(
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else if (error != null) {
-            Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                EmptyStateView(
+                    title = "Couldn't load changes",
+                    subtitle = error!!,
+                    icon = Icons.Rounded.ErrorOutline,
+                    accent = MaterialTheme.colorScheme.error,
+                    compact = true,
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -556,12 +618,28 @@ fun ChangesScreen(
                     }
                 }
 
-                item {
-                    val total = changes?.total ?: 0
-                    Text(if (total == 1) "1 changed file" else "$total changed files", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                }
+                val files = changes?.files.orEmpty()
+                if (files.isEmpty()) {
+                    item(key = "changes-empty") {
+                        EmptyStateView(
+                            title = if (changeScope == ChangeScope.UNCOMMITTED) "Working tree is clean" else "No branch changes",
+                            subtitle = if (changeScope == ChangeScope.UNCOMMITTED) {
+                                "No modified or untracked files in this workspace right now."
+                            } else {
+                                "This branch has no diff against its base branch yet."
+                            },
+                            icon = Icons.Rounded.CheckCircleOutline,
+                            accent = SheprdColors.PrReady,
+                            compact = true,
+                        )
+                    }
+                } else {
+                    item {
+                        val total = changes?.total ?: files.size
+                        Text(if (total == 1) "1 changed file" else "$total changed files", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
 
-                items(changes?.files.orEmpty(), key = { it.path }) { file ->
+                    items(files, key = { it.path }) { file ->
                     Card(
                         modifier = Modifier.fillMaxWidth().clickable { selectedFile = file },
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -582,6 +660,7 @@ fun ChangesScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -631,6 +710,15 @@ fun ComputerDetailScreen(
                     }
                 }
             }
+            item { ComputerAddressesCard(fleet, machine) }
+            item {
+                ComputerAgentsCard(
+                    fleet = fleet,
+                    device = pc.device,
+                    computerName = pc.name,
+                    online = machine.status == org.sheprd.remote.data.MachineLinkState.ONLINE,
+                )
+            }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     ListItem(
@@ -641,6 +729,17 @@ fun ComputerDetailScreen(
                                 checked = pc.presence,
                                 onCheckedChange = { on -> fleet.updateComputer(pc.device) { it.copy(presence = on) } },
                             )
+                        },
+                    )
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    ListItem(
+                        headlineContent = { Text("Let Agents Drive This Phone") },
+                        supportingContent = { Text("Agents on ${pc.name} can see how this phone reaches your computers, retry them, and open a computer's page.") },
+                        trailingContent = {
+                            Switch(checked = !pc.agentsOff, onCheckedChange = { on -> fleet.setAgentsAllowed(pc.device, on) })
                         },
                     )
                 }

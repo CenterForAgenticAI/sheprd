@@ -135,6 +135,7 @@ impl Cache {
             None,
             (now, now + REFRESH),
         );
+        store.prune_pull_requests();
     }
 
     /// Fixture: a finished lookup that found no pull request.
@@ -145,6 +146,7 @@ impl Cache {
             .entries
             .retain(|entry| entry.view != self.view || entry.input != input);
         store.record(&self.view, input, Some(None), None, (now, now + REFRESH));
+        store.prune_pull_requests();
     }
 
     /// Forgets this account set's answers and its accounts' pauses, for
@@ -223,6 +225,7 @@ impl Cache {
         store
             .entries
             .retain(|entry| &entry.view != view || current(&entry.input));
+        store.prune_pull_requests();
     }
 
     pub fn scan_due(&self, now: Instant) -> bool {
@@ -238,14 +241,21 @@ impl Cache {
         let Ok(mut store) = self.store.try_borrow_mut() else {
             return;
         };
+        let wait = {
+            let Some(entry) = store.entry(&self.view, input) else {
+                return;
+            };
+            if entry.message.is_some() {
+                return;
+            }
+            match store.value(entry) {
+                None => MISSING_REFRESH,
+                Some(pr) if pr.state == State::Open => REFRESH,
+                Some(_) => return,
+            }
+        };
         let Some(entry) = store.entry_mut(&self.view, input) else {
             return;
-        };
-        let wait = match &entry.value {
-            _ if entry.message.is_some() => return,
-            None => MISSING_REFRESH,
-            Some(pr) if pr.state == State::Open => REFRESH,
-            Some(_) => return,
         };
         // Not urgent: an inactive window stretches this wait like any other.
         if now >= entry.checked + wait {
@@ -511,20 +521,12 @@ impl Cache {
     /// not be the selected device's: each device's answers are kept apart, so
     /// the same path and branch on two hosts never share one.
     pub fn peek(&self, view: &View, repo_key: &str, branch: &str) -> Option<Ref<'_, PullRequest>> {
-        let store = self.store.try_borrow().ok()?;
-        Ref::filter_map(store, |store| {
-            store
-                .entries
-                .iter()
-                .find(|entry| {
-                    entry.view == *view
-                        && entry.input.checkout.is_none()
-                        && entry.input.repo_key.as_deref() == Some(repo_key)
-                        && entry.input.branch == branch
-                })
-                .and_then(|entry| entry.value.as_ref())
-        })
-        .ok()
+        let input = Input {
+            checkout: None,
+            repo_key: Some(repo_key.to_owned()),
+            branch: branch.to_owned(),
+        };
+        self.peek_input(view, &input)
     }
 
     /// Pure cache read of exactly `input`'s pull request, as `peek` is for a
@@ -534,14 +536,8 @@ impl Cache {
     /// checkout and account asked: what a pull request known only by its
     /// address, such as one an agent worked on, can show of itself.
     pub fn by_url(&self, url: &str) -> Option<Ref<'_, PullRequest>> {
-        Ref::filter_map(self.store.borrow(), |store| {
-            store
-                .entries
-                .iter()
-                .filter_map(|entry| entry.value.as_ref())
-                .find(|pr| pr.url.eq_ignore_ascii_case(url))
-        })
-        .ok()
+        let store = self.store.try_borrow().ok()?;
+        Ref::filter_map(store, |store| store.by_url(url)).ok()
     }
 
     pub fn peek_input(&self, view: &View, input: &Input) -> Option<Ref<'_, PullRequest>> {
@@ -549,34 +545,29 @@ impl Cache {
         Ref::filter_map(store, |store| {
             store
                 .entry(view, input)
-                .and_then(|entry| entry.value.as_ref())
+                .and_then(|entry| store.value(entry))
         })
         .ok()
     }
 
     /// Whether the listed checkout's commits ending at `head` still need a
-    /// pull request, as `peek` names a row. See [`Entry::unopened`].
+    /// pull request, as `peek` names a row. See [`Store::entry_unopened`].
     pub fn unopened(&self, view: &View, repo_key: &str, branch: &str, head: &str) -> bool {
-        let Ok(store) = self.store.try_borrow() else {
-            return false;
+        let input = Input {
+            checkout: None,
+            repo_key: Some(repo_key.to_owned()),
+            branch: branch.to_owned(),
         };
-        store
-            .entries
-            .iter()
-            .find(|entry| {
-                entry.view == *view
-                    && entry.input.checkout.is_none()
-                    && entry.input.repo_key.as_deref() == Some(repo_key)
-                    && entry.input.branch == branch
-            })
-            .is_some_and(|entry| entry.unopened(head))
+        self.unopened_input(view, &input, head)
     }
 
     /// [`Self::unopened`] for exactly `input`, as `peek_input` reads it.
     pub fn unopened_input(&self, view: &View, input: &Input, head: &str) -> bool {
-        self.store
-            .try_borrow()
-            .is_ok_and(|store| store.entry(view, input).is_some_and(|e| e.unopened(head)))
+        self.store.try_borrow().is_ok_and(|store| {
+            store
+                .entry(view, input)
+                .is_some_and(|entry| store.entry_unopened(entry, head))
+        })
     }
 
     /// Pure cache read of one checkout's lookup, local checkouts included:
@@ -586,18 +577,12 @@ impl Cache {
         let store = self.store.try_borrow().ok()?;
         store
             .entry(&self.view, input)
-            .map(|entry| (entry.value.clone(), entry.message.clone()))
+            .map(|entry| (store.value(entry).cloned(), entry.message.clone()))
     }
 
     /// Pure cache read by lookup key, for the merged worktree cleanup.
     pub fn get(&self, input: &Input) -> Option<Ref<'_, PullRequest>> {
-        let store = self.store.try_borrow().ok()?;
-        Ref::filter_map(store, |store| {
-            store
-                .entry(&self.view, input)
-                .and_then(|entry| entry.value.as_ref())
-        })
-        .ok()
+        self.peek_input(&self.view, input)
     }
 
     /// Pure cache read: opening a menu cannot launch Git, HTTPS or daemon requests.
@@ -609,7 +594,9 @@ impl Cache {
         };
         if let Some(entry) = store.entry_mut(&self.view, input) {
             entry.used = now;
-            view.value = entry.value.clone();
+        }
+        if let Some(entry) = store.entry(&self.view, input) {
+            view.value = store.value(entry).cloned();
             view.message = entry.message.clone();
             view.checked = Some(entry.checked);
         } else if let Some((until, reason)) = self

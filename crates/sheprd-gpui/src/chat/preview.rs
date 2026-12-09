@@ -33,8 +33,11 @@ mod continued;
 mod effects;
 mod guests;
 mod input_resize;
+mod machine;
 mod progress;
 mod pull_requests;
+mod questions;
+mod rail_panels;
 mod resume;
 mod running;
 mod scroll;
@@ -99,8 +102,9 @@ struct Options {
     capture: Option<PathBuf>,
     /// Text in the composer's editable line.
     draft: Option<String>,
-    /// A PNG the agent shows at the end of the conversation.
+    /// A PNG the agent shows at the end of the conversation, with optional caption.
     picture: Option<PathBuf>,
+    caption: Option<String>,
     hold: Duration,
     layout: ChatLayoutMode,
     light: bool,
@@ -146,6 +150,8 @@ impl Options {
                 | "continued-open"
                 | "existing"
                 | "loading"
+                | "machine"
+                | "machine-expanded"
                 | "input-resize"
                 | "tool-pane"
                 | "tools"
@@ -154,6 +160,11 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "rail-panels"
+                | "rail-panels-customize"
+                | "rail-panels-empty"
+                | "rail-panels-worktree"
+                | "rail-panels-worktree-customize"
                 | "resume"
                 | "running"
                 | "running-open"
@@ -204,6 +215,7 @@ impl Options {
             capture: std::env::var_os("HERDR_TEST_RICH_CHAT_CAPTURE").map(PathBuf::from),
             draft: std::env::var("HERDR_TEST_RICH_CHAT_DRAFT").ok(),
             picture: std::env::var_os("HERDR_TEST_RICH_CHAT_PICTURE").map(PathBuf::from),
+            caption: std::env::var("HERDR_TEST_RICH_CHAT_CAPTION").ok(),
             hold: Duration::from_millis(hold),
             layout,
             max_width,
@@ -269,8 +281,9 @@ async fn run(
                 pane.send = pane.send_button(&text);
             }
             view.prepare_chat_visuals(window, cx);
+            view.poll_chat_rail(window, cx);
             cx.notify();
-            visuals_ready(view)
+            Ok(visuals_ready(view)? && running::rail_ready(view, PANE))
         })??;
         // Capture only after finished worker results have had real frames.
         settled = if ready { settled + 1 } else { 0 };
@@ -351,6 +364,17 @@ async fn run(
         timer.timer(crate::motion::ENTER * 3).await;
         AnyWindowHandle::from(handle).update(cx, |_, window, cx| window.draw(cx).clear(cx))?;
     }
+    if options.case.starts_with("machine") {
+        handle.update(cx, |_, _, cx| {
+            machine::refresh_action(PANE, cx);
+            cx.notify();
+        })?;
+        timer.timer(Duration::from_millis(220)).await;
+        AnyWindowHandle::from(handle).update(cx, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+    }
     if let Some(path) = &options.capture {
         save(handle, path, cx).await?;
     }
@@ -406,16 +430,13 @@ fn install(
 ) -> Result<()> {
     view.config.features.acp_chats = true;
     view.config.chat.layout = options.layout;
+    view.config.chat.rail = running::rail_mode();
     if let Some(width) = options.max_width {
         view.config.chat.max_width = width;
     }
     view.config.sidebar_style.activity_bar = false;
     view.sidebar_width = Some(if options.narrow { 150. } else { 220. });
-    view.theme = if options.light {
-        view.config.theme_named("Catppuccin Latte", true)? // i18n: data
-    } else {
-        crate::config::Theme::default()
-    };
+    running::configure_theme(view, options.light)?;
     view.theme_light = options.light;
     let mut snapshot = crate::sidebar::layout_tests::snapshot(1);
     snapshot.tabs.truncate(1);
@@ -504,7 +525,11 @@ fn install(
         transcript.entries.clear();
     }
     if options.case == "questions" {
-        transcript.entries = question_entries();
+        transcript.entries = questions::entries();
+    }
+    if options.case.starts_with("machine") {
+        transcript.entries = machine::entries();
+        machine::seed(PANE, options.case == "machine-expanded", cx);
     }
     if options.case == "guests" {
         guests::apply(&mut transcript);
@@ -532,12 +557,18 @@ fn install(
     if options.case.starts_with("pull-requests") {
         pull_requests::apply(&mut transcript, options.case == "pull-requests");
     }
+    if options.case.starts_with("rail-panels") {
+        rail_panels::apply(&mut transcript, &options.case);
+    }
     if options.case == "resume" {
         resume::transcript(&mut transcript);
     }
     if options.case.starts_with("running") {
-        transcript.entries = running::entries();
-        transcript.activities = running::activities(super::now_ms());
+        running::apply(
+            &mut transcript,
+            options.case == "running-rail",
+            super::now_ms(),
+        );
     }
     if options.case.starts_with("state-") {
         states::apply(&options.case, &mut transcript, super::now_ms());
@@ -568,7 +599,7 @@ fn install(
                 author: sheprd_chat_protocol::Author::Agent,
                 image: sheprd_chat_protocol::Image::new("image/png", data)
                     .context("the preview picture is not a usable PNG")?,
-                caption: None,
+                caption: options.caption.clone(),
             },
         });
     }
@@ -650,14 +681,28 @@ fn install(
         pane.toggle_expanded(EntryId(4));
     }
     // The rail, which a fixture leaves off, listing what runs.
-    if (options.case == "running-rail" || options.case.starts_with("pull-requests"))
+    if (options.case == "running-rail"
+        || options.case.starts_with("pull-requests")
+        || options.case.starts_with("rail-panels"))
         && let Some(pane) = view.chats.pane_mut(PANE)
     {
         pane.rail = true;
+        if options.case.starts_with("rail-panels") {
+            pane.rail_state.pinned_open = true;
+            pane.rail_state.customize_open = options.case.ends_with("-customize");
+            view.chat_rail_width.restore(Some(340.));
+        }
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
         pull_requests::seed(&mut view.menu.pr_cache);
+    }
+    #[cfg(feature = "mockup")]
+    if options.case.starts_with("rail-panels") {
+        rail_panels::seed(&mut view.menu.pr_cache);
+    }
+    if options.case.starts_with("rail-panels-worktree") {
+        rail_panels::seed_automations(&mut view.automations, PANE);
     }
     // Every running step in full, from the working row.
     if options.case == "steps-open"
@@ -945,52 +990,6 @@ fn tool_entries() -> Vec<Entry> {
             id: EntryId(7),
             kind: EntryKind::Agent {
                 text: "Found it: the button counted the box as **written** even when it was empty, so `Send` stayed on. It now checks the text, and the stop test passes.\n\nThe Linux lint did not run because Docker is stopped; start it and run `just lint-linux` again.".into(), // i18n: data
-            },
-        },
-    ]
-}
-
-fn question_entries() -> Vec<Entry> {
-    use sheprd_chat_protocol::{NoticeLevel, QuestionAnswer};
-    let answers = vec![
-        QuestionAnswer {
-            question: "Which model should we use for $y=x^2$?".into(), // i18n: data
-            answer: "Use the **quadratic** model with $x=2$.".into(),  // i18n: data
-        },
-        QuestionAnswer {
-            question: "How should the example print the result?".into(), // i18n: data
-            answer: "```python\nprint(2 ** 2)\n```".into(),
-        },
-    ];
-    let records: Vec<_> = answers
-        .iter()
-        .enumerate()
-        .map(|(index, answer)| {
-            serde_json::json!({
-                "question": answer.question,
-                "answer": answer.answer,
-                "questionItemId": format!("synthetic-question-{index}"),
-            })
-        })
-        .collect();
-    let details = format!(
-        "<send_user_message_question_reply>{}</send_user_message_question_reply>",
-        serde_json::json!(records)
-    );
-    vec![
-        Entry {
-            id: EntryId(1),
-            kind: EntryKind::Notice {
-                answers,
-                details: Some(details),
-                level: NoticeLevel::Info,
-                text: "Questions answered".into(), // i18n: data
-            },
-        },
-        Entry {
-            id: EntryId(2),
-            kind: EntryKind::Agent {
-                text: "I will use these choices in the example.".into(), // i18n: data
             },
         },
     ]

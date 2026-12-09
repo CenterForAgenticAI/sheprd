@@ -128,6 +128,40 @@ pub(super) fn run_tag(
     );
 }
 
+pub(super) fn run_all(
+    caller: Caller,
+    paused: bool,
+    incoming: socket::Incoming,
+    watches: &mut Watches,
+    cx: &mut App,
+) {
+    let handle = match window_for(&caller, cx) {
+        Ok(handle) => handle,
+        Err(response) => return incoming.respond(response),
+    };
+    let started = handle
+        .update(cx, |view, _, cx| start_all(view, paused, cx))
+        .unwrap_or_else(|_| Err(Response::error(ErrorCode::NoWindow, "The window closed")));
+    let mut watch = match started {
+        Ok(TagStarted::Waiting(watch)) => watch,
+        Ok(TagStarted::Already(response)) | Err(response) => return incoming.respond(response),
+    };
+    watches.add(
+        incoming,
+        WAIT,
+        move |cx| {
+            handle
+                .read_with(cx, |view, _| watch.poll(view))
+                .unwrap_or_else(|_| Some(Response::error(ErrorCode::NoWindow, "The window closed")))
+        },
+        Response::error(
+            ErrorCode::Timeout,
+            "The remote devices' pauses were not saved in time",
+        ),
+        cx,
+    );
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) enum TagStarted {
     /// Nothing to change.
@@ -135,12 +169,19 @@ pub(super) enum TagStarted {
     Waiting(TagWatch),
 }
 
-/// Latches each device's finished outcome until the whole tag group settles,
+/// Which batch of devices a [`TagWatch`] is waiting on.
+#[derive(Debug, PartialEq)]
+enum BatchScope {
+    Tag(String),
+    AllRemote,
+}
+
+/// Latches each device's finished outcome until the whole batch settles,
 /// so a failure is never forgotten if `prune_device_pauses` clears its record
 /// while another write is still running.
 #[derive(Debug, PartialEq)]
 pub(super) struct TagWatch {
-    tag: String,
+    scope: BatchScope,
     paused: bool,
     entries: Vec<TagWatchEntry>,
 }
@@ -154,9 +195,9 @@ struct TagWatchEntry {
 }
 
 impl TagWatch {
-    fn new(tag: String, paused: bool, waiting: Vec<(String, String, PauseTicket)>) -> Self {
+    fn new(scope: BatchScope, paused: bool, waiting: Vec<(String, String, PauseTicket)>) -> Self {
         Self {
-            tag,
+            scope,
             paused,
             entries: waiting
                 .into_iter()
@@ -198,8 +239,38 @@ impl TagWatch {
                 None => return None,
             }
         }
-        Some(tag_answer(&self.tag, self.paused, &saved, &failed))
+        Some(batch_answer(&self.scope, self.paused, &saved, &failed))
     }
+}
+
+/// Asks the window to pause or resume every saved remote device (leaving Local
+/// connected).
+pub(super) fn start_all(
+    view: &mut SheprdWindow,
+    paused: bool,
+    cx: &mut gpui::Context<SheprdWindow>,
+) -> Result<TagStarted, Response> {
+    let pausable = view.pausable_remote_devices();
+    if pausable.is_empty() {
+        return Err(Response::error(
+            ErrorCode::Unsupported,
+            "No remote host can be paused: only saved SSH and cloud devices can",
+        ));
+    }
+    let waiting = view.set_devices_paused(&pausable, paused, cx);
+    if waiting.is_empty() {
+        let message = if paused {
+            "Every pausable remote host is already paused"
+        } else {
+            "No pausable remote host is paused"
+        };
+        return Ok(TagStarted::Already(Response::done(message)));
+    }
+    Ok(TagStarted::Waiting(TagWatch::new(
+        BatchScope::AllRemote,
+        paused,
+        waiting,
+    )))
 }
 
 /// Asks the window to pause or resume every saved device carrying `tag`.
@@ -241,13 +312,18 @@ pub(super) fn start_tag(
         return Ok(TagStarted::Already(Response::done(message)));
     }
     Ok(TagStarted::Waiting(TagWatch::new(
-        tag.to_owned(),
+        BatchScope::Tag(tag.to_owned()),
         paused,
         waiting,
     )))
 }
 
-fn tag_answer(tag: &str, paused: bool, saved: &[&str], failed: &[(&str, &str)]) -> Response {
+fn batch_answer(
+    scope: &BatchScope,
+    paused: bool,
+    saved: &[&str],
+    failed: &[(&str, &str)],
+) -> Response {
     if failed.is_empty() {
         let verb = if paused { "Paused" } else { "Resumed" };
         let tail = if paused {
@@ -262,11 +338,11 @@ fn tag_answer(tag: &str, paused: bool, saved: &[&str], failed: &[(&str, &str)]) 
             "they reconnect shortly"
         };
         let noun = if saved.len() == 1 { "host" } else { "hosts" };
-        return Response::done(format!(
-            "{verb} {} {noun} tagged {tag} ({}); {tail}",
-            saved.len(),
-            saved.join(", ")
-        ));
+        let target = match scope {
+            BatchScope::Tag(tag) => format!("{} {noun} tagged {tag}", saved.len()),
+            BatchScope::AllRemote => format!("{} remote {noun}", saved.len()),
+        };
+        return Response::done(format!("{verb} {target} ({}); {tail}", saved.join(", ")));
     }
     let errors: Vec<String> = failed
         .iter()

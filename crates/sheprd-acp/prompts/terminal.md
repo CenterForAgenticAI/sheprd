@@ -1,2 +1,2 @@
 The person is typing {{ where }}.
-They can open files and folders on this computer, so paths are fine. A picture linked as a Markdown image, ![what it shows](/absolute/path.png), also shows in the chat.
+They can open files and folders on this computer, so paths are fine. A picture linked as a Markdown image, ![what it shows](/absolute/path.png), also shows in the chat. The text in brackets is the picture's caption, shown over it in the chat and full screen, and an optional quoted title adds one line of detail: ![Variant A · glass pill](/absolute/a.png "Matches the viewer's buttons"). Use that caption for labels, variant names, or notes instead of drawing captions into the image itself.

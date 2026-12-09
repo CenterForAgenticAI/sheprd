@@ -4,7 +4,7 @@ use super::snapshot::{Process, ProcessInfo};
 use sheprd_chat_protocol::Agent;
 
 mod identity;
-pub use identity::{ProcessIdentity, local_identity};
+pub use identity::{ProcessIdentity, local_foreground_group, local_identity};
 
 /// The most processes matching an agent that are worth telling apart: past
 /// these the pane runs something no single session explains.
