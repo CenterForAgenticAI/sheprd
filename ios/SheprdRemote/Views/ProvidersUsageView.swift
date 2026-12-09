@@ -325,8 +325,14 @@ struct ProvidersUsageView: View {
             }
         } footer: {
             if !loaded.isEmpty {
+                // The oldest reading behind the listed accounts, so a stale
+                // computer's accounts never look as fresh as another computer's.
+                let oldest = sorted.compactMap { account -> Date? in
+                    guard let index = account.computers.first, snapshots.indices.contains(index) else { return nil }
+                    return snapshots[index]?.updatedDate
+                }.min()
                 Text(updatedLabel(
-                    loaded.compactMap(\.updatedDate).max(),
+                    oldest,
                     busy: loaded.contains(where: \.busy),
                     now: now
                 ))
@@ -350,6 +356,9 @@ struct ProvidersUsageView: View {
                     notices.append(("Plan usage is turned off on \(name). Turn on Usage in Sheprd Settings there.", false))
                 } else if let error = usage.error {
                     notices.append(("\(name): \(error)", true))
+                }
+                if !isOnline(computer) {
+                    notices.append(("\(name) is offline; its accounts show their last reading.", false))
                 }
                 return notices
             }

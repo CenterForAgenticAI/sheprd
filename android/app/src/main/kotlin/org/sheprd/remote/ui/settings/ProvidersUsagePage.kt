@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.sheprd.model.ProviderAccount
 import org.sheprd.model.ProviderAccounts
 import org.sheprd.model.ProviderHealthStatus
 import org.sheprd.model.ProviderReading
@@ -366,7 +367,7 @@ fun ProvidersUsagePage(
         if (snapshots.isNotEmpty()) {
             item {
                 Text(
-                    updatedText(snapshots.mapNotNull { it.updatedMs }.maxOrNull(), snapshots.any { it.busy }, nowMs),
+                    updatedText(oldestShownUpdate(accounts, state.machines, entries), snapshots.any { it.busy }, nowMs),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -400,6 +401,18 @@ private fun UsageSummaryTile(
     }
 }
 
+/**
+ * When the oldest reading behind the listed accounts was taken, so a stale
+ * computer's accounts never look as fresh as another computer's.
+ */
+private fun oldestShownUpdate(
+    accounts: List<ProviderAccount>,
+    machines: List<MachineState>,
+    entries: Map<String, ComputerUsageEntry>,
+): Long? = accounts.mapNotNull { account ->
+    machines.getOrNull(account.computers.first())?.let { entries[it.computer.device]?.usage?.updatedMs }
+}.minOrNull()
+
 private data class AccountNotice(val text: String, val warning: Boolean = false)
 
 /** Problems reading a computer's accounts; the accounts themselves list without their computer. */
@@ -418,6 +431,7 @@ private fun accountNotices(
             entry.error?.let { AccountNotice("Refresh failed on $name: $it", warning = true) },
             if (!usage.enabled) AccountNotice("Plan usage is turned off on $name. Turn on Usage in Sheprd Settings there.") else null,
             usage.error?.takeIf { usage.enabled }?.let { AccountNotice("$name: $it", warning = true) },
+            if (!online) AccountNotice("$name is offline; its accounts show their last reading.") else null,
         )
         entry?.loading == true -> emptyList()
         entry?.error != null -> listOf(AccountNotice("Could not read $name: ${entry.error}", warning = true))
