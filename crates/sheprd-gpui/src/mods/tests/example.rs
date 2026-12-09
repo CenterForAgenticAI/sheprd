@@ -212,6 +212,7 @@ fn the_shipped_chat_rail_works() {
                 repo: "sheprd".into(),
                 url: "https://github.com/sheprd-labs/sheprd/pull/123".into(),
                 tone: Some("accent".into()),
+                mentioned: false,
             }],
             greptile: None,
             labels: sheprd_mods::ChatLabels {

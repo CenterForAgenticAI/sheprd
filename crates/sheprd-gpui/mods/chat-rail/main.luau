@@ -215,6 +215,16 @@ local function pull_requests_section(state, chat)
 		for i = 1, shown do
 			local pr = chat.pull_requests[i]
 			local tone = pr.tone or "accent"
+			local text_tone = nil
+			if pr.mentioned then
+				text_tone = "muted"
+				if i == 1 or not chat.pull_requests[i - 1].mentioned then
+					table.insert(
+						body,
+						ui.text({ text = label_or(labels.mentioned, "Mentioned"), tone = "muted", size = "small" })
+					)
+				end
+			end
 			table.insert(
 				body,
 				ui.row({
@@ -223,7 +233,7 @@ local function pull_requests_section(state, chat)
 					align = "center",
 					open_url = pr.url,
 					ui.icon({ name = "pull-request", tone = tone }),
-					ui.text({ text = pr.title, truncate = true }),
+					ui.text({ text = pr.title, truncate = true, tone = text_tone }),
 					ui.spacer(),
 					ui.badge({ text = "#" .. tostring(pr.number), tone = tone }),
 				})

@@ -148,13 +148,17 @@ impl Transcript {
         self.pull_requests.iter().filter(|pull| !pull.only_viewed())
     }
 
-    /// The pull requests as a list shows them: those the agent worked on,
-    /// newest first, then those it only read.
-    pub fn listed_pull_requests(&self) -> impl Iterator<Item = &PullRequest> {
-        let viewed = self.pull_requests.iter().rev();
-        self.worked_pull_requests()
+    /// The pull requests that are not `own`, the one of the branch the
+    /// chat's checkout has out, newest first: only mentioned, whatever the
+    /// agent did to them.
+    pub fn mentioned_pull_requests(
+        &self,
+        own: Option<&PullRequest>,
+    ) -> impl Iterator<Item = &PullRequest> {
+        self.pull_requests
+            .iter()
             .rev()
-            .chain(viewed.filter(|pull| pull.only_viewed()))
+            .filter(move |pull| own.is_none_or(|own| !own.is(pull)))
     }
 }
 

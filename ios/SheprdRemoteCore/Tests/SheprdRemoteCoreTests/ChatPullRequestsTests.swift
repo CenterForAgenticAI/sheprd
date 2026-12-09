@@ -29,11 +29,28 @@ struct ChatPullRequestsTests {
         #expect(transcript.pullRequests.first?.ownerAndName?.owner == "o")
     }
 
-    @Test func pullRequestsOnlyReadAreListedLast() throws {
-        let json = #"{"agent":"Claude","pull_requests":[{"number":1,"repo":"o/r","url":"https://github.com/o/r/pull/1","actions":["viewed","merged"]},{"number":2,"repo":"o/r","url":"https://github.com/o/r/pull/2"},{"number":3,"repo":"o/r","url":"https://github.com/o/r/pull/3","actions":["viewed"]}]}"#
-        let transcript = try JSONDecoder().decode(Transcript.self, from: Data(json.utf8))
-        #expect(transcript.listedPullRequests.map(\.number) == [2, 1, 3])
-        #expect(transcript.listedPullRequests.map(\.onlyViewed) == [false, false, true])
+    @Test func onlyTheBranchsPullRequestIsTheChatsOwn() {
+        var transcript = Transcript(agent: "Claude")
+        transcript.pullRequests = [
+            ChatPullRequest(repo: "o/r", number: 1, actions: [.merged]),
+            ChatPullRequest(repo: "o/r", number: 2, actions: [.pushed]),
+            ChatPullRequest(repo: "o/r", number: 3, actions: [.viewed]),
+        ]
+        let listed = transcript.pullRequests(ownPage: "https://github.com/O/R/pull/2")
+        #expect(listed.own?.actions == [.pushed])
+        #expect(listed.mentioned.map(\.number) == [3, 1])
+        // The agent need not have touched it.
+        let untouched = transcript.pullRequests(ownPage: "https://github.com/o/r/pull/9")
+        #expect(untouched.own?.number == 9)
+        #expect(untouched.mentioned.count == 3)
+        #expect(transcript.withPullRequest(ownPage: "https://github.com/o/r/pull/9").pullRequests.count == 4)
+        #expect(transcript.withPullRequest(ownPage: "https://github.com/o/r/pull/2") == transcript)
+        #expect(!Transcript(agent: "Claude").withPullRequest(ownPage: "https://github.com/o/r/pull/9").hasActivityPanel)
+        for page in [nil, "https://example.com/o/r/pull/2", "https://github.com/o/r/issues/2"] {
+            let none = transcript.pullRequests(ownPage: page)
+            #expect(none.own == nil)
+            #expect(none.mentioned.map(\.number) == [3, 2, 1])
+        }
     }
 
     @Test func refusesWhatTheReducerRefuses() {

@@ -83,7 +83,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -686,6 +685,7 @@ fun ChatScreen(
     if (showActivityPanel && transcript != null) {
         AgentActivityPanelSheet(
             transcript = transcript,
+            branchPullRequest = workspace?.pullRequest?.url,
             onDismiss = { showActivityPanel = false },
             onStopActivity = { callId -> scope.launch { fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)) } },
         )
@@ -764,6 +764,7 @@ private fun ToolStepsCard(tools: List<Tool>) {
 @Composable
 private fun AgentActivityPanelSheet(
     transcript: Transcript,
+    branchPullRequest: String?,
     onDismiss: () -> Unit,
     onStopActivity: (String) -> Unit,
 ) {
@@ -819,12 +820,17 @@ private fun AgentActivityPanelSheet(
 
             if (transcript.pullRequests.isNotEmpty()) {
                 item { Text("Pull Requests", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(transcript.listedPullRequests, key = { it.url }) { pr ->
-                    Text(
-                        "${pr.repo}#${pr.number}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (pr.onlyViewed) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
-                    )
+                val (own, mentioned) = transcript.pullRequests(branchPullRequest)
+                own?.let { item { Text("${it.repo}#${it.number}", style = MaterialTheme.typography.bodyMedium) } }
+                if (mentioned.isNotEmpty()) {
+                    item { Text("Mentioned", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    items(mentioned, key = { it.url }) { pr ->
+                        Text(
+                            "${pr.repo}#${pr.number}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

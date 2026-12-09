@@ -69,7 +69,7 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
         Entry {
             id: EntryId(7),
             kind: EntryKind::Agent {
-                text: "Opened #1455, merged #1452, and answered the review on #1440. The rail lists every pull request I touched in this chat.".into(), // i18n: data
+                text: "Opened #1455, merged #1452, and answered the review on #1440. The rail shows this branch's pull request, then the others this chat mentions.".into(), // i18n: data
             },
         },
     ];
@@ -93,10 +93,10 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
     .collect();
 }
 
-/// What the app's lookups know of three of them: one open with a failed
-/// check, one merged, one a draft.
+/// What the app's lookups know of three of them: the branch's own, open with
+/// a failed check, one merged, and one a draft.
 #[cfg(feature = "mockup")]
-pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
+pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str) {
     use crate::pull_request::{Input, State, fixture};
     const OPEN: &str = "Chat rail: list the pull requests an agent works on"; // i18n: data
     const MERGED: &str = "Keep the composer's draft across reconnects"; // i18n: data
@@ -116,11 +116,15 @@ pub(super) fn seed(cache: &mut crate::pull_request::Cache) {
         pr.title = title.into();
         pr.state = state;
         pr.is_draft = draft;
+        if number == 1455 {
+            view.seed_chat_own_pull_request(pane, pr);
+            continue;
+        }
         let input = Input {
             checkout: None,
             repo_key: Some("/preview/.git".into()),
             branch: format!("preview-{number}"),
         };
-        cache.seed(input, pr, now);
+        view.menu.pr_cache.seed(input, pr, now);
     }
 }

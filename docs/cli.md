@@ -1067,10 +1067,10 @@ request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
 most 64 a chat.
 
 `gh pr view`, `diff`, `checks`, and `checkout`, and a `gh api` `GET` of
-`repos/OWNER/REPO/pulls/N`, list a pull request as `viewed`: below those the
-agent worked on, muted, and only while the chat has fewer than 32. Reading one
-the chat already lists changes nothing. One only read is not the chat's own:
-automations, Greptile, and the phone's "finished" notification leave it out.
+`repos/OWNER/REPO/pulls/N`, list a pull request as `viewed`, while the chat
+has fewer than 32. Reading one the chat already lists changes nothing.
+Automations, Greptile, and the phone's "finished" notification leave out one
+only read.
 `gh pr list` and `gh pr status` list nothing.
 
 A read names its pull request by address, by number with `--repo`, or by what
@@ -1086,9 +1086,13 @@ For a pull request changed another way, the agent runs
 `sheprd chat pr add URL`; the note sent ahead of the first prompt tells it
 so when a `sheprd` command is beside the chat program.
 
-Each row shows the number and title, colored as the pull request's badge is
-when Sheprd has looked it up for a workspace or lists it in the Pull
-requests section; a click opens it there, else its page on GitHub.
+The pull request of the branch the chat's workspace has out leads, colored as
+its sidebar badge is, whether or not the agent touched it. Every other one is
+under **Mentioned**, newest first, muted and without its checks, whatever the
+agent did to it. Which is the branch's comes from Sheprd's own lookup, so all
+are under Mentioned until that finds one: when not signed in to GitHub, or for
+a moment after the pull request is opened. Each row shows the number, and the
+title when Sheprd knows it; a click opens it there, else its page on GitHub.
 
 ## Recovering a kept Herdr 2 chat
 

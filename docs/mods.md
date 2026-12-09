@@ -140,7 +140,7 @@ of those. Functions cannot be messages, so a tree stays plain data.
 | `hosts` | List of `{ id, name, connected }` |
 | `workspaces` | List of `{ id, host, name, focused, keeper, tabs = { { id, name, focused, backend } } }` |
 | `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status, backend }` |
-| `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests, labels }` |
+| `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests, labels }`. Each of `pull_requests` has `mentioned`, false for the one of the branch the chat's workspace has out |
 | `focus` | `{ host, workspace, tab, name, path }`: the selected host's focused workspace, its name and folder |
 | `usage`, `pull_request` | Not filled yet |
 

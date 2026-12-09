@@ -1,15 +1,15 @@
-//! The rail's Pull requests section: each pull request the agent worked on
-//! in this chat, newest first, colored as its badge is when a lookup of the
-//! app's knows it, plus compact GitHub stats (commits, comments, unresolved
-//! review threads, CI checks, and diff size) when cached. Those it only
-//! read come last, muted and without stats.
+//! The rail's Pull requests section: the pull request of the branch the
+//! chat's checkout has out, colored as its badge is, plus compact GitHub
+//! stats (commits, comments, unresolved review threads, CI checks, and diff
+//! size) when cached. Every other one the agent worked on or read follows
+//! under Mentioned, newest first, muted and without stats.
 
 use super::{
     Heading, LINE, ROWS, chat_rail_badge, chat_section_rows, components::render_stat_strip,
 };
 use crate::{
     SheprdWindow,
-    chat::{chats::ChatPane, rail_folds::RailSection},
+    chat::{Surface, chats::ChatPane, rail_folds::RailSection},
     config::corners,
     fonts::StyledFont,
     i18n::fl,
@@ -114,6 +114,58 @@ pub(super) fn github_stats(pr: &CachedPr) -> Vec<RailStat> {
 }
 
 impl SheprdWindow {
+    /// The pull request of the branch the chat's workspace has out, as its
+    /// sidebar row knows it, whether or not the agent touched it.
+    pub(crate) fn chat_own_pull_request(&self, chat: &ChatPane) -> Option<PullRequest> {
+        let (index, id) = match &chat.target.surface {
+            Surface::Herdr => {
+                let snapshot = self.live.snapshot.as_deref()?;
+                let pane = snapshot
+                    .panes
+                    .iter()
+                    .find(|pane| pane.pane_id == chat.target.pane_id)?;
+                (self.selected_endpoint, pane.workspace_id.clone())
+            }
+            Surface::Core(_) | Surface::RemoteCore { .. } => {
+                let tab = match &chat.target.surface {
+                    Surface::RemoteCore { host, terminal } => {
+                        self.core_terminals.tab_of_on(host, terminal)
+                    }
+                    Surface::Core(terminal) => self.core_terminals.tab_of(terminal),
+                    Surface::Herdr => None,
+                }?;
+                let (scope, id) = self.core_terminals.tab_workspace(tab)?;
+                let index = self
+                    .endpoints
+                    .iter()
+                    .position(|endpoint| crate::browser::scope(endpoint) == *scope)?;
+                (index, id.clone())
+            }
+        };
+        let view = self.endpoint_pr_view(index)?;
+        let sessions = self.sessions(index);
+        let workspace = sessions.each().find_map(|session| session.workspace(&id))?;
+        PullRequest::parse(&self.cached_workspace_pr(&view, workspace)?.url)
+    }
+
+    /// Records `pr` as what a lookup found for the branch of the Herdr 1
+    /// workspace holding `pane`.
+    #[cfg(any(test, feature = "mockup"))]
+    pub(crate) fn seed_chat_own_pull_request(&mut self, pane: &str, pr: CachedPr) {
+        let sessions = self.sessions(self.selected_endpoint);
+        let input = self.live.snapshot.as_deref().and_then(|snapshot| {
+            let pane = snapshot.panes.iter().find(|shown| shown.pane_id == pane)?;
+            let workspace = sessions.herdr_1.as_ref()?.workspace(&pane.workspace_id)?;
+            crate::pull_request::session_workspace_input(
+                workspace,
+                &crate::pull_request::Origin::Local,
+            )
+        });
+        if let Some(input) = input {
+            self.seed_pr(input, pr, std::time::Instant::now());
+        }
+    }
+
     /// What the app's pull request lookups, or else the Pull requests
     /// section, know of `pull`.
     pub(crate) fn chat_pull_request_known(&self, pull: &PullRequest, cx: &App) -> Known {
@@ -141,26 +193,30 @@ impl SheprdWindow {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let transcript = chat.session.transcript();
-        let pulls = &transcript.pull_requests;
-        if pulls.is_empty() {
+        let own = self.chat_own_pull_request(chat);
+        let mentioned: Vec<&PullRequest> = chat
+            .session
+            .transcript()
+            .mentioned_pull_requests(own.as_ref())
+            .collect();
+        let count = mentioned.len() + usize::from(own.is_some());
+        if count == 0 {
             return None;
         }
         let theme = &self.theme;
         let hues = super::super::Hues::of(theme);
         let small = self.chat_small_text();
-        let rows = transcript
-            .listed_pull_requests()
+        let mut rows = own
+            .iter()
+            .map(|pull| (pull, true))
+            .chain(mentioned.iter().map(|pull| (*pull, false)))
             .take(ROWS)
             .enumerate()
-            .map(|(index, pull)| {
-                let viewed = pull.only_viewed();
-                let cached = (!viewed)
-                    .then(|| self.menu.pr_cache.by_url(&pull.url))
-                    .flatten();
+            .map(|(index, (pull, own))| {
+                let cached = own.then(|| self.menu.pr_cache.by_url(&pull.url)).flatten();
                 let known = self.chat_pull_request_known(pull, cx);
                 let color = match known.tone {
-                    _ if viewed => theme.muted,
+                    _ if !own => theme.muted,
                     Some(tone) => tone_color(tone, theme),
                     None => theme.subtext(),
                 };
@@ -191,7 +247,7 @@ impl SheprdWindow {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .when(viewed, |label| label.text_color(rgb(color)))
+                            .when(!own, |label| label.text_color(rgb(color)))
                             .child(safe_text(&label, 200)),
                     )
                     .child(chat_rail_badge(
@@ -248,14 +304,24 @@ impl SheprdWindow {
                     .gap(px(4.))
                     .child(title_row)
                     .children(details)
-            });
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
+        if !mentioned.is_empty() {
+            let heading = div()
+                .debug_selector(|| "chat-rail-mentioned".into())
+                .text_size(small * 0.92)
+                .text_color(rgb(theme.muted))
+                .child(fl!("chat-rail-mentioned"));
+            rows.insert(usize::from(own.is_some()), heading.into_any_element());
+        }
         let body = div()
             .debug_selector(|| "chat-pull-requests".into())
             .flex()
             .flex_col()
             .gap(px(8.))
-            .children(rows.collect::<Vec<_>>())
-            .children(self.chat_rail_more(pulls.len()));
+            .children(rows)
+            .children(self.chat_rail_more(count));
         Some(self.render_chat_rail_section(
             chat,
             RailSection::PullRequests,
@@ -263,9 +329,9 @@ impl SheprdWindow {
             Heading {
                 badge_color: rgb(theme.muted),
                 below_header: None,
-                full: chat_section_rows(pulls.len()) * LINE * 2.5,
+                full: chat_section_rows(count) * LINE * 2.5,
                 step: None,
-                summary: pulls.len().to_string(),
+                summary: count.to_string(),
                 title: fl!("chat-rail-pull-requests"),
             },
             body,

@@ -71,11 +71,15 @@ data class Transcript(
         get() = activities.isNotEmpty() || plan.isNotEmpty() || changedFiles.isNotEmpty() || pullRequests.isNotEmpty()
 
     /**
-     * The pull requests as a list shows them, as the desktop rail's: those the
-     * agent worked on, newest first, then those it only read.
+     * The pull requests as the desktop rail lists them: the one of the branch
+     * the chat's workspace has out, whose page is [page], then every other,
+     * newest first, which the chat only mentions.
      */
-    val listedPullRequests: List<ChatPullRequest>
-        get() = pullRequests.asReversed().partition { !it.onlyViewed }.let { (worked, viewed) -> worked + viewed }
+    fun pullRequests(page: String?): Pair<ChatPullRequest?, List<ChatPullRequest>> {
+        val newest = pullRequests.asReversed()
+        val own = page?.let(ChatPullRequest::ofPage) ?: return null to newest
+        return (newest.firstOrNull { it.isSameAs(own) } ?: own) to newest.filterNot { it.isSameAs(own) }
+    }
 
     fun entry(id: Long): Entry? = positionOf(id)?.let { entries[it] }
 
@@ -636,9 +640,6 @@ data class ChatPullRequest(
             return if (parts.size == 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty()) parts[0] to parts[1] else null
         }
 
-    /** Whether the agent read it and did nothing else to it. */
-    val onlyViewed: Boolean get() = actions == listOf(Action.VIEWED)
-
     fun isSameAs(other: ChatPullRequest): Boolean =
         number == other.number && repo.equals(other.repo, ignoreCase = true)
 
@@ -660,5 +661,12 @@ data class ChatPullRequest(
 
     companion object {
         const val LIMIT = 64
+        private val PAGE = Regex("https://github\\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)")
+
+        /** The pull request a page on github.com shows; null for any other address. */
+        fun ofPage(page: String): ChatPullRequest? {
+            val (repo, number) = PAGE.matchEntire(page)?.destructured ?: return null
+            return ChatPullRequest(number = number.toLongOrNull() ?: return null, repo = repo)
+        }
     }
 }

@@ -24,6 +24,15 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
         url = "https://github.com/\(repo)/pull/\(number)"
     }
 
+    /// The pull request a page on github.com shows; nil for any other address.
+    public init?(page: String) {
+        let parts = page.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 7, parts[0] == "https:", parts[1].isEmpty, parts[2] == "github.com",
+              !parts[3].isEmpty, !parts[4].isEmpty, parts[5] == "pull", let number = UInt64(parts[6]), number > 0
+        else { return nil }
+        self.init(repo: "\(parts[3])/\(parts[4])", number: number)
+    }
+
     enum CodingKeys: String, CodingKey { case actions, number, repo, url }
 
     public init(from decoder: Decoder) throws {
@@ -49,9 +58,6 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
         return (String(parts[0]), String(parts[1]))
     }
 
-    /// Whether the agent read it and did nothing else to it.
-    public var onlyViewed: Bool { actions == [.viewed] }
-
     /// Whether `other` is the same pull request: GitHub reads owners and
     /// repositories in any case.
     public func isSame(as other: Self) -> Bool {
@@ -73,11 +79,25 @@ public struct ChatPullRequest: Codable, Hashable, Sendable, Identifiable {
 }
 
 extension Transcript {
-    /// The pull requests as a list shows them, as the desktop rail's: those
-    /// the agent worked on, newest first, then those it only read.
-    public var listedPullRequests: [ChatPullRequest] {
-        let newest = pullRequests.reversed()
-        return newest.filter { !$0.onlyViewed } + newest.filter(\.onlyViewed)
+    /// The pull requests as the desktop rail lists them: the one of the
+    /// branch the chat's workspace has out, whose page is `page`, then every
+    /// other, newest first, which the chat only mentions.
+    public func pullRequests(ownPage page: String?) -> (own: ChatPullRequest?, mentioned: [ChatPullRequest]) {
+        let newest = Array(pullRequests.reversed())
+        guard let own = page.flatMap(ChatPullRequest.init(page:)) else { return (nil, newest) }
+        return (newest.first { $0.isSame(as: own) } ?? own, newest.filter { !$0.isSame(as: own) })
+    }
+
+    /// This transcript with the branch's own pull request, whose page is
+    /// `page`, beside the ones it lists, so counts include it; one that lists
+    /// none is left as it is.
+    public func withPullRequest(ownPage page: String?) -> Transcript {
+        guard !pullRequests.isEmpty, let own = pullRequests(ownPage: page).own,
+              !pullRequests.contains(where: { $0.isSame(as: own) })
+        else { return self }
+        var shown = self
+        shown.pullRequests.append(own)
+        return shown
     }
 
     /// Adds `pull`, or the actions it does not have yet to the one already

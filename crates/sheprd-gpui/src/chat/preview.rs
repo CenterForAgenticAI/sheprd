@@ -695,7 +695,7 @@ fn install(
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
-        pull_requests::seed(&mut view.menu.pr_cache);
+        pull_requests::seed(view, PANE);
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("rail-panels") {

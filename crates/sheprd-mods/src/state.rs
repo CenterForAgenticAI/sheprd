@@ -129,6 +129,7 @@ pub struct ChatGreptileFinding {
 pub struct ChatLabels {
     pub plan: String,
     pub pull_requests: String,
+    pub mentioned: String,
     pub subagents: String,
     pub shells: String,
     pub monitors: String,
@@ -197,6 +198,8 @@ pub struct ChatPullRequest {
     pub url: String,
     /// Optional theme tone (`success`, `accent`, `attention`, `muted`).
     pub tone: Option<String>,
+    /// Not the one of the branch the chat's checkout has out.
+    pub mentioned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,6 +414,7 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
             row.raw_set("repo", pr.repo.as_str())?;
             row.raw_set("url", pr.url.as_str())?;
             row.raw_set("tone", pr.tone.as_deref())?;
+            row.raw_set("mentioned", pr.mentioned)?;
             Ok(frozen(row))
         })?,
     )?;
@@ -455,6 +459,7 @@ fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     table.raw_set("plan", labels.plan.as_str())?;
     table.raw_set("pull_requests", labels.pull_requests.as_str())?;
+    table.raw_set("mentioned", labels.mentioned.as_str())?;
     table.raw_set("subagents", labels.subagents.as_str())?;
     table.raw_set("shells", labels.shells.as_str())?;
     table.raw_set("monitors", labels.monitors.as_str())?;
