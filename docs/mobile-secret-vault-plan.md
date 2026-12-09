@@ -37,7 +37,7 @@ confirmation before their phase starts.
 | Encryption at rest | One random 256-bit vault key per phone. The values are sealed with AES-256-GCM, each with its own nonce and its record's id and name as associated data. The values are sealed in software, so one unlock opens any number of them. iOS: the vault key is a Keychain item, `WhenPasscodeSetThisDeviceOnly`, app-only (`group: nil`, so extensions and widgets cannot read it), with `SecAccessControl` `.biometryCurrentSet`; the Keychain releases its bytes to the app after the biometric, and the app holds them in memory for that one action. It is a Keychain item, not a Secure Enclave key: the Keychain encrypts it under device-bound keys and never restores it elsewhere, but the app does read the bytes. Android: the vault key is stored wrapped (AES-GCM) by an AndroidKeyStore AES key with `setUserAuthenticationRequired(true)`, `BIOMETRIC_STRONG`, auth per use, `setInvalidatedByBiometricEnrollment(true)`, and StrongBox when present. One `BiometricPrompt` with a `CryptoObject` authorizes the one decryption that unwraps the vault key; the values are then opened in software and the unwrapped key is zeroed after the action. The wrapping key itself never leaves the Keystore. **Biometrics only, no passcode fallback** (Decided): unlocking needs something the person is or holds, never a typed secret alone. A phone with no enrolled biometric cannot open a vault; the app says so and offers enrollment. Desktops add hardware keys (Unlocking a desktop vault). |
 | Unlock | One biometric prompt per user action, never per secret: answering a request, a deploy's secret step, or "update everywhere" reads every value it needs with the vault key read once, under one evaluated `LAContext` (iOS) or one `CryptoObject` decryption that unwraps it (Android), then opened in software. Viewing a value in the app needs its own prompt and auto-hides after 30 seconds. |
 | Metadata | Names, labels, scopes, and the delivery record are kept apart from the values, encrypted under an ordinary device-bound key with no biometric gate, so the vault lists, matches requests, and shows where things went without a prompt. No value is ever in metadata. |
-| Sync between devices | Through the fleet (Syncing between devices). Each member phone and computer publishes a vault key-agreement key in its fleet self-record; a change is sealed to every member that opted in and carried through member daemons as an opaque blob. iCloud Keychain does not carry the live vault: synchronizable items cannot hold a biometric access control or `ThisDeviceOnly`, and it does not reach Android or Linux. |
+| Sync between devices | Through the fleet (Syncing between devices). Each member phone and computer publishes an X-Wing (X25519 + ML-KEM-768) vault recipient key in its fleet self-record; a change carries its values opened and is sealed to every member that opted in, which seals them again under its own key and carried through member daemons as an opaque blob. iCloud Keychain does not carry the live vault: synchronizable items cannot hold a biometric access control or `ThisDeviceOnly`, and it does not reach Android or Linux. |
 | Backup | A recovery copy sealed under a recovery passphrase. A small header lives in iCloud Keychain (Apple) or Block Store (Android); the sealed bulk, which may be large, lives in the app's private CloudKit database or Google Drive app data folder (Backup and recovery). The passphrase means the cloud account alone, or its recovery flow, does not open it. |
 | Desktops | Sheprd on a computer holds a vault too, with the same records, scopes, deliveries, audit, and sync (Desktop vault). |
 | Delivery channel | Only the paired channel to a computer's `sheprd-remote-control`, after its session check, inside TLS to the daemon's own CA or the Noise tunnel. Never cloud-init `user_data`, push, Live Activities, the clipboard, or a chat message. |
@@ -66,6 +66,7 @@ block stays in the transcript), in receipts, and in pushes.
 | A thief who knows the passcode | Open the app. | Open the vault: `.biometryCurrentSet` and `BIOMETRIC_STRONG` have no passcode fallback, and enrolling their own face or finger invalidates the key, which deletes the vault. This is the stolen-phone pattern iOS Stolen Device Protection targets. |
 | Device backups | | A device backup holds sealed values whose vault key is not in it: the iOS Keychain item is `ThisDeviceOnly`, and the Android key is wrapped by a Keystore key that never leaves the device, so they cannot be read; a restore to a new phone starts with an empty vault until recovery or sync fills it. |
 | Someone in the person's Apple or Google account | Download the recovery copy. | Open it without the recovery passphrase. Argon2id makes guessing a strong passphrase impractical; the app refuses weak ones. |
+| A compromised fleet member that stays in the fleet | Write updates for what it may write: delivery records for a headless computer; entries in its scope for a desktop vault. | Write entries outside its scope, jump ahead with a huge version, or delete and roll back values unnoticed: versions name their parent, deletions and rollbacks from another device need a tap on each phone, and every change shows who made it (Syncing between devices). |
 | A fleet member that is removed | Keep what it already received. | Receive later changes: removal drops it from every seal at once, and its key is never used again (`docs/relay-plan.md`, Fleet). |
 
 What the design cannot do, said plainly in the app:
@@ -123,8 +124,10 @@ One record per secret, on the phone:
 
 ### Format, version 1
 
-Every platform reads and writes the same format, so sync and backup can
-move records unchanged. Vectors live in
+Every platform reads and writes the same format. A sealed value opens only
+on the device that sealed it: sync and backup carry values opened during
+an approved action, inside their own seal, and the receiver seals them
+again under its own key (Syncing between devices). Vectors live in
 `ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/vault/v1.json`,
 and the iOS and Android tests both check them.
 
@@ -307,48 +310,95 @@ and computers, each with its own keys, and already carries signed
 operations between them through member daemons. The vault rides on it
 rather than on a new service.
 
-- **Keys.** Each member that turns on **Receive the vault** makes an
-  X25519 vault key on the device (iOS and macOS Keychain under the same
-  biometric access control as the vault key; Android Keystore-wrapped) and
-  publishes its public half in its fleet self-record. Adding the field to
-  the self-record is a fleet format change and needs the version-gated
-  rollout older state decoders require.
-- **Updates.** A change to an entry (value, metadata, scope, a delivery,
-  or a deletion as a tombstone) becomes an update with the entry id and a
-  version `(counter, member id)`. A fresh content key seals it in 64 KiB
-  segments (`XChaCha20-Poly1305` STREAM), so large entries and full
-  snapshots stream instead of sitting whole in memory. The content key is
-  sealed once per recipient with HPKE in auth mode, using the hybrid
-  X25519 + ML-KEM-768 KEM (X-Wing), as the tunnel is hybrid: these blobs
-  wait at rest on daemons, the exact target of "record now, decrypt
-  later". Each recipient knows which member wrote it, and nothing else can
-  open it. Names are inside the seal.
+- **Values move opened, inside the update's seal.** A record's `sealed`
+  value is under the device's own vault key, which no other device has.
+  So a sender opens each value it sends, during an action the person
+  approved with the biometric, and puts the plain value inside the
+  update's seal. The receiver opens the update and seals the value under
+  its own vault key before storing it. Nothing is ever stored under
+  another device's key.
+- **Recipient keys.** Each member that turns on **Receive the vault**
+  makes a vault recipient key pair on the device: X-Wing, which is an
+  X25519 key and an ML-KEM-768 key together. Its private half is kept
+  sealed under the member's own vault key, so opening incoming updates
+  needs the same biometric. Its public half (1,216 bytes) goes in the
+  member's fleet self-record. Adding that field is a fleet format change
+  and needs the version-gated rollout older state decoders require.
+- **Updates.** There are two kinds, merged separately:
+  - an **entry update** (value, label, note, scope, or a deletion as a
+    tombstone), with the entry id and a version;
+  - a **delivery record** (entry id, computer, target, destination, the
+    daemon's generation, and whether it was written or removed), keyed by
+    its location and merged as a set. Two phones that sent the same secret
+    to different computers before syncing both keep both locations; a
+    removal is its own record with the generation it removed, so neither
+    side silently forgets a copy. "Update everywhere" and "remove
+    everywhere" walk the merged set.
+- **Sealing.** A fresh content key seals each update in 64 KiB segments
+  (`XChaCha20-Poly1305` STREAM), so large entries and full snapshots
+  stream instead of sitting whole in memory. The content key is sealed
+  once per recipient with HPKE in auth mode using X-Wing, as the tunnel is
+  hybrid: these blobs wait at rest on daemons, the exact target of
+  "record now, decrypt later". Each recipient knows which member wrote
+  it, and nothing else can open it. Names are inside the seal.
 - **Who receives what.** Phones receive every entry. A computer receives
   only entries whose scope includes it (Scoping, Decided), so a
   scoped-out secret never reaches its disk, sealed or not. A scope change
   sends the entry to computers it now covers and a tombstone to those it
-  no longer does. If per-computer filtering proves too costly in phase 4,
-  the fallback is the whole vault on every opted-in computer, with scope
-  enforced only when offering.
+  no longer does. There is no whole-vault fallback: it would let any
+  compromised computer read entries scoped away from it.
 - **Always on.** Every change syncs automatically to every opted-in
   member; there is no per-entry "this device only" (Decided).
 - **Carrying.** The writer posts sealed updates to any member daemon it
   reaches (`POST /api/v2/vault/sync`); daemons keep them per recipient in
   `STATE_DIR/vault/outbox` (bounded: 64 MiB and 30 days per recipient,
-  enough for a full snapshot at the vault's size cap) and
-  pass them on the way fleet operations already travel. A recipient pulls
-  from whichever daemon it reaches. Daemons see sender, recipient, count,
-  and size; never names or values.
-- **Applying.** Updates wait sealed until the recipient next unlocks its
-  vault, then apply in version order; the highest version wins per entry,
-  and a tombstone beats an older value. An update from a member no longer
-  in the fleet is dropped unopened.
-- **Removal.** A removed member drops out of every later seal at once, and
-  its queued updates are deleted. What it already received stays with it,
-  so its entries are flagged for rotation (Lost phone).
-- **First sync.** A new member that turns on Receive the vault gets a full
-  snapshot from the next member that unlocks, after a confirmation there
-  naming the new device.
+  enough for a full snapshot at the vault's size cap) and pass them on
+  the way fleet operations already travel. Each update carries the
+  writer's sequence number for that recipient. A recipient pulls from
+  whichever daemon it reaches. Daemons see sender, recipient, sequence,
+  count, and size; never names or values.
+
+### Applying, and what a bad member can do
+
+- **Versions.** An entry update names the version it replaces as well as
+  its own: `(counter, member id)`, with the counter exactly one more than
+  the replaced version's. It applies only on top of the version it
+  names; a concurrent pair is settled by the higher member id, and the
+  loser is kept in the entry's history, not dropped silently. A member
+  cannot jump ahead with a huge counter, because nothing accepts an
+  update whose parent it has not seen.
+- **Who may write what.** Phones and desktop vaults, which have a vault
+  UI behind the biometric, may write entries. A headless computer, such as
+  a cloud VM, writes only delivery records for its own daemon, never an
+  entry, a scope, or a tombstone. A desktop may write only entries whose
+  scope includes it.
+- **Visible changes.** Every applied change shows on phones with the
+  device that made it. A deletion, or a value set back to one this device
+  held before, from any device other than this one asks for a tap on
+  each phone before it applies there.
+- **A member found bad** is removed from the fleet. Its later updates are
+  dropped unopened, and phones offer to undo every change it made, from
+  the entries' history, then flag those entries for rotation.
+
+### Gaps, returning members, and new devices
+
+- **Gaps.** A recipient tracks each writer's sequence. A gap, or an
+  outbox that expired updates while the member was away for more than 30
+  days, makes it ask for a **resync**: a full snapshot of what it is
+  entitled to, as for a new member. Tombstones are kept for a year, longer
+  than any outbox, so an old copy that returns cannot bring a deleted
+  entry back; a member away for longer than a year discards its vault and
+  resyncs.
+- **Full copies.** A snapshot comes only from a member that holds
+  everything the receiver is entitled to: a phone, for a phone; a phone,
+  or a desktop whose scope covers it, for a computer. The snapshot ends
+  with a manifest (sealed with the rest) listing every entry id and
+  version the receiver should have, and the receiver checks it. When no
+  such member is reachable, it gathers partial snapshots from several
+  members until the manifest is complete, says "N of M secrets" until
+  then, and offers the backup when that cannot finish.
+- **Approval.** Any snapshot is sent after a confirmation, with the
+  biometric, on the sending device, naming the receiving one.
 
 Mixed households work: an iPhone, an Android phone, a Mac, and a Linux
 VM all share one vault this way.
@@ -358,11 +408,13 @@ VM all share one vault this way.
 For a person with one phone, or whose devices are all lost at once:
 
 - A random backup key seals a full copy of the vault
-  (`XChaCha20-Poly1305`). The backup key is wrapped under a recovery
-  passphrase through Argon2id (memory-hard, parameters stored with the
-  blob) and kept with the copy. The device also keeps the backup key
-  inside its vault, so every change re-seals the copy without asking for
-  the passphrase.
+  (`XChaCha20-Poly1305`): the values opened during the approved change
+  that triggers the backup, never values still under the device's own
+  vault key, which a restored device could not open. The backup key is
+  wrapped under a recovery passphrase through Argon2id (memory-hard,
+  parameters stored with the blob) and kept with the copy. The device
+  also keeps the backup key inside its vault, so every change re-seals
+  the copy without asking for the passphrase.
 - **Large by design** (Decided). An entry holds up to 64 KiB
   (`sheprd_credentials::LIMIT`), and a vault up to 1,000 entries, so a
   backup can reach tens of MiB: SSH keys, certificates, kubeconfigs. The
@@ -389,7 +441,8 @@ For a person with one phone, or whose devices are all lost at once:
   a prompt to save it in a password manager). Chosen passphrases are
   allowed only above a strength floor. It is never stored by Sheprd.
 - **Restore:** a new device that finds a copy asks for the passphrase,
-  then rebuilds the vault under its own device-bound, biometric key. The
+  opens each value, and seals it again under its own device-bound,
+  biometric vault key. The
   restored device carries the flags of the old one.
 - Changing the passphrase rewraps the backup key; turning backup off
   deletes the copy from the cloud store.
@@ -535,10 +588,16 @@ answer.
 - Backup: the header in iCloud Keychain and Block Store, the chunked bulk
   in CloudKit and Drive app data, under a recovery passphrase; restore on
   a new device.
-- Tests: an update opens only for its recipients; a scoped-out computer
-  never receives an entry; version order and tombstones; a removed
-  member's updates are dropped unopened; outbox bounds; backup round trip,
-  wrong passphrase, and Argon2id parameters read from the blob.
+- Tests: an update opens only for its recipients, and a received value
+  is stored under the receiver's own key; a scoped-out computer never
+  receives an entry; an update whose parent is unknown or whose counter
+  skips is refused; a headless computer's entry update is refused;
+  concurrent delivery records to two computers both survive the merge;
+  a sequence gap and an expired outbox lead to a resync; a tombstone
+  outlives the outbox; a snapshot's manifest catches a missing entry; a
+  removed member's updates are dropped unopened; outbox bounds; backup
+  round trip with values re-sealed on restore, wrong passphrase, and
+  Argon2id parameters read from the blob.
 
 ### 5. Desktop vault
 
@@ -583,8 +642,9 @@ The owner's answers, in two rounds:
    (Desktop vault).
 8. **Windows unlocks with Windows Hello**, the platform's own protected
    path.
-9. **Computers receive only the entries scoped to them**, with the whole
-   vault as the fallback if that proves too hard.
+9. **Computers receive only the entries scoped to them.** The whole-vault
+   fallback the owner allowed was dropped in review: it would let a
+   compromised computer read secrets scoped away from it.
 10. **Sync is automatic**, with no "this device only" flag.
 11. **No leases for now** (Later).
 12. **Limits are enough**: 64 KiB per entry, 1,000 entries per vault.
