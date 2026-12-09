@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.sheprd.model.AgentChoice
+import org.sheprd.remote.net.RemoteStatusException
 
 class WorkspaceLauncherTests {
     private val agents = listOf("agy", "claude", "codex", "pi").map { AgentChoice(id = it, name = it) }
@@ -56,5 +57,21 @@ class WorktreeDeletionTests {
         assertEquals("Discard Changes and Delete", dirty.action)
         assertTrue(dirty.consequence.startsWith("Its 3 uncommitted changes are lost"))
         assertTrue(WorktreeDeletion(1).consequence.startsWith("Its uncommitted change is lost"))
+    }
+
+    @Test
+    fun offersDiscardOnlyAfterAConflictThatKeptChanges() {
+        val conflict = RemoteStatusException(409, "The worktree has uncommitted changes")
+        assertTrue(WorktreeDeletion.isConflict(conflict, discarded = false))
+        assertFalse(WorktreeDeletion.isConflict(conflict, discarded = true))
+        assertFalse(WorktreeDeletion.isConflict(RemoteStatusException(400, "Main checkout"), discarded = false))
+        assertFalse(WorktreeDeletion.isConflict(IllegalStateException("offline"), discarded = false))
+    }
+
+    @Test
+    fun showsTheRefusalBeforeTheDiscardWarning() {
+        val retry = WorktreeDeletion(2, refusal = "The worktree has uncommitted changes")
+        assertTrue(retry.discards)
+        assertTrue(retry.consequence.startsWith("The worktree has uncommitted changes\n\nIts 2 uncommitted changes are lost"))
     }
 }

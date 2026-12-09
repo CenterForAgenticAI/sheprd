@@ -142,6 +142,7 @@ fun WorkspaceDetailScreen(
     var newName by remember { mutableStateOf("") }
     var confirmingClose by remember { mutableStateOf(false) }
     var confirmingDelete by remember { mutableStateOf(false) }
+    var deleteRefusal by remember { mutableStateOf<String?>(null) }
     var starting by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -399,22 +400,38 @@ fun WorkspaceDetailScreen(
     }
 
     if (confirmingDelete) {
-        val deletion = WorktreeDeletion(changedCount ?: 0)
+        val deletion = WorktreeDeletion(changedCount ?: 0, refusal = deleteRefusal)
         AlertDialog(
-            onDismissRequest = { confirmingDelete = false },
+            onDismissRequest = { confirmingDelete = false; deleteRefusal = null },
             title = { Text(deletion.question) },
             text = { Text(deletion.consequence) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingDelete = false
+                    deleteRefusal = null
                     scope.launch {
                         fleet.removeWorktree(key.device, key.workspace, discard = deletion.discards)
                             .onSuccess { onBack() }
-                            .onFailure { error = it.message }
+                            .onFailure { failure ->
+                                // Changes made since the phone counted them are a conflict (409):
+                                // recount and offer to discard them, as iOS does.
+                                val recount = if (WorktreeDeletion.isConflict(failure, deletion.discards)) {
+                                    fleet.loadChanges(key.device, key.workspace, ChangeScope.UNCOMMITTED).getOrNull()?.total
+                                } else {
+                                    null
+                                }
+                                if (recount != null && recount > 0) {
+                                    changedCount = recount
+                                    deleteRefusal = failure.message
+                                    confirmingDelete = true
+                                } else {
+                                    error = failure.message
+                                }
+                            }
                     }
                 }) { Text(deletion.action, color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { confirmingDelete = false; deleteRefusal = null }) { Text("Cancel") } },
         )
     }
 }

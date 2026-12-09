@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.sheprd.model.AgentChoice
 import org.sheprd.model.Home
+import org.sheprd.remote.net.RemoteStatusException
 import org.sheprd.remote.ui.components.AgentBadgeIcon
 
 /** The tab id the launcher uses for the terminal while it starts. */
@@ -70,16 +71,31 @@ internal data class LauncherAgents(val recent: AgentChoice?, val others: List<Ag
     val unpreviewed: Int get() = others.size - preview.size
 }
 
-/** Deleting a linked worktree, with its [changes] uncommitted files discarded when there are any. */
-internal data class WorktreeDeletion(val changes: Int) {
+/**
+ * Deleting a linked worktree, with its [changes] uncommitted files discarded when there are any,
+ * and the computer's [refusal] when it turned down a delete that did not discard them.
+ */
+internal data class WorktreeDeletion(val changes: Int, val refusal: String? = null) {
     val discards: Boolean get() = changes > 0
     val question: String get() = if (discards) "Delete this worktree and its changes?" else "Delete this worktree?"
     val action: String get() = if (discards) "Discard Changes and Delete" else "Delete"
-    val consequence: String get() = when {
-        changes == 1 -> "Its uncommitted change is lost and cannot be recovered. "
-        changes > 1 -> "Its $changes uncommitted changes are lost and cannot be recovered. "
-        else -> ""
-    } + "Its checkout is removed from the computer and the workspace closes, ending its tabs. Its branch stays."
+    val consequence: String get() = listOfNotNull(
+        when {
+            changes == 1 -> "Its uncommitted change is lost and cannot be recovered."
+            changes > 1 -> "Its $changes uncommitted changes are lost and cannot be recovered."
+            else -> null
+        },
+        "Its checkout is removed from the computer and the workspace closes, ending its tabs. Its branch stays.",
+    ).joinToString(" ").let { effect -> refusal?.takeIf { it.isNotBlank() }?.let { "$it\n\n$effect" } ?: effect }
+
+    companion object {
+        /**
+         * Whether a delete that kept changes was refused for changes made since they were counted
+         * (409); an archive script or a main checkout is refused too, but discarding would not help.
+         */
+        fun isConflict(failure: Throwable, discarded: Boolean): Boolean =
+            !discarded && (failure as? RemoteStatusException)?.statusCode == 409
+    }
 }
 
 private val GroupShape = RoundedCornerShape(20.dp)
