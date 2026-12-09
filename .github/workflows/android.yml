@@ -119,6 +119,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: android
+    outputs:
+      signed: ${{ steps.build.outputs.signed }}
+      aab_name: ${{ steps.build.outputs.aab_name }}
+      version: ${{ steps.build.outputs.version }}
+      play_version_code: ${{ steps.build.outputs.play_version_code }}
+      short_sha: ${{ steps.build.outputs.short_sha }}
     permissions:
       attestations: write
       contents: write
@@ -215,7 +221,7 @@ jobs:
             echo "fcm_configured=$gs_injected"
             echo "apk_name=$(basename "$apk_out")"
             if [[ "$signed" == true ]]; then
-              echo "aab_path=$aab_out"
+              echo "aab_name=$(basename "$aab_out")"
             fi
           } >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -276,25 +282,48 @@ jobs:
             --notes-file "$notes" \
             dist/*
           gh release edit "$tag" --draft=false
-      # Dev builds reach Play internal testers (auto-update, data kept) on
-      # every main push. The bundle is the exact signed AAB attached to the
-      # GitHub prerelease, with Play versionCode = run number; production is
-      # this same bundle promoted in Play Console. Forks, pull requests, and
-      # unsigned runs never reach this job's secrets or skip with a notice.
-      # It runs after the GitHub prerelease so a Play outage or rejection
-      # still fails the job visibly without withholding the signed files.
+
+  # Dev builds reach Play internal testers (auto-update, data kept) on every
+  # main push. The bundle is the exact signed AAB the publish job attached to
+  # the GitHub prerelease, with Play versionCode = run number; production is
+  # this same bundle promoted in Play Console. As its own job, a Play outage
+  # or rejection never withholds the GitHub prerelease, and "Re-run failed
+  # jobs" retries only this upload with the already-published bundle. Forks
+  # and pull requests never reach the android environment's secrets, and
+  # runs without signing or Play secrets skip with a notice.
+  play-internal:
+    name: Google Play internal testing upload
+    needs: publish
+    if: >-
+      (github.repository == 'sheprd-labs/sheprd' || github.repository == 'penso/herdr-gpui') &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: android
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.publish.outputs.signed == 'true'
+        with:
+          name: android-release
+          path: dist
       - name: Upload Play bundle to Google Play internal testing
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          SIGNED: ${{ steps.build.outputs.signed }}
-          AAB_PATH: ${{ steps.build.outputs.aab_path }}
-          VERSION: ${{ steps.build.outputs.version }}
-          PLAY_VERSION_CODE: ${{ steps.build.outputs.play_version_code }}
-          SHORT_SHA: ${{ steps.build.outputs.short_sha }}
+          SIGNED: ${{ needs.publish.outputs.signed }}
+          AAB_NAME: ${{ needs.publish.outputs.aab_name }}
+          VERSION: ${{ needs.publish.outputs.version }}
+          PLAY_VERSION_CODE: ${{ needs.publish.outputs.play_version_code }}
+          SHORT_SHA: ${{ needs.publish.outputs.short_sha }}
         run: |
           set -euo pipefail
           set +x
-          if [[ "$SIGNED" != true || -z "$AAB_PATH" ]]; then
+          if [[ "$SIGNED" != true || -z "$AAB_NAME" ]]; then
             echo "::notice::Skipping Google Play upload: ANDROID_KEYSTORE_* signing secrets are not set."
             exit 0
           fi
@@ -302,9 +331,12 @@ jobs:
             echo "::notice::Skipping Google Play upload: PLAY_SERVICE_ACCOUNT_JSON is not set in the android environment."
             exit 0
           fi
+          aab="dist/$AAB_NAME"
+          # Upload only the bundle whose checksum the prerelease published.
+          (cd dist && grep -F "  $AAB_NAME" SHA256SUMS | sha256sum --check --strict)
           # Check the bundle actually uploaded, not only the merged manifest.
           bundle_manifest="$RUNNER_TEMP/play-bundle-manifest.pb"
-          unzip -p "$AAB_PATH" base/manifest/AndroidManifest.xml > "$bundle_manifest"
+          unzip -p "$aab" base/manifest/AndroidManifest.xml > "$bundle_manifest"
           test -s "$bundle_manifest"
           if grep -aq "REQUEST_INSTALL_PACKAGES" "$bundle_manifest"; then
             echo "::error::Play bundle must not declare REQUEST_INSTALL_PACKAGES"
@@ -312,7 +344,7 @@ jobs:
           fi
           python3 -I android/tools/play_upload.py \
             --package org.sheprd.remote \
-            --aab "$AAB_PATH" \
+            --aab "$aab" \
             --version-code "$PLAY_VERSION_CODE" \
             --track internal \
             --release-name "$VERSION" \
