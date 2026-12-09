@@ -175,22 +175,26 @@ fn plan(fleet: &Fleet) -> Option<Plan> {
     })
 }
 
-/// Whom this computer syncs now, given `plan`, what it last synced, which
-/// peers it backs off from or runs a session with, and whether its anchor
-/// refresh is due; and its anchor.
+/// Whom this computer syncs now, given `plan`, what it last synced, the
+/// peers it can `reach` (it is not backing off from them) and those `idle`
+/// (no session with them runs), and whether its anchor refresh is due; and
+/// its anchor. The anchor is chosen by reach alone: a healthy anchor in a
+/// slow session stays the anchor.
 fn targets(
     me: MemberId,
     plan: &Plan,
     shared: &Shared,
-    available: impl Fn(&MemberId) -> bool,
+    reach: impl Fn(&MemberId) -> bool,
+    idle: impl Fn(&MemberId) -> bool,
     refresh: bool,
     now: Instant,
 ) -> (Option<MemberId>, Vec<MemberId>) {
     let ranked = exchange::rank(plan.fleet, plan.peers.keys().copied().chain([me]));
+    let available = |member: &MemberId| reach(member) && idle(member);
     let anchor = ranked
         .iter()
         .copied()
-        .find(|member| *member == me || available(member));
+        .find(|member| *member == me || reach(member));
     // A member with a session open is kept current by it.
     let owed = |member: &MemberId| {
         !shared.streams.contains_key(member) && shared.synced.get(member) != Some(&plan.digest)
@@ -265,13 +269,12 @@ pub(crate) async fn run(fleet: Arc<Fleet>) {
             continue;
         };
         let now = Instant::now();
-        let available = |member: &MemberId| {
-            !busy.contains(member) && backoff.due(&Holder::Member(*member), now)
-        };
+        let reach = |member: &MemberId| backoff.due(&Holder::Member(*member), now);
+        let idle = |member: &MemberId| !busy.contains(member);
         let due = refreshed.is_none_or(|at| now.duration_since(at) >= refresh);
         let (anchor, targets) = {
             let mut shared = fleet.peers.shared();
-            let (anchor, targets) = targets(fleet.me(), &plan, &shared, available, due, now);
+            let (anchor, targets) = targets(fleet.me(), &plan, &shared, reach, idle, due, now);
             if shared.anchor != anchor {
                 tracing::debug!(anchor = ?anchor.map(|anchor| anchor.short()), "the fleet's anchor here changed");
                 shared.anchor = anchor;
@@ -417,11 +420,10 @@ async fn dial(fleet: &Arc<Fleet>, serving: FleetId, peer: MemberId, record: &Rec
         return false;
     }
     let theirs = match read(io).await {
-        // Already alike.
-        Ok(Message::Done { .. }) => {
-            if let Some(digest) = with_log(fleet, serving, |log| exchange::digest(log.heads())) {
-                fleet.peers.synced(peer, digest);
-            }
+        // Already alike: it holds what it says, which this side's `Hello`
+        // named.
+        Ok(Message::Done { digest }) => {
+            fleet.peers.synced(peer, digest);
             drop(connection);
             return true;
         }
@@ -439,12 +441,17 @@ async fn dial(fleet: &Arc<Fleet>, serving: FleetId, peer: MemberId, record: &Rec
             return false;
         }
     }
-    let Ok(Message::Done { .. }) = read(io).await else {
+    let Ok(Message::Done { digest: theirs }) = read(io).await else {
         return false;
     };
-    if let Some(digest) = with_log(fleet, serving, |log| exchange::digest(log.heads())) {
-        fleet.peers.synced(peer, digest);
-    }
+    // What the peer says it holds, not what this side holds now: a change
+    // made here since the frames were built stays owed to it.
+    fleet.peers.synced(peer, theirs);
+    // And what this side holds, for the peer to keep the same way.
+    let Some(mine) = with_log(fleet, serving, |log| exchange::digest(log.heads())) else {
+        return false;
+    };
+    let _ = write(io, &Message::Done { digest: mine }).await;
     drop(connection);
     true
 }
@@ -510,7 +517,11 @@ async fn answer(
     if write(io, &Message::Done { digest: now }).await.is_err() {
         return;
     }
-    fleet.peers.synced(member, now);
+    // What the dialer says it holds once it took this side's frames; a
+    // dialer that does not say leaves itself owed.
+    if let Ok(Message::Done { digest: theirs }) = read(io).await {
+        fleet.peers.synced(member, theirs);
+    }
     if now != mine {
         let mut shared = fleet.peers.shared();
         // Handed a change by a member that ranks this one as anchor: pass
@@ -546,10 +557,10 @@ fn checkpoint_for(inner: &super::Inner, log: &Log, locators: &[OpId]) -> Option<
 }
 
 /// Reads a `Checkpoint`, when one comes, and `Ops` frames up to the last
-/// one, and takes them into `serving`: whether they all arrived and were
+/// one, taking each into `serving` as it arrives, so what is held at once
+/// is one frame however long the log: whether they all arrived and were
 /// kept.
 async fn take(fleet: &Arc<Fleet>, serving: FleetId, io: &mut (impl AsyncRead + Unpin)) -> bool {
-    let mut ops = Vec::new();
     let mut checkpoint = None;
     for round in 0..=MAX_BATCHES {
         let (batch, last) = match read(io).await {
@@ -563,29 +574,34 @@ async fn take(fleet: &Arc<Fleet>, serving: FleetId, io: &mut (impl AsyncRead + U
             }
             _ => return false,
         };
-        for op in batch {
-            let Ok(op) = Op::decode(&op) else {
+        let Ok(ops) = batch
+            .iter()
+            .map(|op| Op::decode(op))
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return false;
+        };
+        // The checkpoint goes with the first frame after it.
+        let checkpoint = checkpoint.take();
+        if !ops.is_empty() || checkpoint.is_some() {
+            let taking = fleet.clone();
+            let kept = tokio::task::spawn_blocking(move || {
+                taking
+                    .receive_in(serving, checkpoint, ops, crate::web::now_ms())
+                    .inspect_err(
+                        |error| tracing::warn!(%error, "could not keep what another member synced"),
+                    )
+                    .is_ok()
+            })
+            .await
+            .unwrap_or(false);
+            if !kept {
                 return false;
-            };
-            ops.push(op);
+            }
         }
-        if !last {
-            continue;
-        }
-        if ops.is_empty() && checkpoint.is_none() {
+        if last {
             return true;
         }
-        let taking = fleet.clone();
-        return tokio::task::spawn_blocking(move || {
-            taking
-                .receive_in(serving, checkpoint, ops, crate::web::now_ms())
-                .inspect_err(
-                    |error| tracing::warn!(%error, "could not keep what another member synced"),
-                )
-                .is_ok()
-        })
-        .await
-        .unwrap_or(false);
     }
     false
 }

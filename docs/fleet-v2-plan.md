@@ -55,10 +55,15 @@ A session opens as a removal exchange does, with the purpose byte `sync`
    reach sends `Checkpoint` first: the snapshot and its proofs, as
    `fleet apply` carries them (`sync::Checkpoint`).
 3. The dialer takes them, then sends what the listener lacks the same way.
-4. The listener takes them and answers `Done` with its digest.
+4. The listener takes them and answers `Done` with its digest, and the
+   dialer answers `Done` with its own. Each side keeps the digest the other
+   confirmed, never its own, so a change made during the exchange stays
+   owed. Frames are taken as they arrive, and an exchange carries the
+   largest log a daemon holds. `Hello` and `Done` read past bytes a later
+   build adds after their fields.
 
-Both sides remember each peer's digest, so a peer already holding a change
-is not dialed for it.
+Both sides remember the digest each peer confirmed, so a peer already
+holding a change is not dialed for it.
 
 **Who dials whom.** Each daemon ranks the live computer members that have a
 host record. Its anchor is the first one not backing off after failures.
@@ -70,7 +75,8 @@ host record. Its anchor is the first one not backing off after failures.
 - Every member syncs with its anchor every 10 minutes, spread per member,
   so a change missed while away arrives and a dead anchor is noticed.
 - Failures back off from 5 seconds to 10 minutes, with jitter, as removals
-  do; at most 8 sessions run each way.
+  do; at most 8 sessions run each way. The anchor is chosen by backoff
+  alone: a session still running with it never moves it.
 
 So one change across 20 computers is 1 session to the anchor and 19 from
 it, on tunnels through the relays, with or without Sheprd running.

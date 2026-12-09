@@ -36,7 +36,7 @@ pub(super) fn plain_host(seed: u8) -> HostIntro {
 /// Fills `node`'s in-memory log directly up to `target_ops` counted ops
 /// (without triggering `Fleet::sign`'s auto-checkpoint) so tests can exercise
 /// recovery from a legacy full log.
-fn fill_log_to(node: &Node, target_ops: usize, now: u64) {
+pub(super) fn fill_log_to(node: &Node, target_ops: usize, now: u64) {
     let mut inner = node.fleet.inner();
     let log = inner.log.as_mut().unwrap();
     let me = node.fleet.me();
