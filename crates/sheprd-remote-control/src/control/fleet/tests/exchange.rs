@@ -88,7 +88,12 @@ fn frames_out_of_bounds_are_refused() {
         locators: vec![OpId([0; 32]); sync::MAX_LOCATORS],
     };
     assert_eq!(full.encode(), Err(Error::Bounds));
-    let mut trailing = Message::Done { digest: [0; 32] }.encode().unwrap();
+    let mut trailing = Message::Ops {
+        ops: Vec::new(),
+        last: true,
+    }
+    .encode()
+    .unwrap();
     trailing.push(0);
     assert_eq!(Message::decode(&trailing), Err(Error::Encoding));
     let mut unsure = Message::Ops {
@@ -252,4 +257,19 @@ fn every_member_ranks_the_anchor_alike_and_a_leaver_moves_no_one_ahead() {
     assert_eq!(after[3..], ranked[4..]);
     // Another fleet ranks the same computers another way.
     assert_ne!(rank(FleetId([5; 32]), members), ranked);
+}
+
+#[test]
+fn hello_and_done_read_past_fields_a_later_build_adds() {
+    let hello = Message::Hello {
+        digest: [7; 32],
+        level: 1,
+        locators: vec![OpId([1; 32])],
+    };
+    let done = Message::Done { digest: [9; 32] };
+    for message in [hello, done] {
+        let mut extended = message.encode().unwrap();
+        extended.extend_from_slice(&[1, 2, 3]);
+        assert_eq!(Message::decode(&extended).unwrap(), message);
+    }
 }

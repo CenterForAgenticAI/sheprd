@@ -8,7 +8,8 @@ import UIKit
 struct VaultView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var phase
-    @State private var store = VaultStore()
+    /// Shared with the Vault in every other window (`VaultStore.shared`).
+    private let store = VaultStore.shared
     @State private var adding = false
     @State private var deleting: VaultEntry?
     @State private var resetting = false

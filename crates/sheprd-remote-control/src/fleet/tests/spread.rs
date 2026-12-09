@@ -111,3 +111,50 @@ async fn a_member_behind_a_pruned_log_catches_up_through_the_tunnel() {
     assert_eq!(root(&b), root(&a));
     assert_eq!(root(&c), root(&a));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_log_many_frames_long_arrives_whole() {
+    let (a, b, c) = three().await;
+    // Hundreds of operations on `a` alone: several `Ops` frames, each
+    // taken as it arrives.
+    let target = 4 * crate::control::fleet::exchange::MAX_BATCH;
+    checkpoint::fill_log_to(&a, target, now_ms());
+    a.fleet.bump();
+    for node in [&a, &b, &c] {
+        tokio::spawn(crate::fleet::spread::run(node.fleet.clone()));
+    }
+    let heads = |node: &Node| node.view().heads;
+    until(30, || heads(&b) == heads(&a) && heads(&c) == heads(&a)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_member_loses_a_session_it_keeps_open() {
+    let (a, _b, c) = idle().await;
+    // c follows a and never closes its end, as a removed computer that
+    // wants later changes would.
+    let (mut near, mut far) = tokio::io::duplex(1 << 20);
+    let serving = a.fleet.clone();
+    let member = c.fleet.me();
+    let session = tokio::spawn(async move {
+        crate::fleet::spread::follow(serving, member, &mut near).await;
+    });
+    let reading = tokio::spawn(async move {
+        let mut sink = Vec::new();
+        let _ = tokio::io::AsyncReadExt::read_to_end(&mut far, &mut sink).await;
+    });
+    // The session opened and is serving c.
+    until(10, || a.fleet.peers.online(a.fleet.me()).contains(&member)).await;
+    assert!(!session.is_finished());
+    a.ask(Ask::Remove {
+        member: c.me(),
+        also_members: Vec::new(),
+        also_hosts: Vec::new(),
+        reason: crate::control::fleet::Reason::Compromised,
+    });
+    // The removal ends it: a sends c nothing more.
+    tokio::time::timeout(Duration::from_secs(10), session)
+        .await
+        .expect("the session ends at the removal")
+        .unwrap();
+    reading.await.unwrap();
+}

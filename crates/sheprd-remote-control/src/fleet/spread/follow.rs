@@ -9,12 +9,19 @@
 //! ([`exchange::parent`]), carry it to every computer on them. The side
 //! that dialed sends `Below`, the members connected through it; the side
 //! dialed in to sends `Roster`, every member it knows is connected. A
-//! session that hears nothing for [`SILENCE`] ends.
+//! session that hears nothing for [`SILENCE`] ends, and so does one whose
+//! peer is no longer a live member here: removed or suspended, it is sent
+//! nothing more.
+//!
+//! Reading and writing run apart: the session only queues frames, and a
+//! writer drains them with a deadline on each, so a side that stops
+//! reading never stalls this one's reads. A write that misses its deadline,
+//! or a queue that fills, ends the session.
 
 use super::{Fleet, MemberId, checkpoint_for, decode_checkpoint, frames_for, with_log, write};
 use crate::control::fleet::{
     FleetId, Op, OpId,
-    exchange::{self, MAX_CHECKPOINT_FRAME, Message},
+    exchange::{self, MAX_BATCHES, MAX_CHECKPOINT_FRAME, Message},
 };
 use std::{
     sync::{
@@ -23,7 +30,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite},
+    sync::mpsc,
+};
 
 /// How often a quiet session is pinged.
 const PING: Duration = Duration::from_secs(20);
@@ -33,6 +43,9 @@ pub(super) const SILENCE: Duration = Duration::from_secs(60);
 const COMPARE: Duration = super::REFRESH;
 /// Most sessions other members keep open to this one.
 pub(super) const MAX_FOLLOWERS: usize = 1024;
+/// Frames queued for the other side before the session gives up on it:
+/// the whole log twice over, with room for `Hello`s and the like.
+const OUTBOX: usize = 2 * MAX_BATCHES + 8;
 /// Operations held as known to the other side between two of its `Hello`s.
 const MAX_GIVEN: usize = 4 * crate::control::fleet::MAX_OPS;
 
@@ -133,6 +146,29 @@ pub(super) async fn run(
         fleet.peers.bump_roster();
     }
     let _registered = Registered { fleet, peer, id };
+    let (mut reader, mut writer) = tokio::io::split(io);
+    let (outbox, queued) = mpsc::channel(OUTBOX);
+    let outbox = Outbox(outbox);
+    let mut followed = false;
+    tokio::select! {
+        () = drain(queued, &mut writer) => {}
+        () = session(fleet, serving, peer, outbound, &mut reader, &outbox, &mut followed) => {}
+    }
+    followed
+}
+
+/// The session's reads and what they and local changes queue, until either
+/// side ends it or it falls silent. `followed` is set at the other side's
+/// first `Hello`.
+async fn session(
+    fleet: &Arc<Fleet>,
+    serving: FleetId,
+    peer: MemberId,
+    outbound: bool,
+    reader: &mut (impl AsyncRead + Unpin),
+    outbox: &Outbox,
+    followed: &mut bool,
+) {
     let mut changed = fleet.watch();
     let mut roster = fleet.peers.roster.subscribe();
     let mut frames = Frames::default();
@@ -149,30 +185,34 @@ pub(super) async fn run(
     // What the other side said it runs: until it says, it may be a build
     // that reads no levels.
     let mut level = 0;
-    if !hello(fleet, serving, io, &mut said).await {
-        return false;
+    if !hello(fleet, serving, outbox, &mut said) {
+        return;
     }
-    if !tell(fleet, io, outbound, level, &mut told).await {
-        return false;
+    if !tell(fleet, outbox, outbound, level, &mut told) {
+        return;
     }
     loop {
         tokio::select! {
-            message = frames.next(io) => {
+            message = frames.next(reader) => {
                 let Some(message) = message else { break };
+                if !still_member(fleet, serving, peer) {
+                    break;
+                }
                 heard = Instant::now();
                 let ok = match message {
                     Message::Hello { digest, level: said_level, locators } => {
                         fleet.peers.heard(peer, said_level);
                         given.clear();
-                        let ok = answer(fleet, serving, peer, io, digest, &locators, &mut said).await;
+                        *followed = true;
+                        let ok = answer(fleet, serving, peer, outbox, digest, &locators, &mut said);
                         theirs = Some(locators);
                         let retell = said_level != level;
                         level = said_level;
-                        ok && (!retell || tell(fleet, io, outbound, level, &mut told).await)
+                        ok && (!retell || tell(fleet, outbox, outbound, level, &mut told))
                     }
                     Message::Ops { ops, .. } => take(fleet, serving, ops, &mut given).await,
                     Message::Checkpoint(json) => adopt(fleet, serving, json).await,
-                    Message::Ping => write(io, &Message::Pong).await.is_ok(),
+                    Message::Ping => outbox.queue(Message::Pong),
                     Message::Roster(members) => {
                         if outbound {
                             fleet.peers.take_roster(peer, members);
@@ -199,46 +239,79 @@ pub(super) async fn run(
                 }
             }
             result = changed.changed() => {
-                if result.is_err() {
+                // A change may be the peer's removal: checked before
+                // anything more is queued for it.
+                if result.is_err() || !still_member(fleet, serving, peer) {
                     break;
                 }
                 if let Some(theirs) = &theirs
-                    && !give(fleet, serving, io, theirs, &mut given).await
+                    && !give(fleet, serving, outbox, theirs, &mut given)
                 {
                     break;
                 }
-                if !hello(fleet, serving, io, &mut said).await {
+                if !hello(fleet, serving, outbox, &mut said) {
                     break;
                 }
             }
             result = roster.changed() => {
-                if result.is_err() || !tell(fleet, io, outbound, level, &mut told).await {
+                if result.is_err()
+                    || !still_member(fleet, serving, peer)
+                    || !tell(fleet, outbox, outbound, level, &mut told)
+                {
                     break;
                 }
             }
             _ = compare.tick() => {
                 said = None;
-                if !hello(fleet, serving, io, &mut said).await {
+                if !still_member(fleet, serving, peer) || !hello(fleet, serving, outbox, &mut said) {
                     break;
                 }
             }
             _ = ping.tick() => {
-                if heard.elapsed() > SILENCE || write(io, &Message::Ping).await.is_err() {
+                if heard.elapsed() > SILENCE
+                    || !still_member(fleet, serving, peer)
+                    || !outbox.queue(Message::Ping)
+                {
                     break;
                 }
             }
         }
     }
-    theirs.is_some()
+}
+
+/// Whether `peer` is still a member of the fleet `serving` here and not
+/// suspended: the proof that opened the session holds only while it is.
+fn still_member(fleet: &Fleet, serving: FleetId, peer: MemberId) -> bool {
+    with_log(fleet, serving, |log| {
+        log.state().members.contains_key(&peer)
+    }) == Some(true)
+        && !fleet.suspended().contains(&peer)
+}
+
+/// Frames queued for the other side, which [`drain`] writes.
+struct Outbox(mpsc::Sender<Message>);
+
+impl Outbox {
+    /// Queues `frame`: false once the other side has fallen [`OUTBOX`]
+    /// frames behind, which ends the session.
+    fn queue(&self, frame: Message) -> bool {
+        self.0.try_send(frame).is_ok()
+    }
+}
+
+/// Writes queued frames in order until one fails or misses its
+/// [`SILENCE`] deadline.
+async fn drain(mut queued: mpsc::Receiver<Message>, writer: &mut (impl AsyncWrite + Unpin)) {
+    while let Some(frame) = queued.recv().await {
+        match tokio::time::timeout(SILENCE, write(writer, &frame)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) | Err(_) => return,
+        }
+    }
 }
 
 /// Sends this side's `Hello` unless the last one said the same.
-async fn hello(
-    fleet: &Fleet,
-    serving: FleetId,
-    io: &mut (impl AsyncWrite + Unpin),
-    said: &mut Option<[u8; 32]>,
-) -> bool {
+fn hello(fleet: &Fleet, serving: FleetId, outbox: &Outbox, said: &mut Option<[u8; 32]>) -> bool {
     let Some(hello) = with_log(fleet, serving, exchange::hello) else {
         return false;
     };
@@ -249,16 +322,16 @@ async fn hello(
         return true;
     }
     *said = Some(*digest);
-    write(io, &hello).await.is_ok()
+    outbox.queue(hello)
 }
 
 /// Answers the other side's `Hello` with what it lacks, and with this
 /// side's own `Hello` when the logs differ and it has not said it yet.
-async fn answer(
+fn answer(
     fleet: &Fleet,
     serving: FleetId,
     peer: MemberId,
-    io: &mut (impl AsyncWrite + Unpin),
+    outbox: &Outbox,
     digest: [u8; 32],
     locators: &[OpId],
     said: &mut Option<[u8; 32]>,
@@ -274,18 +347,18 @@ async fn answer(
     let Some(frames) = frames_for(fleet, serving, locators) else {
         return false;
     };
-    if !send(io, &frames).await {
+    if !send(outbox, frames) {
         return false;
     }
-    hello(fleet, serving, io, said).await
+    hello(fleet, serving, outbox, said)
 }
 
 /// Sends what the other side lacks since `theirs` and `given`, which it
 /// then holds as given.
-async fn give(
+fn give(
     fleet: &Fleet,
     serving: FleetId,
-    io: &mut (impl AsyncWrite + Unpin),
+    outbox: &Outbox,
     theirs: &[OpId],
     given: &mut Vec<OpId>,
 ) -> bool {
@@ -309,22 +382,17 @@ async fn give(
         return false;
     };
     remember(given, ids);
-    send(io, &frames).await
+    send(outbox, frames)
 }
 
-async fn send(io: &mut (impl AsyncWrite + Unpin), frames: &[Message]) -> bool {
+fn send(outbox: &Outbox, frames: Vec<Message>) -> bool {
     // Nothing to send is one empty last frame: leave it out.
-    if let [Message::Ops { ops, .. }] = frames
+    if let [Message::Ops { ops, .. }] = frames.as_slice()
         && ops.is_empty()
     {
         return true;
     }
-    for frame in frames {
-        if write(io, frame).await.is_err() {
-            return false;
-        }
-    }
-    true
+    frames.into_iter().all(|frame| outbox.queue(frame))
 }
 
 /// Takes operations the other side sent, which it then holds as given.
@@ -390,9 +458,9 @@ fn remember(given: &mut Vec<OpId>, ids: Vec<OpId>) {
 /// to one that follows it, every member it knows is connected. To a side
 /// whose build reads no levels (it said `level` 0, or nothing yet), it
 /// says only who, and nothing up.
-async fn tell(
+fn tell(
     fleet: &Fleet,
-    io: &mut (impl AsyncWrite + Unpin),
+    outbox: &Outbox,
     outbound: bool,
     level: u8,
     told: &mut Option<Message>,
@@ -412,9 +480,8 @@ async fn tell(
     if told.as_ref() == Some(&message) {
         return true;
     }
-    let sent = write(io, &message).await.is_ok();
-    *told = Some(message);
-    sent
+    *told = Some(message.clone());
+    outbox.queue(message)
 }
 
 #[cfg(test)]
