@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -132,11 +133,15 @@ private fun rememberPicture(image: ChatImage, maxSide: Int, cache: Boolean): Pic
     return state
 }
 
-/** A picture in the chat list, up to 280 dp tall, with its caption's title; a tap opens it full screen. */
+/** A picture in the chat list, centered and up to 280 dp tall, with its caption's title; a tap opens it full screen. */
 @Composable
 internal fun ChatPictureRow(picture: ChatPicture, onOpen: () -> Unit) {
     val title = picture.title
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
         when (val state = rememberPicture(picture.image, PictureDecoding.ROW_MAX_SIDE, cache = true)) {
             is PictureState.Ready -> Image(
                 bitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() },
@@ -180,6 +185,7 @@ internal fun ChatPictureRow(picture: ChatPicture, onOpen: () -> Unit) {
                 title,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
