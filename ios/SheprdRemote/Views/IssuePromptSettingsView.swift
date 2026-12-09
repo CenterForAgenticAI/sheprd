@@ -10,6 +10,10 @@ struct IssuePromptSettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var draft = ""
     @State private var loaded = false
+    /// Whether the person changed `draft` since it was last saved or synced:
+    /// only such a draft is saved, so leaving an untouched field never undoes
+    /// a template synced from another device.
+    @State private var dirty = false
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -17,7 +21,7 @@ struct IssuePromptSettingsView: View {
         let length = draft.unicodeScalars.count
         List {
             Section {
-                TextField("First prompt", text: $draft, axis: .vertical)
+                TextField("First prompt", text: typed, axis: .vertical)
                     .lineLimit(3...10)
                     .autocorrectionDisabled()
                     .focused($editing)
@@ -50,6 +54,7 @@ struct IssuePromptSettingsView: View {
             Section {
                 Button("Reset to Default") {
                     draft = IssuePrompt.defaultTemplate
+                    dirty = false
                     store.setIssuePrompt(nil)
                 }
                 .disabled(store.customIssuePrompt == nil && draft == IssuePrompt.defaultTemplate)
@@ -65,16 +70,30 @@ struct IssuePromptSettingsView: View {
         .onChange(of: editing) { _, focused in
             if !focused { save() }
         }
-        // An edit synced from another device shows unless one is under way here.
+        // An edit synced from another device shows unless the person has
+        // unsaved changes here.
         .onChange(of: store.issuePromptTemplate) { _, template in
-            if !editing { draft = template }
+            if !dirty { draft = template }
         }
         .onDisappear { save() }
+    }
+
+    /// The field's text; typing marks the draft as changed.
+    private var typed: Binding<String> {
+        Binding(
+            get: { draft },
+            set: { text in
+                guard text != draft else { return }
+                draft = text
+                dirty = true
+            }
+        )
     }
 
     private func placeholder(_ token: String, _ meaning: LocalizedStringKey) -> some View {
         Button {
             draft += token
+            dirty = true
             save()
         } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -85,11 +104,12 @@ struct IssuePromptSettingsView: View {
         .accessibilityHint(Text("Adds \(token) at the end of the prompt"))
     }
 
-    /// Keeps the draft through the synced shortcuts. One that would be cut
-    /// is not saved; the count below the field shows why. The same text
-    /// as before changes nothing and offers nothing.
+    /// Keeps a changed draft through the synced shortcuts. One that would be
+    /// cut is not saved; the count below the field shows why. An untouched
+    /// draft offers nothing, so it cannot replace a newer synced template.
     private func save() {
-        guard loaded, draft.unicodeScalars.count <= TextShortcut.maxText else { return }
+        guard loaded, dirty, draft.unicodeScalars.count <= TextShortcut.maxText else { return }
         model.shortcuts.setIssuePrompt(draft)
+        dirty = false
     }
 }
