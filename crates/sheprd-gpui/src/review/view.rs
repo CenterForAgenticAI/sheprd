@@ -710,7 +710,7 @@ impl SheprdWindow {
             .deliver_from(origin.as_ref(), pane, text, Some(pending), cx)
             .copy()
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         }
         cx.notify();
     }
@@ -742,7 +742,7 @@ impl SheprdWindow {
         let Some((text, ..)) = self.review_prompt(id) else {
             return;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         self.show_flash(Flash::success(fl!("review-notes-copied")), cx);
     }
 

@@ -339,7 +339,10 @@ impl SheprdWindow {
             }
             Action::Copy => {
                 if let Some(code) = self.github_auth_mut().copy_code() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(code.to_owned()));
+                    crate::window::clipboard::write::write_item(
+                        ClipboardItem::new_string(code.to_owned()),
+                        cx,
+                    );
                 }
             }
             Action::Open => cx.open_url(crate::github::VERIFY_URL),

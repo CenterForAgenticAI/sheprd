@@ -120,7 +120,10 @@ impl OrchestratorView {
                 )
                 .debug_selector(|| "orchestrator-problems-copy".into())
                 .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(details.clone()));
+                    crate::window::clipboard::write::write_item(
+                        ClipboardItem::new_string(details.clone()),
+                        cx,
+                    );
                 }),
             );
         self.drop_down_at(

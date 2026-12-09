@@ -290,7 +290,10 @@ impl PairingWindow {
                     dialog.pairing.receive(&ticket, result, now);
                     // Copy link: on the clipboard once the daemon made it.
                     if let Some(link) = dialog.pairing.take_link(now) {
-                        cx.write_to_clipboard(ClipboardItem::new_string(link));
+                        crate::window::clipboard::write::write_item(
+                            ClipboardItem::new_string(link),
+                            cx,
+                        );
                     }
                     if new_offer {
                         dialog.reveal_selected_address();
