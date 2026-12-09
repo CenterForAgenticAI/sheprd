@@ -72,6 +72,33 @@ class RowMarkdownTests {
     }
 
     @Test
+    fun escapedMarksStayLiteral() {
+        assertEquals(listOf(RowSpan("match *glob* and `x`")), RowMarkdown.spans("match \\*glob\\* and \\`x\\`"))
+    }
+
+    @Test
+    fun codeInsideBoldKeepsTheBoldWhole() {
+        assertEquals(
+            listOf(RowSpan("use ", bold = true), RowSpan("**", bold = true, code = true), RowSpan(" here", bold = true)),
+            RowMarkdown.spans("**use `**` here**"),
+        )
+    }
+
+    @Test
+    fun linkTargetKeepsItsParentheses() {
+        assertEquals(
+            listOf(RowSpan("see "), RowSpan("Wiki", link = true), RowSpan(" now")),
+            RowMarkdown.spans("see [Wiki](https://en.wikipedia.org/wiki/Foo_(bar)) now"),
+        )
+    }
+
+    @Test
+    fun longTextIsCutToWhatARowShows() {
+        val spans = RowMarkdown.spans("[".repeat(16_000))
+        assertEquals("[".repeat(RowMarkdown.MAX_CHARS) + "…", spans.joinToString("") { it.text })
+    }
+
+    @Test
     fun pictureShowsItsCaption() {
         assertEquals("see shot here", RowMarkdown.plain("see ![shot](/tmp/a.png) here"))
     }

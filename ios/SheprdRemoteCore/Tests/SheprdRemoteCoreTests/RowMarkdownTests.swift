@@ -52,6 +52,27 @@ import Testing
         #expect(RowMarkdown.plain("Yes. ### Why now - see #2090") == "Yes. Why now - see #2090")
     }
 
+    @Test func escapedMarksStayLiteral() {
+        #expect(RowMarkdown.spans(#"match \*glob\* and \`x\`"#) == [RowSpan("match *glob* and `x`")])
+    }
+
+    @Test func codeInsideBoldKeepsTheBoldWhole() {
+        #expect(RowMarkdown.spans("**use `**` here**") == [
+            RowSpan("use ", bold: true), RowSpan("**", bold: true, code: true), RowSpan(" here", bold: true),
+        ])
+    }
+
+    @Test func linkTargetKeepsItsParentheses() {
+        #expect(RowMarkdown.spans("see [Wiki](https://en.wikipedia.org/wiki/Foo_(bar)) now") == [
+            RowSpan("see "), RowSpan("Wiki", link: true), RowSpan(" now"),
+        ])
+    }
+
+    @Test func longTextIsCutToWhatARowShows() {
+        let spans = RowMarkdown.spans(String(repeating: "[", count: 16_000))
+        #expect(spans.map(\.text).joined() == String(repeating: "[", count: RowMarkdown.maxCharacters) + "…")
+    }
+
     @Test func pictureShowsItsCaption() {
         #expect(RowMarkdown.plain("see ![shot](/tmp/a.png) here") == "see shot here")
     }

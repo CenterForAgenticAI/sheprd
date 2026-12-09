@@ -18,9 +18,17 @@ data class RowSpan(
  * (`[PR #1](https://gith`) still shows just its label.
  */
 object RowMarkdown {
+    /**
+     * A row shows a few lines at most, so only this much is parsed: a guest's
+     * prompt can carry kilobytes of untrusted text, and unmatched marks make
+     * the scan quadratic.
+     */
+    const val MAX_CHARS = 400
+
     fun spans(text: String): List<RowSpan> {
         val out = mutableListOf<RowSpan>()
-        parse(text, bold = false, italic = false, out = out)
+        val shown = if (text.length > MAX_CHARS) text.take(MAX_CHARS).trimEnd() + "…" else text
+        parse(shown, bold = false, italic = false, out = out)
         return out
     }
 
@@ -44,6 +52,11 @@ object RowMarkdown {
         while (i < text.length) {
             val c = text[i]
             val next = when {
+                c == '\\' && i + 1 < text.length && isPunctuation(text[i + 1]) -> {
+                    // `\*` is a literal star, never a mark.
+                    plain.append(text[i + 1])
+                    i + 2
+                }
                 c == '#' && (i == 0 || text[i - 1].isWhitespace()) -> {
                     // A heading flattened onto the line keeps its words, not its `###`.
                     var end = i
@@ -55,7 +68,7 @@ object RowMarkdown {
                     if (end > i + 1) end.also { span(text.substring(i + 1, it), code = true) } + 1 else null
                 }
                 text.startsWith("**", i) || text.startsWith("__", i) -> {
-                    val end = text.indexOf(text.substring(i, i + 2), i + 2)
+                    val end = closer(text, text.substring(i, i + 2), i + 2)
                     if (end > i + 2 && wraps(text, i + 2, end) && (c == '*' || atWordEdges(text, i, end + 1))) {
                         flush()
                         parse(text.substring(i + 2, end), bold = true, italic = italic, out = out)
@@ -65,7 +78,7 @@ object RowMarkdown {
                     }
                 }
                 c == '*' || c == '_' -> {
-                    val end = text.indexOf(c, i + 1)
+                    val end = closer(text, c.toString(), i + 1)
                     if (end > i + 1 && wraps(text, i + 1, end) && (c == '*' || atWordEdges(text, i, end))) {
                         flush()
                         parse(text.substring(i + 1, end), bold = bold, italic = true, out = out)
@@ -104,6 +117,28 @@ object RowMarkdown {
         flush()
     }
 
+    /**
+     * Where `mark` next closes emphasis from `from`, or -1: escaped characters
+     * and code spans are skipped, so `` **a `**` b** `` stays one bold run.
+     */
+    private fun closer(text: String, mark: String, from: Int): Int {
+        var j = from
+        while (j < text.length) {
+            when {
+                text[j] == '\\' -> j += 2
+                text[j] == '`' -> {
+                    val end = text.indexOf('`', j + 1)
+                    j = if (end > j + 1) end + 1 else j + 1
+                }
+                text.startsWith(mark, j) -> return j
+                else -> j++
+            }
+        }
+        return -1
+    }
+
+    private fun isPunctuation(c: Char): Boolean = c.code < 128 && !c.isLetterOrDigit() && !c.isWhitespace()
+
     /** Emphasis hugs its words: `* not *` stays as typed. */
     private fun wraps(text: String, start: Int, end: Int): Boolean =
         !text[start].isWhitespace() && !text[end - 1].isWhitespace()
@@ -121,14 +156,18 @@ object RowMarkdown {
         if (mid <= open + 1) return null
         val label = text.substring(open + 1, mid)
         if ('[' in label) return null
-        val close = text.indexOf(')', mid + 2)
-        if (close > mid + 2) {
-            val target = text.substring(mid + 2, close)
-            if (target.none { it.isWhitespace() }) return label to close + 1
-            return null
+        // The target's own balanced parentheses (`wiki/Foo_(bar)`) are part of it.
+        var depth = 0
+        var j = mid + 2
+        while (j < text.length) {
+            when (text[j]) {
+                '(' -> depth++
+                ')' -> if (depth == 0) return if (j > mid + 2) label to j + 1 else null else depth--
+                else -> if (text[j].isWhitespace()) return null
+            }
+            j++
         }
         // Cut short before its `)`: the rest of the line is the target.
-        val rest = text.substring(mid + 2)
-        return if (close < 0 && rest.isNotEmpty() && rest.none { it.isWhitespace() }) label to text.length else null
+        return if (j > mid + 2) label to text.length else null
     }
 }

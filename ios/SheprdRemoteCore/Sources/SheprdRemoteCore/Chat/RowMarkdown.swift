@@ -25,9 +25,18 @@ public struct RowSpan: Equatable, Sendable {
 /// and a link the sender cut short (`[PR #1](https://gith`) still shows just
 /// its label.
 public enum RowMarkdown {
+    /// A row shows a few lines at most, so only this much is parsed: a
+    /// guest's prompt can carry kilobytes of untrusted text, and unmatched
+    /// marks make the scan quadratic.
+    public static let maxCharacters = 400
+
     public static func spans(_ text: String) -> [RowSpan] {
         var out: [RowSpan] = []
-        parse(Array(text), bold: false, italic: false, into: &out)
+        var shown = Array(text.prefix(maxCharacters + 1))
+        if shown.count > maxCharacters {
+            shown = Array(String(shown[..<maxCharacters]).trimmingCharacters(in: .whitespacesAndNewlines)) + ["…"]
+        }
+        parse(shown, bold: false, italic: false, into: &out)
         return out
     }
 
@@ -53,7 +62,11 @@ public enum RowMarkdown {
         while i < text.count {
             let c = text[i]
             var next: Int?
-            if c == "#", i == 0 || text[i - 1].isWhitespace {
+            if c == "\\", i + 1 < text.count, isPunctuation(text[i + 1]) {
+                // `\*` is a literal star, never a mark.
+                plain.append(text[i + 1])
+                next = i + 2
+            } else if c == "#", i == 0 || text[i - 1].isWhitespace {
                 // A heading flattened onto the line keeps its words, not its `###`.
                 var end = i
                 while end < text.count, text[end] == "#" { end += 1 }
@@ -64,14 +77,14 @@ public enum RowMarkdown {
                     next = end + 1
                 }
             } else if starts(text, i, "**") || starts(text, i, "__") {
-                if let end = index(of: [c, c], in: text, from: i + 2), end > i + 2, wraps(text, i + 2, end),
+                if let end = closer(of: [c, c], in: text, from: i + 2), end > i + 2, wraps(text, i + 2, end),
                    c == "*" || atWordEdges(text, i, end + 1) {
                     flush()
                     parse(Array(text[(i + 2)..<end]), bold: true, italic: italic, into: &out)
                     next = end + 2
                 }
             } else if c == "*" || c == "_" {
-                if let end = index(of: [c], in: text, from: i + 1), end > i + 1, wraps(text, i + 1, end),
+                if let end = closer(of: [c], in: text, from: i + 1), end > i + 1, wraps(text, i + 1, end),
                    c == "*" || atWordEdges(text, i, end) {
                     flush()
                     parse(Array(text[(i + 1)..<end]), bold: bold, italic: true, into: &out)
@@ -107,16 +120,44 @@ public enum RowMarkdown {
     }
 
     private static func starts(_ text: [Character], _ at: Int, _ prefix: String) -> Bool {
-        let p = Array(prefix)
-        return at + p.count <= text.count && Array(text[at..<(at + p.count)]) == p
+        starts(text, at, Array(prefix))
+    }
+
+    private static func starts(_ text: [Character], _ at: Int, _ needle: [Character]) -> Bool {
+        guard at >= 0, at + needle.count <= text.count else { return false }
+        for (offset, c) in needle.enumerated() where text[at + offset] != c { return false }
+        return true
     }
 
     private static func index(of needle: [Character], in text: [Character], from start: Int) -> Int? {
-        guard start <= text.count - needle.count else { return nil }
-        for i in start...(text.count - needle.count) where Array(text[i..<(i + needle.count)]) == needle {
-            return i
+        var i = start
+        while i + needle.count <= text.count {
+            if starts(text, i, needle) { return i }
+            i += 1
         }
         return nil
+    }
+
+    /// Where `mark` next closes emphasis from `from`: escaped characters and
+    /// code spans are skipped, so `` **a `**` b** `` stays one bold run.
+    private static func closer(of mark: [Character], in text: [Character], from start: Int) -> Int? {
+        var j = start
+        while j < text.count {
+            if text[j] == "\\" {
+                j += 2
+            } else if text[j] == "`" {
+                if let end = index(of: ["`"], in: text, from: j + 1), end > j + 1 { j = end + 1 } else { j += 1 }
+            } else if starts(text, j, mark) {
+                return j
+            } else {
+                j += 1
+            }
+        }
+        return nil
+    }
+
+    private static func isPunctuation(_ c: Character) -> Bool {
+        c.isASCII && !(c.isLetter || c.isNumber || c.isWhitespace)
     }
 
     /// Emphasis hugs its words: `* not *` stays as typed.
@@ -135,13 +176,22 @@ public enum RowMarkdown {
         guard let mid = index(of: ["]", "("], in: text, from: open + 1), mid > open + 1 else { return nil }
         let label = text[(open + 1)..<mid]
         if label.contains("[") { return nil }
-        if let close = index(of: [")"], in: text, from: mid + 2) {
-            guard close > mid + 2, !text[(mid + 2)..<close].contains(where: \.isWhitespace) else { return nil }
-            return (String(label), close + 1)
+        // The target's own balanced parentheses (`wiki/Foo_(bar)`) are part of it.
+        var depth = 0
+        var j = mid + 2
+        while j < text.count {
+            let c = text[j]
+            if c == "(" {
+                depth += 1
+            } else if c == ")" {
+                if depth == 0 { return j > mid + 2 ? (String(label), j + 1) : nil }
+                depth -= 1
+            } else if c.isWhitespace {
+                return nil
+            }
+            j += 1
         }
         // Cut short before its `)`: the rest of the line is the target.
-        let rest = text[(mid + 2)...]
-        guard !rest.isEmpty, !rest.contains(where: \.isWhitespace) else { return nil }
-        return (String(label), text.count)
+        return j > mid + 2 ? (String(label), text.count) : nil
     }
 }
