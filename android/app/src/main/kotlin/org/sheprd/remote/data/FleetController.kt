@@ -133,6 +133,12 @@ class FleetController(
         onUpdateComputer = { device, transform -> updateComputer(device, transform) },
     )
 
+    private val shortcutSync = ShortcutSyncCoordinator(
+        scope = scope,
+        repository = repository,
+        sessionFor = { device -> sessionFor(device) },
+    )
+
     private val hostLinks = HostLinksCoordinator(
         scope = scope,
         computersProvider = { _state.value.machines.map { it.computer } },
@@ -343,6 +349,7 @@ class FleetController(
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
+        shortcutSync.offline(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         _state.update { st ->
@@ -1056,6 +1063,9 @@ class FleetController(
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
         val before = _state.value.machines.firstOrNull { it.computer.device == device }
+        if (before != null && before.status != status && status == MachineLinkState.OFFLINE) {
+            shortcutSync.offline(device)
+        }
         if (before != null && before.status != status) {
             driver.logStatus(before.computer, status, origin, diagnostic, attempts.state.value[device])
         }
@@ -1087,6 +1097,7 @@ class FleetController(
                     )
                 }
                 driver.seen(device)
+                if (!DemoData.owns(device)) shortcutSync.home(device, event.home.shortcutsMs)
                 if (!_state.value.demoMode && hadGitHubHosts) {
                     if (_state.value.pullRequests == null) {
                         refreshPullRequests(force = false)

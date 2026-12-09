@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 import org.sheprd.model.RowLines
 import org.sheprd.model.ShortcutSort
 import org.sheprd.model.TextShortcut
+import org.sheprd.model.TextShortcuts
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.system.BiometricGuard
@@ -253,7 +254,8 @@ internal fun ChatsSettingsPage(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     FilledTonalButton(
-                        enabled = trigger.isNotBlank() && expansion.isNotBlank(),
+                        enabled = trigger.isNotBlank() && expansion.isNotBlank() &&
+                            settings.shortcuts.shortcuts.size < TextShortcuts.MAX_COUNT,
                         onClick = {
                             val sc = TextShortcut(UUID.randomUUID().toString(), trigger.trim(), expansion.trim())
                             onUpdate { s ->
@@ -312,11 +314,13 @@ internal fun ChatsSettingsPage(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                SettingsStatusPill(
-                                    text = sc.trigger,
-                                    color = SettingsAccents.Chats,
-                                    monospace = true,
-                                )
+                                if (sc.trigger.isNotBlank()) {
+                                    SettingsStatusPill(
+                                        text = sc.trigger,
+                                        color = SettingsAccents.Chats,
+                                        monospace = true,
+                                    )
+                                }
                                 if (sc.pinned) {
                                     SettingsStatusPill(
                                         text = "Pinned",
