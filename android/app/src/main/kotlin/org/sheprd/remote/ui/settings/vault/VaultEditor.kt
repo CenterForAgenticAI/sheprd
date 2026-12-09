@@ -35,8 +35,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import org.sheprd.remote.ui.settings.SettingsFootnote
-import org.sheprd.remote.ui.settings.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsSectionHeader
 import org.sheprd.remote.vault.VaultBusy
 import org.sheprd.remote.vault.VaultFailure
 import org.sheprd.remote.vault.VaultUiState

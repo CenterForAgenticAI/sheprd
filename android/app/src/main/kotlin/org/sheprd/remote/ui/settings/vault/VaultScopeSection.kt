@@ -29,13 +29,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.settings.SettingsAccents
-import org.sheprd.remote.ui.settings.SettingsCardItem
-import org.sheprd.remote.ui.settings.SettingsExpressiveGroup
-import org.sheprd.remote.ui.settings.SettingsFootnote
-import org.sheprd.remote.ui.settings.SettingsItemPosition
-import org.sheprd.remote.ui.settings.SettingsSwitchRow
-import org.sheprd.remote.ui.settings.settingsPositionFor
 import org.sheprd.vault.VaultScope
 
 /** Edits who a secret may be offered to: any computer, chosen paired computers, and repositories. */

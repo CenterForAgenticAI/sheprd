@@ -118,12 +118,12 @@ import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
-import org.sheprd.remote.ui.components.WorkingOrbit
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.theme.SheprdColors
 
 private data class ChatScreenMeta(
