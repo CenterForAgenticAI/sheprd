@@ -526,6 +526,7 @@ The owner's answers, in two rounds:
    vault as the fallback if that proves too hard.
 10. **Sync is automatic**, with no "this device only" flag.
 11. **No leases for now** (Later).
+12. **Limits are enough**: 64 KiB per entry, 1,000 entries per vault.
 
 ## Open questions
 
@@ -536,5 +537,3 @@ The owner's answers, in two rounds:
 2. **Phone unlock on a desktop.** One phone approval per action, as
    proposed, or a short unlock window (such as five minutes) so a run of
    agent requests on a Mac mini does not buzz the phone each time?
-3. **Limits.** Are 64 KiB per entry and 1,000 entries per vault enough,
-   or should file entries go higher?
