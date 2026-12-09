@@ -29,14 +29,18 @@ public struct FleetReplica: Sendable {
     public let full: Int
 
     /// Takes `ops` (base64url) and an optional pruned `checkpoint` into `log`,
-    /// or starts a copy from them when there is none: only for `fleet`.
+    /// or starts a copy from them when there is none: only for `fleet`, and
+    /// when bootstrapping from a pruned `checkpoint` without `Found`, only if
+    /// the checkpoint's signer is listed in `trustedSigners`.
     public static func apply(
         fleet: String, me: String, log: Data?, ops: [String],
-        checkpoint: API.FleetCheckpoint? = nil, at now: Date
+        checkpoint: API.FleetCheckpoint? = nil, trustedSigners: [String] = [], at now: Date
     ) throws -> FleetReplica {
         let request = Request.Apply(
             fleet: fleet, me: me, log: log.map(Base64URL.encode), ops: ops,
-            checkpoint: checkpoint, nowMs: milliseconds(now)
+            checkpoint: checkpoint,
+            trustedSigners: trustedSigners.isEmpty ? nil : trustedSigners,
+            nowMs: milliseconds(now)
         )
         return try FleetReplica(fleet: fleet, me: me, answer: FleetLogFFI.call(request))
     }
@@ -180,8 +184,13 @@ public struct FleetReplica: Sendable {
             let log: String?
             let ops: [String]
             let checkpoint: API.FleetCheckpoint?
+            let trustedSigners: [String]?
             let nowMs: UInt64
-            enum CodingKeys: String, CodingKey { case call, fleet, me, log, ops, checkpoint, nowMs = "now_ms" }
+            enum CodingKeys: String, CodingKey {
+                case call, fleet, me, log, ops, checkpoint
+                case trustedSigners = "trusted_signers"
+                case nowMs = "now_ms"
+            }
         }
 
         struct Salvage: Encodable {

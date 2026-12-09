@@ -125,15 +125,20 @@ public enum FleetLogSync {
     }
 
     /// Syncs `replica` (nil: no copy yet, which then starts from the
-    /// computer's history, from the operation that founded `fleet` only)
-    /// with the computer `client` reaches. Nothing a computer answers can
-    /// make the phone drop its copy: a bad answer fails this sync alone.
+    /// computer's history — from `Found` for `fleet`, or from a pruned
+    /// checkpoint signed by one of `trustedSigners`) with the computer
+    /// `client` reaches. Nothing a computer answers can make the phone drop
+    /// its copy: a bad answer fails this sync alone.
     public static func run(
         fleet: String, me: String, replica: FleetReplica?, with client: FleetClient,
+        trustedSigners: [String] = [],
         now: @Sendable () -> Date = { Date() }
     ) async throws -> Outcome {
         var replica = replica
-        var heads = try await pull(fleet: fleet, me: me, into: &replica, from: client, now: now, rounds: 1)
+        var heads = try await pull(
+            fleet: fleet, me: me, into: &replica, from: client,
+            trustedSigners: trustedSigners, now: now, rounds: 1
+        )
         guard var replica else { throw FleetLogError.unfounded }
         var refused = 0
         var pushFrontier = Frontier()
@@ -155,7 +160,10 @@ public enum FleetLogSync {
             if !progressed || (!more && !moved) { break }
         }
         var pulled: FleetReplica? = replica
-        heads = try await pull(fleet: fleet, me: me, into: &pulled, from: client, now: now, rounds: maxRounds)
+        heads = try await pull(
+            fleet: fleet, me: me, into: &pulled, from: client,
+            trustedSigners: trustedSigners, now: now, rounds: maxRounds
+        )
         let final = pulled ?? replica
         let left = try final.missing(for: heads, at: now())
         let hasMine: ([String]) -> Bool = { list in
@@ -174,7 +182,7 @@ public enum FleetLogSync {
     /// this pull. Answers its heads.
     private static func pull(
         fleet: String, me: String, into replica: inout FleetReplica?, from client: FleetClient,
-        now: () -> Date, rounds: Int
+        trustedSigners: [String], now: () -> Date, rounds: Int
     ) async throws -> [String] {
         var heads: [String] = []
         var frontier = Frontier()
@@ -186,7 +194,7 @@ public enum FleetLogSync {
             let next = try replica.map { try $0.applying(answer.ops, checkpoint: answer.checkpoint, at: now()) }
                 ?? FleetReplica.apply(
                     fleet: fleet, me: me, log: nil, ops: answer.ops,
-                    checkpoint: answer.checkpoint, at: now()
+                    checkpoint: answer.checkpoint, trustedSigners: trustedSigners, at: now()
                 )
             replica = next
             // Only advance the frontier when every refusal was a verified

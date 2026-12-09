@@ -328,13 +328,63 @@ fn a_phone_bootstraps_and_adopts_pruned_checkpoints() {
     let (root, state) = fleet.log.checkpoint_snapshot().unwrap().unwrap();
     let checkpoint = sync::Checkpoint::encode(&root, &state);
 
-    // 1. Fresh phone (`log: None`) bootstraps from checkpoint + post-checkpoint op.
+    // 1. Fresh phone (`log: None`) refuses checkpoint bootstrap without a
+    //    separately trusted signer, and refuses a rogue computer's self-signed
+    //    snapshot claiming the expected fleet id.
+    let untrusted = refused(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": sync::encode_ops([&post_op]),
+        "checkpoint": checkpoint,
+        "now_ms": NOW,
+    }));
+    assert_eq!(untrusted["kind"], "unfounded");
+
+    // A rogue paired computer outside the fleet fabricates a self-signed
+    // checkpoint claiming `fleet.fleet()`: refused when only `fleet.a` is trusted.
+    let rogue = computer(11);
+    let mut invented = fleet.log.state().clone();
+    invented.members.insert(
+        rogue.id(),
+        sheprd_remote_control::control::fleet::Member {
+            bundle: rogue.bundle.clone(),
+            admitted_by: None,
+            seq: 1,
+            rotated: 0,
+        },
+    );
+    let invented_bytes = invented.encode().unwrap();
+    let invented_cp = Unsigned {
+        fleet: fleet.log.fleet(),
+        signer: rogue.id(),
+        seq: 2,
+        issued_ms: NOW,
+        parents: vec![sheprd_remote_control::control::fleet::OpId([9; 32])],
+        body: Body::Checkpoint(invented.hash().unwrap()),
+    }
+    .sign(&rogue.key)
+    .unwrap();
+    let invented_snapshot = sync::Checkpoint::encode(&invented_cp, &invented_bytes);
+    let rogue_err = refused(&json!({
+        "call": "apply",
+        "fleet": fleet.fleet(),
+        "me": fleet.p.hex(),
+        "ops": [],
+        "checkpoint": invented_snapshot,
+        "trusted_signers": [fleet.a.hex()],
+        "now_ms": NOW,
+    }));
+    assert_eq!(rogue_err["kind"], "unfounded");
+
+    // Fresh phone (`log: None`) bootstraps cleanly when `fleet.a` is trusted.
     let fresh = ok(&json!({
         "call": "apply",
         "fleet": fleet.fleet(),
         "me": fleet.p.hex(),
         "ops": sync::encode_ops([&post_op]),
         "checkpoint": checkpoint,
+        "trusted_signers": [fleet.a.hex()],
         "now_ms": NOW,
     }));
     assert_eq!(fresh["refused"], 0);
@@ -402,6 +452,7 @@ fn a_phone_bootstraps_and_adopts_pruned_checkpoints() {
         "me": fleet.p.hex(),
         "ops": [],
         "checkpoint": bad_cp,
+        "trusted_signers": [stranger.hex()],
         "now_ms": NOW,
     }));
     assert_eq!(err["kind"], "other_fleet");

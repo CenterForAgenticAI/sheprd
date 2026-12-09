@@ -36,8 +36,9 @@ pub enum Call {
     },
     /// Takes `ops` (and an optional pruned `checkpoint`) into the log: what a
     /// computer answered, or what this phone signed before. With no `log` yet,
-    /// `ops` must hold the operation that founded `fleet` or `checkpoint` must
-    /// belong to `fleet`, so no computer can hand it another fleet's history.
+    /// `ops` must hold the operation that founded `fleet`, or `checkpoint`
+    /// must belong to `fleet` and be signed by a computer listed in
+    /// `trusted_signers`, so no untrusted computer can invent a fleet snapshot.
     Apply {
         fleet: String,
         me: String,
@@ -47,6 +48,8 @@ pub enum Call {
         ops: Vec<String>,
         #[serde(default)]
         checkpoint: Option<sync::Checkpoint>,
+        #[serde(default)]
+        trusted_signers: Vec<String>,
         now_ms: u64,
     },
     /// What a computer whose heads are `heads` lacks, at most one sync's
@@ -219,6 +222,7 @@ fn handle(call: Call) -> Result<Value> {
             log,
             ops,
             checkpoint,
+            trusted_signers,
             now_ms,
         } => {
             let me = sync::member(&me)?;
@@ -245,7 +249,7 @@ fn handle(call: Call) -> Result<Value> {
                     }
                     log
                 }
-                None => found_or_checkpoint(&fleet, &mut ops, checkpoint)?,
+                None => found_or_checkpoint(&fleet, &mut ops, checkpoint, &trusted_signers)?,
             };
             let (results, full) = log.insert_all_checked(ops, now_ms);
             let mut counts = Counts::of(&results, full);
@@ -380,12 +384,13 @@ fn known(log: &Log) -> Vec<String> {
 }
 
 /// A new log, from the operation in `ops` that founded `fleet`, or from a
-/// pruned checkpoint belonging to `fleet` (preserving its verified root link
-/// and rotation proofs).
+/// pruned checkpoint belonging to `fleet` signed by a computer listed in
+/// `trusted_signers` (preserving its verified root proofs).
 fn found_or_checkpoint(
     fleet: &str,
     ops: &mut Vec<Op>,
     checkpoint: Option<sync::DecodedCheckpoint>,
+    trusted_signers: &[String],
 ) -> Result<Log> {
     let fleet = sync::fleet(fleet)?;
     if let Some(position) = ops
@@ -397,6 +402,16 @@ fn found_or_checkpoint(
     let Some(decoded) = checkpoint else {
         return Err(Error::Unfounded);
     };
+    if trusted_signers.len() > fleet::MAX_COMPUTERS {
+        return Err(Error::Bounds);
+    }
+    let trusted: Vec<MemberId> = trusted_signers
+        .iter()
+        .map(|id| sync::member(id).map_err(Error::from))
+        .collect::<Result<_>>()?;
+    if !trusted.contains(&decoded.op.signer()) {
+        return Err(Error::Unfounded);
+    }
     let log =
         Log::from_checkpoint_with_proofs(decoded.op.clone(), &decoded.state, decoded.proofs())?;
     if log.fleet() != fleet {
