@@ -148,13 +148,10 @@ impl SheprdWindow {
         let shown_target = |target: &super::Target| {
             super::background::is_shown_target(target, route.as_ref(), &on_screen, &painted)
         };
-        let mut changed = self.chats.reconcile_prioritized(
-            targets,
-            &resting_known,
-            now,
-            shown_target,
-            connect,
-        ) || discovered;
+        let mut changed =
+            self.chats
+                .reconcile_prioritized(targets, &resting_known, now, shown_target, connect)
+                || discovered;
         self.dispatch_chat_cache_loads(cx);
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
