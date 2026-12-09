@@ -10,10 +10,10 @@
 //! the `Roster` of the members connected to it. A session that hears
 //! nothing for [`SILENCE`] ends.
 
-use super::{Fleet, MemberId, with_log, write};
+use super::{Fleet, MemberId, checkpoint_for, decode_checkpoint, frames_for, with_log, write};
 use crate::control::fleet::{
     FleetId, Op, OpId,
-    exchange::{self, MAX_FRAME, Message},
+    exchange::{self, MAX_CHECKPOINT_FRAME, Message},
 };
 use std::{
     sync::{
@@ -98,7 +98,7 @@ impl Frames {
     fn take(&mut self) -> Option<Option<Message>> {
         let length: [u8; 4] = self.buffer.get(..4)?.try_into().ok()?;
         let length = usize::try_from(u32::from_be_bytes(length)).unwrap_or(usize::MAX);
-        if length > MAX_FRAME {
+        if length > MAX_CHECKPOINT_FRAME {
             return Some(None);
         }
         let bytes = self.buffer.get(4..4 + length)?;
@@ -155,6 +155,7 @@ pub(super) async fn run(
                         ok
                     }
                     Message::Ops { ops, .. } => take(fleet, serving, ops, &mut given).await,
+                    Message::Checkpoint(json) => adopt(fleet, serving, json).await,
                     Message::Ping => write(io, &Message::Pong).await.is_ok(),
                     Message::Roster(members) => {
                         if outbound {
@@ -233,18 +234,17 @@ async fn answer(
     locators: &[OpId],
     said: &mut Option<[u8; 32]>,
 ) -> bool {
-    let Some((mine, frames)) = with_log(fleet, serving, |log| {
-        (
-            exchange::digest(log.heads()),
-            exchange::batches(log, locators),
-        )
-    }) else {
+    let Some(mine) = with_log(fleet, serving, |log| exchange::digest(log.heads())) else {
         return false;
     };
     if digest == mine {
         fleet.peers.synced(peer, mine);
         return true;
     }
+    // A side behind the snapshot this log was pruned to gets it first.
+    let Some(frames) = frames_for(fleet, serving, locators) else {
+        return false;
+    };
     if !send(io, &frames).await {
         return false;
     }
@@ -261,9 +261,21 @@ async fn give(
     given: &mut Vec<OpId>,
 ) -> bool {
     let known: Vec<OpId> = theirs.iter().chain(given.iter()).copied().collect();
-    let Some((frames, ids)) = with_log(fleet, serving, |log| {
-        let ids: Vec<OpId> = log.missing_for(&known).into_iter().map(Op::id).collect();
-        (exchange::batches(log, &known), ids)
+    let Some((frames, ids)) = ({
+        let inner = fleet.inner();
+        inner
+            .log
+            .as_ref()
+            .filter(|log| log.fleet() == serving)
+            .map(|log| {
+                let ids: Vec<OpId> = log.missing_for(&known).into_iter().map(Op::id).collect();
+                // A side behind the snapshot this log was pruned to since
+                // gets it first.
+                let mut frames: Vec<Message> =
+                    checkpoint_for(&inner, log, &known).into_iter().collect();
+                frames.extend(exchange::batches(log, &known));
+                (frames, ids)
+            })
     }) else {
         return false;
     };
@@ -307,9 +319,28 @@ async fn take(
     let taking = fleet.clone();
     tokio::task::spawn_blocking(move || {
         taking
-            .receive_in(serving, ops, crate::web::now_ms())
+            .receive_in(serving, None, ops, crate::web::now_ms())
             .inspect_err(
                 |error| tracing::warn!(%error, "could not keep what another member synced"),
+            )
+            .is_ok()
+    })
+    .await
+    .unwrap_or(false)
+}
+
+/// Takes the snapshot the other side's log was pruned to, which it sends
+/// ahead of the operations when this side is behind it.
+async fn adopt(fleet: &Arc<Fleet>, serving: FleetId, json: Vec<u8>) -> bool {
+    let taking = fleet.clone();
+    tokio::task::spawn_blocking(move || {
+        let Some(checkpoint) = decode_checkpoint(&json) else {
+            return false;
+        };
+        taking
+            .receive_in(serving, Some(checkpoint), Vec::new(), crate::web::now_ms())
+            .inspect_err(
+                |error| tracing::warn!(%error, "could not keep the checkpoint another member sent"),
             )
             .is_ok()
     })

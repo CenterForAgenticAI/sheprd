@@ -7,6 +7,8 @@
 //! 2. The listener answers [`Message::Done`] when the digests match.
 //!    Otherwise it sends its own `Hello`, then what the dialer lacks in
 //!    [`Message::Ops`] frames, the last one marked.
+//!    A side whose log was pruned to a checkpoint the other's locators do
+//!    not reach sends [`Message::Checkpoint`] first, as `fleet apply` does.
 //! 3. The dialer takes them and sends what the listener lacks the same way.
 //! 4. The listener takes them and answers `Done` with its digest.
 //!
@@ -31,6 +33,8 @@ pub const MAX_BATCHES: usize = super::MAX_OPS.div_ceil(MAX_BATCH) + 1;
 pub const MAX_ROSTER: usize = 1024;
 /// The largest frame: a full `Ops` batch with its lengths.
 pub const MAX_FRAME: usize = 4 + MAX_BATCH * (4 + MAX_OP);
+/// The largest `Checkpoint` frame: a snapshot as `fleet apply` carries one.
+pub const MAX_CHECKPOINT_FRAME: usize = 1 + super::sync::MAX_REQUEST_BYTES;
 
 const HELLO: u8 = 1;
 const OPS: u8 = 2;
@@ -38,6 +42,7 @@ const DONE: u8 = 3;
 const PING: u8 = 4;
 const PONG: u8 = 5;
 const ROSTER: u8 = 6;
+const CHECKPOINT: u8 = 8;
 const ID_LEN: usize = 32;
 const DIGEST: &[u8] = b"sync-digest";
 const ANCHOR: &[u8] = b"anchor";
@@ -61,6 +66,10 @@ pub enum Message {
     Pong,
     /// The members connected to the anchor that sends it, itself included.
     Roster(Vec<MemberId>),
+    /// The snapshot this side's log was pruned to, with its proofs, as
+    /// `fleet apply` carries it ([`super::sync::Checkpoint`], JSON), ahead
+    /// of `Ops` for a side behind it.
+    Checkpoint(Vec<u8>),
 }
 
 impl Message {
@@ -109,16 +118,28 @@ impl Message {
                     bytes.extend_from_slice(&member.0);
                 }
             }
+            Self::Checkpoint(json) => {
+                if json.len() + 1 > MAX_CHECKPOINT_FRAME {
+                    return Err(super::Error::Bounds);
+                }
+                bytes.push(CHECKPOINT);
+                bytes.extend_from_slice(json);
+            }
         }
         Ok(bytes)
     }
 
     /// Reads one message, checking its bounds.
     pub fn decode(bytes: &[u8]) -> super::Result<Self> {
-        if bytes.len() > MAX_FRAME {
+        let (&kind, rest) = bytes.split_first().ok_or(super::Error::Encoding)?;
+        let bound = if kind == CHECKPOINT {
+            MAX_CHECKPOINT_FRAME
+        } else {
+            MAX_FRAME
+        };
+        if bytes.len() > bound {
             return Err(super::Error::Bounds);
         }
-        let (&kind, rest) = bytes.split_first().ok_or(super::Error::Encoding)?;
         let message = match kind {
             HELLO => {
                 let (digest, rest) = take_id(rest)?;
@@ -192,6 +213,7 @@ impl Message {
                 finish(rest)?;
                 Self::Roster(members)
             }
+            CHECKPOINT => Self::Checkpoint(rest.to_vec()),
             _ => return Err(super::Error::Encoding),
         };
         Ok(message)

@@ -51,6 +51,9 @@ A session opens as a removal exchange does, with the purpose byte `sync`
 2. The listener answers `Done` when the digests match: one round trip, the
    common case. Otherwise it sends its own `Hello`, then what the dialer
    lacks (`Log::missing_for` the dialer's locators) in `Ops` frames.
+   A side whose log was pruned to a checkpoint the other's locators do not
+   reach sends `Checkpoint` first: the snapshot and its proofs, as
+   `fleet apply` carries them (`sync::Checkpoint`).
 3. The dialer takes them, then sends what the listener lacks the same way.
 4. The listener takes them and answers `Done` with its digest.
 
