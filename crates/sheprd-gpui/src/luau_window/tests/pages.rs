@@ -70,6 +70,8 @@ fn holds_details(node: &Node) -> bool {
     }
 }
 
+/// The innermost split holding Details, as a layout may wrap the body in
+/// splits of its own.
 fn body_split(node: &Node) -> Option<&Split> {
     match node {
         Node::Split(split) => split
