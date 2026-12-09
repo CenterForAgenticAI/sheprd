@@ -153,7 +153,7 @@ internal fun ChatListCard(
         trailing = trailingSwipeActions(HomeRow.Chat(item).closeRequest, onAskClose),
         shape = shape,
         modifier = Modifier.padding(bottom = if (hasNextInGroup) 2.dp else 0.dp),
-    ) {
+    ) { actionsModifier ->
         ChatAgentRow(
             item = item,
             titleLines = titleLines,
@@ -168,6 +168,7 @@ internal fun ChatListCard(
             onOpenWorkspace = onOpenWorkspace,
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            cardModifier = actionsModifier,
         )
     }
 }
@@ -193,7 +194,7 @@ internal fun AgentTerminalCard(
         trailing = trailingSwipeActions(HomeRow.AgentTerminal(item).closeRequest, onAskClose),
         shape = shape,
         modifier = Modifier.padding(bottom = if (hasNextInGroup) 2.dp else 0.dp),
-    ) {
+    ) { actionsModifier ->
         TerminalAgentRow(
             item = item,
             titleLines = titleLines,
@@ -206,6 +207,7 @@ internal fun AgentTerminalCard(
             onOpenWorkspace = onOpenWorkspace,
             shape = shape,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            cardModifier = actionsModifier,
         )
     }
 }

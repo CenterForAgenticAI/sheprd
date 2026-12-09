@@ -412,6 +412,8 @@ fun ChatAgentRow(
     shape: Shape = MaterialTheme.shapes.medium,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     modifier: Modifier = Modifier,
+    /** Applied to the clickable card itself, which TalkBack reads as the row. */
+    cardModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val hasMenu = onToggleFavorite != null || onSummarize != null || onToggleRead != null || (showsWorkspace && onOpenWorkspace != null)
@@ -431,6 +433,7 @@ fun ChatAgentRow(
             onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
             shape = shape,
             containerColor = containerColor,
+            modifier = cardModifier,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -566,6 +569,8 @@ fun TerminalAgentRow(
     shape: Shape = MaterialTheme.shapes.medium,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     modifier: Modifier = Modifier,
+    /** Applied to the clickable card itself, which TalkBack reads as the row. */
+    cardModifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val hasMenu = onToggleFavorite != null || (showsWorkspace && onOpenWorkspace != null)
@@ -580,6 +585,7 @@ fun TerminalAgentRow(
             onLongClick = if (hasMenu) ({ menuOpen = true }) else null,
             shape = shape,
             containerColor = containerColor,
+            modifier = cardModifier,
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -69,7 +71,7 @@ fun SwipeActionsRow(
     trailing: List<SwipeAction>,
     shape: Shape,
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    content: @Composable (actionsModifier: Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -81,13 +83,20 @@ fun SwipeActionsRow(
     var offset by remember { mutableFloatStateOf(0f) }
     var pastFullSwipe by remember { mutableFloatStateOf(0f) }
 
-    suspend fun settleTo(target: Float, velocity: Float = 0f) {
-        animate(offset, target, velocity, spring(dampingRatio = 0.9f, stiffness = 600f)) { value, _ -> offset = value }
+    // One settle animation at a time; a new drag or settle stops the last
+    // one so it never pulls the row away from the finger.
+    val settling = remember { mutableStateOf<Job?>(null) }
+
+    fun settleTo(target: Float, velocity: Float = 0f) {
+        settling.value?.cancel()
+        settling.value = scope.launch {
+            animate(offset, target, velocity, spring(dampingRatio = 0.9f, stiffness = 600f)) { value, _ -> offset = value }
+        }
     }
 
     fun fire(action: SwipeAction) {
         action.onClick()
-        scope.launch { settleTo(0f) }
+        settleTo(0f)
     }
 
     val dragState = rememberDraggableState { delta ->
@@ -108,15 +117,11 @@ fun SwipeActionsRow(
         modifier = modifier
             .onSizeChanged { rowWidth = it.width }
             .clip(shape)
-            .semantics {
-                customActions = (leading + trailing).map { action ->
-                    CustomAccessibilityAction(action.label) { action.onClick(); true }
-                }
-            }
             .draggable(
                 state = dragState,
                 orientation = Orientation.Horizontal,
                 enabled = leading.isNotEmpty() || trailing.isNotEmpty(),
+                onDragStarted = { settling.value?.cancel() },
                 onDragStopped = { velocity ->
                     pastFullSwipe = 0f
                     when (SwipeSettle.outcome(offset, velocity, leadingWidth, trailingWidth, rowWidth.toFloat())) {
@@ -149,7 +154,15 @@ fun SwipeActionsRow(
             )
         }
         Box(Modifier.offset { IntOffset(offset.roundToInt(), 0) }) {
-            content()
+            // The actions go on the row's own node, beside its text and
+            // click, so TalkBack offers them on the named row.
+            content(
+                Modifier.semantics {
+                    customActions = (leading + trailing).map { action ->
+                        CustomAccessibilityAction(action.label) { action.onClick(); true }
+                    }
+                },
+            )
             if (offset != 0f) {
                 // While open, a tap anywhere on the row shuts it instead
                 // of opening the agent, as on iOS.
@@ -160,7 +173,7 @@ fun SwipeActionsRow(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClickLabel = "Hide actions",
-                        ) { scope.launch { settleTo(0f) } },
+                        ) { settleTo(0f) },
                 )
             }
         }
