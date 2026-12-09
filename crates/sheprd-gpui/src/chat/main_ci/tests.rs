@@ -103,3 +103,12 @@ fn counts_show_only_when_they_explain_the_verdict() {
     let all = branch_fixture("main", &[("build", Outcome::Passed)]);
     assert_eq!(plain(summary(&all)), "1/1 passed");
 }
+
+#[test]
+fn details_no_longer_wanting_ci_stops_its_reads() {
+    let ci = MainCi::default();
+    assert!(ci.want(Some("/repo")).is_none());
+    assert_eq!(ci.wanted.borrow().as_deref(), Some("/repo"));
+    ci.want(None);
+    assert!(ci.wanted.borrow().is_none());
+}

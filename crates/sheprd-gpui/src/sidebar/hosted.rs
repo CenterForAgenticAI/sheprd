@@ -667,12 +667,14 @@ impl SheprdWindow {
         let sidebar_pick = self.hosted_sidebar_pick();
         // CI on the default branch for the Details pane's worktree, when it
         // has that branch out; asking keeps it read.
-        let main_ci = workspaces
+        let folder = workspaces
             .iter()
             .find(|row| row["focused"] == true)
             .and_then(|row| row["local_folder"].as_str())
-            .filter(|_| self.config.features.moonframe_tools && self.details_position.visible())
-            .and_then(|folder| self.main_ci.want(folder))
+            .filter(|_| self.config.features.moonframe_tools && self.details_position.visible());
+        let main_ci = self
+            .main_ci
+            .want(folder)
             .map(crate::chat::main_ci::json_view);
         let theme = &self.theme;
         let mut main = json!({

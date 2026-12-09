@@ -154,12 +154,13 @@ impl MainCi {
     }
 
     /// The checks for the Moonframe Details pane's folder, remembering it
-    /// so the next poll reads it.
-    pub(crate) fn want(&self, cwd: &str) -> Option<&BranchChecks> {
-        if self.wanted.borrow().as_deref() != Some(cwd) {
-            *self.wanted.borrow_mut() = Some(cwd.to_owned());
+    /// so the next poll reads it; `None` when Details needs none, which
+    /// stops those reads.
+    pub(crate) fn want(&self, cwd: Option<&str>) -> Option<&BranchChecks> {
+        if self.wanted.borrow().as_deref() != cwd {
+            *self.wanted.borrow_mut() = cwd.map(str::to_owned);
         }
-        self.get(cwd)
+        self.get(cwd?)
     }
 
     /// The link for the Details pane's CI: the runs, or the `check`th
@@ -267,6 +268,12 @@ impl SheprdWindow {
     /// Reads the default branch's CI for the folder Moonframe's Details pane
     /// last showed, when due.
     pub(crate) fn poll_wanted_main_ci(&mut self, cx: &mut Context<Self>) {
+        // Details may have closed since it last drew.
+        if !self.hosted || !self.config.features.moonframe_tools || !self.details_position.visible()
+        {
+            self.main_ci.want(None);
+            return;
+        }
         let wanted = self
             .main_ci
             .wanted
