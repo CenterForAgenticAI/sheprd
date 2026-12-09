@@ -162,6 +162,8 @@ impl Options {
                 | "rail-panels"
                 | "rail-panels-customize"
                 | "rail-panels-empty"
+                | "rail-panels-worktree"
+                | "rail-panels-worktree-customize"
                 | "resume"
                 | "running"
                 | "running-open"
@@ -685,7 +687,7 @@ fn install(
         pane.rail = true;
         if options.case.starts_with("rail-panels") {
             pane.rail_state.pinned_open = true;
-            pane.rail_state.customize_open = options.case == "rail-panels-customize";
+            pane.rail_state.customize_open = options.case.ends_with("-customize");
             view.chat_rail_width.restore(Some(340.));
         }
     }
@@ -696,6 +698,9 @@ fn install(
     #[cfg(feature = "mockup")]
     if options.case.starts_with("rail-panels") {
         rail_panels::seed(&mut view.menu.pr_cache);
+    }
+    if options.case.starts_with("rail-panels-worktree") {
+        rail_panels::seed_automations(&mut view.automations, PANE);
     }
     // Every running step in full, from the working row.
     if options.case == "steps-open"

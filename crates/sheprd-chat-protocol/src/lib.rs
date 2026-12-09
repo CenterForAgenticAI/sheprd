@@ -31,6 +31,7 @@ mod settings;
 pub mod sharing;
 pub mod thread;
 mod wire;
+pub mod worktree_rail;
 
 pub use agent_manage::{
     AgentInstallStage, AgentInstallStatus, MAX_AGENT_DETAIL_BYTES, MAX_AUTH_CODE_BYTES,
@@ -59,9 +60,10 @@ pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
 pub use model::*;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use rail::{
-    MAX_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell, RailCheckItem, RailComponent,
-    RailError, RailKvRow, RailListItem, RailLogLine, RailMetric, RailPanel, RailProgress,
-    RailSegment, RailStat, RailTone,
+    MAX_RAIL_PANELS, MAX_WORKTREE_RAIL_PANELS, RailAction, RailBadge, RailButton, RailCell,
+    RailCheckItem, RailComponent, RailError, RailKvRow, RailListItem, RailLogLine, RailMetric,
+    RailPanel, RailProgress, RailScope, RailSegment, RailSource, RailStat, RailTone,
+    WorktreeRailPanel,
 };
 pub use settings::{MAX_SETTINGS, SETTINGS_ENV, Setting, Settings};
 pub use wire::*;

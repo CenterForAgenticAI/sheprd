@@ -458,7 +458,8 @@ impl ChatPane {
         }
         if changed {
             let transcript = self.session.transcript();
-            self.rail_state.retain_panels(&transcript.rail_panels);
+            self.rail_state
+                .retain_panels(&transcript.rail_panels, &transcript.worktree_rail_panels);
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
