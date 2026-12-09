@@ -327,3 +327,46 @@ fn prewarm_respects_backoff_refusal_relay_wait_and_deduplication() {
     registry.finish_warm("fresh", 0);
     assert_eq!(starts.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn prewarm_does_not_respawn_a_mux_that_greets_and_exits_in_same_generation() {
+    let registry = Registry::default();
+    let starts = AtomicUsize::new(0);
+
+    // Case 1: mux greets and is already ended when warm_with stores it.
+    assert!(!registry.warm_with("flaky-immediate", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        let mux = echoing();
+        mux.shutdown();
+        Ok(mux)
+    }));
+    assert!(!registry.multiplexed("flaky-immediate"));
+    assert!(!registry.needs_warm("flaky-immediate", 0));
+    assert!(!registry.warm_with("flaky-immediate", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Ok(echoing())
+    }));
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+
+    // Case 2: mux greets cleanly, then exits shortly afterwards (hostile/broken remote).
+    assert!(registry.warm_with("flaky-later", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Ok(echoing())
+    }));
+    {
+        let hosts = registry.hosts.lock().unwrap();
+        let Slot::Up { mux, .. } = &*hosts["flaky-later"].lock().unwrap() else {
+            panic!("expected Slot::Up");
+        };
+        mux.shutdown();
+    }
+    // Poll loop must not respawn prewarm in the same generation.
+    assert!(!registry.needs_warm("flaky-later", 0));
+    assert!(!registry.warm_with("flaky-later", 0, || {
+        starts.fetch_add(1, Ordering::SeqCst);
+        Ok(echoing())
+    }));
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+    // A new SSH connection generation is allowed to prewarm again.
+    assert!(registry.needs_warm("flaky-later", 1));
+}

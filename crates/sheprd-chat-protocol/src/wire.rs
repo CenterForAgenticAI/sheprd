@@ -269,7 +269,7 @@ pub enum ServerMessage {
         transcript: Box<Transcript>,
     },
     /// Entries created or modified since `base_seq` plus current transcript
-    /// metadata, bringing a revision 11+ client up to `cursor` in one frame.
+    /// metadata, bringing a revision 12+ client up to `cursor` in one frame.
     DeltaSnapshot(Box<crate::DeltaSnapshot>),
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },

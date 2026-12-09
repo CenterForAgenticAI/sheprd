@@ -130,31 +130,8 @@ fn session_recovers_from_mismatched_delta_base_seq_by_desyncing() {
 
 #[test]
 fn chat_pane_promotes_and_demotes_stream_priority_with_visibility() {
-    let (_dir, socket) = address("delta-sync");
-    let listener = Listener::bind(&socket).unwrap();
-    let _server = std::thread::spawn(move || {
-        while let Ok(conn) = listener.accept() {
-            let (mut reader, mut writer, _closer) = conn.split().unwrap();
-            let _ = read_frame::<_, ClientMessage>(&mut reader);
-            let _ = write_frame(
-                &mut writer,
-                &ServerMessage::Welcome {
-                    agent: "Claude".into(),
-                    pane: Some("p1".into()),
-                    version: VERSION,
-                },
-            );
-            let _ = write_frame(
-                &mut writer,
-                &ServerMessage::Snapshot {
-                    cursor: Cursor::new_epoch(),
-                    transcript: Box::new(Transcript::new("Claude")),
-                },
-            );
-            // Keep open until client drops.
-            let _ = read_frame::<_, ClientMessage>(&mut reader);
-        }
-    });
+    let mut program = Program::new();
+    let socket = program.path.clone();
 
     let target = Target {
         endpoint: EP_A.parse().unwrap(),
@@ -173,6 +150,9 @@ fn chat_pane_promotes_and_demotes_stream_priority_with_visibility() {
         |_| false,
         &mut |_, since, resend| Link::start(socket.clone(), since, resend),
     );
+    let (mut peer, _) = program.accept();
+    send(&mut peer, &welcome());
+    send(&mut peer, &snapshot(cursor(1, 0), Vec::new()));
     assert_eq!(
         chats.pane("p1").unwrap().stream_priority(),
         Priority::Background
@@ -188,6 +168,8 @@ fn chat_pane_promotes_and_demotes_stream_priority_with_visibility() {
         chats.pane("p1").unwrap().stream_priority(),
         Priority::Background
     );
+    drop(peer);
+    program.stop();
 }
 
 fn host_snapshot(panes: &[(&str, &str)]) -> ClientShellSnapshot {
@@ -300,7 +282,7 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
 fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::chat::cache::{Key, Limits, Store, TranscriptCache};
+    use crate::chat::cache::{CachedTranscript, Key, Limits, Store, TranscriptCache};
 
     let dir = tempfile::tempdir().unwrap();
     let cache_root = dir.path().join("chat-cache");
@@ -321,7 +303,14 @@ fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
 
     let store = Store::new(cache_root.clone(), Limits::default());
     store
-        .save(&Key::for_target(&target), cached_cursor, &cached_transcript)
+        .save(
+            &Key::for_target(&target),
+            &CachedTranscript {
+                cursor: cached_cursor,
+                transcript: cached_transcript.clone(),
+                history_loaded: false,
+            },
+        )
         .unwrap();
 
     let (view, _peer, cx) = overlay::open(
@@ -407,6 +396,6 @@ fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
     wait_until(|| {
         store
             .load(&Key::for_target(&target))
-            .is_some_and(|(cur, tr)| cur == delta_cursor && tr.entries.len() == 3)
+            .is_some_and(|item| item.cursor == delta_cursor && item.transcript.entries.len() == 3)
     });
 }

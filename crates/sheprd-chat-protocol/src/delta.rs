@@ -246,8 +246,8 @@ impl Transcript {
         if delta.meta.worktree_rail_panels.len() > crate::MAX_WORKTREE_RAIL_PANELS {
             return Err(Error::RailPanelLimit);
         }
-        for entry in &delta.meta.worktree_rail_panels {
-            entry.validate()?;
+        for panel in &delta.meta.worktree_rail_panels {
+            panel.validate()?;
         }
 
         let was_truncated = self.truncated;

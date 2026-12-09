@@ -87,10 +87,10 @@ fn a_current_client_resumes_and_sees_activities() {
 }
 
 #[test]
-fn a_revision_ten_client_disables_delta_snapshot_and_resumes_with_snapshot() {
+fn a_revision_eleven_client_disables_delta_snapshot_and_resumes_with_snapshot() {
     let fixture = server();
     let since = Cursor::new_epoch();
-    let (_reader, _writer, attach) = attached(&fixture, 10, since);
+    let (_reader, _writer, attach) = attached(&fixture, 11, since);
     assert!(!attach.delta);
     assert_eq!(attach.since, None);
 }
