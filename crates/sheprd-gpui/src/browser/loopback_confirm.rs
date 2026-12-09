@@ -270,7 +270,7 @@ impl SheprdWindow {
         };
         let text = format_prompt(&result);
         let Some(recipient) = result.page.recipient.clone() else {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
             self.show_flash(Flash::success(fl!("browser-loopback-result-copied")), cx);
             return;
         };
@@ -332,7 +332,10 @@ impl SheprdWindow {
         let Some(result) = self.take_loopback_result(id, window, cx) else {
             return;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(format_prompt(&result)));
+        crate::window::clipboard::write::write_item(
+            ClipboardItem::new_string(format_prompt(&result)),
+            cx,
+        );
         self.show_flash(Flash::success(fl!("browser-loopback-result-copied")), cx);
     }
 

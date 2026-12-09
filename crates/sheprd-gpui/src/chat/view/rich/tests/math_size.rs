@@ -28,6 +28,7 @@ fn a_formula_scales_with_its_message(cx: &mut TestAppContext) {
                 width: 40.,
                 height: 20.,
                 baseline: Some(16.),
+                encoded: None,
             };
             assert!(visuals.finish(job.id, job.ticket, Ok(Output::Image(drawn))));
         }

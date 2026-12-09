@@ -227,7 +227,7 @@ async fn hand_over_with(
         )
         .await?;
         let ours = part.heads.clone();
-        if part.ops.is_empty() {
+        if part.ops.is_empty() && part.checkpoint.is_none() {
             return Ok((
                 if theirs.is_empty() {
                     ours.clone()
@@ -238,11 +238,14 @@ async fn hand_over_with(
             ));
         }
         let more = part.more;
-        let progressed = frontier.advance(&part.ops);
+        let cp_progressed = sync::Frontier::summarize_checkpoint(part.checkpoint.as_deref())
+            .is_some_and(|id| frontier.advance_checkpoint(id));
+        let progressed = frontier.advance(&part.ops) || cp_progressed;
         let send = Apply {
             fleet: Some(fleet.to_owned()),
             heads: part.heads,
             ops: part.ops,
+            checkpoint: part.checkpoint,
             rejoin,
             ..Apply::default()
         };
@@ -681,6 +684,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             let mut parts = 1;
             loop {
                 let page = sync::Frontier::summarize(&theirs.ops);
+                let cp_id = sync::Frontier::summarize_checkpoint(theirs.checkpoint.as_deref());
                 let more = theirs.more;
                 let final_round = !more || parts >= MAX_SYNC_ROUNDS;
                 // Only ask our daemon to export what the peer lacks on the
@@ -700,6 +704,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         fleet: Some(fleet.clone()),
                         heads: export_for,
                         ops: std::mem::take(&mut theirs.ops),
+                        checkpoint: theirs.checkpoint.take(),
                         peer: Some(proven.clone()),
                         ..Apply::default()
                     },
@@ -716,7 +721,8 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     pull_done = true;
                     break;
                 }
-                let progressed = pull_frontier.advance_summary(&page);
+                let cp_progressed = cp_id.is_some_and(|id| pull_frontier.advance_checkpoint(id));
+                let progressed = pull_frontier.advance_summary(&page) || cp_progressed;
                 pull_frontier.merge_hex(&ours.heads);
                 if !more {
                     pull_done = true;
@@ -751,11 +757,13 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             let mut heads = theirs.heads;
             let mut push_frontier = sync::Frontier::from_hex(&heads);
             for round in 0..MAX_SYNC_ROUNDS {
-                if ours.ops.is_empty() {
+                if ours.ops.is_empty() && ours.checkpoint.is_none() {
                     break;
                 }
                 let more = ours.more;
-                let progressed = push_frontier.advance(&ours.ops);
+                let cp_progressed = sync::Frontier::summarize_checkpoint(ours.checkpoint.as_deref())
+                    .is_some_and(|id| push_frontier.advance_checkpoint(id));
+                let progressed = push_frontier.advance(&ours.ops) || cp_progressed;
                 // Cover both the peer's prior heads and the page we are
                 // pushing so the peer's `sync::answer` does not echo the
                 // pushed page straight back.
@@ -763,6 +771,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     fleet: Some(fleet.clone()),
                     heads: push_frontier.heads(),
                     ops: ours.ops,
+                    checkpoint: ours.checkpoint,
                     ..Apply::default()
                 };
                 let target = target.clone();

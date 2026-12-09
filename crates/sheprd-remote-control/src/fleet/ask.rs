@@ -268,6 +268,10 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
                 joins: fleet.joins().list(now_ms, &paired),
             })
         }
+        Ask::Checkpoint => {
+            let pruned = fleet.checkpoint(now_ms)?;
+            Ok(Answer::Checkpoint { pruned })
+        }
     }
 }
 

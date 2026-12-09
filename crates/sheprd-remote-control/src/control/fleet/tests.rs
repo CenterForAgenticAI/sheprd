@@ -17,6 +17,7 @@ mod bluetooth;
 mod bounds;
 mod checkpoint;
 mod checkpoint_bytes;
+mod checkpoint_proofs;
 mod convergence;
 mod drafting;
 mod dry_run;

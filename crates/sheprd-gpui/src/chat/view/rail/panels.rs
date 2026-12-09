@@ -211,7 +211,10 @@ impl SheprdWindow {
                 }
             }
             RailAction::Copy { text } => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                crate::window::clipboard::write::write_item(
+                    ClipboardItem::new_string(text.clone()),
+                    cx,
+                );
                 self.show_flash(
                     Flash::success(fl!("chat-rail-copied-text", text = safe_text(text, 80))),
                     cx,

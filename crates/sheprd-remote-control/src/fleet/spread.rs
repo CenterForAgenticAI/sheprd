@@ -15,9 +15,10 @@
 
 use super::{Fleet, Holder, removals::Backoff};
 use crate::control::fleet::{
-    FleetId, Log, MemberId, Op,
-    exchange::{self, MAX_BATCHES, MAX_FRAME, Message, PURPOSE_SYNC},
+    FleetId, Log, MemberId, Op, OpId,
+    exchange::{self, MAX_BATCHES, MAX_CHECKPOINT_FRAME, Message, PURPOSE_SYNC},
     removal::{CONCURRENT, SESSION},
+    sync,
 };
 use crate::desktop::record::Record;
 use std::{
@@ -274,7 +275,7 @@ async fn dial(fleet: &Arc<Fleet>, serving: FleetId, peer: MemberId, record: &Rec
     if !take(fleet, serving, io).await {
         return false;
     }
-    let Some(frames) = with_log(fleet, serving, |log| exchange::batches(log, &theirs)) else {
+    let Some(frames) = frames_for(fleet, serving, &theirs) else {
         return false;
     };
     for frame in &frames {
@@ -322,13 +323,12 @@ async fn answer(
     let Ok(Message::Hello { digest, locators }) = read(io).await else {
         return;
     };
-    let Some((mine, hello, frames)) = with_log(fleet, serving, |log| {
-        (
-            exchange::digest(log.heads()),
-            exchange::hello(log),
-            exchange::batches(log, &locators),
-        )
+    let Some((mine, hello)) = with_log(fleet, serving, |log| {
+        (exchange::digest(log.heads()), exchange::hello(log))
     }) else {
+        return;
+    };
+    let Some(frames) = frames_for(fleet, serving, &locators) else {
         return;
     };
     if digest == mine {
@@ -365,13 +365,46 @@ async fn answer(
     }
 }
 
-/// Reads `Ops` frames up to the last one and takes them into `serving`:
-/// whether they all arrived and were kept.
+/// What a side whose locators are `locators` lacks from the log of
+/// `serving`: the snapshot it was pruned to first when they do not reach
+/// it, with the proofs `fleet apply` sends beside one, then `Ops` frames.
+fn frames_for(fleet: &Fleet, serving: FleetId, locators: &[OpId]) -> Option<Vec<Message>> {
+    let inner = fleet.inner();
+    let log = inner.log.as_ref().filter(|log| log.fleet() == serving)?;
+    let mut frames = Vec::new();
+    if log.needs_checkpoint_for(locators)
+        && let Ok(Some((checkpoint, _))) = sync::Checkpoint::encode_from_log(log)
+    {
+        let checkpoint =
+            checkpoint.with_admissions(super::checkpoint::encoded_admissions(&inner, log));
+        if let Ok(json) = serde_json::to_vec(&checkpoint) {
+            frames.push(Message::Checkpoint(json));
+        }
+    }
+    frames.extend(exchange::batches(log, locators));
+    Some(frames)
+}
+
+/// Reads a `Checkpoint`, when one comes, and `Ops` frames up to the last
+/// one, and takes them into `serving`: whether they all arrived and were
+/// kept.
 async fn take(fleet: &Arc<Fleet>, serving: FleetId, io: &mut (impl AsyncRead + Unpin)) -> bool {
     let mut ops = Vec::new();
-    for _ in 0..MAX_BATCHES {
-        let Ok(Message::Ops { ops: batch, last }) = read(io).await else {
-            return false;
+    let mut checkpoint = None;
+    for round in 0..=MAX_BATCHES {
+        let (batch, last) = match read(io).await {
+            Ok(Message::Ops { ops, last }) => (ops, last),
+            Ok(Message::Checkpoint(json)) if round == 0 => {
+                let Ok(decoded) = serde_json::from_slice::<sync::Checkpoint>(&json)
+                    .map_err(|_| crate::control::fleet::Error::Encoding)
+                    .and_then(|checkpoint| checkpoint.decode_full())
+                else {
+                    return false;
+                };
+                checkpoint = Some(decoded);
+                continue;
+            }
+            _ => return false,
         };
         for op in batch {
             let Ok(op) = Op::decode(&op) else {
@@ -382,13 +415,13 @@ async fn take(fleet: &Arc<Fleet>, serving: FleetId, io: &mut (impl AsyncRead + U
         if !last {
             continue;
         }
-        if ops.is_empty() {
+        if ops.is_empty() && checkpoint.is_none() {
             return true;
         }
         let taking = fleet.clone();
         return tokio::task::spawn_blocking(move || {
             taking
-                .receive_in(serving, ops, crate::web::now_ms())
+                .receive_in(serving, checkpoint, ops, crate::web::now_ms())
                 .inspect_err(
                     |error| tracing::warn!(%error, "could not keep what another member synced"),
                 )
@@ -417,7 +450,7 @@ async fn read(io: &mut (impl AsyncRead + Unpin)) -> crate::control::fleet::Resul
         .map_err(|_| crate::control::fleet::Error::Encoding)?;
     let length = usize::try_from(u32::from_be_bytes(length))
         .map_err(|_| crate::control::fleet::Error::Bounds)?;
-    if length > MAX_FRAME {
+    if length > MAX_CHECKPOINT_FRAME {
         return Err(crate::control::fleet::Error::Bounds);
     }
     let mut bytes = vec![0; length];

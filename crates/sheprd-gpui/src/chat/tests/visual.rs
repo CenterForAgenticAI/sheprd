@@ -290,6 +290,7 @@ fn rich_cache_admission_and_retained_math_bytes_are_bounded() {
         width: 512.,
         height: 512.,
         baseline: Some(20.),
+        encoded: None,
     };
     let ids: Vec<_> = (0..=capacity)
         .map(|n| VisualId::of(("math-budget", n)))

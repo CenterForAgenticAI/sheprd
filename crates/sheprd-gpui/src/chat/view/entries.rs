@@ -220,11 +220,14 @@ impl SheprdWindow {
                 chat.expanded.contains(&entry.id),
                 cx,
             ),
-            EntryKind::Image { author, .. } => match body.as_deref() {
+            EntryKind::Image {
+                author, caption, ..
+            } => match body.as_deref() {
                 Some(Body::Image(id)) => self.render_chat_image(
                     pane_id,
                     *author,
                     Picture::new(entry.id, 0, *id),
+                    caption.as_deref(),
                     &chat.prepared.visuals,
                     cx,
                 ),
@@ -571,6 +574,7 @@ impl SheprdWindow {
                         self.render_chat_visual(
                             pane_id,
                             Picture::new(entry, index, *id),
+                            None,
                             visuals,
                             Frame::ToolImage,
                             cx,
