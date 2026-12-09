@@ -202,8 +202,14 @@ fn a_service_an_older_sheprd_release_wrote_is_still_sheprds() {
     let current = format!("ExecStart=\"{}\" \"serve\"\n", program.display());
     assert!(ours(&current, &program));
     // Another installer's service stays theirs.
-    assert!(!ours("ExecStart=\"/usr/bin/herdr-remote-control\" \"serve\"\n", &program));
+    assert!(!ours(
+        "ExecStart=\"/usr/bin/herdr-remote-control\" \"serve\"\n",
+        &program
+    ));
     // A folder merely named like Sheprd's release folders is not Sheprd's.
     let elsewhere = Path::new("/opt/bin/1.0/herdr-remote-control");
-    assert!(!ours("ExecStart=\"/opt/bin/0.9/herdr-remote-control\"\n", elsewhere));
+    assert!(!ours(
+        "ExecStart=\"/opt/bin/0.9/herdr-remote-control\"\n",
+        elsewhere
+    ));
 }
