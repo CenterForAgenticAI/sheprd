@@ -103,12 +103,16 @@ private struct HTMLFenceViewer: View {
         .onChange(of: code) { if previewable, let page { load(page) } }
     }
 
-    /// The page with scripts but no network or storage. Only a link the
+    /// The page with scripts but no network, WebRTC, or storage. Only a link the
     /// user taps opens outside, as the chat opens them.
     private func open() {
         guard page == nil else { return }
         var configuration = WebPage.Configuration()
         configuration.websiteDataStore = .nonPersistent()
+        // In every frame too, as a page can make a blank frame and use its WebRTC.
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: HTMLFence.offlineScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
         let outside = HTMLFenceOutside()
         outside.open = { openURL($0) }
         let made = WebPage(configuration: configuration, navigationDecider: HTMLFenceDecider(outside: outside))

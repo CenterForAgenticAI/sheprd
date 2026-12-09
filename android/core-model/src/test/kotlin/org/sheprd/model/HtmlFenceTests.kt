@@ -21,6 +21,8 @@ class HtmlFenceTests {
         val out = HtmlFence.sandboxed(page)
         assertTrue(out.startsWith("<!doctype html><meta http-equiv=\"Content-Security-Policy\""))
         assertTrue(out.endsWith("<html><head><style>a{}</style></head></html>"))
+        // WebRTC goes before any of the page's own scripts.
+        assertTrue(out.indexOf(HtmlFence.OFFLINE_SCRIPT) in 0 until out.indexOf("<html>"))
     }
 
     @Test

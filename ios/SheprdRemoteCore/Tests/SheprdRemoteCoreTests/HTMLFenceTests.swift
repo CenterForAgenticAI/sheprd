@@ -13,6 +13,9 @@ import Testing
         let out = HTMLFence.sandboxed("<!doctype html><html><head><style>a{}</style></head></html>")
         #expect(out.hasPrefix("<!doctype html><meta http-equiv=\"Content-Security-Policy\""))
         #expect(out.hasSuffix("<html><head><style>a{}</style></head></html>"))
+        // WebRTC goes before any of the page's own scripts.
+        let script = out.range(of: HTMLFence.offlineScript)
+        #expect(script != nil && script!.upperBound <= out.range(of: "<html>")!.lowerBound)
     }
 
     @Test func policyGoesFirstWithoutADoctype() {

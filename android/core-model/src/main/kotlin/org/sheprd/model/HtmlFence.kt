@@ -14,6 +14,13 @@ object HtmlFence {
     const val POLICY: String = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
         "img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'"
 
+    /**
+     * Removes WebRTC, which CSP does not govern and would give a page a
+     * network channel, before any of the page's scripts run (as desktop's
+     * `OFFLINE_SCRIPT` does).
+     */
+    const val OFFLINE_SCRIPT: String = "(function(){var n=['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection','RTCIceGatherer'];for(var i=0;i<n.length;i++){try{Object.defineProperty(globalThis,n[i],{value:undefined,writable:false,configurable:false});}catch(_){}}})();"
+
     /** Only the plain HTML5 doctype is kept first; anything odder goes after the policy. */
     private val doctype = Regex("""^\s*<!doctype\s+html\s*>""", RegexOption.IGNORE_CASE)
 
@@ -22,13 +29,13 @@ object HtmlFence {
     fun previewable(text: String): Boolean = text.toByteArray(Charsets.UTF_8).size <= MAX_PAGE
 
     /**
-     * [html] with a Content-Security-Policy that keeps it offline, placed
+     * [html] with a Content-Security-Policy and [OFFLINE_SCRIPT] that keep it offline, placed
      * after a plain `<!doctype html>` so it stays in standards mode, and
      * first otherwise. A page's own policy can only narrow this one, as
      * browsers enforce both.
      */
     fun sandboxed(html: String): String {
-        val meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"$POLICY\">"
+        val meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"$POLICY\"><script>$OFFLINE_SCRIPT</script>"
         val lead = doctype.find(html)?.range?.last?.plus(1) ?: 0
         return html.substring(0, lead) + meta + html.substring(lead)
     }

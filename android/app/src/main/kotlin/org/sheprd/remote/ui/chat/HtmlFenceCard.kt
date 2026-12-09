@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import org.sheprd.model.HtmlFence
 import org.sheprd.remote.ui.theme.LocalCodeFontFamily
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -161,7 +163,7 @@ private fun HtmlFenceDialog(
 }
 
 /**
- * The page with scripts but no network, files, or storage. Only a link the
+ * The page with scripts but no network, WebRTC, files, or storage. Only a link the
  * user taps opens outside; script navigations are dropped. It reloads as a
  * streaming fence grows.
  */
@@ -181,6 +183,10 @@ private fun SandboxedPage(code: String, onOpenLink: (String) -> Unit) {
                     settings.allowContentAccess = false
                     settings.domStorageEnabled = false
                     settings.setGeolocationEnabled(false)
+                    // In every frame too, as a page can make a blank frame and use its WebRTC.
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        WebViewCompat.addDocumentStartJavaScript(this, HtmlFence.OFFLINE_SCRIPT, setOf("*"))
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             val url = request.url

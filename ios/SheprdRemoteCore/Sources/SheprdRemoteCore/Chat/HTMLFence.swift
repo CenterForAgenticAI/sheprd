@@ -13,6 +13,11 @@ public enum HTMLFence {
     public static let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
         + "img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'"
 
+    /// Removes WebRTC, which CSP does not govern and would give a page a
+    /// network channel, before any of the page's scripts run (as desktop's
+    /// `OFFLINE_SCRIPT` does).
+    public static let offlineScript = "(function(){var n=['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection','RTCIceGatherer'];for(var i=0;i<n.length;i++){try{Object.defineProperty(globalThis,n[i],{value:undefined,writable:false,configurable:false});}catch(_){}}})();"
+
     public static func isHTML(_ language: String?) -> Bool {
         language?.caseInsensitiveCompare("html") == .orderedSame
     }
@@ -21,12 +26,12 @@ public enum HTMLFence {
         text.utf8.count <= maxPage
     }
 
-    /// `html` with a Content-Security-Policy that keeps it offline, placed
+    /// `html` with a Content-Security-Policy and `offlineScript` that keep it offline, placed
     /// after a plain `<!doctype html>` so it stays in standards mode, and
     /// first otherwise. A page's own policy can only narrow this one, as
     /// browsers enforce both.
     public static func sandboxed(_ html: String) -> String {
-        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">"
+        let meta = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\"><script>\(offlineScript)</script>"
         let lead = html.range(of: #"^\s*<!doctype\s+html\s*>"#, options: [.regularExpression, .caseInsensitive])?.upperBound
             ?? html.startIndex
         return String(html[..<lead]) + meta + String(html[lead...])
