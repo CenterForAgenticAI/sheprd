@@ -95,3 +95,21 @@ To enable live FCM delivery in a release APK, place your Firebase `google-servic
   - `ANDROID_GOOGLE_SERVICES_JSON_BASE64` (optional) — base64-encoded `android/app/google-services.json` for FCM push notifications
 
 Once the keystore secrets are configured, CI signs both `Sheprd-android-<version>.apk` (sideloading) and `Sheprd-android-<version>.aab` (Google Play Console), verifies the APK signature with `apksigner`, prints the signing certificate's SHA-256 digest (for `sheprd-push-relay`'s `fcm/config.json` `signature_digests`), and attaches GitHub build provenance attestations.
+
+## Google Play Internal Testing
+
+Every `main` push or manual dispatch of `.github/workflows/android.yml` on `main` uploads the signed `play` AAB to the **internal testing** track of `org.sheprd.remote`, so phones enrolled as internal testers get dev builds through Play auto-update and keep their data. `android/tools/play_upload.py` calls the Google Play Developer API with the standard library (the service-account JWT is signed by `openssl`); `android/tools/test_play_upload.py` tests it offline.
+
+- **versionCode:** The Play bundle uses the workflow run number, the same value the GitHub prerelease's `.aab` carries, so codes only grow and each run's bundle is uploaded once. Re-running a run reuses the bundle already in Play, and the uploader never replaces a newer internal release with an older one.
+- **Production:** Promote a tested internal release in Play Console (**Internal testing → Promote release → Production**), or pick it with **Add from library** in a production release. Uploading the prerelease's `.aab` by hand again fails, because Play already has that versionCode.
+- **Skipped runs:** Forks and pull requests never reach the `android` environment's secrets. When `PLAY_SERVICE_ACCOUNT_JSON` or the `ANDROID_KEYSTORE_*` secrets are missing, the step prints a notice and the run still succeeds. The `REQUEST_INSTALL_PACKAGES` policy check also runs on the uploaded bundle's manifest.
+
+One-time setup by hand:
+
+1. In Google Cloud Console, pick or create a project, enable the **Google Play Android Developer API**, create a service account (no project roles needed), and add a JSON key for it.
+2. In Play Console, open **Users and permissions → Invite new users**, enter the service account's email, and under **App permissions** add Sheprd (`org.sheprd.remote`) with **Release apps to testing tracks** (add **Release to production** only if CI should ever do more). Send the invite.
+3. In the GitHub repository, open **Settings → Environments → android** and add the key file's full contents as the secret `PLAY_SERVICE_ACCOUNT_JSON` (for example `gh secret set PLAY_SERVICE_ACCOUNT_JSON --env android < key.json`), then delete the local key file.
+4. In Play Console, open **Testing → Internal testing → Testers**, create or pick an email list that contains your Google account, and save.
+5. Open the internal testing **opt-in link** on that page from the phone's Google account, accept, and install Sheprd from Play. A phone that has a sideloaded `direct` build signed with a different key must uninstall it first; afterwards Play updates keep the app's data.
+
+Play accepts API uploads only after the app's first bundle was uploaded by hand in Play Console. CI creates internal releases with status `completed`, which Play rejects while the app is still a draft that has never been rolled out to any track.
