@@ -15,7 +15,7 @@ mod room;
 pub(crate) use connect::connect;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
-pub(crate) use room::Seen;
+pub(crate) use room::{RowPreview, Seen};
 
 use super::{
     Error, MAX_FAILURES, Result, Target,

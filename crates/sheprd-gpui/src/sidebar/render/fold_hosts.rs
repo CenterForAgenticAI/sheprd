@@ -49,6 +49,9 @@ impl SheprdWindow {
         look: SidebarLook,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        if self.merge_hosts_active() && self.config.layout.mode.lists_workspaces() {
+            return None;
+        }
         let folded = self.hosts_folded(cx)?;
         let font = &self.config.sidebar;
         let theme = &self.theme;
