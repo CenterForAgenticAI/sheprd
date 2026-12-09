@@ -182,7 +182,7 @@ impl SheprdWindow {
         let row = div().flex().min_w_0();
         let row = match author {
             Author::User => row.justify_end(),
-            Author::Agent => row,
+            Author::Agent => row.justify_center(),
         };
         row.child(self.render_chat_visual(pane_id, picture, caption, visuals, Frame::Image, cx))
     }

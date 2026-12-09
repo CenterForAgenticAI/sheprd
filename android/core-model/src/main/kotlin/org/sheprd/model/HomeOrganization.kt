@@ -1,9 +1,13 @@
 package org.sheprd.model
 
+import kotlinx.serialization.Serializable
+
 /** Unique key identifying a chat or terminal pane on one paired computer. */
+@Serializable
 data class PaneKey(val device: String, val pane: String)
 
 /** Unique key identifying a workspace on one paired computer. */
+@Serializable
 data class WorkspaceKey(val device: String, val workspace: String)
 
 /** One chat row combined with its owning computer and workspace. */

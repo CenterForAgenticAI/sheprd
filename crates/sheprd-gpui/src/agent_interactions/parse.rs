@@ -7,60 +7,21 @@ use sheprd_control_protocol::protocol::modal::{
     CueKind, HudSpaces, MAX_BODY, MAX_CHOICES, MAX_STEPS, MAX_TITLE, ModalScope, RunbookStep,
 };
 
-/// The directive keyword that opened an interaction block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum BlockDirective {
-    // keep-sorted start
-    Countdown,
-    Diff,
-    Drop,
-    Modal,
-    Oauth,
-    Otp,
-    Progress,
-    Runbook,
-    Secret,
-    Spotlight,
-    Urgent,
-    // keep-sorted end
+/// The directive keyword that opened an interaction block; its names and
+/// how a reply opens one are [`sheprd_chat_protocol::directive`]'s.
+pub(crate) use sheprd_chat_protocol::directive::Interaction as BlockDirective;
+
+/// What an interaction block does when its directive leaves a setting out.
+pub(crate) trait Defaults: Copy {
+    fn default_scope(self) -> ModalScope;
+    fn default_spaces(self) -> HudSpaces;
+    fn default_cue(self) -> Option<CueKind>;
+    fn default_auto_clear(self) -> bool;
 }
 
-impl BlockDirective {
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        match name {
-            "countdown" => Some(Self::Countdown),
-            "diff" => Some(Self::Diff),
-            "drop" => Some(Self::Drop),
-            "modal" => Some(Self::Modal),
-            "oauth" => Some(Self::Oauth),
-            "otp" => Some(Self::Otp),
-            "progress" => Some(Self::Progress),
-            "runbook" => Some(Self::Runbook),
-            "secret" => Some(Self::Secret),
-            "spotlight" => Some(Self::Spotlight),
-            "urgent" => Some(Self::Urgent),
-            _ => None,
-        }
-    }
-
-    pub(crate) const fn kind_name(self) -> &'static str {
-        match self {
-            Self::Countdown => "countdown",
-            Self::Diff => "diff",
-            Self::Drop => "drop",
-            Self::Modal => "modal",
-            Self::Oauth => "oauth",
-            Self::Otp => "otp",
-            Self::Progress => "progress",
-            Self::Runbook => "runbook",
-            Self::Secret => "secret",
-            Self::Spotlight => "spotlight",
-            Self::Urgent => "urgent",
-        }
-    }
-
+impl Defaults for BlockDirective {
     /// Default scope when the directive does not override `scope:`.
-    pub(crate) const fn default_scope(self) -> ModalScope {
+    fn default_scope(self) -> ModalScope {
         match self {
             Self::Urgent | Self::Otp | Self::Oauth | Self::Progress | Self::Drop => ModalScope::All,
             Self::Modal
@@ -76,7 +37,7 @@ impl BlockDirective {
     /// override `spaces:`. Only unmissable blockers (such as a YubiKey touch)
     /// follow the person to every Space; progress pills and other floating
     /// cards stay on the Space they opened on.
-    pub(crate) const fn default_spaces(self) -> HudSpaces {
+    fn default_spaces(self) -> HudSpaces {
         match self {
             Self::Urgent | Self::Otp | Self::Oauth => HudSpaces::All,
             Self::Modal
@@ -91,7 +52,7 @@ impl BlockDirective {
     }
 
     /// Default semantic cue when the directive does not specify `cue:`.
-    pub(crate) const fn default_cue(self) -> Option<CueKind> {
+    fn default_cue(self) -> Option<CueKind> {
         match self {
             Self::Urgent | Self::Otp | Self::Oauth => Some(CueKind::Yubikey),
             Self::Modal | Self::Diff => Some(CueKind::Decision),
@@ -104,7 +65,7 @@ impl BlockDirective {
     /// Whether a newer chat entry automatically clears this interaction unless
     /// overridden by `auto_clear:`. Progress trackers and shared runbooks
     /// span multiple chat turns so they stay pinned until done or dismissed.
-    pub(crate) const fn default_auto_clear(self) -> bool {
+    fn default_auto_clear(self) -> bool {
         !matches!(self, Self::Progress | Self::Runbook)
     }
 }
@@ -164,36 +125,6 @@ pub(crate) struct ParsedInteraction {
     pub(crate) cue: Option<CueKind>,
     pub(crate) auto_clear: bool,
     pub(crate) payload: Payload,
-}
-
-/// Opening line of a block interaction directive (`:::urgent Tap YubiKey`).
-pub(crate) fn opening(line: &str) -> Option<(BlockDirective, String)> {
-    let trimmed = line.trim();
-    let rest = trimmed.strip_prefix(":::")?;
-    if rest.is_empty() {
-        return None;
-    }
-    let mut parts = rest.splitn(2, char::is_whitespace);
-    let name = parts.next()?;
-    let directive = BlockDirective::parse(name)?;
-    let title = parts
-        .next()
-        .map(str::trim)
-        .unwrap_or("")
-        .chars()
-        .take(MAX_TITLE)
-        .collect();
-    Some((directive, title))
-}
-
-/// Single-line semantic cue directive (`::cue yubikey`).
-pub(crate) fn cue_line(line: &str) -> Option<CueKind> {
-    let rest = line.trim().strip_prefix("::")?;
-    if rest.starts_with(':') {
-        return None;
-    }
-    let name = rest.strip_prefix("cue ")?;
-    CueKind::parse(name)
 }
 
 /// Parses the inner lines of an interaction directive into a bounded

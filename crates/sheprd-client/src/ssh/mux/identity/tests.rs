@@ -402,12 +402,13 @@ fn identity_lookup_honors_caller_cancellation_and_deadline() {
 fn cache_invalidates_when_included_file_or_include_dir_changes() {
     let dir = std::env::temp_dir().join(format!("herdr-id-inc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let empty_dir = dir.join("empty.d");
-    let conf_dir = dir.join("conf.d");
+    let cfg_dir = dir.join("cfg");
+    let empty_dir = cfg_dir.join("empty.d");
+    let conf_dir = cfg_dir.join("conf.d");
     std::fs::create_dir_all(&empty_dir).unwrap();
     std::fs::create_dir_all(&conf_dir).unwrap();
 
-    let main_config = dir.join("ssh_config");
+    let main_config = cfg_dir.join("ssh_config");
     std::fs::write(
         &main_config,
         format!(

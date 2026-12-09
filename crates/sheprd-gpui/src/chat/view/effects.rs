@@ -7,7 +7,7 @@
 use super::super::{
     chats::ChatPane,
     effects::{
-        Bubble, Playing, Pose, Screen,
+        Bubble, Look as _, Playing, Pose, Poses as _, Screen,
         scene::{self, BRIGHTS, GOLDS, Hue, Mark, Rect, Words},
     },
     rich::Block,

@@ -262,7 +262,8 @@ fn schema_one_history_is_seeded_once_for_replication() {
     let path = dir.path().join("private/traces.db");
     let mut a = Store::open(&path).unwrap();
     let _a = source(&mut a, "A", MAX_EVENTS + 1);
-    a.connection.execute_batch("DROP TABLE trace_host_tags; DROP TABLE trace_peers; DROP TABLE trace_versions; DROP TABLE trace_journal; DROP TABLE trace_heads; DROP TABLE trace_replica; PRAGMA user_version=1;").unwrap();
+    // As schema 1 left it: no replication tables, no usage, no counted cursors.
+    a.connection.execute_batch("DROP TABLE trace_host_tags; DROP TABLE trace_peers; DROP TABLE trace_versions; DROP TABLE trace_journal; DROP TABLE trace_heads; DROP TABLE trace_replica; DROP TABLE usage; ALTER TABLE file_cursors DROP COLUMN counted; PRAGMA user_version=1;").unwrap();
     drop(a);
     let mut a = Store::open(&path).unwrap();
     let mut b = Store::in_memory().unwrap();

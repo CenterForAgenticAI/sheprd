@@ -39,10 +39,12 @@ extension EnvironmentValues {
 struct WorkspacesTab: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
+    @Environment(\.stackPush) private var stackPush
     /// Shared with the iPad sidebar's Chats tab, so one search follows
     /// the person across both.
     @Binding var query: String
-    /// A workspace opened by tapping a row in the UIKit table.
+    /// A workspace opened by tapping a row in the UIKit table, where the
+    /// stack takes no routes (the iPad's sidebar).
     @State private var openedWorkspace: WorkspaceKey?
     /// The computer whose page is open from its header menu.
     @State private var details: String?
@@ -61,7 +63,7 @@ struct WorkspacesTab: View {
         // No title, as Home and Settings have none; the search names it.
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
-        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
         .onChange(of: model.pendingComputer, initial: true) { _, device in
             guard let device else { return }
@@ -102,7 +104,9 @@ struct WorkspacesTab: View {
             model: model,
             summary: summary,
             actions: WorkspacesListController.Actions(
-                openWorkspace: { openedWorkspace = $0 },
+                openWorkspace: { key in
+                    if let stackPush { stackPush.push(.workspace(key)) } else { openedWorkspace = key }
+                },
                 openDetails: { details = $0 },
                 forget: { forgetting = $0 },
                 pairAgain: { window?.pairing = true },

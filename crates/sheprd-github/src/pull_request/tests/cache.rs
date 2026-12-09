@@ -14,6 +14,7 @@ mod hidden;
 mod missing;
 mod pause;
 mod rate_indicator;
+mod reported;
 mod shared;
 mod ssh_scope;
 mod undecided_merge;

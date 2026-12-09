@@ -376,9 +376,20 @@ pub(super) fn run_ssh_g(
                 };
             }
             if stdout.is_none() {
-                let grace = *stderr_grace
-                    .get_or_insert_with(|| deadline.min(Instant::now() + STDERR_POST_EXIT_GRACE));
-                if Instant::now() >= grace {
+                let now = Instant::now();
+                let grace =
+                    *stderr_grace.get_or_insert_with(|| deadline.min(now + STDERR_POST_EXIT_GRACE));
+                if now >= grace {
+                    if let Some(ref mut err) = stderr
+                        && matches!(drain_stderr(err, &mut scanner, &mut scratch), Drain::Eof)
+                    {
+                        scanner.finish();
+                        return RunOutcome::Finished {
+                            status: code,
+                            stdout: out_buf,
+                            watched: scanner.watched,
+                        };
+                    }
                     drop(stderr);
                     scanner.watched.overflow = true;
                     return RunOutcome::Finished {
