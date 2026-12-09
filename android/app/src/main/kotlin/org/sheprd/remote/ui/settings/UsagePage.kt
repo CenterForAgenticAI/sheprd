@@ -58,7 +58,7 @@ enum class UsageView(val label: String, val metric: UsageMetric?) {
     LIMITS("Limits", null),
 }
 
-/** Cost and token activity per computer, with plan limits as the third view. */
+/** Cost and token activity per computer or across all of them, with plan limits as the third view. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsagePage(fleet: FleetController) {
@@ -145,14 +145,25 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
     val machines = state.machines
     fun isOnline(status: MachineLinkState) = state.demoMode || status == MachineLinkState.ONLINE
     var chosenDevice by rememberSaveable { mutableStateOf<String?>(null) }
-    val machine = machines.firstOrNull { it.computer.device == chosenDevice }
+    var allComputers by rememberSaveable { mutableStateOf(false) }
+    val picked = machines.firstOrNull { it.computer.device == chosenDevice }
         ?: machines.firstOrNull { isOnline(it.status) }
         ?: machines.first()
+    var host by rememberSaveable(if (allComputers) ALL_COMPUTERS else picked.computer.device) { mutableStateOf<String?>(null) }
+    val devices = machines.map { it.computer.device }
+    val onlineDevices = machines.filter { isOnline(it.status) }.map { it.computer.device }
+    // With every computer and no machine picked, the page shows their sum; with
+    // a machine picked, it reads that machine from the computer that counts it.
+    val combining = allComputers && host == null && machines.size > 1
+    val machine = host?.takeIf { allComputers }
+        ?.let { UsageActivityStore.owner(entries, it, range, devices) }
+        ?.let { owner -> machines.firstOrNull { it.computer.device == owner } }
+        ?: picked
     val device = machine.computer.device
     val online = isOnline(machine.status)
-    var host by rememberSaveable(device) { mutableStateOf<String?>(null) }
     val key = UsageActivityKey(device, range, host)
-    val entry = entries[key]
+    val entry = if (combining) null else entries[key]
+    val combined = if (combining) UsageActivityStore.combined(entries, range, devices) else null
 
     // Keep the last summary for this computer on screen while another range or host loads.
     val lastShown = remember(device) { mutableStateOf<UsageSummary?>(null) }
@@ -165,9 +176,14 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
     LaunchedEffect(onlineKey) {
         if (ProviderUsageStore.needsInitialLoad(machines, state.demoMode)) ProviderUsageStore.loadAll(fleet, forceRefresh = false)
     }
-    LaunchedEffect(key, online) {
-        if (online) UsageActivityStore.load(fleet, key)
+    LaunchedEffect(key, online, combining) {
+        if (online && !combining) UsageActivityStore.load(fleet, key)
     }
+    LaunchedEffect(combining, range, onlineDevices) {
+        if (combining) UsageActivityStore.loadCombined(fleet, range, onlineDevices)
+    }
+    val combinedLoading = combining &&
+        (!UsageActivityStore.combinedSettled(entries, range, onlineDevices) || entries.any { (k, v) -> k.range == range && v.loading })
 
     var pulling by remember { mutableStateOf(false) }
     PullToRefreshBox(
@@ -177,7 +193,13 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
             pulling = true
             scope.launch {
                 coroutineScope {
-                    launch { if (online) UsageActivityStore.load(fleet, key) }
+                    launch {
+                        if (combining) {
+                            UsageActivityStore.loadCombined(fleet, range, onlineDevices)
+                        } else if (online) {
+                            UsageActivityStore.load(fleet, key)
+                        }
+                    }
                     launch { ProviderUsageStore.loadAll(fleet, forceRefresh = false) }
                 }
                 nowMs = System.currentTimeMillis()
@@ -193,22 +215,35 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
         ) {
             item(key = "pickers") {
                 Column(Modifier.padding(horizontal = 16.dp)) {
-                    if (entry?.loading == true && !pulling) {
+                    if ((entry?.loading == true || combinedLoading) && !pulling) {
                         LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
                     }
                     UsagePickers(
                         computers = machines.map { Triple(it.computer.device, it.computer.name, isOnline(it.status)) },
-                        device = device,
-                        onDevice = { chosenDevice = it },
-                        machines = (summary ?: lastShown.value)?.machines.orEmpty().map { it.id to it.label },
+                        device = if (allComputers) null else device,
+                        onDevice = { picked ->
+                            allComputers = picked == null
+                            if (picked != null) chosenDevice = picked
+                        },
+                        machines = if (allComputers) {
+                            UsageActivityStore.allMachines(entries, range, devices).map { it.id to it.label }
+                        } else {
+                            (summary ?: lastShown.value)?.machines.orEmpty().map { it.id to it.label }
+                        },
                         host = host,
                         onHost = { host = it },
                     )
                 }
             }
-            val providers = limitEntries[device]?.usage?.takeIf { it.enabled }?.sortedProviders(nowMs).orEmpty()
+            val providers = if (allComputers) {
+                emptyList()
+            } else {
+                limitEntries[device]?.usage?.takeIf { it.enabled }?.sortedProviders(nowMs).orEmpty()
+            }
             if (providers.isNotEmpty()) item(key = "limits") { LimitsStrip(providers, nowMs) }
-            activityItems(
+            if (combined != null) {
+                combinedItems(combined, devices.size, onlineDevices.isNotEmpty(), combinedLoading, metric, range)
+            } else activityItems(
                 summary = summary,
                 metric = metric,
                 range = range,
@@ -222,6 +257,45 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
             item(key = "bottom") { Spacer(Modifier.height(48.dp)) }
         }
     }
+}
+
+/** The all-computers sum, with a note when some computers are not counted. */
+private fun LazyListScope.combinedItems(
+    combined: UsageActivityStore.Combined,
+    total: Int,
+    anyOnline: Boolean,
+    loading: Boolean,
+    metric: UsageMetric,
+    range: UsageRange,
+) {
+    val summary = combined.summary
+    if (summary != null && combined.counted < total) {
+        item(key = "counted") {
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                NoticeCard("Counting ${combined.counted} of $total computers; the others are offline or not read yet.")
+            }
+        }
+    }
+    if (summary == null) {
+        val (text, warning) = when {
+            loading -> "Reading usage on $total computers…" to false
+            !anyOnline -> "Offline — usage shows when a computer is back online." to false
+            else -> "No computer could be read. Pull to refresh." to true
+        }
+        item(key = "notice") { Box(Modifier.padding(horizontal = 16.dp)) { NoticeCard(text, isWarning = warning) } }
+        return
+    }
+    activityItems(
+        summary = summary,
+        metric = metric,
+        range = range,
+        computerName = "your computers",
+        online = anyOnline,
+        tooOld = false,
+        error = null,
+        loading = false,
+        dimmed = false,
+    )
 }
 
 private fun LazyListScope.activityItems(
@@ -261,12 +335,13 @@ private fun LazyListScope.activityItems(
     }
 }
 
-/** The computer picker, and the fleet machine filter inside that computer's summary. */
+/** The computer picker, with all of them as a choice, and the fleet machine filter. */
 @Composable
 private fun UsagePickers(
     computers: List<Triple<String, String, Boolean>>,
-    device: String,
-    onDevice: (String) -> Unit,
+    /** The picked computer, null for all of them. */
+    device: String?,
+    onDevice: (String?) -> Unit,
     machines: List<Pair<String, String>>,
     host: String?,
     onHost: (String?) -> Unit,
@@ -275,9 +350,10 @@ private fun UsagePickers(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (computers.size > 1) {
             PickerChip(
-                label = computers.firstOrNull { it.first == device }?.second ?: "Computer",
-                options = computers.map { (id, name, online) -> Triple(id, if (online) name else "$name (offline)", online) },
-                onPick = { it?.let(onDevice) },
+                label = if (device == null) "All computers" else computers.firstOrNull { it.first == device }?.second ?: "Computer",
+                options = listOf(Triple(null, "All computers", true)) +
+                    computers.map { (id, name, online) -> Triple(id, if (online) name else "$name (offline)", online) },
+                onPick = onDevice,
             )
         }
         if (machines.size > 1 || host != null) {
@@ -314,3 +390,6 @@ private fun PickerChip(label: String, options: List<Triple<String?, String, Bool
         }
     }
 }
+
+/** The saveable key of the machine filter while every computer is picked; no device id is empty. */
+private const val ALL_COMPUTERS = ""
