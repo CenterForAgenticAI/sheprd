@@ -396,6 +396,19 @@ final class ShortcutStore {
     /// The issue prompt template in use.
     var issuePromptTemplate: String { TextShortcuts.issuePromptTemplate(in: shortcuts) }
 
+    /// An issue prompt the person changed but that could not be saved yet,
+    /// such as while every shortcut place is taken. Kept in memory only, so
+    /// leaving and reopening its settings page does not lose it.
+    var unsavedIssuePrompt: String?
+
+    /// Whether saving `template` needs a shortcut place none is free for: a
+    /// custom template takes one, the default (or blank) none.
+    func issuePromptNeedsPlace(_ template: String) -> Bool {
+        let text = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        return customIssuePrompt == nil && isFull
+            && !text.isEmpty && text != IssuePrompt.defaultTemplate
+    }
+
     /// Sets the issue prompt template, synced like any edit; `nil` (or the
     /// default text) goes back to the default.
     func setIssuePrompt(_ template: String?) {

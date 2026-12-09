@@ -31,14 +31,17 @@ struct IssuePromptSettingsView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Fills the first prompt when you create a worktree from a GitHub issue; you can still change it there. Your computers keep the same template, so Sheprd and your other devices share it.")
-                    if store.isFull, store.customIssuePrompt == nil {
+                    if dirty, store.issuePromptNeedsPlace(draft) {
                         // The template takes a place in the shortcut list.
-                        Text("Delete a text shortcut to keep your own template: computers keep at most \(TextShortcuts.maxCount) shortcuts, this one included.")
+                        Text("Not saved: computers keep at most \(TextShortcuts.maxCount) shortcuts, this one included. Delete a text shortcut and your prompt saves when you come back.")
                             .foregroundStyle(.red)
+                    } else if store.isFull, store.customIssuePrompt == nil {
+                        Text("Delete a text shortcut to keep your own template: computers keep at most \(TextShortcuts.maxCount) shortcuts, this one included.")
+                            .foregroundStyle(.secondary)
                     }
                     if length > TextShortcut.maxText * 9 / 10 {
                         Text("\(length) of \(TextShortcut.maxText) characters")
-                            .foregroundStyle(length > TextShortcut.maxText ? .red : .secondary)
+                            .foregroundStyle(length >= TextShortcut.maxText ? .red : .secondary)
                     }
                 }
             }
@@ -55,6 +58,7 @@ struct IssuePromptSettingsView: View {
                 Button("Reset to Default") {
                     draft = IssuePrompt.defaultTemplate
                     dirty = false
+                    store.unsavedIssuePrompt = nil
                     store.setIssuePrompt(nil)
                 }
                 .disabled(store.customIssuePrompt == nil && draft == IssuePrompt.defaultTemplate)
@@ -64,8 +68,15 @@ struct IssuePromptSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             guard !loaded else { return }
-            draft = store.issuePromptTemplate
+            if let unsaved = store.unsavedIssuePrompt {
+                draft = unsaved
+                dirty = true
+            } else {
+                draft = store.issuePromptTemplate
+            }
             loaded = true
+            // A place may have been freed since the draft was left unsaved.
+            save()
         }
         .onChange(of: editing) { _, focused in
             if !focused { save() }
@@ -83,6 +94,7 @@ struct IssuePromptSettingsView: View {
         Binding(
             get: { draft },
             set: { text in
+                let text = Self.bounded(text)
                 guard text != draft else { return }
                 draft = text
                 dirty = true
@@ -92,7 +104,7 @@ struct IssuePromptSettingsView: View {
 
     private func placeholder(_ token: String, _ meaning: LocalizedStringKey) -> some View {
         Button {
-            draft += token
+            draft = Self.bounded(draft + token)
             dirty = true
             save()
         } label: {
@@ -104,12 +116,29 @@ struct IssuePromptSettingsView: View {
         .accessibilityHint(Text("Adds \(token) at the end of the prompt"))
     }
 
-    /// Keeps a changed draft through the synced shortcuts. One that would be
-    /// cut is not saved; the count below the field shows why. An untouched
-    /// draft offers nothing, so it cannot replace a newer synced template.
+    /// At most what a computer keeps (`TextShortcut.maxText`), so a long
+    /// paste is cut where the count shows rather than lost on leaving.
+    private static func bounded(_ text: String) -> String {
+        let scalars = text.unicodeScalars
+        guard scalars.count > TextShortcut.maxText else { return text }
+        var cut = String.UnicodeScalarView()
+        cut.append(contentsOf: scalars.prefix(TextShortcut.maxText))
+        return String(cut)
+    }
+
+    /// Keeps a changed draft through the synced shortcuts. An untouched draft
+    /// offers nothing, so it cannot replace a newer synced template. One with
+    /// no free shortcut place stays unsaved, in memory and marked in red,
+    /// and saves once a place is free.
     private func save() {
-        guard loaded, dirty, draft.unicodeScalars.count <= TextShortcut.maxText else { return }
-        model.shortcuts.setIssuePrompt(draft)
+        guard loaded, dirty else { return }
+        let store = model.shortcuts
+        if store.issuePromptNeedsPlace(draft) {
+            store.unsavedIssuePrompt = draft
+            return
+        }
+        store.setIssuePrompt(draft)
+        store.unsavedIssuePrompt = nil
         dirty = false
     }
 }
