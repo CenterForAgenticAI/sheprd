@@ -199,7 +199,7 @@ impl OrchestratorView {
     /// The agent the dialog starts a chat with, when it starts one.
     fn chat_agent(&self, dialog: &Dialog) -> Option<Agent> {
         let kind = dialog.kind.filter(|_| self.dispatches_chat(dialog))?;
-        kind.name().parse().ok()
+        crate::worktree_landing::chat_agent(kind)
     }
 
     /// The settings the dialog's chat carries; see [`Dialog::chat_settings`].
@@ -297,6 +297,7 @@ mod tests {
                 kind: None,
                 branch: field.clone(),
                 extra: field.clone(),
+                shortcuts: super::super::shortcuts::ShortcutsState::detached(cx),
                 model: field,
                 picks: Some(Vec::new()),
                 offers,

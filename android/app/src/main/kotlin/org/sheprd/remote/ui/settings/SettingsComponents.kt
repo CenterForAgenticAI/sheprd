@@ -55,7 +55,7 @@ internal object SettingsFormatting {
     }
 
     fun chatsSummary(settings: UserSettings): String {
-        val count = settings.shortcuts.shortcuts.size
+        val count = settings.shortcuts.visible().size
         val shortcutsLabel = when (count) {
             0 -> "No shortcuts"
             1 -> "1 shortcut"

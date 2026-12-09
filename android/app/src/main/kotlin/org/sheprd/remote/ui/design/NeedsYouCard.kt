@@ -45,6 +45,7 @@ import org.sheprd.model.PermissionKind
 import org.sheprd.model.PermissionOption
 import org.sheprd.model.RowText
 import org.sheprd.remote.system.BiometricGuard
+import org.sheprd.remote.ui.components.rememberRowMarkdown
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /**
@@ -113,7 +114,7 @@ fun AnswerCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = RowText.title(item),
+                            text = rememberRowMarkdown(RowText.title(item)),
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,

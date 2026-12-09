@@ -50,6 +50,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
@@ -176,15 +177,17 @@ private fun IconPrefixedPreview(
     color: Color,
     maxLines: Int,
     spokenPrefix: String? = null,
+    markdown: Boolean = false,
 ) {
+    val shown = if (markdown) rememberRowMarkdown(text) else AnnotatedString(text)
     val modifier = if (spokenPrefix != null) {
-        Modifier.fillMaxWidth().semantics { contentDescription = "$spokenPrefix: $text" }
+        Modifier.fillMaxWidth().semantics { contentDescription = "$spokenPrefix: ${shown.text}" }
     } else {
         Modifier.fillMaxWidth()
     }
     if (icon == null) {
         Text(
-            text = text,
+            text = shown,
             style = MaterialTheme.typography.bodySmall,
             color = color,
             maxLines = maxLines,
@@ -196,7 +199,7 @@ private fun IconPrefixedPreview(
     val annotated = buildAnnotatedString {
         appendInlineContent("icon", "[icon]")
         append(" ")
-        append(text)
+        append(shown)
     }
     val inlineContent = mapOf(
         "icon" to InlineTextContent(
@@ -349,7 +352,7 @@ fun ChatAgentRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    text = RowText.title(item),
+                    text = rememberRowMarkdown(RowText.title(item)),
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = if (item.unread) FontWeight.SemiBold else FontWeight.Medium,
                     ),
@@ -388,6 +391,7 @@ fun ChatAgentRow(
                 text = detail.text,
                 color = previewColor,
                 maxLines = detailLines,
+                markdown = true,
             )
 
             AgentRowFooter(

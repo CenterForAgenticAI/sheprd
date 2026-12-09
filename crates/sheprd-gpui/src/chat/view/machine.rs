@@ -6,7 +6,7 @@
 //!
 //! Zero frames are captured while the panel is closed, paused, or off screen.
 
-mod ripple;
+pub(super) mod ripple;
 use ripple::{RIPPLE_DURATION, paint_click_ripple};
 
 use super::Hues;

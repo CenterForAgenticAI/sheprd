@@ -141,6 +141,8 @@ pub enum Problem {
     Empty(&'static str),
     #[error("`{0}` is missing")]
     Missing(&'static str),
+    #[error("invalid rail panel: {0}")]
+    RailPanel(String),
     #[error("`{field}` must be {range}")]
     Range {
         field: &'static str,

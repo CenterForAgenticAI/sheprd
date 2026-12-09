@@ -85,7 +85,7 @@ struct ChatRowLabel: View {
         // and a quiet worktree · host footer with the pull request pill.
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(title).lineLimit(RowLines.clamped(titleLines))
+                RowMarkdownText.text(title).lineLimit(RowLines.clamped(titleLines))
                     .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if item.drafted {
@@ -131,8 +131,8 @@ struct ChatRowLabel: View {
     /// The preview line under the title (`RowText.detail`).
     private var detail: Text {
         let (symbol, said) = RowText.detail(of: item)
-        let text = said ?? RowText.emptyLine(item)
-        guard let symbol else { return Text(text) }
+        let text = RowMarkdownText.text(said ?? RowText.emptyLine(item))
+        guard let symbol else { return text }
         return Text("\(Image(systemName: symbol)) \(text)")
     }
 }

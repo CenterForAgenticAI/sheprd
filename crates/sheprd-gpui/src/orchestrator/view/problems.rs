@@ -325,6 +325,7 @@ impl OrchestratorView {
             if !taken {
                 self.notice = Some(crate::orchestrator::Notice {
                     outcome: Err(std::sync::Arc::new(Error::Busy)),
+                    dispatch: false,
                 });
             }
         }

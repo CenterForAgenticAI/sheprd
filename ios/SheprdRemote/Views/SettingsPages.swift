@@ -31,8 +31,22 @@ struct ChatSettingsView: View {
             }
             Section {
                 NavigationLink(value: AgentSettingsPage.textShortcuts) {
-                    LabeledContent("Text Shortcuts", value: "\(model.shortcuts.shortcuts.count)")
+                    LabeledContent("Text Shortcuts", value: "\(model.shortcuts.visible.count)")
                 }
+            }
+            Section {
+                NavigationLink {
+                    IssuePromptSettingsView()
+                } label: {
+                    LabeledContent("Issue Worktree") {
+                        Text(model.shortcuts.customIssuePrompt == nil ? LocalizedStringKey("Default") : "Custom")
+                    }
+                }
+                .accessibilityIdentifier("issue-prompt")
+            } header: {
+                Text("Prompts")
+            } footer: {
+                Text("The first prompt a worktree made from a GitHub issue starts with.")
             }
         }
         .agentGuideScrolling()

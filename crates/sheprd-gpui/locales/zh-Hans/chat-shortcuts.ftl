@@ -6,3 +6,5 @@ chat-shortcuts-empty = 暂无快捷短语。可添加常用内容，例如请智
 chat-shortcuts-no-match = 没有匹配的快捷短语
 chat-shortcuts-edit = 编辑快捷短语…
 chat-shortcuts-pinned = 已置顶
+chat-shortcuts-stage-macos = ⌘-点击添加到草稿
+chat-shortcuts-stage = Ctrl-点击添加到草稿

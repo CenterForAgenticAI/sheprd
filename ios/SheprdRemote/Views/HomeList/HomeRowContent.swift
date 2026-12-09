@@ -32,6 +32,9 @@ final class HomeRowContent {
         var tags: [String] = []
         /// What VoiceOver reads for the whole row.
         var accessibility: String
+        /// The title and preview are an agent's Markdown (`RowMarkdown`),
+        /// not a terminal's screen.
+        var markdown = false
     }
 
     enum Trailing: Equatable {
@@ -153,10 +156,11 @@ final class HomeRowContent {
             drafted: item.drafted, trailing: trailing, symbol: symbol, detail: detail, place: place,
             detailPrimary: item.unread, pill: pill, tags: tags,
             accessibility: spoken(
-                unread: item.unread, title: title, rail: rail, drafted: item.drafted,
+                unread: item.unread, title: RowMarkdown.plain(title), rail: rail, drafted: item.drafted,
                 lastAnswer: trailing == .none || item.working ? nil : item.lastAnswer,
-                detail: detail, place: place, pill: pill, tags: tags
-            )
+                detail: RowMarkdown.plain(detail), place: place, pill: pill, tags: tags
+            ),
+            markdown: true
         )
         let close = CloseTarget.chat(item.key, title: item.chat.title)
         return HomeRowContent(
@@ -232,19 +236,21 @@ final class HomeRowContent {
     /// The title, preview, and footer place as the row's labels draw them in `style`.
     func text(_ style: HomeRowStyle) -> (title: NSAttributedString, detail: NSAttributedString, place: NSAttributedString) {
         if let strings, strings.style == ObjectIdentifier(style) { return (strings.title, strings.detail, strings.place) }
-        let title = NSAttributedString(string: face.title, attributes: [
-            .font: face.unread ? style.titleBold : style.title,
-            .foregroundColor: UIColor.label,
-        ])
+        let titleFont = face.unread ? style.titleBold : style.title
+        let title = face.markdown
+            ? RowMarkdownText.attributed(face.title, font: titleFont, color: .label)
+            : NSAttributedString(string: face.title, attributes: [.font: titleFont, .foregroundColor: UIColor.label])
         let color: UIColor = face.detailPrimary ? .label : .secondaryLabel
         let detailBase: [NSAttributedString.Key: Any] = [.font: style.detail, .foregroundColor: color]
         let detail = NSMutableAttributedString()
         if let symbol = face.symbol, let image = style.art.symbol(symbol, font: style.detail) {
             detail.append(NSAttributedString(attachment: NSTextAttachment(image: image.withTintColor(color))))
             detail.append(NSAttributedString(string: " ", attributes: detailBase))
+            detail.addAttributes([.font: style.detail], range: NSRange(location: 0, length: detail.length))
         }
-        detail.append(NSAttributedString(string: face.detail, attributes: detailBase))
-        detail.addAttributes([.font: style.detail], range: NSRange(location: 0, length: detail.length))
+        detail.append(face.markdown
+            ? RowMarkdownText.attributed(face.detail, font: style.detail, color: color)
+            : NSAttributedString(string: face.detail, attributes: detailBase))
 
         let placeBase: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
         let place = NSMutableAttributedString()
