@@ -59,6 +59,11 @@ fn live_tools_stay_collapsed_as_new_calls_arrive(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-tools-call-2").is_some());
 }
 
+// Not on Windows: there the flood of writes never sees the window's link
+// give up and blocks the pipe, so the test hangs until CI's job timeout.
+// `link::a_window_that_falls_behind_is_cut_off` covers the overflow itself
+// on every platform.
+#[cfg(not(windows))]
 #[gpui::test]
 fn live_tools_stay_collapsed_across_overflow_reconnect_until_new_epoch(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);

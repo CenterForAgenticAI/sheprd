@@ -26,6 +26,7 @@ mod group_motion;
 mod groups;
 mod groups_view;
 mod hidden;
+pub(crate) mod host_file;
 mod kit;
 mod layouts;
 #[cfg(target_os = "linux")]

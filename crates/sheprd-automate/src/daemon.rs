@@ -135,6 +135,9 @@ pub fn serve(paths: &Paths) -> Result<()> {
         std::process::id()
     ));
     if interrupted > 0 {
+        if let Ok(ids) = store.interrupted_run_ids(64) {
+            crate::rail_progress::cleanup_interrupted(paths, &ids);
+        }
         log.warn(format!(
             "{interrupted} run(s) were interrupted by the previous daemon's exit"
         ));

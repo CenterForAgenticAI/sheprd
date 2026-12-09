@@ -33,7 +33,7 @@ struct LiveMachineButton: View {
                 Circle()
                     .fill(machine.isRunning ? Color.green : Color.orange)
                     .frame(width: 6, height: 6)
-                Image(systemName: "desktopcomputer")
+                Image(systemName: machine.isAndroid ? "iphone" : "desktopcomputer")
                     .font(.system(size: 13, weight: .semibold))
             }
             .foregroundStyle(active ? Color.accentColor : Color.primary)
@@ -66,12 +66,12 @@ final class LiveMachineStream {
         self.pacer = MachineFramePacer(mode: initial)
     }
 
-    private func keyFor(device: String, machineName: String, hostId: String?) -> String {
-        "\(device):\(machineName):\(hostId ?? "")"
+    private func keyFor(device: String, machineName: String, hostId: String?, displayId: String?) -> String {
+        "\(device):\(displayId ?? machineName):\(hostId ?? "")"
     }
 
     func syncTarget(device: String, machine: Home.Machine?) {
-        let nextKey = machine.map { keyFor(device: device, machineName: $0.name, hostId: $0.hostId) }
+        let nextKey = machine.map { keyFor(device: device, machineName: $0.name, hostId: $0.hostId, displayId: $0.displayId) }
         guard targetKey != nextKey else { return }
         targetKey = nextKey
         image = nil
@@ -112,10 +112,11 @@ final class LiveMachineStream {
         device: String,
         machineName: String,
         hostId: String?,
+        displayId: String? = nil,
         expanded: Bool,
         fleet: Fleet
     ) async -> UInt64? {
-        let expectedKey = keyFor(device: device, machineName: machineName, hostId: hostId)
+        let expectedKey = keyFor(device: device, machineName: machineName, hostId: hostId, displayId: displayId)
         if targetKey != expectedKey {
             targetKey = expectedKey
             image = nil
@@ -129,14 +130,24 @@ final class LiveMachineStream {
         let started = ContinuousClock.now
         do {
             let result = try await fleet.call(device) { client, token in
-                try await client.machineFrame(
-                    name: machineName,
-                    hostId: hostId,
-                    width: params.width,
-                    quality: params.quality,
-                    since: since,
-                    bearer: token
-                )
+                if let displayId {
+                    try await client.displayFrame(
+                        id: displayId,
+                        width: params.width,
+                        quality: params.quality,
+                        since: since,
+                        bearer: token
+                    )
+                } else {
+                    try await client.machineFrame(
+                        name: machineName,
+                        hostId: hostId,
+                        width: params.width,
+                        quality: params.quality,
+                        since: since,
+                        bearer: token
+                    )
+                }
             }
             guard targetKey == expectedKey else { return nil }
             let elapsed = ContinuousClock.now - started
@@ -166,6 +177,7 @@ final class LiveMachineStream {
         device: String,
         machineName: String,
         hostId: String?,
+        displayId: String? = nil,
         expanded: Bool,
         settleBeforeSingleShot: Bool = false,
         fleet: Fleet
@@ -175,7 +187,7 @@ final class LiveMachineStream {
                 try? await Task.sleep(for: .milliseconds(220))
                 if Task.isCancelled { return }
             }
-            _ = await fetchOnce(device: device, machineName: machineName, hostId: hostId, expanded: expanded, fleet: fleet)
+            _ = await fetchOnce(device: device, machineName: machineName, hostId: hostId, displayId: displayId, expanded: expanded, fleet: fleet)
             return
         }
         while !Task.isCancelled {
@@ -186,6 +198,7 @@ final class LiveMachineStream {
                 device: device,
                 machineName: machineName,
                 hostId: hostId,
+                displayId: displayId,
                 expanded: expanded,
                 fleet: fleet
             ) else {
@@ -347,6 +360,7 @@ struct LiveMachineBanner: View {
                 device: device,
                 machineName: machine.name,
                 hostId: machine.hostId,
+                displayId: machine.displayId,
                 expanded: false,
                 settleBeforeSingleShot: stream.image != nil && machine.actionSeq > 0,
                 fleet: model.fleet
@@ -468,6 +482,7 @@ struct LiveMachineSheet: View {
                 device: device,
                 machineName: machine.name,
                 hostId: machine.hostId,
+                displayId: machine.displayId,
                 expanded: true,
                 settleBeforeSingleShot: stream.image != nil && machine.actionSeq > 0,
                 fleet: model.fleet

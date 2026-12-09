@@ -120,6 +120,16 @@ fn a_window_that_falls_behind_is_cut_off() {
     });
     assert!(matches!(end, Some(Error::Overflow)));
     assert!(messages <= MAX_EVENTS);
+    // The reader closes the command queue immediately on overflow so the
+    // writer thread exits and releases its pipe/socket handle even while
+    // `Link` is still alive.
+    assert!(matches!(
+        link.send(ClientMessage::Command {
+            command: Command::Cancel,
+            id: CommandId(epoch(1)),
+        }),
+        Err(Error::NotAttached)
+    ));
 }
 
 #[test]

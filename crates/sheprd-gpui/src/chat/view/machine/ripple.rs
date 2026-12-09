@@ -4,12 +4,12 @@ use gpui::{BorderStyle, Bounds, Hsla, Pixels, Window, fill, outline, point, px, 
 use std::time::Duration;
 
 /// How long an expanding click ripple animates on top of the live frame.
-pub(super) const RIPPLE_DURATION: Duration = Duration::from_millis(1_100);
+pub(in crate::chat::view) const RIPPLE_DURATION: Duration = Duration::from_millis(1_100);
 
 /// Paints an expanding Muse-style click ripple at the VM pixel coordinate `(x, y)`
 /// projected accurately onto the `ObjectFit::Contain` preview bounds.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn paint_click_ripple(
+pub(in crate::chat::view) fn paint_click_ripple(
     bounds: Bounds<Pixels>,
     screen_size: (u32, u32),
     x: u32,

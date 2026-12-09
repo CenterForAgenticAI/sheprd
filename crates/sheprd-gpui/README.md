@@ -3837,17 +3837,21 @@ and opens the page in that workspace, once per request:
   `0.0.0.0`) is forwarded first, as `sheprd ports open` does, and the tab
   shows the forwarded `127.0.0.1` port with the same path and query.
 - Only `browser open` and `browser reload` work from a host; every other
-  command exits 8. Files on the host are not shown: serve their folder (for
-  example `python3 -m http.server 8000`) and open its port. Addresses are
-  limited to 960 characters.
+  command exits 8. A file on the host opens too: the shim sends its absolute
+  path, and the window fetches the page and the files beside it that it
+  loads over its own connection to the host, as the page asks, confined to
+  the page's folder (see `docs/remote-core-browser.md`). Addresses and paths
+  are limited to 960 characters.
 - Notes you send on such a page are typed into the agent's pane once it is
   idle, as for a local agent; `browser feedback` cannot reach the app from
   the host.
 - Anything on the host that can run `herdr` can set the same tokens, so a
-  request can do no more than open an http or https page in the workspace
-  that carries it, or reload the tabs its pane opened. A bad address is
-  refused with a notice in the window.
-- Every Sheprd connected to the host acts on the request, and a request
+  request can do no more than open an http or https page, or a file in a
+  folder of that host, in the workspace that carries it, or reload the tabs
+  its pane opened. A bad address is refused with a notice in the window.
+- Every Sheprd connected to the host acts on the request (a Herdr 2 request
+  goes to the window the person used last; see `docs/remote-core-browser.md`),
+  and a request
   made while no window is connected is dropped when its tokens expire. Each
   request names its own tokens, so requests made together from several panes
   all open; a workspace holds at most 32 tokens, so a burst of long addresses

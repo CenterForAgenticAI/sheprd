@@ -123,44 +123,43 @@ fn rejects_stream_jpegs_exceeding_screen_or_decoder_bounds() {
 
 #[test]
 fn rate_limiter_defers_excess_fps_handles_eco_switch_and_closes_on_flood() {
-    let start = Instant::now();
-    let mut limiter = StreamRateLimiter::new(start, 20);
+    let mut limiter = StreamRateLimiter::new(Duration::ZERO, 20);
 
     // First frame accepted; immediate follow-up inside 1/20s window deferred (not dropped).
-    assert_eq!(limiter.check(start, 100_000, 20), RateVerdict::Accept);
     assert_eq!(
-        limiter.check(start + Duration::from_millis(5), 100_000, 20),
+        limiter.check(Duration::ZERO, 100_000, 20),
+        RateVerdict::Accept
+    );
+    assert_eq!(
+        limiter.check(Duration::from_millis(5), 100_000, 20),
         RateVerdict::Defer
     );
-    assert!(limiter.time_until_ready(start + Duration::from_millis(5), 20) > Duration::ZERO);
+    assert!(limiter.time_until_ready(Duration::from_millis(5), 20) > Duration::ZERO);
     assert_eq!(
-        limiter.time_until_ready(start + Duration::from_millis(55), 20),
+        limiter.time_until_ready(Duration::from_millis(55), 20),
         Duration::ZERO
     );
 
     // Switching from Live (20 fps) to Eco (2 fps) after 15 valid frames in the
     // same second must NOT falsely disconnect with Flood.
-    let mut switch_limiter = StreamRateLimiter::new(start, 20);
+    let mut switch_limiter = StreamRateLimiter::new(Duration::ZERO, 20);
     for i in 0..15u64 {
         assert_eq!(
-            switch_limiter.check(start + Duration::from_millis(i * 50), 50_000, 20),
+            switch_limiter.check(Duration::from_millis(i * 50), 50_000, 20),
             RateVerdict::Accept
         );
     }
     assert_ne!(
-        switch_limiter.check(start + Duration::from_millis(800), 50_000, 2),
+        switch_limiter.check(Duration::from_millis(800), 50_000, 2),
         RateVerdict::Flood
     );
 
     // Flooding 4 MiB frames rapidly trips the byte-rate flood guard.
-    let mut flood_limiter = StreamRateLimiter::new(start, 20);
+    let mut flood_limiter = StreamRateLimiter::new(Duration::ZERO, 20);
     let mut flooded = false;
     for step in 0..12u64 {
-        if flood_limiter.check(
-            start + Duration::from_millis(step * 50),
-            MAX_STREAM_JPEG_BYTES,
-            20,
-        ) == RateVerdict::Flood
+        if flood_limiter.check(Duration::from_millis(step * 50), MAX_STREAM_JPEG_BYTES, 20)
+            == RateVerdict::Flood
         {
             flooded = true;
             break;
@@ -169,10 +168,10 @@ fn rate_limiter_defers_excess_fps_handles_eco_switch_and_closes_on_flood() {
     assert!(flooded);
 
     // Flooding 0-payload heartbeats rapidly also trips the frame-rate flood guard.
-    let mut hb_limiter = StreamRateLimiter::new(start, 2);
+    let mut hb_limiter = StreamRateLimiter::new(Duration::ZERO, 2);
     let mut hb_flooded = false;
     for step in 0..20u64 {
-        if !hb_limiter.record_budget(start + Duration::from_millis(step * 10), HEADER_LEN, 2) {
+        if !hb_limiter.record_budget(Duration::from_millis(step * 10), HEADER_LEN, 2) {
             hb_flooded = true;
             break;
         }

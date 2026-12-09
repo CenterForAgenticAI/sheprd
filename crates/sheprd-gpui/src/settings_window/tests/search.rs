@@ -70,6 +70,7 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             Section::Code => entry.id.starts_with("code-"),
             Section::Integrations => entry.id.starts_with("integrations-"),
             Section::Plugins => entry.id.starts_with("plugins-"),
+            Section::Providers => entry.id.starts_with("providers-"),
             #[cfg(feature = "cloud")]
             Section::CloudDevices => {
                 entry.id.starts_with("cloud-") || entry.id.starts_with("general-feature-cloud_")

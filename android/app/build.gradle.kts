@@ -21,6 +21,13 @@ android {
     val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
     val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
     val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    // An explicitly configured shared debug keystore must exist: silently falling back to the
+    // computer's own debug key would build an OTA that cannot upgrade the installed debug app.
+    val sharedDebugKeystore = System.getenv("ANDROID_DEBUG_KEYSTORE_PATH")
+        ?.takeIf { it.isNotBlank() }
+        ?.let { file(it) }
+        ?.also { require(it.isFile) { "ANDROID_DEBUG_KEYSTORE_PATH points to a missing file: $it" } }
+        ?: File(System.getProperty("user.home"), ".config/sheprd/android-debug.keystore").takeIf { it.isFile }
     val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
         !releaseKeystorePassword.isNullOrBlank() &&
         !releaseKeyAlias.isNullOrBlank() &&
@@ -40,6 +47,17 @@ android {
     }
 
     signingConfigs {
+        // Private debug key shared across the developer's own computers, kept out of
+        // the public repo: a debug OTA built anywhere then upgrades the installed `.debug` app in
+        // place and keeps its pairings. Without it, AGP's per-computer debug key is used.
+        if (sharedDebugKeystore != null) {
+            getByName("debug") {
+                storeFile = sharedDebugKeystore
+                storePassword = System.getenv("ANDROID_DEBUG_KEYSTORE_PASSWORD") ?: "android"
+                keyAlias = System.getenv("ANDROID_DEBUG_KEY_ALIAS") ?: "androiddebugkey"
+                keyPassword = System.getenv("ANDROID_DEBUG_KEY_PASSWORD") ?: "android"
+            }
+        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = file(releaseKeystorePath!!)
@@ -146,6 +164,7 @@ dependencies {
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.browser)
+    implementation(libs.androidx.webkit)
     implementation(libs.androidx.datastore.preferences)
 
     implementation(platform(libs.androidx.compose.bom))

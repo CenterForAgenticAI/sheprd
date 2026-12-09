@@ -444,7 +444,6 @@ fn fleet_plan_drops_already_missing_saved_profiles_without_forgetting_them() {
 #[test]
 fn mid_sync_remote_errors_do_not_downgrade_a_proven_member_to_outside() {
     use flows::{Asked, follow_up_asked};
-    use sheprd_remote_control::control::fleet::sync::Applied;
 
     assert!(matches!(
         follow_up_asked(Err(Error::NoProgram), "host-a"),
@@ -455,17 +454,11 @@ fn mid_sync_remote_errors_do_not_downgrade_a_proven_member_to_outside() {
         Err(Error::Unexpected)
     ));
     assert!(matches!(
-        follow_up_asked(
-            Ok(Asked::Fleet(Applied::default(), "host-a".into())),
-            "host-a"
-        ),
+        follow_up_asked(Ok(Asked::Fleet(Box::default(), "host-a".into())), "host-a"),
         Ok(Ok(_))
     ));
     assert!(matches!(
-        follow_up_asked(
-            Ok(Asked::Fleet(Applied::default(), "host-b".into())),
-            "host-a"
-        ),
+        follow_up_asked(Ok(Asked::Fleet(Box::default(), "host-b".into())), "host-a"),
         Ok(Err(Standing::Outside))
     ));
     assert!(matches!(
