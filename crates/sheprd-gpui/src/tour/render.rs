@@ -178,9 +178,8 @@ impl SheprdWindow {
     }
 
     /// Whether the tour draws over the window this frame, fading out
-    /// included. Native pages, which draw above the window, hide meanwhile;
-    /// only macOS and Windows have them. Tests check it on every platform.
-    #[cfg(any(target_os = "macos", windows, test, feature = "integration-test"))]
+    /// included. Native pages hide (on Windows and Linux X11) or refuse drops
+    /// (on macOS) meanwhile.
     pub(crate) fn tour_drawn(&self) -> bool {
         !self.hosted && !self.tour.held && self.menu.page.is_none() && self.tour.stage().is_some()
     }
