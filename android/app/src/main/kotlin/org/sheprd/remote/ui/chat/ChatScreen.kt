@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -59,7 +58,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,7 +65,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -768,99 +765,6 @@ private fun ToolStepsCard(tools: List<Tool>) {
                     }
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun SessionSettingsSheet(
-    transcript: Transcript,
-    canFavorite: Boolean,
-    isFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
-    onDismiss: () -> Unit,
-    onCommand: (ChatCommand) -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Session Settings", style = MaterialTheme.typography.titleLarge)
-                if (canFavorite) {
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                            tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            ListItem(
-                headlineContent = { Text("Auto-accept tool calls") },
-                supportingContent = { Text("Automatically approves permission prompts in this chat.") },
-                trailingContent = {
-                    Switch(checked = transcript.autoAccept, onCheckedChange = { onCommand(ChatCommand.SetAutoAccept(it)) })
-                },
-            )
-
-            transcript.modes?.let { modes ->
-                Text("Mode", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    modes.available.forEach { mode ->
-                        FilterChip(
-                            selected = mode.id == modes.current,
-                            onClick = { onCommand(ChatCommand.SetMode(mode.id)) },
-                            label = { Text(mode.name) },
-                        )
-                    }
-                }
-            }
-
-            transcript.options.forEach { opt ->
-                Text(opt.name, style = MaterialTheme.typography.labelLarge)
-                when (val k = opt.kind) {
-                    is OptionKind.Select -> {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            k.choices.forEach { choice ->
-                                FilterChip(
-                                    selected = choice.id == k.current,
-                                    onClick = { onCommand(ChatCommand.SetOptionChoice(opt.id, choice.id)) },
-                                    label = { Text(choice.name) },
-                                )
-                            }
-                        }
-                    }
-
-                    is OptionKind.Toggle -> {
-                        Switch(checked = k.current, onCheckedChange = { onCommand(ChatCommand.SetOptionToggle(opt.id, it)) })
-                    }
-                }
-            }
-
-            transcript.harnesses?.takeIf { it.available.size > 1 }?.let { harnesses ->
-                Text("Switch Agent", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    harnesses.available.forEach { h ->
-                        FilterChip(
-                            selected = h == harnesses.current,
-                            enabled = !transcript.answering,
-                            onClick = { onCommand(ChatCommand.SetAgent(h)) },
-                            label = { Text(h.replaceFirstChar { it.uppercaseChar() }) },
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
         }
     }
 }
