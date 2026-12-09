@@ -7,9 +7,9 @@
 //! Clipping finished tools' text keeps the conversation's shape for much
 //! longer; whole entries are dropped only once that is not enough.
 
-use sheprd_chat_protocol::{Entry, EntryKind, ToolContent, ToolStatus};
+use sheprd_chat_protocol::{Change, Draft, Entry, EntryKind, ToolContent, ToolStatus};
 
-use super::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT, entry_size};
+use super::{MAX_ENTRIES, MAX_TRANSCRIPT_TEXT};
 
 /// The most bytes of one text block a finished tool keeps once the
 /// transcript is over its text budget.
@@ -69,4 +69,73 @@ fn clip_tool(entry: &Entry) -> Option<Entry> {
         id: entry.id,
         kind: EntryKind::Tool(tool),
     })
+}
+
+/// Roughly how many text bytes an entry adds to a snapshot.
+pub(crate) fn entry_size(entry: &Entry) -> usize {
+    match &entry.kind {
+        EntryKind::Notice {
+            answers,
+            details,
+            text,
+            ..
+        } => {
+            text.len()
+                + details.as_ref().map_or(0, String::len)
+                + answers
+                    .iter()
+                    .map(|answer| answer.question.len() + answer.answer.len())
+                    .sum::<usize>()
+        }
+        EntryKind::Tool(tool) => {
+            tool.title.len()
+                + tool.locations.iter().map(String::len).sum::<usize>()
+                + tool
+                    .content
+                    .iter()
+                    .map(|content| match content {
+                        ToolContent::Text { text } => text.len(),
+                        ToolContent::Diff { new, old, path } => {
+                            new.len() + old.as_ref().map_or(0, String::len) + path.len()
+                        }
+                        ToolContent::Terminal { id } => id.len(),
+                        ToolContent::Image { .. } => 0,
+                    })
+                    .sum::<usize>()
+        }
+        EntryKind::Turn(_) => 32,
+        // What went ahead of the person's words travels with them.
+        EntryKind::User { text, note, .. } => text.len() + note.as_ref().map_or(0, String::len),
+        kind => kind.text().map_or(0, str::len),
+    }
+}
+
+/// The image data an entry adds to a snapshot, counted apart from its text.
+pub(super) fn entry_media(entry: &Entry) -> usize {
+    match &entry.kind {
+        EntryKind::Image { image, .. } => image.data.len(),
+        EntryKind::Tool(tool) => tool
+            .content
+            .iter()
+            .map(|content| match content {
+                ToolContent::Image { image } => image.data.len(),
+                _ => 0,
+            })
+            .sum(),
+        _ => 0,
+    }
+}
+
+/// Roughly how many bytes a logged change holds.
+pub(super) fn change_size(change: &Change) -> usize {
+    match change {
+        Change::Push { entry } | Change::Replace { entry } => {
+            entry_size(entry) + entry_media(entry)
+        }
+        Change::Append { text, .. }
+        | Change::Draft {
+            draft: Draft { text, .. },
+        } => text.len(),
+        _ => 64,
+    }
 }

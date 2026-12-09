@@ -111,8 +111,10 @@ impl SheprdWindow {
         let theme = &self.theme;
         let small = self.chat_small_text();
         let active = theme.active;
-        let groups: [(&str, String); 8] = [
+        let groups: [(&str, String); 10] = [
             ("pull_requests", fl!("chat-rail-pull-requests")),
+            ("worktree", fl!("chat-rail-worktree-panels")),
+            ("automations", fl!("chat-rail-automations")),
             ("agent", fl!("chat-rail-agent-panels")),
             ("plan", fl!("chat-rail-plan")),
             ("subagents", fl!("chat-rail-subagents")),
@@ -236,6 +238,16 @@ impl SheprdWindow {
                     .pt(px(2.))
                     .child(chat_rail_badge(
                         fl!("chat-rail-pull-requests"),
+                        rgb(theme.muted),
+                        small * 0.88,
+                    ))
+                    .child(chat_rail_badge(
+                        fl!("chat-rail-worktree-panels"),
+                        rgb(theme.muted),
+                        small * 0.88,
+                    ))
+                    .child(chat_rail_badge(
+                        fl!("chat-rail-automations"),
                         rgb(theme.muted),
                         small * 0.88,
                     ))

@@ -102,6 +102,8 @@ impl<R: FnMut(Update)> Session<R> {
             Command::CancelAuth => self.cancel_auth(),
             Command::UpsertRailPanel { panel } => self.upsert_rail_panel(*panel),
             Command::RemoveRailPanel { id } => self.remove_rail_panel(&id),
+            Command::UpsertWorktreeRailPanel { panel } => self.upsert_worktree_rail_panel(*panel),
+            Command::RemoveWorktreeRailPanel { id } => self.remove_worktree_rail_panel(&id),
             // Taken by `LoadHistory` or `guest_command` above.
             Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
@@ -543,6 +545,25 @@ impl<R: FnMut(Update)> Session<R> {
             .any(|panel| panel.id == id)
         {
             self.emit(Change::RailPanelRemove { id: id.to_owned() });
+        }
+        Ok(())
+    }
+
+    fn upsert_worktree_rail_panel(
+        &mut self,
+        panel: sheprd_chat_protocol::WorktreeRailPanel,
+    ) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.upsert(&panel)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
+        }
+        Ok(())
+    }
+
+    fn remove_worktree_rail_panel(&mut self, id: &str) -> Result<(), Rejection> {
+        let panels = self.worktree_rail.remove(id)?;
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
         }
         Ok(())
     }

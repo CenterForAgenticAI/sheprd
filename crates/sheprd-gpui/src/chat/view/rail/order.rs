@@ -13,6 +13,7 @@ use gpui::{prelude::*, *};
 pub(super) fn section_key(section: RailSection) -> &'static str {
     match section {
         RailSection::PullRequests => "pull_requests",
+        RailSection::Automations => "automations",
         RailSection::Plan => "plan",
         RailSection::Subagents => "subagents",
         RailSection::Shells => "shells",
@@ -22,6 +23,11 @@ pub(super) fn section_key(section: RailSection) -> &'static str {
     }
 }
 
+/// Stable section key for a worktree-scoped panel `id`.
+pub(super) fn worktree_panel_key(id: &str) -> String {
+    format!("worktree:{id}")
+}
+
 /// Stable section key for an agent-authored panel `id`.
 pub(super) fn agent_panel_key(id: &str) -> String {
     format!("agent:{id}")
@@ -29,7 +35,9 @@ pub(super) fn agent_panel_key(id: &str) -> String {
 
 /// Visibility toggle group key in the `Sections` customize panel.
 pub(super) fn visibility_group(key: &str) -> &str {
-    if key.starts_with("agent:") {
+    if key.starts_with("worktree:") {
+        "worktree"
+    } else if key.starts_with("agent:") {
         "agent"
     } else {
         key
@@ -37,18 +45,20 @@ pub(super) fn visibility_group(key: &str) -> &str {
 }
 
 /// Default vertical rank matching Sheprd's canonical rail order:
-/// Pull requests -> Agent panels -> Plan -> Work (Subagents, Shells, Monitors, Tasks) -> Changed.
+/// Pull requests -> Worktree panels -> Automations -> Agent panels -> Plan -> Work (Subagents, Shells, Monitors, Tasks) -> Changed.
 pub(super) fn default_rank(key: &str) -> usize {
     match key {
         "pull_requests" => 0,
-        other if other.starts_with("agent:") => 1,
-        "plan" => 2,
-        "subagents" => 3,
-        "shells" => 4,
-        "monitors" => 5,
-        "tasks" => 6,
-        "changed" => 7,
-        _ => 8,
+        other if other.starts_with("worktree:") => 1,
+        "automations" => 2,
+        other if other.starts_with("agent:") => 3,
+        "plan" => 4,
+        "subagents" => 5,
+        "shells" => 6,
+        "monitors" => 7,
+        "tasks" => 8,
+        "changed" => 9,
+        _ => 10,
     }
 }
 

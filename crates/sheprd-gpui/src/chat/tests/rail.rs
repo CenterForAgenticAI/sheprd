@@ -416,6 +416,132 @@ fn agent_rail_panel_renders_interactive_checkbox_and_drafts_action(cx: &mut Test
 }
 
 #[gpui::test]
+fn worktree_rail_panels_render_automation_progress_and_agent_findings_with_actions(
+    cx: &mut TestAppContext,
+) {
+    use sheprd_chat_protocol::{
+        RailAction, RailBadge, RailButton, RailComponent, RailListItem, RailPanel, RailProgress,
+        RailSource, RailTone, WorktreeRailPanel,
+    };
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = snapshot(Vec::new(), false)
+    else {
+        unreachable!("snapshot returns a Snapshot");
+    };
+    transcript.worktree_rail_panels = vec![
+        WorktreeRailPanel {
+            panel: RailPanel {
+                id: "automation-run-9".into(),
+                title: "Security Check".into(),
+                icon: None,
+                badge: Some(RailBadge {
+                    text: "1/2".into(),
+                    tone: RailTone::Accent,
+                }),
+                pinned: true,
+                below_header: Some(RailProgress {
+                    label: Some("Running security agent".into()),
+                    value: Some(1),
+                    max: 2,
+                    tone: RailTone::Accent,
+                    ..Default::default()
+                }),
+                body: vec![RailComponent::Text {
+                    text: "Auditing worktree".into(),
+                    tone: RailTone::Normal,
+                    bold: false,
+                    mono: false,
+                }],
+            },
+            source: RailSource::Automation,
+            owner: Some("security-check".into()),
+            run_id: Some(9),
+            updated_at: Some(1_700_000_000),
+        },
+        WorktreeRailPanel {
+            panel: RailPanel {
+                id: "security-findings".into(),
+                title: "Security Findings".into(),
+                icon: None,
+                badge: Some(RailBadge {
+                    text: "1 high".into(),
+                    tone: RailTone::Danger,
+                }),
+                pinned: false,
+                below_header: None,
+                body: vec![
+                    RailComponent::List {
+                        id: Some("findings".into()),
+                        items: vec![RailListItem {
+                            title: "SQL injection in src/auth.rs:42".into(),
+                            subtitle: Some("Unsanitized query parameter".into()),
+                            dot: RailTone::Danger,
+                            value: None,
+                            spark: None,
+                            badge: Some(RailBadge {
+                                text: "HIGH".into(),
+                                tone: RailTone::Danger,
+                            }),
+                            action: None,
+                            mono: false,
+                        }],
+                    },
+                    RailComponent::Actions {
+                        buttons: vec![RailButton {
+                            label: "Fix finding".into(),
+                            tone: RailTone::Danger,
+                            action: RailAction::Draft {
+                                prompt: "Fix SQL injection in src/auth.rs:42".into(),
+                            },
+                        }],
+                    },
+                ],
+            },
+            source: RailSource::Agent,
+            owner: None,
+            run_id: None,
+            updated_at: Some(1_700_000_005),
+        },
+    ];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+
+    // Rail opens automatically for worktree panels even without tab-scoped panels.
+    assert!(cx.debug_bounds("chat-rail").is_some());
+    assert!(
+        cx.debug_bounds("chat-rail-worktree-panel-automation-run-9")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("chat-rail-worktree-panel-security-findings")
+            .is_some()
+    );
+
+    // Clicking a draft action button in a worktree panel drafts into this tab's composer.
+    let btn = cx
+        .debug_bounds("rail-btn-worktree:security-findings-1-0")
+        .unwrap();
+    cx.simulate_click(btn.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    cx.update(|_, cx| {
+        view.read_with(cx, |window, cx| {
+            let pane = window.chats.pane("w1:p1").unwrap();
+            let text = pane.composer.as_ref().unwrap().read(cx).text().to_owned();
+            assert_eq!(text, "Fix SQL injection in src/auth.rs:42");
+        });
+    });
+}
+
+#[gpui::test]
 fn rail_order_and_customize_panel_reorder_hide_and_reset_sections(cx: &mut TestAppContext) {
     use sheprd_chat_protocol::{PullRequest, PullRequestAction};
 
@@ -471,4 +597,153 @@ fn rail_order_and_customize_panel_reorder_hide_and_reset_sections(cx: &mut TestA
     let pr = cx.debug_bounds("chat-rail-section-5").unwrap();
     let shells = cx.debug_bounds("chat-rail-section-1").unwrap();
     assert!(pr.top() < shells.top());
+}
+
+#[gpui::test]
+fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
+    cx: &mut TestAppContext,
+) {
+    use crate::automations::{ChatRun, Machine, Read, Wanted, chat_fixtures, unix_now};
+    use crate::teleport::Host;
+    use sheprd_automation::report::{
+        Daemon, HostCaps, InputKind, PROTOCOL, ScriptState, ScriptStatus, Status as AutoStatus,
+        Tokens, TriggerStatus,
+    };
+    use sheprd_chat_protocol::SessionInfo;
+    use std::sync::Arc;
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = snapshot(Vec::new(), false)
+    else {
+        unreachable!("snapshot returns a Snapshot");
+    };
+    transcript.session = Some(SessionInfo {
+        can_steer: false,
+        continued: None,
+        cwd: Some("/work/sheprd".into()),
+        id: "sess-1".into(),
+        title: None,
+    });
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+
+    let now = unix_now();
+    let status = AutoStatus {
+        protocol: PROTOCOL,
+        version: "0.1.0".into(),
+        daemon: Daemon::default(),
+        caps: HostCaps::default(),
+        today: Tokens::default(),
+        repos: vec!["/work/sheprd".into()],
+        scripts: vec![
+            ScriptStatus {
+                path: "/work/sheprd/.herdr/automations/security-check.luau".into(),
+                name: "Security Check".into(),
+                repo: Some("/work/sheprd".into()),
+                hash: "h1".into(),
+                state: ScriptState::Active,
+                reason: None,
+                caps: None,
+                triggers: vec![TriggerStatus {
+                    index: 0,
+                    name: None,
+                    title: None,
+                    schedule: "every 30m".into(),
+                    zone: "UTC".into(),
+                    next: Some(now + 300),
+                    for_each: Some(InputKind::Space),
+                    batch: false,
+                }],
+                plan: None,
+                last_run: None,
+                running: None,
+                tokens_today: None,
+            },
+            ScriptStatus {
+                path: "/scripts/agent-health.luau".into(),
+                name: "Agent Health".into(),
+                repo: None,
+                hash: "h2".into(),
+                state: ScriptState::Active,
+                reason: None,
+                caps: None,
+                triggers: vec![TriggerStatus {
+                    index: 0,
+                    name: None,
+                    title: None,
+                    schedule: "every 15m".into(),
+                    zone: "UTC".into(),
+                    next: Some(now + 720),
+                    for_each: Some(InputKind::Pane),
+                    batch: false,
+                }],
+                plan: None,
+                last_run: None,
+                running: None,
+                tokens_today: None,
+            },
+        ],
+        runs: Vec::new(),
+    };
+    view.update(cx, |window, cx| {
+        let Ok(host) = Host::new(&ConnectTarget::Local) else {
+            panic!("local host");
+        };
+        window.automations.install_for_test(
+            Wanted {
+                machine: Machine::Local,
+                label: "This Mac".into(),
+                endpoint: None,
+                host,
+            },
+            Read::Ready(Arc::new(status)),
+        );
+        window.automations.chats.runs.insert(
+            "w1:p1".into(),
+            ChatRun::read_for_test(Machine::Local, "PR Gate", chat_fixtures::prompted()),
+        );
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+
+    // Rail opens automatically and renders both the tab-attached run and scheduled rows.
+    assert!(cx.debug_bounds("chat-rail").is_some());
+    assert!(cx.debug_bounds("chat-rail-automations").is_some());
+    assert!(cx.debug_bounds("chat-rail-automation-attached").is_some());
+    assert!(
+        cx.debug_bounds("chat-rail-automation-scheduled-0")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("chat-rail-automation-scheduled-1")
+            .is_some()
+    );
+    assert!(cx.debug_bounds("chat-rail-automation-run-0").is_some());
+
+    // Dismissing the finished attached run removes the attached card while keeping scheduled rows.
+    let dismiss = cx.debug_bounds("chat-rail-automation-dismiss").unwrap();
+    cx.simulate_click(dismiss.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-automation-attached").is_none());
+    assert!(
+        cx.debug_bounds("chat-rail-automation-scheduled-0")
+            .is_some()
+    );
+
+    // Toggling Automations off in Sections hides the Automations section.
+    let customize = cx.debug_bounds("chat-rail-customize").unwrap();
+    cx.simulate_click(customize.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    let toggle = cx.debug_bounds("chat-rail-vis-automations").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail-automations").is_none());
 }

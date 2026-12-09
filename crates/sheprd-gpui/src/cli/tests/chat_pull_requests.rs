@@ -55,18 +55,63 @@ fn chat_rail_parses_list_upsert_and_remove() {
     };
     assert_eq!(
         parse(&[]).unwrap(),
-        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List))
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List {
+            worktree: false,
+            cwd: None,
+        }))
+    );
+    assert_eq!(
+        parse(&["--worktree"]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List {
+            worktree: true,
+            cwd: None,
+        }))
+    );
+    assert_eq!(
+        parse(&["list", "--cwd", "/tmp/wt"]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::List {
+            worktree: true,
+            cwd: Some("/tmp/wt".into()),
+        }))
     );
     assert_eq!(
         parse(&["upsert", "-"]).unwrap(),
         ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Upsert {
-            source: "-".into()
+            source: "-".into(),
+            worktree: false,
+            cwd: None,
+        }))
+    );
+    assert_eq!(
+        parse(&["upsert", "--worktree", "-"]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Upsert {
+            source: "-".into(),
+            worktree: true,
+            cwd: None,
+        }))
+    );
+    assert_eq!(
+        parse(&["upsert", "-", "--cwd", "/tmp/wt"]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Upsert {
+            source: "-".into(),
+            worktree: true,
+            cwd: Some("/tmp/wt".into()),
         }))
     );
     assert_eq!(
         parse(&["remove", "release-qa"]).unwrap(),
         ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Remove {
-            id: "release-qa".into()
+            id: "release-qa".into(),
+            worktree: false,
+            cwd: None,
+        }))
+    );
+    assert_eq!(
+        parse(&["remove", "--worktree", "security-findings"]).unwrap(),
+        ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Remove {
+            id: "security-findings".into(),
+            worktree: true,
+            cwd: None,
         }))
     );
     assert!(matches!(

@@ -15,6 +15,7 @@ pub(crate) enum RailSection {
     Changed,
     PullRequests,
     Tasks,
+    Automations,
 }
 
 /// How many sections there are, for the folds kept per section.
@@ -29,6 +30,7 @@ impl RailSection {
         Self::Changed,
         Self::PullRequests,
         Self::Tasks,
+        Self::Automations,
     ];
 
     pub(crate) const fn index(self) -> usize {
@@ -38,7 +40,12 @@ impl RailSection {
     /// Whether it shows on its own, with `busy` saying anything still runs.
     fn opens_by_itself(self, busy: bool) -> bool {
         match self {
-            Self::Plan | Self::Subagents | Self::Shells | Self::Monitors | Self::Tasks => true,
+            Self::Plan
+            | Self::Subagents
+            | Self::Shells
+            | Self::Monitors
+            | Self::Tasks
+            | Self::Automations => true,
             Self::Changed | Self::PullRequests => !busy,
         }
     }

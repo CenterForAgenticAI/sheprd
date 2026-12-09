@@ -52,6 +52,39 @@ end)
 "#,
     },
     Sample {
+        id: "security-check",
+        name: "Security check with worktree findings",
+        filename: "security-check.luau",
+        category: "Security",
+        schedule: "from a space or chat",
+        summary: "Show a live progress bar in the worktree's right pane while an agent audits the branch and publishes findings.",
+        description: "Runs on a selected space (or from any chat in the worktree). Displays a progress bar in the worktree's ACP right pane while opening a Claude chat tab that audits the branch for security issues and publishes findings to the shared worktree rail panel.",
+        source: r#"sheprd.caps { agents_per_run = 4, tokens_per_day = 4_000_000, wall_time = "2h" }
+
+sheprd.action({ name = "security-check", title = "Security Check", accepts = "space" }, function(fire)
+  rail_panel {
+    id = "security-check-progress",
+    title = "Security Check",
+    cwd = fire.space.path,
+    badge = { text = "Running", tone = "accent" },
+    below_header = { label = "Auditing {space_branch}...", value = 1, max = 2, tone = "accent" },
+    body = {
+      { type = "text", text = "Launching security review agent for {space_name}." },
+    },
+  }
+  agent {
+    harness = "claude",
+    mode = "chat",
+    space = fire.space.id,
+    cwd = fire.space.path,
+    wait = true,
+    prompt = "Perform a security audit of the changes on branch {space_branch} in {space_name}. Focus on auth, injection, path traversal, secrets, and unsafe deserialization. Publish your findings to the worktree's right sidebar using the sheprd-rail MCP tool `rail_upsert` with `scope: \"worktree\"` and `id: \"security-findings\"` (include a `list` of findings with severity badges and `draft` fix buttons). Do not modify files.",
+  }
+  rail_remove("security-check-progress", { cwd = fire.space.path })
+end)
+"#,
+    },
+    Sample {
         id: "review-spaces",
         name: "Review selected spaces",
         filename: "review-spaces.luau",
