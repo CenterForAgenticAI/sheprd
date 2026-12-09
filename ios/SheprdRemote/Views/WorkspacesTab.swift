@@ -105,7 +105,9 @@ struct WorkspacesTab: View {
                 openWorkspace: { openedWorkspace = $0 },
                 openDetails: { details = $0 },
                 forget: { forgetting = $0 },
-                pairAgain: { window?.pairing = true }
+                pairAgain: { window?.pairing = true },
+                openServerDeploy: { deployingServer = true },
+                dismissFailedDeploy: { model.serverDeploy.dismissFailedDeploy() }
             )
         )
         .equatable()

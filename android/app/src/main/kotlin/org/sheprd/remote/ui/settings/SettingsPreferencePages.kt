@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,12 +68,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentHighlight
 import org.sheprd.model.RowLines
 import org.sheprd.model.ShortcutSort
 import org.sheprd.model.TextShortcut
+import org.sheprd.model.TextShortcuts
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.system.BiometricGuard
+import org.sheprd.remote.ui.components.AgentHighlightScroll
+import org.sheprd.remote.ui.components.AgentHighlighted
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.design.SettingsCardItem
 import org.sheprd.remote.ui.design.SettingsChoiceRow
@@ -99,7 +104,15 @@ internal fun ChatsSettingsPage(
     var trigger by remember { mutableStateOf("") }
     var expansion by remember { mutableStateOf("") }
 
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.CHAT_ROWS -> "density"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .imePadding(),
@@ -108,95 +121,97 @@ internal fun ChatsSettingsPage(
     ) {
         item(key = "density") {
             SettingsSectionHeader(title = "Row Density")
-            SettingsExpressiveGroup {
-                // Live preview of configured line clamps
-                SettingsCardItem(position = SettingsItemPosition.FIRST) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "PREVIEW",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            AgentHighlighted(AgentHighlight.CHAT_ROWS) {
+                SettingsExpressiveGroup {
+                    // Live preview of configured line clamps
+                    SettingsCardItem(position = SettingsItemPosition.FIRST) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            Text(
+                                text = "PREVIEW",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             ) {
-                                Text(
-                                    text = "Refactor Android settings screen with Material 3 Expressive segmented cards and semantic icon badges across all subpages",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = settings.titleLines,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "Updated grouped cards, added live previews for chat row density and terminal keys, and fixed predictive back navigation on Android.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = settings.detailLines,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "Refactor Android settings screen with Material 3 Expressive segmented cards and semantic icon badges across all subpages",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = settings.titleLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "Updated grouped cards, added live previews for chat row density and terminal keys, and fixed predictive back navigation on Android.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = settings.detailLines,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                SettingsCardItem(position = SettingsItemPosition.MIDDLE) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "Title Lines",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            RowLines.choices.forEachIndexed { idx, count ->
-                                SegmentedButton(
-                                    selected = settings.titleLines == count,
-                                    onClick = { onUpdate { it.copy(titleLines = count) } },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
-                                    label = { Text("$count") },
-                                )
+                    SettingsCardItem(position = SettingsItemPosition.MIDDLE) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Title Lines",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                RowLines.choices.forEachIndexed { idx, count ->
+                                    SegmentedButton(
+                                        selected = settings.titleLines == count,
+                                        onClick = { onUpdate { it.copy(titleLines = count) } },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
+                                        label = { Text("$count") },
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                SettingsCardItem(position = SettingsItemPosition.LAST) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = "Detail Lines per Row",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            RowLines.choices.forEachIndexed { idx, count ->
-                                SegmentedButton(
-                                    selected = settings.detailLines == count,
-                                    onClick = { onUpdate { it.copy(detailLines = count) } },
-                                    shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
-                                    label = { Text("$count") },
-                                )
+                    SettingsCardItem(position = SettingsItemPosition.LAST) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "Detail Lines per Row",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                RowLines.choices.forEachIndexed { idx, count ->
+                                    SegmentedButton(
+                                        selected = settings.detailLines == count,
+                                        onClick = { onUpdate { it.copy(detailLines = count) } },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, RowLines.choices.size),
+                                        label = { Text("$count") },
+                                    )
+                                }
                             }
                         }
                     }
@@ -263,7 +278,8 @@ internal fun ChatsSettingsPage(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     FilledTonalButton(
-                        enabled = trigger.isNotBlank() && expansion.isNotBlank(),
+                        enabled = trigger.isNotBlank() && expansion.isNotBlank() &&
+                            settings.shortcuts.shortcuts.size < TextShortcuts.MAX_COUNT,
                         onClick = {
                             val sc = TextShortcut(UUID.randomUUID().toString(), trigger.trim(), expansion.trim())
                             onUpdate { s ->
@@ -322,11 +338,13 @@ internal fun ChatsSettingsPage(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                SettingsStatusPill(
-                                    text = sc.trigger,
-                                    color = SettingsAccents.Chats,
-                                    monospace = true,
-                                )
+                                if (sc.trigger.isNotBlank()) {
+                                    SettingsStatusPill(
+                                        text = sc.trigger,
+                                        color = SettingsAccents.Chats,
+                                        monospace = true,
+                                    )
+                                }
                                 if (sc.pinned) {
                                     SettingsStatusPill(
                                         text = "Pinned",
@@ -413,7 +431,15 @@ internal fun VoiceSettingsPage(
     settings: UserSettings,
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.SPEAK_RESULTS, AgentHighlight.VOICE_CONFIRMATION, AgentHighlight.VOICE_LANGUAGE -> "behavior"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -446,35 +472,41 @@ internal fun VoiceSettingsPage(
         item(key = "behavior") {
             SettingsSectionHeader(title = "Voice Behavior")
             SettingsExpressiveGroup {
-                SettingsSwitchRow(
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    tint = SettingsAccents.Voice,
-                    title = "Speak Results",
-                    subtitle = "Reads voice command outcomes aloud after running.",
-                    checked = settings.voiceSpeaks,
-                    position = SettingsItemPosition.FIRST,
-                    onCheckedChange = { on -> onUpdate { it.copy(voiceSpeaks = on) } },
-                )
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.RecordVoiceOver,
-                    tint = SettingsAccents.Voice,
-                    title = "Confirm by Voice",
-                    subtitle = "Reads new worktree plans aloud and accepts a plain \"yes\".",
-                    checked = settings.voiceConfirms,
-                    position = SettingsItemPosition.MIDDLE,
-                    onCheckedChange = { on -> onUpdate { it.copy(voiceConfirms = on) } },
-                )
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Translate,
-                    tint = SettingsAccents.Computers,
-                    title = "Use Phone Language",
-                    subtitle = "Uses your Android system locale instead of English.",
-                    badgeText = "Experimental",
-                    badgeColor = SettingsAccents.Warning,
-                    checked = settings.voicePhoneLanguage,
-                    position = SettingsItemPosition.LAST,
-                    onCheckedChange = { on -> onUpdate { it.copy(voicePhoneLanguage = on) } },
-                )
+                AgentHighlighted(AgentHighlight.SPEAK_RESULTS) {
+                    SettingsSwitchRow(
+                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                        tint = SettingsAccents.Voice,
+                        title = "Speak Results",
+                        subtitle = "Reads voice command outcomes aloud after running.",
+                        checked = settings.voiceSpeaks,
+                        position = SettingsItemPosition.FIRST,
+                        onCheckedChange = { on -> onUpdate { it.copy(voiceSpeaks = on) } },
+                    )
+                }
+                AgentHighlighted(AgentHighlight.VOICE_CONFIRMATION) {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.RecordVoiceOver,
+                        tint = SettingsAccents.Voice,
+                        title = "Confirm by Voice",
+                        subtitle = "Reads new worktree plans aloud and accepts a plain \"yes\".",
+                        checked = settings.voiceConfirms,
+                        position = SettingsItemPosition.MIDDLE,
+                        onCheckedChange = { on -> onUpdate { it.copy(voiceConfirms = on) } },
+                    )
+                }
+                AgentHighlighted(AgentHighlight.VOICE_LANGUAGE) {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Translate,
+                        tint = SettingsAccents.Computers,
+                        title = "Use Phone Language",
+                        subtitle = "Uses your Android system locale instead of English.",
+                        badgeText = "Experimental",
+                        badgeColor = SettingsAccents.Warning,
+                        checked = settings.voicePhoneLanguage,
+                        position = SettingsItemPosition.LAST,
+                        onCheckedChange = { on -> onUpdate { it.copy(voicePhoneLanguage = on) } },
+                    )
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -637,7 +669,15 @@ internal fun SoundsSettingsPage(
     settings: UserSettings,
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.SOUNDS, AgentHighlight.HAPTICS -> "feedback"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -645,24 +685,28 @@ internal fun SoundsSettingsPage(
         item(key = "feedback") {
             SettingsSectionHeader(title = "Feedback")
             SettingsExpressiveGroup {
-                SettingsSwitchRow(
-                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                    tint = SettingsAccents.Sounds,
-                    title = "Effect Sounds",
-                    subtitle = "Plays sounds for agent message effects like slam and fireworks.",
-                    checked = settings.effectSounds,
-                    position = SettingsItemPosition.FIRST,
-                    onCheckedChange = { on -> onUpdate { it.copy(effectSounds = on) } },
-                )
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Vibration,
-                    tint = SettingsAccents.Sounds,
-                    title = "Haptics",
-                    subtitle = "Tactile feedback on send, approvals, terminal keys, and effects.",
-                    checked = settings.haptics,
-                    position = SettingsItemPosition.LAST,
-                    onCheckedChange = { on -> onUpdate { it.copy(haptics = on) } },
-                )
+                AgentHighlighted(AgentHighlight.SOUNDS) {
+                    SettingsSwitchRow(
+                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                        tint = SettingsAccents.Sounds,
+                        title = "Effect Sounds",
+                        subtitle = "Plays sounds for agent message effects like slam and fireworks.",
+                        checked = settings.effectSounds,
+                        position = SettingsItemPosition.FIRST,
+                        onCheckedChange = { on -> onUpdate { it.copy(effectSounds = on) } },
+                    )
+                }
+                AgentHighlighted(AgentHighlight.HAPTICS) {
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Vibration,
+                        tint = SettingsAccents.Sounds,
+                        title = "Haptics",
+                        subtitle = "Tactile feedback on send, approvals, terminal keys, and effects.",
+                        checked = settings.haptics,
+                        position = SettingsItemPosition.LAST,
+                        onCheckedChange = { on -> onUpdate { it.copy(haptics = on) } },
+                    )
+                }
             }
             SettingsFootnote("Effect sounds follow your device media and silent mode volume.")
         }
@@ -682,76 +726,89 @@ internal fun PrivacySettingsPage(
     var authError by remember { mutableStateOf<String?>(null) }
     var clearedJustNow by remember { mutableStateOf(false) }
 
+    val listState = rememberLazyListState()
+    AgentHighlightScroll(listState) { target ->
+        when (target) {
+            AgentHighlight.FACE_ID -> "lock"
+            AgentHighlight.STORAGE -> "storage"
+            else -> null
+        }
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item(key = "lock") {
             SettingsSectionHeader(title = "App Security")
-            SettingsSwitchRow(
-                icon = Icons.Rounded.Fingerprint,
-                tint = SettingsAccents.Privacy,
-                title = "Require Biometric Lock",
-                subtitle = authError
-                    ?: "Locks Sheprd with Fingerprint, Face, or PIN on open and hides screens in Android Recents (FLAG_SECURE). \"Always\" approvals verify either way.",
-                subtitleColor = if (authError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                badgeText = if (settings.requireBiometricLock) "Protected" else null,
-                badgeColor = SheprdColors.StatusIdle,
-                checked = settings.requireBiometricLock,
-                position = SettingsItemPosition.SINGLE,
-                onCheckedChange = { on ->
-                    scope.launch {
-                        if (activity == null) {
-                            authError = "Device authentication is unavailable right now."
-                            return@launch
+            AgentHighlighted(AgentHighlight.FACE_ID) {
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Fingerprint,
+                    tint = SettingsAccents.Privacy,
+                    title = "Require Biometric Lock",
+                    subtitle = authError
+                        ?: "Locks Sheprd with Fingerprint, Face, or PIN on open and hides screens in Android Recents (FLAG_SECURE). \"Always\" approvals verify either way.",
+                    subtitleColor = if (authError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    badgeText = if (settings.requireBiometricLock) "Protected" else null,
+                    badgeColor = SheprdColors.StatusIdle,
+                    checked = settings.requireBiometricLock,
+                    position = SettingsItemPosition.SINGLE,
+                    onCheckedChange = { on ->
+                        scope.launch {
+                            if (activity == null) {
+                                authError = "Device authentication is unavailable right now."
+                                return@launch
+                            }
+                            val unavailable = BiometricGuard.availabilityMessage(activity)
+                            if (unavailable != null) {
+                                authError = unavailable
+                                return@launch
+                            }
+                            authError = null
+                            val ok = BiometricGuard.confirm(
+                                activity,
+                                if (on) "Lock Sheprd" else "Disable App Lock",
+                                "Confirm your identity to change app lock.",
+                            )
+                            if (ok) onUpdate { it.copy(requireBiometricLock = on) }
                         }
-                        val unavailable = BiometricGuard.availabilityMessage(activity)
-                        if (unavailable != null) {
-                            authError = unavailable
-                            return@launch
-                        }
-                        authError = null
-                        val ok = BiometricGuard.confirm(
-                            activity,
-                            if (on) "Lock Sheprd" else "Disable App Lock",
-                            "Confirm your identity to change app lock.",
-                        )
-                        if (ok) onUpdate { it.copy(requireBiometricLock = on) }
-                    }
-                },
-            )
+                    },
+                )
+            }
         }
 
         item(key = "storage") {
             SettingsSectionHeader(title = "Local Storage")
             SettingsExpressiveGroup {
-                SettingsCardItem(position = SettingsItemPosition.FIRST) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        SettingsIconTile(icon = Icons.Rounded.Storage, tint = SettingsAccents.TerminalKeys)
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "Cached Chats & Lists",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = if (clearedJustNow) "Cache cleared" else "Speeds up launch before computers reconnect.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (clearedJustNow) SheprdColors.StatusIdle else MaterialTheme.colorScheme.onSurfaceVariant,
+                AgentHighlighted(AgentHighlight.STORAGE) {
+                    SettingsCardItem(position = SettingsItemPosition.FIRST) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            SettingsIconTile(icon = Icons.Rounded.Storage, tint = SettingsAccents.TerminalKeys)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Cached Chats & Lists",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = if (clearedJustNow) "Cache cleared" else "Speeds up launch before computers reconnect.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (clearedJustNow) SheprdColors.StatusIdle else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            SettingsStatusPill(
+                                text = Formatter.formatShortFileSize(context, cacheBytes),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                monospace = true,
                             )
                         }
-                        SettingsStatusPill(
-                            text = Formatter.formatShortFileSize(context, cacheBytes),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            monospace = true,
-                        )
                     }
                 }
                 SettingsCardItem(position = SettingsItemPosition.LAST) {

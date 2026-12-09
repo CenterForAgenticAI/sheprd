@@ -313,6 +313,15 @@ zeroize              = "=1.9.2"
 [profile.dev]
 debug = "line-tables-only"
 
+# Strip symbol tables from release executables so distributed packages and
+# updater archives stay comfortably below installed updaters' 256 MiB cap.
+[profile.release]
+strip = "symbols"
+
+# Apple strip can misalign host proc-macro dylibs during cross-compilation.
+[profile.release.build-override]
+strip = "none"
+
 [patch.crates-io]
 # GPUI still uses the 0.26 adapter; AccessKit #835 backported to it until GPUI
 # moves on (docs/macos-window-close.md).

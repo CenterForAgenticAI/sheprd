@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.sheprd.model.AgentSettingsPage
 import org.sheprd.model.AppAppearance
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.ProviderUsageSummary
@@ -116,6 +117,41 @@ enum class SettingsPage(val title: String) {
     SOUNDS("Sounds & Haptics"),
     FONT("Font & Text Size"),
     PRIVACY("Privacy & Storage"),
+    ;
+
+    /** The page as agents name it (`control::phone::SettingsPage`); null for the hub and pages iOS lacks. */
+    val agentPage: AgentSettingsPage?
+        get() = when (this) {
+            HUB, FONT -> null
+            COMPUTERS -> AgentSettingsPage.COMPUTERS
+            FLEET -> AgentSettingsPage.FLEET
+            RELAYS -> AgentSettingsPage.RELAYS
+            GITHUB -> AgentSettingsPage.GITHUB
+            PROVIDERS -> AgentSettingsPage.PROVIDERS
+            NOTIFICATIONS -> AgentSettingsPage.NOTIFICATIONS
+            CHATS -> AgentSettingsPage.CHATS
+            VOICE -> AgentSettingsPage.VOICE
+            TERMINAL_KEYS -> AgentSettingsPage.TERMINAL_KEYS
+            SOUNDS -> AgentSettingsPage.SOUNDS
+            PRIVACY -> AgentSettingsPage.PRIVACY
+        }
+
+    companion object {
+        /** The page showing [page]; iOS's nested delivery and desk-hold pages are on Notifications here, its text shortcuts on Chats. */
+        fun of(page: AgentSettingsPage): SettingsPage = when (page) {
+            AgentSettingsPage.CHATS, AgentSettingsPage.TEXT_SHORTCUTS -> CHATS
+            AgentSettingsPage.COMPUTERS -> COMPUTERS
+            AgentSettingsPage.DELIVERY, AgentSettingsPage.DESK_HOLD, AgentSettingsPage.NOTIFICATIONS -> NOTIFICATIONS
+            AgentSettingsPage.FLEET -> FLEET
+            AgentSettingsPage.GITHUB -> GITHUB
+            AgentSettingsPage.PRIVACY -> PRIVACY
+            AgentSettingsPage.PROVIDERS -> PROVIDERS
+            AgentSettingsPage.RELAYS -> RELAYS
+            AgentSettingsPage.SOUNDS -> SOUNDS
+            AgentSettingsPage.TERMINAL_KEYS -> TERMINAL_KEYS
+            AgentSettingsPage.VOICE -> VOICE
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -128,12 +164,15 @@ fun SettingsScreen(
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit = {},
     onOpenComputer: (String) -> Unit,
+    onPageChange: (SettingsPage) -> Unit = {},
 ) {
     val state by fleet.state.collectAsState()
     val settings by fleet.settings.collectAsState()
     val pushUi by fleet.push.ui.collectAsState()
     val scope = rememberCoroutineScope()
     var page by remember(initialPage) { mutableStateOf(initialPage) }
+    // The root view follows the page, for agents asking which is in front.
+    LaunchedEffect(page) { onPageChange(page) }
     val providerEntries by ProviderUsageStore.entries.collectAsState()
     var hubNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {

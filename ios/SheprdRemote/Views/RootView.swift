@@ -131,7 +131,7 @@ struct RootView: View {
             model.talk(saying: talk.words)
         }
         // Forgetting the last computer leaves only Home, which offers pairing.
-        .onChange(of: model.hasComputers) { _, has in
+        .onChange(of: showsTabs) { _, has in
             if !has { tab = .home }
         }
         .onChange(of: model.pendingTab) { _, wanted in
@@ -205,6 +205,10 @@ struct RootView: View {
         ).looking
     }
 
+    private var showsTabs: Bool {
+        model.hasComputers || model.serverDeploy.hasWorkspaceEntry
+    }
+
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
@@ -213,7 +217,7 @@ struct RootView: View {
                 }
                 .environment(\.workspaceDestination, .pending)
                 // No tabs until there is something to show in them.
-                .slidesTabBar(hidden: !homePath.isEmpty || !model.hasComputers)
+                .slidesTabBar(hidden: !homePath.isEmpty || !showsTabs)
                 .connectionToast(pairing: $window.pairing)
             }
             .badge(model.fleet.signals.waiting)
