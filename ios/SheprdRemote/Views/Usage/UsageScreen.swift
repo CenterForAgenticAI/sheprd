@@ -80,7 +80,7 @@ struct UsageScreen: View {
                     if combining, let metric = tab.metric {
                         combinedContent(metric: metric)
                     } else if machineAcross, selectedComputer == nil {
-                        readingCard("Finding which computer counts this machine…")
+                        ownerlessMachine
                     } else if let computer = selectedComputer, let metric = tab.metric {
                         if !allComputers, let usage = limits.entries[computer.device]?.usage, usage.enabled {
                             UsageLimitsStrip(usage: usage, now: context.date) { tab = .limits }
@@ -177,6 +177,26 @@ struct UsageScreen: View {
             message("Token usage shows when a computer is back online.", symbol: "wifi.slash")
         } else {
             message("No computer could be read. Pull to refresh.", symbol: "exclamationmark.triangle.fill")
+        }
+    }
+
+    /// A machine picked across all computers that no computer's summary of
+    /// this range lists yet: still reading, idle in the range, or unreadable.
+    @ViewBuilder
+    private var ownerlessMachine: some View {
+        let devices = model.shownComputers.map(\.device)
+        if let trigger = combinedTrigger {
+            if !store.combinedSettled(range, online: trigger.online) || store.combinedLoading(range, devices: devices) {
+                readingCard("Finding which computer counts this machine…")
+            } else if trigger.online.contains(where: {
+                store.entries[UsageSummaryStore.Key(device: $0, range: range, host: nil)]?.summary != nil
+            }) {
+                message("No token usage on this machine in the last \(range.rawValue).", symbol: "chart.bar")
+            } else {
+                message("No computer could be read. Pull to refresh.", symbol: "exclamationmark.triangle.fill")
+            }
+        } else {
+            message("Token usage shows when a computer is back online.", symbol: "wifi.slash")
         }
     }
 

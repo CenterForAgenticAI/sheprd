@@ -245,8 +245,17 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
             }
             if (providers.isNotEmpty()) item(key = "limits") { LimitsStrip(providers, nowMs) }
             if (findingOwner) {
+                // No computer's summary of this range lists the machine yet:
+                // still reading, idle in the range, or unreadable.
+                val anyRead = onlineDevices.any { entries[UsageActivityKey(it, range, null)]?.summary != null }
+                val (text, warning) = when {
+                    onlineDevices.isEmpty() -> "Offline — usage shows when a computer is back online." to false
+                    combinedLoading -> "Finding which computer counts this machine…" to false
+                    anyRead -> "No token usage on this machine in the last ${range.label}." to false
+                    else -> "No computer could be read. Pull to refresh." to true
+                }
                 item(key = "notice") {
-                    Box(Modifier.padding(horizontal = 16.dp)) { NoticeCard("Finding which computer counts this machine…") }
+                    Box(Modifier.padding(horizontal = 16.dp)) { NoticeCard(text, isWarning = warning) }
                 }
             } else if (combined != null) {
                 combinedItems(combined, devices.size, onlineDevices.isNotEmpty(), combinedLoading, metric, range)
