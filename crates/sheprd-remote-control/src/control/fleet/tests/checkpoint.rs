@@ -578,6 +578,89 @@ fn adopt_checkpoint_verifies_link_rotation_and_ca_host_proofs() {
         ),
         Err(Error::Checkpoint)
     );
+
+    // 4. Plain (agent, no-CA) host re-keying or equal-rev content swaps MUST
+    //    be rejected even when the attacker keeps `ssh_host_keys[0]` intact so
+    //    `HostId::plain` still matches.
+    let plain_id = plain_host(40).id().unwrap();
+    let attacker_ssh = "ssh-ed25519 AAAAattackerhostkey".to_owned();
+
+    // 4a. Appending an attacker SSH host key to `host.record.ssh_host_keys` at a higher rev.
+    let mut poisoned_record = log_a.state().clone();
+    {
+        let host = poisoned_record.hosts.get_mut(&plain_id).unwrap();
+        host.record.rev += 1;
+        host.record.ssh_host_keys.push(attacker_ssh.clone());
+    }
+    let poisoned_record_bytes = poisoned_record.encode().unwrap();
+    let poisoned_record_cp = log_a
+        .draft(
+            a.id(),
+            NOW,
+            Body::Checkpoint(poisoned_record.hash().unwrap()),
+        )
+        .sign(&a.key)
+        .unwrap();
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            poisoned_record_cp,
+            &poisoned_record_bytes,
+            &[],
+            &[],
+            NOW
+        ),
+        Err(Error::Checkpoint)
+    );
+
+    // 4b. Appending an attacker SSH host key to BOTH `host.intro` and `host.record`.
+    let mut poisoned_intro = log_a.state().clone();
+    {
+        let host = poisoned_intro.hosts.get_mut(&plain_id).unwrap();
+        host.intro.record.ssh_host_keys.push(attacker_ssh.clone());
+        host.record.rev += 1;
+        host.record.ssh_host_keys.push(attacker_ssh);
+    }
+    let poisoned_intro_bytes = poisoned_intro.encode().unwrap();
+    let poisoned_intro_cp = log_a
+        .draft(
+            a.id(),
+            NOW,
+            Body::Checkpoint(poisoned_intro.hash().unwrap()),
+        )
+        .sign(&a.key)
+        .unwrap();
+    assert_eq!(
+        log_b.clone().adopt_checkpoint_with_proofs(
+            poisoned_intro_cp,
+            &poisoned_intro_bytes,
+            &[],
+            &[],
+            NOW
+        ),
+        Err(Error::Checkpoint)
+    );
+
+    // 4c. Equal-rev content swap on a plain host (route changed without bumping rev).
+    let mut equal_rev_swap = log_a.state().clone();
+    {
+        let host = equal_rev_swap.hosts.get_mut(&plain_id).unwrap();
+        host.record.route = "evil-plain-route".into();
+    }
+    let equal_rev_bytes = equal_rev_swap.encode().unwrap();
+    let equal_rev_cp = log_a
+        .draft(
+            a.id(),
+            NOW,
+            Body::Checkpoint(equal_rev_swap.hash().unwrap()),
+        )
+        .sign(&a.key)
+        .unwrap();
+    assert_eq!(
+        log_b
+            .clone()
+            .adopt_checkpoint_with_proofs(equal_rev_cp, &equal_rev_bytes, &[], &[], NOW),
+        Err(Error::Checkpoint)
+    );
 }
 
 #[test]

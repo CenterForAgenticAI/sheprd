@@ -3,12 +3,36 @@
 //! this computer's own unseen operations) for the daemon.
 
 use super::{Error, Fleet, Holder, Inner, MAX_HELD_PER_PEER, Result, removals, suspensions};
-use crate::control::fleet::{
-    Body, HostId, HostKind, Inserted, Kind, Log, MAX_CHECKPOINTS_PER_SIGNER, MAX_OPS, MemberId, Op,
-    Unsigned, access, sync,
+use crate::{
+    auth::RateLimiter,
+    control::{
+        DeviceId,
+        fleet::{
+            Body, HostId, HostKind, Inserted, Kind, Log, MAX_CHECKPOINTS_PER_SIGNER, MAX_OPS,
+            MemberId, Op, Unsigned, access, sync,
+        },
+    },
 };
 use p256::ecdsa::SigningKey;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::PoisonError};
+
+/// Maximum concurrent HTTP `/api/v2/fleet/sync` requests permitted to buffer
+/// request bodies and decode/serialize checkpoint snapshots at once.
+pub(super) const MAX_CONCURRENT_HTTP_SYNCS: usize = 2;
+/// Per-device burst of checkpoint-carrying or checkpoint-sized HTTP syncs.
+const CHECKPOINT_SYNC_BURST: u32 = 4;
+/// Refill interval per checkpoint sync token (15 seconds).
+const CHECKPOINT_SYNC_REFILL_MS: u64 = 15_000;
+/// Maximum tracked devices in the checkpoint sync rate limiter.
+const CHECKPOINT_SYNC_DEVICES: usize = 64;
+
+pub(super) fn checkpoint_sync_limiter() -> RateLimiter<DeviceId> {
+    RateLimiter::new(
+        CHECKPOINT_SYNC_BURST,
+        CHECKPOINT_SYNC_REFILL_MS,
+        CHECKPOINT_SYNC_DEVICES,
+    )
+}
 
 /// A signed `Body::Remove` operation retained after checkpoint pruning until
 /// every live computer member and plain host has acknowledged it.
@@ -299,6 +323,22 @@ fn highest_seq(log: &Log, me: MemberId) -> u64 {
 }
 
 impl Fleet {
+    /// Non-blocking concurrency permit for an HTTP `/api/v2/fleet/sync` call.
+    pub(crate) fn try_sync_permit(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        std::sync::Arc::clone(&self.sync_in_flight)
+            .try_acquire_owned()
+            .ok()
+    }
+
+    /// Whether `device` is within its per-device rate limit for checkpoint
+    /// sync requests/responses at `now_ms`.
+    pub(crate) fn allow_checkpoint_sync(&self, device: DeviceId, now_ms: u64) -> bool {
+        self.checkpoint_sync_limit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .allow(device, now_ms)
+    }
+
     /// Encoded retained `Body::Admit` proofs to attach alongside a pruned
     /// checkpoint snapshot.
     pub(crate) fn retained_admissions_encoded(&self, inner: &Inner, log: &Log) -> Vec<String> {

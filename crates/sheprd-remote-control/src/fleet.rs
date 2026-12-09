@@ -136,6 +136,10 @@ pub(crate) struct Fleet {
     /// Removal exchanges other members dialed in for, at most
     /// `removals::CONCURRENT` at once.
     pub(crate) inbound: tokio::sync::Semaphore,
+    /// Concurrent HTTP `/api/v2/fleet/sync` requests allowed to buffer/decode.
+    sync_in_flight: std::sync::Arc<tokio::sync::Semaphore>,
+    /// Per-device rate limit on checkpoint-sized or checkpoint-carrying syncs.
+    checkpoint_sync_limit: Mutex<crate::auth::RateLimiter<crate::control::DeviceId>>,
     /// Phones waiting to join, memory only.
     joins: Mutex<joins::Joins>,
     /// The fleet folder's lock, which the daemon holds for its life.
@@ -308,6 +312,10 @@ impl Fleet {
             writing: Mutex::new(()),
             scrubbed: Mutex::new(None),
             inbound: tokio::sync::Semaphore::new(removals::CONCURRENT),
+            sync_in_flight: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                checkpoint::MAX_CONCURRENT_HTTP_SYNCS,
+            )),
+            checkpoint_sync_limit: Mutex::new(checkpoint::checkpoint_sync_limiter()),
             joins: Mutex::default(),
             _lock: lock,
             unsaved: AtomicBool::new(false),

@@ -591,3 +591,54 @@ fn phone_vector() {
         path.display()
     );
 }
+
+#[tokio::test]
+async fn checkpoint_syncs_are_rate_limited_without_blocking_ordinary_syncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = founded(dir.path());
+    let (_, token) = signed_in(&state, 1);
+    let fleet = state.fleet.clone().unwrap();
+    assert!(fleet.checkpoint(now_ms()).unwrap());
+    let root_head = fleet
+        .inner()
+        .log
+        .as_ref()
+        .unwrap()
+        .root()
+        .unwrap()
+        .id()
+        .to_string();
+
+    // Exhaust the per-device burst of checkpoint snapshot syncs (`burst = 4`).
+    for _ in 0..4 {
+        let (status, answer) = call(
+            &state,
+            &token,
+            post("/api/v2/fleet/sync", json!({ "heads": [], "ops": [] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(answer["checkpoint"].is_object());
+    }
+    let (status, _) = call(
+        &state,
+        &token,
+        post("/api/v2/fleet/sync", json!({ "heads": [], "ops": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Ordinary syncs naming the checkpoint root (no inbound or outbound
+    // checkpoint) continue to succeed unimpeded.
+    let (status, answer) = call(
+        &state,
+        &token,
+        post(
+            "/api/v2/fleet/sync",
+            json!({ "heads": [root_head], "ops": [] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.get("checkpoint").is_none());
+}

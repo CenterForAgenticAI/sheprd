@@ -21,15 +21,14 @@
 //! nothing a phone posts can grant it what no live member signed.
 
 use super::{ApiError, Device, Shared, render::now_ms};
-use crate::control::fleet::{
-    MAX_OP, MemberId, View,
-    phone::Linked,
-    sync::{self, Applied},
-};
+use crate::control::fleet::{MAX_OP, MemberId, View, phone::Linked, sync};
 use crate::fleet::{Fleet, joins::Standing};
 use axum::{
     Json,
+    body::{Body, to_bytes},
     extract::{Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -40,6 +39,10 @@ pub(super) const MAX_SYNC_OPS: usize = 64;
 pub(super) const MAX_SYNC_BYTES: usize = sync::MAX_ANSWER_BYTES;
 /// Heads one sync may name.
 pub(super) const MAX_HEADS: usize = sync::MAX_HEADS;
+/// Body size threshold above which a sync request is treated as a large
+/// checkpoint-carrying sync and charged against the per-device checkpoint
+/// rate limit before buffering or parsing (`64` ops / `256 KiB` base64url + JSON).
+pub(super) const MAX_ORDINARY_SYNC_BODY: usize = 384 * 1024;
 /// The largest sync body: its operations (and an optional pruned checkpoint
 /// snapshot forwarded by a phone) in base64url, and JSON around them.
 pub(super) const MAX_SYNC_BODY: usize = sync::MAX_REQUEST_BYTES;
@@ -108,20 +111,70 @@ fn read(fleet: &Fleet, member: Option<&MemberId>, now_ms: u64) -> Status {
 
 pub(super) async fn sync(
     State(state): State<Shared>,
-    _device: Device,
-    Json(apply): Json<sync::Apply>,
-) -> Result<Json<Applied>, ApiError> {
-    let fleet = fleet(&state)?;
-    if apply.ops.len() > MAX_SYNC_OPS || apply.heads.len() > MAX_HEADS {
-        return Err(ApiError::Invalid("too many operations in one sync"));
+    Device(device): Device,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let fleet = match fleet(&state) {
+        Ok(fleet) => fleet,
+        Err(error) => return error.into_response(),
+    };
+    let content_length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok());
+    if content_length.is_some_and(|len| len > MAX_SYNC_BODY) {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
-    let heads = apply.heads().map_err(crate::fleet::Error::from)?;
-    let ops = apply.ops().map_err(crate::fleet::Error::from)?;
-    let checkpoint = apply
-        .checkpoint_with_admissions()
-        .map_err(crate::fleet::Error::from)?;
+    // Bound concurrent sync requests BEFORE reading the body so a flood of
+    // checkpoint-sized syncs cannot hold many large buffers in memory at once.
+    let Some(_permit) = fleet.try_sync_permit() else {
+        return ApiError::Auth(crate::auth::Error::RateLimited).into_response();
+    };
+    let mut charged_checkpoint = false;
+    if content_length.is_some_and(|len| len > MAX_ORDINARY_SYNC_BODY) {
+        if !fleet.allow_checkpoint_sync(device.clone(), now_ms()) {
+            return ApiError::Auth(crate::auth::Error::RateLimited).into_response();
+        }
+        charged_checkpoint = true;
+    }
+    let Ok(bytes) = to_bytes(body, MAX_SYNC_BODY).await else {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    };
+    if !charged_checkpoint && bytes.len() > MAX_ORDINARY_SYNC_BODY {
+        if !fleet.allow_checkpoint_sync(device.clone(), now_ms()) {
+            return ApiError::Auth(crate::auth::Error::RateLimited).into_response();
+        }
+        charged_checkpoint = true;
+    }
+    let apply: sync::Apply = match serde_json::from_slice(&bytes) {
+        Ok(apply) => apply,
+        Err(_) => return ApiError::Invalid("invalid fleet sync request").into_response(),
+    };
+    drop(bytes);
+    if !charged_checkpoint && apply.checkpoint.is_some() {
+        if !fleet.allow_checkpoint_sync(device.clone(), now_ms()) {
+            return ApiError::Auth(crate::auth::Error::RateLimited).into_response();
+        }
+        charged_checkpoint = true;
+    }
+    if apply.ops.len() > MAX_SYNC_OPS || apply.heads.len() > MAX_HEADS {
+        return ApiError::Invalid("too many operations in one sync").into_response();
+    }
+    let heads = match apply.heads() {
+        Ok(heads) => heads,
+        Err(error) => return ApiError::from(crate::fleet::Error::from(error)).into_response(),
+    };
+    let ops = match apply.ops() {
+        Ok(ops) => ops,
+        Err(error) => return ApiError::from(crate::fleet::Error::from(error)).into_response(),
+    };
+    let checkpoint = match apply.checkpoint_with_admissions() {
+        Ok(checkpoint) => checkpoint,
+        Err(error) => return ApiError::from(crate::fleet::Error::from(error)).into_response(),
+    };
     if ops.iter().map(|op| op.encode().len()).sum::<usize>() > MAX_SYNC_BYTES {
-        return Err(ApiError::Invalid("too many operations in one sync"));
+        return ApiError::Invalid("too many operations in one sync").into_response();
     }
     let named = apply.fleet.clone();
     blocking(move || {
@@ -143,6 +196,12 @@ pub(super) async fn sync(
         }
         let inner = fleet.inner();
         let log = inner.log.as_ref().ok_or(crate::fleet::Error::NoFleet)?;
+        if !charged_checkpoint
+            && log.needs_checkpoint_for(&heads)
+            && !fleet.allow_checkpoint_sync(device, now)
+        {
+            return Err(ApiError::Auth(crate::auth::Error::RateLimited));
+        }
         let mut applied = sync::answer(log, &heads, refused);
         if let Some(cp) = applied.checkpoint.take() {
             applied.checkpoint = Some(Box::new(
@@ -152,6 +211,7 @@ pub(super) async fn sync(
         Ok(applied)
     })
     .await
+    .into_response()
 }
 
 /// `POST /api/v2/fleet/join`: a phone's bundle, base64url, and its

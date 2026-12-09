@@ -579,13 +579,27 @@ impl Log {
             }
         }
         for (host_id, host) in &next_state.hosts {
-            if host.intro.id()? != *host_id {
+            if host.intro.id()? != *host_id || host.record.host != *host_id {
                 return Err(Error::Checkpoint);
             }
-            if host.intro.ca.is_some()
-                && !host
+            if host.intro.ca.is_some() {
+                if !host
                     .intro
                     .vouches(&host.record, host.record_signature.as_ref())
+                {
+                    return Err(Error::Checkpoint);
+                }
+            } else if host.record.ssh_host_keys != host.intro.record.ssh_host_keys {
+                // Plain (agent) host records may never alter the pinned SSH
+                // host keys established by the host's intro (`routes::Pass::seen`).
+                return Err(Error::Checkpoint);
+            }
+            if !host.held
+                && !host.flagged
+                && next_state
+                    .routes
+                    .get(&host.record.route)
+                    .is_some_and(|owner| owner != host_id)
             {
                 return Err(Error::Checkpoint);
             }
@@ -598,6 +612,20 @@ impl Log {
                 return Err(Error::Checkpoint);
             }
             if let Some(old) = self.state.hosts.get(host_id) {
+                if host.intro.kind != old.intro.kind {
+                    return Err(Error::Checkpoint);
+                }
+                if old.intro.ca.is_some() {
+                    if host.intro.ca != old.intro.ca {
+                        return Err(Error::Checkpoint);
+                    }
+                } else if host.intro != old.intro
+                    || host.record.ssh_host_keys != old.intro.record.ssh_host_keys
+                {
+                    // Never let an adopted checkpoint rewrite an existing plain
+                    // host's intro or pinned SSH host keys.
+                    return Err(Error::Checkpoint);
+                }
                 let rebasable_seen = rebase_signer.is_some()
                     && host.record.rev < old.record.rev
                     && our_pre_root
@@ -613,11 +641,15 @@ impl Log {
                                         && seen.record.rev == old.record.rev
                             )
                     });
-                if !rebasable_seen && host.record.rev < old.record.rev {
-                    return Err(Error::Checkpoint);
-                }
-                if old.intro.ca.is_some() && host.intro.ca != old.intro.ca {
-                    return Err(Error::Checkpoint);
+                if !rebasable_seen {
+                    if host.record.rev < old.record.rev {
+                        return Err(Error::Checkpoint);
+                    }
+                    // Equal-rev records with different contents are never
+                    // applied by `routes::Pass::seen`.
+                    if host.record.rev == old.record.rev && host.record != old.record {
+                        return Err(Error::Checkpoint);
+                    }
                 }
             }
         }
