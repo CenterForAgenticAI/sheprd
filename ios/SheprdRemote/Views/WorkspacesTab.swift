@@ -63,7 +63,7 @@ struct WorkspacesTab: View {
         // No title, as Home and Settings have none; the search names it.
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
-        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
         .onChange(of: model.pendingComputer, initial: true) { _, device in
             guard let device else { return }

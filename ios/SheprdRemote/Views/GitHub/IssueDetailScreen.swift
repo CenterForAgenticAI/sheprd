@@ -110,7 +110,7 @@ struct IssueDetailScreen: View {
             ) { opened = $0 }
             .presentationDetents([.large])
         }
-        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .refreshable { await load() }
         .onAppear { GitHubDirect.shared.watchSignIn() }
         .task(id: Refresh(active: phase == .active, signOuts: GitHubDirect.shared.signOuts)) {

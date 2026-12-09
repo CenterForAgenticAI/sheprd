@@ -102,7 +102,7 @@ struct PullRequestDetailScreen: View {
                 .presentationDetents([.large])
             }
         }
-        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .refreshable { await load() }
         .haptic(.success, trigger: merges)
         .onAppear {

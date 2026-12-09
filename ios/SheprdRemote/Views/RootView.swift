@@ -235,7 +235,7 @@ struct RootView: View {
                 // A workspace opened from a pull request's menu goes on the
                 // path, with the tabs it opens in turn.
                 NavigationStack(path: $gitHubPath) { PullRequestsTab().makesRoomForConnectionToast().withRoutes() }
-                    .environment(\.stackPush, StackPush { [path = $gitHubPath] in path.wrappedValue.append($0) })
+                    .pushesRoutes(onto: $gitHubPath)
                     .connectionToast(pairing: $window.pairing)
             }
             Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {

@@ -59,7 +59,7 @@ struct LuauIssuesList: View {
             .navigationDestination(item: $openedRoute) { route in
                 destination(route.value)
             }
-            .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+            .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
             .navigationDestination(isPresented: $showingGitHub) { GitHubSettingsView().makesRoomForConnectionToast() }
             .sheet(item: $creatingWorktreeFor) { issue in
                 IssueWorktreeSheet(

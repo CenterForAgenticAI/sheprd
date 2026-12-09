@@ -27,10 +27,8 @@ enum PullRequestDemo {
     /// pull request the `-gitHubDemo` lists open, under its own number
     /// and title, as the demo issue detail is.
     static func reading(_ target: PullRequestTarget) async -> PullRequestReading? {
-        let route = PullRequestRoute(host: target.host, owner: target.owner, repo: target.repo, number: target.number, url: nil)
-        let lists = GitHubSample.lists
-        let listed = GitHubSample.enabled ? (lists.mine + lists.reviewRequested).first { $0.names(route) } : nil
-        guard (mode?.hasPrefix("detail") == true && target == Self.target) || listed != nil else { return nil }
+        let listed = Self.listed(target)
+        guard answers(target) else { return nil }
         let api = GitHubAPI(transport: transport)
         let token = GitHubToken("demo")
         guard var detail = try? await api.pullRequestDetail(host: target.host, owner: target.owner, repo: target.repo, number: target.number, token: token)
@@ -46,18 +44,32 @@ enum PullRequestDemo {
         return PullRequestReading(detail: detail, files: files)
     }
 
+    /// Whether the demo answers for `target`, so its reactions and merge
+    /// never reach GitHub with a made-up pull request.
+    static func answers(_ target: PullRequestTarget) -> Bool {
+        (mode?.hasPrefix("detail") == true && target == Self.target) || listed(target) != nil
+    }
+
+    /// The `-gitHubDemo` lists' pull request `target` names.
+    private static func listed(_ target: PullRequestTarget) -> GitHubSearchPull? {
+        guard GitHubSample.enabled else { return nil }
+        let route = PullRequestRoute(host: target.host, owner: target.owner, repo: target.repo, number: target.number, url: nil)
+        let lists = GitHubSample.lists
+        return (lists.mine + lists.reviewRequested).first { $0.names(route) }
+    }
+
     static func toggledReactions(
         _ detail: PullRequestDetail,
         content: PullRequestDetail.ReactionContent,
         target: PullRequestTarget
     ) -> [PullRequestDetail.ReactionGroup]? {
-        guard mode?.hasPrefix("detail") == true, target == Self.target else { return nil }
+        guard answers(target) else { return nil }
         return detail.togglingReaction(content).reactions
     }
 
     /// A merge of the demo's pull request, after a moment; nil for any other.
     static func merge(_ target: PullRequestTarget) async -> GitHubPullRequest.State? {
-        guard mode?.hasPrefix("detail") == true, target == Self.target else { return nil }
+        guard answers(target) else { return nil }
         try? await Task.sleep(for: .seconds(1))
         return .merged
     }

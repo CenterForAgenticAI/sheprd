@@ -71,7 +71,7 @@ struct PullRequestsList: View {
             PullRequestDetailScreen(route: route, title: direct.title(for: route))
                 .makesRoomForConnectionToast()
         }
-        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
     }
 
     @ViewBuilder private var empty: some View {

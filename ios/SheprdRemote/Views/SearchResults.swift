@@ -34,7 +34,7 @@ struct SearchResults: View {
         .equatable()
         .ignoresSafeArea()
         .navigationDestination(item: $openedRoute) { $0.screen }
-        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
+        .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .overlay {
             if isEmpty { ContentUnavailableView.search(text: query) }
         }
