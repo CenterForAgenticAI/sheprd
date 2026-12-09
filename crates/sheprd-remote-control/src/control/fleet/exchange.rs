@@ -21,8 +21,12 @@ pub use super::removal::PURPOSE_SYNC;
 
 /// Operations one `Ops` frame carries.
 pub const MAX_BATCH: usize = 64;
-/// `Ops` frames one side sends in one exchange: the whole log at most.
-pub const MAX_BATCHES: usize = super::MAX_OPS.div_ceil(MAX_BATCH) + 1;
+/// `Ops` frames one side sends in one exchange: the largest log a daemon
+/// holds, removals and checkpoints included ([`super::saved::MAX_HELD`]),
+/// so a whole log always fits and none is cut short.
+pub const MAX_BATCHES: usize = super::saved::MAX_HELD.div_ceil(MAX_BATCH) + 1;
+// The largest log a daemon holds fits in one exchange.
+const _: () = assert!(MAX_BATCHES * MAX_BATCH >= super::saved::MAX_HELD);
 /// The largest frame: a full `Ops` batch with its lengths.
 pub const MAX_FRAME: usize = 4 + MAX_BATCH * (4 + MAX_OP);
 /// The largest `Checkpoint` frame: a snapshot as `fleet apply` carries one.
@@ -99,7 +103,10 @@ impl Message {
         Ok(bytes)
     }
 
-    /// Reads one message, checking its bounds.
+    /// Reads one message, checking its bounds. `Hello` and `Done` read past
+    /// bytes after their fields, which a later build may add, so builds
+    /// either side of such a change still sync; every other message must
+    /// end where its fields do.
     pub fn decode(bytes: &[u8]) -> super::Result<Self> {
         let (&kind, rest) = bytes.split_first().ok_or(super::Error::Encoding)?;
         let bound = if kind == CHECKPOINT {
@@ -123,7 +130,9 @@ impl Message {
                     locators.push(OpId(id));
                     rest = tail;
                 }
-                finish(rest)?;
+                // Bytes past the locators are fields a later build added
+                // ([`Message::decode`]).
+                let _ = rest;
                 Self::Hello { digest, locators }
             }
             OPS => {
@@ -158,8 +167,8 @@ impl Message {
                 Self::Ops { ops, last }
             }
             DONE => {
-                let (digest, rest) = take_id(rest)?;
-                finish(rest)?;
+                // Bytes past the digest are fields a later build added.
+                let (digest, _) = take_id(rest)?;
                 Self::Done { digest }
             }
             CHECKPOINT => Self::Checkpoint(rest.to_vec()),
