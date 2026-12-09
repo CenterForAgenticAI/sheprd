@@ -347,21 +347,22 @@ impl SheprdWindow {
                 agent,
                 self.chats.program.found()?,
                 self.chats.program_choice,
-                &self.config.chat.env,
+                &self.app_chat_env(),
             )
             .ok_or(Error::Line),
         }
     }
 
-    /// The `[chat.env]` variables, with `carry`, the settings of the chat
-    /// a new one copies, when they fit their bound; else the new chat
-    /// starts with its agent's own.
+    /// The environment every chat this window starts carries: the
+    /// `[chat.env]` variables with the ones Sheprd sets itself, plus
+    /// `carry`, the settings of the chat a new one copies, when they fit
+    /// their bound; else the new chat starts with its agent's own.
     pub(crate) fn chat_env(&self, carry: Option<&Settings>) -> Cow<'_, BTreeMap<String, String>> {
         let brief = self.chats.brief.as_ref();
         if carry.is_none() && brief.is_none() {
-            return Cow::Borrowed(&self.config.chat.env);
+            return Cow::Owned(self.app_chat_env());
         }
-        let mut env = self.config.chat.env.clone();
+        let mut env = self.app_chat_env();
         if let Some(brief) = brief {
             if let Some(parent) = &brief.parent
                 && let Ok(value) = serde_json::to_string(parent)
@@ -387,6 +388,19 @@ impl SheprdWindow {
             }
         }
         Cow::Owned(env)
+    }
+
+    /// The `[chat.env]` variables with the ones Sheprd sets itself for
+    /// every chat it starts: the pi-family program choice, which
+    /// `sheprd-acp` reads as `SHEPRD_PI_PROGRAM`. The window's own chat
+    /// launches and the orchestrator's dispatch both carry it.
+    pub(crate) fn app_chat_env(&self) -> BTreeMap<String, String> {
+        let mut env = self.config.chat.env.clone();
+        env.insert(
+            sheprd_chat_protocol::PI_PROGRAM_ENV.to_owned(),
+            self.config.chat.pi_program.name().to_owned(),
+        );
+        env
     }
 
     /// The built-in agent of the chat in pane `key` and the settings it

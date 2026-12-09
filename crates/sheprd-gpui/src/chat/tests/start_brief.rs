@@ -54,7 +54,8 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
     assert_eq!(tab["params"]["focus"], false);
     assert_eq!(
         tab["params"]["env"],
-        json!({"HERDR_ACP": "/opt/herdr-acp", FILE_ENV: "/tmp/sheprd-brief-1.md",
+        json!({"HERDR_ACP": "/opt/herdr-acp", "SHEPRD_PI_PROGRAM": "pi",
+                FILE_ENV: "/tmp/sheprd-brief-1.md",
                 (Delegation::ENV): serde_json::to_string(&parent).unwrap(),
                 (sheprd_chat_protocol::ENDPOINT_ENV): brief().endpoint.as_str()})
     );

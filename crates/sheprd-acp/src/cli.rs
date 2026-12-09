@@ -299,7 +299,10 @@ Agents:
   kimi       kimi acp
   muse       muse acp
   opencode   opencode acp
-  pi         pi --mode rpc, or with --acp pi-acp (or npx pi-acp)
+  pi         pi-family --mode rpc: the one SHEPRD_PI_PROGRAM names
+             (Sheprd's Settings > Chat > Pi program picks it, default
+             pi), else the first of pi, pi-bolt, pig installed; with
+             --acp pi-acp (or npx pi-acp)
 
 Options:
   --acp          Use the agent's ACP adapter, not the agent itself

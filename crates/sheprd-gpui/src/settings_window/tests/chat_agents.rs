@@ -1,7 +1,7 @@
 //! Settings > Chat > Agents: a switch per agent narrows which installed
 //! agents chats offer, and the last one on stays on.
 use super::*;
-use crate::config::{ChatAgents, preferences::Preference};
+use crate::config::{ChatAgents, PiProgram, preferences::Preference};
 use gpui::{px, size};
 use sheprd_chat_protocol::Agent;
 use std::sync::{Arc, Mutex};
@@ -205,6 +205,8 @@ fn multi_host_settings_shows_probed_agents_models_and_saves_per_host(cx: &mut Te
     assert!(cx.debug_bounds("chat-agents-host-control-1").is_some());
     assert!(cx.debug_bounds("chat-agents-claude-description").is_some());
     assert!(cx.debug_bounds("chat-agents-pi").is_some());
+    // The Pi program picker follows the Pi agent's row inside the card.
+    assert!(cx.debug_bounds("chat-pi-program").is_some());
     assert!(cx.debug_bounds("chat-agents-codex").is_none());
 
     // Switch to the remote Dev Box host in Settings > Chat > Agents.
@@ -213,6 +215,8 @@ fn multi_host_settings_shows_probed_agents_models_and_saves_per_host(cx: &mut Te
     assert!(cx.debug_bounds("chat-agents-claude").is_some());
     assert!(cx.debug_bounds("chat-agents-codex").is_some());
     assert!(cx.debug_bounds("chat-agents-pi").is_none());
+    // Dev Box has no Pi installed, so the picker has no row to follow.
+    assert!(cx.debug_bounds("chat-pi-program").is_none());
 
     // Turning off Codex on Dev Box writes a per-host preference without
     // modifying Local's [chat] agents.
@@ -237,6 +241,87 @@ fn multi_host_settings_shows_probed_agents_models_and_saves_per_host(cx: &mut Te
     });
     click(cx, "chat-agents-claude-toggle");
     assert_eq!(edits.lock().unwrap().len(), count);
+}
+
+/// The Pi program picker sits directly under the Pi agent's switch inside
+/// the Agents card: while Pi is on it opens and saves through the shared
+/// dropdown wiring, and while Pi is off it dims with its reason and stops
+/// responding to clicks.
+#[gpui::test]
+fn the_pi_program_picker_follows_the_pi_agent_switch(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{AgentInfo, HostAgents};
+    use sheprd_client::ConnectTarget;
+
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let captured = edits.clone();
+    let (source_holder, view, cx) = {
+        let mut kept: Option<Entity<SheprdWindow>> = None;
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let source = cx.new(|cx| {
+                let mut main = crate::sidebar::layout_tests::fixture_window(window, cx);
+                main.endpoints[0].connection.target = ConnectTarget::Local;
+                let local_id = main.endpoints[0].id.clone();
+                main.chats.agents.record_inventory(
+                    &local_id,
+                    HostAgents {
+                        agents: vec![AgentInfo::bare(Agent::Pi), AgentInfo::bare(Agent::Claude)],
+                    },
+                );
+                main
+            });
+            kept = Some(source.clone());
+            let mut settings = SettingsWindow::new(source.downgrade(), cx);
+            settings.controls.preference_io = Some(controls::preferences::PreferenceIo::recording(
+                move |edit| captured.lock().unwrap().push(edit),
+            ));
+            settings.config.features.acp_chats = true;
+            settings.section = Section::Chat;
+            settings
+        });
+        (kept.unwrap(), view, cx)
+    };
+    let _keep_alive = source_holder;
+    cx.simulate_resize(size(px(960.), px(2400.)));
+    cx.update(|window, _| window.activate_window());
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    };
+    draw(cx);
+
+    // The picker renders directly under the Pi agent's row, inside the card.
+    let pi = cx.debug_bounds("chat-agents-pi").unwrap();
+    let picker = cx.debug_bounds("chat-pi-program").unwrap();
+    let claude = cx.debug_bounds("chat-agents-claude").unwrap();
+    assert!(pi.top() < picker.top(), "{pi:?} {picker:?}");
+    assert!(picker.top() < claude.top(), "{picker:?} {claude:?}");
+
+    // While Pi is on, the picker opens and a pick saves the choice.
+    let control = cx.debug_bounds("chat-pi-program-control").unwrap().center();
+    cx.simulate_click(control, Default::default());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.dropdown.is_some()));
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert!(view.dropdown.is_none()));
+    assert_eq!(
+        edits.lock().unwrap().last(),
+        Some(&Preference::ChatPiProgram(PiProgram::PiBolt))
+    );
+
+    // Turning Pi off keeps the row but dims it with its reason, and the
+    // picker no longer responds to clicks.
+    view.update(cx, |view, cx| {
+        view.config.chat.agents = ChatAgents::only(&[Agent::Claude]);
+        cx.notify();
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("chat-pi-program-reason").is_some());
+    let control = cx.debug_bounds("chat-pi-program-control").unwrap().center();
+    cx.simulate_click(control, Default::default());
+    cx.run_until_parked();
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.dropdown.is_none()));
 }
 
 #[gpui::test]

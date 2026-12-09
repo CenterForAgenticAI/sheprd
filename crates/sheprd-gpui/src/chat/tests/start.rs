@@ -192,6 +192,51 @@ pub(super) fn local_window(
 }
 
 #[gpui::test]
+fn a_chat_carries_the_configured_pi_program_in_its_environment(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = status_bar_fixture(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            local_window(view, &peer, cx);
+            view.config.chat.pi_program = sheprd_chat_protocol::PiProgram::PiBolt;
+            view.start_chat(Agent::Claude, None, None).unwrap();
+        })
+    });
+    let tab = peer.request();
+    assert_eq!(tab["params"]["env"]["SHEPRD_PI_PROGRAM"], json!("pi-bolt"));
+}
+
+#[gpui::test]
+fn a_dispatched_chat_carries_the_pi_program_choice(cx: &mut gpui::TestAppContext) {
+    let peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = status_bar_fixture(cx);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            local_window(view, &peer, cx);
+            // The orchestrator's Run-in-Chat dispatch starts its chats from
+            // the same environment every other launch path carries.
+            let chats = view.orchestrator_chats().unwrap();
+            assert_eq!(
+                chats
+                    .env
+                    .get(sheprd_chat_protocol::PI_PROGRAM_ENV)
+                    .map(String::as_str),
+                Some("pi")
+            );
+            view.config.chat.pi_program = sheprd_chat_protocol::PiProgram::Pig;
+            let chats = view.orchestrator_chats().unwrap();
+            assert_eq!(
+                chats
+                    .env
+                    .get(sheprd_chat_protocol::PI_PROGRAM_ENV)
+                    .map(String::as_str),
+                Some("pig")
+            );
+        })
+    });
+}
+
+#[gpui::test]
 fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext) {
     let mut peer = MockPeer::advertising(&["tab.create"]);
     let (view, cx) = status_bar_fixture(cx);
@@ -219,7 +264,7 @@ fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext
     assert_eq!(
         tab["params"],
         json!({"workspace_id": "w1", "label": "Claude", "focus": true, "cwd": "/repo",
-            "env": {"HERDR_ACP": "/opt/herdr-acp"}})
+            "env": {"HERDR_ACP": "/opt/herdr-acp", "SHEPRD_PI_PROGRAM": "pi"}})
     );
     let created = json!({"result":{"type":"tab_created",
         "tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}});

@@ -114,6 +114,15 @@ one agent stays on. A chat started by name, as `sheprd chat new codex` does,
 still starts. The phone's agent menu comes from the chat's own program and is
 not narrowed.
 
+A Pi chat starts the pi-family program picked in **Settings > Chat > Pi
+program** (`chat.pi_program`, default `pi`): pi itself, Pi-Bolt, or pig,
+builds of pi under their own names that speak its protocol. A chat falls back
+to the other installed programs when the picked one is missing:
+
+```sh
+sheprd config set chat.pi_program pi-bolt
+```
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher

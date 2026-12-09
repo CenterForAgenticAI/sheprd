@@ -111,7 +111,7 @@ fn builtin(
     let mut history = None;
     let mut given = Given::Not;
     let (program, args, reach): (_, _, Box<dyn Reach>) =
-        match crate::agents::launch(agent, Some(&path), adapter) {
+        match crate::agents::launch(agent, Some(&path), adapter, crate::pi::selected()) {
             Launch::Native(program) => {
                 let (args, reach, launched) = native(agent, load, servers);
                 if launched {
