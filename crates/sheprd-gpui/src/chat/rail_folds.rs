@@ -8,7 +8,6 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum RailSection {
-    MainCi,
     Subagents,
     Shells,
     Monitors,
@@ -19,6 +18,8 @@ pub(crate) enum RailSection {
     Automations,
     #[cfg(feature = "greptile")]
     Greptile,
+    /// Last, so the other sections keep the indexes their ids are made of.
+    MainCi,
 }
 
 /// How many sections there are, for the folds kept per section.
@@ -26,7 +27,6 @@ const SECTIONS: usize = RailSection::ALL.len();
 
 impl RailSection {
     const ALL: &[Self] = &[
-        Self::MainCi,
         Self::Subagents,
         Self::Shells,
         Self::Monitors,
@@ -37,6 +37,7 @@ impl RailSection {
         Self::Automations,
         #[cfg(feature = "greptile")]
         Self::Greptile,
+        Self::MainCi,
     ];
 
     pub(crate) const fn index(self) -> usize {
