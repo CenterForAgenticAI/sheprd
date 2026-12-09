@@ -7,6 +7,7 @@ menus-settings = 설정
 menus-keyboard-shortcuts = 키보드 단축키
 menus-check-for-updates = 업데이트 확인...
 menus-update-all-sheprd = 모든 Sheprd 업데이트...
+menus-set-up-all-hosts = 모든 호스트 준비...
 menus-hide-herdr = Sheprd 가리기
 menus-hide-others = 기타 가리기
 menus-show-all = 모두 보기
@@ -68,6 +69,7 @@ menus-new-window = 새 창
 menus-cycle-through-windows = 창 순환
 menus-close-window = 창 닫기
 menus-logs = 로그
+menus-help = 도움말
 
 ## QA 메뉴: qa_menu 기능을 켰을 때 손으로 확인하는 미리 보기입니다.
 

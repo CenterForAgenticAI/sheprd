@@ -77,5 +77,6 @@ host-menu-pause = 기기 일시 정지
 host-menu-resume = 기기 재개
 host-menu-paused-subtitle = 일시 정지됨 · 연결되지 않음
 host-menu-paused-badge = 일시 정지됨
+host-menu-pause-others = 로컬 외 모두 일시 정지
 host-menu-pause-gone = 저장한 기기가 아닙니다
 host-menu-pause-failed = { $device } 일시 정지 또는 재개 실패: { $error }

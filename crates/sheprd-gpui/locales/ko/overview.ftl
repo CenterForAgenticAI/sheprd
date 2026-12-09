@@ -19,6 +19,14 @@ overview-mode-list = 목록
 overview-mode-board = 보드
 # 보드 열 아래 문구입니다. 누르면 유휴 에이전트가 있는 목록을 보여 줍니다.
 overview-board-idle = 유휴 에이전트 { $count }개 · 목록에서 보기
+overview-filter-all = 전체
+overview-search-placeholder = 작업, 저장소, 브랜치 필터…
+overview-group-status = 상태
+overview-group-repo = 저장소
+overview-group-host = 호스트
+overview-inline-reply-placeholder = 답장하거나 후속 메시지를 대기열에 넣기…
+overview-inline-reply-send = 보내기
+overview-no-matches = 이 필터에 맞는 에이전트가 없습니다
 overview-wakes = { $time }에 깨어남
 overview-woke = 깨어남
 overview-run-failed = 실행 실패: { $title }

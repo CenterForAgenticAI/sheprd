@@ -8,6 +8,7 @@ system-load-disk = DISK
 system-load-disk-free = { $free } 남음
 system-load-unavailable = CPU와 메모리를 쓸 수 없음
 system-load-waiting = CPU와 메모리…
+system-load-demo = 데모 컴퓨터
 system-load-this-machine = 이 컴퓨터
 system-load-wsl = WSL · { $distro }
 system-load-azure-vm = Azure VM · { $name }
