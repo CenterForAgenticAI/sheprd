@@ -20,8 +20,16 @@ sheprd browser open URL|FILE [--workspace ID] [--focus|--no-focus] [--beside|--t
     are accepted. A file is served with the other files in its folder.
     Files and web addresses open in a background tab. --focus selects the
     page, and --beside places it in a split beside the caller's terminal.
+    The page goes where the person is: in a Herdr 2 terminal that a Sheprd
+    on another computer shows over SSH, when the person used that window
+    more recently than any window here showing the terminal, it opens there
+    (a file is fetched from this computer as the page asks, with the files
+    beside it). Of several such windows, the one used last opens it; with
+    none here or elsewhere, the command exits 5. A forwarded page is asked
+    for, not confirmed, and always opens as a tab. --window keeps it here.
 sheprd browser reload
-    Reload the pages this pane opened, for example after editing the file.
+    Reload the pages this pane opened, for example after editing the file,
+    here and in windows on other computers that show this terminal.
 sheprd browser feedback [--wait SECONDS]
     Print the notes the user sent about this pane's pages and have not been
     delivered yet. With --wait, wait up to SECONDS (at most 600) for them.

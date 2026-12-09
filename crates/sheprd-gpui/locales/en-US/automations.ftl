@@ -268,7 +268,13 @@ automations-unpin-droplet = Pinned
 automations-droplets-heading = Droplets
 automations-droplets-drop-hint = Drop to run
 automations-droplets-click-hint = Click or drop
-automations-droplets-drawer-title = Drop onto an automation
 automations-droplets-none-compatible = No approved automation accepts these items.
+automations-droplets-release-to-run = Release to run
+automations-droplets-drop-to-run = Drop to run on { $target }
+automations-droplets-pick-one = Drop onto one of the automations listed.
+automations-droplets-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
 automations-palette-prefix = Automation: { $name }
 automations-menu-section = Automations

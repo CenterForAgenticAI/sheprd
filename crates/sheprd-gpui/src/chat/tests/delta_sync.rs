@@ -1,4 +1,4 @@
-use super::*;
+use super::{overlay, *};
 use crate::{
     chat::{background, discovery, link::Link, session::Session},
     state::{ConnectionStatus, LiveState},
@@ -295,4 +295,119 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
         .filter(|target| target.route == Route::Ssh("muxed-host".into()))
         .count();
     assert_eq!(remote_count, sheprd_chat_protocol::mux::MAX_STREAMS);
+}
+
+#[gpui::test]
+fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::chat::cache::{Key, Limits, Store, TranscriptCache};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cache_root = dir.path().join("chat-cache");
+    let target = Target {
+        endpoint: EP_A.parse().unwrap(),
+        existing: None,
+        pane_id: "w1:p1".into(),
+        route: Route::Ssh("penso@studio".into()),
+        surface: Surface::Herdr,
+    };
+    let cached_cursor = cursor(88, 10);
+    let mut cached_transcript = Transcript::new("Claude");
+    cached_transcript.status = Status::Working;
+    cached_transcript.entries = vec![
+        sample_entry(1, "unchanged cached turn"),
+        sample_entry(2, "partial cached reply"),
+    ];
+
+    let store = Store::new(cache_root.clone(), Limits::default());
+    store
+        .save(&Key::for_target(&target), cached_cursor, &cached_transcript)
+        .unwrap();
+
+    let (view, _peer, cx) = overlay::open(
+        cx,
+        ConnectTarget::Ssh {
+            target: "penso@studio".into(),
+            session: "default".into(),
+        },
+    );
+    cx.update(|_, cx| {
+        TranscriptCache::in_dir(cache_root, Limits::default()).install(cx);
+    });
+
+    let program = Program::new();
+    overlay::poll(&view, &program, cx);
+    wait_until(|| {
+        cx.run_until_parked();
+        overlay::poll(&view, &program, cx);
+        cx.debug_bounds("chat-view").is_some()
+    });
+    assert!(cx.debug_bounds("chat-syncing").is_some());
+
+    // Live dial must send `since: Some(cached_cursor)` at High priority for the visible pane.
+    let (mut stream, greeting) = program.accept();
+    assert_eq!(greeting, hello(Some(cached_cursor)));
+    assert_eq!(
+        view.read_with(cx, |v, _| v.chats.pane("w1:p1").unwrap().stream_priority()),
+        Priority::High
+    );
+
+    // Server replies with a protocol v11 DeltaSnapshot instead of a full Snapshot.
+    send(&mut stream, &welcome());
+    let mut next_meta = cached_transcript.meta();
+    next_meta.status = Status::Idle;
+    let delta_cursor = cursor(88, 620);
+    send(
+        &mut stream,
+        &ServerMessage::DeltaSnapshot(Box::new(DeltaSnapshot {
+            cursor: delta_cursor,
+            base_seq: cached_cursor.seq,
+            truncated_before: None,
+            entries: vec![
+                sample_entry(2, "complete delta reply"),
+                sample_entry(3, "fresh entry from delta"),
+            ],
+            meta: next_meta,
+        })),
+    );
+    wait_until(|| {
+        overlay::poll(&view, &program, cx);
+        view.read_with(cx, |v, _| {
+            v.chats.pane("w1:p1").is_some_and(|p| {
+                p.attached()
+                    && p.session.since() == Some(delta_cursor)
+                    && p.session.transcript().entries.len() == 3
+            })
+        })
+    });
+    assert!(cx.debug_bounds("chat-syncing").is_none());
+    view.read_with(cx, |v, _| {
+        let pane = v.chats.pane("w1:p1").unwrap();
+        // DeltaSnapshot applied cleanly in place without resetting the snapshot counter.
+        assert_eq!(pane.session.snapshots(), 1);
+        assert_eq!(
+            pane.session.transcript().entries[0].kind.text(),
+            Some("unchanged cached turn")
+        );
+        assert_eq!(
+            pane.session.transcript().entries[1].kind.text(),
+            Some("complete delta reply")
+        );
+        assert_eq!(
+            pane.session.transcript().entries[2].kind.text(),
+            Some("fresh entry from delta")
+        );
+    });
+
+    // After the idle debounce, the updated transcript and cursor are persisted back to disk.
+    let later = Instant::now() + Duration::from_secs(2);
+    view.update(cx, |view, cx| {
+        view.flush_chat_cache_writes(later, cx);
+    });
+    wait_until(|| {
+        store
+            .load(&Key::for_target(&target))
+            .is_some_and(|(cur, tr)| cur == delta_cursor && tr.entries.len() == 3)
+    });
 }
