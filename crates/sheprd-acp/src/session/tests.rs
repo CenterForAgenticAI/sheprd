@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use crossbeam_channel::{Receiver, bounded};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId};
+use sheprd_chat_protocol::{EntryKind, NoticeLevel, PermissionId, VERSION};
 
 use super::*;
 use crate::rpc::{Inbound, Outbox};
@@ -20,6 +20,7 @@ mod carry;
 mod checkpoint;
 mod commands;
 mod continued;
+mod delta_snapshot;
 mod drafts;
 mod flow;
 mod gemini;
@@ -199,9 +200,20 @@ impl Harness {
         local: bool,
         since: Option<Cursor>,
     ) -> Receiver<ServerMessage> {
+        self.subscribe_with_delta(conn, local, since, false)
+    }
+
+    fn subscribe_with_delta(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        delta: bool,
+    ) -> Receiver<ServerMessage> {
         let (outbox, receiver) = bounded(64);
         self.input(Input::Attach(Attach {
             conn: ConnId(conn),
+            delta,
             local,
             outbox,
             since,

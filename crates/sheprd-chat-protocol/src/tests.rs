@@ -8,6 +8,7 @@ mod assist;
 mod auto_accept;
 mod briefs;
 mod change;
+mod delta;
 mod display;
 mod drafts;
 mod endpoint;

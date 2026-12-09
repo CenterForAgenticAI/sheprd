@@ -7,6 +7,7 @@ pub mod assist;
 pub mod auth;
 pub mod brief;
 mod change;
+mod delta;
 pub mod display;
 mod draft;
 mod endpoint;
@@ -40,6 +41,7 @@ pub use agents::{Agent, UnknownAgent};
 pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;
+pub use delta::{DeltaSnapshot, TranscriptMeta};
 pub use draft::{Draft, DraftSync, EditorId};
 pub use endpoint::{
     AGENT_CHAT_ENV, ENDPOINT_ENV, EndpointId, TOKEN, endpoint_address, endpoint_dir,

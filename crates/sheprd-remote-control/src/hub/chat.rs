@@ -494,6 +494,30 @@ impl Chat {
                 self.publish(Event::Reset { transcript, cursor }, all);
                 true
             }
+            ServerMessage::DeltaSnapshot(delta) => {
+                let transcript = {
+                    let mut state = lock(&self.state);
+                    let valid = state.cursor.is_some_and(|known| {
+                        known.epoch == delta.cursor.epoch
+                            && known.seq == delta.base_seq
+                            && delta.cursor.seq >= delta.base_seq
+                    });
+                    if !valid || state.transcript.apply_delta(&delta, false).is_err() {
+                        state.cursor = None;
+                        return false;
+                    }
+                    state.cursor = Some(delta.cursor);
+                    Arc::new(state.transcript.clone())
+                };
+                self.publish(
+                    Event::Reset {
+                        transcript,
+                        cursor: delta.cursor,
+                    },
+                    all,
+                );
+                true
+            }
             ServerMessage::Change { change, cursor } => {
                 let change = Arc::new(change);
                 {

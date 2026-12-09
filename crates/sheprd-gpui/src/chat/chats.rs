@@ -137,6 +137,8 @@ pub(crate) struct ChatPane {
     pub(crate) shortcuts: crate::motion::Toggle,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
+    /// Multiplexed stream scheduling priority for this chat.
+    stream_priority: sheprd_chat_protocol::mux::Priority,
     pub(super) tool_pane: super::tool_pane::ToolPane,
     pub(crate) target: Target,
     /// Expose more of an existing agent's original editor and dialogs inline.
@@ -289,6 +291,7 @@ impl ChatPane {
             view_stale: false,
             shortcuts: Default::default(),
             steps: Default::default(),
+            stream_priority: sheprd_chat_protocol::mux::Priority::Background,
             tool_pane: Default::default(),
             target,
             terminal_size: Default::default(),
@@ -336,6 +339,25 @@ impl ChatPane {
         self.link.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn stream_priority(&self) -> sheprd_chat_protocol::mux::Priority {
+        self.link
+            .as_ref()
+            .map_or(self.stream_priority, |(_, link)| link.priority())
+    }
+
+    /// Updates this pane's multiplexed stream priority, forwarding immediately
+    /// to any open link.
+    pub(crate) fn set_stream_priority(&mut self, priority: sheprd_chat_protocol::mux::Priority) {
+        if self.stream_priority == priority {
+            return;
+        }
+        self.stream_priority = priority;
+        if let Some((_, link)) = &self.link {
+            link.set_priority(priority);
+        }
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
@@ -367,7 +389,10 @@ impl ChatPane {
         self.dialed = Some((Instant::now(), self.session.snapshots()));
         diagnostics::connecting(self, since.is_some(), order, total);
         match connect(&self.target, since, resend) {
-            Ok(link) => self.link = Some((self.generation, link)),
+            Ok(link) => {
+                link.set_priority(self.stream_priority);
+                self.link = Some((self.generation, link));
+            }
             // The lookup has not returned yet: try again next poll. This is
             // not a failure of the observer or its transport.
             Err(Error::Start(super::StartError::ProgramUnknown)) => {}
@@ -403,6 +428,11 @@ impl ChatPane {
     /// Off screen (`shown` false) only the transcript follows: the list and
     /// prepared text, the costly part, catch up at once when it shows.
     fn poll(&mut self, now: Instant, shown: bool) -> bool {
+        self.set_stream_priority(if shown {
+            sheprd_chat_protocol::mux::Priority::High
+        } else {
+            sheprd_chat_protocol::mux::Priority::Background
+        });
         let caught_up = shown && std::mem::take(&mut self.view_stale);
         if caught_up {
             self.sync_view();
@@ -799,11 +829,25 @@ impl Chats {
     /// [`Self::reconcile`] for `targets` chosen among `known`, the chats
     /// still running. One let go only for room keeps what the user chose
     /// for it, its terminal and its unsent files, until it attaches again.
+    #[cfg(test)]
     pub(crate) fn reconcile_within(
         &mut self,
         targets: Vec<Target>,
         known: &[Target],
         now: Instant,
+        connect: &mut Connect<'_>,
+    ) -> bool {
+        self.reconcile_prioritized(targets, known, now, |_| true, connect)
+    }
+
+    /// [`Self::reconcile_within`], assigning each pane's initial multiplexed
+    /// stream priority from `is_high` before starting due connections.
+    pub(crate) fn reconcile_prioritized(
+        &mut self,
+        targets: Vec<Target>,
+        known: &[Target],
+        now: Instant,
+        is_high: impl Fn(&Target) -> bool,
         connect: &mut Connect<'_>,
     ) -> bool {
         let mut changed = self.detach_unmatched(&targets, known, now);
@@ -824,6 +868,12 @@ impl Chats {
         self.parked.retain(|target, _| known.contains(target));
         let total = self.panes.len();
         for (order, pane) in self.panes.iter_mut().enumerate() {
+            let priority = if is_high(&pane.target) {
+                sheprd_chat_protocol::mux::Priority::High
+            } else {
+                sheprd_chat_protocol::mux::Priority::Background
+            };
+            pane.set_stream_priority(priority);
             if pane.target.existing.is_some() && self.existing.take_dismissed(&pane.target.pane_id)
             {
                 self.raw.insert(pane.target.clone());
@@ -841,9 +891,16 @@ impl Chats {
 
     /// Applies what every link read; whether anything shown changed.
     /// `shown` says which panes are on screen.
+    #[cfg(test)]
     pub(crate) fn poll(&mut self, now: Instant, shown: impl Fn(&str) -> bool) -> bool {
+        self.poll_targets(now, |target| shown(&target.pane_id))
+    }
+
+    /// Applies what every link read and keeps each pane's multiplexed stream
+    /// priority aligned with whether it is shown on screen.
+    pub(crate) fn poll_targets(&mut self, now: Instant, shown: impl Fn(&Target) -> bool) -> bool {
         self.panes.iter_mut().fold(false, |changed, pane| {
-            let on_screen = shown(&pane.target.pane_id);
+            let on_screen = shown(&pane.target);
             pane.poll(now, on_screen) | changed
         })
     }

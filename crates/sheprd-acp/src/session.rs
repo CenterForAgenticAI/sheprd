@@ -11,6 +11,7 @@ mod carry;
 mod checkpoint;
 mod commands;
 mod compact;
+mod delta;
 mod guests;
 mod harness;
 mod keep;
@@ -33,7 +34,7 @@ use acp::v1 as wire;
 use crossbeam_channel::{Sender, TrySendError};
 use sheprd_chat_protocol::{
     Agent, ByeReason, Change, Command, CommandId, Cursor, Draft, Harnesses, Origin, PermissionId,
-    Queued, Rejection, ServerMessage, Status, Transcript, VERSION,
+    Queued, Rejection, ServerMessage, Status, Transcript,
 };
 use uuid::Uuid;
 
@@ -119,6 +120,8 @@ pub(crate) struct SteerLease {
 #[derive(Debug)]
 pub(crate) struct Attach {
     pub conn: ConnId,
+    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 11+).
+    pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
     pub outbox: Sender<ServerMessage>,
@@ -272,6 +275,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// its first session opens and kept for the chat's life, whichever
     /// agent it switches to; `None` until then.
     divider: Option<Option<sheprd_chat_protocol::EntryId>>,
+    entry_seqs: delta::EntrySeqs,
     epoch: Uuid,
     /// Guest prompts waiting for the person, and the connections relaying them.
     guests: guests::Guests,
@@ -421,6 +425,7 @@ impl<R: FnMut(Update)> Session<R> {
             context,
             deferred: Vec::new(),
             divider: None,
+            entry_seqs: delta::EntrySeqs::default(),
             epoch: Uuid::new_v4(),
             guests: guests::Guests::default(),
             handled: VecDeque::new(),
@@ -655,6 +660,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.keep_mark(&change);
         }
         self.seq += 1;
+        self.entry_seqs.record(&change, self.seq);
         let size = change_size(&change);
         while self.log.len() == LOG || (self.log_bytes + size > LOG_BYTES && !self.log.is_empty()) {
             if let Some((_, old)) = self.log.pop_front() {
@@ -761,67 +767,6 @@ impl<R: FnMut(Update)> Session<R> {
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
         self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
-    }
-
-    fn attach(&mut self, attach: Attach) {
-        let Attach {
-            conn,
-            local,
-            outbox,
-            since,
-        } = attach;
-        let welcome = ServerMessage::Welcome {
-            agent: self.config.agent.clone(),
-            pane: self.config.pane.clone(),
-            version: VERSION,
-        };
-        if outbox.try_send(welcome).is_err() {
-            return;
-        }
-        let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
-        let catch_up = since.filter(|since| {
-            since.epoch == self.epoch
-                && since.seq <= self.seq
-                && since.seq + 1 >= first
-                && self.seq - since.seq <= CATCH_UP
-        });
-        let sent = match catch_up {
-            Some(since) => {
-                self.log
-                    .iter()
-                    .filter(|(seq, _)| *seq > since.seq)
-                    .all(|(seq, change)| {
-                        outbox
-                            .try_send(ServerMessage::Change {
-                                change: change.clone(),
-                                cursor: Cursor {
-                                    epoch: self.epoch,
-                                    seq: *seq,
-                                },
-                            })
-                            .is_ok()
-                    })
-            }
-            None => outbox
-                .try_send(ServerMessage::Snapshot {
-                    cursor: self.cursor(),
-                    transcript: Box::new(self.transcript.clone()),
-                })
-                .is_ok(),
-        };
-        if !sent {
-            return;
-        }
-        self.subscribers.push(Subscriber {
-            conn,
-            local,
-            outbox,
-        });
-        if !local {
-            self.emit(Change::Clients {
-                count: self.remote_clients(),
-            });
-        }
     }
 
     fn detach(&mut self, conn: ConnId) {

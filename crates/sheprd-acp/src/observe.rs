@@ -59,6 +59,7 @@ pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
     let (outbox, outgoing) = bounded(OUTBOX);
     observer.mirror.input(Input::Attach(Attach {
         conn: CONN,
+        delta: false,
         local: false,
         outbox,
         since: None,

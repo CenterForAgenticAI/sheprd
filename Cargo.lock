@@ -11538,6 +11538,7 @@ dependencies = [
 name = "sheprd-chat-protocol"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
  "tempfile",

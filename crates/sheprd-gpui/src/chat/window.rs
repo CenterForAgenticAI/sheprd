@@ -128,6 +128,7 @@ impl SheprdWindow {
             .unwrap_or_default();
         let core = enabled.then(|| self.core_chat_targets());
         let known = super::core_pane::with_core(targets, core.unwrap_or_default());
+        let known = self.with_background_host_chats(known, enabled);
         let targets = discovery::bounded(known.clone(), rank);
         if enabled {
             self.locate_chat_program(cx);
@@ -137,7 +138,14 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
-        let mut changed = self.chats.reconcile_within(targets, &known, now, connect) || discovered;
+        let painted = self.chat_turns.panes();
+        let shown_target = |target: &super::Target| {
+            super::background::is_shown_target(target, route.as_ref(), &on_screen, &painted)
+        };
+        let mut changed =
+            self.chats
+                .reconcile_prioritized(targets, &known, now, shown_target, connect)
+                || discovered;
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
         // The reading width, and whether the column leaves a ruler's gutter.
@@ -157,9 +165,8 @@ impl SheprdWindow {
             }
         }
         // Painted chats, the host layout's among them, prepare their views.
-        let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
-        changed |= self.chats.poll(now, shown);
+        changed |= self.chats.poll_targets(now, shown_target);
         changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);

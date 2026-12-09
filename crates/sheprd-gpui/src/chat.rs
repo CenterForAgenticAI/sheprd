@@ -16,6 +16,7 @@
 // i18n: migrated
 
 mod auto_convert;
+mod background;
 pub(crate) mod brief;
 pub(crate) mod chats;
 pub(crate) mod code_block;

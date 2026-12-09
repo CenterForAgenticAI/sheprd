@@ -110,6 +110,7 @@ fn attach(inputs: &Sender<Input>, since: Option<Cursor>) -> Receiver<ServerMessa
     let _ = inputs.send(Input::Detach(LOCAL));
     let _ = inputs.send(Input::Attach(Attach {
         conn: LOCAL,
+        delta: true,
         local: true,
         outbox,
         since,

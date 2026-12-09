@@ -34,6 +34,7 @@ mod controls;
 mod convert;
 mod core_convert;
 mod core_panes;
+mod delta_sync;
 #[cfg(feature = "diagram")]
 mod diagrams;
 mod discovery;

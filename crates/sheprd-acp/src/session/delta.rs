@@ -1,0 +1,142 @@
+//! Entry-level change tracking and client attach catch-up (`DeltaSnapshot` for
+//! protocol revision 11+).
+
+use std::collections::HashMap;
+
+use sheprd_chat_protocol::{
+    Change, Cursor, DeltaSnapshot, EntryId, ServerMessage, Transcript, VERSION,
+};
+
+use super::{Attach, CATCH_UP, Session, Subscriber, Update};
+
+/// Tracks the last `seq` at which each live transcript entry was created or
+/// modified, plus the newest truncation boundary in the current epoch.
+#[derive(Default)]
+pub(super) struct EntrySeqs {
+    updated: HashMap<EntryId, u64>,
+    truncated: Option<(EntryId, u64)>,
+}
+
+impl EntrySeqs {
+    pub(super) fn record(&mut self, change: &Change, seq: u64) {
+        match change {
+            Change::Push { entry } | Change::Replace { entry } => {
+                self.updated.insert(entry.id, seq);
+            }
+            Change::Append { id, .. } => {
+                self.updated.insert(*id, seq);
+            }
+            Change::Truncate { before } => {
+                self.updated.retain(|id, _| id >= before);
+                self.truncated = Some((*before, seq));
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.updated.clear();
+        self.truncated = None;
+    }
+
+    /// Builds an entry-level [`DeltaSnapshot`] containing only entries created
+    /// or modified strictly after `base_seq`, together with current metadata.
+    pub(super) fn delta(
+        &self,
+        transcript: &Transcript,
+        cursor: Cursor,
+        base_seq: u64,
+    ) -> DeltaSnapshot {
+        let entries = transcript
+            .entries
+            .iter()
+            .filter(|entry| self.updated.get(&entry.id).copied().unwrap_or(0) > base_seq)
+            .cloned()
+            .collect();
+        let truncated_before = self
+            .truncated
+            .filter(|&(_, seq)| seq > base_seq)
+            .map(|(before, _)| before);
+        DeltaSnapshot {
+            cursor,
+            base_seq,
+            truncated_before,
+            entries,
+            meta: transcript.meta(),
+        }
+    }
+}
+
+impl<R: FnMut(Update)> Session<R> {
+    pub(super) fn attach(&mut self, attach: Attach) {
+        let Attach {
+            conn,
+            delta,
+            local,
+            outbox,
+            since,
+        } = attach;
+        let welcome = ServerMessage::Welcome {
+            agent: self.config.agent.clone(),
+            pane: self.config.pane.clone(),
+            version: VERSION,
+        };
+        if outbox.try_send(welcome).is_err() {
+            return;
+        }
+        let sent = match since {
+            Some(since) if since.epoch == self.epoch && since.seq <= self.seq => {
+                let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
+                if since.seq + 1 >= first && self.seq - since.seq <= CATCH_UP {
+                    self.log
+                        .iter()
+                        .filter(|(seq, _)| *seq > since.seq)
+                        .all(|(seq, change)| {
+                            outbox
+                                .try_send(ServerMessage::Change {
+                                    change: change.clone(),
+                                    cursor: Cursor {
+                                        epoch: self.epoch,
+                                        seq: *seq,
+                                    },
+                                })
+                                .is_ok()
+                        })
+                } else if delta {
+                    let delta = self
+                        .entry_seqs
+                        .delta(&self.transcript, self.cursor(), since.seq);
+                    outbox
+                        .try_send(ServerMessage::DeltaSnapshot(Box::new(delta)))
+                        .is_ok()
+                } else {
+                    outbox
+                        .try_send(ServerMessage::Snapshot {
+                            cursor: self.cursor(),
+                            transcript: Box::new(self.transcript.clone()),
+                        })
+                        .is_ok()
+                }
+            }
+            _ => outbox
+                .try_send(ServerMessage::Snapshot {
+                    cursor: self.cursor(),
+                    transcript: Box::new(self.transcript.clone()),
+                })
+                .is_ok(),
+        };
+        if !sent {
+            return;
+        }
+        self.subscribers.push(Subscriber {
+            conn,
+            local,
+            outbox,
+        });
+        if !local {
+            self.emit(Change::Clients {
+                count: self.remote_clients(),
+            });
+        }
+    }
+}

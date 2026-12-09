@@ -28,6 +28,8 @@ const HISTORY: u32 = 8;
 const AUTH: u32 = 9;
 /// The revision that added agent-authored right-sidebar panels.
 const RAIL_PANELS: u32 = 10;
+/// The revision that added entry-level delta snapshots (`ServerMessage::DeltaSnapshot`).
+const DELTA_SNAPSHOT: u32 = 11;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -53,6 +55,11 @@ impl Downgrade {
     /// Whether the client reads everything this program sends.
     pub(crate) fn current(&self) -> bool {
         self.revision >= REVISION
+    }
+
+    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 11+).
+    pub(crate) fn supports_delta(&self) -> bool {
+        self.revision >= DELTA_SNAPSHOT
     }
 
     /// `message` as the client can read it, or `None` when it cannot be put
@@ -111,6 +118,7 @@ impl Downgrade {
                 };
                 Some(ServerMessage::Change { change, cursor })
             }
+            ServerMessage::DeltaSnapshot(_) if self.revision < DELTA_SNAPSHOT => None,
             ServerMessage::History { .. } if self.revision < HISTORY => None,
             message => Some(message),
         }

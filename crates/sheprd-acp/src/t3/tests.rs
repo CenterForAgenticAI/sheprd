@@ -86,6 +86,7 @@ fn an_attached_client_sees_the_threads_status_change() {
     let (outbox, queue) = bounded(16);
     mirror.input(Input::Attach(crate::session::Attach {
         conn: ConnId(1),
+        delta: false,
         local: false,
         outbox,
         since: None,
