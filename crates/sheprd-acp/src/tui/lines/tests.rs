@@ -169,6 +169,22 @@ fn interaction_directives_keep_their_title_and_body_in_terminals() {
 }
 
 #[test]
+fn a_bubble_written_on_one_line_keeps_only_its_text_in_terminals() {
+    let entry = Entry {
+        id: EntryId(5),
+        kind: EntryKind::Agent {
+            text: ":::slam loud Rotate the key. :::\n:::gentle\nSoft note. :::\nAfter".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    for text in ["Rotate the key.", "Soft note.", "After"] {
+        assert!(shown.contains(&text), "{text} missing from {shown:?}");
+    }
+    assert!(!shown.iter().any(|line| line.contains(":::")), "{shown:?}");
+}
+
+#[test]
 fn a_suggested_next_message_is_never_shown_in_terminals() {
     let entry = Entry {
         id: EntryId(3),

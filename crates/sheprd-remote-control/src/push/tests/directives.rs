@@ -45,6 +45,20 @@ fn directives_leave_the_text_a_notification_shows() {
     assert!(!wizzes(":::modal Review diff\nReady\n:::"));
 }
 
+#[test]
+fn a_bubble_written_on_one_line_leaves_only_its_text() {
+    assert_eq!(
+        without_directives(":::slam loud Rotate the key. :::\nAfter"),
+        "Rotate the key.\nAfter"
+    );
+    assert_eq!(
+        without_directives(":::gentle\nSoft note. :::\nAfter"),
+        "Soft note.\nAfter"
+    );
+    // A name no reader knows stays as written, as the chat shows it.
+    assert_eq!(without_directives("::sparkles\nHi"), "::sparkles\nHi");
+}
+
 const CHAT: Chat<'static> = Chat {
     agent: "Claude",
     pane: "w1-p3",

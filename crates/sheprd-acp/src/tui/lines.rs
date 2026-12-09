@@ -6,6 +6,8 @@ use ratatui::{
 };
 use sheprd_chat_protocol::{
     Author, Entry, EntryKind, NoticeLevel, PlanEntry, PlanStatus, Tool, ToolContent, ToolStatus,
+    directive::{self, Directive},
+    next_step::next_line,
 };
 use unicode_width::UnicodeWidthChar;
 
@@ -184,76 +186,31 @@ pub(crate) fn entry(entry: &Entry, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// The effects Sheprd's chat plays around a message (`:::slam` … `:::`)
-/// or over its pane (`::confetti`), plus persistent agent interaction blocks
-/// (`:::modal`, `:::urgent`, `:::secret`, `:::progress`, etc.) and `::cue`.
-/// A terminal plays none, so their fence lines are left out while their title
-/// and text read as ordinary prose.
-const BUBBLE_EFFECTS: [&str; 4] = ["gentle", "ink", "loud", "slam"];
-const INTERACTION_BLOCKS: [&str; 11] = [
-    "countdown",
-    "diff",
-    "drop",
-    "modal",
-    "oauth",
-    "otp",
-    "progress",
-    "runbook",
-    "secret",
-    "spotlight",
-    "urgent",
-];
-const PANE_EFFECTS: [&str; 10] = [
-    "balloons",
-    "celebration",
-    "confetti",
-    "echo",
-    "fireworks",
-    "lasers",
-    "love",
-    "spotlight",
-    "wizz",
-    "zap",
-];
-
-/// What `line` becomes in a terminal view when it is a chat directive:
-/// `None` keeps the line as ordinary prose, `Some(None)` drops the directive
-/// line, and `Some(Some(title))` shows the title of an interaction block.
-fn directive_fallback(line: &str) -> Option<Option<&str>> {
-    let trimmed = line.trim();
-    if trimmed == ":::" {
-        return Some(None);
+/// What `line` becomes in a terminal view when it is a chat directive
+/// ([`sheprd_chat_protocol::directive`]): the effects Sheprd's chat plays
+/// around a message (`:::slam` … `:::`) or over its pane (`::confetti`),
+/// persistent agent interaction blocks (`:::modal`, `:::urgent`, and the
+/// others), `::cue`, and `::next`. A terminal plays none, so their fence lines
+/// are left out while their title and text read as ordinary prose. `None`
+/// keeps the line as written, `Some(None)` drops it, and `Some(Some(text))`
+/// shows only `text`. `bubble` is whether a bubble is open, as its end may
+/// share a line with its text.
+fn directive_fallback<'a>(line: &'a str, bubble: &mut bool) -> Option<Option<&'a str>> {
+    let shown = |text: &'a str| Some((!text.is_empty()).then_some(text));
+    if *bubble && let Some(end) = directive::bubble_end(line) {
+        *bubble = false;
+        return shown(end);
     }
-    if let Some(rest) = trimmed.strip_prefix(":::") {
-        let mut parts = rest.splitn(2, char::is_whitespace);
-        let name = parts.next().unwrap_or("");
-        let title = parts
-            .next()
-            .map(str::trim)
-            .filter(|title| !title.is_empty());
-        if title.is_none() && BUBBLE_EFFECTS.contains(&name) {
-            return Some(None);
+    match directive::line(line) {
+        Some(Directive::Bubble(opening)) => {
+            *bubble = !opening.closed;
+            shown(opening.text)
         }
-        if INTERACTION_BLOCKS.contains(&name) {
-            return Some(title);
-        }
-        return None;
-    }
-    if let Some(rest) = trimmed.strip_prefix("::") {
-        if PANE_EFFECTS.contains(&rest) {
-            return Some(None);
-        }
+        Some(Directive::Interaction { title, .. }) => shown(title),
+        Some(Directive::Close | Directive::Screen(_) | Directive::Cue(_)) => Some(None),
         // `::next text`, the reply a phone offers as a button, is never shown.
-        if sheprd_chat_protocol::next_step::next_line(line).is_some() {
-            return Some(None);
-        }
-        if let Some(cue) = rest.strip_prefix("cue").and_then(|s| s.strip_prefix(' '))
-            && !cue.trim().is_empty()
-        {
-            return Some(None);
-        }
+        None => next_line(line).map(|_| None),
     }
-    None
 }
 
 /// A code fence: its marker, backtick or tilde, and how long a run of it
@@ -289,6 +246,7 @@ impl Fence {
 /// Agent text with fenced code set apart and the rest drawn as prose.
 fn agent_text(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
     let mut fence: Option<Fence> = None;
+    let mut bubble = false;
     for raw in text.trim_end().split('\n') {
         // A bar down the left sets code apart; the fences themselves go.
         match fence {
@@ -305,7 +263,7 @@ fn agent_text(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
             Some(_) => {}
         }
         let code = fence.is_some();
-        if !code && let Some(fallback) = directive_fallback(raw) {
+        if !code && let Some(fallback) = directive_fallback(raw, &mut bubble) {
             if let Some(title) = fallback {
                 prose::prose(lines, title, width);
             }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat::{
-    effects::{Bubble, Effects, Screen},
+    effects::{Bubble, Effects, Look as _, Screen},
     prepared::{Body, Part, Prepared},
 };
 use std::time::Duration;
@@ -75,18 +75,38 @@ fn a_user_message_never_plays_an_effect() {
 #[test]
 fn every_effect_has_a_directive_name_and_label() {
     for effect in Bubble::ALL {
-        assert!(
-            super::super::effects::bubble_opening(&format!(":::{}", effect.name()))
-                == Some(*effect)
+        let name = effect.name();
+        assert_eq!(
+            shape(&format!(":::{name}\nText\n:::")),
+            [format!("bubble:{name}")]
         );
         assert!(!effect.label().is_empty());
     }
     for effect in Screen::ALL {
-        assert!(
-            super::super::effects::screen_line(&format!("::{}", effect.name())) == Some(*effect)
+        let name = effect.name();
+        assert_eq!(
+            shape(&format!("Text\n::{name}")),
+            ["text:Text".to_owned(), format!("screen:{name}")]
         );
         assert!(!effect.label().is_empty());
     }
+}
+
+#[test]
+fn a_bubble_written_on_one_line_still_plays() {
+    // As an agent wrote it: two names, and the text and its end on the
+    // opening's line. The second name picks the effect.
+    assert_eq!(
+        shape("Before\n:::slam loud Rotate the `centralus` key. :::\nAfter"),
+        ["text:Before", "bubble:loud", "text:After"]
+    );
+    // Its end on the text's last line.
+    assert_eq!(
+        shape(":::gentle\nOne line,\nand the last. :::\nAfter"),
+        ["bubble:gentle", "text:After"]
+    );
+    // A `:::` with no space before it is the text's, not the end.
+    assert_eq!(shape(":::slam\nRatio 2:::\nstill in"), ["bubble:slam"]);
 }
 
 /// A transcript of agent messages, prepared, with its keys.
