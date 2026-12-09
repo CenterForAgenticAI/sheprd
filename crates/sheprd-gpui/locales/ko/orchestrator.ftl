@@ -281,4 +281,5 @@ orchestrator-confirm-restart-body = 이 실행의 확인된 에이전트를 끝�
 orchestrator-done-stopped = 에이전트를 멈췄습니다
 orchestrator-done-sent = 메시지를 보냈습니다
 orchestrator-done-removed = 실행을 제거했습니다
+orchestrator-starting-agent = 에이전트를 시작하는 중…
 orchestrator-done-bead-deleted = bead를 삭제했습니다

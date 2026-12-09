@@ -9,14 +9,14 @@ struct TextShortcutsView: View {
 
     var body: some View {
         let store = model.shortcuts
-        let pinned = store.shortcuts.filter(\.pinned)
-        let unpinned = store.shortcuts.filter { !$0.pinned }
+        let pinned = store.visible.filter(\.pinned)
+        let unpinned = store.visible.filter { !$0.pinned }
         let sortBinding = Binding<ShortcutSort>(
             get: { store.sort },
             set: { store.setSort($0) }
         )
         List {
-            if !store.shortcuts.isEmpty {
+            if !store.visible.isEmpty {
                 Section {
                     Picker("Order", selection: sortBinding) {
                         Text("Most Used").tag(ShortcutSort.mostUsed)
@@ -60,7 +60,7 @@ struct TextShortcutsView: View {
             }
         }
         .overlay {
-            if store.shortcuts.isEmpty {
+            if store.visible.isEmpty {
                 ContentUnavailableView("No shortcuts", systemImage: "text.bubble",
                                        description: Text("Add text you send often, such as asking the agent to carry on."))
             }
@@ -72,12 +72,12 @@ struct TextShortcutsView: View {
                 Button("Add", systemImage: "plus") { editing = TextShortcut(title: "", text: "") }
                     .disabled(store.isFull)
             }
-            if !store.shortcuts.isEmpty {
+            if !store.visible.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) { EditButton() }
             }
         }
         .sheet(item: $editing) { shortcut in
-            ShortcutEditor(shortcut: shortcut, isNew: !store.shortcuts.contains { $0.id == shortcut.id }) { store.save($0) }
+            ShortcutEditor(shortcut: shortcut, isNew: !store.visible.contains { $0.id == shortcut.id }) { store.save($0) }
         }
     }
 

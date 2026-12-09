@@ -465,8 +465,19 @@ impl Fleet {
     // fleet tests do, so a Windows test build sees it unused too.
     #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub(crate) fn receive(&self, ops: Vec<Op>, now_ms: u64) -> Result<usize> {
-        self.receive_from(ops, &[], None, now_ms)
+        self.receive_explained(ops, now_ms)
             .map(|(refused, _)| refused)
+    }
+
+    /// [`Fleet::receive`], also saying why operations were refused: each
+    /// distinct rule that failed, for a phone to show. Blocking.
+    pub(crate) fn receive_explained(
+        &self,
+        ops: Vec<Op>,
+        now_ms: u64,
+    ) -> Result<(usize, Vec<String>)> {
+        self.receive_from(ops, &[], None, now_ms)
+            .map(|(refused, _, reasons)| (refused, reasons))
     }
 
     /// [`Fleet::receive`] into the fleet `fleet` only: what a removal
@@ -481,7 +492,7 @@ impl Fleet {
             return Err(Error::NoFleet);
         }
         self.receive_from(ops, &[], None, now_ms)
-            .map(|(refused, _)| refused)
+            .map(|(refused, _, _)| refused)
     }
 
     /// [`Fleet::receive`], from a caller whose heads are `caller`: with no
@@ -490,14 +501,14 @@ impl Fleet {
     /// the `Access` denials signed with the share have arrived too.
     /// `rejoin` is set only by an explicit host share, allowing a scrubbed
     /// host to accept that shared-host handover.
-    /// Returns `(refused, capacity_refused)`.
+    /// Returns `(refused, capacity_refused, reasons)`.
     fn receive_from(
         &self,
         ops: Vec<Op>,
         caller: &[OpId],
         rejoin: Option<FleetId>,
         now_ms: u64,
-    ) -> Result<(usize, usize)> {
+    ) -> Result<(usize, usize, Vec<String>)> {
         let mut inner = self.inner();
         self.release_if_left(&mut inner)?;
         let before = inner.log.as_ref().map(|log| log.heads().to_vec());
@@ -509,11 +520,14 @@ impl Fleet {
             .as_mut()
             .map(|log| suspensions::waiting(log, now_ms))
             .unwrap_or_default();
-        let (refused, full) = match &mut inner.log {
+        let (refused, full, reasons) = match &mut inner.log {
             Some(log) => {
                 let (results, full) = log.insert_all_checked(ops, now_ms);
-                let refused = results.iter().filter(|(_, result)| result.is_err()).count();
-                (refused, full)
+                let errors = results
+                    .iter()
+                    .filter_map(|(_, result)| result.as_ref().err());
+                let reasons: BTreeSet<String> = errors.clone().map(ToString::to_string).collect();
+                (errors.count(), full, reasons.into_iter().collect())
             }
             None => {
                 let Some((log, refused)) =
@@ -527,7 +541,7 @@ impl Fleet {
                 };
                 inner.log = Some(log);
                 inner.scrubbed = None;
-                (refused, 0)
+                (refused, 0, Vec::new())
             }
         };
         let gone = inner
@@ -551,7 +565,7 @@ impl Fleet {
             }
             saved?;
         }
-        Ok((refused, full))
+        Ok((refused, full, reasons))
     }
 
     /// Takes what `fleet apply` carried and answers it from the log, or,
@@ -595,7 +609,7 @@ impl Fleet {
         };
         let rejoin = apply.rejoin.then_some(named).flatten();
         let (refused, full) = match self.receive_from(ops, &heads, rejoin, now_ms) {
-            Ok(counts) => counts,
+            Ok((refused, full, _)) => (refused, full),
             Err(Error::NotAdmitted)
                 if named.is_some_and(|named| self.inner().joining.contains_key(&named)) =>
             {

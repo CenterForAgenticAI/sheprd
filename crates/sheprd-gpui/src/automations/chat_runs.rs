@@ -142,7 +142,7 @@ pub(crate) fn offered(status: &Status, cwd: Option<&str>) -> Vec<ChatAutomation>
 }
 
 /// The newest run of `script` that `status` names anywhere.
-fn last_run(status: &Status, script: &ScriptStatus) -> Option<i64> {
+pub(crate) fn last_run(status: &Status, script: &ScriptStatus) -> Option<i64> {
     status
         .runs
         .iter()
@@ -157,7 +157,7 @@ fn last_run(status: &Status, script: &ScriptStatus) -> Option<i64> {
 /// checkout, or in one of the worktrees Herdr makes for it
 /// (`~/.herdr/worktrees/REPO/BRANCH`). Reading Git on the host would say
 /// for sure, but drawing may not wait on a host.
-fn belongs(repo: &str, cwd: &str) -> bool {
+pub(crate) fn belongs(repo: &str, cwd: &str) -> bool {
     let repo = repo.trim_end_matches('/');
     let cwd = cwd.trim_end_matches('/');
     if repo.is_empty() {
@@ -243,8 +243,8 @@ impl ChatRun {
         }
     }
 
-    /// A run read to its end, for tests that draw its strip without a host.
-    #[cfg(test)]
+    /// A run read to its end, for tests and preview fixtures without a host.
+    #[cfg(any(test, feature = "integration-test"))]
     pub(crate) fn read_for_test(machine: Machine, name: &str, detail: RunDetail) -> Self {
         Self {
             machine,
@@ -293,16 +293,34 @@ impl ChatRun {
     }
 }
 
-/// Each chat's Run scope and last run, by the chat's key in the window.
+/// Most dismissed run IDs remembered per chat pane so cleared cards stay hidden.
+const MAX_DISMISSED: usize = 64;
+
+/// Each chat's Run scope, last run, and dismissed run IDs, by the chat's key in the window.
 #[derive(Default)]
 pub(crate) struct ChatRuns {
     pub(crate) scope: HashMap<String, Scope>,
     pub(crate) runs: HashMap<String, ChatRun>,
+    pub(crate) dismissed: HashMap<String, Vec<i64>>,
 }
 
 impl ChatRuns {
     pub(crate) fn scope(&self, pane: &str) -> Scope {
         self.scope.get(pane).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn dismiss(&mut self, pane: &str, run_id: i64) {
+        let list = self.dismissed.entry(pane.to_owned()).or_default();
+        if !list.contains(&run_id) {
+            if list.len() >= MAX_DISMISSED {
+                list.remove(0);
+            }
+            list.push(run_id);
+        }
+    }
+
+    pub(crate) fn dismissed(&self, pane: &str) -> &[i64] {
+        self.dismissed.get(pane).map_or(&[], Vec::as_slice)
     }
 }
 

@@ -208,3 +208,48 @@ fn a_new_shortcut_is_kept_when_another_device_fills_the_list(cx: &mut TestAppCon
     assert_eq!(list.shortcuts.len(), max);
     assert!(list.shortcuts.iter().all(|own| own.text == "go"));
 }
+
+fn page_with_issue_prompt(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    use sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID;
+    cx.update(|cx| {
+        Store::hold(
+            cx,
+            TextShortcuts::with_sort(
+                [
+                    shortcut("a", "Carry on", "Please continue"),
+                    shortcut(ISSUE_PROMPT_ID, "Issue worktree prompt", "Work on {url}"),
+                    shortcut("b", "", "Review the diff"),
+                ],
+                ShortcutSort::Manual,
+                10,
+            ),
+        );
+    });
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    view.update_in(cx, |view, window, cx| {
+        view.select_section(Section::TextShortcuts, window, cx);
+    });
+    cx.simulate_resize(size(px(960.), px(1200.)));
+    draw(cx);
+    cx
+}
+
+#[gpui::test]
+fn the_issue_prompt_is_hidden_and_kept_through_edits(cx: &mut TestAppContext) {
+    use sheprd_remote_control::control::shortcuts::ISSUE_PROMPT_ID;
+    let cx = page_with_issue_prompt(cx);
+    // Two rows, not three: the reserved prompt is not listed.
+    assert!(cx.debug_bounds("text-shortcut-1").is_some());
+    assert!(cx.debug_bounds("text-shortcut-2").is_none());
+    // `b` moves up past the hidden prompt, which stays in the list.
+    click(cx, "text-shortcut-up-1");
+    assert_eq!(ids(cx), ["b", ISSUE_PROMPT_ID, "a"]);
+    click(cx, "text-shortcut-pin-1");
+    assert!(ids(cx).iter().any(|id| id == ISSUE_PROMPT_ID));
+    click(cx, "text-shortcut-delete-0");
+    assert!(ids(cx).iter().any(|id| id == ISSUE_PROMPT_ID));
+    click(cx, "text-shortcut-delete-0");
+    assert_eq!(ids(cx), [ISSUE_PROMPT_ID]);
+    // Only the hidden prompt is left: the page reads as empty.
+    assert!(cx.debug_bounds("text-shortcuts-empty").is_some());
+}

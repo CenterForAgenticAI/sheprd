@@ -107,15 +107,29 @@ class IssueModelsTests {
     }
 
     @Test
-    fun seedPromptOnlyIncludesNumberRepoAndHttpsUrl() {
+    fun issuePromptOnlyIncludesNumberRepoAndHttpsUrl() {
         assertEquals(
             "Work on GitHub issue #42 in sheprd-labs/sheprd.\nhttps://github.com/sheprd-labs/sheprd/issues/42",
-            IssueWorktrees.seedPrompt(42, "sheprd-labs/sheprd", "https://github.com/sheprd-labs/sheprd/issues/42"),
+            IssueWorktrees.issuePrompt(42, "sheprd-labs/sheprd", "https://github.com/sheprd-labs/sheprd/issues/42"),
         )
         assertEquals(
             "Work on GitHub issue #42 in sheprd-labs/sheprd.",
-            IssueWorktrees.seedPrompt(42, "sheprd-labs/sheprd", "javascript:alert(1)"),
+            IssueWorktrees.issuePrompt(42, "sheprd-labs/sheprd", "javascript:alert(1)"),
         )
+    }
+
+    @Test
+    fun issuePromptFillsACustomTemplate() {
+        assertEquals(
+            "Fix #7 ({repo}) of o/r: https://github.com/o/r/issues/7, then #7 again",
+            IssueWorktrees.issuePrompt(
+                7,
+                "o/r",
+                "https://github.com/o/r/issues/7",
+                template = "  Fix #{number} ({repo}) of {repository}: {url}, then #{number} again\n",
+            ),
+        )
+        assertEquals("Look at", IssueWorktrees.issuePrompt(7, "o/r", null, template = "Look at {url}"))
     }
 
     @Test

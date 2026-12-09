@@ -113,7 +113,20 @@ data class TextShortcut(
         return copy(trigger = title, expansion = text)
     }
 
+    /** The issue worktree prompt template riding in the list, which menus and lists hide. */
+    val isReserved: Boolean get() = id == ISSUE_PROMPT_ID
+
     companion object {
+        /**
+         * Reserved id of the editable first prompt for a worktree made from a GitHub issue.
+         * It is kept as a shortcut so every computer syncs it, but is never offered as one.
+         */
+        const val ISSUE_PROMPT_ID = "sheprd-issue-prompt"
+        const val ISSUE_PROMPT_TITLE = "Issue worktree prompt"
+
+        /** Used while no template is saved; placeholders as in `IssueWorktrees.issuePrompt`. */
+        const val DEFAULT_ISSUE_PROMPT = "Work on GitHub issue #{number} in {repository}.\n{url}"
+
         const val MAX_TITLE = 60
         const val MAX_TEXT = 4_000
         const val MAX_ID = 64
@@ -148,6 +161,36 @@ data class TextShortcuts(
     /** Shortcuts with pinned items first and each group ordered by [sort]. */
     fun ordered(): List<TextShortcut> = sortList(shortcuts, sort)
 
+    /** [ordered] without the reserved issue prompt, as menus and settings list them. */
+    fun visible(): List<TextShortcut> = ordered().filterNot { it.isReserved }
+
+    /** The saved issue worktree prompt template, or the default when none is saved. */
+    val issuePromptTemplate: String
+        get() = shortcuts.firstOrNull { it.isReserved }?.expansion ?: TextShortcut.DEFAULT_ISSUE_PROMPT
+
+    /** Whether a template other than the default is saved. */
+    val hasCustomIssuePrompt: Boolean get() = shortcuts.any { it.isReserved }
+
+    /**
+     * Saves [template] as the issue worktree prompt; blank, `null`, or the default text removes
+     * the saved one so the default applies. Unchanged when nothing differs.
+     */
+    fun withIssuePrompt(template: String?, nowMs: Long): TextShortcuts {
+        val text = template?.takeUnless { it.isBlank() || it.trim() == TextShortcut.DEFAULT_ISSUE_PROMPT }
+        val current = shortcuts.firstOrNull { it.isReserved }
+        if (current?.expansion == text) return this
+        val others = shortcuts.filterNot { it.isReserved }
+        val next = if (text == null) {
+            others
+        } else {
+            val saved = TextShortcut(TextShortcut.ISSUE_PROMPT_ID, TextShortcut.ISSUE_PROMPT_TITLE, text).bounded() ?: return this
+            if (current?.expansion == saved.expansion) return this
+            if (current == null && others.size >= MAX_COUNT) return this
+            others + saved
+        }
+        return copy(shortcuts = next, updatedMs = nextStamp(nowMs))
+    }
+
     private fun sortList(items: List<TextShortcut>, mode: ShortcutSort): List<TextShortcut> =
         when (mode) {
             ShortcutSort.MOST_USED -> items.sortedWith(compareByDescending<TextShortcut> { it.pinned }.thenByDescending { it.uses })
@@ -161,7 +204,7 @@ data class TextShortcuts(
 
     fun expandWithMatch(draft: String): Pair<String, String?> {
         val trimmed = draft.trimEnd()
-        val match = ordered().firstOrNull { it.trigger.isNotBlank() && trimmed.endsWith(it.trigger) } ?: return draft to null
+        val match = visible().firstOrNull { it.trigger.isNotBlank() && trimmed.endsWith(it.trigger) } ?: return draft to null
         val prefix = trimmed.removeSuffix(match.trigger)
         if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) return draft to null
         return (prefix + match.expansion) to match.id
@@ -176,7 +219,7 @@ data class TextShortcuts(
 
     /** Records one use of [id], keeping pinned shortcuts at the top and (under MOST_USED) ordering by frequency. */
     fun recordingUse(id: String, nowMs: Long): TextShortcuts {
-        val index = shortcuts.indexOfFirst { it.id == id }
+        val index = shortcuts.indexOfFirst { it.id == id && !it.isReserved }
         if (index < 0) return this
         val next = shortcuts.toMutableList()
         if (sort == ShortcutSort.MANUAL) {
@@ -214,7 +257,8 @@ data class TextShortcuts(
 
     /** Moves [id] one slot earlier ([up]) or later within its pinned/unpinned group. */
     fun moving(id: String, up: Boolean, nowMs: Long): TextShortcuts {
-        val next = ordered().toMutableList()
+        // Moves among visible shortcuts only, so a hidden reserved entry is never a neighbour.
+        val next = visible().toMutableList()
         val index = next.indexOfFirst { it.id == id }
         if (index < 0) return this
         val other = if (up) index - 1 else index + 1
@@ -222,7 +266,7 @@ data class TextShortcuts(
         val item = next[index]
         next[index] = next[other]
         next[other] = item
-        return copy(shortcuts = next, updatedMs = nextStamp(nowMs))
+        return copy(shortcuts = next + shortcuts.filter { it.isReserved }, updatedMs = nextStamp(nowMs))
     }
 
     companion object {

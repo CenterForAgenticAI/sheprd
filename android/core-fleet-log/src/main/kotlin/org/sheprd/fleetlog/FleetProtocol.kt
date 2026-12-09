@@ -138,6 +138,8 @@ data class FleetSyncApplied(
     val heads: List<String> = emptyList(),
     val ops: List<String> = emptyList(),
     val refused: Int = 0,
+    /** Why operations were refused, one line per rule that failed; empty from older computers. */
+    val reasons: List<String> = emptyList(),
     val more: Boolean = false,
 )
 
