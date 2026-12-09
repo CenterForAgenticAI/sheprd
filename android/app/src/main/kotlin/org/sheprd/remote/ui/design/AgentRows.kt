@@ -68,6 +68,7 @@ import org.sheprd.model.PlacePart
 import org.sheprd.model.RowText
 import org.sheprd.model.TerminalItem
 import org.sheprd.remote.ui.components.relativeTimeLabel
+import org.sheprd.remote.ui.components.rememberRowMarkdown
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /** Live elapsed turn timer for a working chat row. */
