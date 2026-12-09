@@ -86,8 +86,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -201,9 +203,10 @@ fun ChatScreen(
     var sendError by remember { mutableStateOf<String?>(null) }
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val view = LocalView.current
     val ribbonThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
-    val ribbonScrollConnection = remember(ribbonThresholdPx) {
+    val ribbonScrollConnection = remember(ribbonThresholdPx, keyboard, focusManager) {
         object : NestedScrollConnection {
             private var accumulated = 0f
 
@@ -217,6 +220,10 @@ fun ChatScreen(
                 }
                 if (accumulated >= ribbonThresholdPx) {
                     hideSessionRibbon = true
+                    // Scrolling back through the chat puts the keyboard away, as in
+                    // Messages; clearing focus lets a tap on the composer bring it back.
+                    keyboard?.hide()
+                    focusManager.clearFocus()
                     accumulated = 0f
                 } else if (accumulated <= -ribbonThresholdPx) {
                     hideSessionRibbon = false
@@ -614,9 +621,10 @@ fun ChatScreen(
                 )
             }
 
-            // Composer bar (Material 3 expressive)
+            // Composer bar: on the chat's own background, like iOS, so only the
+            // message card stands out rather than a tinted band down to the edge.
             Surface(
-                tonalElevation = 3.dp,
+                color = Color.Transparent,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
