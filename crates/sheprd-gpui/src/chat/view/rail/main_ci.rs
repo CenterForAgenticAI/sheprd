@@ -5,7 +5,7 @@
 use super::{Heading, Hues, LINE, ROWS, chat_section_rows};
 use crate::{
     SheprdWindow,
-    chat::{chats::ChatPane, rail_folds::RailSection, view::chat_cwd},
+    chat::{chats::ChatPane, rail_folds::RailSection},
     config::corners,
     fonts::StyledFont,
     i18n::fl,
@@ -31,10 +31,7 @@ impl SheprdWindow {
         busy: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if !chat.target.is_local() {
-            return None;
-        }
-        let checks = self.main_ci.get(chat_cwd(chat)?)?;
+        let checks = self.chat_main_ci(chat)?;
         let theme = &self.theme;
         let hues = Hues::of(theme);
         let accent = crate::menu::accent(theme);

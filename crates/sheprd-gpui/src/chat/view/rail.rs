@@ -117,6 +117,7 @@ impl SheprdWindow {
             || !transcript.rail_panels.is_empty()
             || !transcript.worktree_rail_panels.is_empty()
             || self.chat_rail_has_automations(chat)
+            || self.chat_main_ci(chat).is_some()
             || has_greptile
     }
 

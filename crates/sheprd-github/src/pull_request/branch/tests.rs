@@ -94,3 +94,44 @@ fn foreign_commit_url_is_replaced() {
 fn encodes_query_values() {
     assert_eq!(url_encode("branch:release/1 x"), "branch%3Arelease%2F1%20x");
 }
+
+#[test]
+fn an_incomplete_list_takes_github_s_verdict() {
+    let mut value = response(json!([
+        {"__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]));
+    let rollup =
+        &mut value["data"]["repository"]["defaultBranchRef"]["target"]["statusCheckRollup"];
+    rollup["contexts"]["pageInfo"]["hasNextPage"] = json!(true);
+    rollup["state"] = json!("FAILURE");
+    let checks = parse(&value, &Server::GitHub, "acme", "app")
+        .unwrap()
+        .unwrap();
+    assert!(checks.truncated);
+    assert_eq!(checks.outcome(), Some(Outcome::Failed));
+    // A required check not reported yet keeps the run going.
+    value["data"]["repository"]["defaultBranchRef"]["target"]["statusCheckRollup"]["state"] =
+        json!("EXPECTED");
+    let checks = parse(&value, &Server::GitHub, "acme", "app")
+        .unwrap()
+        .unwrap();
+    assert_eq!(checks.outcome(), Some(Outcome::Pending));
+    assert!(checks.running());
+}
+
+#[test]
+fn a_failure_beside_a_running_check_still_runs() {
+    let checks = parse(
+        &response(json!([
+            {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"},
+            {"__typename": "CheckRun", "name": "test", "status": "IN_PROGRESS"},
+        ])),
+        &Server::GitHub,
+        "acme",
+        "app",
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(checks.outcome(), Some(Outcome::Failed));
+    assert!(checks.running());
+}

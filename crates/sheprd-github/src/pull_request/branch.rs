@@ -19,7 +19,7 @@ const QUERY: &str = r#"query($owner: String!, $repo: String!) {
   repository(owner: $owner, name: $repo) {
     defaultBranchRef { name target { ... on Commit {
       oid url messageHeadline committedDate
-      statusCheckRollup { contexts(first: 100) {
+      statusCheckRollup { state contexts(first: 100) {
         pageInfo { hasNextPage }
         nodes { __typename ... on CheckRun { name status conclusion databaseId detailsUrl } ... on StatusContext { context state targetUrl } }
       } }
@@ -44,6 +44,8 @@ pub struct BranchChecks {
     pub runs_url: String,
     /// More checks exist than [`CHECKS`].
     pub truncated: bool,
+    /// GitHub's own verdict over every check, listed or not.
+    rollup: Option<Outcome>,
     checks: Vec<Check>,
 }
 
@@ -75,18 +77,26 @@ impl BranchChecks {
     }
 
     /// The outcome the whole run has: failed when any check failed, else
-    /// pending while any runs, else passed; `None` with no checks.
+    /// pending while any runs, else passed; `None` with no checks. GitHub's
+    /// rollup counts too, so checks past the first [`CHECKS`] (or required
+    /// ones not reported yet) never let it read as passed.
     pub fn outcome(&self) -> Option<Outcome> {
         let [passed, failed, pending, _] = self.counts();
-        if failed > 0 {
+        let says = |outcome| self.rollup == Some(outcome);
+        if failed > 0 || says(Outcome::Failed) {
             Some(Outcome::Failed)
-        } else if pending > 0 {
+        } else if pending > 0 || says(Outcome::Pending) {
             Some(Outcome::Pending)
-        } else if passed > 0 {
+        } else if passed > 0 || says(Outcome::Passed) {
             Some(Outcome::Passed)
         } else {
             None
         }
+    }
+
+    /// Whether any check still runs, even while another already failed.
+    pub fn running(&self) -> bool {
+        self.counts()[Outcome::Pending as usize] > 0 || (self.rollup == Some(Outcome::Pending))
     }
 
     /// The short commit id.
@@ -161,7 +171,8 @@ pub(super) fn parse(
         .as_str()
         .filter(|url| url.eq_ignore_ascii_case(&expected))
         .map_or(expected, str::to_owned);
-    let contexts = &commit["statusCheckRollup"]["contexts"];
+    let rollup = &commit["statusCheckRollup"];
+    let contexts = &rollup["contexts"];
     let mut checks: Vec<Check> = contexts["nodes"]
         .as_array()
         .map(|nodes| {
@@ -192,6 +203,9 @@ pub(super) fn parse(
         committed: clean(commit["committedDate"].as_str().unwrap_or_default()),
         runs_url,
         truncated: contexts["pageInfo"]["hasNextPage"] == true,
+        rollup: rollup["state"]
+            .as_str()
+            .map(|state| Outcome::from(Some(state.to_owned()))),
         checks,
     }))
 }

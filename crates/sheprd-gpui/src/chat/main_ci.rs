@@ -31,11 +31,13 @@ struct Entry {
     read: Option<Instant>,
     in_flight: bool,
     failed: bool,
+    /// Until when GitHub asked the account to wait, after a rate limit.
+    cooldown: Option<Instant>,
 }
 
 impl Entry {
     fn due(&self, now: Instant) -> bool {
-        if self.in_flight {
+        if self.in_flight || self.cooldown.is_some_and(|until| now < until) {
             return false;
         }
         let Some(read) = self.read else {
@@ -43,11 +45,7 @@ impl Entry {
         };
         let wait = if self.failed {
             FAILED
-        } else if self
-            .checks
-            .as_ref()
-            .is_some_and(|checks| checks.outcome() == Some(Outcome::Pending))
-        {
+        } else if self.checks.as_ref().is_some_and(BranchChecks::running) {
             RUNNING
         } else {
             SETTLED
@@ -65,12 +63,27 @@ pub(crate) struct MainCi {
     wanted: RefCell<Option<String>>,
 }
 
-/// The header's verdict for the run.
+/// The header's verdict for the run. Counts show only when the listed
+/// checks account for it: with more checks than were read, or GitHub's
+/// verdict resting on checks not listed, it names the verdict alone.
 pub(crate) fn summary(checks: &BranchChecks) -> String {
     let [passed, failed, pending, _] = checks.counts();
     let total = passed + failed + pending;
-    match checks.outcome() {
+    let outcome = checks.outcome();
+    let counted = !checks.truncated
+        && match outcome {
+            Some(Outcome::Failed) => failed > 0,
+            Some(Outcome::Pending) => pending > 0,
+            _ => true,
+        };
+    let verdict = match outcome {
+        Some(Outcome::Failed) => "failed",
+        Some(Outcome::Pending) => "running",
+        _ => "passed",
+    };
+    match outcome {
         None => fl!("chat-rail-main-ci-none"),
+        _ if !counted => fl!("chat-rail-main-ci-partial", verdict = verdict),
         Some(Outcome::Failed) => fl!("chat-rail-main-ci-failed", count = failed),
         Some(Outcome::Pending) => fl!("chat-rail-main-ci-running", count = pending),
         Some(_) => fl!("chat-rail-main-ci-passed", passed = passed, total = total),
@@ -168,9 +181,14 @@ impl MainCi {
         entry.read = Some(Instant::now());
     }
 
+    /// Whether `cwd` is due a read.
+    fn due(&self, cwd: &str, now: Instant) -> bool {
+        self.entries.get(cwd).is_none_or(|entry| entry.due(now))
+    }
+
     /// Marks `cwd` as being read when it is due; whether it was.
     fn start(&mut self, cwd: &str, now: Instant) -> bool {
-        if !self.entries.get(cwd).is_none_or(|entry| entry.due(now)) {
+        if !self.due(cwd, now) {
             return false;
         }
         if !self.entries.contains_key(cwd) && self.entries.len() >= LIMIT {
@@ -196,11 +214,13 @@ impl MainCi {
         &mut self,
         cwd: &str,
         result: sheprd_github::Result<Option<BranchChecks>>,
+        cooldown: Option<Duration>,
         now: Instant,
     ) -> bool {
         let entry = self.entries.entry(cwd.to_owned()).or_default();
         entry.in_flight = false;
         entry.read = Some(now);
+        entry.cooldown = cooldown.and_then(|wait| now.checked_add(wait));
         match result {
             Ok(checks) => {
                 entry.failed = false;
@@ -218,6 +238,15 @@ impl MainCi {
 }
 
 impl SheprdWindow {
+    /// The default branch's CI for `chat`, when it runs locally in a
+    /// checkout that has that branch out.
+    pub(crate) fn chat_main_ci(&self, chat: &super::chats::ChatPane) -> Option<&BranchChecks> {
+        if !chat.target.is_local() {
+            return None;
+        }
+        self.main_ci.get(super::view::chat_cwd(chat)?)
+    }
+
     /// Reads the default branch's CI for the local chat at `pane_id` when due.
     pub(crate) fn poll_chat_main_ci(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         let Some(chat) = self.chats.pane(pane_id) else {
@@ -226,7 +255,11 @@ impl SheprdWindow {
         if !chat.target.is_local() {
             return;
         }
-        if let Some(cwd) = super::view::chat_cwd(chat).map(str::to_owned) {
+        let Some(cwd) = super::view::chat_cwd(chat) else {
+            return;
+        };
+        if self.main_ci.due(cwd, Instant::now()) {
+            let cwd = cwd.to_owned();
             self.poll_main_ci_at(cwd, cx);
         }
     }
@@ -234,14 +267,24 @@ impl SheprdWindow {
     /// Reads the default branch's CI for the folder Moonframe's Details pane
     /// last showed, when due.
     pub(crate) fn poll_wanted_main_ci(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.main_ci.wanted.borrow().clone();
+        let wanted = self
+            .main_ci
+            .wanted
+            .borrow()
+            .as_deref()
+            .filter(|cwd| self.main_ci.due(cwd, Instant::now()))
+            .map(str::to_owned);
         if let Some(cwd) = wanted {
             self.poll_main_ci_at(cwd, cx);
         }
     }
 
-    /// Reads the default branch's CI for the local checkout at `cwd` when due.
+    /// Reads the default branch's CI for the local checkout at `cwd`, due
+    /// as the callers checked; account tokens are built only then.
     fn poll_main_ci_at(&mut self, cwd: String, cx: &mut Context<Self>) {
+        if !self.main_signed_in() {
+            return;
+        }
         let Some(tokens) = self.main_tokens() else {
             return;
         };
@@ -254,16 +297,18 @@ impl SheprdWindow {
                 .background_executor()
                 .spawn(async move {
                     let mut cooldown = None;
-                    sheprd_github::pull_request::default_branch_checks(
+                    let result = sheprd_github::pull_request::default_branch_checks(
                         &cwd,
                         &tokens,
                         || false,
                         &mut cooldown,
-                    )
+                    );
+                    (result, cooldown)
                 })
                 .await;
+            let (result, cooldown) = result;
             let _ = this.update(cx, |this, cx| {
-                if this.main_ci.finish(&key, result, Instant::now()) {
+                if this.main_ci.finish(&key, result, cooldown, Instant::now()) {
                     cx.notify();
                 }
             });

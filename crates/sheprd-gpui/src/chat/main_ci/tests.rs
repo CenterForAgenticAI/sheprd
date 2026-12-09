@@ -1,13 +1,13 @@
 #![allow(clippy::unwrap_used)]
 
-use super::{FAILED, LIMIT, MainCi, RUNNING, SETTLED};
+use super::{FAILED, LIMIT, MainCi, RUNNING, SETTLED, summary};
 use sheprd_github::pull_request::{Outcome, branch_fixture};
 use std::time::{Duration, Instant};
 
 fn read(ci: &mut MainCi, cwd: &str, outcome: Outcome, now: Instant) {
     assert!(ci.start(cwd, now));
     let checks = branch_fixture("main", &[("build", outcome)]);
-    assert!(ci.finish(cwd, Ok(Some(checks)), now));
+    assert!(ci.finish(cwd, Ok(Some(checks)), None, now));
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn one_read_at_a_time_and_failures_keep_the_last_answer() {
     assert!(ci.start("/repo", later));
     assert!(!ci.start("/repo", later), "already in flight");
     let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
-    assert!(!ci.finish("/repo", Err(error), later));
+    assert!(!ci.finish("/repo", Err(error), None, later));
     assert_eq!(
         ci.get("/repo").and_then(|checks| checks.outcome()),
         Some(Outcome::Failed)
@@ -46,7 +46,7 @@ fn another_branch_shows_nothing() {
     let mut ci = MainCi::default();
     read(&mut ci, "/repo", Outcome::Passed, now);
     assert!(ci.start("/repo", now + SETTLED));
-    assert!(ci.finish("/repo", Ok(None), now + SETTLED));
+    assert!(ci.finish("/repo", Ok(None), None, now + SETTLED));
     assert!(ci.get("/repo").is_none());
 }
 
@@ -65,4 +65,41 @@ fn remembers_a_bounded_number_of_checkouts() {
     assert_eq!(ci.entries.len(), LIMIT);
     assert!(ci.get("/repo0").is_none());
     assert!(ci.get(&format!("/repo{LIMIT}")).is_some());
+}
+
+#[test]
+fn a_failure_beside_a_running_check_is_read_soon() {
+    let now = Instant::now();
+    let mut ci = MainCi::default();
+    assert!(ci.start("/repo", now));
+    let checks = branch_fixture(
+        "main",
+        &[("lint", Outcome::Failed), ("test", Outcome::Pending)],
+    );
+    assert!(ci.finish("/repo", Ok(Some(checks)), None, now));
+    assert!(ci.start("/repo", now + RUNNING));
+}
+
+#[test]
+fn github_s_cooldown_outlasts_the_retry_delay() {
+    let now = Instant::now();
+    let mut ci = MainCi::default();
+    assert!(ci.start("/repo", now));
+    let error = sheprd_github::Error::PullRequest(sheprd_github::pull_request::Error::Timeout);
+    let wait = Duration::from_secs(600);
+    assert!(!ci.finish("/repo", Err(error), Some(wait), now));
+    assert!(!ci.start("/repo", now + FAILED));
+    assert!(ci.start("/repo", now + wait));
+}
+
+#[test]
+fn counts_show_only_when_they_explain_the_verdict() {
+    let checks = branch_fixture(
+        "main",
+        &[("build", Outcome::Passed), ("lint", Outcome::Failed)],
+    );
+    let plain = |text: String| text.replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(plain(summary(&checks)), "1 failed");
+    let all = branch_fixture("main", &[("build", Outcome::Passed)]);
+    assert_eq!(plain(summary(&all)), "1/1 passed");
 }
