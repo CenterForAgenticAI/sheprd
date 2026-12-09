@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +33,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import org.sheprd.github.IssueWorktrees
 import org.sheprd.model.TextShortcut
+import org.sheprd.model.TextShortcuts
 import org.sheprd.remote.data.UserSettings
 
 /**
@@ -44,9 +46,19 @@ internal fun PromptsSettingsPage(
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
 ) {
     val saved = settings.shortcuts.issuePromptTemplate
-    // Follows a template synced from another device until the person starts editing here.
-    var draft by remember(saved) { mutableStateOf(saved) }
+    var draft by remember { mutableStateOf(saved) }
+    // Set while the person has unsaved text here, so a template synced from another device
+    // never overwrites it; an untouched field follows the synced one.
+    var editing by remember { mutableStateOf(false) }
+    LaunchedEffect(saved) {
+        if (!editing) draft = saved
+    }
     val changed = draft.trim() != saved.trim()
+    // Computers keep at most MAX_COUNT shortcuts, the template included: a new custom template
+    // needs a free slot, while the default (blank) needs none.
+    val needsSlot = !settings.shortcuts.hasCustomIssuePrompt &&
+        draft.isNotBlank() && draft.trim() != TextShortcut.DEFAULT_ISSUE_PROMPT
+    val full = needsSlot && settings.shortcuts.shortcuts.size >= TextShortcuts.MAX_COUNT
     val preview = IssueWorktrees.issuePrompt(
         number = 1408,
         repository = "sheprd-labs/sheprd",
@@ -77,7 +89,10 @@ internal fun PromptsSettingsPage(
                     )
                     OutlinedTextField(
                         value = draft,
-                        onValueChange = { draft = it.take(TextShortcut.MAX_TEXT) },
+                        onValueChange = {
+                            draft = it.take(TextShortcut.MAX_TEXT)
+                            editing = true
+                        },
                         label = { Text("Issue prompt") },
                         minLines = 3,
                         maxLines = 8,
@@ -90,6 +105,13 @@ internal fun PromptsSettingsPage(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (full) {
+                        Text(
+                            "All ${TextShortcuts.MAX_COUNT} shortcut slots are in use. Delete a text shortcut in Chats & Shortcuts to save a custom prompt.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
@@ -99,6 +121,7 @@ internal fun PromptsSettingsPage(
                             enabled = settings.shortcuts.hasCustomIssuePrompt || changed,
                             onClick = {
                                 draft = TextShortcut.DEFAULT_ISSUE_PROMPT
+                                editing = false
                                 onUpdate { s -> s.copy(shortcuts = s.shortcuts.withIssuePrompt(null, System.currentTimeMillis())) }
                             },
                         ) {
@@ -108,9 +131,10 @@ internal fun PromptsSettingsPage(
                         }
                         Spacer(Modifier.width(8.dp))
                         FilledTonalButton(
-                            enabled = changed,
+                            enabled = changed && !full,
                             onClick = {
                                 val text = draft
+                                editing = false
                                 onUpdate { s -> s.copy(shortcuts = s.shortcuts.withIssuePrompt(text, System.currentTimeMillis())) }
                             },
                         ) {
