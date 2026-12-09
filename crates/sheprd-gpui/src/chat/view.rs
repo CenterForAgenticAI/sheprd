@@ -768,10 +768,42 @@ impl SheprdWindow {
                 .child(fl!("chat-watching", count = transcript.clients))
         });
         let reconnecting = (!chat.attached()).then(|| {
-            div()
-                .flex_none()
-                .text_color(rgb(hues.yellow))
-                .child(fl!("chat-reconnecting"))
+            if chat.syncing() {
+                let spin_id = ElementId::Name(format!("chat-syncing-spin-{pane_id}").into());
+                div()
+                    .debug_selector(|| "chat-syncing".into())
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_color(rgb(theme.subtext()))
+                    .child(
+                        svg()
+                            .path("icons/refresh.svg")
+                            .size(px(11.))
+                            .flex_none()
+                            .text_color(rgb(theme.subtext()))
+                            .with_animation(
+                                spin_id,
+                                Animation::new(crate::motion::duration(
+                                    std::time::Duration::from_millis(900),
+                                ))
+                                .repeat(),
+                                |icon, delta| {
+                                    icon.with_transformation(Transformation::rotate(percentage(
+                                        delta,
+                                    )))
+                                },
+                            ),
+                    )
+                    .child(fl!("chat-syncing"))
+            } else {
+                div()
+                    .debug_selector(|| "chat-reconnecting".into())
+                    .flex_none()
+                    .text_color(rgb(hues.yellow))
+                    .child(fl!("chat-reconnecting"))
+            }
         });
         let share = chat.attached().then(|| {
             let target = chat.target.clone();
