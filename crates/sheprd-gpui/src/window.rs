@@ -342,7 +342,6 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
     /// The Usage section's Machines page, read while the section shows.
     pub(crate) machines: crate::usage::machines::Prepared,
-    pub(crate) usage_activity: crate::usage::activity::Activity,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -532,6 +531,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) update_preview: Option<updater::State>,
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
+    pub(crate) usage_activity: crate::usage::activity::Activity,
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
