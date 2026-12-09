@@ -582,13 +582,21 @@ impl Fleet {
     /// After a scrub, or in another fleet, it is refused: an exchange
     /// never joins this computer to a fleet, so access a scrub took away
     /// cannot return through one still open. Blocking.
-    pub(crate) fn receive_in(&self, fleet: FleetId, ops: Vec<Op>, now_ms: u64) -> Result<usize> {
+    /// A `checkpoint` comes with what a peer synced inside the tunnel when
+    /// this log is behind the one it was pruned to (`spread`).
+    pub(crate) fn receive_in(
+        &self,
+        fleet: FleetId,
+        checkpoint: Option<sync::DecodedCheckpoint>,
+        ops: Vec<Op>,
+        now_ms: u64,
+    ) -> Result<usize> {
         // Held across the check and the insert: a scrub waits for both.
         let _writing = self.writing();
         if self.inner().log.as_ref().map(Log::fleet) != Some(fleet) {
             return Err(Error::NoFleet);
         }
-        self.receive_from(None, ops, &[], None, now_ms)
+        self.receive_from(checkpoint, ops, &[], None, now_ms)
             .map(|(refused, _, _)| refused)
     }
 

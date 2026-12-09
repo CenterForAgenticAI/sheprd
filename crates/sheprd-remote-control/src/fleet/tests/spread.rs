@@ -85,3 +85,29 @@ async fn the_next_ranked_takes_over_when_the_anchor_is_away() {
     join(first, &d);
     until(15, || holds(second, &d)).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_behind_a_pruned_log_catches_up_through_the_tunnel() {
+    let (a, b, c) = three().await;
+    // `a` checkpoints and prunes its log, then adds a host after it: `b`
+    // and `c` hold none of what `a` kept but the checkpoint's parents.
+    assert_eq!(a.ask(Ask::Checkpoint), Answer::Checkpoint { pruned: true });
+    let intro = checkpoint::plain_host(77);
+    let host = intro.id().unwrap().to_string();
+    assert_eq!(
+        a.ask(Ask::AddHost {
+            intro: sync::text(&intro.to_bytes().unwrap()),
+            deny: Vec::new(),
+        }),
+        Answer::Done
+    );
+    let root = |node: &Node| node.fleet.inner().log.as_ref().unwrap().root().map(Op::id);
+    assert!(root(&b).is_none() && root(&c).is_none());
+    for node in [&a, &b, &c] {
+        tokio::spawn(crate::fleet::spread::run(node.fleet.clone()));
+    }
+    let has_host = |node: &Node| node.view().hosts.iter().any(|entry| entry.id == host);
+    until(30, || has_host(&b) && has_host(&c)).await;
+    assert_eq!(root(&b), root(&a));
+    assert_eq!(root(&c), root(&a));
+}

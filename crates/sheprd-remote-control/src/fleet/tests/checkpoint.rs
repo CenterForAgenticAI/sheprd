@@ -7,7 +7,7 @@ use crate::control::fleet::{
     sync::{Apply, Frontier},
 };
 
-fn plain_host(seed: u8) -> HostIntro {
+pub(super) fn plain_host(seed: u8) -> HostIntro {
     let ssh_key = format!(
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{}",
         char::from(b'A' + (seed % 26)).to_string().repeat(43)

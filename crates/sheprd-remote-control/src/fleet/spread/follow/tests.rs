@@ -36,7 +36,7 @@ async fn frames_cut_anywhere_read_whole() {
 #[tokio::test]
 async fn a_frame_over_its_bound_ends_the_session() {
     let (mut near, mut far) = tokio::io::duplex(64);
-    let length = u32::try_from(MAX_FRAME + 1).unwrap();
+    let length = u32::try_from(MAX_CHECKPOINT_FRAME + 1).unwrap();
     far.write_all(&length.to_be_bytes()).await.unwrap();
     let mut frames = Frames::default();
     assert_eq!(frames.next(&mut near).await, None);

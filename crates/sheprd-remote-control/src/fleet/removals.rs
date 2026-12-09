@@ -83,7 +83,7 @@ async fn exchange_in(fleet: &Arc<Fleet>, io: &mut (impl AsyncRead + AsyncWrite +
         // A removal not saved is not acknowledged: the dialer keeps it and
         // sends it again, and that later exchange saves it.
         let Ok(Some(wanted)) = tokio::task::spawn_blocking(move || {
-            if let Err(error) = taken.receive_in(serving, ops, crate::web::now_ms()) {
+            if let Err(error) = taken.receive_in(serving, None, ops, crate::web::now_ms()) {
                 tracing::warn!(error = %error, "could not keep removals another member passed");
                 return None;
             }
