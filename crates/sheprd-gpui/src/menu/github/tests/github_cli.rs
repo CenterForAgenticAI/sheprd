@@ -156,9 +156,16 @@ fn a_device_whose_cli_ssh_cannot_read_is_signed_in_from_here(cx: &mut TestAppCon
     });
     assert!(cx.debug_bounds("github-host-login-code").is_some());
     assert!(cx.debug_bounds("github-host-login-cancel").is_some());
+    // The device chose the code: the page says to check GitHub names its CLI.
+    assert!(cx.debug_bounds("github-host-login-verify").is_some());
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.github_action(Action::CancelHostLogin, window, cx);
+            assert!(view.menu.github_host_login.is_none());
+            // Closing the menu ends a sign-in as cancelling does.
+            view.menu.github_host_login =
+                Some(super::super::HostLogin::fixture(HOST, b"starting\n"));
+            view.menu.reset();
             assert!(view.menu.github_host_login.is_none());
             // A device without `gh` says so when its sign-in ends.
             view.menu.github_host_login = Some(super::super::HostLogin::fixture(
@@ -175,4 +182,37 @@ fn a_device_whose_cli_ssh_cannot_read_is_signed_in_from_here(cx: &mut TestAppCon
             );
         });
     });
+}
+
+#[gpui::test]
+fn the_page_shows_the_code_as_soon_as_gh_prints_it(cx: &mut TestAppContext) {
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let notified = Rc::new(Cell::new(0));
+    let _observe = cx.update(|_, cx| {
+        let notified = notified.clone();
+        cx.observe(&view, move |_, _| notified.set(notified.get() + 1))
+    });
+    let _watch = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.watch_github_host_login_code(output.clone(), cx)
+        })
+    });
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    let before = notified.get();
+    // `gh` prints its code while the SSH command still runs.
+    output
+        .lock()
+        .unwrap()
+        .extend_from_slice(b"! First copy your one-time code: WXYZ-0987\n");
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert!(notified.get() > before, "the page redraws with the code");
 }

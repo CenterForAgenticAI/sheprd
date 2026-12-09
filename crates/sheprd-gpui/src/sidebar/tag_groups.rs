@@ -106,7 +106,7 @@ impl SheprdWindow {
                 _ => None,
             })
             .collect();
-        crate::remote::host_pull_requests::HostPullRequests::reach(cx, ssh);
+        crate::remote::host_pull_requests::HostPullRequests::reach(cx, window, ssh);
         DeviceTags::reach(cx, reachable);
     }
 

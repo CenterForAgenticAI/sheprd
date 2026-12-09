@@ -109,10 +109,14 @@ pub fn login_script() -> String {
     )
 }
 
-/// The one-time code `gh auth login --web` printed, once it has.
+/// The one-time code `gh auth login --web` printed, once it has: only on
+/// the line where `gh` names it. The device chose it all the same, so the
+/// page asks for GitHub's approval page to name GitHub CLI.
 pub fn login_code(output: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(output);
-    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-'))
+    text.lines()
+        .filter(|line| line.to_ascii_lowercase().contains("one-time code"))
+        .flat_map(|line| line.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-')))
         .find(|word| {
             let bytes = word.as_bytes();
             bytes.len() == 9

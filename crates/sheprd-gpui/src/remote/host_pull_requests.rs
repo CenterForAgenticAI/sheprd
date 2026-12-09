@@ -16,7 +16,7 @@ mod error;
 
 use crate::teleport::Host;
 pub(crate) use error::Error;
-use gpui::{App, BorrowAppContext, Global};
+use gpui::{App, BorrowAppContext, EntityId, Global};
 use sheprd_client::{ConnectTarget, ScriptLimits};
 use sheprd_remote_control::control::pull_requests::PullRequests;
 use std::{
@@ -37,6 +37,9 @@ const INTERVAL: Duration = Duration::from_secs(60);
 const QUIET_INTERVAL: Duration = Duration::from_secs(300);
 /// How long a report stands without a fresher one, through failed asks.
 pub(crate) const FRESH: Duration = Duration::from_secs(300);
+/// How long a window's reach counts without another: a closed window
+/// stops telling.
+const WINDOW_SILENCE: Duration = Duration::from_secs(30);
 
 /// Finds the program as `host_push` does, without installing it.
 pub(crate) const SCRIPT: &str = concat!(
@@ -86,6 +89,12 @@ pub(crate) struct Report {
     pub(crate) shown: Arc<PullRequests>,
 }
 
+/// The SSH devices one window reaches, and when it last said so.
+struct Reach {
+    targets: BTreeMap<String, ConnectTarget>,
+    at: Instant,
+}
+
 #[derive(Debug, Default)]
 struct Link {
     last: Option<Instant>,
@@ -97,8 +106,10 @@ struct Link {
 /// Every reachable SSH device's latest report, shared by the windows.
 #[derive(Default)]
 pub(crate) struct HostPullRequests {
-    /// The SSH devices windows can reach now, by endpoint ID.
-    targets: BTreeMap<String, ConnectTarget>,
+    /// The SSH devices each window can reach now, by endpoint ID. Windows
+    /// connect at their own pace, so each keeps its own and devices are
+    /// asked for when any window reaches them.
+    windows: HashMap<EntityId, Reach>,
     links: HashMap<String, Link>,
     reports: HashMap<String, Report>,
 }
@@ -116,20 +127,41 @@ impl HostPullRequests {
         (report.at.elapsed() < FRESH).then(|| report.clone())
     }
 
-    /// Tells which SSH devices a window can reach. Windows report every
-    /// poll, so this only touches the global when the set changed.
-    pub(crate) fn reach(cx: &mut App, targets: BTreeMap<String, ConnectTarget>) {
-        let Some(this) = cx.try_global::<Self>() else {
+    /// Tells which SSH devices `window` can reach. Windows report every
+    /// poll.
+    pub(crate) fn reach(cx: &mut App, window: EntityId, targets: BTreeMap<String, ConnectTarget>) {
+        if !cx.has_global::<Self>() {
             return;
-        };
-        if this.targets != targets {
-            let this = cx.global_mut::<Self>();
-            // A device out of reach keeps its report until it goes stale,
-            // so a brief reconnection does not blank its rows.
-            this.links.retain(|id, _| targets.contains_key(id));
-            this.targets = targets;
         }
+        let now = Instant::now();
+        cx.update_global::<Self, _>(|this, _| this.reach_at(window, targets, now));
         Self::tick(cx);
+    }
+
+    fn reach_at(
+        &mut self,
+        window: EntityId,
+        targets: BTreeMap<String, ConnectTarget>,
+        now: Instant,
+    ) {
+        self.windows.insert(window, Reach { targets, at: now });
+        self.windows
+            .retain(|_, reach| now.duration_since(reach.at) < WINDOW_SILENCE);
+        let reached = self.reached();
+        // A link keeps its last ask while any window reaches its device or
+        // an ask runs, so another window's narrower reach does not ask
+        // again early. A device out of reach keeps its report until it
+        // goes stale.
+        self.links
+            .retain(|id, link| link.running || reached.contains_key(id));
+    }
+
+    /// Every device some window reaches.
+    fn reached(&self) -> BTreeMap<String, ConnectTarget> {
+        self.windows
+            .values()
+            .flat_map(|reach| reach.targets.clone())
+            .collect()
     }
 
     /// Starts the asks that are due.
@@ -138,10 +170,10 @@ impl HostPullRequests {
             return;
         };
         let due: Vec<(String, ConnectTarget)> = this
-            .targets
-            .iter()
+            .reached()
+            .into_iter()
             .filter(|(id, _)| {
-                let link = this.links.get(*id);
+                let link = this.links.get(id);
                 let interval = if link.is_some_and(|link| link.quiet) {
                     QUIET_INTERVAL
                 } else {
@@ -154,7 +186,6 @@ impl HostPullRequests {
                         })
                 })
             })
-            .map(|(id, target)| (id.clone(), target.clone()))
             .collect();
         for (id, target) in due {
             let link = cx.global_mut::<Self>().links.entry(id.clone()).or_default();

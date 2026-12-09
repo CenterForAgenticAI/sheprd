@@ -1,6 +1,6 @@
 use super::*;
 use crate::control::pull_requests::{
-    MAX_PULL_REQUESTS, PullRequests, Tone, UncommittedCheckout, UnopenedBranch,
+    AbsentPullRequest, MAX_PULL_REQUESTS, PullRequests, Tone, UncommittedCheckout, UnopenedBranch,
     WorkspacePullRequest,
 };
 
@@ -19,6 +19,7 @@ fn snapshot() -> PullRequests {
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     }
 }
 
@@ -119,4 +120,30 @@ fn checkouts_with_uncommitted_changes_are_bounded() {
         .map(|n| uncommitted(&format!("w{n}")))
         .collect();
     assert!(!value.valid());
+}
+
+#[test]
+fn workspaces_without_a_pull_request_are_bounded_and_optional() {
+    let absent = |id: &str| AbsentPullRequest {
+        workspace_id: id.into(),
+        cwd: "/code/app".into(),
+        branch: "topic".into(),
+    };
+    let mut value = snapshot();
+    value.absent.push(absent("w2"));
+    assert!(value.valid());
+    value.absent.push(absent("w2"));
+    assert!(!value.valid(), "duplicate workspace identity");
+    value.absent = (0..=MAX_PULL_REQUESTS)
+        .map(|n| absent(&format!("w{n}")))
+        .collect();
+    assert!(!value.valid());
+    value.absent = vec![AbsentPullRequest {
+        branch: String::new(),
+        ..absent("w2")
+    }];
+    assert!(!value.valid());
+    // An older app or daemon sends none.
+    let older: PullRequests = serde_json::from_str(r#"{"boot_id":"boot","entries":[]}"#).unwrap();
+    assert!(older.absent.is_empty() && older.valid());
 }

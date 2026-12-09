@@ -304,7 +304,7 @@ fn failure(error: sheprd_github::Error) -> Failure {
 /// reads. Publish only against the current boot, folder and branch identity.
 pub(crate) async fn badges(state: crate::web::Shared) {
     use crate::control::pull_requests::{
-        MAX_PULL_REQUESTS, MAX_TITLE, PullRequests, WorkspacePullRequest,
+        AbsentPullRequest, MAX_PULL_REQUESTS, MAX_TITLE, PullRequests, WorkspacePullRequest,
     };
     use std::sync::Arc;
     let mut cursor = 0_usize;
@@ -348,12 +348,29 @@ pub(crate) async fn badges(state: crate::web::Shared) {
             }
         };
         let replace = replaces_badge(&result);
-        snapshot.entries.retain(|entry| {
-            (!replace || entry.workspace_id != workspace.id)
-                && current.workspace(&entry.workspace_id).is_some_and(|now| {
-                    now.cwd == entry.cwd && now.branch.as_deref() == Some(&entry.branch)
-                })
-        });
+        let kept = |id: &str, cwd: &str, branch: &str| {
+            (!replace || id != workspace.id)
+                && current
+                    .workspace(id)
+                    .is_some_and(|now| now.cwd == cwd && now.branch.as_deref() == Some(branch))
+        };
+        snapshot
+            .entries
+            .retain(|entry| kept(&entry.workspace_id, &entry.cwd, &entry.branch));
+        snapshot
+            .absent
+            .retain(|entry| kept(&entry.workspace_id, &entry.cwd, &entry.branch));
+        if let Ok(Ok(None)) = result {
+            // Looked up and found none, unlike a workspace not reached yet.
+            let entry = AbsentPullRequest {
+                workspace_id: workspace.id.clone(),
+                cwd: workspace.cwd.clone(),
+                branch: workspace.branch.clone().unwrap_or_default(),
+            };
+            if entry.valid() {
+                snapshot.absent.push(entry);
+            }
+        }
         if let Ok(Ok(Some(pr))) = result {
             let entry = WorkspacePullRequest {
                 workspace_id: workspace.id,

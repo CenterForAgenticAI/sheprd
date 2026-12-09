@@ -1,6 +1,8 @@
 //! A window's side of host reports: each SSH device with a fresh report
 //! shows its checkouts' pull requests from it, under a view of their own,
-//! and its own lookups stop until the report goes stale.
+//! and its own lookups stop until the report goes stale. A checkout the
+//! report does not answer yet records nothing, so it reads as not looked
+//! up rather than as having no pull request.
 
 use super::HostPullRequests;
 use crate::{
@@ -9,6 +11,7 @@ use crate::{
 };
 use gpui::Context;
 use sheprd_client::ConnectTarget;
+use sheprd_github::Server;
 use sheprd_remote_control::control::pull_requests::{PullRequests, WorkspacePullRequest};
 use std::time::Instant;
 
@@ -16,8 +19,8 @@ use std::time::Instant;
 /// `@`, so it names no account set.
 pub(crate) const HOST_LOGIN: &str = "@host";
 
-/// What a device's report says of each of its checkouts, as last copied
-/// into the store.
+/// What a device's report says of each checkout it answered, as last
+/// copied into the store.
 pub(crate) type Answers = Vec<(Input, Option<WorkspacePullRequest>)>;
 
 impl SheprdWindow {
@@ -64,7 +67,14 @@ impl SheprdWindow {
                 continue;
             };
             let answers = self.reported_answers(index, &view.origin, &report.shown);
-            if self.endpoints[index].reported_prs.as_ref() == Some(&answers) {
+            // Unchanged answers are copied again only when the shared store
+            // evicted some of them for other devices' lookups.
+            if self.endpoints[index].reported_prs.as_ref() == Some(&answers)
+                && self
+                    .menu
+                    .pr_cache
+                    .holds(&view, answers.iter().map(|(input, _)| input))
+            {
                 continue;
             }
             let values = answers
@@ -81,9 +91,11 @@ impl SheprdWindow {
         changed
     }
 
-    /// Each of the device's checkouts, keyed as its rows read them, with
-    /// the badge its report gives the workspace, matched by ID and checked
-    /// against its folder and branch.
+    /// Each of the device's checkouts the report answers, keyed as its rows
+    /// read them, with the badge it gives the workspace, or none when it
+    /// says the workspace has none; matched by ID and checked against its
+    /// folder and branch. A badge linking off the forges this computer
+    /// knows is left out, as unanswered: the device chose that link.
     fn reported_answers(&self, index: usize, origin: &Origin, shown: &PullRequests) -> Answers {
         let sessions = self.sessions(index);
         let merged = sessions.merged();
@@ -96,18 +108,69 @@ impl SheprdWindow {
                 continue;
             }
             let branch = workspace.branch.as_deref().unwrap_or_default();
-            let place = |entry: &&WorkspacePullRequest| {
-                entry.branch == branch && entry.cwd == workspace.cwd
+            let names = |id: &str, cwd: &str, at: &str| {
+                at == branch && cwd == workspace.cwd && id == workspace.id
             };
+            let place = |cwd: &str, at: &str| at == branch && cwd == workspace.cwd;
             let entry = shown
                 .entries
                 .iter()
-                .find(|entry| entry.workspace_id == workspace.id && place(entry))
-                .or_else(|| shown.entries.iter().find(place))
-                .cloned();
-            answers.push((input, entry));
+                .find(|entry| names(&entry.workspace_id, &entry.cwd, &entry.branch))
+                .or_else(|| {
+                    shown
+                        .entries
+                        .iter()
+                        .find(|entry| place(&entry.cwd, &entry.branch))
+                });
+            if let Some(entry) = entry {
+                // A link off the known forges answers nothing.
+                if self.known_forge(&entry.url) {
+                    answers.push((input, Some(entry.clone())));
+                }
+                continue;
+            }
+            // Commits no pull request carries, or a lookup that found none.
+            let none = shown
+                .unopened
+                .iter()
+                .any(|entry| place(&entry.cwd, &entry.branch))
+                || shown
+                    .absent
+                    .iter()
+                    .any(|entry| place(&entry.cwd, &entry.branch));
+            if none {
+                answers.push((input, None));
+            }
         }
         answers
+    }
+
+    /// Whether `url` is on GitHub.com, a GHE.com tenant, or an Enterprise
+    /// Server an account here signs in to.
+    pub(crate) fn known_forge(&self, url: &str) -> bool {
+        let Ok(url) = url::Url::parse(url) else {
+            return false;
+        };
+        let Some(name) = url.host_str() else {
+            return false;
+        };
+        let host = match url.port() {
+            Some(port) => format!("{name}:{port}"),
+            None => name.to_owned(),
+        };
+        let tenant = name
+            .strip_suffix(".ghe.com")
+            .is_some_and(|tenant| !tenant.is_empty() && !tenant.contains('.'));
+        let Some(server) = Server::of_host(&host) else {
+            return false;
+        };
+        server == Server::GitHub
+            || (tenant && url.port().is_none())
+            || self
+                .menu
+                .github_accounts
+                .iter()
+                .any(|account| account.server == server)
     }
 }
 

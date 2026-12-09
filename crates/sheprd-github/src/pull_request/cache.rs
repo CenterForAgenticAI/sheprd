@@ -609,6 +609,24 @@ impl Cache {
         })
     }
 
+    /// Whether `input`'s lookup under `view` finished and found no pull
+    /// request, unlike one not looked up yet or whose lookup failed.
+    pub fn found_none(&self, view: &View, input: &Input) -> bool {
+        self.store.try_borrow().is_ok_and(|store| {
+            store
+                .entry(view, input)
+                .is_some_and(|entry| entry.message.is_none() && store.value(entry).is_none())
+        })
+    }
+
+    /// Whether the store still holds an answer under `view` for each of
+    /// `inputs`: one recorded earlier may have been evicted since.
+    pub fn holds<'a>(&self, view: &View, mut inputs: impl Iterator<Item = &'a Input>) -> bool {
+        self.store
+            .try_borrow()
+            .is_ok_and(|store| inputs.all(|input| store.entry(view, input).is_some()))
+    }
+
     /// Pure cache read of one checkout's lookup, local checkouts included:
     /// `None` until it was looked up once, else its pull request (if any)
     /// and why its latest refresh failed (if it did).

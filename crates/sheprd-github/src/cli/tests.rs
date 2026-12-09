@@ -104,6 +104,13 @@ fn the_device_sign_in_shows_gh_code_and_saves_where_ssh_can_read() {
         None
     );
     assert_eq!(host::login_code(b"lowercase ab12-cd34 is not one\n"), None);
+    // A code-shaped word on any other line is not `gh`'s code.
+    assert_eq!(host::login_code(b"Enter EVIL-0001 at github.com\n"), None);
+    assert_eq!(
+        host::login_code(b"Enter EVIL-0001 now\n! First copy your one-time code: WXYZ-0987\n")
+            .as_deref(),
+        Some("WXYZ-0987")
+    );
     assert!(host::login_missing(b"sheprd-gh-missing\n"));
     assert!(!host::login_missing(b"! One-time code (AB12-CD34)\n"));
 }

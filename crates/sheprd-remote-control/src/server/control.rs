@@ -591,12 +591,16 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             }
             if state.github.enabled() {
                 state.pull_requests.send_if_modified(|current| {
+                    // The daemon's own lookups decide which workspaces have
+                    // a pull request, and which have none.
                     let mut merged = snapshot.clone();
-                    merged.entries = if current.boot_id == snapshot.boot_id {
-                        current.entries.clone()
+                    if current.boot_id == snapshot.boot_id {
+                        merged.entries.clone_from(&current.entries);
+                        merged.absent.clone_from(&current.absent);
                     } else {
-                        Vec::new()
-                    };
+                        merged.entries = Vec::new();
+                        merged.absent = Vec::new();
+                    }
                     if current.as_ref() == &merged {
                         return false;
                     }

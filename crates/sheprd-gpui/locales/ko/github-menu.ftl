@@ -23,6 +23,7 @@ github-menu-use-host-cli = { $device }의 GitHub CLI 쓰기 (G)
 github-menu-host-cli-login = { $device }에서 GitHub CLI 로그인 (L)
 github-menu-host-login-starting = { $device }에서 GitHub CLI 로그인을 시작하는 중...
 github-menu-host-login-code = { $device }의 GitHub CLI에 로그인하려면 GitHub에 이 코드를 입력하세요. 로그인 정보는 그곳의 설정 파일에 저장되며, Sheprd는 SSH로 읽습니다.
+github-menu-host-login-verify = 이 코드는 { $device }에서 정한 것입니다. GitHub 페이지가 GitHub CLI 승인을 요청할 때만 승인하고, 다른 앱 이름이 보이면 취소하세요.
 github-menu-host-login-failed = 이 기기에서 GitHub CLI 로그인이 끝나지 않았습니다. 다시 시도하거나 여기에서 로그인하세요.
 github-menu-try-again = 다시 시도 (S)
 github-menu-use-another = 다른 계정 쓰기 (S)

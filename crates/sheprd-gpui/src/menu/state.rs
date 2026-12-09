@@ -572,6 +572,9 @@ impl MenuState {
         self.github_adding = None;
         self.github_token = None;
         self.github_server = None;
+        // Closing the menu ends a device's GitHub CLI sign-in, as its page
+        // would: dropping it ends `gh` there.
+        self.github_host_login = None;
         // Closing the menu stops a GitLab connection, as it does GitHub's.
         self.gitlab.connecting = None;
         self.gitlab.form = false;

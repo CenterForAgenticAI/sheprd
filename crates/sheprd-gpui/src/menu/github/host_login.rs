@@ -27,6 +27,9 @@ use std::{
 const OUTPUT: u64 = 64 * 1024;
 /// GitHub's device codes last 15 minutes; `gh` says nothing while it waits.
 const IDLE: Duration = Duration::from_secs(16 * 60);
+/// How often the page looks for the code until `gh` prints it, which only
+/// the SSH worker sees.
+const CODE_POLL: Duration = Duration::from_millis(50);
 
 /// A device's GitHub CLI sign-in under way.
 pub(crate) struct HostLogin {
@@ -35,6 +38,8 @@ pub(crate) struct HostLogin {
     output: Arc<Mutex<Vec<u8>>>,
     cancelled: Arc<AtomicBool>,
     _task: Task<()>,
+    /// Redraws the page once the code is printed.
+    _watch: Task<()>,
 }
 
 impl Drop for HostLogin {
@@ -53,6 +58,7 @@ impl HostLogin {
             output: Arc::new(Mutex::new(output.to_vec())),
             cancelled: Arc::new(AtomicBool::new(false)),
             _task: Task::ready(()),
+            _watch: Task::ready(()),
         }
     }
 
@@ -129,6 +135,7 @@ impl SheprdWindow {
                 )
             })
         };
+        let watch = self.watch_github_host_login_code(output.clone(), cx);
         let endpoint = id.clone();
         let task = cx.spawn(async move |this, cx| {
             let result = run.await;
@@ -141,7 +148,28 @@ impl SheprdWindow {
             output,
             cancelled,
             _task: task,
+            _watch: watch,
         });
+    }
+
+    /// `gh` prints its code, then waits for approval: redraws the page as
+    /// soon as the code is in `output`, rather than when the command ends.
+    pub(super) fn watch_github_host_login_code(
+        &self,
+        output: Arc<Mutex<Vec<u8>>>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CODE_POLL).await;
+                let printed =
+                    login_code(&output.lock().unwrap_or_else(PoisonError::into_inner)).is_some();
+                if printed {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                    return;
+                }
+            }
+        })
     }
 
     pub(super) fn finish_github_host_login(
@@ -248,6 +276,14 @@ impl SheprdWindow {
                     div()
                         .text_color(rgb(theme.muted))
                         .child("github.com/login/device"), // i18n: data
+                )
+                // The device chose the code: GitHub's page names the app it
+                // approves.
+                .child(
+                    div()
+                        .debug_selector(|| "github-host-login-verify".into())
+                        .text_color(rgb(theme.muted))
+                        .child(fl!("github-menu-host-login-verify", device = device)),
                 ),
         )
     }

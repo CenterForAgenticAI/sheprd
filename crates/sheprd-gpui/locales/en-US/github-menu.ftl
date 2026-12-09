@@ -29,6 +29,7 @@ github-menu-use-host-cli = Use { $device }'s GitHub CLI (G)
 github-menu-host-cli-login = Sign in GitHub CLI on { $device } (L)
 github-menu-host-login-starting = Starting GitHub CLI sign-in on { $device }...
 github-menu-host-login-code = Enter this code on GitHub to sign in GitHub CLI on { $device }. Its sign-in is saved in its config file there, which Sheprd reads over SSH.
+github-menu-host-login-verify = { $device } chose this code. Approve it only if GitHub's page asks to authorize GitHub CLI; if it names another app, cancel.
 github-menu-host-login-failed = GitHub CLI sign-in on this device did not finish. Try again, or sign in here.
 github-menu-try-again = Try again (S)
 github-menu-use-another = Use another account (S)

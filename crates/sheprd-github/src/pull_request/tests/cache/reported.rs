@@ -35,6 +35,13 @@ fn a_devices_reported_answers_show_without_asking_github() {
         Some(Tone::Ready)
     );
     assert!(peer.cache.peek_input(&view, &second).is_none());
+    // A finished answer of none tells apart from no answer at all.
+    assert!(peer.cache.found_none(&view, &second));
+    assert!(!peer.cache.found_none(&view, &first));
+    assert!(
+        peer.cache
+            .holds(&view, [first.clone(), second.clone()].iter())
+    );
 
     // Shown in place of lookups: the menus read it, and nothing is asked.
     assert!(peer.cache.show_reported(view.clone()));
@@ -58,6 +65,12 @@ fn a_devices_reported_answers_show_without_asking_github() {
         Some(Tone::Merged)
     );
     assert!(peer.cache.lookup(&second).is_none());
+    assert!(!peer.cache.found_none(&view, &second));
+    assert!(
+        !peer
+            .cache
+            .holds(&view, [first.clone(), second.clone()].iter())
+    );
 
     // Signed-in lookups take over again once scoped.
     assert!(peer.cache.scope(

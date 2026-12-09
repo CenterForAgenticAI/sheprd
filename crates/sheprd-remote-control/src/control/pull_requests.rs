@@ -19,6 +19,11 @@ pub struct PullRequests {
     /// included, as the desktop's pencil marks them. An older app sends none.
     #[serde(default)]
     pub uncommitted: Vec<UncommittedCheckout>,
+    /// Workspaces whose finished lookup found no pull request, so a reader
+    /// tells them from those not looked up yet, which `entries` also leaves
+    /// out. An older app or daemon sends none.
+    #[serde(default)]
+    pub absent: Vec<AbsentPullRequest>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -52,6 +57,14 @@ pub struct UnopenedBranch {
     pub commits: u64,
 }
 
+/// A workspace's checkout whose finished lookup found no pull request.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AbsentPullRequest {
+    pub workspace_id: String,
+    pub cwd: String,
+    pub branch: String,
+}
+
 /// A workspace's checkout with uncommitted changes.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct UncommittedCheckout {
@@ -64,37 +77,35 @@ impl PullRequests {
     pub fn valid(&self) -> bool {
         !self.boot_id.is_empty()
             && self.boot_id.len() <= 128
-            && self.entries.len() <= MAX_PULL_REQUESTS
-            && self.entries.iter().all(WorkspacePullRequest::valid)
-            && self
-                .entries
-                .iter()
-                .map(|entry| &entry.workspace_id)
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                == self.entries.len()
-            && self.unopened.len() <= MAX_PULL_REQUESTS
-            && self.unopened.iter().all(UnopenedBranch::valid)
-            && self
-                .unopened
-                .iter()
-                .map(|entry| &entry.workspace_id)
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                == self.unopened.len()
-            && self.uncommitted.len() <= MAX_PULL_REQUESTS
-            && self.uncommitted.iter().all(UncommittedCheckout::valid)
-            && self
-                .uncommitted
-                .iter()
-                .map(|entry| &entry.workspace_id)
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                == self.uncommitted.len()
+            && bounded(&self.entries, WorkspacePullRequest::valid, |entry| {
+                &entry.workspace_id
+            })
+            && bounded(&self.unopened, UnopenedBranch::valid, |entry| {
+                &entry.workspace_id
+            })
+            && bounded(&self.uncommitted, UncommittedCheckout::valid, |entry| {
+                &entry.workspace_id
+            })
+            && bounded(&self.absent, AbsentPullRequest::valid, |entry| {
+                &entry.workspace_id
+            })
     }
 }
 
-/// The bounds both kinds of entry put on the workspace they name.
+/// Whether `items` are at most [`MAX_PULL_REQUESTS`], each `valid`, and name
+/// each workspace once.
+fn bounded<T>(items: &[T], valid: impl Fn(&T) -> bool, id: impl Fn(&T) -> &String) -> bool {
+    items.len() <= MAX_PULL_REQUESTS
+        && items.iter().all(valid)
+        && items
+            .iter()
+            .map(id)
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == items.len()
+}
+
+/// The bounds every kind of entry puts on the workspace it names.
 fn valid_place(workspace_id: &str, cwd: &str, branch: &str) -> bool {
     !workspace_id.is_empty()
         && workspace_id.len() <= 128
@@ -107,6 +118,12 @@ fn valid_place(workspace_id: &str, cwd: &str, branch: &str) -> bool {
 impl UnopenedBranch {
     pub fn valid(&self) -> bool {
         self.commits > 0 && valid_place(&self.workspace_id, &self.cwd, &self.branch)
+    }
+}
+
+impl AbsentPullRequest {
+    pub fn valid(&self) -> bool {
+        valid_place(&self.workspace_id, &self.cwd, &self.branch)
     }
 }
 

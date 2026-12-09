@@ -33,6 +33,7 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     }
 }
 
@@ -117,6 +118,7 @@ fn commits_without_a_pull_request_show_only_for_the_same_boot_and_branch() {
             commits: 4,
         }],
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     };
     let commits =
         |update: &PullRequests| project(HashMap::new(), update).workspaces[0].unopened_commits;

@@ -29,13 +29,22 @@ About once a minute per reachable host, the app runs the host's
 never installed). The daemon answers with the badges it shows phones: the
 host's Sheprd lookups, or its own reads with the host's `gh` sign-in, made
 inside the host's login session, where a Mac's keychain is readable. Each
-badge carries the number, link, status tone, title, and state.
+badge carries the number, link, status tone, title, and state. The report
+also lists the workspaces whose lookup finished without a pull request
+(`absent`), so a checkout the host has not looked up yet reads as unknown
+rather than as having none; an older host sends no such list, and only its
+badges and unpushed-commit hints count as answers. A badge whose link is
+not on GitHub.com, a GHE.com tenant, or an Enterprise Server an account here
+signs in to is left out: the host chose that link. The app asks each host
+once a minute whichever windows reach it, and the shared pull request cache
+gets a host's answers back when it evicted them for other hosts.
 
 While a host's report is fresh (five minutes) and names the host's current
 Herdr boot, its checkouts' answers come from it under their own view, the
 selected host's lookups stop, and its GitHub page says so. A host without the
 program, with an older one, or without a daemon prints nothing, and its rows
 keep this computer's own lookups. Pull request actions still need an account
+here, but a host's reported badges and links stay with no account signed in
 here.
 
 When the host's daemon cannot answer, the host's GitHub page offers two more
@@ -47,9 +56,11 @@ ways to read pull requests with the host's own account:
   cannot read; the page says so.
 - **Sign in GitHub CLI on the host**: runs `gh auth login --web
   --insecure-storage` there over SSH. The page shows the one-time code to
-  enter on github.com/login/device, in this computer's browser; `gh` then
-  keeps the sign-in in its config file, which SSH can read, and the host
-  account switches to it.
+  enter on github.com/login/device, in this computer's browser, as soon as
+  `gh` prints it; `gh` then keeps the sign-in in its config file, which SSH
+  can read, and the host account switches to it. The host chose the code, so
+  the page says to approve it only when GitHub's page names GitHub CLI.
+  Closing the menu ends the sign-in, as cancelling does.
 
 ## Scope and dependencies
 

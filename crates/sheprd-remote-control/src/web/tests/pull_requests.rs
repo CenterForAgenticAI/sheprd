@@ -22,6 +22,7 @@ fn badge() -> PullRequests {
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     }
 }
 

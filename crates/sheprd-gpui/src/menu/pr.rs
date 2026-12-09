@@ -309,7 +309,10 @@ impl SheprdWindow {
 
     pub(crate) fn update_workspace_pr_with_closed(&mut self, closed: &[Input]) -> bool {
         let mut changed = false;
-        if !self.pr_signed_in() {
+        // A device that reports its own pull requests needs no account
+        // here: its answers stay, and nothing is asked of GitHub for it.
+        let reported = self.reported_pr_view(self.selected_endpoint).is_some();
+        if !self.pr_signed_in() && !reported {
             self.menu.pr_cache.clear();
             let keeping_retained = self
                 .menu
