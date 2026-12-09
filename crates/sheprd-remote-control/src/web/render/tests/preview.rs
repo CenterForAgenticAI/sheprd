@@ -219,6 +219,8 @@ fn write_preview_pages() {
                     tone,
                     title: String::new(),
                     state: Default::default(),
+                    details: None,
+                    head_oid: String::new(),
                 }
             })
             .collect(),

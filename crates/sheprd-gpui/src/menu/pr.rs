@@ -668,10 +668,12 @@ impl SheprdWindow {
                                 .truncate()
                                 .text_size(small)
                                 .text_color(rgb(theme.muted))
-                                .child(crate::sidebar::label_text(&format!(
-                                    "{} -> {}",
-                                    value.head_ref_name, value.base_ref_name
-                                ))),
+                                .child(crate::sidebar::label_text(&if value.has_details() {
+                                    format!("{} -> {}", value.head_ref_name, value.base_ref_name)
+                                } else {
+                                    // A host's report may not name the base.
+                                    value.head_ref_name.clone()
+                                })),
                         )
                         .child(
                             div()
@@ -686,8 +688,11 @@ impl SheprdWindow {
                                 .child(pill(value.review().into(), review))
                                 .child(
                                     div()
+                                        .debug_selector(|| "pr-menu-counts".into())
                                         .flex()
                                         .gap(px(6.))
+                                        // Nor how much it changes.
+                                        .when(!value.has_details(), |counts| counts.hidden())
                                         .child(
                                             div()
                                                 .text_color(rgb(theme.ink(theme.palette[2])))

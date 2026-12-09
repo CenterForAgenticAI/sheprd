@@ -19,6 +19,8 @@ fn badge() -> PullRequests {
             tone: Tone::Held,
             title: String::new(),
             state: Default::default(),
+            details: None,
+            head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),

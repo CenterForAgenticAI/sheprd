@@ -7,7 +7,9 @@
 use super::HostPullRequests;
 use crate::{
     SheprdWindow,
-    pull_request::{Input, Origin, PullRequest, Reported, View, session_workspace_input},
+    pull_request::{
+        Input, Origin, PullRequest, Reported, ReportedDetails, View, session_workspace_input,
+    },
 };
 use gpui::Context;
 use sheprd_client::ConnectTarget;
@@ -205,5 +207,12 @@ fn reported_pull_request(entry: &WorkspacePullRequest) -> PullRequest {
         state: entry.state,
         tone: entry.tone,
         branch: &entry.branch,
+        head_oid: &entry.head_oid,
+        details: entry.details.as_ref().map(|details| ReportedDetails {
+            base: &details.base,
+            additions: details.additions,
+            deletions: details.deletions,
+            changed_files: details.changed_files,
+        }),
     })
 }

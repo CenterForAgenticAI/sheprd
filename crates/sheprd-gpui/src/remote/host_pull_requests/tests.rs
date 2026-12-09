@@ -70,9 +70,12 @@ mod window {
     use super::*;
     use crate::pull_request::{Input, Origin, Tone, View};
     use gpui::TestAppContext;
-    use sheprd_remote_control::control::pull_requests::{AbsentPullRequest, WorkspacePullRequest};
+    use sheprd_remote_control::control::pull_requests::{
+        AbsentPullRequest, Details, WorkspacePullRequest,
+    };
 
     const STUDIO: &str = "ssh:studio";
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
     fn report(boot: &str) -> PullRequests {
         PullRequests {
@@ -86,6 +89,13 @@ mod window {
                 tone: Tone::Ready,
                 title: "Child".into(),
                 state: crate::pull_request::State::Open,
+                details: Some(Details {
+                    base: "main".into(),
+                    additions: 12,
+                    deletions: 3,
+                    changed_files: 2,
+                }),
+                head_oid: HEAD.into(),
             }],
             ..PullRequests::default()
         }
@@ -137,6 +147,15 @@ mod window {
                 assert_eq!(found.number, 42);
                 assert_eq!(found.title, "Child");
                 assert_eq!(found.tone(), Tone::Ready);
+                // Its base and size show, and merged cleanup can check its
+                // head against the checkout's.
+                assert!(found.has_details());
+                assert_eq!(found.base_ref_name, "main");
+                assert_eq!(
+                    (found.additions, found.deletions, found.changed_files),
+                    (12, 3, 2)
+                );
+                assert_eq!(found.head_ref_oid, HEAD);
                 drop(found);
                 // A checkout the report has no pull request for has none.
                 let other = input("worktree/sidebar-child-with-a-long-readable-branch-name");
@@ -195,6 +214,8 @@ mod window {
             tone: Tone::Ready,
             title: String::new(),
             state: crate::pull_request::State::Open,
+            details: None,
+            head_oid: String::new(),
         }
     }
 

@@ -30,6 +30,8 @@ fn pull_requests(boot: &str, branch: &str) -> PullRequests {
             tone: Tone::Ready,
             title: String::new(),
             state: Default::default(),
+            details: None,
+            head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),

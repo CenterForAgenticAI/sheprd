@@ -304,7 +304,8 @@ fn failure(error: sheprd_github::Error) -> Failure {
 /// reads. Publish only against the current boot, folder and branch identity.
 pub(crate) async fn badges(state: crate::web::Shared) {
     use crate::control::pull_requests::{
-        AbsentPullRequest, MAX_PULL_REQUESTS, MAX_TITLE, PullRequests, WorkspacePullRequest,
+        AbsentPullRequest, Details, MAX_PULL_REQUESTS, MAX_TITLE, PullRequests,
+        WorkspacePullRequest, reported_oid,
     };
     use std::sync::Arc;
     let mut cursor = 0_usize;
@@ -385,6 +386,8 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                     .take(MAX_TITLE)
                     .collect(),
                 state: pr.state,
+                details: Details::of(&pr),
+                head_oid: reported_oid(&pr.head_ref_oid),
                 url: pr.url,
             };
             if entry.valid() {

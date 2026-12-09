@@ -43,6 +43,8 @@ fn shown() -> PullRequests {
             tone: Tone::Ready,
             title: "Fix it".into(),
             state: State::Open,
+            details: None,
+            head_oid: String::new(),
         }],
         ..PullRequests::default()
     }

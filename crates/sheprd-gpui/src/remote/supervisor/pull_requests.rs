@@ -9,8 +9,8 @@ use crate::{
 use gpui::Context;
 use sheprd_client::protocol::{ClientShellWorkspace, ClientShellWorktree};
 use sheprd_remote_control::control::pull_requests::{
-    AbsentPullRequest, MAX_PULL_REQUESTS, MAX_TITLE, UncommittedCheckout, UnopenedBranch,
-    WorkspacePullRequest,
+    AbsentPullRequest, Details, MAX_PULL_REQUESTS, MAX_TITLE, UncommittedCheckout, UnopenedBranch,
+    WorkspacePullRequest, reported_oid,
 };
 
 impl SheprdWindow {
@@ -157,6 +157,8 @@ impl SheprdWindow {
                             .take(MAX_TITLE)
                             .collect(),
                         state: pr.state,
+                        details: Details::of(&pr),
+                        head_oid: reported_oid(&pr.head_ref_oid),
                     };
                     if badge.valid() {
                         entries.push(badge);

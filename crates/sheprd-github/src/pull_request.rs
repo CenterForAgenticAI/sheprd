@@ -27,7 +27,7 @@ pub use {
         key_input_on, repository_input, workspace_input,
     },
     remote::{Base, Remote, base_repository, remote_repository},
-    reported::Reported,
+    reported::{Reported, ReportedDetails},
     stack::{Blocker, LAYER_LIMIT, Layer, QueueEntry, QueueState, Stack, Verdict},
     store::{Store, View},
 };

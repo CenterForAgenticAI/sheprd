@@ -41,6 +41,59 @@ pub struct WorkspacePullRequest {
     /// as unknown, and its tone alone tells how it stands.
     #[serde(default, skip_serializing_if = "is_unknown")]
     pub state: State,
+    /// Where it merges and how much it changes. An older app or daemon
+    /// sends none, and readers then show neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+    /// The commit its head is at, lowercase hex, which merged-worktree
+    /// cleanup checks the checkout against. An older app or daemon sends
+    /// none, and its merged checkouts are then never cleaned up.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub head_oid: String,
+}
+
+/// A pull request's base branch and size.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Details {
+    pub base: String,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changed_files: u64,
+}
+
+impl Details {
+    /// `pr`'s, when it names its base.
+    pub fn of(pr: &sheprd_github::pull_request::PullRequest) -> Option<Self> {
+        let details = Self {
+            base: pr.base_ref_name.clone(),
+            additions: pr.additions,
+            deletions: pr.deletions,
+            changed_files: pr.changed_files,
+        };
+        details.valid().then_some(details)
+    }
+
+    pub fn valid(&self) -> bool {
+        !self.base.is_empty() && self.base.len() <= 512 && !self.base.chars().any(char::is_control)
+    }
+}
+
+/// `oid` when a report may carry it, else none.
+pub fn reported_oid(oid: &str) -> String {
+    if valid_oid(oid) {
+        oid.to_owned()
+    } else {
+        String::new()
+    }
+}
+
+/// Whether `oid` is empty or a full SHA-1 or SHA-256 commit name.
+fn valid_oid(oid: &str) -> bool {
+    oid.is_empty()
+        || (matches!(oid.len(), 40 | 64)
+            && oid
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
 }
 
 fn is_unknown(state: &State) -> bool {
@@ -139,6 +192,8 @@ impl WorkspacePullRequest {
             && valid_place(&self.workspace_id, &self.cwd, &self.branch)
             && self.title.chars().count() <= MAX_TITLE
             && !self.title.chars().any(char::is_control)
+            && self.details.as_ref().is_none_or(Details::valid)
+            && valid_oid(&self.head_oid)
             && self.url.len() <= 2048
             && url::Url::parse(&self.url).is_ok_and(|url| {
                 url.scheme() == "https"

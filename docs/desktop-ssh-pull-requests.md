@@ -29,7 +29,10 @@ About once a minute per reachable host, the app runs the host's
 never installed). The daemon answers with the badges it shows phones: the
 host's Sheprd lookups, or its own reads with the host's `gh` sign-in, made
 inside the host's login session, where a Mac's keychain is readable. Each
-badge carries the number, link, status tone, title, and state. The report
+badge carries the number, link, status tone, title, state, head commit,
+base branch, and size; an older host sends no head, base, or size, and
+its badges then hide the size and base, and its merged checkouts are not
+cleaned up, since cleanup checks the checkout still sits at the merged head. The report
 also lists the workspaces whose lookup finished without a pull request
 (`absent`), so a checkout the host has not looked up yet reads as unknown
 rather than as having none; an older host sends no such list, and only its

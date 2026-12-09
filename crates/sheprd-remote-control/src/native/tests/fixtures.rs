@@ -145,6 +145,8 @@ pub(super) fn home() -> Home {
             tone: Tone::Waiting,
             title: String::new(),
             state: Default::default(),
+            details: None,
+            head_oid: String::new(),
         }],
         unopened: vec![UnopenedBranch {
             workspace_id: "w3".into(),

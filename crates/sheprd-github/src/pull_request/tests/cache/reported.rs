@@ -9,6 +9,8 @@ fn reported(number: u64, tone: Tone) -> PullRequest {
         state: State::Open,
         tone,
         branch: "feature",
+        head_oid: "",
+        details: None,
     })
 }
 
