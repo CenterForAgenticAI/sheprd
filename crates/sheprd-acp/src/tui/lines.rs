@@ -264,8 +264,13 @@ fn agent_text(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
         }
         let code = fence.is_some();
         if !code && let Some(fallback) = directive_fallback(raw, &mut bubble) {
-            if let Some(title) = fallback {
-                prose::prose(lines, title, width);
+            if let Some(text) = fallback {
+                // Text beside a bubble's effect name may open a code fence.
+                if bubble && let Some(open) = Fence::open(text) {
+                    fence = Some(open);
+                    continue;
+                }
+                prose::prose(lines, text, width);
             }
             continue;
         }

@@ -55,6 +55,12 @@ fn a_bubble_written_on_one_line_leaves_only_its_text() {
         without_directives(":::gentle\nSoft note. :::\nAfter"),
         "Soft note.\nAfter"
     );
+    // A code fence opened beside the name holds its own `:::`, and the
+    // bubble's end after it is still left out.
+    assert_eq!(
+        without_directives(":::slam ```text\n:::\n```\n:::\nAfter"),
+        "```text\n:::\n```\nAfter"
+    );
     // A name no reader knows stays as written, as the chat shows it.
     assert_eq!(without_directives("::sparkles\nHi"), "::sparkles\nHi");
 }

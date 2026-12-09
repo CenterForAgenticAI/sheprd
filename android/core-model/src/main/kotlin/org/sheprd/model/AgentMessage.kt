@@ -717,7 +717,9 @@ data class AgentMessage(
                     flush()
                     val inner = mutableListOf<String>()
                     if (bubbleHit.text.isNotEmpty()) inner.add(bubbleHit.text)
-                    var innerFence: Pair<Char, Int>? = null
+                    // Text beside the effect's name may open a code fence itself.
+                    var innerFence: Pair<Char, Int>? =
+                        if (bubbleHit.closed) null else MarkdownBlock.parseFence(bubbleHit.text)?.let { it.first to it.second }
                     while (!bubbleHit.closed && i < lines.size) {
                         val l = lines[i++]
                         val end = if (innerFence == null) ChatDirective.bubbleEnd(l) else null

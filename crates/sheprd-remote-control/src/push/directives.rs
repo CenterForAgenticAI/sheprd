@@ -81,7 +81,17 @@ fn prose(text: &str) -> impl Iterator<Item = (&str, bool)> {
         }
         None => {
             fence = Fence::open(line);
-            (line, fence.is_none())
+            if fence.is_some() {
+                return (line, false);
+            }
+            // Text beside a bubble's effect name may open a code fence; the
+            // opening line itself is still prose, a directive to read.
+            if let Some(Directive::Bubble(opening)) = directive::line(line)
+                && !opening.closed
+            {
+                fence = Fence::open(opening.text);
+            }
+            (line, true)
         }
     })
 }

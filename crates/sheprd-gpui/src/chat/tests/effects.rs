@@ -109,6 +109,19 @@ fn a_bubble_written_on_one_line_still_plays() {
     assert_eq!(shape(":::slam\nRatio 2:::\nstill in"), ["bubble:slam"]);
 }
 
+#[test]
+fn a_code_fence_opened_beside_the_effect_name_closes_inside_the_bubble() {
+    assert_eq!(
+        shape(":::slam ```text\nalpha\n```\n:::\nAfter"),
+        ["bubble:slam", "text:After"]
+    );
+    // A `:::` inside that fence is the code's, not the bubble's end.
+    assert_eq!(
+        shape(":::slam ```text\n:::\n```\n:::\nAfter"),
+        ["bubble:slam", "text:After"]
+    );
+}
+
 /// A transcript of agent messages, prepared, with its keys.
 fn prepared(texts: &[&str]) -> (Prepared, Vec<(EntryId, u64)>) {
     let mut transcript = Transcript::new("Claude");

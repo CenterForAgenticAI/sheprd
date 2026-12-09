@@ -185,6 +185,29 @@ fn a_bubble_written_on_one_line_keeps_only_its_text_in_terminals() {
 }
 
 #[test]
+fn a_code_fence_opened_beside_a_bubbles_name_is_code_in_terminals() {
+    let entry = Entry {
+        id: EntryId(6),
+        kind: EntryKind::Agent {
+            text: ":::slam ```text\nalpha\n```\n:::\nAfter".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    assert!(
+        shown.iter().any(|line| line.ends_with("┃ alpha")),
+        "{shown:?}"
+    );
+    assert!(shown.contains(&"After"), "{shown:?}");
+    assert!(
+        !shown
+            .iter()
+            .any(|line| line.contains(":::") || line.contains("```")),
+        "{shown:?}"
+    );
+}
+
+#[test]
 fn a_suggested_next_message_is_never_shown_in_terminals() {
     let entry = Entry {
         id: EntryId(3),

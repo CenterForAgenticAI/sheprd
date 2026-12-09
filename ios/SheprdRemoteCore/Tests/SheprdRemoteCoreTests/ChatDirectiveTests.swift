@@ -67,4 +67,13 @@ import Testing
         #expect(ended.bubbleEffects == [.gentle])
         #expect(ended.parts.last == .markdown([.paragraph("After")]))
     }
+
+    @Test func aCodeFenceOpenedBesideTheEffectNameClosesInsideTheBubble() {
+        for text in [":::slam ```text\nalpha\n```\n:::\nAfter", ":::slam ```text\n:::\n```\n:::\nAfter"] {
+            let message = AgentMessage.parse(text)
+            #expect(message.bubbleEffects == [.slam], "\(text)")
+            #expect(message.parts.count == 2, "\(text)")
+            #expect(message.parts.last == .markdown([.paragraph("After")]), "\(text)")
+        }
+    }
 }

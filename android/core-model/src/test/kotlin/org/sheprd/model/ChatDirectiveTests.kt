@@ -70,4 +70,14 @@ class ChatDirectiveTests {
         assertEquals(BubbleEffect.GENTLE, (ended.parts[0] as AgentMessage.Part.Bubble).effect)
         assertEquals(AgentMessage.Part.Markdown(listOf(MarkdownBlock.Paragraph("After"))), ended.parts.last())
     }
+
+    @Test
+    fun aCodeFenceOpenedBesideTheEffectNameClosesInsideTheBubble() {
+        for (text in listOf(":::slam ```text\nalpha\n```\n:::\nAfter", ":::slam ```text\n:::\n```\n:::\nAfter")) {
+            val message = AgentMessage.parse(text)
+            assertEquals(text, 2, message.parts.size)
+            assertEquals(text, BubbleEffect.SLAM, (message.parts[0] as AgentMessage.Part.Bubble).effect)
+            assertEquals(text, AgentMessage.Part.Markdown(listOf(MarkdownBlock.Paragraph("After"))), message.parts.last())
+        }
+    }
 }

@@ -254,7 +254,8 @@ public struct AgentMessage: Hashable, Sendable {
             } else if case let .bubble(effect, text, closed) = ChatDirective(line: line) {
                 flush()
                 var inner: [String] = text.isEmpty ? [] : [text]
-                var code: OpenFence?
+                // Text beside the effect's name may open a code fence itself.
+                var code = closed ? nil : OpenFence(opening: text)
                 while !closed, index < lines.count {
                     let line = lines[index]
                     index += 1

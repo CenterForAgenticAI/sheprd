@@ -106,7 +106,8 @@ pub(super) fn bubble_text<'a>(
     if opening.closed {
         return inner;
     }
-    let mut code: Option<Fence<'_>> = None;
+    // Text beside the effect's name may open a code fence itself.
+    let mut code: Option<Fence<'_>> = Fence::open(opening.text);
     for line in lines {
         match &code {
             Some(fence) if fence.closes(line) => code = None,
