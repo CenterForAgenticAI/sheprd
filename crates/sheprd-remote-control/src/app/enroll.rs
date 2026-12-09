@@ -246,12 +246,13 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
     wait_for_daemon(&address)
 }
 
-/// Whether a service `file`'s text was written for `program` by Sheprd:
-/// it names `program`, or Sheprd's release folder `program` sits in,
-/// `.../herdr-remote-control/bin/VERSION/NAME`, with any release, since a unit an older release
-/// wrote still names that release's folder.
+/// Whether a service file's `text` was written for `program` by Sheprd: it
+/// names `program`, or the release folder `program` sits in,
+/// `.../herdr-remote-control/bin/VERSION/NAME`, with any release, since a
+/// unit an older release wrote names that release's folder. Paths are
+/// matched as the service writers escape them.
 fn ours(text: &str, program: &Path) -> bool {
-    if text.contains(&*program.to_string_lossy()) {
+    if service::files::mentions(text, &program.to_string_lossy()) {
         return true;
     }
     let Some(bin) = program.parent().and_then(Path::parent) else {
@@ -267,7 +268,7 @@ fn ours(text: &str, program: &Path) -> bool {
     }
     let mut prefix = bin.to_string_lossy().into_owned();
     prefix.push(std::path::MAIN_SEPARATOR);
-    text.contains(&prefix)
+    service::files::mentions(text, &prefix)
 }
 
 /// Sheprd's settings on this host, `None` when it has no configuration
