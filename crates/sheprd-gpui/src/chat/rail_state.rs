@@ -5,7 +5,13 @@
 
 use std::collections::HashSet;
 
-use sheprd_chat_protocol::{RailComponent, RailPanel};
+use sheprd_chat_protocol::{RailComponent, RailPanel, WorktreeRailPanel};
+
+/// Namespaced state key for a worktree-scoped rail panel so it never collides
+/// with a tab-scoped panel sharing the same `id`.
+pub(crate) fn worktree_state_key(id: &str) -> String {
+    format!("worktree:{id}")
+}
 
 #[cfg(test)]
 mod tests;
@@ -82,9 +88,13 @@ pub(crate) struct RailPanelState {
 
 impl RailPanelState {
     /// Drops local UI state for panels and controls that no longer exist in
-    /// the transcript's active `panels`.
-    pub(crate) fn retain_panels(&mut self, panels: &[RailPanel]) {
-        if panels.is_empty() {
+    /// the transcript's active tab or worktree panels.
+    pub(crate) fn retain_panels(
+        &mut self,
+        panels: &[RailPanel],
+        worktree_panels: &[WorktreeRailPanel],
+    ) {
+        if panels.is_empty() && worktree_panels.is_empty() {
             self.panel_folded = BoundedMap::default();
             self.group_open = BoundedMap::default();
             self.checks = BoundedMap::default();
@@ -92,50 +102,51 @@ impl RailPanelState {
             self.choices = BoundedMap::default();
             return;
         }
-        let mut live_panels = HashSet::with_capacity(panels.len());
-        let mut live_groups = HashSet::new();
-        let mut live_checks = HashSet::new();
-        let mut live_toggles = HashSet::new();
-        let mut live_choices = HashSet::new();
-        for panel in panels {
-            let pid = panel.id.as_str();
-            live_panels.insert(pid);
+        let mut live_panels: HashSet<String> =
+            HashSet::with_capacity(panels.len() + worktree_panels.len());
+        let mut live_groups: HashSet<(String, String)> = HashSet::new();
+        let mut live_checks: HashSet<(String, String)> = HashSet::new();
+        let mut live_toggles: HashSet<(String, String)> = HashSet::new();
+        let mut live_choices: HashSet<(String, String)> = HashSet::new();
+        let mut collect = |pid: String, panel: &RailPanel| {
             for comp in &panel.body {
                 match comp {
                     RailComponent::Checklist { items, .. } => {
                         for item in items {
-                            live_checks.insert((pid, item.id.as_str()));
+                            live_checks.insert((pid.clone(), item.id.clone()));
                         }
                     }
                     RailComponent::Group {
                         id, title, items, ..
                     } => {
-                        let gkey = id.as_deref().unwrap_or(title.as_str());
-                        live_groups.insert((pid, gkey));
+                        let gkey = id.as_deref().unwrap_or(title.as_str()).to_owned();
+                        live_groups.insert((pid.clone(), gkey));
                         for item in items {
-                            live_checks.insert((pid, item.id.as_str()));
+                            live_checks.insert((pid.clone(), item.id.clone()));
                         }
                     }
                     RailComponent::Toggle { id, .. } => {
-                        live_toggles.insert((pid, id.as_str()));
+                        live_toggles.insert((pid.clone(), id.clone()));
                     }
                     RailComponent::Choice { id, .. } => {
-                        live_choices.insert((pid, id.as_str()));
+                        live_choices.insert((pid.clone(), id.clone()));
                     }
                     _ => {}
                 }
             }
+            live_panels.insert(pid);
+        };
+        for panel in panels {
+            collect(panel.id.clone(), panel);
         }
-        self.panel_folded
-            .retain(|pid| live_panels.contains(pid.as_str()));
-        self.group_open
-            .retain(|(pid, gid)| live_groups.contains(&(pid.as_str(), gid.as_str())));
-        self.checks
-            .retain(|(pid, cid)| live_checks.contains(&(pid.as_str(), cid.as_str())));
-        self.toggles
-            .retain(|(pid, tid)| live_toggles.contains(&(pid.as_str(), tid.as_str())));
-        self.choices
-            .retain(|(pid, cid)| live_choices.contains(&(pid.as_str(), cid.as_str())));
+        for entry in worktree_panels {
+            collect(worktree_state_key(&entry.panel.id), &entry.panel);
+        }
+        self.panel_folded.retain(|pid| live_panels.contains(pid));
+        self.group_open.retain(|key| live_groups.contains(key));
+        self.checks.retain(|key| live_checks.contains(key));
+        self.toggles.retain(|key| live_toggles.contains(key));
+        self.choices.retain(|key| live_choices.contains(key));
     }
 
     pub(crate) fn is_panel_open(&self, panel_id: &str) -> bool {

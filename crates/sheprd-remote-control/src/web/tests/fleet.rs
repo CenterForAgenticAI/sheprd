@@ -311,7 +311,13 @@ async fn a_phones_link_and_removal_go_through_sync() {
         "/api/v2/fleet/sync",
         json!({"ops": sync::encode_ops([&access])}),
     );
-    assert_eq!(call(&state, &token, request).await.1["refused"], 1);
+    let refused = call(&state, &token, request).await.1;
+    assert_eq!(refused["refused"], 1);
+    // The phone hears why, not just that it failed.
+    assert_eq!(
+        refused["reasons"],
+        json!(["a fleet member may not sign this operation"])
+    );
     let request = post(
         "/api/v2/fleet/sync",
         json!({"ops": sync::encode_ops([&remove])}),
@@ -590,4 +596,125 @@ fn phone_vector() {
         "{} is out of date; run with HERDR_UPDATE_FIXTURES=1",
         path.display()
     );
+}
+
+#[tokio::test]
+async fn checkpoint_syncs_are_rate_limited_without_blocking_ordinary_syncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = founded(dir.path());
+    let (_, token) = signed_in(&state, 1);
+    let fleet = state.fleet.clone().unwrap();
+    assert!(fleet.checkpoint(now_ms()).unwrap());
+    let root_head = fleet
+        .inner()
+        .log
+        .as_ref()
+        .unwrap()
+        .root()
+        .unwrap()
+        .id()
+        .to_string();
+
+    // Exhaust the per-device burst of checkpoint snapshot syncs (`burst = 4`).
+    for _ in 0..4 {
+        let (status, answer) = call(
+            &state,
+            &token,
+            post("/api/v2/fleet/sync", json!({ "heads": [], "ops": [] })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(answer["checkpoint"].is_object());
+    }
+    let (status, _) = call(
+        &state,
+        &token,
+        post("/api/v2/fleet/sync", json!({ "heads": [], "ops": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Ordinary syncs naming the checkpoint root (no inbound or outbound
+    // checkpoint) continue to succeed unimpeded.
+    let (status, answer) = call(
+        &state,
+        &token,
+        post(
+            "/api/v2/fleet/sync",
+            json!({ "heads": [root_head], "ops": [] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer.get("checkpoint").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_sync_body_times_out_and_does_not_block_ordinary_syncs() {
+    use axum::body::{Body, Bytes};
+    use axum::http::header;
+    use tower::ServiceExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = founded(dir.path());
+    let (_, token) = signed_in(&state, 1);
+    let large_len = super::super::fleet::MAX_ORDINARY_SYNC_BODY + 1;
+
+    let stalled_req = move |token: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/v2/fleet/sync")
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .header(header::CONTENT_LENGTH, large_len.to_string())
+            .body(Body::from_stream(futures_util::stream::pending::<
+                std::io::Result<Bytes>,
+            >()))
+            .unwrap()
+    };
+
+    // Spawn two stalled large sync requests that saturate both large-sync permits.
+    let s1 = state.clone();
+    let t1 = token.clone();
+    let h1 = tokio::spawn(async move { router(s1).oneshot(stalled_req(&t1)).await.unwrap() });
+    let s2 = state.clone();
+    let t2 = token.clone();
+    let h2 = tokio::spawn(async move { router(s2).oneshot(stalled_req(&t2)).await.unwrap() });
+    // Let both tasks acquire permits and block on the body read.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+
+    // A third large sync is rejected with 429 while permits are saturated.
+    let resp_3rd = router(state.clone())
+        .oneshot(stalled_req(&token))
+        .await
+        .unwrap();
+    assert_eq!(resp_3rd.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // An ordinary small sync with explicit Content-Length <= 384 KiB still
+    // succeeds immediately without waiting for the stalled large syncs.
+    let small_bytes = serde_json::to_vec(&json!({ "heads": [], "ops": [] })).unwrap();
+    let small_req = Request::builder()
+        .method("POST")
+        .uri("/api/v2/fleet/sync")
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .header(header::CONTENT_LENGTH, small_bytes.len().to_string())
+        .body(Body::from(small_bytes))
+        .unwrap();
+    let small_resp = router(state.clone()).oneshot(small_req).await.unwrap();
+    assert_eq!(small_resp.status(), StatusCode::OK);
+
+    // Advancing past `SYNC_BODY_TIMEOUT` times out both stalled requests with
+    // 408 and frees the large-sync permits.
+    tokio::time::advance(
+        super::super::fleet::SYNC_BODY_TIMEOUT + std::time::Duration::from_secs(1),
+    )
+    .await;
+    assert_eq!(h1.await.unwrap().status(), StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(h2.await.unwrap().status(), StatusCode::REQUEST_TIMEOUT);
+
+    // Permits are released, so a fresh large-body permit can be acquired again.
+    assert!(state.fleet.as_ref().unwrap().try_sync_permit().is_some());
 }

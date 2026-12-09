@@ -79,13 +79,13 @@ import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.FleetOfferCard
 import org.sheprd.remote.ui.components.OnboardingEmptyView
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
 import org.sheprd.remote.ui.components.shouldShowOfferCard
+import org.sheprd.remote.ui.design.AnswerCard
 
 private sealed class AgentFilterScope {
     abstract val label: String

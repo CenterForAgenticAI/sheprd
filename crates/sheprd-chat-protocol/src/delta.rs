@@ -1,6 +1,6 @@
-//! Entry-level delta snapshots for protocol revision 11+.
+//! Entry-level delta snapshots for protocol revision 12+.
 //!
-//! When a revision 11+ client reconnects in the same epoch more than `CATCH_UP`
+//! When a revision 12+ client reconnects in the same epoch more than `CATCH_UP`
 //! changes behind (or past the server's change log), the server sends a
 //! [`DeltaSnapshot`] carrying only the entries created or modified since the
 //! client's `base_seq` together with the small non-entry [`TranscriptMeta`].
@@ -52,6 +52,8 @@ pub struct TranscriptMeta {
     pub pull_requests: Vec<PullRequest>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rail_panels: Vec<crate::RailPanel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worktree_rail_panels: Vec<crate::WorktreeRailPanel>,
     #[serde(default)]
     pub queued: Vec<Queued>,
     #[serde(default)]
@@ -114,6 +116,7 @@ impl Transcript {
             plan,
             pull_requests,
             rail_panels,
+            worktree_rail_panels,
             queued,
             read_only,
             session,
@@ -141,6 +144,7 @@ impl Transcript {
             plan: plan.clone(),
             pull_requests: pull_requests.clone(),
             rail_panels: rail_panels.clone(),
+            worktree_rail_panels: worktree_rail_panels.clone(),
             queued: queued.clone(),
             read_only: *read_only,
             session: session.clone(),
@@ -172,6 +176,7 @@ impl Transcript {
             plan,
             pull_requests,
             rail_panels,
+            worktree_rail_panels,
             queued,
             read_only,
             session,
@@ -198,6 +203,7 @@ impl Transcript {
         self.plan = plan;
         self.pull_requests = pull_requests;
         self.rail_panels = rail_panels;
+        self.worktree_rail_panels = worktree_rail_panels;
         self.queued = queued;
         self.read_only = read_only;
         self.session = session;
@@ -236,6 +242,12 @@ impl Transcript {
         }
         for panel in &delta.meta.rail_panels {
             panel.validate()?;
+        }
+        if delta.meta.worktree_rail_panels.len() > crate::MAX_WORKTREE_RAIL_PANELS {
+            return Err(Error::RailPanelLimit);
+        }
+        for entry in &delta.meta.worktree_rail_panels {
+            entry.validate()?;
         }
 
         let was_truncated = self.truncated;

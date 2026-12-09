@@ -28,8 +28,10 @@ const HISTORY: u32 = 8;
 const AUTH: u32 = 9;
 /// The revision that added agent-authored right-sidebar panels.
 const RAIL_PANELS: u32 = 10;
+/// The revision that added worktree-scoped right-sidebar panels.
+const WORKTREE_RAIL_PANELS: u32 = 11;
 /// The revision that added entry-level delta snapshots (`ServerMessage::DeltaSnapshot`).
-const DELTA_SNAPSHOT: u32 = 11;
+const DELTA_SNAPSHOT: u32 = 12;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -65,7 +67,7 @@ impl Downgrade {
         self.revision >= REVISION
     }
 
-    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 11+).
+    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 12+).
     pub(crate) fn supports_delta(&self) -> bool {
         self.revision >= DELTA_SNAPSHOT
     }
@@ -100,6 +102,9 @@ impl Downgrade {
                 }
                 if self.revision < RAIL_PANELS {
                     transcript.rail_panels.clear();
+                }
+                if self.revision < WORKTREE_RAIL_PANELS {
+                    transcript.worktree_rail_panels.clear();
                 }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
@@ -147,6 +152,7 @@ fn since(change: &Change) -> u32 {
         Change::Draft { .. } => DRAFTS,
         Change::Auth { .. } => AUTH,
         Change::RailPanelUpsert { .. } | Change::RailPanelRemove { .. } => RAIL_PANELS,
+        Change::WorktreeRailPanels { .. } => WORKTREE_RAIL_PANELS,
         _ => 0,
     }
 }

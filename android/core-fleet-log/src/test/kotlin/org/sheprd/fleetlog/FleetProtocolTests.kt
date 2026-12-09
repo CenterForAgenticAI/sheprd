@@ -176,4 +176,21 @@ class FleetProtocolTests {
         assertEquals("SSH refused", (hosts.hosts[2].state as HostState.Failed).reason)
         assertEquals("dev-99", (hosts.hosts[3].state as HostState.Paired).device)
     }
+
+    @Test
+    fun parsesFleetSyncAppliedWithAndWithoutCheckpoint() {
+        val plain = SheprdJson.decodeFromString(
+            FleetSyncApplied.serializer(),
+            """{"fleet":"f1","heads":["h1"],"ops":["op1"],"refused":0,"more":false}"""
+        )
+        assertNull(plain.checkpoint)
+        assertEquals(listOf("op1"), plain.ops)
+
+        val pruned = SheprdJson.decodeFromString(
+            FleetSyncApplied.serializer(),
+            """{"fleet":"f1","heads":["h2"],"ops":[],"refused":0,"more":true,"checkpoint":{"op":"cp-op","state":"cp-state"}}"""
+        )
+        assertEquals(FleetCheckpoint(op = "cp-op", state = "cp-state"), pruned.checkpoint)
+        assertTrue(pruned.more)
+    }
 }

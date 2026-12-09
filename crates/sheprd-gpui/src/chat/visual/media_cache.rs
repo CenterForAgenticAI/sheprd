@@ -169,7 +169,7 @@ pub(crate) fn lookup_cached(
         return Err(Error::MediaUnavailable);
     }
     if let Some(bytes) = cache.and_then(|cache| cache.get(media_id)) {
-        return decode_bytes(bytes, image_format(kind)).map(Output::Image);
+        return decode_bytes(bytes, image_format(kind), true).map(Output::Image);
     }
     Ok(Output::LazyMediaMiss {
         media_id: media_id.to_owned(),
@@ -193,7 +193,7 @@ pub(crate) fn decode_and_cache(
     if sha256_hex(&bytes) != media_id {
         return Err(Error::MediaMismatch);
     }
-    let drawn = decode_bytes(bytes.clone(), image_format(image.kind))?;
+    let drawn = decode_bytes(bytes.clone(), image_format(image.kind), true)?;
     if let Some(cache) = cache {
         cache.put(media_id, &bytes);
     }

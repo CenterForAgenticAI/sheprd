@@ -158,6 +158,14 @@ fun FleetOfferCard(
                 )
             }
 
+            status.step?.takeIf { status.busy }?.let { step ->
+                Text(
+                    text = step,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,

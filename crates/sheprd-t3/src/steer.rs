@@ -305,7 +305,9 @@ pub fn dispatch(
         | Command::SwitchAgent { .. }
         | Command::AddPullRequest { .. }
         | Command::UpsertRailPanel { .. }
-        | Command::RemoveRailPanel { .. } => {
+        | Command::RemoveRailPanel { .. }
+        | Command::UpsertWorktreeRailPanel { .. }
+        | Command::RemoveWorktreeRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
         Command::LoadHistory { .. } | Command::LoadMedia { .. } => {

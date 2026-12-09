@@ -143,6 +143,8 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 | `pr_check("ci_passed", { wait?, check?, timeout? })` | In a `for_each = "pr"` trigger, check the pass's pull request: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`. With `wait = "30m"` it asks GitHub again every 30 seconds while the answer is pending (checks running, mergeability unknown, no Greptile review of the commit yet); pending at the end counts as failed. It refreshes `{failed_checks}` and `{greptile_score}` for the steps after it |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent pane, herdr-core terminal, or native chat |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if it is dirty or has diverged |
+| `rail_panel { id, title, cwd?, badge?, pinned?, below_header?, body }` | Add or update a structured panel (progress bar, findings list, checklist, callout, actions, etc.) in the worktree's ACP chat right sidebar; `cwd` defaults to the current pass's worktree or repository |
+| `rail_remove(id, { cwd? })` | Remove a worktree-scoped right-sidebar panel by `id` |
 | `run("setup")`, `run("run")` | Run the setup or run script from `.herdr/worktree.toml` |
 | `sh("command")` | Run a shell command; the plan marks it as an arbitrary command |
 | `usage_check("claude", { window?, spare?, max_used? })` | Check an AI provider's plan usage on this host (below) |
@@ -292,6 +294,20 @@ Every command takes `--json`; errors are then `{"ok": false, "message": ...}`.
   logged; a timeout or `stop` ends the whole process group. `worktree`,
   `agent` and `notify` drive the host's Herdr (below); when a step needs it
   and it is not running, the daemon starts it.
+- While a run executes on a worktree (for example a `space`, `pane`, or
+  repository pass), `sheprd-automate` publishes a live step progress bar to
+  that worktree's ACP chat right sidebar and removes it once the run ends.
+  Scripts can also call `rail_panel { ... }` and `rail_remove(id)` directly
+  to publish custom progress bars or persistent panels (suppressing the
+  automatic progress bar for that pass), and any agent tab running in the
+  same worktree can add shared findings via `sheprd-rail` MCP (`scope =
+  "worktree"`) or `sheprd chat rail upsert --worktree`.
+- Each ACP chat right sidebar also includes an **Automations** section
+  showing runs attached to that tab/agent (such as runs started from the
+  composer's automations button or targeted at that pane, with live step
+  progress and Stop/Dismiss controls) alongside upcoming scheduled
+  automations that apply to the worktree or agent (sorted soonest first with
+  countdowns like `in 5 min` and a quick Run button).
 - Personal scripts have no fixed repository, so they cannot call `run(...)`
   (which executes `.herdr/worktree.toml`). When declared with `accepts`, each
   pass inherits the repository of its input item; without `accepts`, they can

@@ -216,7 +216,10 @@ fn copy_on_click(
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     cx.listener(move |this, _: &ClickEvent, _, cx| {
         cx.stop_propagation();
-        cx.write_to_clipboard(ClipboardItem::new_string(text.as_ref().to_owned()));
+        crate::window::clipboard::write::write_item(
+            ClipboardItem::new_string(text.as_ref().to_owned()),
+            cx,
+        );
         this.show_flash(Flash::success(copied.clone()), cx);
     })
 }

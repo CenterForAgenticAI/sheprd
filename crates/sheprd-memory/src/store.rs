@@ -620,7 +620,7 @@ fn user_version(connection: &Connection) -> rusqlite::Result<i64> {
 
 /// Enable WAL mode without failing on simultaneous first-open races, where
 /// SQLite returns `SQLITE_BUSY` immediately instead of waiting `busy_timeout`.
-fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn enable_wal(connection: &Connection) -> rusqlite::Result<()> {
     let deadline = Instant::now() + BUSY_TIMEOUT;
     loop {
         match connection.pragma_query_value::<String, _>(None, "journal_mode", |row| row.get(0)) {

@@ -117,6 +117,7 @@ fn imessage_prose_inherits_its_bubble_while_rich_surfaces_keep_theme_ink(cx: &mu
                             width: 1.,
                             height: 1.,
                             baseline: Some(1.),
+                            encoded: None,
                         };
                         assert!(visuals.finish(job.id, job.ticket, Ok(Output::Image(drawn))));
                     }

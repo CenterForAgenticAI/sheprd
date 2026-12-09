@@ -25,6 +25,10 @@ mod sign_in;
 mod steer;
 mod thread;
 mod watchdog;
+mod worktree_rail;
+
+pub(crate) use compact::entry_size;
+use compact::{change_size, entry_media};
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -334,6 +338,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// The pull requests the running turn created or pushed to.
     turn_pulls: pull_requests::TurnPulls,
     watchdog: watchdog::Watchdog,
+    /// Watches and updates host-side worktree-scoped right-sidebar panels.
+    worktree_rail: worktree_rail::Watcher,
 }
 
 impl<R: FnMut(Update)> Session<R> {
@@ -396,16 +402,15 @@ impl<R: FnMut(Update)> Session<R> {
         // notes whenever Antigravity is active.
         let direct = config.harness == Some(Agent::Antigravity);
         let may_annotate = !direct || config.choices.is_some();
-        let recall = if may_annotate {
-            config
-                .sheprd
-                .as_ref()
-                .and_then(|_| crate::context::Recall::open(&config.cwd))
+        let (recall, starts) = if may_annotate && config.sheprd.is_some() {
+            let new = config.load.is_none() && crate::context::unprompted(&transcript.entries);
+            crate::context::open_memory(&config.cwd, new)
         } else {
-            None
+            (None, None)
         };
         let mut context = Context::new(std::mem::take(&mut config.prompts), facts, told)
             .with_memory(config.sheprd.as_deref(), recall)
+            .with_starts(starts)
             .with_pull_requests(config.sheprd.as_deref().filter(|_| config.listens))
             .with_launch(
                 config
@@ -414,6 +419,7 @@ impl<R: FnMut(Update)> Session<R> {
                     .filter(|_| config.harness.is_some()),
             );
         context.set_direct(direct);
+        let worktree_rail = worktree_rail::Watcher::disabled(&config.cwd);
         Self {
             accepts: crate::files::Accepts::default(),
             acp_session: None,
@@ -468,6 +474,17 @@ impl<R: FnMut(Update)> Session<R> {
             turn: None,
             turn_pulls: pull_requests::TurnPulls::default(),
             watchdog: watchdog::Watchdog::default(),
+            worktree_rail,
+        }
+    }
+
+    /// Loads and watches worktree-scoped right-sidebar panels stored under `dir`.
+    pub(crate) fn keep_worktree_rail(&mut self, dir: PathBuf) {
+        let panels = self
+            .worktree_rail
+            .enable(dir, &self.config.cwd, std::time::Instant::now());
+        if panels != self.transcript.worktree_rail_panels {
+            self.emit(Change::WorktreeRailPanels { panels });
         }
     }
 
@@ -552,14 +569,20 @@ impl<R: FnMut(Update)> Session<R> {
             .into_iter()
             .chain(self.sign_in.next_tick())
             .chain(self.auth_poll_deadline())
+            .chain(self.worktree_rail.next_tick())
             .min()
     }
 
     /// Runs periodic session checks (such as the Antigravity silent-turn
-    /// watchdog) as of `now`.
+    /// watchdog and worktree rail panel sync) as of `now`.
     pub(crate) fn tick(&mut self, now: std::time::Instant) {
         self.poll_auth_runner();
         self.explain_sign_in(now);
+        if let Some(panels) = self.worktree_rail.poll(now)
+            && panels != self.transcript.worktree_rail_panels
+        {
+            self.emit(Change::WorktreeRailPanels { panels });
+        }
         let eligible = self.antigravity_quiet_after_reply();
         match self.watchdog.poll(now, eligible) {
             Some(watchdog::Action::Warn(after)) => {
@@ -865,77 +888,6 @@ pub(crate) fn keep_from(entries: &[sheprd_chat_protocol::Entry]) -> usize {
         drop += 1;
     }
     drop
-}
-
-/// Roughly how many bytes an entry adds to a snapshot.
-pub(crate) fn entry_size(entry: &sheprd_chat_protocol::Entry) -> usize {
-    use sheprd_chat_protocol::{EntryKind, ToolContent};
-    match &entry.kind {
-        EntryKind::Notice {
-            answers,
-            details,
-            text,
-            ..
-        } => {
-            text.len()
-                + details.as_ref().map_or(0, String::len)
-                + answers
-                    .iter()
-                    .map(|answer| answer.question.len() + answer.answer.len())
-                    .sum::<usize>()
-        }
-        EntryKind::Tool(tool) => {
-            tool.title.len()
-                + tool.locations.iter().map(String::len).sum::<usize>()
-                + tool
-                    .content
-                    .iter()
-                    .map(|content| match content {
-                        ToolContent::Text { text } => text.len(),
-                        ToolContent::Diff { new, old, path } => {
-                            new.len() + old.as_ref().map_or(0, String::len) + path.len()
-                        }
-                        ToolContent::Terminal { id } => id.len(),
-                        ToolContent::Image { .. } => 0,
-                    })
-                    .sum::<usize>()
-        }
-        EntryKind::Turn(_) => 32,
-        // What went ahead of the person's words travels with them.
-        EntryKind::User { text, note, .. } => text.len() + note.as_ref().map_or(0, String::len),
-        kind => kind.text().map_or(0, str::len),
-    }
-}
-
-/// The image data an entry adds to a snapshot, counted apart from its text.
-pub(crate) fn entry_media(entry: &sheprd_chat_protocol::Entry) -> usize {
-    use sheprd_chat_protocol::{EntryKind, ToolContent};
-    match &entry.kind {
-        EntryKind::Image { image, .. } => image.data.len(),
-        EntryKind::Tool(tool) => tool
-            .content
-            .iter()
-            .map(|content| match content {
-                ToolContent::Image { image } => image.data.len(),
-                _ => 0,
-            })
-            .sum(),
-        _ => 0,
-    }
-}
-
-/// Roughly how many bytes a logged change holds.
-fn change_size(change: &Change) -> usize {
-    match change {
-        Change::Push { entry } | Change::Replace { entry } => {
-            entry_size(entry) + entry_media(entry)
-        }
-        Change::Append { text, .. }
-        | Change::Draft {
-            draft: Draft { text, .. },
-        } => text.len(),
-        _ => 64,
-    }
 }
 
 #[cfg(test)]

@@ -61,7 +61,7 @@ impl SheprdWindow {
     pub(super) fn copy_notes(&mut self, tab: &Tab, cx: &mut Context<Self>) {
         let (_, notes) = self.notes_round(tab);
         self.with_notes_prompt(tab, notes, save_screenshots, cx, |this, text, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
             this.show_flash(Flash::success(fl!("browser-notes-copied")), cx);
         });
     }
@@ -120,7 +120,7 @@ impl SheprdWindow {
                 .deliver_from(origin.as_ref(), pane_id, text, Some(pending), cx)
                 .copy()
             {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
             }
         });
         self.mark_notes_sent(tab.id, &indexes, send, cx);

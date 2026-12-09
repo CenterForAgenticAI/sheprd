@@ -129,3 +129,16 @@ fn memory_index_takes_a_budget() {
     );
     assert!(memory(&["index", "--chars", "10"]).is_err());
 }
+
+#[test]
+fn memory_recent_takes_hours_and_limit() {
+    let recent = |hours, limit| ControlCommand::Memory(MemoryCommand::Recent { hours, limit });
+    assert_eq!(memory(&["recent"]).unwrap(), recent(6, 20));
+    assert_eq!(
+        memory(&["recent", "--hours", "2", "--limit", "5"]).unwrap(),
+        recent(2, 5)
+    );
+    assert!(memory(&["recent", "--hours", "0"]).is_err());
+    assert!(memory(&["recent", "--hours", "25"]).is_err());
+    assert!(memory(&["recent", "--all"]).is_err());
+}

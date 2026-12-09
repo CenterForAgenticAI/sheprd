@@ -157,6 +157,14 @@ fn remote_rich_document_link_never_opens_an_identically_named_local_file(cx: &mu
         cx.debug_bounds("chat-file-reveal").is_none(),
         "remote cards cannot reveal local files"
     );
+    assert!(
+        cx.debug_bounds("chat-file-download").is_none(),
+        "remote cards cannot download local files"
+    );
+    assert!(
+        cx.debug_bounds("chat-file-copy").is_none(),
+        "remote cards cannot copy local files"
+    );
 }
 
 mod attachments;

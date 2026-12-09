@@ -72,6 +72,9 @@ pub(crate) struct Home {
     /// which chats are using them; older servers leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) machines: Vec<super::machines::Machine>,
+    /// Active remote host displays and ADB-connected Android devices; older servers leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) displays: Vec<super::displays::Display>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -681,6 +684,7 @@ impl Home {
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
             machines: Vec::new(),
+            displays: Vec::new(),
             version: Some(version.to_owned()),
             workspaces,
         }

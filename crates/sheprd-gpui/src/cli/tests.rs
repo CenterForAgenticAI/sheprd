@@ -17,6 +17,7 @@ mod cloud_images;
 mod cloud_setup;
 mod control_commands;
 mod demo;
+mod display;
 mod fleet;
 mod host_pause_tag;
 mod language;

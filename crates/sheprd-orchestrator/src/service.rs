@@ -131,10 +131,12 @@ enum Command {
     Act(Action),
     /// An action finished: read the database again, and sync when it changed
     /// a source. `repaired` is a source it fixed, read again without waiting
-    /// out its last failure's backoff.
+    /// out its last failure's backoff. `refresh_branches` reads local branches
+    /// again so a retry sees a branch a failed or finished dispatch left.
     Acted {
         resync: bool,
         repaired: Option<SourceKey>,
+        refresh_branches: bool,
     },
     /// Look up a pull request's status, checks, and merge state by number.
     LoadPullRequest(u64),
@@ -171,6 +173,8 @@ pub struct PullRequestLookup {
 #[derive(Clone, Debug)]
 pub struct Notice {
     pub outcome: std::result::Result<crate::actions::Done, Arc<Error>>,
+    /// Whether this notice settles a pending [`Action::Dispatch`].
+    pub dispatch: bool,
 }
 
 /// How one source is doing.
@@ -463,15 +467,25 @@ impl Worker {
                     }
                     self.publish();
                 }
-                Ok(Command::Acted { resync, repaired }) => {
+                Ok(Command::Acted {
+                    resync,
+                    repaired,
+                    refresh_branches,
+                }) => {
                     if let Some(key) = repaired {
                         self.repaired(&key);
+                    }
+                    if refresh_branches {
+                        self.branches_fresh = false;
                     }
                     if resync {
                         let token = self.request.token.clone();
                         self.sync(token.as_ref());
                     } else {
-                        self.reload_if_changed();
+                        let branches_changed = refresh_branches && self.refresh_branches();
+                        if !self.reload_if_changed() && branches_changed {
+                            self.publish();
+                        }
                     }
                 }
                 Err(RecvTimeoutError::Timeout) if Instant::now() >= next_sync => {
@@ -516,8 +530,9 @@ impl Worker {
 
     /// Starts `action` on a thread of its own, at most [`MAX_ACTIONS`] at once.
     fn act(&mut self, action: Action) {
+        let is_dispatch = matches!(action, Action::Dispatch(_));
         let Some(site) = self.site.clone() else {
-            self.notice(Err(Arc::new(Error::NotARepository)));
+            self.notice(Err(Arc::new(Error::NotARepository)), is_dispatch);
             return;
         };
         if self.snapshot.access != Some(Access::ReadWrite) {
@@ -525,15 +540,18 @@ impl Worker {
                 Some(Access::ReadOnly { found }) => found,
                 _ => 0,
             };
-            self.notice(Err(Arc::new(Error::NewerSchema {
-                found,
-                known: super::SCHEMA_VERSION,
-            })));
+            self.notice(
+                Err(Arc::new(Error::NewerSchema {
+                    found,
+                    known: super::SCHEMA_VERSION,
+                })),
+                is_dispatch,
+            );
             return;
         }
         if self.actions.fetch_add(1, Ordering::SeqCst) >= MAX_ACTIONS {
             self.actions.fetch_sub(1, Ordering::SeqCst);
-            self.notice(Err(Arc::new(Error::Busy)));
+            self.notice(Err(Arc::new(Error::Busy)), is_dispatch);
             return;
         }
         let resync = action.changes_items();
@@ -560,10 +578,15 @@ impl Worker {
                 &notices,
                 Notice {
                     outcome: outcome.map_err(Arc::new),
+                    dispatch: is_dispatch,
                 },
             );
             actions.fetch_sub(1, Ordering::SeqCst);
-            let _ = commands.try_send(Command::Acted { resync, repaired });
+            let _ = commands.try_send(Command::Acted {
+                resync,
+                repaired,
+                refresh_branches: is_dispatch,
+            });
             // A chat reads its prompt from its brief and is no terminal
             // agent to type it to again.
             if let (Some(run), Action::Dispatch(request)) = (started, &action)
@@ -575,17 +598,19 @@ impl Worker {
                     &notices,
                     Notice {
                         outcome: Err(Arc::new(error)),
+                        dispatch: false,
                     },
                 );
                 let _ = commands.try_send(Command::Acted {
                     resync: false,
                     repaired: None,
+                    refresh_branches: false,
                 });
             }
         });
         if let Err(error) = spawned {
             self.actions.fetch_sub(1, Ordering::SeqCst);
-            self.notice(Err(Arc::new(Error::Worker(error))));
+            self.notice(Err(Arc::new(Error::Worker(error))), is_dispatch);
         }
     }
 
@@ -621,8 +646,12 @@ impl Worker {
         self.publish();
     }
 
-    fn notice(&self, outcome: std::result::Result<crate::actions::Done, Arc<Error>>) {
-        push(&self.notices, Notice { outcome });
+    fn notice(
+        &self,
+        outcome: std::result::Result<crate::actions::Done, Arc<Error>>,
+        dispatch: bool,
+    ) {
+        push(&self.notices, Notice { outcome, dispatch });
     }
 
     fn cancelled(&self) -> bool {
@@ -832,9 +861,9 @@ impl Worker {
         Ok(())
     }
 
-    fn reload_if_changed(&mut self) {
+    fn reload_if_changed(&mut self) -> bool {
         let Some(store) = &self.store else {
-            return;
+            return false;
         };
         let changed = match store.data_version() {
             Ok(version) => Some(version) != self.data_version,
@@ -846,6 +875,7 @@ impl Worker {
             }
             self.publish();
         }
+        changed
     }
 }
 
