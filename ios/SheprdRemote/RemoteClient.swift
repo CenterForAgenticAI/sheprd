@@ -76,6 +76,22 @@ final class PinnedTrust: NSObject, URLSessionTaskDelegate, Sendable {
         _ session: URLSession,
         didReceive challenge: URLAuthenticationChallenge
     ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    /// `URLSession.bytes(for:)` uses an internal task delegate that dispatches
+    /// server-trust challenges only to the task-level method, bypassing
+    /// session-level `didReceive:`. Answering both keeps streaming requests
+    /// (such as served browser pages) pinned to the computer's CA.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        didReceive challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        respond(to: challenge)
+    }
+
+    private func respond(to challenge: URLAuthenticationChallenge) -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust
         else { return (.performDefaultHandling, nil) }
