@@ -188,10 +188,17 @@ struct UsageScreen: View {
         if let trigger = combinedTrigger {
             if !store.combinedSettled(range, online: trigger.online) || store.combinedLoading(range, devices: devices) {
                 readingCard("Finding which computer counts this machine…")
-            } else if trigger.online.contains(where: {
+            } else if devices.allSatisfy({
                 store.entries[UsageSummaryStore.Key(device: $0, range: range, host: nil)]?.summary != nil
             }) {
                 message("No token usage on this machine in the last \(range.rawValue).", symbol: "chart.bar")
+            } else if trigger.online.contains(where: {
+                store.entries[UsageSummaryStore.Key(device: $0, range: range, host: nil)]?.summary != nil
+            }) {
+                message(
+                    "This machine's usage is unknown: no computer read lists it, and others are offline or could not be read.",
+                    symbol: "exclamationmark.triangle.fill"
+                )
             } else {
                 message("No computer could be read. Pull to refresh.", symbol: "exclamationmark.triangle.fill")
             }

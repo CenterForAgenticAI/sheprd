@@ -247,11 +247,13 @@ private fun UsageActivityContent(fleet: FleetController, metric: UsageMetric, ra
             if (findingOwner) {
                 // No computer's summary of this range lists the machine yet:
                 // still reading, idle in the range, or unreadable.
-                val anyRead = onlineDevices.any { entries[UsageActivityKey(it, range, null)]?.summary != null }
+                fun read(device: String) = entries[UsageActivityKey(device, range, null)]?.summary != null
                 val (text, warning) = when {
                     onlineDevices.isEmpty() -> "Offline — usage shows when a computer is back online." to false
                     combinedLoading -> "Finding which computer counts this machine…" to false
-                    anyRead -> "No token usage on this machine in the last ${range.label}." to false
+                    devices.all(::read) -> "No token usage on this machine in the last ${range.label}." to false
+                    onlineDevices.any(::read) ->
+                        "This machine's usage is unknown: no computer read lists it, and others are offline or could not be read." to true
                     else -> "No computer could be read. Pull to refresh." to true
                 }
                 item(key = "notice") {
