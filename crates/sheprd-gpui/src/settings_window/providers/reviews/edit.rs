@@ -80,11 +80,22 @@ impl SettingsWindow {
             "settings-providers-reviews-saved",
             service = service.display_name().to_owned()
         );
+        let moved = self
+            .selected_review_service()
+            .is_some_and(|saved| saved.resolved_api_url().ok() != service.resolved_api_url().ok());
+        let id = service.id.clone();
         let mut reviews = self.config.reviews.clone();
         if let Some(slot) = reviews.services.iter_mut().find(|s| s.id == service.id) {
             *slot = service;
         }
-        self.save_review_services(reviews, None, message, cx);
+        if moved {
+            // A token issued by the old server must not reach the new one.
+            self.providers.reviews.source = None;
+            self.providers.reviews.identity = None;
+            self.forget_then_save(id.clone(), reviews, Some(id), message, cx);
+        } else {
+            self.save_review_services(reviews, None, message, cx);
+        }
     }
 
     /// Turns service `id` on or off, keeping the editor's unsaved fields
@@ -131,26 +142,57 @@ impl SettingsWindow {
         let mut reviews = self.config.reviews.clone();
         reviews.services.retain(|s| s.id != service.id);
         let next = reviews.services.first().map(|s| s.id.clone());
-        let store = select_store(reviews.allow_plaintext_credentials);
-        let id = service.id.clone();
-        // The credential goes whether or not the list saves: a removed
-        // service must not leave a token behind.
-        cx.background_executor()
-            .spawn(async move {
-                if let Ok(dir) = credential_dir()
-                    && let Err(error) = save(store, &dir, &id, None)
-                {
-                    tracing::debug!(category = "reviews", %error, "Removed service's credential stayed");
-                }
-            })
-            .detach();
-        self.providers.reviews.selected = next.clone();
-        self.providers.reviews.reset_status();
         let message = fl!(
             "settings-providers-reviews-removed",
             service = service.display_name().to_owned()
         );
-        self.save_review_services(reviews, next, message, cx);
+        self.forget_then_save(service.id, reviews, next, message, cx);
+    }
+
+    /// Deletes service `id`'s credential, then saves `reviews`. A deletion
+    /// that fails stops the save, so a later service reusing the id, or a
+    /// changed URL, never inherits the old token.
+    fn forget_then_save(
+        &mut self,
+        id: String,
+        reviews: ReviewsConfig,
+        select: Option<String>,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.providers.reviews.saving {
+            return;
+        }
+        let store = select_store(reviews.allow_plaintext_credentials);
+        self.providers.reviews.saving = true;
+        self.providers.reviews.error = None;
+        self.providers.reviews.message = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let forgotten = cx
+                .background_executor()
+                .spawn(async move {
+                    let dir = credential_dir()?;
+                    save(store, &dir, &id, None).map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.providers.reviews.saving = false;
+                match forgotten {
+                    Ok(()) => {
+                        if select != this.providers.reviews.selected {
+                            this.providers.reviews.reset_status();
+                        }
+                        this.save_review_services(reviews, select, message, cx);
+                    }
+                    Err(error) => {
+                        this.providers.reviews.error = Some(error);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// Copies a prompt that has an agent build a review service with the

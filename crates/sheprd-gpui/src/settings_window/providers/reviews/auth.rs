@@ -12,9 +12,13 @@ use sheprd_review::{
 };
 use std::sync::atomic::Ordering;
 
-/// Fills a fresh credential's identity from `get_me`, returning the
-/// organizations the account can reach. A failed lookup keeps the credential.
+/// Binds a fresh credential to the service's API URL and fills its identity
+/// from `get_me`, returning the organizations the account can reach. A
+/// failed lookup keeps the credential.
 fn identify(service: &ServiceConfig, cred: &mut SavedCredential) -> Vec<Organization> {
+    if let Ok(url) = service.resolved_api_url() {
+        cred.bind(url);
+    }
     let Ok(mut client) = Client::from_credential(service, cred) else {
         return Vec::new();
     };
@@ -168,6 +172,7 @@ impl SettingsWindow {
                         token,
                         organization: None,
                         label: None,
+                        api_url: None,
                     };
                     let orgs = identify(&service, &mut cred);
                     let dir = credential_dir().map_err(sheprd_review::Error::OAuth)?;

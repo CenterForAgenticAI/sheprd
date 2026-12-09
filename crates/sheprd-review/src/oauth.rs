@@ -255,6 +255,7 @@ pub fn refresh(credential: &SavedCredential, custom_server: bool) -> Result<Save
         token_endpoint: Some(token_endpoint),
         tenant,
         email,
+        api_url,
         ..
     } = credential
     else {
@@ -292,6 +293,7 @@ pub fn refresh(credential: &SavedCredential, custom_server: bool) -> Result<Save
         token_endpoint: Some(endpoint),
         tenant: tenant.clone(),
         email: email.clone(),
+        api_url: api_url.clone(),
     })
 }
 
@@ -374,6 +376,7 @@ fn exchange_code(
         token_endpoint: Some(token_endpoint.to_owned()),
         tenant: None,
         email: None,
+        api_url: None,
     })
 }
 

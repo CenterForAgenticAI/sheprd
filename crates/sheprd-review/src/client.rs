@@ -158,8 +158,13 @@ impl std::fmt::Debug for Client {
 
 impl Client {
     /// Creates a client from a [`ServiceConfig`] and a [`SavedCredential`].
+    /// A credential bound to another API URL is refused, so a token is
+    /// never sent to a server it was not issued for.
     pub fn from_credential(config: &ServiceConfig, credential: &SavedCredential) -> Result<Self> {
         let api_url = config.resolved_api_url()?;
+        if credential.api_url().is_some_and(|bound| bound != api_url) {
+            return Err(Error::CredentialForOtherServer);
+        }
         let tenant = match credential {
             // API keys are bound to a single org; Greptile ignores tenant headers for them.
             SavedCredential::ApiKey { .. } => None,

@@ -66,6 +66,10 @@ pub enum SavedCredential {
         organization: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
+        /// The API URL this credential was issued for; a service whose URL
+        /// differs refuses it. Absent on credentials saved before binding.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api_url: Option<String>,
     },
     OAuth {
         #[serde(serialize_with = "serialize_secret")]
@@ -86,6 +90,10 @@ pub enum SavedCredential {
         tenant: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         email: Option<String>,
+        /// The API URL this credential was issued for; a service whose URL
+        /// differs refuses it. Absent on credentials saved before binding.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api_url: Option<String>,
     },
 }
 
@@ -144,6 +152,21 @@ impl SavedCredential {
         match self {
             Self::ApiKey { token, .. } => token,
             Self::OAuth { access_token, .. } => access_token,
+        }
+    }
+
+    /// The API URL this credential is bound to, when bound.
+    pub fn api_url(&self) -> Option<&str> {
+        match self {
+            Self::ApiKey { api_url, .. } | Self::OAuth { api_url, .. } => api_url.as_deref(),
+        }
+    }
+
+    /// Binds this credential to `url` (normalized), so it is never sent to
+    /// a server at another address.
+    pub fn bind(&mut self, url: String) {
+        match self {
+            Self::ApiKey { api_url, .. } | Self::OAuth { api_url, .. } => *api_url = Some(url),
         }
     }
 
@@ -433,6 +456,7 @@ pub fn resolve_with_env(
                 token,
                 organization: None,
                 label: Some(ENV_API_KEY.to_owned()),
+                api_url: None,
             },
         }));
     }

@@ -310,6 +310,7 @@ fn mcp_client_fetches_account_pr_reviews_and_security_findings() {
         token: SecretString::from("grp_test_token".to_owned()),
         organization: None,
         label: None,
+        api_url: None,
     };
     let mut client = Client::from_credential(&config, &cred).unwrap();
     let me = client.get_me().unwrap();
@@ -390,6 +391,7 @@ fn chat_insights_flag_failed_finding_reads_as_incomplete() {
         token: SecretString::from("grp_test_token".to_owned()),
         organization: None,
         label: None,
+        api_url: None,
     };
     let mut client = Client::from_credential(&config, &cred).unwrap();
     let pr = PullRequestTarget {
@@ -688,6 +690,7 @@ fn server_error_messages_are_cleaned_and_capped_for_display() {
         token: SecretString::from("grp_test_token".to_owned()),
         organization: None,
         label: None,
+        api_url: None,
     };
     let mut client = Client::from_credential(&config, &cred).unwrap();
     let Err(Error::Mcp { message, .. }) = client.get_me() else {

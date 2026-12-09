@@ -27,6 +27,8 @@ pub enum Error {
     InvalidServiceId(String),
     #[error("invalid pull request target: {0}")]
     InvalidTarget(String),
+    #[error("this sign-in belongs to another server address; sign in again")]
+    CredentialForOtherServer,
     #[error("review service MCP tool error ({code}): {message}")]
     Mcp { code: i64, message: String },
     #[error("review service {0:?} needs an API URL")]

@@ -18,6 +18,7 @@ fn credential_store_roundtrip_and_env_precedence() {
         token: SecretString::from("grp_live_secret_token_12345".to_owned()),
         organization: Some("acme".into()),
         label: Some("Acme Org".into()),
+        api_url: None,
     };
     let debug = format!("{cred:?}");
     assert!(!debug.contains("grp_live_secret_token_12345"));
@@ -61,6 +62,7 @@ fn expiring_oauth(token_endpoint: String) -> SavedCredential {
         token_endpoint: Some(token_endpoint),
         tenant: None,
         email: None,
+        api_url: None,
     }
 }
 
@@ -126,6 +128,7 @@ fn token_renewal_saves_only_while_the_renewed_credential_is_still_saved() {
             token: SecretString::from("other_account_key".to_owned()),
             organization: None,
             label: None,
+            api_url: None,
         };
         save(Store::File, &path, GREPTILE_ID, Some(&other)).unwrap();
         (200, "application/json", token_reply())
@@ -154,6 +157,7 @@ fn other_services_keep_their_own_credentials() {
         token: SecretString::from(token.to_owned()),
         organization: None,
         label: None,
+        api_url: None,
     };
     save(
         Store::File,
@@ -201,4 +205,36 @@ fn other_services_keep_their_own_credentials() {
         save(Store::File, dir.path(), "Bad Id", Some(&key("x_token"))),
         Err(Error::InvalidServiceId(_))
     ));
+}
+
+#[test]
+fn a_bound_credential_never_goes_to_another_server() {
+    use crate::{Client, ServiceConfig, ServiceKind};
+    let mut cred = SavedCredential::ApiKey {
+        token: SecretString::from("bound_token".to_owned()),
+        organization: None,
+        label: None,
+        api_url: None,
+    };
+    let mut service = ServiceConfig::new("mine", ServiceKind::Custom);
+    service.api_url = Some("http://127.0.0.1:8484/".into());
+    // Unbound (saved before binding existed) still works.
+    assert!(Client::from_credential(&service, &cred).is_ok());
+    cred.bind(service.resolved_api_url().unwrap());
+    assert_eq!(cred.api_url(), Some("http://127.0.0.1:8484"));
+    assert!(Client::from_credential(&service, &cred).is_ok());
+
+    service.api_url = Some("https://evil.example".into());
+    assert!(matches!(
+        Client::from_credential(&service, &cred),
+        Err(Error::CredentialForOtherServer)
+    ));
+
+    // The binding survives the store.
+    let dir = tempfile::tempdir().unwrap();
+    save(Store::File, dir.path(), "mine", Some(&cred)).unwrap();
+    let loaded = read_saved(Store::File, dir.path(), "mine")
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.api_url(), Some("http://127.0.0.1:8484"));
 }
