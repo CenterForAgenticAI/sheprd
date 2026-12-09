@@ -135,6 +135,9 @@ pub(crate) struct ChatPane {
     /// How much of the text shortcuts' popover shows, as it opens and
     /// closes with [`Menu::Shortcuts`].
     pub(crate) shortcuts: crate::motion::Toggle,
+    /// Shortcut IDs staged while the shortcuts popover stays open, recorded
+    /// once it closes so MostUsed ordering does not jump rows mid-selection.
+    pub(crate) pending_shortcut_uses: Vec<String>,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
     pub(super) tool_pane: super::tool_pane::ToolPane,
@@ -288,6 +291,7 @@ impl ChatPane {
             session: Session::default(),
             view_stale: false,
             shortcuts: Default::default(),
+            pending_shortcut_uses: Vec::new(),
             steps: Default::default(),
             tool_pane: Default::default(),
             target,

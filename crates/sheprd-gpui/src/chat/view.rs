@@ -707,9 +707,13 @@ impl SheprdWindow {
         if let Some(pane) = self.chats.pane_mut(pane_id)
             && pane.menu.is_some()
         {
+            let closing_shortcuts = pane.menu == Some(super::chats::Menu::Shortcuts);
             pane.menu = None;
             pane.menu_search = None;
             pane.shortcuts.set(false, crate::motion::now(), false);
+            if closing_shortcuts {
+                self.flush_chat_shortcut_uses(pane_id, cx);
+            }
             cx.notify();
         }
     }

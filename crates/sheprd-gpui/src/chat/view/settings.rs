@@ -201,6 +201,7 @@ impl SheprdWindow {
             Menu::Shortcuts | Menu::Resume => true,
             Menu::Agent | Menu::Modes | Menu::Settings | Menu::Automations => false,
         };
+        let was_shortcuts = pane.menu == Some(Menu::Shortcuts);
         let shortcuts = opening && menu == Menu::Shortcuts;
         let resume = menu == Menu::Resume;
         // The shortcuts' popover keeps its field while it fades out.
@@ -241,6 +242,9 @@ impl SheprdWindow {
         if let Some(focus) = focus {
             window.focus(&focus, cx);
         }
+        if was_shortcuts && !shortcuts {
+            self.flush_chat_shortcut_uses(pane_id, cx);
+        }
         cx.notify();
     }
 
@@ -265,6 +269,16 @@ impl SheprdWindow {
             .as_ref()
             .is_some_and(|input| input.read(cx).text().is_empty());
         if menu == Menu::Resume && emptied {
+            return;
+        }
+        // Staging shortcuts into the composer keeps the shortcuts popover open
+        // while its search field holds focus.
+        if menu == Menu::Shortcuts
+            && pane
+                .composer
+                .as_ref()
+                .is_none_or(|input| !input.read(cx).focus.is_focused(window))
+        {
             return;
         }
         self.toggle_chat_menu(pane_id, menu, window, cx);

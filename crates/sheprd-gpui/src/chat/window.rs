@@ -928,7 +928,16 @@ impl SheprdWindow {
             Ok(_) => {
                 pane.error = None;
                 pane.attachments.clear();
+                let used = (pane.menu == Some(chats::Menu::Shortcuts)).then(|| {
+                    pane.menu = None;
+                    pane.menu_search = None;
+                    pane.shortcuts.set(false, crate::motion::now(), false);
+                    std::mem::take(&mut pane.pending_shortcut_uses)
+                });
                 input.update(cx, |input, cx| input.clear(cx));
+                if let Some(used) = used {
+                    crate::text_shortcuts::Store::record_uses(cx, &used);
+                }
             }
             Err(error) => pane.error = Some(error.localize()),
         }
