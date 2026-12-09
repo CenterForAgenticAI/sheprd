@@ -114,7 +114,7 @@ enum class SettingsPage(val title: String) {
     FLEET("Fleet"),
     RELAYS("Relays"),
     GITHUB("GitHub"),
-    PROVIDERS("LLM Providers"),
+    PROVIDERS("Usage"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
     PROMPTS("Prompts"),
@@ -322,7 +322,7 @@ fun SettingsScreen(
                     onUpdate = ::update,
                 )
 
-                SettingsPage.PROVIDERS -> ProvidersUsagePage(
+                SettingsPage.PROVIDERS -> UsagePage(
                     fleet = fleet,
                 )
 
@@ -500,12 +500,12 @@ private fun SettingsHubPage(
                 val providersSubtitle = when {
                     providersSummary.connected == 1 -> "1 connected"
                     providersSummary.connected > 1 -> "${providersSummary.connected} connected"
-                    else -> "Connected plan limits"
+                    else -> "Cost, tokens, and plan limits"
                 }
                 SettingsNavRow(
                     icon = Icons.Rounded.DataUsage,
                     tint = SettingsAccents.GitHub,
-                    title = "LLM Providers",
+                    title = "Usage",
                     subtitle = providersSubtitle,
                     badgeText = if (providersSummary.overusing > 0) "${providersSummary.overusing} overusing" else null,
                     badgeColor = SettingsAccents.Warning,

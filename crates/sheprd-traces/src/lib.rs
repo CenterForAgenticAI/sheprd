@@ -26,6 +26,7 @@ mod store;
 pub mod sync;
 #[cfg(test)]
 mod tests;
+pub mod usage;
 mod watch;
 mod writer;
 
