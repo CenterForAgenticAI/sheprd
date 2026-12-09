@@ -32,7 +32,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -238,8 +237,14 @@ private fun IssueWorktreeFormContent(
         available.firstOrNull { it.id == selectedDevice } ?: available.firstOrNull()
     }
 
+    // Starts from the person's synced template (Settings › Prompts) so a new agent knows its task.
     val seededPrompt = remember(worktrees, issueUrl) {
-        IssueWorktrees.seedPrompt(worktrees.number, worktrees.repository, issueUrl)
+        IssueWorktrees.issuePrompt(
+            worktrees.number,
+            worktrees.repository,
+            issueUrl,
+            template = fleet.settings.value.shortcuts.issuePromptTemplate,
+        )
     }
 
     var branch by remember(worktrees) { mutableStateOf(worktrees.defaultBranch) }
@@ -248,8 +253,7 @@ private fun IssueWorktreeFormContent(
     var supportsShell by remember { mutableStateOf(false) }
     var openMode by remember { mutableStateOf(WorktreeOpenMode.CHAT) }
     var selectedAgent by remember { mutableStateOf("claude") }
-    var includeIssue by remember { mutableStateOf(false) }
-    var prompt by remember { mutableStateOf("") }
+    var prompt by remember(seededPrompt) { mutableStateOf(seededPrompt) }
     var creating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -372,38 +376,13 @@ private fun IssueWorktreeFormContent(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text("Include issue #${worktrees.number}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        if (includeIssue) {
-                            Text(
-                                "Includes only the issue number and link, not its body.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Switch(
-                        checked = includeIssue,
-                        onCheckedChange = { checked ->
-                            includeIssue = checked
-                            if (checked) {
-                                if (prompt.isBlank()) prompt = seededPrompt
-                            } else if (prompt == seededPrompt) {
-                                prompt = ""
-                            }
-                        },
-                    )
-                }
-
                 OutlinedTextField(
                     value = prompt,
                     onValueChange = { prompt = it },
-                    label = { Text("First prompt (optional)") },
+                    label = { Text("First prompt") },
+                    supportingText = {
+                        Text("From your issue prompt in Settings › Prompts. It holds only the issue number, repository, and link, never its text.")
+                    },
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),

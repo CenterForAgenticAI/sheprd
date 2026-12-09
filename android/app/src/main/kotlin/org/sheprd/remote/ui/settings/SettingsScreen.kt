@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -98,6 +99,7 @@ enum class SettingsPage(val title: String) {
     PROVIDERS("LLM Providers"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
+    PROMPTS("Prompts"),
     VOICE("Voice"),
     TERMINAL_KEYS("Terminal Keys"),
     SOUNDS("Sounds & Haptics"),
@@ -265,6 +267,11 @@ fun SettingsScreen(
                 )
 
                 SettingsPage.CHATS -> ChatsSettingsPage(
+                    settings = settings,
+                    onUpdate = ::update,
+                )
+
+                SettingsPage.PROMPTS -> PromptsSettingsPage(
                     settings = settings,
                     onUpdate = ::update,
                 )
@@ -451,6 +458,14 @@ private fun SettingsHubPage(
                     subtitle = SettingsFormatting.chatsSummary(settings),
                     position = SettingsItemPosition.MIDDLE,
                     onClick = { onNavigate(SettingsPage.CHATS) },
+                )
+                SettingsNavRow(
+                    icon = Icons.Rounded.EditNote,
+                    tint = SettingsAccents.Chats,
+                    title = "Prompts",
+                    subtitle = if (settings.shortcuts.hasCustomIssuePrompt) "Custom issue prompt" else "Default issue prompt",
+                    position = SettingsItemPosition.MIDDLE,
+                    onClick = { onNavigate(SettingsPage.PROMPTS) },
                 )
                 SettingsNavRow(
                     icon = Icons.Rounded.GraphicEq,
