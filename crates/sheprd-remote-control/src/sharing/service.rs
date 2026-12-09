@@ -4,26 +4,25 @@
 //! No route starts on daemon boot; shares are created only after explicit owner
 //! confirmation over the private local control socket.
 
+#[cfg(test)]
+use crate::sharing::card;
 use crate::{
     control::sharing::{
-        CardImage, PreviewEntry, PreviewRole, ShareCard, ShareCreated, ShareHistory, ShareLink,
-        SharePreview, ShareSource, ShareSummary,
+        ShareCard, ShareCreated, ShareHistory, ShareLink, ShareMode, SharePreview, ShareSource,
+        ShareSummary,
     },
     hub::{Chat, Event, Hub},
     relay::Relays,
     sharing::{
-        Content, Error, GrantId, History, MAX_LIFETIME, Result, ShareId, card,
+        Content, Error, GrantId, History, MAX_LIFETIME, Result, ShareId,
         gateway::{Publish, Route},
-        link,
-        projection::{self, Projection},
-        remote,
+        link, remote, static_share,
         worker::{Feed, Owner, Snapshot},
     },
     web::now_ms,
 };
-use base64::Engine as _;
 use secrecy::ExposeSecret;
-use sheprd_chat_protocol::{EndpointId, EntryKind, ToolContent, Transcript, sharing::Update};
+use sheprd_chat_protocol::{EndpointId, Transcript};
 use sheprd_relay::{Endpoint, client, wire::MAX_INVITATION_SECS};
 use std::{
     collections::BTreeMap,
@@ -36,8 +35,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-const MAX_PREVIEW_ENTRIES: usize = 32;
-const MAX_PREVIEW_CHARS: usize = 240;
+pub(crate) use preview::project_preview;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ServiceError {
@@ -49,6 +47,10 @@ pub(crate) enum ServiceError {
     NoRelays,
     #[error("no active share matches that identifier")]
     UnknownShare,
+    #[error("this relay does not support static session snapshots")]
+    StaticUnsupported,
+    #[error("this conversation has no shareable messages yet")]
+    EmptySnapshot,
     #[error("could not attach to the remote chat: {0}")]
     RemoteAttach(String),
     #[error(transparent)]
@@ -100,6 +102,7 @@ impl LiveShare {
         ShareSummary {
             share: share.0,
             pane: self.pane.clone(),
+            mode: ShareMode::Live,
             history: self.history,
             include_tools: self.include_tools,
             created_ms: self.created_ms,
@@ -115,6 +118,7 @@ impl LiveShare {
 pub(crate) struct CreateRequest<'a> {
     pub(crate) pane: &'a str,
     pub(crate) endpoint: Option<&'a EndpointId>,
+    pub(crate) mode: ShareMode,
     pub(crate) history: ShareHistory,
     pub(crate) include_tools: bool,
     pub(crate) card: ShareCard,
@@ -132,11 +136,14 @@ pub(crate) struct Support {
     pub(crate) invitations: bool,
     /// Link-preview cards.
     pub(crate) cards: bool,
+    /// Static snapshot maximum lifetime in seconds (`None` when unsupported).
+    pub(crate) static_max_secs: Option<u32>,
 }
 
 /// What a guest of a share would see, and the card its link would show.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Policy {
+    pub(crate) mode: ShareMode,
     pub(crate) history: ShareHistory,
     pub(crate) include_tools: bool,
     pub(crate) card: ShareCard,
@@ -145,6 +152,7 @@ pub(crate) struct Policy {
 pub(crate) struct Service {
     owner: Owner,
     live: Mutex<BTreeMap<ShareId, LiveShare>>,
+    static_shares: Mutex<static_share::StaticStore>,
     approved: approved::Approved,
 }
 
@@ -170,14 +178,16 @@ impl Service {
     /// Opens the persistent sharing store in `directory` (durably closing any
     /// shares from prior runs) and starts its bounded serial worker. Blocking.
     pub(crate) fn open(directory: &Path) -> Result<Self> {
+        let static_shares = static_share::StaticStore::open(directory, now_ms());
         Ok(Self {
             owner: Owner::open(directory)?,
             live: Mutex::new(BTreeMap::new()),
+            static_shares: Mutex::new(static_shares),
             approved: approved::Approved::default(),
         })
     }
 
-    /// Non-secret summaries of currently active shares.
+    /// Non-secret summaries of currently active live and static shares.
     pub(crate) fn list(&self) -> Vec<ShareSummary> {
         let now = now_ms();
         let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
@@ -192,9 +202,18 @@ impl Service {
             }
         }
         let watching = self.owner.watching();
-        live.iter()
+        let mut summaries: Vec<ShareSummary> = live
+            .iter()
             .map(|(id, entry)| entry.summary(*id, watching.get(id).copied().unwrap_or(0)))
-            .collect()
+            .collect();
+        drop(live);
+        summaries.extend(
+            self.static_shares
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .list(now),
+        );
+        summaries
     }
 
     /// Each pane shared now, with how many guests read it, for the daemon's
@@ -303,6 +322,38 @@ impl Service {
         let token_bytes = token
             .as_ref()
             .map_or(&[][..], |token| token.expose().as_bytes());
+        let approved_card = request
+            .card_token
+            .filter(|_| request.card != ShareCard::None)
+            .and_then(|token| self.approved.take(token, request.pane, request.card));
+        if request.mode == ShareMode::Static {
+            let (transcript, cursor) = chat.base();
+            close_remote(remote_chat);
+            if cursor.is_none() {
+                return Err(ServiceError::NotReady);
+            }
+            let (connection, info) = client::reach_share(&relay, relays.pin(&relay)).await?;
+            relays.set_static_max(&relay, info.static_share_max_secs);
+            let support = Support {
+                invitations: info.invitations,
+                cards: info.cards,
+                static_max_secs: info.static_share_max_secs,
+            };
+            return self
+                .create_static_with(
+                    request.pane,
+                    &transcript,
+                    &relay,
+                    connection,
+                    support,
+                    token_bytes,
+                    request.include_tools,
+                    request.card,
+                    approved_card,
+                    request.lifetime,
+                )
+                .await;
+        }
         let (feed, feed_task) = feed_from_chat(endpoint_id, chat);
         if feed.borrow().is_none() {
             feed_task.abort();
@@ -317,6 +368,7 @@ impl Service {
                 return Err(ServiceError::Relay(error));
             }
         };
+        relays.set_static_max(&relay, info.static_share_max_secs);
         self.create_with_chat(
             request.pane,
             feed,
@@ -327,20 +379,117 @@ impl Service {
             Support {
                 invitations: info.invitations,
                 cards: info.cards,
+                static_max_secs: info.static_share_max_secs,
             },
             token_bytes,
             Policy {
+                mode: ShareMode::Live,
                 history: request.history,
                 include_tools: request.include_tools,
                 card: request.card,
             },
-            request
-                .card_token
-                .filter(|_| request.card != ShareCard::None)
-                .and_then(|token| self.approved.take(token, request.pane, request.card)),
+            approved_card,
             request.lifetime,
         )
         .await
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_static_on(
+        &self,
+        pane: &str,
+        transcript: &Transcript,
+        relay: &Endpoint,
+        connection: quinn::Connection,
+        support: Support,
+        token: &[u8],
+        include_tools: bool,
+        card: ShareCard,
+        card_png: Option<Vec<u8>>,
+        lifetime: Duration,
+    ) -> std::result::Result<ShareCreated, ServiceError> {
+        self.create_static_with(
+            pane,
+            transcript,
+            relay,
+            connection,
+            support,
+            token,
+            include_tools,
+            card,
+            card_png,
+            lifetime,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_static_with(
+        &self,
+        pane: &str,
+        transcript: &Transcript,
+        relay: &Endpoint,
+        connection: quinn::Connection,
+        support: Support,
+        token: &[u8],
+        include_tools: bool,
+        card: ShareCard,
+        card_png: Option<Vec<u8>>,
+        lifetime: Duration,
+    ) -> std::result::Result<ShareCreated, ServiceError> {
+        let Some(max_secs) = support.static_max_secs.filter(|&secs| secs > 0) else {
+            connection.close(0u32.into(), b"done");
+            return Err(ServiceError::StaticUnsupported);
+        };
+        let seconds =
+            u32::try_from(lifetime.as_secs().clamp(1, u64::from(max_secs))).unwrap_or(max_secs);
+        let created_ms = now_ms();
+        let expires_ms = created_ms.saturating_add(u64::from(seconds) * 1000);
+        let Some(prepared) =
+            static_share::prepare(relay, transcript, include_tools, created_ms, expires_ms)?
+        else {
+            connection.close(0u32.into(), b"done");
+            return Err(ServiceError::EmptySnapshot);
+        };
+        let result = static_share::upload(
+            &connection,
+            relay,
+            token,
+            &prepared,
+            seconds,
+            card_png,
+            support.cards,
+        )
+        .await;
+        connection.close(0u32.into(), b"done");
+        let (card_id, link) = result?;
+        let share = ShareId(uuid::Uuid::new_v4());
+        let record = static_share::StaticRecord {
+            share,
+            pane: pane.to_owned(),
+            include_tools,
+            created_ms,
+            expires_ms,
+            relay: relay.to_string(),
+            card: if card_id.is_some() {
+                card
+            } else {
+                ShareCard::None
+            },
+            id: prepared.id,
+            delete_token: prepared.delete_token,
+        };
+        let summary = record.summary();
+        self.static_shares
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(record, created_ms);
+        Ok(ShareCreated {
+            share: summary,
+            grant: share.0,
+            link: ShareLink::new(link.expose_secret().to_owned()),
+        })
     }
 
     #[cfg(test)]
@@ -381,6 +530,7 @@ impl Service {
         lifetime: Duration,
     ) -> std::result::Result<ShareCreated, ServiceError> {
         let Policy {
+            mode: _,
             history,
             include_tools,
             card,
@@ -541,13 +691,49 @@ impl Service {
         })
     }
 
-    /// Revokes one grant on `share`, or stops the entire share when `grant` is
-    /// `None` (or when revoking removes the last active grant).
+    /// Revokes one grant on a live `share`, stops the whole live share when
+    /// `grant` is `None`, or deletes a static snapshot from its relay early.
     pub(crate) async fn revoke(
         &self,
+        relays: Option<&Relays>,
         share: ShareId,
         grant: Option<GrantId>,
     ) -> std::result::Result<(), ServiceError> {
+        let static_record = self
+            .static_shares
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(share);
+        if let Some(record) = static_record {
+            if record.expires_ms <= now_ms() {
+                self.static_shares
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(share);
+                return Ok(());
+            }
+            let Some(relays) = relays else {
+                return Err(ServiceError::NoRelays);
+            };
+            let Some(relay) = relays.share_relay(Some(&record.relay)) else {
+                return Err(ServiceError::NoRelays);
+            };
+            let token = relays.token_for(&relay);
+            let token_bytes = token
+                .as_ref()
+                .map_or(&[][..], |token| token.expose().as_bytes());
+            let (connection, _) = client::reach_share(&relay, relays.pin(&relay)).await?;
+            let deleted =
+                client::delete_static(&connection, token_bytes, record.id, &record.delete_token)
+                    .await;
+            connection.close(0u32.into(), b"done");
+            deleted?;
+            self.static_shares
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(share);
+            return Ok(());
+        }
         let stop_whole = match grant {
             None => true,
             Some(grant) => {
@@ -587,10 +773,26 @@ impl Service {
         Ok(())
     }
 
-    /// Owner kill switch: stops every share and closes all guest streams.
-    pub(crate) async fn stop_all(&self) -> Result<()> {
+    /// Owner kill switch: stops every live share, closes all guest streams,
+    /// and attempts to delete tracked static snapshots from their relays.
+    pub(crate) async fn stop_all(&self, relays: Option<&Relays>) -> Result<()> {
         let result = self.owner.stop_all().await;
         self.shutdown_routes();
+        let records = self
+            .static_shares
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_all();
+        let now = now_ms();
+        for record in records {
+            if record.expires_ms > now && !static_share::delete_from_relay(relays, &record).await {
+                // Keep unconfirmed deletions so the user can retry once online.
+                self.static_shares
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(record, now);
+            }
+        }
         result
     }
 
@@ -613,127 +815,6 @@ fn to_history(history: ShareHistory) -> History {
         ShareHistory::All => History::All,
         ShareHistory::FromNow => History::FromNow,
     }
-}
-
-/// What a guest would see of `transcript` if it were shared now: the same
-/// projection a share runs, with its boundary at the newest entry for
-/// [`ShareHistory::FromNow`].
-pub(crate) fn project(
-    transcript: &Transcript,
-    history: ShareHistory,
-    include_tools: bool,
-) -> Result<Transcript> {
-    let boundary = match history {
-        ShareHistory::All => None,
-        ShareHistory::FromNow => transcript.last_entry_id(),
-    };
-    let content = Content {
-        tools: include_tools,
-    };
-    let update = Projection::new().read(transcript, boundary, content, None, None)?;
-    Ok(match update {
-        Update::Snapshot { transcript, .. } => *transcript,
-        _ => Transcript::default(),
-    })
-}
-
-/// Everything a guest of a share starting now could see or page back to,
-/// for its card.
-fn card_view(transcript: &Transcript, history: ShareHistory, include_tools: bool) -> Transcript {
-    let boundary = match history {
-        ShareHistory::All => None,
-        ShareHistory::FromNow => transcript.last_entry_id(),
-    };
-    projection::shared(
-        transcript,
-        boundary,
-        Content {
-            tools: include_tools,
-        },
-    )
-}
-
-/// Runs the exact guest projection filter for the owner's preview dialog,
-/// and draws the card the link would show through the same filter; the PNG
-/// comes back beside the preview, for [`Service::approve`].
-pub(crate) fn project_preview(
-    transcript: &Transcript,
-    policy: Policy,
-    expires_ms: Option<u64>,
-) -> Result<(SharePreview, Option<Vec<u8>>)> {
-    let projected = project(transcript, policy.history, policy.include_tools)?;
-    // Nothing to copy or draw when no image was asked for.
-    let png = match policy.card {
-        ShareCard::None => None,
-        style => card::png(
-            &card_view(transcript, policy.history, policy.include_tools),
-            style,
-            expires_ms,
-        )
-        .inspect_err(|error| tracing::debug!(%error, "shared-session card not drawn"))
-        .ok()
-        .flatten(),
-    };
-    let card = png.as_ref().map(|png| CardImage {
-        png: base64::engine::general_purpose::STANDARD.encode(png),
-        width: card::WIDTH,
-        height: card::HEIGHT,
-        token: String::new(),
-    });
-    let total_entries = projected.entries.len();
-    let truncated = projected.truncated || total_entries > MAX_PREVIEW_ENTRIES;
-    let start = total_entries.saturating_sub(MAX_PREVIEW_ENTRIES);
-    let entries = projected.entries[start..]
-        .iter()
-        .filter_map(|entry| match &entry.kind {
-            EntryKind::User { text, .. } => Some(PreviewEntry {
-                role: PreviewRole::User,
-                text: excerpt(text, MAX_PREVIEW_CHARS),
-            }),
-            EntryKind::Agent { text } => Some(PreviewEntry {
-                role: PreviewRole::Agent,
-                text: excerpt(text, MAX_PREVIEW_CHARS),
-            }),
-            EntryKind::Tool(tool) => {
-                let mut text = tool.title.clone();
-                if let Some(ToolContent::Text { text: body }) = tool.content.first()
-                    && !body.is_empty()
-                {
-                    if !text.is_empty() {
-                        text.push_str(": ");
-                    }
-                    text.push_str(body);
-                }
-                Some(PreviewEntry {
-                    role: PreviewRole::Tool,
-                    text: excerpt(&text, MAX_PREVIEW_CHARS),
-                })
-            }
-            _ => None,
-        })
-        .collect();
-    Ok((
-        SharePreview {
-            entries,
-            truncated,
-            total_entries,
-            card,
-        },
-        png,
-    ))
-}
-
-fn excerpt(text: &str, max_chars: usize) -> String {
-    let trimmed = text.trim();
-    let mut out = String::new();
-    for (index, ch) in trimmed.chars().enumerate() {
-        if index >= max_chars {
-            out.push('…');
-            break;
-        }
-        out.push(if ch == '\r' || ch == '\n' { ' ' } else { ch });
-    }
-    out
 }
 
 /// Bridges a live `Hub` chat into the coalesced `watch::Receiver<Option<Snapshot>>`
@@ -814,6 +895,7 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
 }
 
 mod approved;
+mod preview;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

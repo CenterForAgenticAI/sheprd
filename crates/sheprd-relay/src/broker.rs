@@ -6,10 +6,12 @@
 use crate::{
     RouteId,
     bucket::Outcome,
-    hub::{Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session},
+    hub::{
+        Accepted, DialRefusal, Hub, ListenRefusal, Registration, Session, snapshots::DeleteOutcome,
+    },
     metrics::{Dial, Listen, Offense},
     route::prove,
-    wire::{Key, Message, Status},
+    wire::{DeleteToken, InvitationId, Key, Message, Status},
 };
 use std::{net::IpAddr, sync::Arc, time::Duration};
 use tokio::time::timeout;
@@ -211,4 +213,76 @@ pub async fn dial(
     };
     hub.metrics.dial(Dial::Spliced);
     Ok((accepted, session))
+}
+
+/// Validates a static snapshot publish header before reading the payload bytes:
+/// checks per-address rate limit, listen token (on private relays), relay's
+/// configured max lifetime, and storage quotas / id availability.
+#[allow(clippy::too_many_arguments)]
+pub fn check_publish_static(
+    hub: &Arc<Hub>,
+    address: IpAddr,
+    token: &[u8],
+    id: &InvitationId,
+    seconds: u32,
+    payload_len: usize,
+    card_id: Option<&InvitationId>,
+    card_len: usize,
+) -> Result<(), Status> {
+    if let Some(offense) = limited(hub.allow_static_publish(address)) {
+        if let Some(offense) = offense {
+            hub.offend(address, offense);
+        }
+        return Err(Status::Limited);
+    }
+    if hub
+        .access
+        .admit((!token.is_empty()).then_some(token))
+        .is_none()
+    {
+        hub.offend(address, Offense::BadProof);
+        return Err(Status::Forbidden);
+    }
+    let max_secs = hub.static_share_max_secs();
+    if max_secs == 0 || seconds == 0 || seconds > max_secs {
+        return Err(Status::Refused);
+    }
+    let total = payload_len.saturating_add(card_len);
+    if !hub.can_publish_static(address, id, card_id, total) {
+        return Err(Status::TooMany);
+    }
+    Ok(())
+}
+
+/// Validates and performs an owner-authenticated early deletion of a static
+/// snapshot (and its card).
+pub fn delete_static(
+    hub: &Arc<Hub>,
+    address: IpAddr,
+    token: &[u8],
+    id: &InvitationId,
+    delete_token: &DeleteToken,
+) -> Status {
+    if let Some(offense) = limited(hub.allow_static_publish(address)) {
+        if let Some(offense) = offense {
+            hub.offend(address, offense);
+        }
+        return Status::Limited;
+    }
+    if hub
+        .access
+        .admit((!token.is_empty()).then_some(token))
+        .is_none()
+    {
+        hub.offend(address, Offense::BadProof);
+        return Status::Forbidden;
+    }
+    match hub.delete_static(id, delete_token) {
+        DeleteOutcome::Deleted => Status::Ok,
+        DeleteOutcome::NotFound => Status::Offline,
+        DeleteOutcome::Denied => {
+            hub.offend(address, Offense::BadProof);
+            Status::Refused
+        }
+    }
 }

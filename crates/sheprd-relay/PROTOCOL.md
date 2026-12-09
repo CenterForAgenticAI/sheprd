@@ -55,6 +55,7 @@ from it but a stable pseudonym, so making one per relay is better still.
 | `quic` | `null` or absent when QUIC is off; else the UDP `port` on the same host, and `pin`, the base64url SHA-256 of the relay's QUIC certificate (DER) |
 | `websocket` | Whether the WebSocket transport answers (it needs the relay to know its public name) |
 | `share_viewer` | Optional, `false` when absent: the relay also serves a browser viewer page on the same origin. Clients that do not use it ignore it |
+| `static_share_max_secs` | Optional, absent when disabled: longest lifetime in seconds the relay keeps an encrypted [static snapshot](#static-snapshots) in memory (defaults to 3600 on public relays, 86400 on private relays, ceiling 604800) |
 | `install_links` | Optional, `false` when absent: the relay serves [install links](#install-links) |
 
 `GET /healthz` answers `ok`, for uptime checks.
@@ -254,6 +255,8 @@ so they cannot be replayed on another connection:
 | --- | --- |
 | Listen | `0x01`, key (33), signature (64), token length (1), token (0–255) |
 | Dial | `0x02`, route (32), key (33), signature (64) |
+| Publish static snapshot | `0x03`, id (16), delete hash (32), lifetime in seconds (4, big-endian), body length (4, big-endian), card flag (1; if `1`: card id (16), card length (4, big-endian)), token length (1), token (0–255); after `ok`, raw sealed snapshot bytes then optional PNG card bytes, then final status byte |
+| Delete static snapshot | `0x04`, id (16), delete token (32), token length (1), token (0–255) |
 
 **Listening.** After `ok`, the listen stream stays open for as long as the
 listener listens; closing it stops listening. On it the listener sends, and
@@ -289,6 +292,30 @@ ways. One connection can carry many dials.
 QUIC has no ping that a stream carries (its PING frames keep the
 connection, not a session), so a quiet QUIC session idles out after the
 idle timeout unless a peer sends bytes in it.
+
+## Static snapshots
+
+When `--share-viewer on` and `--max-static-share-duration` is not `off`, the
+relay holds end-to-end encrypted static session snapshots in memory so shared
+links remain readable after the owner's computer disconnects. Nothing is written
+to disk and restarting the relay drops all snapshots.
+
+- **Publishing (`0x03` over QUIC):** The client sends the 16-byte snapshot id,
+  `SHA-256("sheprd-relay/static-delete/v1\0" ‖ delete_token)` (32 bytes), a
+  lifetime of 1 to `static_share_max_secs` seconds (ceiling 7 days), the sealed
+  payload length (at most 1 MiB), an optional linked PNG card (at most 384 KiB),
+  and the relay's listen token when required. The relay checks authentication,
+  per-address rate limits, per-IP and wide-block quotas, and total memory budget
+  before replying `ok` and reading the body. After storing, it replies `ok` a
+  second time.
+- **Fetching (`GET /v1/snapshot/{id}`):** Same-origin HTTP endpoint (refuses
+  cross-site browser fetches), rate-limited, answering `application/octet-stream`
+  with `Cache-Control: no-store` and `Content-Security-Policy: default-src 'none'`.
+  Expired or unknown ids answer `404`.
+- **Early deletion (`0x04` over QUIC):** The owner sends the snapshot id and
+  the raw 32-byte `delete_token` (plus listen token if required). The relay
+  hashes `delete_token`, verifies it in constant time against the stored delete
+  hash, and removes both the snapshot and any linked card.
 
 ## Pairing dial keys
 
