@@ -49,7 +49,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -152,7 +151,12 @@ fun RootScreen(
     // Each tab root and pushed screen keeps its own saved state (search, filters, scroll).
     val screenStates = rememberSaveableStateHolder()
     var tabRetapTick by remember { mutableIntStateOf(0) }
-    var unlocked by rememberSaveable(settings.requireBiometricLock) { mutableStateOf(!settings.requireBiometricLock) }
+    // Held in process memory, never in saved state: a rotation keeps the app unlocked,
+    // but a process restored after it died starts locked.
+    var unlocked by remember(settings.requireBiometricLock) {
+        mutableStateOf(!settings.requireBiometricLock || UnlockedSession.unlocked)
+    }
+    LaunchedEffect(unlocked) { UnlockedSession.unlocked = unlocked }
     var lockMessage by remember { mutableStateOf<String?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -162,6 +166,7 @@ fun RootScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && settings.requireBiometricLock && activity?.isChangingConfigurations != true) {
                 unlocked = false
+                UnlockedSession.unlocked = false
                 fleet.driver.unlocked = false
             }
         }
@@ -492,6 +497,11 @@ fun RootScreen(
             NewProjectSheet(fleet = fleet, device = dev, onDismiss = { nav.newProjectDevice = null })
         }
     }
+}
+
+/** Whether the person passed app lock in this process; it dies with the process. */
+private object UnlockedSession {
+    @Volatile var unlocked = false
 }
 
 /** Material 3's navigation bar height, which a snackbar clears while the bar shows. */

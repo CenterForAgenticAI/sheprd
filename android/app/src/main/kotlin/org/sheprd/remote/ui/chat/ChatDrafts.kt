@@ -1,34 +1,55 @@
 package org.sheprd.remote.ui.chat
 
 import android.net.Uri
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateMapOf
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import org.sheprd.model.PaneKey
 
 /** What the person has typed and picked in one chat's composer but not sent. */
-internal class ChatDraft {
-    var text by mutableStateOf("")
-    var images by mutableStateOf<List<Uri>>(emptyList())
-
+internal data class ChatDraft(
+    val text: String = "",
+    val images: List<Uri> = emptyList(),
+) {
     val isEmpty: Boolean get() = text.isEmpty() && images.isEmpty()
-
-    fun clear() {
-        text = ""
-        images = emptyList()
-    }
 }
 
 /**
  * Unsent composer drafts, one per pane, kept for the life of the app process so
  * leaving a chat, rotating, or changing appearance does not lose a message.
+ *
+ * Screens read and write through [text] and [images] on every access rather than
+ * holding a draft object, so two screens of one pane (during a push, pop, or
+ * cancelled back swipe) always share the same value. An emptied draft is removed.
  */
 internal object ChatDrafts {
-    private val drafts = HashMap<PaneKey, ChatDraft>()
+    private val drafts = mutableStateMapOf<PaneKey, ChatDraft>()
 
-    /** The draft for [key]; empty drafts of other panes are dropped as they are no longer needed. */
-    fun of(key: PaneKey): ChatDraft {
-        drafts.entries.removeAll { (other, draft) -> other != key && draft.isEmpty }
-        return drafts.getOrPut(key) { ChatDraft() }
+    operator fun get(key: PaneKey): ChatDraft = drafts[key] ?: ChatDraft()
+
+    fun update(key: PaneKey, transform: (ChatDraft) -> ChatDraft) {
+        val next = transform(get(key))
+        if (next.isEmpty) drafts.remove(key) else drafts[key] = next
+    }
+
+    fun clear(key: PaneKey) {
+        drafts.remove(key)
+    }
+
+    /** [key]'s draft text, as a delegated property. */
+    fun text(key: PaneKey): ReadWriteProperty<Any?, String> = field(key, ChatDraft::text) { draft, value -> draft.copy(text = value) }
+
+    /** [key]'s picked pictures, as a delegated property. */
+    fun images(key: PaneKey): ReadWriteProperty<Any?, List<Uri>> =
+        field(key, ChatDraft::images) { draft, value -> draft.copy(images = value) }
+
+    private fun <T> field(
+        key: PaneKey,
+        read: (ChatDraft) -> T,
+        write: (ChatDraft, T) -> ChatDraft,
+    ): ReadWriteProperty<Any?, T> = object : ReadWriteProperty<Any?, T> {
+        override fun getValue(thisRef: Any?, property: KProperty<*>): T = read(get(key))
+
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) = update(key) { write(it, value) }
     }
 }
