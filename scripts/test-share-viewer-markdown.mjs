@@ -63,6 +63,10 @@ class Element {
     return this.children.map((child) => child.textContent).join("");
   }
 
+  get lastChild() {
+    return this.children.length ? this.children[this.children.length - 1] : null;
+  }
+
   appendChild(node) {
     this.children.push(node);
     return node;
@@ -214,12 +218,13 @@ test("markdown fences default to rendered preview with Preview/Source segment an
   assert.equal(pre.hidden, true);
 });
 
-test("md and uppercase MARKDOWN fences also preview and preserve Source state across re-renders", () => {
+test("md and uppercase MARKDOWN fences also preview and preserve Source state within an epoch", () => {
   const { render } = createHarness();
   const sourceBlocks = new Set();
   const text = "```MD\n# First\n```\n\n```MARKDOWN\n# Second\n```";
 
   const first = render(text, {
+    epoch: 1,
     entryId: 42,
     blockCounter: { count: 0 },
     markdownSourceBlocks: sourceBlocks,
@@ -229,10 +234,11 @@ test("md and uppercase MARKDOWN fences also preview and preserve Source state ac
   assert.equal(firstCards.length, 2);
   const secondSourceBtn = walk(firstCards[1], (el) => el.tagName === "BUTTON" && el.textContent === "Source")[0];
   secondSourceBtn.click();
-  assert.ok(sourceBlocks.has("42:1"));
+  assert.ok(sourceBlocks.has("1:42:1"));
 
-  // Re-render the same entry (e.g. after a live update): card 0 stays Preview, card 1 stays Source.
+  // Re-render the same entry in the same epoch: card 0 stays Preview, card 1 stays Source.
   const second = render(text, {
+    epoch: 1,
     entryId: 42,
     blockCounter: { count: 0 },
     markdownSourceBlocks: sourceBlocks,
@@ -242,6 +248,51 @@ test("md and uppercase MARKDOWN fences also preview and preserve Source state ac
   assert.equal(secondCards[0].dataset.view, "preview");
   assert.equal(secondCards[1].dataset.view, "source");
   assert.equal(walk(secondCards[1], (el) => el.tagName === "PRE")[0].textContent, "# Second");
+
+  // A new epoch with renumbered entries must not inherit the old epoch's Source selection.
+  const nextEpoch = render(text, {
+    epoch: 2,
+    entryId: 42,
+    blockCounter: { count: 0 },
+    markdownSourceBlocks: sourceBlocks,
+    depth: 0,
+  });
+  const nextEpochCards = walk(nextEpoch, (el) => el.dataset.markdownCard === "true");
+  assert.equal(nextEpochCards[0].dataset.view, "preview");
+  assert.equal(nextEpochCards[1].dataset.view, "preview");
+});
+
+test("parent list item continuation after a nested list stays in the same list", () => {
+  const { render } = createHarness();
+  const markdown = [
+    "- Parent",
+    "    - Child",
+    "  Parent continued",
+    "  Second continuation line",
+    "- Next",
+  ].join("\n");
+  const root = render(markdown);
+
+  // One top-level <ul> with two <li> items: Parent and Next.
+  assert.equal(root.children.length, 1);
+  const ul = root.children[0];
+  assert.equal(ul.tagName, "UL");
+  assert.equal(ul.children.length, 2);
+
+  const parentLi = ul.children[0];
+  assert.equal(parentLi.tagName, "LI");
+  const nestedUls = parentLi.children.filter((el) => el.tagName === "UL");
+  assert.equal(nestedUls.length, 1);
+  assert.equal(nestedUls[0].children.length, 1);
+  assert.equal(nestedUls[0].children[0].textContent, "Child");
+
+  const continuationPs = parentLi.children.filter((el) => el.tagName === "P");
+  assert.equal(continuationPs.length, 1);
+  assert.equal(continuationPs[0].textContent, "Parent continued\nSecond continuation line");
+
+  const nextLi = ul.children[1];
+  assert.equal(nextLi.tagName, "LI");
+  assert.equal(nextLi.textContent, "Next");
 });
 
 test("non-markdown fences keep normal code block layout without a segment switch", () => {

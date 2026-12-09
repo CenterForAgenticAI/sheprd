@@ -330,7 +330,10 @@
 
     if (isMarkdown) {
       const blockIndex = opts?.blockCounter ? opts.blockCounter.count++ : 0;
-      const blockKey = opts && opts.entryId !== undefined ? `${opts.entryId}:${blockIndex}` : null;
+      const blockKey =
+        opts && opts.entryId !== undefined
+          ? `${opts.epoch ?? ""}:${opts.entryId}:${blockIndex}`
+          : null;
       const sourceBlocks = opts?.markdownSourceBlocks || null;
       let showingSource = Boolean(blockKey && sourceBlocks && sourceBlocks.has(blockKey));
 
@@ -638,22 +641,36 @@
             i += 1;
             continue;
           }
-          const top = stack[stack.length - 1];
           const curLine = lines[i];
           if (
             curLine.trim() &&
-            top.lastLi &&
             /^[ \t]+/.test(curLine) &&
             !isSpecialBlock(lines, i)
           ) {
             const lead = curLine.match(/^[ \t]+/)[0];
             let ind = 0;
             for (let k = 0; k < lead.length; k++) ind += lead[k] === "\t" ? 2 : 1;
-            if (ind > top.indent) {
-              top.lastLi.append(document.createTextNode("\n"));
-              renderInline(top.lastLi, curLine.trim());
-              i += 1;
-              continue;
+            if (ind > stack[0].indent) {
+              while (stack.length > 1 && ind <= stack[stack.length - 1].indent) {
+                stack.pop();
+              }
+              const target = stack[stack.length - 1];
+              if (target.lastLi) {
+                const lastNode = target.lastLi.lastChild;
+                if (lastNode && (lastNode.tagName === "UL" || lastNode.tagName === "OL")) {
+                  const cont = document.createElement("p");
+                  renderInline(cont, curLine.trim());
+                  target.lastLi.appendChild(cont);
+                } else if (lastNode && lastNode.tagName === "P") {
+                  lastNode.append(document.createTextNode("\n"));
+                  renderInline(lastNode, curLine.trim());
+                } else {
+                  target.lastLi.append(document.createTextNode("\n"));
+                  renderInline(target.lastLi, curLine.trim());
+                }
+                i += 1;
+                continue;
+              }
             }
           }
           break;
@@ -1154,6 +1171,7 @@
         const prose = document.createElement("div");
         prose.className = "prose-entry text-[14.5px] leading-[1.6] text-ink";
         renderMarkdown(prose, kind.text || "", {
+          epoch: ctx.epoch,
           entryId: entry.id,
           blockCounter: { count: 0 },
           markdownSourceBlocks,
@@ -1249,6 +1267,7 @@
       if (epoch !== epochShown) {
         // A new connection or reset numbers entries afresh.
         resetHistory();
+        markdownSourceBlocks.clear();
         epochShown = epoch;
       }
       // Entries that slide out of the live window stay shown above it.
@@ -1274,7 +1293,7 @@
           item.el.remove();
           rendered.delete(id);
           if (markdownSourceBlocks.size) {
-            const prefix = `${id}:`;
+            const prefix = `${epochShown ?? ""}:${id}:`;
             for (const key of markdownSourceBlocks) {
               if (key.startsWith(prefix)) markdownSourceBlocks.delete(key);
             }
@@ -1298,6 +1317,7 @@
           entryJson.set(entry, json);
         }
         const signature = JSON.stringify({
+          epoch: epochShown,
           entry: json,
           agent: agentName,
           speaker,
@@ -1316,6 +1336,7 @@
 
         mutated = true;
         const nextEl = buildEntryElement(entry, {
+          epoch: epochShown,
           agent: agentName,
           side: thisSide,
           speaker,
