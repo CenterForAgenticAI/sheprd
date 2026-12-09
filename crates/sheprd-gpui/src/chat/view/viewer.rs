@@ -1,16 +1,48 @@
-//! Show a conversation picture over its chat. The arrows browse pictures.
+//! Show a conversation picture over its chat, with its caption on top and
+//! actions to browse, copy to the pasteboard, or download to disk.
 //! Clicking the backdrop or picture, or pressing Escape, closes the viewer.
 
-use super::super::{chats::ChatPane, prepared::Picture, visual::Shown};
-use crate::{SheprdWindow, config::corners, motion};
-use gpui::{prelude::*, *};
+pub(crate) mod assets;
 
-/// Space kept between the picture and the chat's edges.
+use super::super::{
+    chats::ChatPane,
+    prepared::{Body, Part, Picture},
+    visual::Shown,
+};
+use crate::{SheprdWindow, config::corners, i18n::fl, motion};
+use gpui::{prelude::*, *};
+use sheprd_chat_protocol::EntryKind;
+
+/// Space kept between the picture and the chat's horizontal edges.
 const MARGIN: f32 = 32.;
+/// Vertical room reserved below the picture for viewer controls.
+const BOTTOM_MARGIN: f32 = 54.;
+/// Vertical room reserved above the picture when it carries a one-line caption.
+const CAPTION_MARGIN: f32 = 64.;
+/// Vertical room reserved above the picture when its caption has a detail line.
+const CAPTION_DETAIL_MARGIN: f32 = 88.;
 /// How far past its own size a small picture is enlarged.
 const MAX_ZOOM: f32 = 2.;
 /// How small the picture starts as it grows in, and ends as it leaves.
 const FROM: f32 = 0.94;
+
+/// The caption of `picture` in `chat`, if its entry or remote image link has one.
+pub(crate) fn picture_caption(chat: &ChatPane, picture: Picture) -> Option<String> {
+    if let Some(entry) = chat.session.transcript().entry(picture.entry)
+        && let EntryKind::Image { caption, .. } = &entry.kind
+    {
+        return caption.clone();
+    }
+    let body = chat.prepared.body(picture.entry)?;
+    let parts = match &*body {
+        Body::Message(parts) | Body::Answers { parts, .. } => parts,
+        _ => return None,
+    };
+    match parts.get(picture.part)? {
+        Part::Remote { caption, .. } => caption.clone(),
+        _ => None,
+    }
+}
 
 /// The picture a chat shows large.
 #[derive(Clone, Debug)]
@@ -36,6 +68,20 @@ impl Viewer {
         } else {
             pictures[..index].iter().rev().find(ready).copied()
         }
+    }
+
+    fn position(&self, chat: &ChatPane) -> Option<(usize, usize)> {
+        let mut total = 0usize;
+        let mut current = None;
+        for item in &chat.prepared.pictures {
+            if matches!(chat.prepared.visuals.shown(item.id), Shown::Ready(_)) {
+                total += 1;
+                if *item == self.picture {
+                    current = Some(total);
+                }
+            }
+        }
+        (total > 1).then_some((current?, total))
     }
 
     /// The keyboard's handle while the picture is open, not once it leaves.
@@ -156,6 +202,63 @@ impl SheprdWindow {
         }
     }
 
+    /// Handles keyboard input while the picture viewer is open: Escape closes,
+    /// Left/Right browse pictures, Cmd/Ctrl+C copies the image, Cmd/Ctrl+S
+    /// downloads it.
+    pub(crate) fn chat_viewer_key(
+        &mut self,
+        pane_id: &str,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !event.keystroke.modifiers.modified() {
+            match event.keystroke.key.as_str() {
+                "escape" => {
+                    self.close_chat_viewer(pane_id, window, cx);
+                }
+                "left" => self.step_chat_viewer(pane_id, false, cx),
+                "right" => self.step_chat_viewer(pane_id, true, cx),
+                _ => {}
+            }
+            return;
+        }
+        if crate::actions::edit_modifiers(event.keystroke.modifiers) {
+            match event.keystroke.key.as_str() {
+                "c" => self.copy_open_chat_viewer(pane_id, cx),
+                "s" => self.download_open_chat_viewer(pane_id, cx),
+                _ => {}
+            }
+        }
+    }
+
+    fn copy_open_chat_viewer(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let encoded = self.chats.pane(pane_id).and_then(|chat| {
+            let viewer = chat.viewer.as_ref().filter(|viewer| !viewer.closing)?;
+            let Shown::Ready(drawn) = chat.prepared.visuals.shown(viewer.picture.id) else {
+                return None;
+            };
+            drawn.encoded.clone()
+        });
+        if let Some(encoded) = encoded {
+            self.copy_chat_image(encoded, cx);
+        }
+    }
+
+    fn download_open_chat_viewer(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let item = self.chats.pane(pane_id).and_then(|chat| {
+            let viewer = chat.viewer.as_ref().filter(|viewer| !viewer.closing)?;
+            let Shown::Ready(drawn) = chat.prepared.visuals.shown(viewer.picture.id) else {
+                return None;
+            };
+            let encoded = drawn.encoded.clone()?;
+            Some((encoded, picture_caption(chat, viewer.picture)))
+        });
+        if let Some((encoded, caption)) = item {
+            self.download_chat_image(encoded, caption, cx);
+        }
+    }
+
     /// The picture shown large over a chat drawn in `bounds`, if one is.
     pub(super) fn render_chat_viewer(
         &self,
@@ -167,10 +270,17 @@ impl SheprdWindow {
         let Shown::Ready(drawn) = chat.prepared.visuals.shown(viewer.picture.id) else {
             return None;
         };
+        let theme = &self.theme;
         let previous = viewer.neighbor(chat, false);
         let next = viewer.neighbor(chat, true);
-        let controls = (previous.is_some() || next.is_some()).then(|| {
-            let button = |name, label, forward, enabled: bool, cx: &mut Context<Self>| {
+        let position = viewer.position(chat);
+        let caption_raw = picture_caption(chat, viewer.picture);
+        let caption_parts = caption_raw.as_deref().and_then(assets::split_caption);
+        let encoded = drawn.encoded.clone();
+
+        let mut toolbar_items: Vec<AnyElement> = Vec::new();
+        if previous.is_some() || next.is_some() {
+            let nav_button = |name, label, forward, enabled: bool, cx: &mut Context<Self>| {
                 let pane_id = chat.target.pane_id.clone();
                 self.rich_button(name, label)
                     .when(!enabled, |button| button.opacity(0.45).cursor_default())
@@ -180,31 +290,87 @@ impl SheprdWindow {
                             this.step_chat_viewer(&pane_id, forward, cx);
                         }
                     }))
+                    .into_any_element()
             };
+            toolbar_items.push(nav_button(
+                "chat-viewer-previous",
+                fl!("chat-viewer-previous"),
+                false,
+                previous.is_some(),
+                cx,
+            ));
+            if let Some((index, total)) = position {
+                toolbar_items.push(
+                    div()
+                        .debug_selector(|| "chat-viewer-position".into())
+                        .px(px(4.))
+                        .text_size(self.chat_small_text())
+                        .text_color(rgb(theme.subtext()))
+                        .child(fl!("chat-viewer-position", index = index, total = total))
+                        .into_any_element(),
+                );
+            }
+            toolbar_items.push(nav_button(
+                "chat-viewer-next",
+                fl!("chat-viewer-next"),
+                true,
+                next.is_some(),
+                cx,
+            ));
+        }
+        if let Some(encoded) = encoded {
+            let copy_encoded = encoded.clone();
+            let copy_button = self
+                .viewer_icon_button(
+                    "chat-viewer-copy",
+                    "icons/copy.svg",
+                    fl!("chat-viewer-copy"),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.copy_chat_image(copy_encoded.clone(), cx);
+                }))
+                .into_any_element();
+            let download_caption = caption_raw.clone();
+            let download_button = self
+                .viewer_icon_button(
+                    "chat-viewer-download",
+                    "icons/download.svg",
+                    fl!("chat-viewer-download"),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.download_chat_image(encoded.clone(), download_caption.clone(), cx);
+                }))
+                .into_any_element();
+            toolbar_items.push(copy_button);
+            toolbar_items.push(download_button);
+        }
+        let controls = (!toolbar_items.is_empty()).then(|| {
             div()
+                .id("chat-viewer-controls")
                 .absolute()
-                .bottom(px(6.))
+                .bottom(px(10.))
                 .flex()
+                .items_center()
                 .gap(px(8.))
-                .children([
-                    button(
-                        "chat-viewer-previous",
-                        crate::i18n::fl!("chat-viewer-previous"),
-                        false,
-                        previous.is_some(),
-                        cx,
-                    ),
-                    button(
-                        "chat-viewer-next",
-                        crate::i18n::fl!("chat-viewer-next"),
-                        true,
-                        next.is_some(),
-                        cx,
-                    ),
-                ])
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .children(toolbar_items)
         });
+
+        let top_space = match caption_parts {
+            Some((_, Some(_))) => CAPTION_DETAIL_MARGIN,
+            Some((_, None)) => CAPTION_MARGIN,
+            None => MARGIN,
+        };
+        let bottom_space = if controls.is_some() {
+            BOTTOM_MARGIN
+        } else {
+            MARGIN
+        };
         let room_w = (f32::from(bounds.size.width) - 2. * MARGIN).max(1.);
-        let room_h = (f32::from(bounds.size.height) - 2. * MARGIN).max(1.);
+        let room_h = (f32::from(bounds.size.height) - top_space - bottom_space).max(1.);
         let scale = (room_w / drawn.width)
             .min(room_h / drawn.height)
             .min(MAX_ZOOM);
@@ -224,6 +390,41 @@ impl SheprdWindow {
             let k = if cfg!(test) { 1. } else { k };
             if closing { 1. - k } else { k }
         };
+        let caption_el = caption_parts.map(|(title, detail)| {
+            div()
+                .id("chat-viewer-caption")
+                .debug_selector(|| "chat-viewer-caption".into())
+                .flex_none()
+                .max_w(px(room_w.min(640.)))
+                .px(px(14.))
+                .py(px(7.))
+                .rounded(px(corners::PANEL + corners::SMALL))
+                .bg(rgb(theme.surface))
+                .border_1()
+                .border_color(rgb(theme.active))
+                .shadow_md()
+                .cursor_default()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(self.chat_small_text())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(theme.foreground))
+                        .child(title.to_owned()),
+                )
+                .when_some(detail, |card, detail| {
+                    card.child(
+                        div()
+                            .text_size(px((self.chat_text_size() - 2.5).max(10.)))
+                            .text_color(rgb(theme.subtext()))
+                            .child(detail.to_owned()),
+                    )
+                })
+        });
         let picture = img(drawn.texture.clone())
             .debug_selector(|| "chat-viewer-picture".into())
             .rounded(px(corners::CONTROL))
@@ -236,6 +437,13 @@ impl SheprdWindow {
                     picture.w(px(width * grown)).h(px(height * grown))
                 },
             );
+        let content = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.))
+            .children(caption_el)
+            .child(picture);
         let pane_id = chat.target.pane_id.clone();
         let backdrop = (self.theme.background << 8) | 0xec;
         Some(
@@ -260,7 +468,7 @@ impl SheprdWindow {
                     cx.stop_propagation();
                     this.close_chat_viewer(&pane_id, window, cx);
                 }))
-                .child(picture)
+                .child(content)
                 .children(controls)
                 .with_animation(
                     SharedString::from(format!("chat-viewer-{}-{phase}", viewer.generation)),
@@ -269,5 +477,38 @@ impl SheprdWindow {
                 )
                 .into_any_element(),
         )
+    }
+
+    fn viewer_icon_button(
+        &self,
+        name: &'static str,
+        icon: &'static str,
+        label: String,
+    ) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(name)
+            .debug_selector(move || name.into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .px(px(8.))
+            .py(px(3.))
+            .rounded(px(corners::SMALL))
+            .bg(rgb(theme.surface))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .text_size(px((self.chat_text_size() - 2.).max(10.)))
+            .text_color(rgb(theme.subtext()))
+            .cursor_pointer()
+            .hover(|button| {
+                button
+                    .bg(rgb(theme.active))
+                    .text_color(rgb(theme.foreground))
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(crate::icons::icon(icon, 11., theme.subtext()))
+            .child(label)
     }
 }

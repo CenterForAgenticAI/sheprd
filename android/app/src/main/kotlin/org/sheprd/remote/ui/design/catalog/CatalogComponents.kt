@@ -1,0 +1,344 @@
+package org.sheprd.remote.ui.design.catalog
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SyncAlt
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import org.sheprd.model.Home
+import org.sheprd.remote.ui.chat.NextStepPill
+import org.sheprd.remote.ui.design.AgentIcon
+import org.sheprd.remote.ui.design.AgentIconSize
+import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.BannerCard
+import org.sheprd.remote.ui.design.ButtonRole
+import org.sheprd.remote.ui.design.ChatAgentRow
+import org.sheprd.remote.ui.design.ComposerBar
+import org.sheprd.remote.ui.design.EmptyState
+import org.sheprd.remote.ui.design.IconCircleButton
+import org.sheprd.remote.ui.design.InlineUnreadDot
+import org.sheprd.remote.ui.design.Pill
+import org.sheprd.remote.ui.design.PillStyle
+import org.sheprd.remote.ui.design.PullRequestPill
+import org.sheprd.remote.ui.design.RepositoryAvatar
+import org.sheprd.remote.ui.design.SearchField
+import org.sheprd.remote.ui.design.SectionHeader
+import org.sheprd.remote.ui.design.SectionLead
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsChoiceRow
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsNavRow
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.SheprdButton
+import org.sheprd.remote.ui.design.StatusBadge
+import org.sheprd.remote.ui.design.StatusRail
+import org.sheprd.remote.ui.design.TagPill
+import org.sheprd.remote.ui.design.Toast
+import org.sheprd.remote.ui.design.ToastLead
+import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.UncommittedMark
+import org.sheprd.remote.ui.design.UnopenedPrPill
+import org.sheprd.remote.ui.design.WorkingOrbit
+import org.sheprd.remote.ui.design.WorkspaceMark
+import org.sheprd.remote.ui.design.current
+import org.sheprd.remote.ui.design.settingsItemShape
+import org.sheprd.remote.ui.design.settingsPositionFor
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun StatusPage() {
+    val statuses = CatalogSamples.statuses
+    CatalogSection("Agent icon · small 20 · medium 28 · large 40") {
+        AgentIconSize.entries.forEach { size ->
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
+                statuses.forEach { AgentIcon("claude", size = size, status = it) }
+                AgentIcon("mystery", size = size)
+            }
+        }
+        CatalogCaption("The badge shows for needs you, working and done, always with its glyph.")
+    }
+    CatalogSection("Status badge") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) { statuses.forEach { StatusBadge(it) } }
+    }
+    CatalogSection("Working orbit") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
+            WorkingOrbit()
+            WorkingOrbit(size = Tokens.Icon.sm)
+            WorkingOrbit(size = Tokens.Icon.md)
+            WorkingOrbit(color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    CatalogSection("Status rail · color, then Color Correction") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
+            statuses.forEach { StatusRail(it, Modifier.height(36.dp), differentiateWithoutColor = false) }
+            statuses.forEach { StatusRail(it, differentiateWithoutColor = true) }
+        }
+    }
+    CatalogSection("Workspace mark") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
+            statuses.forEach { s ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+                    WorkspaceMark(CatalogSamples.workspace("w-${s.name}", s))
+                    CatalogCaption(s.label)
+                }
+            }
+        }
+    }
+    CatalogSection("Pills") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            TagPill("ios")
+            TagPill("urgent")
+            TagPill("relay", selected = true)
+            UnopenedPrPill(3)
+            Pill("2 need you", tone = Tokens.Status.blocked.current)
+            Pill("Demo", style = PillStyle.FILLED)
+            Pill("neutral", style = PillStyle.NEUTRAL)
+            Home.PullRequest.Tone.entries.forEach { PullRequestPill(Home.PullRequest(400L + it.ordinal, "", it)) }
+        }
+    }
+    CatalogSection("Marks") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
+            UncommittedMark()
+            RepositoryAvatar("sheprd")
+            RepositoryAvatar("moonframe", size = Tokens.Size.agentIconLarge)
+            InlineUnreadDot()
+        }
+    }
+}
+
+@Composable
+internal fun ListsPage() {
+    val rows = remember { CatalogSamples.stateRows() }
+    CatalogSection("Agent rows · needs you, working, done, summary, read") {
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+            rows.forEachIndexed { i, item ->
+                ChatAgentRow(
+                    item = item,
+                    titleLines = 1,
+                    detailLines = 2,
+                    onClick = {},
+                    onToggleFavorite = {},
+                    onToggleRead = {},
+                    shape = settingsItemShape(settingsPositionFor(i, rows.size)),
+                )
+            }
+        }
+        CatalogCaption("Long press opens the action menu. Swiping right toggles read, left closes (phase 2).")
+    }
+    CatalogSection("Section headers") {
+        var folded by remember { mutableStateOf(false) }
+        SectionHeader("Needs you", count = 2, lead = SectionLead.Status(Home.AgentStatus.BLOCKED), folded = folded, onToggle = { folded = !folded })
+        SectionHeader("Working", count = 5, lead = SectionLead.Status(Home.AgentStatus.WORKING), folded = false, onToggle = {})
+        SectionHeader("Favorites", count = 3, lead = SectionLead.Glyph(Icons.Rounded.Star, Tokens.Tone.waiting.current), folded = true, onToggle = {})
+        SectionHeader("Connection")
+    }
+    CatalogSection("Grouped rows") {
+        var notify by remember { mutableStateOf(true) }
+        var choice by remember { mutableIntStateOf(0) }
+        SettingsExpressiveGroup {
+            SettingsNavRow(Icons.Rounded.Computer, Color(0xFF4C8DF6), "Computers", "2 paired · 1 online", SettingsItemPosition.FIRST, onClick = {}, dotColor = Tokens.Status.idle.current)
+            SettingsNavRow(Icons.Rounded.SyncAlt, Color(0xFF1CB5A3), "Relays", "1 enabled", SettingsItemPosition.MIDDLE, onClick = {}, badgeText = "New")
+            SettingsSwitchRow(Icons.Rounded.Notifications, Color(0xFFEF626C), "Notifications", "When an agent needs you", notify, SettingsItemPosition.LAST, onCheckedChange = { notify = it })
+        }
+        SettingsExpressiveGroup {
+            listOf("System", "Light", "Dark").forEachIndexed { i, label ->
+                SettingsChoiceRow(label, selected = choice == i, position = settingsPositionFor(i, 3), onClick = { choice = i })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+internal fun ControlsPage() {
+    CatalogSection("Buttons") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            SheprdButton("Pair", onClick = {})
+            SheprdButton("Explore the demo", onClick = {}, role = ButtonRole.SECONDARY)
+            SheprdButton("Not now", onClick = {}, role = ButtonRole.QUIET)
+            SheprdButton("Allow once", onClick = {}, role = ButtonRole.DESTRUCTIVE)
+            SheprdButton("Join", onClick = {}, icon = Icons.Rounded.Hub)
+            SheprdButton("Disabled", onClick = {}, enabled = false)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+            IconCircleButton(Icons.Rounded.ArrowUpward, "Send", onClick = {}, role = ButtonRole.PROMINENT)
+            IconCircleButton(Icons.Rounded.Add, "Attach", onClick = {}, role = ButtonRole.SECONDARY)
+            IconCircleButton(Icons.Rounded.Mic, "Dictate", onClick = {})
+            IconCircleButton(Icons.Rounded.Stop, "Stop", onClick = {}, role = ButtonRole.DESTRUCTIVE)
+        }
+    }
+    CatalogSection("Search, filters and segments") {
+        var query by remember { mutableStateOf("") }
+        SearchField(query, { query = it }, "Workspaces, chats, terminals")
+        var unread by remember { mutableStateOf(true) }
+        var studio by remember { mutableStateOf(false) }
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
+            FilterChip(selected = unread, onClick = { unread = !unread }, label = { Text("Unread") })
+            FilterChip(selected = studio, onClick = { studio = !studio }, label = { Text("studio") })
+            FilterChip(selected = false, onClick = {}, label = { Text("air") })
+        }
+        var tab by remember { mutableIntStateOf(0) }
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf("Pull requests", "Issues").forEachIndexed { i, label ->
+                SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 2), label = { Text(label) })
+            }
+        }
+    }
+    CatalogSection("Composer and next step") {
+        NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
+        var empty by remember { mutableStateOf("") }
+        ComposerBar(empty, { empty = it }, "Message Claude", onAttach = {}, onSend = {}, onDictate = {})
+        var draft by remember { mutableStateOf("Ship it") }
+        ComposerBar(draft, { draft = it }, "Message Claude", onAttach = {}, onSend = {}, onDictate = {})
+    }
+}
+
+@Composable
+internal fun SurfacesPage() {
+    CatalogSection("Needs-you card") {
+        val asking = remember { CatalogSamples.askingChat() }
+        val question = asking?.question
+        if (asking != null && question != null) {
+            AnswerCard(item = asking, question = question, activity = null, onOpenChat = {}, onAnswer = { null })
+        } else {
+            CatalogCaption("The demo has no question to show.")
+        }
+    }
+    CatalogSection("Banner cards · accent, warning, success") {
+        BannerCard(Icons.Rounded.Hub, Color(0xFF7B74F7), "Join the studio fleet", "studio offers 2 more computers to this phone.", actionLabel = "Join", onAction = {}, secondaryActionLabel = "Later", onSecondaryAction = {}, onDismiss = {})
+        BannerCard(Icons.Rounded.Warning, Tokens.Tone.held.current, "studio needs an update", "Update Sheprd on studio to use new workspaces.", actionLabel = "How to update", onAction = {})
+        BannerCard(Icons.Rounded.CheckCircle, Tokens.Status.idle.current, "Paired with studio", "Chats and terminals on studio now show here.")
+    }
+    CatalogSection("Toasts") {
+        Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
+        Toast("Creating relay-fix", ToastLead.Progress, detail = "Cloning · 3 s")
+        Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})
+        Toast("Could not create relay-fix", ToastLead.Glyph(Icons.Rounded.Warning, Tokens.Status.blocked.current), detail = "The branch already exists", actionLabel = "Retry", onAction = {})
+    }
+    CatalogSection("Empty state") {
+        EmptyState(Icons.Rounded.ChatBubbleOutline, "No chats yet", "Start an agent on a paired computer and it shows up here.", actionLabel = "New chat", onAction = {})
+    }
+    CatalogSection("Sheet") {
+        SheetMock("New workspace") { CreateSheetBody() }
+    }
+}
+
+/** A drawn bottom sheet (drag handle, title, content) so screenshots show one without opening it. */
+@Composable
+internal fun SheetMock(title: String, content: @Composable () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(topStart = Tokens.Radius.xl, topEnd = Tokens.Radius.xl),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier
+                    .padding(top = Tokens.Space.l, bottom = Tokens.Space.m)
+                    .size(width = 32.dp, height = 4.dp)
+                    .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(50)),
+            )
+            Column(Modifier.fillMaxWidth().padding(start = Tokens.Space.xl, end = Tokens.Space.xl, bottom = Tokens.Space.xl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+                Text(title, style = MaterialTheme.typography.titleLarge)
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CreateSheetBody() {
+    var agent by remember { mutableIntStateOf(0) }
+    SettingsExpressiveGroup {
+        RepositoryRow()
+        SettingsNavRow(Icons.Rounded.SyncAlt, Color(0xFF9E6CE6), "Branch", "relay-fix from main", SettingsItemPosition.LAST, onClick = {})
+    }
+    SectionHeader("Agent")
+    SettingsExpressiveGroup {
+        listOf("claude" to "Claude", "codex" to "Codex", "gemini" to "Gemini").forEachIndexed { i, (id, name) ->
+            AgentChoiceRow(id, name, selected = agent == i, position = settingsPositionFor(i, 3), onClick = { agent = i })
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m, Alignment.End)) {
+        SheprdButton("Cancel", onClick = {}, role = ButtonRole.QUIET)
+        SheprdButton("Create", onClick = {})
+    }
+}
+
+@Composable
+private fun RepositoryRow() {
+    SettingsCardItem(position = SettingsItemPosition.FIRST, onClick = {}) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = Tokens.Space.xl, end = Tokens.Space.xl, top = Tokens.Space.l, bottom = Tokens.Space.l),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+        ) {
+            RepositoryAvatar("sheprd", size = Tokens.Size.agentIconLarge)
+            Column(Modifier.weight(1f)) {
+                Text("sheprd", style = MaterialTheme.typography.bodyLarge)
+                CatalogCaption("~/code/sheprd")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentChoiceRow(id: String, name: String, selected: Boolean, position: SettingsItemPosition, onClick: () -> Unit) {
+    SettingsCardItem(
+        position = position,
+        onClick = onClick,
+        containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f) else MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = Tokens.Space.xl, end = Tokens.Space.xl, top = Tokens.Space.l, bottom = Tokens.Space.l),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),
+        ) {
+            AgentIcon(id)
+            Text(name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            if (selected) Icon(Icons.Rounded.CheckCircle, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(Tokens.Icon.md))
+        }
+    }
+}

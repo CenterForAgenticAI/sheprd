@@ -130,6 +130,18 @@ data class FleetSyncRequest(
     val fleet: String,
     val heads: List<String> = emptyList(),
     val ops: List<String> = emptyList(),
+    val checkpoint: FleetCheckpoint? = null,
+)
+
+@Serializable
+data class FleetCheckpoint(
+    val op: String,
+    val state: String,
+    val admissions: List<String> = emptyList(),
+    val links: List<String> = emptyList(),
+    val rotations: List<String> = emptyList(),
+    @SerialName("host_removals") val hostRemovals: List<String> = emptyList(),
+    @SerialName("host_removal_keys") val hostRemovalKeys: List<String> = emptyList(),
 )
 
 @Serializable
@@ -141,6 +153,7 @@ data class FleetSyncApplied(
     /** Why operations were refused, one line per rule that failed; empty from older computers. */
     val reasons: List<String> = emptyList(),
     val more: Boolean = false,
+    val checkpoint: FleetCheckpoint? = null,
 )
 
 /** One vouched host from `GET /api/v2/hosts` (`crates/sheprd-remote-control/src/web/hosts.rs`). */

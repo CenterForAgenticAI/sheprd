@@ -99,19 +99,30 @@ pub fn launch_agent(plan: &Plan) -> Result<String> {
 /// doubled so it is not a specifier, and `$` doubled so it is not a
 /// variable.
 fn systemd_word(word: &str) -> String {
-    let mut quoted = String::with_capacity(word.len() + 2);
-    quoted.push('"');
-    for c in word.chars() {
+    format!("\"{}\"", systemd_escaped(word))
+}
+
+/// `text` as it reads inside a quoted `ExecStart=` word.
+fn systemd_escaped(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
         match c {
-            '\\' => quoted.push_str("\\\\"),
-            '"' => quoted.push_str("\\\""),
-            '%' => quoted.push_str("%%"),
-            '$' => quoted.push_str("$$"),
-            c => quoted.push(c),
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '%' => escaped.push_str("%%"),
+            '$' => escaped.push_str("$$"),
+            c => escaped.push(c),
         }
     }
-    quoted.push('"');
-    quoted
+    escaped
+}
+
+/// Whether a LaunchAgent or systemd unit's `text` holds `fragment` as these
+/// writers put it there, escaped for its format.
+pub(crate) fn mentions(text: &str, fragment: &str) -> bool {
+    text.contains(fragment)
+        || text.contains(&xml(fragment))
+        || text.contains(&systemd_escaped(fragment))
 }
 
 /// A systemd user unit, enabled for the user's default target. It restarts

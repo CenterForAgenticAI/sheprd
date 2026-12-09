@@ -42,7 +42,7 @@ mod summary;
 mod text;
 mod tool_pane;
 mod uploads;
-pub(super) mod viewer;
+pub(crate) mod viewer;
 mod widgets;
 mod working;
 

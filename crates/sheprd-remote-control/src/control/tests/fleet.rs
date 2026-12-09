@@ -54,6 +54,7 @@ fn fleet_requests_keep_their_wire_names() {
             fleet: None,
             heads: vec!["h".into()],
             ops: Vec::new(),
+            checkpoint: None,
             nonce: None,
             peer: None,
             rejoin: false,

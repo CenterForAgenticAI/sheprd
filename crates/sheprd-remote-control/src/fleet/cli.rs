@@ -1,7 +1,7 @@
-//! The `fleet` subcommands run over SSH or by hand
-//! (`sheprd-remote-control fleet apply|bundle|intro|status|admit|scrub`):
-//! each asks the running daemon, or, with none running, acts on the fleet
-//! folder under its lock.
+//! Command-line and SSH entry points for `sheprd-remote-control fleet …`.
+//! Each talks to the running daemon over its control socket, falling back to
+//! the locked files on disk when no daemon answers (for `apply`, `scrub`, and
+//! `checkpoint`).
 
 use super::{Error, Fleet, Result, lock, scrub};
 use crate::control::fleet::sync;
@@ -73,6 +73,36 @@ pub fn run_admit(state_dir: &Path, admission: sync::Admission) -> Result<sync::A
     run_ask(state_dir, ask)
 }
 
+/// `fleet checkpoint`, run by hand or over SSH: asks the running daemon to
+/// checkpoint and prune its fleet log, or, with none running, acquires the
+/// fleet lock and checkpoints the saved log on disk. Blocking.
+pub fn run_checkpoint(state_dir: &Path) -> Result<bool> {
+    use crate::control::{Request, Response};
+    let request = Request::Fleet(Box::new(sync::Ask::Checkpoint));
+    let deadline = std::time::Instant::now() + lock::WAIT;
+    loop {
+        match crate::control::request(&crate::control::address(state_dir), &request) {
+            Ok(Response::Fleet(answer)) => match *answer {
+                sync::Answer::Checkpoint { pruned } => return Ok(pruned),
+                _ => return Err(Error::Daemon("an unexpected answer".to_owned())), // i18n: data
+            },
+            Ok(Response::Error { message, .. }) => return Err(Error::Daemon(message)),
+            Ok(_) => return Err(Error::Daemon("an unexpected answer".to_owned())), // i18n: data
+            Err(crate::control::Error::Connect(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+        if let Some(_lock) = lock::Lock::try_acquire(state_dir)? {
+            let now = crate::web::now_ms();
+            let fleet = Fleet::load(state_dir, now)?;
+            return fleet.checkpoint(now);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::Busy);
+        }
+        lock::pause();
+    }
+}
+
 /// `fleet scrub`, run over SSH or by hand: asks the running daemon to
 /// forget its fleet, or, with none running, forgets it here and removes
 /// the fleet's `authorized_keys` lines and relay records itself
@@ -87,7 +117,7 @@ pub fn run_scrub(state_dir: &Path) -> Result<()> {
 /// The client port in `SSH_CONNECTION` ("client port server port") when
 /// the client is on loopback, as a fleet member's session is: the daemon
 /// spliced it to the SSH server from that port.
-pub(super) fn loopback_client_port(connection: &str) -> Option<u16> {
+pub(crate) fn loopback_client_port(connection: &str) -> Option<u16> {
     let mut fields = connection.split_whitespace();
     let client: std::net::IpAddr = fields.next()?.parse().ok()?;
     let port = fields.next()?.parse().ok()?;

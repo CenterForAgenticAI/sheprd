@@ -8,7 +8,7 @@ mod annotate;
 mod announcement;
 mod app_tab;
 mod backdrop;
-mod backend_label;
+pub(crate) mod backend_label;
 mod body;
 pub(crate) mod chrome_focus;
 pub(crate) mod clipboard;
@@ -454,6 +454,8 @@ pub(crate) struct SheprdWindow {
     /// Whether the last spaces list render was folded to its headers for a
     /// lifted device, whose geometry the next frame must not pin from.
     pub(crate) sidebar_folded: std::cell::Cell<bool>,
+    /// Cross-pane selection and hover-reveal state shared with 3-Pane Moonframe layouts.
+    pub(crate) sidebar_link: sidebar::hosted::SidebarLink,
     pub(crate) sidebar_modified: bool,
     pub(crate) sidebar_nested_reveal: sidebar::NestedReveal,
     pub(crate) sidebar_nested_tab_reorder: sidebar::NestedTabReorder,
