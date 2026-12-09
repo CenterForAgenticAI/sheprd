@@ -291,7 +291,7 @@ struct HomeCardLayout {
         let base: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
         let out = NSMutableAttributedString()
         var wsAttrs = base
-        if item.workspace.merged { wsAttrs[.foregroundColor] = UIColor(Home.PullRequest.Tone.merged.color) }
+        if item.workspace.merged { wsAttrs[.foregroundColor] = UIColor(Home.PullRequest.Tone.merged.ink) }
         out.append(NSAttributedString(string: item.workspace.label, attributes: wsAttrs))
         out.append(NSAttributedString(string: " · \(item.computer.name)", attributes: base))
         return out

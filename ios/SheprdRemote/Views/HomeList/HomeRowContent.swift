@@ -262,7 +262,7 @@ final class HomeRowContent {
 
         let placeBase: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
         let place = NSMutableAttributedString()
-        let merged = UIColor(Home.PullRequest.Tone.merged.color)
+        let merged = UIColor(Home.PullRequest.Tone.merged.ink)
         for (index, part) in face.place.enumerated() {
             if index > 0 { place.append(NSAttributedString(string: " · ", attributes: placeBase)) }
             var attributes = placeBase

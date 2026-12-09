@@ -55,9 +55,9 @@ All values are points on iOS and dp on Android.
   surface. The ink (`Tokens.StatusInk`, `Tokens.ToneInk`, `repoInk`) is the
   same hue for text, at least 4.5:1, also on its own 15% pill tint. The
   solid (`Tokens.StatusSolid`, `Tokens.ToneSolid`, `repoSolid`) is the fill
-  under white text, as on a chosen filter. Text in a status or tone color
-  always uses the ink; `just check-mobile-tokens` fails when a color drops
-  below these ratios.
+  under white text, as on a chosen filter or a `RepositoryAvatar` initial.
+  Text in a status or tone color always uses the ink;
+  `just check-mobile-tokens` fails when a color drops below these ratios.
 - **Tone** (pull requests, checks, diffs): attention red, held orange,
   waiting gold, queued brown, ready green, merged purple, other gray, each
   paired with its glyph.
@@ -111,7 +111,7 @@ the same change.
 | `AgentIcon` | An agent's tile, small 20, medium 28 (rows), large 40, with an optional `StatusBadge` for blocked, working, or done. |
 | `WorkingOrbit`, `StatusRail`, `WorkspaceMark` | Status: the turning arc, the 3.5 rail at a row's leading edge, the 10 mark beside a workspace. |
 | `Pill` | Tinted (tone at 15%), filled (selected filters), or neutral; PR, tag, and count pills are pills. |
-| `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's initial on its tint. |
+| `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's white initial on its solid. |
 | `SectionHeader` | Muted: fold chevron, optional status glyph, title, count. |
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |

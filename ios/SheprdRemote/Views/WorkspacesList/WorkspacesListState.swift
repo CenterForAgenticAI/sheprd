@@ -629,7 +629,7 @@ final class WorkspacesStyle {
     func repoAvatar(_ label: String, side: CGFloat = 20) -> UIImage {
         if let image = avatars[label] { return image }
         let initial = label.first.map { String($0).uppercased() } ?? "?"
-        let tint = UIColor(RepositoryAvatar.tint(label)).resolvedColor(with: traits)
+        let tint = UIColor(Tokens.repoSolid(for: label))
         let format = UIGraphicsImageRendererFormat(for: traits)
         format.opaque = false
         let font = UIFont.systemFont(ofSize: side * 0.55, weight: .bold)
