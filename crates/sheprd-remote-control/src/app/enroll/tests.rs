@@ -189,3 +189,21 @@ fn unmigrated_herdr_overrides_are_kept_and_turned_on_when_sheprd_has_none() {
 }
 
 mod settings_order;
+
+#[test]
+fn a_service_an_older_sheprd_release_wrote_is_still_sheprds() {
+    let share = Path::new("/home/me/.local/share/herdr-remote-control/bin");
+    let program = share.join("20261205.1/herdr-remote-control");
+    let old = format!(
+        "ExecStart=\"{}\" \"serve\"\n",
+        share.join("20261102.2/herdr-remote-control").display()
+    );
+    assert!(ours(&old, &program));
+    let current = format!("ExecStart=\"{}\" \"serve\"\n", program.display());
+    assert!(ours(&current, &program));
+    // Another installer's service stays theirs.
+    assert!(!ours("ExecStart=\"/usr/bin/herdr-remote-control\" \"serve\"\n", &program));
+    // A folder merely named like Sheprd's release folders is not Sheprd's.
+    let elsewhere = Path::new("/opt/bin/1.0/herdr-remote-control");
+    assert!(!ours("ExecStart=\"/opt/bin/0.9/herdr-remote-control\"\n", elsewhere));
+}
