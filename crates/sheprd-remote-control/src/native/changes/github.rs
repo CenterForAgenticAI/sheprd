@@ -303,7 +303,10 @@ fn failure(error: sheprd_github::Error) -> Failure {
 /// Incremental prefetch: at most one checkout per tick, shared with on-demand
 /// reads. Publish only against the current boot, folder and branch identity.
 pub(crate) async fn badges(state: crate::web::Shared) {
-    use crate::control::pull_requests::{MAX_PULL_REQUESTS, PullRequests, WorkspacePullRequest};
+    use crate::control::pull_requests::{
+        AbsentPullRequest, Details, MAX_PULL_REQUESTS, MAX_TITLE, PullRequests,
+        WorkspacePullRequest, reported_oid,
+    };
     use std::sync::Arc;
     let mut cursor = 0_usize;
     let mut tick = tokio::time::interval(PACE);
@@ -346,12 +349,29 @@ pub(crate) async fn badges(state: crate::web::Shared) {
             }
         };
         let replace = replaces_badge(&result);
-        snapshot.entries.retain(|entry| {
-            (!replace || entry.workspace_id != workspace.id)
-                && current.workspace(&entry.workspace_id).is_some_and(|now| {
-                    now.cwd == entry.cwd && now.branch.as_deref() == Some(&entry.branch)
-                })
-        });
+        let kept = |id: &str, cwd: &str, branch: &str| {
+            (!replace || id != workspace.id)
+                && current
+                    .workspace(id)
+                    .is_some_and(|now| now.cwd == cwd && now.branch.as_deref() == Some(branch))
+        };
+        snapshot
+            .entries
+            .retain(|entry| kept(&entry.workspace_id, &entry.cwd, &entry.branch));
+        snapshot
+            .absent
+            .retain(|entry| kept(&entry.workspace_id, &entry.cwd, &entry.branch));
+        if let Ok(Ok(None)) = result {
+            // Looked up and found none, unlike a workspace not reached yet.
+            let entry = AbsentPullRequest {
+                workspace_id: workspace.id.clone(),
+                cwd: workspace.cwd.clone(),
+                branch: workspace.branch.clone().unwrap_or_default(),
+            };
+            if entry.valid() {
+                snapshot.absent.push(entry);
+            }
+        }
         if let Ok(Ok(Some(pr))) = result {
             let entry = WorkspacePullRequest {
                 workspace_id: workspace.id,
@@ -359,6 +379,15 @@ pub(crate) async fn badges(state: crate::web::Shared) {
                 branch: workspace.branch.unwrap_or_default(),
                 number: pr.number,
                 tone: pr.tone(),
+                title: pr
+                    .title
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(MAX_TITLE)
+                    .collect(),
+                state: pr.state,
+                details: Details::of(&pr),
+                head_oid: reported_oid(&pr.head_ref_oid),
                 url: pr.url,
             };
             if entry.valid() {

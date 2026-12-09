@@ -195,8 +195,11 @@ fun ChatScreen(
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
-    var draft by remember { mutableStateOf("") }
-    var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    // Kept per pane outside this screen, so leaving the chat or rotating keeps the message.
+    val draftText = remember(key) { ChatDrafts.text(key) }
+    val draftImages = remember(key) { ChatDrafts.images(key) }
+    var draft by draftText
+    var pickedImages by draftImages
     var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     val composerFocus = remember { FocusRequester() }

@@ -35,6 +35,7 @@ fn usage(cx: &mut gpui::TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTes
             let mut view = fixture_window(window, cx);
             view.config.sidebar_style.activity_bar = true;
             view.config.usage.show = true;
+            view.machines.view.page = Page::Plans;
             view
         });
         cx.observe(&view, |_, _, cx| cx.notify()).detach();
@@ -73,7 +74,7 @@ fn fill(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn machines_is_a_page_of_the_usage_section(cx: &mut gpui::TestAppContext) {
     let (view, cx) = usage(cx);
-    // Plans first, as before.
+    // Limits first, as the fixture chose.
     assert!(cx.debug_bounds("usage-section-host-0").is_some());
     assert!(cx.debug_bounds("usage-machines").is_none());
 

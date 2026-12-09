@@ -12208,6 +12208,7 @@ dependencies = [
  "sheprd-session",
  "sheprd-terminal",
  "sheprd-tmux",
+ "sheprd-traces",
  "sheprd-tunnel",
  "sheprd-usage",
  "socket2",

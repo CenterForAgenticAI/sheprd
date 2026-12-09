@@ -1,8 +1,12 @@
 //! Durable journal, migration, and idempotent import, all under SQLite transactions.
-use super::{BATCH_BYTES, Batch, Error, MAX_EVENTS, MAX_RECORDS, Record, Stamp};
+use super::{BATCH_BYTES, Batch, Error, MAX_EVENTS, MAX_RECORDS, MAX_USAGE, Record, Stamp};
 use crate::{
     Event, Host, Result,
-    store::{events_on, recount, session_on},
+    store::{
+        events_on, recount, session_on,
+        usage::{self, usage_on},
+    },
+    usage::Usage,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -55,15 +59,31 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
             user: session.user,
             os,
         };
-        let mut from = 0;
-        loop {
-            let events = events_on(tx, &id, from, MAX_EVENTS)?;
-            record_local(tx, &host, &id, &events, from == 0)?;
-            let Some(last) = events.last() else { break };
-            from = last.seq.checked_add(1).ok_or(Error::Limit)?;
-            if events.len() < MAX_EVENTS {
-                break;
-            }
+        republish(tx, &host, &id)?;
+    }
+    Ok(())
+}
+
+/// Journals everything kept of `id` again: its events, then its usage.
+fn republish(tx: &Transaction<'_>, host: &Host, id: &str) -> Result<()> {
+    let mut from = 0;
+    loop {
+        let events = events_on(tx, id, from, MAX_EVENTS)?;
+        record_local(tx, host, id, &events, &[], from == 0)?;
+        let Some(last) = events.last() else { break };
+        from = last.seq.checked_add(1).ok_or(Error::Limit)?;
+        if events.len() < MAX_EVENTS {
+            break;
+        }
+    }
+    let mut from = 0;
+    loop {
+        let rows = usage_on(tx, id, from, MAX_USAGE)?;
+        let Some(last) = rows.last() else { break };
+        from = last.seq.checked_add(1).ok_or(Error::Limit)?;
+        record_local(tx, host, id, &[], &rows, false)?;
+        if rows.len() < MAX_USAGE {
+            break;
         }
     }
     Ok(())
@@ -107,6 +127,7 @@ pub(crate) fn record_local(
     host: &Host,
     id: &str,
     events: &[Event],
+    usage: &[Usage],
     reset: bool,
 ) -> Result<()> {
     let replica = identity(tx)?;
@@ -127,11 +148,14 @@ pub(crate) fn record_local(
         return Err(Error::Invalid("missing local session").into());
     };
     set_versions(tx, id, &generation, &version)?;
-    // One metadata-only record for updates without events.
-    for chunk in events
+    // Events, then usage, a bounded piece per record; one metadata-only
+    // record for updates without either.
+    let pieces = events
         .chunks(MAX_EVENTS)
-        .chain(events.is_empty().then_some(&[][..]))
-    {
+        .map(|chunk| (chunk, &[][..]))
+        .chain(usage.chunks(MAX_USAGE).map(|chunk| (&[][..], chunk)))
+        .chain((events.is_empty() && usage.is_empty()).then_some((&[][..], &[][..])));
+    for (events, usage) in pieces {
         let sequence = head(tx, &replica)?.checked_add(1).ok_or(Error::Limit)?;
         let record = Record {
             origin: replica.clone(),
@@ -140,7 +164,8 @@ pub(crate) fn record_local(
             generation: generation.clone(),
             host: host.clone(),
             session: session.clone(),
-            events: chunk.to_vec(),
+            events: events.to_vec(),
+            usage: usage.to_vec(),
         };
         append(tx, &record)?;
     }
@@ -283,16 +308,7 @@ pub(crate) fn import(tx: &Transaction<'_>, batch: &Batch) -> Result<()> {
             user: session.user,
             os,
         };
-        let mut from = 0;
-        loop {
-            let events = events_on(tx, &id, from, MAX_EVENTS)?;
-            record_local(tx, &host, &id, &events, from == 0)?;
-            let Some(last) = events.last() else { break };
-            from = last.seq.checked_add(1).ok_or(Error::Limit)?;
-            if events.len() < MAX_EVENTS {
-                break;
-            }
-        }
+        republish(tx, &host, &id)?;
     }
     Ok(())
 }
@@ -318,6 +334,7 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<()> {
         .is_none_or(|(generation, _)| record.generation > *generation);
     if newer_generation {
         tx.execute("DELETE FROM events WHERE session_id=?1", [&s.id])?;
+        usage::delete(tx, &s.id)?;
     }
     if newer_generation
         || known
@@ -340,5 +357,6 @@ fn apply(tx: &Transaction<'_>, record: &Record) -> Result<()> {
     for event in &record.events {
         tx.execute("INSERT OR IGNORE INTO events(session_id,seq,at,kind,tool,text) VALUES (?1,?2,?3,?4,?5,?6)", params![s.id,event.seq,event.at,event.kind.as_str(),event.tool,event.text])?;
     }
+    usage::insert(tx, &s.id, &record.usage)?;
     recount(tx, &s.id)
 }

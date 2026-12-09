@@ -4,7 +4,7 @@
 //! depends on the one before and a test can look at any moment. Particles
 //! scatter by a fixed hash, so an effect plays the same way each time.
 
-use super::Screen;
+use super::{Look as _, Screen};
 
 mod zap;
 

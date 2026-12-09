@@ -79,3 +79,80 @@ struct StackLink<Label: View>: View {
         }
     }
 }
+
+/// Pushes a route onto the path of the stack a view is in, for what a UIKit
+/// table or a button opens rather than a `NavigationLink`. A screen shown
+/// with `navigationDestination(item:)` sits off the path, so the next route
+/// pushed by value, a `RouteLink` on that very screen, would go on the path
+/// beneath it and never show.
+struct StackPush: Sendable {
+    let push: @MainActor @Sendable (Route) -> Void
+}
+
+extension EnvironmentValues {
+    /// Set by a tab's stack that keeps its path; `nil` where a screen
+    /// still opens its own destination, as in the iPad's sidebar, whose
+    /// tabs open beside it.
+    @Entry var stackPush: StackPush?
+}
+
+extension View {
+    /// Sets `stackPush` for the `NavigationStack` this is called on, onto
+    /// its `path`: a route already on it is gone back to rather than
+    /// pushed again, as `Route.navigate` does.
+    func pushesRoutes(onto path: Binding<[Route]>) -> some View {
+        environment(\.stackPush, StackPush { Route.navigate($0, in: &path.wrappedValue) })
+    }
+
+    /// Sets `stackPush` onto a `NavigationPath` that also holds other
+    /// values, such as the GitHub tab's pull requests and issues: a route
+    /// it put there is gone back to rather than pushed again.
+    func pushesRoutes(onto path: Binding<NavigationPath>) -> some View {
+        modifier(PushesRoutesOntoMixedPath(path: path))
+    }
+
+    /// For a screen shown off its stack's path, with
+    /// `navigationDestination(item:)`: what it opens stays off the path
+    /// too, in its own destinations, rather than going on the path beneath
+    /// it, where it would never show.
+    func offStackPath() -> some View {
+        environment(\.stackPush, nil)
+    }
+}
+
+private struct PushesRoutesOntoMixedPath: ViewModifier {
+    @Binding var path: NavigationPath
+    @State private var routes = PathRoutes()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.stackPush, StackPush { [$path, $routes] route in
+                $routes.wrappedValue.push(route, onto: &$path.wrappedValue)
+            })
+            // Back, or a tab's root, pops what was pushed.
+            .onChange(of: path.count) { _, count in routes.trim(to: count) }
+    }
+}
+
+/// The routes `stackPush` put on a `NavigationPath`, which cannot be read
+/// back, by where on it each sits.
+struct PathRoutes {
+    private var placed: [(index: Int, route: Route)] = []
+
+    /// Forgets the routes popped off a path now `count` long.
+    mutating func trim(to count: Int) {
+        placed.removeAll { $0.index >= count }
+    }
+
+    /// Goes back to `route` if it is on the path, else pushes it.
+    mutating func push(_ route: Route, onto path: inout NavigationPath) {
+        trim(to: path.count)
+        if let found = placed.last(where: { $0.route.opensSameTab(as: route) }) {
+            path.removeLast(path.count - found.index - 1)
+            trim(to: path.count)
+            return
+        }
+        placed.append((path.count, route))
+        path.append(route)
+    }
+}

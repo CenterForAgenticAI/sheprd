@@ -9,6 +9,7 @@ mod auto_accept;
 mod briefs;
 mod change;
 mod delta;
+mod directive;
 mod display;
 mod drafts;
 mod endpoint;

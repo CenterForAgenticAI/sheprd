@@ -898,7 +898,13 @@ All 214 tests pass.
 - `:::slam`, `:::loud`, `:::gentle`, and `:::ink`, closed by `:::`, play on the
   Markdown between them. Invisible ink (`ink`) hides its text under moving
   specks until the pointer is over it. A message holds at most eight; one
-  still streaming reaches the end of the message.
+  still streaming reaches the end of the message. Agents do not always write
+  the fences on lines of their own, so two slips still play: a second effect
+  name picks the effect (`:::slam loud` is `:::loud`), and the text and its
+  closing `:::` may share the opening's line
+  (`:::loud Rotate the key. :::`) or end the text's last line
+  (`Rotate the key. :::`). The `:::` needs a space before it there, so
+  `2:::` stays text.
 - A line `::balloons`, `::celebration`, `::confetti`, `::echo`,
   `::fireworks`, `::lasers`, `::love`, `::spotlight`, or `::zap` plays over
   the chat's own pane for three to five seconds. In `zap`, the message's first
@@ -920,7 +926,17 @@ directives as text, though its size spans still apply. Each effect plays once,
 as its message arrives: a transcript loaded, reopened, or received again after
 reconnecting shows each message at rest, with a **Replay** link under it. With
 the system's reduce motion setting on, nothing moves, and invisible ink still
-hides until hovered. The agent learns the syntax from the note Sheprd sends
+hides until hovered.
+
+Every reader of a reply reads a directive line the same way: the desktop
+chat, terminal views, and push excerpts through
+`sheprd_chat_protocol::directive`, and the iPhone and iPad app
+(`Chat/Effects/ChatDirective.swift`) and Android app (`ChatDirective.kt`)
+through ports of it. All of them run the cases in
+`ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/chat_directives.json`,
+so a change to the syntax starts there.
+
+The agent learns the syntax from the note Sheprd sends
 with the first prompt on a desktop (`desktop.md` and `remote.md` in
 `crates/sheprd-acp/prompts`) and in the iPhone and iPad app (`phone-app.md`).
 
