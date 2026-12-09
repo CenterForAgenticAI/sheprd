@@ -14,7 +14,9 @@
 //! (`docs/fleet-v2-plan.md`, Phase 2): each side sends `Hello` when it
 //! opens, on every change, and now and then; `Ops` with what the other
 //! lacks; [`Message::Ping`] and [`Message::Pong`] to keep it open; and the
-//! anchor sends [`Message::Roster`], the members connected to it.
+//! side dialed in to sends [`Message::Roster`], the members it knows are
+//! connected and the [`LEVEL`] each said it runs; the side that dialed
+//! sends [`Message::Below`], those connected through it.
 //!
 //! Each message is one frame: its length as a big-endian `u32`, then its
 //! bytes. Sans-I/O: `fleet::spread` drives it.
@@ -27,6 +29,9 @@ pub use super::removal::{PURPOSE_FOLLOW, PURPOSE_SYNC};
 pub const MAX_BATCH: usize = 64;
 /// `Ops` frames one side sends in one exchange: the whole log at most.
 pub const MAX_BATCHES: usize = super::MAX_OPS.div_ceil(MAX_BATCH) + 1;
+/// What this build understands beyond the first sync: 1 takes fleets of
+/// up to [`super::MAX_COMPUTERS`] computers. Sent in `Hello` and `Done`.
+pub const LEVEL: u8 = 1;
 /// Members one `Roster` names.
 pub const MAX_ROSTER: usize = 1024;
 /// The largest frame: a full `Ops` batch with its lengths.
@@ -38,6 +43,7 @@ const DONE: u8 = 3;
 const PING: u8 = 4;
 const PONG: u8 = 5;
 const ROSTER: u8 = 6;
+const BELOW: u8 = 7;
 const ID_LEN: usize = 32;
 const DIGEST: &[u8] = b"sync-digest";
 const ANCHOR: &[u8] = b"anchor";
@@ -48,19 +54,23 @@ pub enum Message {
     /// The sender's heads, digested, and its locators.
     Hello {
         digest: [u8; 32],
+        level: u8,
         locators: Vec<OpId>,
     },
     /// Encoded operations the other side lacks, in graph order; `last`
     /// on the final frame.
     Ops { ops: Vec<Vec<u8>>, last: bool },
     /// The listener's heads, digested, once it took what came.
-    Done { digest: [u8; 32] },
+    Done { digest: [u8; 32], level: u8 },
     /// Is the session still open?
     Ping,
     /// It is.
     Pong,
     /// The members connected to the anchor that sends it, itself included.
-    Roster(Vec<MemberId>),
+    Roster(Vec<(MemberId, u8)>),
+    /// The members connected to the anchor through the sender, itself
+    /// included, sent up to the one it follows.
+    Below(Vec<(MemberId, u8)>),
 }
 
 impl Message {
@@ -68,12 +78,17 @@ impl Message {
     pub fn encode(&self) -> super::Result<Vec<u8>> {
         let mut bytes = Vec::new();
         match self {
-            Self::Hello { digest, locators } => {
+            Self::Hello {
+                digest,
+                level,
+                locators,
+            } => {
                 if locators.len() > MAX_LOCATORS {
                     return Err(super::Error::Bounds);
                 }
                 bytes.push(HELLO);
                 bytes.extend_from_slice(digest);
+                bytes.push(*level);
                 bytes.push(u8::try_from(locators.len()).map_err(|_| super::Error::Bounds)?);
                 for locator in locators {
                     bytes.extend_from_slice(&locator.0);
@@ -92,21 +107,27 @@ impl Message {
                     bytes.extend_from_slice(op);
                 }
             }
-            Self::Done { digest } => {
+            Self::Done { digest, level } => {
                 bytes.push(DONE);
                 bytes.extend_from_slice(digest);
+                bytes.push(*level);
             }
             Self::Ping => bytes.push(PING),
             Self::Pong => bytes.push(PONG),
-            Self::Roster(members) => {
+            Self::Roster(members) | Self::Below(members) => {
                 if members.len() > MAX_ROSTER {
                     return Err(super::Error::Bounds);
                 }
-                bytes.push(ROSTER);
+                bytes.push(if matches!(self, Self::Roster(_)) {
+                    ROSTER
+                } else {
+                    BELOW
+                });
                 let count = u16::try_from(members.len()).map_err(|_| super::Error::Bounds)?;
                 bytes.extend_from_slice(&count.to_be_bytes());
-                for member in members {
+                for (member, level) in members {
                     bytes.extend_from_slice(&member.0);
+                    bytes.push(*level);
                 }
             }
         }
@@ -122,6 +143,7 @@ impl Message {
         let message = match kind {
             HELLO => {
                 let (digest, rest) = take_id(rest)?;
+                let (&level, rest) = rest.split_first().ok_or(super::Error::Encoding)?;
                 let (&count, mut rest) = rest.split_first().ok_or(super::Error::Encoding)?;
                 if usize::from(count) > MAX_LOCATORS {
                     return Err(super::Error::Bounds);
@@ -133,7 +155,11 @@ impl Message {
                     rest = tail;
                 }
                 finish(rest)?;
-                Self::Hello { digest, locators }
+                Self::Hello {
+                    digest,
+                    level,
+                    locators,
+                }
             }
             OPS => {
                 let [last, count, ..] = rest else {
@@ -168,14 +194,15 @@ impl Message {
             }
             DONE => {
                 let (digest, rest) = take_id(rest)?;
+                let (&level, rest) = rest.split_first().ok_or(super::Error::Encoding)?;
                 finish(rest)?;
-                Self::Done { digest }
+                Self::Done { digest, level }
             }
             PING | PONG => {
                 finish(rest)?;
                 if kind == PING { Self::Ping } else { Self::Pong }
             }
-            ROSTER => {
+            ROSTER | BELOW => {
                 let (count, mut rest) = rest.split_at_checked(2).ok_or(super::Error::Encoding)?;
                 let count = usize::from(u16::from_be_bytes(
                     count.try_into().map_err(|_| super::Error::Encoding)?,
@@ -186,11 +213,16 @@ impl Message {
                 let mut members = Vec::with_capacity(count);
                 for _ in 0..count {
                     let (id, tail) = take_id(rest)?;
-                    members.push(MemberId(id));
+                    let (&level, tail) = tail.split_first().ok_or(super::Error::Encoding)?;
+                    members.push((MemberId(id), level));
                     rest = tail;
                 }
                 finish(rest)?;
-                Self::Roster(members)
+                if kind == ROSTER {
+                    Self::Roster(members)
+                } else {
+                    Self::Below(members)
+                }
             }
             _ => return Err(super::Error::Encoding),
         };
@@ -237,6 +269,7 @@ pub fn digest(heads: &[OpId]) -> [u8; 32] {
 pub fn hello(log: &Log) -> Message {
     Message::Hello {
         digest: digest(log.heads()),
+        level: LEVEL,
         locators: log.sync_locators(MAX_LOCATORS),
     }
 }
@@ -281,4 +314,44 @@ pub fn rank(fleet: FleetId, members: impl IntoIterator<Item = MemberId>) -> Vec<
     ranked.sort_unstable();
     ranked.dedup_by_key(|(_, member)| *member);
     ranked.into_iter().map(|(_, member)| member).collect()
+}
+
+/// Computers one computer keeps sessions open with below it: half of what
+/// a relay lets one route hold, so its own SSH sessions keep the rest.
+pub const FANOUT: usize = 16;
+
+/// The one `member` follows: the computers, `ranked` ([`rank`]), form a
+/// tree of [`FANOUT`] below each, the first at its top, laid out as a heap
+/// is, and `member` follows the nearest one above it in that tree that it
+/// can `reach`. With none, it follows the first ranked ahead of it that it
+/// reaches; with none either, it is the anchor. The tree stands on the
+/// whole fleet, not on what one member reaches, so a computer that went
+/// moves only those below it; and each follows one ranked ahead of it, so
+/// however members' views differ, no two ever follow each other.
+#[must_use]
+pub fn parent(
+    ranked: &[MemberId],
+    member: MemberId,
+    reach: impl Fn(&MemberId) -> bool,
+) -> Option<MemberId> {
+    let at = ranked.iter().position(|entry| *entry == member)?;
+    let mut index = at;
+    while index > 0 {
+        index = (index - 1) / FANOUT;
+        if reach(&ranked[index]) {
+            return Some(ranked[index]);
+        }
+    }
+    ranked[..at].iter().copied().find(|entry| reach(entry))
+}
+
+/// Those right below `member` in the tree laid over `ranked`
+/// ([`parent`]), whether they reach it or not.
+#[must_use]
+pub fn children(ranked: &[MemberId], member: MemberId) -> Vec<MemberId> {
+    let Some(index) = ranked.iter().position(|entry| *entry == member) else {
+        return Vec::new();
+    };
+    let first = index * FANOUT + 1;
+    ranked.iter().skip(first).take(FANOUT).copied().collect()
 }

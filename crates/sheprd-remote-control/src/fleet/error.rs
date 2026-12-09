@@ -41,6 +41,10 @@ pub enum Error {
     NotMine,
     #[error("this computer is in another fleet")]
     OtherFleet,
+    #[error(
+        "update Sheprd on every computer in the fleet before adding more than 16; not updated yet: {0}"
+    )]
+    Outdated(String),
     #[error("the fleet's peers file does not read")]
     Peers,
     #[error("fleet access on this computer was scrubbed; invite it explicitly to join again")]

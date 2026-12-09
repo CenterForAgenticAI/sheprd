@@ -83,6 +83,8 @@ mod retry;
 #[cfg(unix)]
 mod route_claims;
 #[cfg(unix)]
+mod scale;
+#[cfg(unix)]
 mod scrub;
 #[cfg(unix)]
 mod scrub_links;

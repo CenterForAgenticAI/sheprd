@@ -36,12 +36,13 @@ const SCRUBBED_ALL: &str = "all";
 const SCRUBBED_EXCEPT: &str = "except:";
 const SCRUBBED_EXCEPT_HOST: &str = "except-host:";
 const MAX_SCRUBBED: u64 = 128;
-/// At worst, suspensions take about 23.5 MB of it (a save's first write
-/// keeping what the file held beside what is held, each folded target
-/// still within its bound), the removals kept to check again about 6 MB,
-/// and what each peer holds about 2 MB: `tests/folding.rs` checks the sum
-/// stays under it.
-pub(super) const MAX_PEERS: u64 = 32 * 1024 * 1024;
+/// At worst, with 32 computers, suspensions take about 59 MB of it (a
+/// save's first write keeping what the file held beside what is held, each
+/// folded target still within its bound), the removals kept to check again
+/// about 6 MB, and what each peer holds about 4.5 MB: `tests/folding.rs`
+/// checks the sum stays under it. The worst grows with the square of the
+/// computers; a fleet's own file stays far smaller.
+pub(super) const MAX_PEERS: u64 = 96 * 1024 * 1024;
 
 fn path(state_dir: &Path, name: &str) -> PathBuf {
     state_dir.join(DIRECTORY).join(name)

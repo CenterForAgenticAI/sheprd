@@ -5,10 +5,11 @@
 //! Either side sends `Hello` when the session opens and whenever its log
 //! moves, with what the other lacks before it; a `Hello` that names less
 //! than this side holds is answered with what it lacks. Every change
-//! crosses each open session once, so members whose views of the anchor
-//! differ still form a tree the change floods. The side dialed in to sends
-//! the `Roster` of the members connected to it. A session that hears
-//! nothing for [`SILENCE`] ends.
+//! crosses each open session once, so the sessions, a tree
+//! ([`exchange::parent`]), carry it to every computer on them. The side
+//! that dialed sends `Below`, the members connected through it; the side
+//! dialed in to sends `Roster`, every member it knows is connected. A
+//! session that hears nothing for [`SILENCE`] ends.
 
 use super::{Fleet, MemberId, with_log, write};
 use crate::control::fleet::{
@@ -40,7 +41,9 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// One open session, as [`super::Shared::streams`] keeps it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stream {
-    id: u64,
+    pub(super) id: u64,
+    /// Dialed from here: the one this computer follows.
+    pub(super) outbound: bool,
 }
 
 /// Keeps the session's place among the open ones while it runs.
@@ -59,6 +62,7 @@ impl Drop for Registered<'_> {
             .is_some_and(|stream| stream.id == self.id)
         {
             shared.streams.remove(&self.peer);
+            shared.below.remove(&self.peer);
             if shared
                 .roster
                 .as_ref()
@@ -120,7 +124,11 @@ pub(super) async fn run(
     io: &mut (impl AsyncRead + AsyncWrite + Unpin),
 ) -> bool {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let replaced = fleet.peers.shared().streams.insert(peer, Stream { id });
+    let replaced = fleet
+        .peers
+        .shared()
+        .streams
+        .insert(peer, Stream { id, outbound });
     if replaced.is_none() {
         fleet.peers.bump_roster();
     }
@@ -136,10 +144,12 @@ pub(super) async fn run(
     let mut theirs: Option<Vec<OpId>> = None;
     let mut given: Vec<OpId> = Vec::new();
     let mut said: Option<[u8; 32]> = None;
+    // Who is connected, as last told the other side.
+    let mut told: Option<Vec<(MemberId, u8)>> = None;
     if !hello(fleet, serving, io, &mut said).await {
         return false;
     }
-    if !outbound && !send_roster(fleet, io).await {
+    if !tell(fleet, io, outbound, &mut told).await {
         return false;
     }
     loop {
@@ -148,7 +158,8 @@ pub(super) async fn run(
                 let Some(message) = message else { break };
                 heard = Instant::now();
                 let ok = match message {
-                    Message::Hello { digest, locators } => {
+                    Message::Hello { digest, level, locators } => {
+                        fleet.peers.heard(peer, level);
                         given.clear();
                         let ok = answer(fleet, serving, peer, io, digest, &locators, &mut said).await;
                         theirs = Some(locators);
@@ -158,7 +169,13 @@ pub(super) async fn run(
                     Message::Ping => write(io, &Message::Pong).await.is_ok(),
                     Message::Roster(members) => {
                         if outbound {
-                            fleet.peers.shared().roster = Some((peer, members));
+                            fleet.peers.take_roster(peer, members);
+                        }
+                        true
+                    }
+                    Message::Below(members) => {
+                        if !outbound {
+                            fleet.peers.take_below(peer, members);
                         }
                         true
                     }
@@ -181,8 +198,8 @@ pub(super) async fn run(
                     break;
                 }
             }
-            result = roster.changed(), if !outbound => {
-                if result.is_err() || !send_roster(fleet, io).await {
+            result = roster.changed() => {
+                if result.is_err() || !tell(fleet, io, outbound, &mut told).await {
                     break;
                 }
             }
@@ -325,10 +342,31 @@ fn remember(given: &mut Vec<OpId>, ids: Vec<OpId>) {
     }
 }
 
-async fn send_roster(fleet: &Fleet, io: &mut (impl AsyncWrite + Unpin)) -> bool {
-    let mut members = fleet.peers.connected(fleet.me());
+/// Tells the other side who is connected, unless it was told the same:
+/// up to the one this computer follows, those connected through it; down
+/// to one that follows it, every member it knows is connected.
+async fn tell(
+    fleet: &Fleet,
+    io: &mut (impl AsyncWrite + Unpin),
+    outbound: bool,
+    told: &mut Option<Vec<(MemberId, u8)>>,
+) -> bool {
+    let mut members = if outbound {
+        fleet.peers.below_me(fleet.me())
+    } else {
+        fleet.peers.everyone(fleet.me())
+    };
     members.truncate(exchange::MAX_ROSTER);
-    write(io, &Message::Roster(members)).await.is_ok()
+    if told.as_ref() == Some(&members) {
+        return true;
+    }
+    *told = Some(members.clone());
+    let message = if outbound {
+        Message::Below(members)
+    } else {
+        Message::Roster(members)
+    };
+    write(io, &message).await.is_ok()
 }
 
 #[cfg(test)]

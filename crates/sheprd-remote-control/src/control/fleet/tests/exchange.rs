@@ -10,6 +10,7 @@ fn exchange(dialer: &mut Log, listener: &mut Log) -> bool {
     let Message::Hello {
         digest: theirs,
         locators,
+        ..
     } = hello(dialer)
     else {
         unreachable!()
@@ -42,13 +43,17 @@ fn carry(from: &Log, to: &mut Log, locators: &[OpId]) {
 fn messages_read_back_as_written() {
     let hello = Message::Hello {
         digest: [7; 32],
+        level: 1,
         locators: vec![OpId([1; 32]), OpId([2; 32])],
     };
     let ops = Message::Ops {
         ops: vec![vec![1, 2, 3], Vec::new()],
         last: true,
     };
-    let done = Message::Done { digest: [9; 32] };
+    let done = Message::Done {
+        digest: [9; 32],
+        level: 1,
+    };
     for message in [hello, ops, done] {
         let frame = message.frame().unwrap();
         assert_eq!(
@@ -63,6 +68,7 @@ fn messages_read_back_as_written() {
 fn frames_out_of_bounds_are_refused() {
     let many = Message::Hello {
         digest: [0; 32],
+        level: 1,
         locators: vec![OpId([0; 32]); sync::MAX_LOCATORS + 1],
     };
     assert_eq!(many.encode(), Err(Error::Bounds));
@@ -76,7 +82,12 @@ fn frames_out_of_bounds_are_refused() {
         last: false,
     };
     assert_eq!(large.encode(), Err(Error::Bounds));
-    let mut trailing = Message::Done { digest: [0; 32] }.encode().unwrap();
+    let mut trailing = Message::Done {
+        digest: [0; 32],
+        level: 1,
+    }
+    .encode()
+    .unwrap();
     trailing.push(0);
     assert_eq!(Message::decode(&trailing), Err(Error::Encoding));
     let mut unsure = Message::Ops {

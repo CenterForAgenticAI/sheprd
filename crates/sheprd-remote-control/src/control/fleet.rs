@@ -66,8 +66,14 @@ use sha2::{Digest, Sha256};
 pub const DOMAIN: &[u8] = b"sheprd-fleet-v1";
 /// Members one removal names beside its target.
 pub const MAX_ALSO_MEMBERS: usize = 16;
-/// Live computer members at once.
-pub const MAX_COMPUTERS: usize = 16;
+/// Live computer members at once: what an agent's access file and a
+/// relay's dial keys hold beside a computer's own paired devices.
+pub const MAX_COMPUTERS: usize = 32;
+/// Live computer members builds before [`exchange::LEVEL`] 1 take: a
+/// computer is admitted past it only once every live computer said it
+/// takes more (`fleet::spread::room_for`), as an older one refuses the
+/// admission and then everything signed after it.
+pub const LEGACY_MAX_COMPUTERS: usize = 16;
 /// Live phone members at once.
 pub const MAX_PHONES: usize = 16;
 /// Live hosts, members' own not counted.

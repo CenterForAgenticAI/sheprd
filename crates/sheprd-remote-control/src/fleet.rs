@@ -358,6 +358,7 @@ impl Fleet {
     pub(crate) fn sign(&self, body: Body, now_ms: u64) -> Result<Op> {
         let mut inner = self.inner();
         let log = inner.log.as_mut().ok_or(Error::NoFleet)?;
+        spread::room_for(self, log, &body)?;
         let op = log.draft(self.me, now_ms, body).sign(&self.key)?;
         match log.insert(op.clone(), now_ms)? {
             Inserted::Applied | Inserted::Known => {}
@@ -387,6 +388,7 @@ impl Fleet {
         let mut draft = log.clone();
         let mut signed = Vec::with_capacity(bodies.len());
         for body in bodies {
+            spread::room_for(self, &draft, &body)?;
             let op = draft.draft(self.me, now_ms, body).sign(&self.key)?;
             match draft.insert(op.clone(), now_ms)? {
                 Inserted::Applied | Inserted::Known => {}
