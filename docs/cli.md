@@ -1044,6 +1044,12 @@ For a pull request changed another way, the agent runs
 `sheprd chat pr add URL`; the note sent ahead of the first prompt tells it
 so when a `sheprd` command is beside the chat program.
 
+A chat another agent started with `sheprd chat new --prompt` also lists
+each pull request it creates or pushes to in the starting chat's rail, so an
+orchestrating agent sees what the agents it spawned opened. This needs both
+chats on the same computer and lasts as long as the started chat's program
+runs.
+
 Each row shows the number and title, colored as the pull request's badge is
 when Sheprd has looked it up for a workspace or lists it in the Pull
 requests section; a click opens it there, else its page on GitHub. While the
