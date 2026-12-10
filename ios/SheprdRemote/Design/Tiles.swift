@@ -75,7 +75,7 @@ struct RepositoryAvatar: View {
             .font(.system(size: size * 0.55, weight: .bold, design: .rounded))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(Self.tint(label).gradient, in: .rect(cornerRadius: size * Tokens.Ratio.tileRadius))
+            .background(Tokens.repoSolid(for: label).gradient, in: .rect(cornerRadius: size * Tokens.Ratio.tileRadius))
             .accessibilityHidden(true)
     }
 }

@@ -77,8 +77,8 @@ class DesignTokensTest {
     @Test
     fun iconSizesStayLegible() {
         assertTrue(Tokens.Icon.xs.value >= 13f)
-        assertTrue(Tokens.Size.tapTarget.value >= 44f)
-        assertTrue(Tokens.Size.iconCircle <= Tokens.Size.tapTarget)
+        assertTrue(Tokens.Size.tapTargetAndroid.value >= 48f)
+        assertTrue(Tokens.Size.iconCircle <= Tokens.Size.tapTargetAndroid)
         assertTrue(Tokens.Size.statusBadge.value >= Tokens.Icon.badge.value + 4f)
     }
 

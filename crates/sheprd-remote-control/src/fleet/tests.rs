@@ -97,6 +97,8 @@ mod settling;
 #[cfg(unix)]
 mod shared_records;
 #[cfg(unix)]
+mod spread;
+#[cfg(unix)]
 mod startup;
 #[cfg(unix)]
 mod store;

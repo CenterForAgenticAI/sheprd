@@ -1,4 +1,5 @@
--- The right pane: the focused worktree and the agents in it. Open it from
+-- The right pane: the focused worktree, its default branch's CI when it has
+-- that branch out, and the agents in it. Open it from
 -- Details in the title bar.
 local commit_graph = use "commit-graph"
 local file_icon = use "sheprd-file-icon"
@@ -471,6 +472,51 @@ local function agents_pane(agents: { any }, focused: any, theme: any)
 	}
 end
 
+local CI_MARKS = { success = "✓", danger = "✕", accent = "◌", muted = "–" }
+
+local function ci_color(tone: string?, theme: any): string
+	return theme[tone or "muted"] or theme.muted or "muted-foreground"
+end
+
+-- CI on the default branch when the focused worktree has it out: the newest
+-- commit's run and each check that failed or still runs. Sheprd opens the
+-- links (`open_main_ci`), from its own copy of what is shown here.
+local function ci_block(ci: any, theme: any)
+	if not ci then return false end
+	local rows = {
+		ui.row {
+			align = "center", gap = "small", shrink = false,
+			style = { padding = { x = 8, y = 4 } },
+			ui.text { ci.title, weight = "semibold" },
+			ui.spacer(),
+			ui.text { ci.summary, size = "small", style = { color = ci_color(ci.tone, theme) } },
+		},
+	}
+	local commit = list_row()
+	commit.class = "details-ci-commit"
+	commit.msg, commit.to = { open_main_ci = true }, "provider:sheprd"
+	commit.tooltip = "Open the runs on GitHub"
+	table.insert(commit, ui.text { CI_MARKS[ci.tone] or "–", style = { color = ci_color(ci.tone, theme) } })
+	table.insert(commit, ui.row { grow = true, ui.text { ci.headline, truncate = true } })
+	table.insert(commit, ui.text { ci.short_oid, size = "small", tone = "muted", style = { font = "mono" } })
+	table.insert(rows, commit)
+	for index, check in ci.checks do
+		if index > 8 then
+			table.insert(rows, ui.text { `+{#ci.checks - 8} more`, size = "small", tone = "muted", style = { padding = { x = 8 } } })
+			break
+		end
+		local row = list_row()
+		row.class = "details-ci-check"
+		if check.url then
+			row.msg, row.to = { open_main_ci = true, check = index }, "provider:sheprd"
+		end
+		table.insert(row, ui.text { CI_MARKS[check.tone] or "–", size = "small", style = { color = ci_color(check.tone, theme), padding = { left = 12 } } })
+		table.insert(row, ui.text { check.name, size = "small", truncate = true })
+		table.insert(rows, row)
+	end
+	return ui.column { class = "sheprd-ci", shrink = false, gap = "none", table.unpack(rows) }
+end
+
 return mod {
 	subscribe = { "provider/sheprd_details", "provider/material" },
 	init = function(previous)
@@ -503,6 +549,7 @@ return mod {
 			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Agents", { tab = "agents" }) },
 			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
 			shared_notice(focused),
+			ci_block(sheprd.main_ci, theme),
 			if state.tab == "agents"
 				then agents_pane(sheprd.agents or {}, focused, theme)
 				else local_pane(state.tab or "git", focused, app.sheprd_details, material, theme),

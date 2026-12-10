@@ -26,7 +26,7 @@ extension View {
 
 /// A round glass button holding one glyph, as the composer's attach, mic,
 /// send, and stop are: `Tokens.Size.iconCircle` across, its glyph never
-/// smaller than body text, and at least `Tokens.Size.tapTarget` to tap.
+/// smaller than body text, and at least `Tokens.Size.tapTargetIOS` to tap.
 struct IconCircleButton: View {
     let systemImage: String
     let label: String
@@ -44,7 +44,7 @@ struct IconCircleButton: View {
         .buttonKind(prominent ? .prominent : .secondary)
         .buttonBorderShape(.circle)
         .tint(tint)
-        .frame(minWidth: Tokens.Size.tapTarget, minHeight: Tokens.Size.tapTarget)
+        .frame(minWidth: Tokens.Size.tapTargetIOS, minHeight: Tokens.Size.tapTargetIOS)
         .contentShape(.circle)
         .accessibilityLabel(label)
     }
@@ -104,7 +104,7 @@ struct SectionHeader: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(minHeight: Tokens.Size.tapTarget)
+        .frame(minHeight: Tokens.Size.tapTargetIOS)
         .contentShape(.rect)
     }
 
