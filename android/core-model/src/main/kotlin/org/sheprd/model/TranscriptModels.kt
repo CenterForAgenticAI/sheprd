@@ -94,7 +94,17 @@ data class Transcript(
     }
 }
 
-data class ChangedText(val path: String, val old: String?, val new: String)
+data class ChangedText(val path: String, val old: String?, val new: String) {
+    /** The lines only one side has: removed ones, then added ones (`ChangedText.changedLines` on iOS). */
+    val changedLines: List<DiffLine>
+        get() {
+            val before = old?.split("\n").orEmpty()
+            val after = new.split("\n")
+            val common = before.toSet() intersect after.toSet()
+            return before.filter { it !in common }.map { DiffLine(DiffLine.Kind.REMOVED, text = it) } +
+                after.filter { it !in common }.map { DiffLine(DiffLine.Kind.ADDED, text = it) }
+        }
+}
 
 data class AgentActivityGroup(
     val running: List<AgentActivity>,

@@ -340,6 +340,8 @@ internal fun PullRequestDetailView(
         loading = false
     }
 
+    // A chat may know only the number, so the title and state shown are the loaded ones once they arrive.
+    val shown = detail?.summary ?: pr
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text("#${pr.number} · ${pr.repo}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -354,11 +356,11 @@ internal fun PullRequestDetailView(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Text(pr.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(shown.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PullRequestPill(Home.PullRequest(pr.number, pr.url, pr.tone))
-                    Text("${pr.fullRepo} · ${pr.branch}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    PullRequestPill(Home.PullRequest(shown.number, shown.url, shown.tone))
+                    Text(listOf(shown.fullRepo, shown.branch).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (loading) {
