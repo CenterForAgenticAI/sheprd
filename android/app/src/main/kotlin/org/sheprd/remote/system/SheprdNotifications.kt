@@ -366,6 +366,10 @@ object SheprdNotifications {
     ): NotificationCompat.Action {
         val nextIntent = Intent(context, NotificationActionReceiver::class.java).apply {
             action = ACTION_NEXT
+            // Android tells PendingIntents apart by request code, action, and data, never
+            // extras: naming the chat and suggestion here keeps one chat's button from
+            // being re-pointed at another's when their request codes meet.
+            data = nextActionUri(deviceId, pane, index)
             putExtra(EXTRA_DEVICE, deviceId)
             putExtra(EXTRA_PANE, pane)
             putExtra(EXTRA_NEXT_TEXT, text)
@@ -404,6 +408,16 @@ object SheprdNotifications {
     fun cancelChatAlert(context: Context, deviceId: String, pane: String) {
         NotificationManagerCompat.from(context).cancel(alertNotificationId(deviceId, pane))
     }
+
+    /** The identity of chat [pane]'s suggestion [index] button, unique per device and pane. */
+    internal fun nextActionUri(deviceId: String, pane: String, index: Int): Uri =
+        Uri.Builder()
+            .scheme("sheprd-action")
+            .authority("next")
+            .appendPath(deviceId)
+            .appendPath(pane)
+            .appendPath(index.toString())
+            .build()
 
     private fun alertNotificationId(deviceId: String, pane: String): Int =
         5000 + ((deviceId.hashCode() * 31 + pane.hashCode()) and 0x7fff)

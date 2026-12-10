@@ -48,3 +48,62 @@ fn only_the_last_reply_of_a_finished_turn_offers_them() {
     working.status = Status::Working;
     assert_eq!(offer(&working, None), None);
 }
+
+mod window {
+    use super::super::{
+        overlay::{attach_with, open, poll},
+        *,
+    };
+    use gpui::{Modifiers, TestAppContext};
+    use sheprd_chat_protocol::Command;
+    use sheprd_client::ConnectTarget;
+
+    fn offered() -> ServerMessage {
+        let mut transcript = Transcript::new("Claude");
+        transcript.status = Status::Idle;
+        transcript.entries = vec![agent(1, "Done.\n::next Commit\n::next Run it")];
+        ServerMessage::Snapshot {
+            cursor: cursor(1, 0),
+            transcript: Box::new(transcript),
+        }
+    }
+
+    #[gpui::test]
+    fn a_chip_sends_its_suggestion_once_and_goes_away(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let mut stream = attach_with(&view, &program, offered(), cx);
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-1").is_some());
+        let chip = cx.debug_bounds("chat-next-1").unwrap();
+        cx.simulate_click(chip.center(), Modifiers::default());
+        match read(&mut stream) {
+            Some(ClientMessage::Command {
+                command: Command::Prompt { text, origin, .. },
+                ..
+            }) => {
+                assert_eq!(text, "Run it");
+                assert_eq!(origin, Some(TYPED_HERE));
+            }
+            other => panic!("a prompt, got {other:?}"),
+        }
+        // Gone before the prompt reaches the transcript: no second send.
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+    }
+
+    #[gpui::test]
+    fn no_chips_while_files_are_copying(cx: &mut TestAppContext) {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        let program = Program::new();
+        let _stream = attach_with(&view, &program, offered(), cx);
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_some());
+        view.update(cx, |view, cx| {
+            view.chats.panes_mut().next().unwrap().uploading = 1;
+            cx.notify();
+        });
+        poll(&view, &program, cx);
+        assert!(cx.debug_bounds("chat-next-steps").is_none());
+    }
+}

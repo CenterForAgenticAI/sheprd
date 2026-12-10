@@ -301,8 +301,11 @@ public struct AlertPresentation: Hashable, Sendable {
     }
 
     /// A finished turn offering several suggestions: one action each,
-    /// titled by its text, the main one first, then Reply.
-    private static func offering(_ steps: [String], pull: AlertPullRequest?) -> AlertPresentation {
+    /// titled by its text, the main one first, then Reply and Open PR.
+    /// iOS shows at most `maxAnswers` actions, so Reply and Open PR keep
+    /// their place and the last suggestions give way; the body lists them all.
+    private static func offering(_ all: [String], pull: AlertPullRequest?) -> AlertPresentation {
+        let steps = Array(all.prefix(maxAnswers - 1 - (pull == nil ? 0 : 1)))
         let sends = steps.enumerated().map { index, text in
             Action(
                 id: index == 0 ? sendNextAction : sendMoreActionPrefix + String(index - 1),

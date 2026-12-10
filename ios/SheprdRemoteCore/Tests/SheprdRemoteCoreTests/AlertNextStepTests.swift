@@ -83,7 +83,11 @@ import Testing
         #expect(try Self.finished(next: "Commit", more: ["Port it"]).presentation.category != category)
         let withPull = try Self.finished(next: "Commit", more: ["Run it again", "Port it"], pr: "https://github.com/o/r/pull/7").presentation
         #expect(withPull.category != category)
-        #expect(withPull.actions.last?.id == AlertPresentation.openPullRequestAction)
+        // iOS shows four actions at most: the last suggestion gives way to Open PR.
+        #expect(withPull.actions.map(\.id) == [
+            AlertPresentation.sendNextAction, "send-next:0", "reply", AlertPresentation.openPullRequestAction,
+        ])
+        #expect(withPull.actions.count <= AlertPresentation.maxAnswers)
         #expect(alert.shownBody == "Fixed it.\nNext: Commit\nNext: Run it again\nNext: Port it")
     }
 

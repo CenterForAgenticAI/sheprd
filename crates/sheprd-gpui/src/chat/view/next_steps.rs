@@ -19,7 +19,8 @@ impl SheprdWindow {
             .composer
             .as_ref()
             .is_some_and(|input| input.read(cx).text().is_empty());
-        if !empty || !chat.attachments.is_empty() {
+        // Files still copying belong to the next typed prompt, not a chip's.
+        if !empty || !chat.attachments.is_empty() || chat.uploading > 0 {
             return None;
         }
         let offer = offer(chat.session.transcript(), chat.next_dismissed)?;
@@ -27,6 +28,7 @@ impl SheprdWindow {
         let small = self.chat_small_text();
         let pane_id = chat.target.pane_id.clone();
         let dismissed_in = pane_id.clone();
+        let entry = offer.entry;
         let chips = offer.steps.into_iter().enumerate().map(|(index, text)| {
             let main = index == 0;
             let (fill, border, ink) = if main {
@@ -67,11 +69,10 @@ impl SheprdWindow {
                     if event.modifiers().alt {
                         this.edit_chat_next_step(&pane_id, &text, window, cx);
                     } else {
-                        this.send_chat_next_step(&pane_id, &text, cx);
+                        this.send_chat_next_step(&pane_id, entry, &text, cx);
                     }
                 }))
         });
-        let entry = offer.entry;
         let dismiss = div()
             .id("chat-next-dismiss")
             .debug_selector(|| "chat-next-dismiss".into())
@@ -119,16 +120,22 @@ impl SheprdWindow {
         )
     }
 
-    /// Sends `text` as the next prompt, as if typed and sent.
+    /// Sends `text`, one of `entry`'s suggestions, as the next prompt, as
+    /// if typed and sent. Once sent, `entry`'s chips go away at once, before
+    /// the prompt reaches the transcript, so a second click sends nothing.
     pub(in crate::chat) fn send_chat_next_step(
         &mut self,
         pane_id: &str,
+        entry: EntryId,
         text: &str,
         cx: &mut Context<Self>,
     ) {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
+        if pane.next_dismissed == Some(entry) || pane.uploading > 0 {
+            return;
+        }
         pane.history.push(text, pane.session.transcript());
         let origin = Some(pane.target.origin());
         pane.error = match pane.send(Command::Prompt {
@@ -136,7 +143,10 @@ impl SheprdWindow {
             origin,
             text: text.to_owned(),
         }) {
-            Ok(_) => None,
+            Ok(_) => {
+                pane.next_dismissed = Some(entry);
+                None
+            }
             Err(error) => Some(crate::i18n::Localize::localize(&error)),
         };
         cx.notify();
