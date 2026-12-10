@@ -19,8 +19,9 @@ mod ui;
 mod tests;
 
 pub(crate) use access::KeychainGrants;
+pub(crate) use icons::path as icon_path;
 pub(crate) use panel::PANEL_WIDTH;
-pub(crate) use render::Hint;
+pub(crate) use render::{Hint, bar_figures};
 pub(crate) use sheprd_usage::{
     Access, Host, Provider, Reading, Shell, Usage, UsageConfig, model, registry, service,
 };

@@ -108,7 +108,13 @@ extension View {
     /// values, such as the GitHub tab's pull requests and issues: a route
     /// it put there is gone back to rather than pushed again.
     func pushesRoutes(onto path: Binding<NavigationPath>) -> some View {
-        modifier(PushesRoutesOntoMixedPath(path: path))
+        modifier(PushesRoutesOntoOwnPath(path: path))
+    }
+
+    /// As `pushesRoutes(onto:)`, keeping what it put on the path in
+    /// `routes`, for a stack whose owner reads its top route back.
+    func pushesRoutes(onto path: Binding<NavigationPath>, tracking routes: Binding<PathRoutes>) -> some View {
+        modifier(PushesRoutesOntoMixedPath(path: path, routes: routes))
     }
 
     /// For a screen shown off its stack's path, with
@@ -120,9 +126,18 @@ extension View {
     }
 }
 
-private struct PushesRoutesOntoMixedPath: ViewModifier {
+private struct PushesRoutesOntoOwnPath: ViewModifier {
     @Binding var path: NavigationPath
     @State private var routes = PathRoutes()
+
+    func body(content: Content) -> some View {
+        content.pushesRoutes(onto: $path, tracking: $routes)
+    }
+}
+
+private struct PushesRoutesOntoMixedPath: ViewModifier {
+    @Binding var path: NavigationPath
+    @Binding var routes: PathRoutes
 
     func body(content: Content) -> some View {
         content
@@ -142,6 +157,12 @@ struct PathRoutes {
     /// Forgets the routes popped off a path now `count` long.
     mutating func trim(to count: Int) {
         placed.removeAll { $0.index >= count }
+    }
+
+    /// The route on top of a path `count` long, when `push` put it there.
+    func top(of count: Int) -> Route? {
+        guard let last = placed.last, last.index == count - 1 else { return nil }
+        return last.route
     }
 
     /// Goes back to `route` if it is on the path, else pushes it.

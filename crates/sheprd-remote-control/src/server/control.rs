@@ -179,6 +179,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         | Request::ShareList
         | Request::SharePreview { .. }
         | Request::ShareCreate { .. }
+        | Request::ShareRelayInfo { .. }
         | Request::ShareRevoke { .. }
         | Request::ShareStopAll => {
             return Response::Error {

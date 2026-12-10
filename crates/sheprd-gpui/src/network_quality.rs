@@ -15,6 +15,7 @@ mod tests;
 use crate::system_load::Stop;
 use gpui::{App, Global};
 use probe::Outcome;
+pub(crate) use render::figures;
 use std::{
     collections::VecDeque,
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},

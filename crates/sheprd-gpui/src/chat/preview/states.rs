@@ -1,6 +1,7 @@
 //! The `state-*` cases: a chat at each point the header and the working row
 //! tell apart. `state-waiting` is a turn stopped on a permission request; the
-//! others are an idle agent after a turn that ended one way or another.
+//! others are an idle agent after a turn that ended one way or another;
+//! `state-next` ends with three `::next` suggestions.
 
 use sheprd_chat_protocol::{
     Entry, EntryId, EntryKind, Permission, PermissionId, PermissionKind, PermissionOption, Status,
@@ -25,7 +26,7 @@ fn ended(end: TurnEnd, ended_ms: u64) -> Entry {
 
 pub(super) fn apply(case: &str, transcript: &mut Transcript, now_ms: u64) {
     let end = match case {
-        "state-completed" => TurnEnd::Done,
+        "state-completed" | "state-next" => TurnEnd::Done,
         "state-failed" => TurnEnd::Failed,
         "state-stopped" => TurnEnd::Cancelled,
         _ => {

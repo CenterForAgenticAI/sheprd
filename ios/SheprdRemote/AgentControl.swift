@@ -422,6 +422,8 @@ final class AgentControl {
         case .workspaces: .workspaces
         case .pullRequests: .pullRequests
         case .settings: front.settingsPage.map(AgentScreen.settingsPage) ?? .settings
+        // Agents cannot name the search yet: the phone says no screen.
+        case .search: nil
         }
     }
 }

@@ -63,6 +63,7 @@ import org.sheprd.model.Home
 import org.sheprd.model.LibraryKind
 import org.sheprd.model.HomeRow
 import org.sheprd.remote.ui.chat.NextStepPill
+import org.sheprd.remote.ui.chat.NextStepSuggestions
 import org.sheprd.remote.ui.design.AccountButton
 import org.sheprd.remote.ui.design.AccountLink
 import org.sheprd.remote.ui.design.AccountPerson
@@ -326,6 +327,12 @@ internal fun ControlsPage() {
     }
     CatalogSection("Composer and next step") {
         NextStepPill("Run the full test suite", onSend = {}, onEdit = {}, onDismiss = {})
+        NextStepSuggestions(
+            listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"),
+            onSend = {},
+            onEdit = {},
+            onDismiss = {},
+        )
         var empty by remember { mutableStateOf("") }
         ComposerBar(empty, { empty = it }, "Message Claude", onAttach = {}, onSend = {}, onDictate = {})
         var draft by remember { mutableStateOf("Ship it") }
@@ -351,7 +358,7 @@ internal fun SurfacesPage() {
     }
     CatalogSection("Toasts") {
         Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
-        Toast("Creating relay-fix", ToastLead.Progress, detail = "Cloning · 3 s")
+        Toast("Creating relay-fix", ToastLead.Progress, detail = "Git is checking out files · 3 s", progress = 0.4f)
         Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})
         Toast("Could not create relay-fix", ToastLead.Glyph(Icons.Rounded.Warning, Tokens.Status.blocked.current), detail = "The branch already exists", actionLabel = "Retry", onAction = {})
     }

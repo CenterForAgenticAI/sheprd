@@ -32,6 +32,7 @@ mod pull;
 mod remote;
 mod repo;
 mod rows;
+mod scope;
 mod stack;
 mod status;
 mod tasks;
@@ -225,6 +226,9 @@ pub(crate) struct OrchestratorView {
     filters: Filters,
     /// The Pull requests tab's Mine and Review requested toggles.
     yours: rows::Yours,
+    /// The Issues tab's scope tab once picked, and what each holds.
+    scope: Option<scope::Scope>,
+    scope_counts: scope::ScopeCounts,
     /// Whether the Issues filters' column is unfolded.
     filters_open: bool,
     /// The sync problems seen, dismissed, and what synced before them.
@@ -340,6 +344,8 @@ impl OrchestratorView {
             browse_rows: browse::MAX_ROWS,
             filters: Filters::default(),
             yours: rows::Yours::default(),
+            scope: None,
+            scope_counts: scope::ScopeCounts::default(),
             filters_open: false,
             problem_state: problems::ProblemState::default(),
             label: None,

@@ -581,6 +581,12 @@ answer.
 
 ### 2. Answer requests
 
+Built: the shared writer, the four `/api/v2/vault/*` routes for `:::secret`
+blocks, the audit log, and the phone cards. For now a delivery must answer
+a pending request, and `env` is refused, as nothing gives that file to
+agents before phase 3. Still to do: requests from `sheprd modal secret`,
+the push of requests in the live stream, and the commands.
+
 - The writer moves to `sheprd-credentials` with its existing tests.
 - `control::vault`, `/api/v2/vault/{deliver,remove,held,requests}`,
   pending-request index, audit log, `check-ignore`.

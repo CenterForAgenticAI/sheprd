@@ -21,7 +21,7 @@ pub const QUERY: &str = "SELECT [System.Id] FROM WorkItems \
 /// The fields the batch read asks for, and no more.
 pub const FIELDS: &str = "System.Id,System.Title,System.State,System.WorkItemType,\
 System.CreatedDate,System.ChangedDate,System.CreatedBy,System.Tags,System.CommentCount,\
-System.Description,System.Parent";
+System.Description,System.Parent,System.AssignedTo";
 
 /// The reply of `POST _apis/wit/wiql`.
 #[derive(Deserialize)]
@@ -72,11 +72,38 @@ struct Fields {
     description: Option<String>,
     #[serde(rename = "System.Parent")]
     parent: Option<u64>,
+    #[serde(rename = "System.AssignedTo")]
+    assigned_to: Option<Identity>,
+}
+
+/// Who created a work item and who it is assigned to, by identity id, which
+/// tell people apart where display names may not.
+pub struct People {
+    /// The work item's canonical key.
+    pub key: String,
+    pub creator: Option<String>,
+    pub assignee: Option<String>,
 }
 
 impl WorkItemNode {
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Its creator and assignee, keyed as [`Self::into_item`] keys it.
+    pub fn people(&self, source: &SourceKey) -> People {
+        let id = |identity: &Option<Identity>| {
+            identity.as_ref().and_then(Identity::id).map(str::to_owned)
+        };
+        People {
+            key: ItemKey {
+                source: source.clone(),
+                native_id: self.id.to_string(),
+            }
+            .canonical(),
+            creator: id(&self.fields.created_by),
+            assignee: id(&self.fields.assigned_to),
+        }
     }
 
     /// `web` is the project's address, which work item links hang from.
@@ -116,7 +143,7 @@ impl WorkItemNode {
             labels,
             parent_id: fields.parent.map(|parent| parent.to_string()),
             blocked_by: Vec::new(),
-            assignee: None,
+            assignee: fields.assigned_to.and_then(Identity::name),
             acceptance: None,
             priority: None,
             created_at: fields.created,

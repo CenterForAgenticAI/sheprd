@@ -333,17 +333,7 @@ struct AgentInteractionCard: View {
                 }
             }
         case let .secret(key, dest, _):
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Key: \(key) → \(dest)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                Label(
-                    "Secret injection is handled on your Mac in Sheprd so credentials never enter chat transcripts or cross the relay.",
-                    systemImage: "lock.shield"
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
+            SecretRequestSection(key: key, dest: dest)
         case let .progress(percent, step, done):
             VStack(alignment: .leading, spacing: 6) {
                 if !step.isEmpty {

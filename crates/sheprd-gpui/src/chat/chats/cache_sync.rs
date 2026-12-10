@@ -90,6 +90,11 @@ impl Chats {
         self.cache_enabled = enabled;
     }
 
+    /// Whether chats attached from now on start with the rail closed.
+    pub(in crate::chat) fn set_rail_starts_closed(&mut self, closed: bool) {
+        self.rail_starts_closed = closed;
+    }
+
     /// Marks `pane`'s pending cache lookup as `Pending` when appropriate.
     pub(super) fn maybe_mark_cache_pending(&self, pane: &mut ChatPane, now: Instant) {
         if self.cache_enabled && pane.target.existing.is_none() && !pane.session.synced() {

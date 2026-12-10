@@ -224,7 +224,9 @@ the runner (`smoke`), checking the files, their subsystems, `sheprd.exe`'s
 output, the Start menu shortcut's target (the launcher) and AppUserModelID,
 the user `PATH` entry, and the Settings entry, and that an update and the
 uninstaller stop a running automation daemon under either name (the update starts the
-new copy again) rather than failing to replace it. CI's `windows-package` job runs the same
+new copy again) rather than failing to replace it, and that an update with
+a running `herdr-core.exe` moves it aside (`herdr-core-*.old`, still running)
+and installs the new one rather than aborting. CI's `windows-package` job runs the same
 optimized build, packaging, installer build, and install/uninstall check on
 `windows-2025` for any pull request that changes their inputs
 (`scripts/ci-changes.sh` lists them), and the required gate then requires it. The installer is per-user (no elevation),

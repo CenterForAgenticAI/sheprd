@@ -84,6 +84,8 @@ pub(crate) struct ChatPane {
     pub(crate) code: super::code_choices::CodeChoices,
     /// Which slash-command completion is selected.
     pub(crate) completion: usize,
+    /// The agent message whose `::next` suggestions the person put away.
+    pub(crate) next_dismissed: Option<EntryId>,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// When the current connection was started, and the snapshots applied
     /// by then, until it is live: what the log times attaching by.
@@ -118,6 +120,8 @@ pub(crate) struct ChatPane {
     pub(crate) list: ListState,
     list_history: super::session::HistoryState,
     list_keys: Vec<(EntryId, u64)>,
+    /// Where the pointer holds the scrollbar's thumb, from its top.
+    pub(crate) thumb_grab: f32,
     list_snapshots: u64,
     pub(crate) menu: Option<Menu>,
     /// The search field over a long menu while one is open, with the
@@ -288,6 +292,7 @@ impl ChatPane {
             cache_saved_change: (0, 0),
             code: Default::default(),
             completion: 0,
+            next_dismissed: None,
             composer: None,
             composer_typed: None,
             dialed: None,
@@ -297,6 +302,7 @@ impl ChatPane {
             error: None,
             expanded: HashSet::new(),
             failures: 0,
+            thumb_grab: 0.,
             generation: 0,
             glide,
             history: Default::default(),
@@ -588,6 +594,9 @@ pub(crate) struct Chats {
     pub(crate) brief: Option<super::brief::Brief>,
     /// Whether the app's local disk transcript cache is active.
     cache_enabled: bool,
+    /// New chats start with their right-hand pane closed (`[chat]
+    /// rail_starts_open = false`).
+    rail_starts_closed: bool,
     /// Snapshots queued for the disk cache when panes are rested.
     pending_cache_writes: Vec<(Target, super::cache::CachedTranscript)>,
     /// Per-route pacing for background remote dials.

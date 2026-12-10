@@ -44,6 +44,7 @@ fn installer_runs_silently_closes_the_app_and_starts_it_again() {
             "/SUPPRESSMSGBOXES",
             "/NORESTART",
             "/CLOSEAPPLICATIONS",
+            "/FORCECLOSEAPPLICATIONS",
             "/RELAUNCH=1",
             r"/LOG=C:\Users\a b\Temp\herdr-update-1\install.log",
         ]

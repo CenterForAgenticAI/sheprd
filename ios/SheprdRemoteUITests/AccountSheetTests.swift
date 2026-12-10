@@ -31,4 +31,28 @@ final class AccountSheetTests: XCTestCase {
         app.navigationBars["#1345"].buttons.firstMatch.tap()
         XCTAssertTrue(newWorkspace.waitForExistence(timeout: 5))
     }
+
+    /// The avatar's exclamation mark is explained under the name, and a tap
+    /// on the header opens Computers.
+    @MainActor
+    func testHeaderSaysWhyAComputerNeedsALookAndOpensComputers() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-demoUnpaired", "YES", "-hideDemoBar", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let account = app.buttons["account"].firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        let header = app.buttons["accountHeader"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 5))
+        XCTAssertTrue(header.label.contains("1 unpaired"), header.label)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "account-header-unpaired"
+        shot.lifetime = .keepAlways
+        add(shot)
+        header.tap()
+        XCTAssertTrue(app.navigationBars["Computers"].waitForExistence(timeout: 5))
+    }
 }
