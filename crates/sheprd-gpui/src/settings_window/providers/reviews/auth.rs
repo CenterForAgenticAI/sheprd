@@ -244,6 +244,8 @@ impl SettingsWindow {
             let _ = this.update(cx, |this, cx| {
                 this.providers.reviews.checking = false;
                 if !this.shows_review_service(&id) {
+                    // The picked service's status check waited on this one.
+                    this.refresh_review_status(cx);
                     return;
                 }
                 let provider = &mut this.providers.reviews;

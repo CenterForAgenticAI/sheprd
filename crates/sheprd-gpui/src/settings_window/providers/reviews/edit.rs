@@ -80,21 +80,34 @@ impl SettingsWindow {
             "settings-providers-reviews-saved",
             service = service.display_name().to_owned()
         );
-        let moved = self
-            .selected_review_service()
-            .is_some_and(|saved| saved.resolved_api_url().ok() != service.resolved_api_url().ok());
-        let id = service.id.clone();
         let mut reviews = self.config.reviews.clone();
         if let Some(slot) = reviews.services.iter_mut().find(|s| s.id == service.id) {
-            *slot = service;
+            *slot = service.clone();
         }
+        self.save_edited_review_service(&service.id, reviews, None, message, cx);
+    }
+
+    /// Saves `reviews`, in which service `id` may have been edited. When its
+    /// server moved and the list saves, its sign-in is deleted first: a
+    /// token issued by the old server must not reach the new one.
+    fn save_edited_review_service(
+        &mut self,
+        id: &str,
+        reviews: ReviewsConfig,
+        select: Option<String>,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        let url = |list: &ReviewsConfig| list.service(id).and_then(|s| s.resolved_api_url().ok());
+        let moved = url(&self.config.reviews) != url(&reviews);
+        let id = id.to_owned();
         if moved && reviews.check().is_ok() {
             // A token issued by the old server must not reach the new one.
             self.providers.reviews.source = None;
             self.providers.reviews.identity = None;
             self.forget_then_save(id.clone(), reviews, Some(id), message, cx);
         } else {
-            self.save_review_services(reviews, None, message, cx);
+            self.save_review_services(reviews, select, message, cx);
         }
     }
 
@@ -116,7 +129,7 @@ impl SettingsWindow {
             "settings-providers-reviews-saved",
             service = slot.display_name().to_owned()
         );
-        self.save_review_services(reviews, Some(id), message, cx);
+        self.save_edited_review_service(&id, reviews, Some(id.clone()), message, cx);
     }
 
     /// Adds a service of `kind`, off until it has a URL (Greptile has one),

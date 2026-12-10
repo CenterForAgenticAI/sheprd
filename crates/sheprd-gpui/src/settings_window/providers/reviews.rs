@@ -259,8 +259,10 @@ impl SettingsWindow {
             let _ = this.update(cx, |this, cx| {
                 let provider = &mut this.providers.reviews;
                 provider.checking = false;
-                // Another service was picked meanwhile: its own check runs.
+                // Another service was picked meanwhile: its check could not
+                // start while this one ran, so start it now.
                 if provider.selected.as_deref() != Some(id.as_str()) {
+                    this.refresh_review_status(cx);
                     return;
                 }
                 match result {
