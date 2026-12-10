@@ -54,6 +54,7 @@ end)
         branch: "feat/auth".to_owned(),
         repo: "/tmp/repo".to_owned(),
         keeper: "herdr-core".to_owned(),
+        ..SpaceValues::default()
     };
     let values = Values {
         date: "2026-12-08",
