@@ -393,7 +393,8 @@ private fun AgentRow(
     ) {
         harnesses.available.forEach { agent ->
             RadioChoice(AgentMark.displayName(agent), if (agent == next) "Next prompt" else null, agent == chosen) {
-                if (agent != chosen) onPick(agent)
+                // Mid-turn every pick is sent: another client may have changed the scheduled switch since.
+                if (agent != chosen || !idle) onPick(agent)
                 onToggle()
             }
         }

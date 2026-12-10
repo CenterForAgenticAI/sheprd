@@ -181,7 +181,9 @@ struct SessionSheet: View {
                 ForEach(harnesses.available, id: \.self) { agent in
                     let selected = agent == chosen
                     Button {
-                        if !selected { pickAgent(agent, in: transcript, idle: idle) }
+                        // Mid-turn every pick is sent: another client may have
+                        // changed the scheduled switch since.
+                        if !selected || !idle { pickAgent(agent, in: transcript, idle: idle) }
                     } label: {
                         VStack(spacing: 6) {
                             AgentIcon(agent: agent, size: 32)

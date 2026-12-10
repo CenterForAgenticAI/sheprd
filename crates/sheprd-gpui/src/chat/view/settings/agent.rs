@@ -29,17 +29,17 @@ pub(super) fn offered(
 }
 
 /// The agent picked while the turn now running ran, which the chat switches
-/// to once that turn ends: none once it ended or the chat already runs it.
-pub(in crate::chat) fn pending(
-    transcript: &Transcript,
-    pending: Option<(Agent, u64)>,
-) -> Option<Agent> {
-    let (agent, started_ms) = pending?;
+/// to once that turn ends: none once it ended, the chat runs it, or the
+/// program refused the switch.
+pub(in crate::chat) fn pending(chat: &ChatPane) -> Option<Agent> {
+    let (agent, started_ms, command) = chat.pending_agent?;
+    let transcript = chat.session.transcript();
     let turn = transcript
         .turn
         .filter(|_| transcript.status == Status::Working)?;
     let current = transcript.harnesses.as_ref()?.current;
-    (turn.started_ms == started_ms && current != Some(agent)).then_some(agent)
+    (turn.started_ms == started_ms && current != Some(agent) && !chat.session.refused(command))
+        .then_some(agent)
 }
 
 /// `agent`'s mark, found by its name as on the command line: the transcript
@@ -65,7 +65,7 @@ impl SheprdWindow {
     ) -> Option<Stateful<Div>> {
         let transcript = chat.session.transcript();
         let (_, current) = offered(transcript, self.chat_agents_allowed(chat))?;
-        let next = pending(transcript, chat.pending_agent);
+        let next = pending(chat);
         let (shown, name, hint) = match next {
             Some(agent) => {
                 let name = agent.display_name().to_owned();
@@ -124,7 +124,7 @@ impl SheprdWindow {
         let Some((agents, current)) = offered(transcript, self.chat_agents_allowed(chat)) else {
             return Vec::new();
         };
-        let current = pending(transcript, chat.pending_agent).or(current);
+        let current = pending(chat).or(current);
         let pane_id = chat.target.pane_id.clone();
         agents
             .into_iter()
@@ -215,35 +215,40 @@ impl SheprdWindow {
     /// Switches the chat in `pane_id` to `agent`, which the launcher then
     /// starts the next chat with too. While a turn runs, the chat switches
     /// once it ends, and the button shows `agent` for the next prompt;
-    /// picking the running agent again cancels that.
+    /// picking the running agent again cancels that. Every pick is sent,
+    /// even one shown already: another client may have changed the
+    /// scheduled switch since.
     pub(in crate::chat) fn choose_chat_agent(
         &mut self,
         pane_id: &str,
         agent: Agent,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.chats.pane_mut(pane_id) else {
+        let Some(pane) = self.chats.pane(pane_id) else {
             return;
         };
         let transcript = pane.session.transcript();
         let current = transcript.harnesses.as_ref().and_then(|h| h.current);
-        let waiting = pending(transcript, pane.pending_agent);
         let turn = transcript
             .turn
             .filter(|_| transcript.status == Status::Working);
-        if current == Some(agent) && waiting.is_none() || waiting == Some(agent) {
+        if current == Some(agent) && turn.is_none() {
             return;
         }
-        pane.pending_agent = turn
-            .filter(|_| current != Some(agent))
-            .map(|turn| (agent, turn.started_ms));
+        let target = pane.target.clone();
         self.chats.last_started = Some(agent);
         let command = Command::SwitchAgent {
             agent,
             model: None,
             when_idle: true,
         };
-        self.chat_send(pane_id, command, cx);
+        let sent = self.chat_send_tracked(pane_id, &target, command, cx).ok();
+        if let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.pending_agent = turn
+                .filter(|_| current != Some(agent))
+                .zip(sent)
+                .map(|(turn, id)| (agent, turn.started_ms, id));
+        }
         cx.notify();
     }
 }
