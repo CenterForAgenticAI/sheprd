@@ -400,7 +400,7 @@ struct NewWorkspaceSheet: View {
             source: picked.source,
             opens: opens == .shell ? .shell : nil
         )
-        let made = RecentWorkspace.Made(device: device, workspace: RecentWorkspace(
+        let choices = RecentWorkspace.Made(device: device, workspace: RecentWorkspace(
             folder: folder, project: repository ?? URL(filePath: folder).lastPathComponent,
             start: start.rawValue, opens: opens.rawValue, agent: agent, leastBusy: automatic,
             updatedMs: UInt64(max(Date.now.timeIntervalSince1970, 0) * 1000)
@@ -412,15 +412,14 @@ struct NewWorkspaceSheet: View {
             do {
                 // The computer accepts it at once and the toast follows it;
                 // one too old for that is waited for here.
-                if try await model.startCreation(request, device: device, tabTitle: chatTitle) {
-                    model.remember(made)
+                if try await model.startCreation(request, device: device, tabTitle: chatTitle, choices: choices) {
                     dismiss()
                     return
                 }
                 let created = try await model.fleet.call(device) { client, token in
                     try await client.createWorkspace(request, bearer: token)
                 }
-                model.remember(made)
+                model.remember(choices)
                 dismiss()
                 if request.opens == .shell {
                     if let pane = created.pane {

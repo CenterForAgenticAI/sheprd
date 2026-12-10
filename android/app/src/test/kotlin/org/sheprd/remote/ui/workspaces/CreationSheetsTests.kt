@@ -94,4 +94,16 @@ class CreationSheetsTests {
         assertEquals("b", defaultComputer(null, recent, launching))
         assertEquals("", defaultComputer(null, recent, emptyList()))
     }
+
+    @Test
+    fun onAFreshLaunchTheLastComputerIsWaitedForButNotKeptOffline() {
+        val recent = RecentWorkspace.Made("b", RecentWorkspace(folder = "/code/api", project = "api"))
+        val another = machine("a", MachineLinkState.ONLINE)
+        val connecting = listOf(another, machine("b", MachineLinkState.CONNECTING))
+        assertEquals("b", defaultComputer(null, recent, connecting, waits = true))
+        assertEquals("a", defaultComputer(null, recent, connecting, waits = false))
+
+        val offline = listOf(another, machine("b", MachineLinkState.OFFLINE))
+        assertEquals("a", defaultComputer(null, recent, offline, waits = true))
+    }
 }
