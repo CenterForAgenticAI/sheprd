@@ -93,6 +93,12 @@ pub(super) fn should_retry_kill(error: &super::Error) -> bool {
     true
 }
 
+/// Whether a terminal labelled so keeps its output shown once its program
+/// ends: an archive script's does, so a failure can be read.
+pub(super) fn keeps_output(labels: &std::collections::BTreeMap<String, String>) -> bool {
+    labels.contains_key(crate::worktree_scripts::ARCHIVE_LABEL)
+}
+
 impl SheprdWindow {
     /// Gives every pane of the focused workspace's herdr-core tabs a view,
     /// once the hub is connected, and drops the views of closed tabs and
@@ -320,7 +326,7 @@ impl SheprdWindow {
     }
 
     /// Takes every pane's new screen, follows the pane the keyboard moved
-    /// to, closes panes whose program ended in a split, and titles each tab
+    /// to, closes panes whose program ended, a tab with its last pane, and titles each tab
     /// after its pane in use, as a Herdr tab is titled after its program.
     pub(super) fn poll_core_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.observe_recent_focus(window, cx);
@@ -384,15 +390,27 @@ impl SheprdWindow {
         // view is removed; the next window tick would see only a closed pane.
         self.poll_kept_archives(cx);
         let mut ended = Vec::new();
+        let mut finished = Vec::new();
         for ((tab, terminal), view) in views {
+            self.mark_kept_output(tab, &terminal);
+            if !view.read(cx).ended() {
+                continue;
+            }
             let split = self
                 .core_terminals
                 .tabs
                 .get(&tab)
                 .is_some_and(|shown| shown.panes.count() > 1);
-            if split && view.read(cx).ended() {
+            if split {
                 ended.push((tab, terminal));
+            } else if self.closes_when_ended(tab, &terminal, cx) {
+                finished.push(tab);
             }
+        }
+        // A tab whose last program ended, as a shell left with Ctrl-D, closes
+        // as Herdr 1's does.
+        for tab in finished {
+            self.close_browser_tab(tab, window, cx);
         }
         for (tab, terminal) in ended {
             if self.remove_core_pane(tab, &terminal, window, cx)
@@ -429,6 +447,30 @@ impl SheprdWindow {
                 Store::update(cx, |store| store.visited(tab, None, Some(&title)));
             }
         }
+    }
+
+    /// Remembers that `terminal` runs an archive script while herdr-core
+    /// still lists it with its labels; a finished one is listed no more.
+    pub(super) fn mark_kept_output(&mut self, tab: TabId, terminal: &TerminalId) {
+        if !(self.core_terminals.info(tab, terminal)).is_some_and(|info| keeps_output(&info.labels))
+        {
+            return;
+        }
+        if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
+            shown.keeps_output.insert(terminal.clone());
+        }
+    }
+
+    /// Whether `tab` closes now that `terminal`'s program ended: only when
+    /// that is the tab's one pane, not a view left over from a pane another
+    /// window replaced. Herdr's own tabs are its to close, and an archive
+    /// script's stays on its output, so a failure can be read.
+    fn closes_when_ended(&self, tab: TabId, terminal: &TerminalId, cx: &App) -> bool {
+        self.core_terminals.tabs.get(&tab).is_some_and(|shown| {
+            shown.panes.count() == 1
+                && shown.panes.contains(terminal)
+                && !shown.keeps_output.contains(terminal)
+        }) && !super::herdr_app::is_herdr_app_tab(tab, cx)
     }
 
     /// What `tab`'s strip shows: the name the user gave the tab, else that
