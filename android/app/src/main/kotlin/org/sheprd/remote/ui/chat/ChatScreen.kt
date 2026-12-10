@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -683,7 +684,14 @@ fun ChatScreen(
                 showActivityPanel = false
                 onOpenPullRequest(pull)
             },
-            onStopActivity = { callId -> fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)) },
+            // Sent in the chat's scope: closing the sheet while a computer reconnects must not drop the Stop.
+            onStopActivity = { callId ->
+                scope.async {
+                    fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)).also { error ->
+                        if (error != null && !showActivityPanel) sendError = error
+                    }
+                }.await()
+            },
         )
     }
 

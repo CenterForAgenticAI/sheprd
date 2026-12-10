@@ -297,7 +297,7 @@ private fun PullRequestCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (summary != null) Modifier.clickable(role = Role.Button) { onOpen(summary) } else Modifier)
-                        .sizeIn(minHeight = Tokens.Size.tapTarget)
+                        .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
                         .padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.m),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
@@ -389,7 +389,7 @@ private fun RunningActivityCard(activity: AgentActivity, mono: Boolean, canStop:
                 TimeText(RowText.elapsedTimerLabel(activity.startedMs, nowMs))
             }
             if (stopping) {
-                Box(Modifier.size(Tokens.Size.tapTarget), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(Tokens.Size.tapTargetAndroid), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(Tokens.Icon.md), strokeWidth = Tokens.Size.orbitStroke)
                 }
             } else if (canStop) {
@@ -434,7 +434,7 @@ private fun EndedActivitiesCard(ended: List<AgentActivity>, mono: Boolean) {
                     .fillMaxWidth()
                     .clickable(role = Role.Button) { expanded = !expanded }
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                    .sizeIn(minHeight = Tokens.Size.tapTarget)
+                    .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
                     .padding(horizontal = Tokens.Space.l),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -519,7 +519,7 @@ private fun ChangedFileCard(file: ChangedText) {
                     .fillMaxWidth()
                     .clickable(role = Role.Button) { expanded = !expanded }
                     .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                    .sizeIn(minHeight = Tokens.Size.tapTarget)
+                    .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
                     .padding(horizontal = Tokens.Space.l),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
