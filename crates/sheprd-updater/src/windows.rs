@@ -9,8 +9,9 @@
 //! deletion, from the first check until this process exits.
 //!
 //! On commit the app starts the installer silently and quits. Setup closes any
-//! copy still running through Restart Manager, replaces the files, and starts
-//! the app again (its `/RELAUNCH=1` entry in `herdr-gpui.iss`). Herdr sessions
+//! copy still running through Restart Manager, moves a running `herdr-core.exe`
+//! aside, replaces the files, and starts the app again (its `/RELAUNCH=1` entry
+//! in `sheprd.iss`), on the old version if the install failed. Herdr sessions
 //! live in the daemon and keep running throughout.
 //!
 //! winget installs this same installer for the current user and reads the
@@ -221,7 +222,11 @@ impl RestartGuard {
 }
 
 /// Silent, without restarting Windows, closing a running copy through Restart
-/// Manager, and starting the app again once installed.
+/// Manager, and starting the app again once installed. Helpers with no
+/// window, such as a `sheprd` command or chat agent still running, cannot be
+/// asked to close, and a silent Setup that fails to close one aborts the whole
+/// update (#1308), so Restart Manager ends them. `herdr-core.exe` is never
+/// among them: `sheprd.iss` moves a running one aside instead.
 fn installer_args(log: &Path) -> Vec<OsString> {
     let mut log_arg = OsString::from("/LOG=");
     log_arg.push(log);
@@ -230,6 +235,7 @@ fn installer_args(log: &Path) -> Vec<OsString> {
         "/SUPPRESSMSGBOXES",
         "/NORESTART",
         "/CLOSEAPPLICATIONS",
+        "/FORCECLOSEAPPLICATIONS",
         "/RELAUNCH=1",
     ]
     .into_iter()
