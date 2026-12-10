@@ -351,3 +351,33 @@ fn a_service_whose_read_failed_keeps_the_review_unfinished() {
     assert!(chat.incomplete());
     assert_eq!(plain(chat.summary_label()), "Findings unavailable");
 }
+
+#[test]
+fn missing_scope_asks_for_a_new_sign_in_until_one_works() {
+    let mut store = ReviewStore::default();
+    store.seed(ServiceConfig::default(), key(), ChatInsights::default());
+    let refused = || Err(sheprd_review::Error::InsufficientScope);
+    let Some(state) = store.service_mut(GREPTILE_ID) else {
+        panic!("seeded service");
+    };
+    state.forget(&key());
+    assert!(state.finish_fetch(key(), refused()));
+    assert!(state.needs_sign_in);
+    assert!(!state.needs_fetch(&key(), Instant::now()));
+    // Refused again, nothing on screen changes.
+    assert!(!state.finish_fetch(key(), refused()));
+    assert_eq!(plain(store.chat(&key()).summary_label()), "Sign in again");
+
+    // A read that works clears it, and so does signing in again.
+    let Some(state) = store.service_mut(GREPTILE_ID) else {
+        panic!("seeded service");
+    };
+    assert!(state.finish_fetch(
+        key(),
+        Ok((ChatInsights::default(), Capabilities::assumed()))
+    ));
+    assert!(!state.needs_sign_in);
+    assert!(state.finish_fetch(key(), refused()));
+    store.invalidate();
+    assert!(store.chat(&key()).services.iter().all(|s| !s.needs_sign_in));
+}

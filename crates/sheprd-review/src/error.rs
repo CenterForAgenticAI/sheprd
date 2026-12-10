@@ -19,6 +19,10 @@ pub enum Error {
     Credentials(#[from] sheprd_credentials::Error),
     #[error("the review service denied access to this resource")]
     Forbidden,
+    #[error(
+        "the review service sign-in lacks a needed permission; sign in again in Settings > Providers"
+    )]
+    InsufficientScope,
     #[error("invalid review service API URL")]
     InvalidApiUrl,
     #[error("invalid review service API key or credential record")]

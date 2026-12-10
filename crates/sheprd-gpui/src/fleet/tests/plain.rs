@@ -40,7 +40,7 @@ fn a_machine_whose_key_is_not_checked_is_asked_rarely() {
         last: Some(now - Duration::from_secs(600)),
         ..Link::default()
     };
-    assert!(!link.due(&mine, now));
+    assert!(!link.due("m", &mine, now).is_some());
 }
 
 fn held(fleet: [u8; 32]) -> sheprd_relay_agent::fleet::Report {
@@ -94,6 +94,8 @@ fn an_agent_of_a_host_removed_everywhere_is_told_to_forget_the_fleet() {
         flagged: false,
     };
     let view = View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "a".into(),
         members: Vec::new(),

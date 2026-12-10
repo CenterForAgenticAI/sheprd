@@ -257,6 +257,9 @@ impl McpTransport {
             if is_tenant_required(raw, error) {
                 return Err(Error::TenantRequired);
             }
+            if is_insufficient_scope(raw) {
+                return Err(Error::InsufficientScope);
+            }
             // Shown in flashes and banners: cleaned and capped like a tool error.
             return Err(Error::Mcp {
                 code,
@@ -333,6 +336,9 @@ pub(crate) fn decode_tool_result(result: &Value) -> Result<Value> {
         if text.contains("tenant_required") {
             return Err(Error::TenantRequired);
         }
+        if is_insufficient_scope(text) {
+            return Err(Error::InsufficientScope);
+        }
         return Err(Error::Mcp {
             code: -32000,
             message: crate::model::clean_line(text, 240),
@@ -372,6 +378,13 @@ fn first_content_text(result: &Value) -> Option<&str> {
                 None
             }
         })
+}
+
+/// Whether an error is Greptile's "Insufficient scope. Required: read", sent
+/// when the OAuth token was granted without the scope a tool needs.
+fn is_insufficient_scope(message: &str) -> bool {
+    let message = message.trim_start().to_ascii_lowercase();
+    message.starts_with("insufficient scope") || message.starts_with("insufficient_scope")
 }
 
 fn is_tenant_required(message: &str, error: &Value) -> bool {

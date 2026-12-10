@@ -16,6 +16,8 @@ pub(crate) struct ServiceView<'a> {
     pub(crate) can_review: bool,
     /// Its last read failed: its findings may be missing.
     pub(crate) failed: bool,
+    /// Its sign-in lacks a permission the reads need.
+    pub(crate) needs_sign_in: bool,
 }
 
 /// A finding with every service that reported it.
@@ -115,6 +117,9 @@ impl ChatReviews<'_> {
     /// confidence when nothing is open.
     pub(crate) fn summary_label(&self) -> String {
         let total = self.findings.len();
+        if total == 0 && self.services.iter().any(|s| s.needs_sign_in) {
+            return fl!("reviews-rail-sign-in-again");
+        }
         if total == 0 && self.incomplete() {
             return fl!("reviews-rail-incomplete");
         }
@@ -163,6 +168,7 @@ impl ReviewStore {
                 signed_in: state.is_signed_in(),
                 can_review: state.can_review(),
                 failed: state.read_failed(key),
+                needs_sign_in: state.needs_sign_in,
             })
             .collect();
         let findings = merge(&services);

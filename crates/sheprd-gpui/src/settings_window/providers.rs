@@ -143,18 +143,27 @@ pub(super) fn labeled_input(
         )
 }
 
-/// Renders a colored status badge ("Connected", "Not connected", etc.).
+/// Renders a status badge ("Connected", "Not connected", etc.): `color` marks
+/// the dot, while the label keeps the theme's own text color. Tinted text on a
+/// wash of the same tint is unreadable in themes with dark ANSI colors.
 pub(super) fn status_pill(theme: &crate::config::Theme, text: String, color: u32) -> Div {
     let ink = rgb(theme.ink(color));
     div()
+        .row()
         .flex_none()
-        .px(px(7.))
+        .items_center()
+        .gap(px(6.))
+        .px(px(8.))
         .py(px(2.))
         .rounded_full()
-        .bg(ink.opacity(0.16))
-        .text_color(ink)
+        .border_1()
+        .border_color(ink.opacity(0.45))
+        .bg(ink.opacity(0.12))
+        .whitespace_nowrap()
+        .text_color(rgb(theme.foreground))
         .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::MEDIUM)
+        .child(div().flex_none().size(px(6.)).rounded_full().bg(ink))
         .child(text)
 }
 
@@ -246,17 +255,30 @@ impl SettingsWindow {
             } else {
                 self.theme.subtext()
             };
-            let button = self
-                .control_choice(format!("providers-tab-{key}"), "", selected, true)
-                .debug_selector(move || format!("providers-tab-{key}"))
+            let name = SharedString::from(label.clone());
+            let content = div()
+                .row()
+                .items_center()
+                .gap(px(6.))
+                .whitespace_nowrap()
+                .text_color(rgb(color))
                 .child(
-                    div()
-                        .row()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(svg().path(icon_path).size(px(13.)).text_color(rgb(color)))
-                        .child(label),
+                    svg()
+                        .flex_none()
+                        .path(icon_path)
+                        .size(px(14.))
+                        .text_color(rgb(color)),
                 )
+                .child(label);
+            let button = self
+                .control_choice(format!("providers-tab-{key}"), content, selected, true)
+                .debug_selector(move || format!("providers-tab-{key}"))
+                .role(Role::Tab)
+                .aria_label(name)
+                .aria_selected(selected)
+                .flex_none()
+                .px(px(12.))
+                .py(px(6.))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.providers.tab = tab;
                     this.open_providers(cx);

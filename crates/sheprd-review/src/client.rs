@@ -218,7 +218,12 @@ impl Client {
         }
         let found = match self.mcp.list_tools() {
             Ok(tools) => Capabilities::from_tools(&tools),
-            Err(error @ (Error::Authentication | Error::Forbidden | Error::TenantRequired)) => {
+            Err(
+                error @ (Error::Authentication
+                | Error::Forbidden
+                | Error::TenantRequired
+                | Error::InsufficientScope),
+            ) => {
                 return Err(error);
             }
             Err(error) => {
@@ -494,6 +499,7 @@ impl Client {
                 Err(Error::Authentication | Error::Forbidden | Error::TenantRequired) => {
                     return Err(Error::Authentication);
                 }
+                Err(Error::InsufficientScope) => return Err(Error::InsufficientScope),
                 Err(error) => {
                     tracing::debug!(
                         category = "greptile",
@@ -540,6 +546,7 @@ impl Client {
             Err(Error::Authentication | Error::Forbidden | Error::TenantRequired) => {
                 return Err(Error::Authentication);
             }
+            Err(Error::InsufficientScope) => return Err(Error::InsufficientScope),
             Err(error) => {
                 incomplete = true;
                 tracing::debug!(
@@ -569,6 +576,7 @@ impl Client {
                 Err(Error::Authentication | Error::Forbidden | Error::TenantRequired) => {
                     return Err(Error::Authentication);
                 }
+                Err(Error::InsufficientScope) => return Err(Error::InsufficientScope),
                 Err(error) => {
                     incomplete = true;
                     tracing::debug!(

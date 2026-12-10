@@ -14,16 +14,23 @@ use std::sync::atomic::Ordering;
 
 /// Binds a fresh credential to the service's API URL and fills its identity
 /// from `get_me`, returning the organizations the account can reach. A
-/// failed lookup keeps the credential.
-fn identify(service: &ServiceConfig, cred: &mut SavedCredential) -> Vec<Organization> {
+/// failed lookup keeps the credential, except a missing permission: such a
+/// token can read nothing, so saving it would report a connection that never
+/// works.
+fn identify(
+    service: &ServiceConfig,
+    cred: &mut SavedCredential,
+) -> sheprd_review::Result<Vec<Organization>> {
     if let Ok(url) = service.resolved_api_url() {
         cred.bind(url);
     }
-    let Ok(mut client) = Client::from_credential(service, cred) else {
-        return Vec::new();
-    };
-    let Ok(me) = client.get_me() else {
-        return Vec::new();
+    let me = Client::from_credential(service, cred).and_then(|mut client| client.get_me());
+    let me = match me {
+        Ok(me) => me,
+        Err(sheprd_review::Error::InsufficientScope) => {
+            return Err(sheprd_review::Error::InsufficientScope);
+        }
+        Err(_) => return Ok(Vec::new()),
     };
     match cred {
         SavedCredential::OAuth { email, tenant, .. } => {
@@ -43,7 +50,7 @@ fn identify(service: &ServiceConfig, cred: &mut SavedCredential) -> Vec<Organiza
             *label = me.email.or(me.name).or_else(|| organization.clone());
         }
     }
-    me.organizations
+    Ok(me.organizations)
 }
 
 impl SettingsWindow {
@@ -101,7 +108,7 @@ impl SettingsWindow {
                 .background_executor()
                 .spawn(async move {
                     let mut cred = pending.wait_and_exchange(|| cancel.load(Ordering::Relaxed))?;
-                    let orgs = identify(&service, &mut cred);
+                    let orgs = identify(&service, &mut cred)?;
                     let dir = credential_dir().map_err(sheprd_review::Error::OAuth)?;
                     save(store, &dir, &service.id, Some(&cred))?;
                     Ok::<_, sheprd_review::Error>((cred, orgs))
@@ -178,7 +185,7 @@ impl SettingsWindow {
                         label: None,
                         api_url: None,
                     };
-                    let orgs = identify(&service, &mut cred);
+                    let orgs = identify(&service, &mut cred)?;
                     let dir = credential_dir().map_err(sheprd_review::Error::OAuth)?;
                     save(store, &dir, &service.id, Some(&cred))?;
                     Ok::<_, sheprd_review::Error>((cred, orgs))

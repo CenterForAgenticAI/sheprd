@@ -291,7 +291,8 @@ impl SheprdWindow {
         let Some((reviews, targets, _)) = self.chat_reviews(chat) else {
             return Default::default();
         };
-        if !reviews.has_content() {
+        let needs_sign_in = reviews.services.iter().any(|s| s.needs_sign_in);
+        if !reviews.has_content() && !needs_sign_in {
             return (
                 String::new(),
                 reviews.footer_label(targets.first().map(|t| t.pr_number)),

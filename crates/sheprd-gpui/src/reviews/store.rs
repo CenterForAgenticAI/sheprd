@@ -34,6 +34,9 @@ pub(crate) struct ServiceState {
     pub(super) probing_auth: bool,
     /// From the last fetch's `tools/list`; `None` until one finished.
     pub(super) capabilities: Option<Capabilities>,
+    /// The saved sign-in was granted without a scope the reads need, which
+    /// only signing in again fixes.
+    pub(super) needs_sign_in: bool,
 }
 
 impl ServiceState {
@@ -47,6 +50,7 @@ impl ServiceState {
             signed_in: None,
             probing_auth: false,
             capabilities: None,
+            needs_sign_in: false,
         }
     }
 
@@ -102,6 +106,7 @@ impl ServiceState {
         match result {
             Ok((insights, capabilities)) => {
                 self.failed_at.remove(&key);
+                self.needs_sign_in = false;
                 self.capabilities = Some(capabilities);
                 self.insert(key, insights);
                 true
@@ -114,6 +119,11 @@ impl ServiceState {
             Err(sheprd_review::Error::CredentialChanged) => {
                 self.signed_in = None;
                 false
+            }
+            Err(sheprd_review::Error::InsufficientScope) => {
+                self.failed_at.insert(key, Instant::now());
+                // Refused again, nothing on screen changes.
+                !std::mem::replace(&mut self.needs_sign_in, true)
             }
             Err(error) => {
                 tracing::debug!(
