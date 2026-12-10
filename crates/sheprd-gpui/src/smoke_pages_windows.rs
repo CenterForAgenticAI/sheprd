@@ -144,10 +144,14 @@ fn hwnd(window: &Window) -> Result<HWND> {
 /// asking for one is refused exactly when GPUI made its own topmost. GPUI's
 /// target below its children, or no target at all, leaves pages visible.
 fn pages_can_show(window: &Window) -> Result<()> {
-    let hwnd = hwnd(window)?;
+    hwnd_pages_can_show(hwnd(window)?)
+}
+
+/// [`pages_can_show`] for an open window of this process.
+fn hwnd_pages_can_show(hwnd: HWND) -> Result<()> {
     // SAFETY: a device of our own, with no rendering device, whose target is
-    // never committed and is released when the probe returns; the window is
-    // open for this update.
+    // never committed and is released when the probe returns; the caller
+    // keeps the window open.
     let probe = unsafe {
         DCompositionCreateDevice2::<_, IDCompositionDesktopDevice>(None)
             .and_then(|device| device.CreateTargetForHwnd(hwnd, true))
@@ -205,24 +209,91 @@ fn loaded(
 // smoke module's own `tests`, and expanding `#[test]` then loops.
 #[cfg(test)]
 mod probe_tests {
-    use super::{DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED, topmost_target_free};
+    use super::{
+        DCompositionCreateDevice2, HWND, IDCompositionDesktopDevice, hwnd_pages_can_show,
+        topmost_target_free,
+    };
+    use windows::{
+        Win32::{
+            Foundation::E_FAIL,
+            UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP},
+        },
+        core::w,
+    };
+
+    /// A hidden window of this test's own, destroyed when dropped.
+    struct TestWindow(HWND);
+
+    impl TestWindow {
+        fn new() -> windows::core::Result<Self> {
+            // SAFETY: creates a hidden window of the system's static class,
+            // with no parent, menu, or creation data; Drop destroys it.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("composition probe"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    64,
+                    64,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            }?;
+            Ok(Self(hwnd))
+        }
+    }
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            // SAFETY: the window was made by this thread and is destroyed once.
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    fn device() -> windows::core::Result<IDCompositionDesktopDevice> {
+        // SAFETY: a device with no rendering device, used only for targets.
+        unsafe { DCompositionCreateDevice2(None) }
+    }
 
     #[test]
-    fn topmost_target_held_by_gpui_covers_pages() {
-        let refused =
-            windows::core::Error::from_hresult(DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED);
-        let error = topmost_target_free(Err(refused)).map_err(|error| error.to_string());
+    fn a_held_topmost_target_covers_pages() -> anyhow::Result<()> {
+        let window = TestWindow::new()?;
+        let device = device()?;
+        // SAFETY: the window stays open while the target is held.
+        let _held = unsafe { device.CreateTargetForHwnd(window.0, true) }?;
+        let probed = hwnd_pages_can_show(window.0).map_err(|error| error.to_string());
         assert!(
-            error
+            probed
                 .as_ref()
                 .is_err_and(|error| error.contains("cover the page")),
-            "{error:?}"
+            "{probed:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_target_below_child_windows_leaves_pages_visible() -> anyhow::Result<()> {
+        let window = TestWindow::new()?;
+        let device = device()?;
+        // SAFETY: the window stays open while the target is held.
+        let _held = unsafe { device.CreateTargetForHwnd(window.0, false) }?;
+        hwnd_pages_can_show(window.0)
+    }
+
+    #[test]
+    fn a_window_without_targets_leaves_pages_visible() -> anyhow::Result<()> {
+        let window = TestWindow::new()?;
+        hwnd_pages_can_show(window.0)
     }
 
     #[test]
     fn other_probe_failures_are_reported_as_probe_errors() {
-        let failed = windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL);
+        let failed = windows::core::Error::from_hresult(E_FAIL);
         let error = topmost_target_free(Err(failed)).map_err(|error| error.to_string());
         assert!(
             error.as_ref().is_err_and(|error| error.contains("probe")),
