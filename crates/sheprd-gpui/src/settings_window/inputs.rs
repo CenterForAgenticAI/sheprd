@@ -107,6 +107,7 @@ pub(in crate::settings_window) enum DropdownField {
     ToastPosition,
     QuietHours,
     SpeechVoice,
+    SpeechModel,
     RemoteBind,
     PiProgram,
 }
@@ -120,6 +121,7 @@ impl DropdownField {
             Self::Language => "general-language-control",
             Self::ToastPosition => "notif-position-control",
             Self::SpeechVoice => "voice-choice",
+            Self::SpeechModel => "voice-model-choice",
             Self::QuietHours => "notif-quiet-hours-control",
             Self::RemoteBind => "remote-bind-control",
             Self::PiProgram => "chat-pi-program-control",
@@ -186,6 +188,10 @@ impl SettingsWindow {
             }
             DropdownField::SpeechVoice => {
                 self.pick_voice(index, cx);
+                return;
+            }
+            DropdownField::SpeechModel => {
+                self.pick_model(index, cx);
                 return;
             }
             DropdownField::RemoteBind => {
