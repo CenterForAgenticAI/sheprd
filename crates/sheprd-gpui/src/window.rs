@@ -342,6 +342,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
     /// The Usage section's Machines page, read while the section shows.
     pub(crate) machines: crate::usage::machines::Prepared,
+    /// Default-branch CI for local chats working on that branch.
+    pub(crate) main_ci: crate::chat::main_ci::MainCi,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,

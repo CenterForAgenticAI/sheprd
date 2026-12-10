@@ -77,12 +77,12 @@ pub(crate) fn targets(snapshot: &ClientShellSnapshot, route: Option<&Route>) -> 
 }
 
 /// At most [`MAX_CHATS`] of `targets`, and on any one route at most as many
-/// as it carries, in their order, those `rank` puts lower first. The window
-/// ranks the focused pane first, then the other panes on screen, then those
-/// holding files for an unsent prompt, then those seen most recently, so the
-/// chat the user is looking at, or just left, attaches however many chats
-/// run elsewhere. An SSH host's limit counts only that host's chats: chats
-/// on this machine never take its slots.
+/// as it carries, ordered by `rank` ascending (ties kept in their original
+/// order). The window ranks the focused pane first, then the other panes on
+/// screen, then those holding files for an unsent prompt, then those seen most
+/// recently, so the chat the user is looking at, or just left, attaches first
+/// however many chats run elsewhere. An SSH host's limit counts only that
+/// host's chats: chats on this machine never take its slots.
 pub(crate) fn bounded(targets: Vec<Target>, rank: impl Fn(&str) -> u8) -> Vec<Target> {
     bounded_with(targets, rank, Route::multiplexed)
 }
@@ -103,13 +103,12 @@ pub(in crate::chat) fn bounded_with(
         .map(|(index, target)| (rank(&target.pane_id), index))
         .collect();
     order.sort_unstable();
-    let mut keep = vec![false; targets.len()];
+    let mut kept_indices = Vec::with_capacity(targets.len().min(MAX_CHATS));
     let mut routes: HashMap<&Route, bool> = HashMap::new();
     // Chats kept per route and lane: on its multiplexer, or direct.
     let mut per_lane: HashMap<(&Route, bool), usize> = HashMap::new();
-    let mut kept = 0;
     for (_, index) in order {
-        if kept == MAX_CHATS {
+        if kept_indices.len() == MAX_CHATS {
             break;
         }
         let target = &targets[index];
@@ -126,16 +125,13 @@ pub(in crate::chat) fn bounded_with(
             continue;
         }
         *on_lane += 1;
-        keep[index] = true;
-        kept += 1;
+        kept_indices.push(index);
     }
-    let mut index = 0;
-    let mut targets = targets;
-    targets.retain(|_| {
-        index += 1;
-        keep[index - 1]
-    });
-    targets
+    let mut slots: Vec<Option<Target>> = targets.into_iter().map(Some).collect();
+    kept_indices
+        .into_iter()
+        .filter_map(|index| slots[index].take())
+        .collect()
 }
 
 /// At most `limit` of `items`, in their order, those `rank` puts lower

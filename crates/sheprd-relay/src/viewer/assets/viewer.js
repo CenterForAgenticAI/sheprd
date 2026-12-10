@@ -311,18 +311,117 @@
     flush(len);
   }
 
-  function renderCodeBlock(container, lang, codeText) {
+  function isMarkdownFence(lang) {
+    const token = (lang || "").trim().split(/\s+/)[0].toLowerCase();
+    return token === "markdown" || token === "md";
+  }
+
+  function renderCodeBlock(container, lang, codeText, opts = null) {
     const cleanLang = (lang || "").trim().slice(0, 32);
-    const isDiff = cleanLang === "diff" || cleanLang === "patch";
+    const langToken = cleanLang.split(/\s+/)[0].toLowerCase();
+    const isDiff = langToken === "diff" || langToken === "patch";
+    const depth = opts?.depth || 0;
+    const isMarkdown = depth === 0 && isMarkdownFence(cleanLang);
+
     const card = document.createElement("div");
     card.className = "my-2.5 rounded-xl bg-code border border-hairline overflow-hidden";
 
     const head = document.createElement("div");
-    head.className = "flex items-center justify-between gap-2 px-3 py-1.5 bg-code-head border-b border-hairline text-[11.5px] text-muted";
+    head.className =
+      "flex items-center justify-between gap-2 flex-wrap px-3 py-1.5 bg-code-head border-b border-hairline text-[11.5px] text-muted";
     const langEl = document.createElement("span");
     langEl.className = "font-mono uppercase tracking-wider text-[10.5px]";
     langEl.textContent = cleanLang || "code";
     head.appendChild(langEl);
+
+    if (isMarkdown) {
+      const blockIndex = opts?.blockCounter ? opts.blockCounter.count++ : 0;
+      const blockKey =
+        opts && opts.entryId !== undefined
+          ? `${opts.epoch ?? ""}:${opts.entryId}:${blockIndex}`
+          : null;
+      const sourceBlocks = opts?.markdownSourceBlocks || null;
+      let showingSource = Boolean(blockKey && sourceBlocks && sourceBlocks.has(blockKey));
+
+      card.dataset.markdownCard = "true";
+
+      const controls = document.createElement("div");
+      controls.className = "flex items-center gap-2 shrink-0";
+
+      const segment = document.createElement("div");
+      segment.className = "md-segment";
+      segment.setAttribute("role", "group");
+      segment.setAttribute("aria-label", "Markdown view");
+
+      const previewBtn = document.createElement("button");
+      previewBtn.type = "button";
+      previewBtn.className = "md-segment-btn";
+      previewBtn.textContent = "Preview";
+
+      const sourceBtn = document.createElement("button");
+      sourceBtn.type = "button";
+      sourceBtn.className = "md-segment-btn";
+      sourceBtn.textContent = "Source";
+
+      segment.appendChild(previewBtn);
+      segment.appendChild(sourceBtn);
+      controls.appendChild(segment);
+      controls.appendChild(copyButton(() => codeText, "Copy source", true));
+      head.appendChild(controls);
+      card.appendChild(head);
+
+      const previewPane = document.createElement("div");
+      previewPane.className = "prose-entry md-preview p-3.5 sm:p-4 bg-canvas text-[14px] leading-[1.6] text-ink";
+
+      const pre = document.createElement("pre");
+      pre.className = "m-0 p-3 overflow-x-auto thin-scroll text-[12.5px] leading-[1.55] text-ink";
+      const code = document.createElement("code");
+      pre.appendChild(code);
+
+      card.appendChild(previewPane);
+      card.appendChild(pre);
+
+      let previewBuilt = false;
+      let sourceBuilt = false;
+
+      function applyMode(showSource) {
+        showingSource = showSource;
+        card.dataset.view = showSource ? "source" : "preview";
+        previewBtn.setAttribute("aria-pressed", showSource ? "false" : "true");
+        sourceBtn.setAttribute("aria-pressed", showSource ? "true" : "false");
+        if (showSource) {
+          if (!sourceBuilt) {
+            code.textContent = codeText;
+            sourceBuilt = true;
+          }
+          previewPane.hidden = true;
+          pre.hidden = false;
+        } else {
+          if (!previewBuilt) {
+            renderMarkdown(previewPane, codeText, { depth: depth + 1 });
+            previewBuilt = true;
+          }
+          pre.hidden = true;
+          previewPane.hidden = false;
+        }
+        if (blockKey && sourceBlocks) {
+          if (showSource) sourceBlocks.add(blockKey);
+          else sourceBlocks.delete(blockKey);
+        }
+      }
+
+      previewBtn.addEventListener("click", () => {
+        if (showingSource) applyMode(false);
+      });
+      sourceBtn.addEventListener("click", () => {
+        if (!showingSource) applyMode(true);
+      });
+
+      applyMode(showingSource);
+      container.appendChild(card);
+      return;
+    }
+
     head.appendChild(copyButton(() => codeText, "Copy code", true));
     card.appendChild(head);
 
@@ -373,21 +472,36 @@
     return true;
   }
 
+  function matchListItem(line) {
+    const match = line.match(/^([ \t]*)(?:([-*+])|(\d+)\.)[ \t]+(.*)$/);
+    if (!match) return null;
+    let indent = 0;
+    for (let k = 0; k < match[1].length; k++) {
+      indent += match[1][k] === "\t" ? 2 : 1;
+    }
+    const ordered = match[3] !== undefined;
+    return {
+      indent,
+      type: ordered ? "ol" : "ul",
+      start: ordered ? Number.parseInt(match[3], 10) : 1,
+      text: match[4]
+    };
+  }
+
   function isSpecialBlock(lines, idx) {
     const line = lines[idx];
     return (
       matchFenceOpen(line) !== null ||
       /^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim()) ||
-      /^(#{1,4})\s+(.+)$/.test(line) ||
+      /^(#{1,6})\s+(.+)$/.test(line) ||
       /^>\s?/.test(line) ||
-      /^\s*[-*+]\s+/.test(line) ||
-      /^\s*\d+\.\s+/.test(line) ||
+      matchListItem(line) !== null ||
       (line.includes("|") && idx + 1 < lines.length && isTableSeparator(lines[idx + 1]))
     );
   }
 
   // Safe block + inline Markdown renderer matching Sheprd's rich chat typography.
-  function renderMarkdown(container, rawText) {
+  function renderMarkdown(container, rawText, opts = null) {
     const text = (rawText || "").replace(/\r\n/g, "\n");
     const lines = text.split("\n");
     let i = 0;
@@ -405,7 +519,7 @@
           i += 1;
         }
         if (i < lines.length) i += 1;
-        renderCodeBlock(container, fence.lang, codeLines.join("\n"));
+        renderCodeBlock(container, fence.lang, codeLines.join("\n"), opts);
         continue;
       }
 
@@ -422,7 +536,7 @@
       }
 
       // Headings
-      const heading = line.match(/^(#{1,4})\s+(.+)$/);
+      const heading = line.match(/^(#{1,6})\s+(.+)$/);
       if (heading) {
         const level = Math.min(heading[1].length + 2, 5);
         const h = document.createElement(`h${level}`);
@@ -489,29 +603,85 @@
         continue;
       }
 
-      // Unordered list
-      if (/^\s*[-*+]\s+/.test(line)) {
-        const ul = document.createElement("ul");
-        while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-          const li = document.createElement("li");
-          renderInline(li, lines[i].replace(/^\s*[-*+]\s+/, ""));
-          ul.appendChild(li);
-          i += 1;
+      // Lists (unordered & ordered, with bounded nesting and indented continuation lines)
+      const firstItem = matchListItem(line);
+      if (firstItem) {
+        const MAX_LIST_DEPTH = 6;
+        const makeList = item => {
+          const el = document.createElement(item.type);
+          if (item.type === "ol" && item.start !== 1 && item.start >= 0 && item.start <= 999999) {
+            el.start = item.start;
+          }
+          return el;
+        };
+        const root = makeList(firstItem);
+        const stack = [{ indent: firstItem.indent, type: firstItem.type, el: root, lastLi: null }];
+        while (i < lines.length) {
+          const item = matchListItem(lines[i]);
+          if (item) {
+            while (stack.length > 1 && item.indent < stack[stack.length - 1].indent) {
+              stack.pop();
+            }
+            const top = stack[stack.length - 1];
+            if (item.indent > top.indent && top.lastLi && stack.length < MAX_LIST_DEPTH) {
+              const nested = makeList(item);
+              top.lastLi.appendChild(nested);
+              stack.push({ indent: item.indent, type: item.type, el: nested, lastLi: null });
+            } else if (item.type !== top.type) {
+              if (stack.length === 1) break;
+              stack.pop();
+              const parent = stack[stack.length - 1];
+              if (parent.lastLi) {
+                const sibling = makeList(item);
+                parent.lastLi.appendChild(sibling);
+                stack.push({ indent: item.indent, type: item.type, el: sibling, lastLi: null });
+              } else {
+                break;
+              }
+            }
+            const li = document.createElement("li");
+            renderInline(li, item.text);
+            const cur = stack[stack.length - 1];
+            cur.el.appendChild(li);
+            cur.lastLi = li;
+            i += 1;
+            continue;
+          }
+          const curLine = lines[i];
+          if (
+            curLine.trim() &&
+            /^[ \t]+/.test(curLine) &&
+            !isSpecialBlock(lines, i)
+          ) {
+            const lead = curLine.match(/^[ \t]+/)[0];
+            let ind = 0;
+            for (let k = 0; k < lead.length; k++) ind += lead[k] === "\t" ? 2 : 1;
+            if (ind > stack[0].indent) {
+              while (stack.length > 1 && ind <= stack[stack.length - 1].indent) {
+                stack.pop();
+              }
+              const target = stack[stack.length - 1];
+              if (target.lastLi) {
+                const lastNode = target.lastLi.lastChild;
+                if (lastNode && (lastNode.tagName === "UL" || lastNode.tagName === "OL")) {
+                  const cont = document.createElement("p");
+                  renderInline(cont, curLine.trim());
+                  target.lastLi.appendChild(cont);
+                } else if (lastNode && lastNode.tagName === "P") {
+                  lastNode.append(document.createTextNode("\n"));
+                  renderInline(lastNode, curLine.trim());
+                } else {
+                  target.lastLi.append(document.createTextNode("\n"));
+                  renderInline(target.lastLi, curLine.trim());
+                }
+                i += 1;
+                continue;
+              }
+            }
+          }
+          break;
         }
-        container.appendChild(ul);
-        continue;
-      }
-
-      // Ordered list
-      if (/^\s*\d+\.\s+/.test(line)) {
-        const ol = document.createElement("ol");
-        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-          const li = document.createElement("li");
-          renderInline(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
-          ol.appendChild(li);
-          i += 1;
-        }
-        container.appendChild(ol);
+        container.appendChild(root);
         continue;
       }
 
@@ -563,6 +733,7 @@
     let lastAgent = "";
     const rendered = new Map();
     const expandedTools = new Set();
+    const markdownSourceBlocks = new Set();
 
     // Entries before the live window: ones that slid out of it and older
     // pages, oldest first. IDs only compare within one epoch.
@@ -711,6 +882,7 @@
       conversationEl.replaceChildren();
       rendered.clear();
       expandedTools.clear();
+      markdownSourceBlocks.clear();
       byId("working-row").hidden = true;
       byId("history-wrap").hidden = true;
       byId("msg-count").textContent = "0 messages";
@@ -1049,7 +1221,13 @@
       } else {
         const prose = document.createElement("div");
         prose.className = "prose-entry text-[14.5px] leading-[1.6] text-ink";
-        renderMarkdown(prose, kind.text || "");
+        renderMarkdown(prose, kind.text || "", {
+          epoch: ctx.epoch,
+          entryId: entry.id,
+          blockCounter: { count: 0 },
+          markdownSourceBlocks,
+          depth: 0
+        });
         body.appendChild(prose);
 
         if (kind.type === "agent" && (kind.text || "").trim()) {
@@ -1152,6 +1330,7 @@
       if (epoch !== epochShown) {
         // A new connection or reset numbers entries afresh.
         resetHistory();
+        markdownSourceBlocks.clear();
         epochShown = epoch;
       }
       // Entries that slide out of the live window stay shown above it.
@@ -1176,6 +1355,12 @@
         if (!keepIds.has(id)) {
           item.el.remove();
           rendered.delete(id);
+          if (markdownSourceBlocks.size) {
+            const prefix = `${epochShown ?? ""}:${id}:`;
+            for (const key of markdownSourceBlocks) {
+              if (key.startsWith(prefix)) markdownSourceBlocks.delete(key);
+            }
+          }
         }
       }
 
@@ -1195,6 +1380,7 @@
           entryJson.set(entry, json);
         }
         const signature = JSON.stringify({
+          epoch: epochShown,
           entry: json,
           agent: agentName,
           speaker,
@@ -1213,6 +1399,7 @@
 
         mutated = true;
         const nextEl = buildEntryElement(entry, {
+          epoch: epochShown,
           agent: agentName,
           side: thisSide,
           speaker,

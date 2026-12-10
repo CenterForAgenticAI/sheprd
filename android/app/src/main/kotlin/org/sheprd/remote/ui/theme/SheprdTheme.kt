@@ -68,7 +68,9 @@ object SheprdColors {
     /** A brand tile color for an agent mark (`AgentMark.named`), or null for a neutral tile. */
     fun agentTile(mark: String): Color? = Tokens.agent[mark]
 
-    fun repoTint(label: String): Color = Tokens.repoTint(label)
+    @Composable
+    @ReadOnlyComposable
+    fun repoTint(label: String): Color = Tokens.repoTint(label).current
 }
 
 private val BrandDarkScheme = darkColorScheme(

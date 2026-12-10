@@ -404,7 +404,7 @@ private struct ComputerHealthRow: View {
         } else if working > 0 {
             Text("\(working) working")
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(Home.AgentStatus.working.color)
+                .foregroundStyle(Home.AgentStatus.working.ink)
                 .fixedSize()
         }
     }
