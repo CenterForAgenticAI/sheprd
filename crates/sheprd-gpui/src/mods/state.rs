@@ -301,7 +301,11 @@ impl SheprdWindow {
 
     #[cfg(feature = "greptile")]
     fn chat_greptile_open_label(&self, chat: &ChatPane) -> String {
-        let Some(insights) = self.chat_greptile_insights(chat) else {
+        let insights = self.chat_greptile_insights(chat);
+        if self.greptile.needs_sign_in() && insights.is_none_or(|i| i.total_open() == 0) {
+            return fl!("greptile-rail-sign-in-again");
+        }
+        let Some(insights) = insights else {
             return String::new();
         };
         let total = insights.total_open();

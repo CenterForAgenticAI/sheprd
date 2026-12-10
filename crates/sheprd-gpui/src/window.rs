@@ -528,6 +528,8 @@ pub(crate) struct SheprdWindow {
     /// Toasts sliding in and out of their corners.
     pub(crate) toast_motion: toasts::motion::ToastMotion,
     pub(crate) toasts_hidden: bool,
+    /// The welcome tour, while it shows over the window.
+    pub(crate) tour: crate::tour::Tour,
     /// Agent sessions on this computer, for the Traces section.
     pub(crate) traces: crate::traces::State,
     /// SSH tunnels to remote ports that listen on their host's loopback only.
@@ -776,6 +778,9 @@ impl SheprdWindow {
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
         self.poll_auto_rename_spaces(cx);
+        // The welcome tour comes before the other one-time offers, which
+        // wait while it shows.
+        self.tick_tour(window, cx);
         self.offer_app_rename(window, cx);
         self.offer_browser_skill(window, cx);
         self.poll_sessions(cx);

@@ -45,6 +45,7 @@ impl SheprdWindow {
             .flex_1()
             .min_h_0()
             .relative()
+            .child(crate::tour::probe(&self.tour.anchors.body))
             .drag_over::<gpui::ExternalPaths>(move |style, _, window, cx| {
                 let view = drag_view.clone();
                 window.defer(cx, move |window, cx| {
@@ -64,6 +65,7 @@ impl SheprdWindow {
                     .min_w_0()
                     .min_h_0()
                     .relative()
+                    .child(crate::tour::probe(&self.tour.anchors.column))
                     // Whatever the body holds, a check dims this box and hangs
                     // its prompt in the middle of it.
                     .child(
