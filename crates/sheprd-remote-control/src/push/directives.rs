@@ -133,7 +133,7 @@ impl Fence {
 
 /// The lines of `text`, each with whether it is prose: outside a code
 /// fence, where a directive counts.
-fn prose(text: &str) -> impl Iterator<Item = (&str, bool)> {
+pub(crate) fn prose(text: &str) -> impl Iterator<Item = (&str, bool)> {
     let mut fence: Option<Fence> = None;
     text.lines().map(move |line| match fence {
         Some(open) => {

@@ -32,6 +32,7 @@ pub mod sharing;
 pub mod shortcuts;
 pub mod tags;
 pub mod usage;
+pub mod vault;
 pub mod voice;
 use serde::{Deserialize, Serialize};
 use std::{

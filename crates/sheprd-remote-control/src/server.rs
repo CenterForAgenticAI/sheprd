@@ -283,6 +283,10 @@ pub async fn run(options: Options) -> Result<()> {
         updates: Mutex::default(),
         uploads: web::Uploads::new(&options.state_dir),
         usage: Default::default(),
+        vault: crate::vault::Vault::new(
+            &options.state_dir,
+            sheprd_credentials::Store::for_policy(false),
+        ),
         agents: Default::default(),
     });
     remember_origins(&state);

@@ -42,6 +42,7 @@ mod typed;
 mod update;
 mod uploads;
 pub(crate) mod usage;
+mod vault;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -178,6 +179,8 @@ pub(crate) struct State {
     pub(crate) uploads: Uploads,
     /// Connected LLM providers and plan usage snapshots for phones.
     pub(crate) usage: usage::Store,
+    /// Agents' secret requests, and what phones answered them with.
+    pub(crate) vault: crate::vault::Vault,
 }
 
 impl State {
@@ -410,6 +413,16 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/update", get(update::status).post(update::request))
         .route("/api/v2/usage", get(usage::get))
         .route("/api/v2/usage/refresh", post(usage::refresh))
+        .route(
+            "/api/v2/vault/deliver",
+            post(vault::deliver).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
+        )
+        .route("/api/v2/vault/held", get(vault::held))
+        .route(
+            "/api/v2/vault/remove",
+            post(vault::remove).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
+        )
+        .route("/api/v2/vault/requests", get(vault::requests))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
@@ -678,6 +691,8 @@ pub(crate) enum ApiError {
     Update(#[from] update::Error),
     #[error(transparent)]
     Upload(#[from] uploads::Error),
+    #[error(transparent)]
+    Vault(#[from] crate::vault::Error),
     // keep-sorted end
 }
 
@@ -734,7 +749,7 @@ impl IntoResponse for ApiError {
             Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
             Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
             Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::App(_) | Self::Upload(uploads::Error::Write(_)) => {
+            Self::App(_) | Self::Upload(uploads::Error::Write(_)) | Self::Vault(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
             Self::Auth(_) | Self::Folder | Self::Invalid(_) | Self::Push(_) | Self::Upload(_) => {
