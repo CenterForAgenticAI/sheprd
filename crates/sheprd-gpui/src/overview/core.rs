@@ -137,7 +137,10 @@ impl SheprdWindow {
                     .unwrap_or_else(|| name.clone());
                 Some(Row {
                     key: key_named(info, name.clone()),
-                    state: State::of(info.agent),
+                    state: State::of(
+                        self.core_reading(&crate::core_terminals::Host::Local, info)
+                            .turn(),
+                    ),
                     title,
                     detail: name.clone(),
                     identity: Some(name),
@@ -164,9 +167,12 @@ impl SheprdWindow {
     pub(super) fn observe_core_overview(&mut self, now: SystemTime) -> Vec<String> {
         let mut listed = Vec::new();
         for info in self.core_terminals.chat_terminals() {
+            let status = self
+                .core_reading(&crate::core_terminals::Host::Local, info)
+                .turn();
             self.overview
                 .since
-                .observe_one(ENDPOINT, info.id.as_str(), info.agent, now);
+                .observe_one(ENDPOINT, info.id.as_str(), status, now);
             listed.push(info.id.to_string());
         }
         listed

@@ -44,6 +44,7 @@ fn agents_of_a_muted_workspace_or_tab_are_marked() {
             &endpoint.live,
             &Default::default(),
             |_, _| None,
+            |agent| agent.agent_status,
             mutes,
         )
         .into_iter()

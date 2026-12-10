@@ -62,7 +62,7 @@ fn next(requests: &crossbeam_channel::Receiver<Value>) -> Value {
 #[test]
 fn a_session_another_source_claimed_is_cleared_and_the_state_sent_again() {
     let (requests, reporter, _dir) = fake("herdr:claude");
-    reporter.handle().report(Activity::Working);
+    reporter.handle().report(Standing::Working);
     let methods: Vec<_> = (0..4).map(|_| next(&requests)).collect();
     let names: Vec<_> = methods.iter().map(|r| r["method"].clone()).collect();
     assert_eq!(
@@ -85,7 +85,7 @@ fn a_session_another_source_claimed_is_cleared_and_the_state_sent_again() {
 
     // Once the pane is back, a later state is sent once.
     assert_eq!(next(&requests)["method"], "pane.report_metadata");
-    reporter.handle().report(Activity::Idle);
+    reporter.handle().report(Standing::Idle);
     assert_eq!(next(&requests)["method"], "pane.report_agent");
     assert_eq!(next(&requests)["method"], "pane.get");
     reporter.close();
@@ -99,7 +99,7 @@ fn a_session_another_source_claimed_is_cleared_and_the_state_sent_again() {
 #[test]
 fn a_session_this_chat_holds_is_kept() {
     let (requests, reporter, _dir) = fake(SOURCE);
-    reporter.handle().report(Activity::Working);
+    reporter.handle().report(Standing::Working);
     assert_eq!(next(&requests)["method"], "pane.report_agent");
     assert_eq!(next(&requests)["method"], "pane.get");
     assert_eq!(next(&requests)["method"], "pane.report_metadata");
