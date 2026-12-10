@@ -56,7 +56,10 @@ fn a_chat_without_settings_to_carry_has_none_in_its_environment(cx: &mut TestApp
         })
     });
     let tab = peer.request();
-    assert_eq!(tab["params"]["env"], json!({"HERDR_ACP": "/opt/herdr-acp"}));
+    assert_eq!(
+        tab["params"]["env"],
+        json!({"HERDR_ACP": "/opt/herdr-acp", "SHEPRD_PI_PROGRAM": "pi"})
+    );
 }
 
 #[gpui::test]
