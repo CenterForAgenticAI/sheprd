@@ -8,7 +8,7 @@ async fn frames_cut_anywhere_read_whole() {
     let (mut near, mut far) = tokio::io::duplex(64);
     let messages = vec![
         Message::Ping,
-        Message::Roster(vec![MemberId([3; 32]), MemberId([4; 32])]),
+        Message::Roster(vec![(MemberId([3; 32]), 1), (MemberId([4; 32]), 0)]),
         Message::Ops {
             ops: vec![vec![7; 300]],
             last: true,

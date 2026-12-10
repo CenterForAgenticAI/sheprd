@@ -44,6 +44,7 @@ fn visit(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, panes: &[&str]
                 let endpoint = &mut view.endpoints[view.selected_endpoint];
                 endpoint.live.snapshot = Some(snapshot);
                 endpoint.sync_live();
+                view.observe_nav_history(None, cx);
             }
             cx.notify();
         })
@@ -52,8 +53,11 @@ fn visit(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, panes: &[&str]
 }
 
 fn can(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> (bool, bool) {
-    view.read_with(cx, |view, _| {
-        (view.can_travel(Step::Back), view.can_travel(Step::Forward))
+    view.read_with(cx, |view, cx| {
+        (
+            view.can_travel(Step::Back, cx),
+            view.can_travel(Step::Forward, cx),
+        )
     })
 }
 
@@ -126,8 +130,7 @@ fn a_press_that_cannot_be_sent_leaves_the_landing_step_alone(cx: &mut TestAppCon
     // A first Back to "b" was queued and is still landing.
     cx.update(|_, cx| {
         view.update(cx, |view, _| {
-            let selected = view.selected_endpoint;
-            view.endpoints[selected].history.begin(1);
+            view.nav_history.begin(1, None, None);
         })
     });
     // A second press the window cannot send (no connection here) must not

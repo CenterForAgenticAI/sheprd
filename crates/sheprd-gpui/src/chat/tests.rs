@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod action_buttons;
 mod activity;
 mod agent_advice;
 mod agent_picker;

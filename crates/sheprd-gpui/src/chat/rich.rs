@@ -17,7 +17,7 @@ pub(super) use fence::Fence;
 pub(super) use math::{PADDING as MATH_PADDING, draw as draw_math};
 #[cfg(test)]
 pub(super) use parse::parse;
-pub(super) use parse::{Breaks, parse_with};
+pub(super) use parse::{Breaks, link_target, parse_with};
 pub(super) use remote::remote_content;
 pub(crate) use size::Size;
 

@@ -13,3 +13,7 @@ chat-pick-started-instead = Started with { $agent }: { $why }
 # The composer, while the chat runs an agent whose plan is short; clicking
 # switches to $other.
 chat-pick-suggest = { $why }. Switch to { $other }
+# The composer's Agent button, under the agent picked while a turn runs:
+# the chat switches to it once the turn ends.
+chat-pick-next-prompt = next prompt
+chat-pick-next-prompt-hint = { $agent } from the next prompt, once this turn finishes

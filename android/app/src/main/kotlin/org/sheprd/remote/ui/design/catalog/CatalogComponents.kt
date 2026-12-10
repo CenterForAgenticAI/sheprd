@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -45,13 +49,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import org.sheprd.model.AgentSort
 import org.sheprd.model.Home
+import org.sheprd.model.HomeRow
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.design.AccountButton
 import org.sheprd.remote.ui.design.AccountLink
@@ -64,6 +72,7 @@ import org.sheprd.remote.ui.design.BannerCard
 import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.ComposerBar
+import org.sheprd.remote.ui.design.EdgeIndexStrip
 import org.sheprd.remote.ui.design.EmptyState
 import org.sheprd.remote.ui.design.CompactSwitch
 import org.sheprd.remote.ui.design.FloatingTab
@@ -99,6 +108,8 @@ import org.sheprd.remote.ui.design.WorkspaceMark
 import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.design.settingsItemShape
 import org.sheprd.remote.ui.design.settingsPositionFor
+import org.sheprd.remote.ui.home.HomeIndex
+import org.sheprd.remote.ui.home.sectionHeaderKey
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -188,6 +199,10 @@ internal fun ListsPage() {
         SectionHeader("Favorites", count = 3, lead = SectionLead.Glyph(Icons.Rounded.Star, Tokens.Tone.waiting.current), folded = true, onToggle = {})
         SectionHeader("Connection")
     }
+    CatalogSection("Edge index · one for the whole list") {
+        EdgeIndexExample()
+        CatalogCaption("One strip spans every group. Drag along it to jump; the bubble names where the list lands. Shown from 12 agents.")
+    }
     CatalogSection("Grouped rows") {
         var notify by remember { mutableStateOf(true) }
         var choice by remember { mutableIntStateOf(0) }
@@ -201,6 +216,45 @@ internal fun ListsPage() {
                 SettingsChoiceRow(label, selected = choice == i, position = settingsPositionFor(i, 3), onClick = { choice = i })
             }
         }
+    }
+}
+
+/** Home's groups in one scrolling list under one strip, shown touched until it is used. */
+@Composable
+private fun EdgeIndexExample() {
+    val sections = remember { AgentSort.organize(AgentSort.PRIORITY, CatalogSamples.demoChats() + CatalogSamples.stateRows(), emptyList()) }
+    val index = remember(sections) { HomeIndex(sections, isFolded = { false }, leading = 0) }
+    var held by remember { mutableStateOf(sections.firstOrNull { it.id == "working" }?.items?.firstOrNull()?.id) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxWidth().height(480.dp)) {
+        LazyColumn(state = list, contentPadding = PaddingValues(end = Tokens.Space.xl)) {
+            sections.forEach { section ->
+                item(key = sectionHeaderKey(section)) { SectionHeader(section.title, count = section.items.size) }
+                itemsIndexed(section.items, key = { _, row -> row.id }) { i, row ->
+                    if (row is HomeRow.Chat) {
+                        ChatAgentRow(
+                            item = row.item,
+                            titleLines = 1,
+                            detailLines = 1,
+                            onClick = {},
+                            modifier = Modifier.padding(bottom = Tokens.Space.xxs),
+                            shape = settingsItemShape(settingsPositionFor(i, section.items.size)),
+                        )
+                    }
+                }
+            }
+        }
+        EdgeIndexStrip(
+            parts = index.parts,
+            label = index::labelOf,
+            onJump = { target ->
+                held = null
+                index.itemOf(target)?.let { item -> scope.launch { list.scrollToItem(item) } }
+            },
+            modifier = Modifier.align(Alignment.CenterEnd),
+            held = held,
+        )
     }
 }
 

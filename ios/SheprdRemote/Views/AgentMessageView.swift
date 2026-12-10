@@ -1,7 +1,8 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// An agent's reply: its Markdown, the bubbles it wraps in effects, and,
+/// An agent's reply: its Markdown, the bubbles it wraps in effects, its
+/// rows of action buttons, and,
 /// for a reply that asked for a screen effect, the link that plays it
 /// again. The open chat's `ChatEffectsModel` says what plays now; without
 /// one, every effect shows at rest.
@@ -33,6 +34,8 @@ struct AgentMessageView: View {
                     }
                 case let .interaction(interaction):
                     AgentInteractionCard(interaction: interaction, reply: replies[id])
+                case let .buttons(row):
+                    ActionButtonRow(buttons: row)
                 case .cue:
                     EmptyView()
                 }

@@ -103,6 +103,14 @@ struct CatalogLists: View {
     @State private var notifications = true
     @State private var appearance = "System"
 
+    private static let index = [
+        indexPart("Needs you", .blocked, 1), indexPart("Working", .working, 4), indexPart("Idle", .idle, 9),
+    ]
+
+    private static func indexPart(_ title: String, _ status: Home.AgentStatus, _ count: Int) -> EdgeIndex.Part {
+        EdgeIndex.Part(target: title, title: title, rows: (0..<count).map { (id: "\(title)/\($0)", status: status) })
+    }
+
     var body: some View {
         List {
             Section {
@@ -139,6 +147,17 @@ struct CatalogLists: View {
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: Tokens.Space.xs, bottom: 0, trailing: Tokens.Space.xs))
                 .listRowBackground(Color.clear)
+            }
+            Section {
+                HStack {
+                    Spacer()
+                    EdgeIndexStrip(parts: Self.index) { _ in }
+                }
+                .frame(height: 200)
+            } header: {
+                Text("Edge index")
+            } footer: {
+                Text("Lists of 12 or more agents. A touch or a drag along it scrolls there.")
             }
             Section {
                 NavigationLink {} label: {

@@ -32,3 +32,49 @@ fn images_in_agent_text_become_links_that_load_nothing() {
     assert!(html.contains(r#"href="https://tracker.example/p.gif?chat=1""#));
     assert!(html.contains("pixel"));
 }
+
+#[test]
+fn action_buttons_draw_as_buttons_only_for_safe_links() {
+    let html = chat::agent_text(
+        "Ready.\n::button[Install](https://x.test/ota)\n::button[Two](https://y.test)\n::button[Bad](javascript:alert)",
+    )
+    .into_string();
+    assert!(
+        html.contains(r#"class="action-btn action-btn-primary" href="https://x.test/ota""#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"class="action-btn" href="https://y.test""#),
+        "{html}"
+    );
+    assert!(!html.contains("javascript:"), "{html}");
+    assert!(!html.contains("::button"), "{html}");
+}
+
+#[test]
+fn a_button_row_keeps_reference_links_across_it() {
+    let html = chat::agent_text(
+        "See [Review][pr].\n::button[Open](https://x.test)\n\n[pr]: https://github.com/o/r/pull/1",
+    )
+    .into_string();
+    assert!(
+        html.contains(r#"href="https://github.com/o/r/pull/1""#),
+        "{html}"
+    );
+    assert!(html.contains("action-btn"), "{html}");
+}
+
+#[test]
+fn definitions_never_show_inside_an_open_code_block() {
+    let html = chat::agent_text(
+        "[pr]: https://github.com/o/r/pull/1\nSee [Review][pr].\n::button[Open](https://x.test)\n```\nstill streaming",
+    )
+    .into_string();
+    assert!(
+        html.contains(r#"href="https://github.com/o/r/pull/1""#),
+        "{html}"
+    );
+    let code = &html[html.find("<code").unwrap()..];
+    assert!(!code.contains("[pr]"), "{html}");
+    assert!(!code.contains("github.com"), "{html}");
+}

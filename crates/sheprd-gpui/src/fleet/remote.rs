@@ -65,7 +65,8 @@ pub(super) fn apply(
     parse_applied(&output)
 }
 
-/// The host's bundle, signed for `fleet`: what a member admits it with.
+/// The host's bundle, signed for `fleet`, and the level its build said it
+/// runs: what a member admits it with.
 /// When `auto` is set, passes `--auto` so a saved scrub guard on the remote
 /// daemon refuses signing rather than being lifted.
 pub(super) fn bundle(
@@ -73,7 +74,7 @@ pub(super) fn bundle(
     fleet: &str,
     auto: bool,
     cancelled: &AtomicBool,
-) -> Result<(String, String), Error> {
+) -> Result<(String, String, u8), Error> {
     // The id is checked as hex before it reaches the shell.
     if fleet.len() != 64 || !fleet.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(Error::Unsupported);
@@ -85,7 +86,11 @@ pub(super) fn bundle(
     };
     let output = run(target, &args, b"", cancelled)?;
     match serde_json::from_slice(&output).map_err(Error::Answer)? {
-        Answer::Bundle { bundle, signature } => Ok((bundle, signature)),
+        Answer::Bundle {
+            bundle,
+            signature,
+            level,
+        } => Ok((bundle, signature, level)),
         _ => Err(Error::NoProgram),
     }
 }

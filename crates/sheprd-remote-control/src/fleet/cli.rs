@@ -68,6 +68,7 @@ pub fn run_admit(state_dir: &Path, admission: sync::Admission) -> Result<sync::A
         bundle: admission.bundle,
         signature: admission.signature,
         method: crate::control::fleet::Method::Ssh,
+        level: admission.level,
     };
     run_ask(state_dir, ask)
 }

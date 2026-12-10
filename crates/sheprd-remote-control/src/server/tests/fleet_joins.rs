@@ -63,6 +63,7 @@ fn a_revoked_phones_join_is_neither_listed_nor_admitted() {
             bundle,
             signature,
             method: Method::Qr,
+            level: crate::control::fleet::exchange::LEVEL,
         },
         web::now_ms(),
     );

@@ -77,9 +77,11 @@ final class FontSettingsTests: XCTestCase {
         XCTAssertTrue(standard.isSelected)
     }
 
-    /// Scrolls the open account sheet up to Font & Text Size and opens it.
+    /// Scrolls the open account sheet up to Font & Text Size and opens it;
+    /// the sheet may already show it, as it reopens where it was left.
     @MainActor
     private func openFontSettings(_ app: XCUIApplication) {
+        if app.navigationBars["Font & Text Size"].waitForExistence(timeout: 2) { return }
         let fontRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Font & Text Size")).firstMatch
         for _ in 0..<6 where !(fontRow.exists && fontRow.isHittable) { app.swipeUp() }
         XCTAssertTrue(fontRow.waitForExistence(timeout: 10), "Settings should list Font & Text Size")
