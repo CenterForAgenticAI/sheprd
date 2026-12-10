@@ -18,11 +18,16 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
@@ -44,9 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
 import org.sheprd.model.Home
 import org.sheprd.remote.ui.chat.NextStepPill
+import org.sheprd.remote.ui.design.AccountButton
+import org.sheprd.remote.ui.design.AccountLink
+import org.sheprd.remote.ui.design.AccountPerson
+import org.sheprd.remote.ui.design.QuickTile
 import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.AgentIconSize
 import org.sheprd.remote.ui.design.AnswerCard
@@ -55,6 +65,9 @@ import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.ComposerBar
 import org.sheprd.remote.ui.design.EmptyState
+import org.sheprd.remote.ui.design.CompactSwitch
+import org.sheprd.remote.ui.design.FloatingTab
+import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.IconCircleButton
 import org.sheprd.remote.ui.design.InlineUnreadDot
 import org.sheprd.remote.ui.design.Pill
@@ -62,6 +75,8 @@ import org.sheprd.remote.ui.design.PillStyle
 import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.design.RepositoryAvatar
 import org.sheprd.remote.ui.design.SearchField
+import org.sheprd.remote.ui.design.SearchPill
+import org.sheprd.remote.ui.design.SearchPillButton
 import org.sheprd.remote.ui.design.SectionHeader
 import org.sheprd.remote.ui.design.SectionLead
 import org.sheprd.remote.ui.design.SettingsCardItem
@@ -211,6 +226,9 @@ internal fun ControlsPage() {
     CatalogSection("Search, filters and segments") {
         var query by remember { mutableStateOf("") }
         SearchField(query, { query = it }, "Workspaces, chats, terminals")
+        SearchPill(query, { query = it }, placeholder = "Search workspaces") {
+            SearchPillButton(onClick = {}) { Icon(Icons.Rounded.SwapVert, contentDescription = "Sort") }
+        }
         var unread by remember { mutableStateOf(true) }
         var studio by remember { mutableStateOf(false) }
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
@@ -255,6 +273,37 @@ internal fun SurfacesPage() {
         Toast("Creating relay-fix", ToastLead.Progress, detail = "Cloning · 3 s")
         Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})
         Toast("Could not create relay-fix", ToastLead.Glyph(Icons.Rounded.Warning, Tokens.Status.blocked.current), detail = "The branch already exists", actionLabel = "Retry", onAction = {})
+    }
+    CatalogSection("Account button · connected, connecting, needs a look, no account") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+            AccountLink.entries.forEach { AccountButton(AccountPerson("octocat"), it, onClick = {}) }
+            AccountButton(null, AccountLink.CONNECTED, onClick = {})
+        }
+    }
+    CatalogSection("Quick tiles · toggle on, toggle off, action, unavailable") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            var alerts by remember { mutableStateOf(true) }
+            QuickTile(Icons.Rounded.Notifications, "Push alerts", if (alerts) "On" else "Off", { alerts = !alerts }, Modifier.weight(1f), checked = alerts)
+            QuickTile(Icons.Rounded.Sync, "Live sync", "Off", {}, Modifier.weight(1f), checked = false)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            QuickTile(Icons.Rounded.DoneAll, "Mark all read", "36 unread", {}, Modifier.weight(1f))
+            QuickTile(Icons.Rounded.DoneAll, "Mark all read", "Nothing unread", {}, Modifier.weight(1f), enabled = false)
+        }
+    }
+    CatalogSection("Compact switch") {
+        var list by remember { mutableIntStateOf(0) }
+        CompactSwitch(listOf("PRs", "Issues"), selected = list, onSelect = { list = it })
+    }
+    CatalogSection("Floating tab bar") {
+        var selected by remember { mutableIntStateOf(0) }
+        val icons = listOf("Home" to Icons.Rounded.Home, "Workspaces" to Icons.Rounded.Layers)
+        FloatingTabBar(
+            tabs = icons.mapIndexed { index, (label, icon) ->
+                FloatingTab(label, rememberVectorPainter(icon), selected == index, { selected = index }, count = if (index == 0) 3 else 0)
+            },
+            onAdd = {},
+        )
     }
     CatalogSection("Empty state") {
         EmptyState(Icons.Rounded.ChatBubbleOutline, "No chats yet", "Start an agent on a paired computer and it shows up here.", actionLabel = "New chat", onAction = {})

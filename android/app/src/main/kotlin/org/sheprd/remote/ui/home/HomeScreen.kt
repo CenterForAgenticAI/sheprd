@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -84,6 +83,8 @@ import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.account.LocalTabChrome
+import org.sheprd.remote.ui.account.TabAccountButton
 import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.FleetOfferCard
@@ -92,6 +93,8 @@ import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
 import org.sheprd.remote.ui.components.shouldShowOfferCard
 import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.SearchPill
+import org.sheprd.remote.ui.design.TabHeader
 
 @Serializable
 private sealed class AgentFilterScope {
@@ -238,18 +241,11 @@ fun HomeScreen(
     val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice/Add
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(48.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice and the account (or Add, beside the rail)
+        TabHeader {
             if (state.hasComputers) {
                 // Search pill holding the Sort and Filter menus (one row, like iOS .searchable)
-                HomeSearchPill(
+                SearchPill(
                     query = query,
                     onQueryChange = { query = it },
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
@@ -405,9 +401,12 @@ fun HomeScreen(
                 IconButton(onClick = onOpenVoice) {
                     Icon(Icons.Default.GraphicEq, contentDescription = "Talk to Sheprd")
                 }
-                IconButton(onClick = onNewWorkspace) {
-                    Icon(Icons.Default.Add, contentDescription = "New Workspace")
+                if (!LocalTabChrome.current.floats) {
+                    IconButton(onClick = onNewWorkspace) {
+                        Icon(Icons.Default.Add, contentDescription = "New Workspace")
+                    }
                 }
+                TabAccountButton()
             } else {
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onOpenPair) {
@@ -449,7 +448,7 @@ fun HomeScreen(
                         val pull = if (refreshing) 1f else pullState.distanceFraction.coerceIn(0f, 1.25f)
                         translationY = pull * 64.dp.toPx()
                     },
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp + LocalTabChrome.current.bottomInset),
             ) {
                 // Scrollable filter bar (Demo / Unread / Active scope / Hosts)
                 val showFilterChips = state.demoMode || unreadCount > 0 || hasActiveFilter || state.machines.size > 1

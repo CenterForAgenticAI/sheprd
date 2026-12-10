@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
@@ -50,7 +48,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -90,6 +87,8 @@ import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.HostLinksCoordinator
 import org.sheprd.remote.data.MachineState
+import org.sheprd.remote.ui.account.LocalTabChrome
+import org.sheprd.remote.ui.account.TabAccountButton
 import org.sheprd.remote.ui.components.FleetOfferCard
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
@@ -99,6 +98,9 @@ import org.sheprd.remote.ui.components.ScrollToTopFab
 import org.sheprd.remote.ui.components.shouldShowOfferCard
 import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.design.RepositoryAvatar
+import org.sheprd.remote.ui.design.SearchPill
+import org.sheprd.remote.ui.design.SearchPillButton
+import org.sheprd.remote.ui.design.TabHeader
 import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.UncommittedMark
 import org.sheprd.remote.ui.design.UnopenedPrPill
@@ -352,46 +354,33 @@ internal fun WorkspacesScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Title-free top row: inline search + Collapse/Expand All + New Workspace action
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("Workspaces, repos, branches…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
-                        }
+        // Search pill (with Collapse/Expand All), then the account (or New Workspace, beside the rail)
+        TabHeader {
+            SearchPill(
+                query = query,
+                onQueryChange = { query = it },
+                placeholder = "Search workspaces",
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            ) {
+                if (query.isEmpty() && machines.isNotEmpty()) {
+                    SearchPillButton(
+                        onClick = {
+                            setFolded(machines.mapTo(mutableSetOf()) { it.computer.device }, fold = !allCollapsed)
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
+                            contentDescription = if (allCollapsed) "Expand all computers" else "Collapse all computers",
+                        )
                     }
-                },
-                singleLine = true,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.weight(1f),
-            )
-            if (query.isEmpty() && machines.isNotEmpty()) {
-                IconButton(
-                    onClick = {
-                        setFolded(machines.mapTo(mutableSetOf()) { it.computer.device }, fold = !allCollapsed)
-                    },
-                ) {
-                    Icon(
-                        imageVector = if (allCollapsed) Icons.Default.UnfoldMore else Icons.Default.UnfoldLess,
-                        contentDescription = if (allCollapsed) "Expand all computers" else "Collapse all computers",
-                    )
                 }
             }
-            IconButton(onClick = { onNewWorkspace(null, null) }, enabled = state.machines.isNotEmpty()) {
-                Icon(Icons.Default.Add, contentDescription = "New Workspace")
+            if (!LocalTabChrome.current.floats) {
+                IconButton(onClick = { onNewWorkspace(null, null) }, enabled = state.machines.isNotEmpty()) {
+                    Icon(Icons.Default.Add, contentDescription = "New Workspace")
+                }
             }
+            TabAccountButton()
         }
 
         val cardBg = MaterialTheme.colorScheme.surfaceContainer
@@ -418,7 +407,7 @@ internal fun WorkspacesScreen(
                         val pull = if (refreshing) 1f else pullState.distanceFraction.coerceIn(0f, 1.25f)
                         translationY = pull * 64.dp.toPx()
                     },
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp + LocalTabChrome.current.bottomInset),
             ) {
 
                 if (query.isEmpty() && state.fleetStatus.shouldShowOfferCard(state.demoMode)) {
