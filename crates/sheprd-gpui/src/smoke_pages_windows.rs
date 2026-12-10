@@ -201,9 +201,11 @@ fn loaded(
     view.has_page(id) && titled
 }
 
+// Not `tests` with `use super::*`: the parent's glob imports bring in the
+// smoke module's own `tests`, and expanding `#[test]` then loops.
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod probe_tests {
+    use super::{DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED, topmost_target_free};
 
     #[test]
     fn topmost_target_held_by_gpui_covers_pages() {
