@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,9 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.AppAppearance
 import org.sheprd.model.ProviderReading
 import org.sheprd.model.UsageSeverity
@@ -66,6 +70,7 @@ import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.system.LiveSyncService
+import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.design.AccountAvatar
 import org.sheprd.remote.ui.design.AccountPerson
 import org.sheprd.remote.ui.design.AgentIcon
@@ -95,6 +100,9 @@ internal class AccountSheetActions(
     val onOpenSettings: (SettingsPage) -> Unit,
 )
 
+/** Panes by computer. */
+private val ClearedPanes = MapSerializer(String.serializer(), ListSerializer(String.serializer()))
+
 /**
  * What the avatar opens, and Settings on a phone. Half open, it shows what is
  * looked at and switched often; scrolling on raises it into every setting.
@@ -116,6 +124,8 @@ internal fun AccountSheet(
     val accounts = remember(usage, machines) {
         tightestAccounts(machines.mapNotNull { usage[it.computer.device]?.usage }, nowMs)
     }
+    // What Mark all read cleared, to undo it: kept here, as its tile leaves the list when scrolled away.
+    var cleared by rememberSaveable(stateSaver = jsonSaver(ClearedPanes)) { mutableStateOf(emptyMap()) }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = startsExpanded)
     val scope = rememberCoroutineScope()
     // Slides away before the screen it leads to comes in.
@@ -155,7 +165,7 @@ internal fun AccountSheet(
                 }
             }
             item(key = "quick") {
-                QuickTiles(fleet, hub.state, hub.settings, onUpdate = hubActions.onUpdate)
+                QuickTiles(fleet, hub.state, hub.settings, cleared, onCleared = { cleared = it }, onUpdate = hubActions.onUpdate)
             }
             if (accounts.isNotEmpty()) {
                 item(key = "usage") {
@@ -220,13 +230,13 @@ private fun QuickTiles(
     fleet: FleetController,
     state: FleetUiState,
     settings: UserSettings,
+    cleared: Map<String, List<String>>,
+    onCleared: (Map<String, List<String>>) -> Unit,
     onUpdate: ((UserSettings) -> UserSettings) -> Unit,
 ) {
     val context = LocalContext.current
     val unread = remember(state.chatItems, state.agentTerminals) { unreadPanes(state) }
     val unreadCount = unread.values.sumOf { it.size }
-    // What Mark all read cleared, kept while the sheet is open to undo it.
-    var cleared by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
     val clearedCount = cleared.values.sumOf { it.size }
     // A retry can settle before its Connecting state shows, so the tile holds it a moment.
     var reconnects by remember { mutableIntStateOf(0) }
@@ -244,7 +254,7 @@ private fun QuickTiles(
             if (clearedCount > 0) {
                 QuickTile(Icons.AutoMirrored.Rounded.Undo, "Undo", "$clearedCount marked read", {
                     cleared.forEach { (device, panes) -> fleet.setRead(device, panes, read = false) }
-                    cleared = emptyMap()
+                    onCleared(emptyMap())
                 }, tile)
             } else {
                 QuickTile(
@@ -252,7 +262,7 @@ private fun QuickTiles(
                     "Mark all read",
                     if (unreadCount > 0) "$unreadCount unread" else "Nothing unread",
                     {
-                        cleared = unread
+                        onCleared(unread)
                         unread.forEach { (device, panes) -> fleet.setRead(device, panes, read = true) }
                     },
                     tile,

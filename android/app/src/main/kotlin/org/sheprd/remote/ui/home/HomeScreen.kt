@@ -700,7 +700,7 @@ fun HomeScreen(
                 listState = listState,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(16.dp),
+                    .padding(end = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
             )
         }
     }
