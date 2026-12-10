@@ -209,6 +209,20 @@ fn a_tab_draws_a_mark_only_when_it_speaks_for_every_agent_in_that_state() {
         (AgentStatus::Blocked, None),
         "a question is not hidden behind a failure"
     );
+    let shared = |marks: &[ChatMark]| {
+        shared_mark(
+            AgentStatus::Blocked,
+            marks.iter().map(|mark| (AgentStatus::Blocked, Some(*mark))),
+        )
+    };
+    let (failure, other) = (ChatMark::Failed, ChatMark::Starting);
+    assert_eq!(shared(&[failure, failure]), Some(failure));
+    assert_eq!(
+        shared(&[failure, other]),
+        None,
+        "two marks share no one mark"
+    );
+    assert_eq!(shared(&[other, failure]), None);
     assert_eq!(
         tab(&[shell, saying(Standing::Idle, 0)]),
         (AgentStatus::Working, Some(ChatMark::Background))

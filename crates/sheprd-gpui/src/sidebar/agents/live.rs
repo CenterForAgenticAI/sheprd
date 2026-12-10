@@ -142,7 +142,11 @@ impl Reading {
     fn mark_for(self, shown: AgentStatus) -> Option<ChatMark> {
         match self.said.map(|said| said.standing) {
             Some(Standing::Failed) => Some(ChatMark::Failed),
-            Some(Standing::Starting) if shown != AgentStatus::Working => Some(ChatMark::Starting),
+            Some(Standing::Starting)
+                if matches!(shown, AgentStatus::Idle | AgentStatus::Unknown) =>
+            {
+                Some(ChatMark::Starting)
+            }
             _ => (shown == AgentStatus::Working && self.turn != AgentStatus::Working)
                 .then_some(ChatMark::Background),
         }
@@ -285,7 +289,7 @@ fn shared_mark(
         .filter(|(shown, _)| *shown == status)
         .map(|(_, mark)| mark);
     let first = marks.next()??;
-    marks.all(|mark| mark.is_some()).then_some(first)
+    marks.all(|mark| mark == Some(first)).then_some(first)
 }
 
 impl SheprdWindow {

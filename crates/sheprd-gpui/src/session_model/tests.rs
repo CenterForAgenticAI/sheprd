@@ -211,3 +211,16 @@ fn merged_sessions_list_herdr_1_then_the_core() {
     assert_eq!(merged.agents.len(), 2);
     assert!(Sessions::default().merged().workspaces.is_empty());
 }
+
+#[test]
+fn the_head_of_a_folded_group_draws_no_mark_of_its_own() {
+    let session = of_snapshot(&snapshot(1));
+    let head = &session.workspaces[0];
+    let failed = crate::sidebar::ChatMark::Failed;
+    let sessions = Sessions {
+        marks: HashMap::from([(head.id.clone(), failed)]),
+        ..Sessions::default()
+    };
+    assert_eq!(sessions.mark(head, false), Some(failed));
+    assert_eq!(sessions.mark(head, true), None);
+}

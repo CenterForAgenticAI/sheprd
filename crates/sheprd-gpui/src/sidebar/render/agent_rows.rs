@@ -56,6 +56,21 @@ impl Favorites {
     }
 }
 
+/// What an agent's row says at its end, and whether muted: the status text
+/// the daemon's config asks for, label included, else its chat's `word`.
+fn trailing_word<'a>(
+    configured: Option<std::borrow::Cow<'a, str>>,
+    word: Option<&'a crate::sidebar::agents::live::Word>,
+) -> (Option<std::borrow::Cow<'a, str>>, bool) {
+    if configured.is_some() {
+        return (configured, false);
+    }
+    (
+        word.map(|word| word.text.as_str().into()),
+        word.is_some_and(|word| word.quiet),
+    )
+}
+
 impl SheprdWindow {
     /// Appends a row for each agent `panel_agents` lists, in that order, and
     /// returns the list with how many rows it painted and where the selected
@@ -213,15 +228,25 @@ impl SheprdWindow {
         let reading = self.listed_reading(index, &agent);
         let shown = reading.row();
         let word = reading.word(crate::sidebar::agents::live::now_ms());
-        let quiet = word.as_ref().is_some_and(|word| word.quiet);
         let status = status_text(shown);
         let state = if shown == agent.status() {
             agent.state_label(&status)
         } else {
             std::borrow::Cow::Borrowed(status.as_str())
         };
+        let (status_text, quiet) = trailing_word(
+            self.config
+                .sidebar_layout
+                .agents
+                .shows_status_text(agent.identity())
+                .then(|| state.clone()),
+            word.as_ref(),
+        );
+        // A label the integration chose names its state better than a word.
         let state = match &word {
-            Some(word) if !word.time => std::borrow::Cow::Borrowed(word.text.as_str()),
+            Some(word) if !word.time && state == status.as_str() => {
+                std::borrow::Cow::Borrowed(word.text.as_str())
+            }
             _ => state,
         };
         let spoken = crate::sidebar::accessibility::agent_name(
@@ -282,13 +307,7 @@ impl SheprdWindow {
                 status: shown,
                 place,
                 pane,
-                status_text: self
-                    .config
-                    .sidebar_layout
-                    .agents
-                    .shows_status_text(agent.identity())
-                    .then_some(state)
-                    .or_else(|| word.as_ref().map(|word| word.text.as_str().into())),
+                status_text,
                 lines,
             }),
             row_cx,

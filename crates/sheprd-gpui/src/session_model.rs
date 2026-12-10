@@ -221,14 +221,15 @@ impl Sessions {
         self.workspaces().find(|workspace| workspace.id == id)
     }
 
-    /// The mark `workspace`'s row draws while it shows `status`: none for the
-    /// head of a folded group, which shows another member's.
+    /// The mark `workspace`'s row draws. The head of a `folded` group shows
+    /// the status of everything under it, so it draws that status's own: its
+    /// own failure would hide a question further down.
     pub(crate) fn mark(
         &self,
         workspace: &Workspace,
-        status: sheprd_client::protocol::AgentStatus,
+        folded: bool,
     ) -> Option<crate::sidebar::ChatMark> {
-        (status == workspace.status)
+        (!folded)
             .then(|| self.marks.get(&workspace.id).copied())
             .flatten()
     }
