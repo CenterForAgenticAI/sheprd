@@ -117,6 +117,9 @@ final class AppModel {
     var recentAgent = UserDefaults.standard.string(forKey: "recentAgent") {
         didSet { UserDefaults.standard.set(recentAgent, forKey: "recentAgent") }
     }
+    /// Agents picked while a chat's agent answered, which each chat switches
+    /// to once that turn ends.
+    var nextAgents: [PaneKey: NextAgent] = [:]
     /// What new chats start with, by agent name, kept across launches.
     private(set) var startChoices = AppModel.savedStartChoices() {
         didSet {

@@ -87,9 +87,11 @@ internal fun SessionSettingsSheet(
     onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
+    nextAgent: String? = null,
+    onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        SessionSettingsContent(transcript, canFavorite, isFavorite, onToggleFavorite, onCommand)
+        SessionSettingsContent(transcript, canFavorite, isFavorite, onToggleFavorite, onCommand, nextAgent, onPickAgent)
     }
 }
 
@@ -101,6 +103,8 @@ internal fun SessionSettingsContent(
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
+    nextAgent: String? = null,
+    onPickAgent: (String) -> Unit = { onCommand(ChatCommand.SetAgent(it)) },
 ) {
     val layout = SessionSettingsLayout.of(transcript)
     // The one setting row whose choices are open; tapping another closes it.
@@ -142,7 +146,7 @@ internal fun SessionSettingsContent(
                 }
                 harnesses?.let {
                     if (layout.rows.isNotEmpty()) RowDivider()
-                    AgentRow(it, idle = !transcript.answering, expanded == AGENT_ROW, { toggle(AGENT_ROW) }, onCommand)
+                    AgentRow(it, !transcript.answering, nextAgent, expanded == AGENT_ROW, { toggle(AGENT_ROW) }, onPickAgent)
                 }
             }
         }
@@ -364,32 +368,41 @@ private fun OptionRow(option: ConfigOption, expanded: Boolean, onToggle: () -> U
     }
 }
 
-/** The agents the chat may hand its conversation to; the daemon refuses a switch mid-turn. */
+/**
+ * The agents the chat may hand its conversation to. While the agent answers,
+ * a pick waits for the turn to end and is marked for the next prompt.
+ */
 @Composable
 private fun AgentRow(
     harnesses: Harnesses,
     idle: Boolean,
+    next: String?,
     expanded: Boolean,
     onToggle: () -> Unit,
-    onCommand: (ChatCommand) -> Unit,
+    onPick: (String) -> Unit,
 ) {
+    val chosen = next ?: harnesses.current
     ExpandableRow(
         icon = null,
-        leading = { AgentBadgeIcon(agent = harnesses.current, status = Home.AgentStatus.IDLE, size = 32.dp) },
+        leading = { AgentBadgeIcon(agent = chosen, status = Home.AgentStatus.IDLE, size = 32.dp) },
         title = "Agent",
-        value = if (idle) AgentMark.displayName(harnesses.current) else "Can't be changed during a response",
-        expanded = expanded && idle,
-        enabled = idle,
+        value = if (next != null) "${AgentMark.displayName(next)} · next prompt" else AgentMark.displayName(harnesses.current),
+        expanded = expanded,
+        enabled = true,
         onToggle = onToggle,
     ) {
         harnesses.available.forEach { agent ->
-            RadioChoice(AgentMark.displayName(agent), null, agent == harnesses.current) {
-                if (agent != harnesses.current) onCommand(ChatCommand.SetAgent(agent))
+            RadioChoice(AgentMark.displayName(agent), if (agent == next) "Next prompt" else null, agent == chosen) {
+                if (agent != chosen) onPick(agent)
                 onToggle()
             }
         }
         Text(
-            "The new agent picks up this conversation with your next message.",
+            when {
+                next != null -> "Switches to ${AgentMark.displayName(next)} when this response finishes, for your next prompt."
+                idle -> "The new agent picks up this conversation with your next message."
+                else -> "A new pick applies to your next prompt, once this response finishes."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 8.dp, top = 4.dp),
