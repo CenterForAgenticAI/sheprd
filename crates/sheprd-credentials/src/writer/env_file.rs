@@ -1,17 +1,13 @@
 //! `KEY=value` lines in a dotenv file: upserted or removed, the file
 //! replaced whole each time.
 
-use super::{
-    Error,
-    confined::{refuse_non_file, remove_regular, replace_private},
-};
-use std::{fs, io::ErrorKind, path::Path};
+use super::{Error, confined::Place};
 use zeroize::Zeroizing;
 
-/// Sets `key` to `value` in the env file at `path`, replacing its line or
+/// Sets `key` to `value` in the env file at `place`, replacing its line or
 /// adding one at the end.
-pub(super) fn upsert(path: &Path, key: &str, value: &str) -> Result<(), Error> {
-    let existing = read(path)?;
+pub(super) fn upsert(place: &Place, key: &str, value: &str) -> Result<(), Error> {
+    let existing = place.read()?;
     let prefix = format!("{key}=");
     let replacement = Zeroizing::new(format!("{prefix}{}", *format_env_value(value)));
     let mut lines: Vec<&str> = existing.lines().collect();
@@ -22,13 +18,13 @@ pub(super) fn upsert(path: &Path, key: &str, value: &str) -> Result<(), Error> {
     }
     let mut out = Zeroizing::new(lines.join("\n"));
     out.push('\n');
-    replace_private(path, out.as_bytes())
+    place.replace(out.as_bytes())
 }
 
-/// Removes `key`'s lines from the env file at `path`: false when it had
+/// Removes `key`'s lines from the env file at `place`: false when it had
 /// none. A file left with nothing in it is deleted.
-pub(super) fn remove(path: &Path, key: &str) -> Result<bool, Error> {
-    let existing = read(path)?;
+pub(super) fn remove(place: &Place, key: &str) -> Result<bool, Error> {
+    let existing = place.read()?;
     let prefix = format!("{key}=");
     let kept: Vec<&str> = existing
         .lines()
@@ -38,25 +34,12 @@ pub(super) fn remove(path: &Path, key: &str) -> Result<bool, Error> {
         return Ok(false);
     }
     if kept.iter().all(|line| line.trim().is_empty()) {
-        return remove_regular(path);
+        return place.remove();
     }
     let mut out = Zeroizing::new(kept.join("\n"));
     out.push('\n');
-    replace_private(path, out.as_bytes())?;
+    place.replace(out.as_bytes())?;
     Ok(true)
-}
-
-/// The file's text, or nothing when it does not exist yet.
-fn read(path: &Path) -> Result<Zeroizing<String>, Error> {
-    refuse_non_file(path)?;
-    match fs::read_to_string(path) {
-        Ok(content) => Ok(Zeroizing::new(content)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(Zeroizing::default()),
-        Err(source) => Err(Error::Write {
-            path: path.to_path_buf(),
-            source,
-        }),
-    }
 }
 
 /// `value` as dotenv reads it: bare when it can be, else double-quoted with

@@ -15,13 +15,14 @@ mod git;
 mod keychain;
 mod secret;
 
-pub use confined::{ensure_private_dir, resolve_safe_path};
+pub use confined::ensure_private_dir;
 pub use destination::{Destination, MAX_DESTINATION, parse_destination};
 pub use error::Error;
 pub use git::{Tracking, check_ignored};
 pub use secret::{MAX_KEY, SecretValue, validate_key};
 
 use crate::Store;
+use confined::Place;
 use std::path::Path;
 
 /// Where each kind of destination lands on this host.
@@ -58,7 +59,7 @@ pub fn write(
     let summary = match destination {
         Destination::EnvFile(relative) => {
             let root = roots.workspace.ok_or(Error::WorkspaceNotFound)?;
-            env_file::upsert(&resolve_safe_path(root, relative)?, key, secret.expose())?;
+            env_file::upsert(&create(root, relative)?, key, secret.expose())?;
             format!(
                 "Injected {key} ({bytes} bytes) into {} (mode 0600; redacted from chat)",
                 relative.display()
@@ -66,8 +67,7 @@ pub fn write(
         }
         Destination::File(relative) => {
             let root = roots.workspace.ok_or(Error::WorkspaceNotFound)?;
-            let target = resolve_safe_path(root, relative)?;
-            confined::replace_private(&target, secret.expose().as_bytes())?;
+            create(root, relative)?.replace(secret.expose().as_bytes())?;
             format!(
                 "Wrote {key} ({bytes} bytes) to {} (mode 0600; redacted from chat)",
                 relative.display()
@@ -81,7 +81,9 @@ pub fn write(
             )
         }
         Destination::Env => {
-            env_file::upsert(&env_path(roots)?, key, secret.expose())?;
+            let (dir, name) = env_path(roots)?;
+            ensure_private_dir(dir)?;
+            env_file::upsert(&create(dir, name)?, key, secret.expose())?;
             format!("Saved {key} ({bytes} bytes) for agents started on this computer")
         }
     };
@@ -100,43 +102,68 @@ pub fn remove(roots: &Roots<'_>, key: &str, destination: &Destination) -> Result
     match destination {
         Destination::EnvFile(relative) => {
             let root = roots.workspace.ok_or(Error::WorkspaceNotFound)?;
-            env_file::remove(&resolve_safe_path(root, relative)?, key)
+            remove_line(root, relative, key)
         }
         Destination::File(relative) => {
             let root = roots.workspace.ok_or(Error::WorkspaceNotFound)?;
-            confined::remove_regular(&resolve_safe_path(root, relative)?)
+            Place::open(root, relative, false)?.map_or(Ok(false), |place| place.remove())
         }
         Destination::Keychain(service) => {
             keychain::save(roots.credentials, roots.store, service, key, None)?;
             Ok(true)
         }
-        Destination::Env => env_file::remove(&env_path(roots)?, key),
+        Destination::Env => {
+            let (dir, name) = env_path(roots)?;
+            if !dir.exists() {
+                return Ok(false);
+            }
+            remove_line(dir, name, key)
+        }
     }
 }
 
-/// The computer-scope env file, its directory made private.
-fn env_path(roots: &Roots<'_>) -> Result<std::path::PathBuf, Error> {
+/// `relative` under `root`, its directories created.
+fn create(root: &Path, relative: &Path) -> Result<Place, Error> {
+    Place::open(root, relative, true)?.ok_or(Error::InvalidDestination)
+}
+
+fn remove_line(root: &Path, relative: &Path, key: &str) -> Result<bool, Error> {
+    Place::open(root, relative, false)?.map_or(Ok(false), |place| env_file::remove(&place, key))
+}
+
+/// The computer-scope env file: its directory, and its name there.
+fn env_path<'a>(roots: &Roots<'a>) -> Result<(&'a Path, &'a Path), Error> {
     let env = roots.env.ok_or(Error::InvalidDestination)?;
     let (Some(dir), Some(name)) = (env.parent(), env.file_name()) else {
         return Err(Error::InvalidDestination);
     };
-    ensure_private_dir(dir)?;
-    resolve_safe_path(dir, Path::new(name))
+    Ok((dir, Path::new(name)))
 }
 
-/// Whether `text`, a message sent into a chat, is a receipt [`write`] made
-/// for `key`: how a request answered elsewhere is known to be answered.
-pub fn is_receipt_for(text: &str, key: &str) -> bool {
+/// Whether `text`, a message sent into a chat, is the receipt [`write`]
+/// made for `key` at `destination`: how a request answered elsewhere is
+/// known to be answered.
+pub fn is_receipt_for(text: &str, key: &str, destination: &Destination) -> bool {
+    let (verb, place) = match destination {
+        Destination::EnvFile(path) => ("Injected ", format!("into {} (mode ", path.display())),
+        Destination::File(path) => ("Wrote ", format!("to {} (mode ", path.display())),
+        Destination::Keychain(service) => ("Saved ", format!(" '{service}' (")),
+        Destination::Env => ("Saved ", "for agents started on this computer".to_owned()),
+    };
     let line = text.trim_start().lines().next().unwrap_or_default();
-    ["Injected ", "Wrote ", "Saved "].iter().any(|verb| {
-        line.strip_prefix(verb)
-            .and_then(|rest| rest.strip_prefix(key))
-            .and_then(|rest| rest.strip_prefix(" ("))
-            .and_then(|rest| rest.split_once(" bytes) "))
-            .is_some_and(|(count, _)| {
-                !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit())
-            })
-    })
+    line.strip_prefix(verb)
+        .and_then(|rest| rest.strip_prefix(key))
+        .and_then(|rest| rest.strip_prefix(" ("))
+        .and_then(|rest| rest.split_once(" bytes) "))
+        .is_some_and(|(count, written)| {
+            !count.is_empty()
+                && count.bytes().all(|b| b.is_ascii_digit())
+                && match destination {
+                    // After the store's name, which differs per computer.
+                    Destination::Keychain(_) => written.contains(&place),
+                    _ => written.starts_with(&place),
+                }
+        })
 }
 
 #[cfg(test)]

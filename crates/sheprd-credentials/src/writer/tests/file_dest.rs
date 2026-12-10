@@ -112,3 +112,30 @@ fn a_file_destination_refuses_symlinks_anywhere_on_its_path() {
         Err(Error::SymlinkRefused { .. })
     ));
 }
+
+/// Somebody swaps the checked directory for a link while a write runs.
+#[cfg(unix)]
+#[test]
+fn a_directory_swapped_for_a_link_meanwhile_redirects_nothing() {
+    use super::confined::Place;
+    let workspace = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let place = Place::open(workspace.path(), Path::new("a/b/key"), true)
+        .unwrap()
+        .unwrap();
+    std::fs::rename(workspace.path().join("a"), workspace.path().join("moved")).unwrap();
+    std::fs::create_dir(outside.path().join("b")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), workspace.path().join("a")).unwrap();
+
+    place.replace(SECRET.as_bytes()).unwrap();
+    assert!(!outside.path().join("b/key").exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("moved/b/key")).unwrap(),
+        SECRET
+    );
+    // The next write walks the path again and meets the link.
+    assert!(matches!(
+        Place::open(workspace.path(), Path::new("a/b/key"), true),
+        Err(Error::SymlinkRefused { .. })
+    ));
+}
