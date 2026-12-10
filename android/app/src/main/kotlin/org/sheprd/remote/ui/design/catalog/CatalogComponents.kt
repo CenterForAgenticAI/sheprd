@@ -56,9 +56,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.DemoLibrary
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentSort
 import org.sheprd.model.Home
+import org.sheprd.model.LibraryKind
 import org.sheprd.model.HomeRow
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.design.AccountButton
@@ -79,6 +81,9 @@ import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.IconCircleButton
 import org.sheprd.remote.ui.design.InlineUnreadDot
+import org.sheprd.remote.ui.design.LibraryCard
+import org.sheprd.remote.ui.design.LibraryRow
+import org.sheprd.remote.ui.design.LibraryTile
 import org.sheprd.remote.ui.design.Pill
 import org.sheprd.remote.ui.design.PillStyle
 import org.sheprd.remote.ui.design.PullRequestPill
@@ -216,6 +221,28 @@ internal fun ListsPage() {
                 SettingsChoiceRow(label, selected = choice == i, position = settingsPositionFor(i, 3), onClick = { choice = i })
             }
         }
+    }
+    LibrarySection()
+}
+
+@Composable
+private fun LibrarySection() {
+    val items = remember { DemoLibrary.items() }
+    CatalogSection("Library · tiles, rows, cards") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            LibraryTile(LibraryKind.MEDIA, "612", onClick = {}, modifier = Modifier.weight(1f))
+            LibraryTile(LibraryKind.LINK, null, onClick = {}, modifier = Modifier.weight(1f))
+        }
+        val rows = listOf(LibraryKind.LINK, LibraryKind.FILE, LibraryKind.MOCKUP).map { kind -> items.first { it.kind == kind } } + items.first { it.purged }
+        SettingsExpressiveGroup {
+            rows.forEachIndexed { i, item -> LibraryRow(item, null, "21:58", settingsPositionFor(i, rows.size), onClick = {}) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+            LibraryCard(items.first { it.kind == LibraryKind.MEDIA }, null, "22:04", onClick = {}, modifier = Modifier.weight(1f))
+            LibraryCard(items.first { it.kind == LibraryKind.MOCKUP }, null, "21:31", onClick = {}, modifier = Modifier.weight(1f))
+        }
+        LibraryCard(items.first(), null, "22:04", onClick = {}, strip = true)
+        CatalogCaption("Without a preview, a tile shows the file's type or the kind's glyph.")
     }
 }
 

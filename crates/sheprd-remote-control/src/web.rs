@@ -21,6 +21,7 @@ mod hosts;
 mod indicators;
 mod kept;
 pub(crate) mod labels;
+pub(crate) mod library;
 mod load_history;
 mod log;
 mod nearby;
@@ -113,6 +114,8 @@ pub(crate) struct State {
     /// This computer's favorite agents, which its phones and desktops share.
     pub(crate) favorites: Favorites,
     pub(crate) labels: labels::Labels,
+    /// The library of what chats sent (`sheprd_library`).
+    pub(crate) library: Option<std::path::PathBuf>,
     pub(crate) fingerprint: String,
     /// The fleet, when its key could be read or made.
     pub(crate) fleet: Option<Arc<crate::fleet::Fleet>>,
@@ -387,6 +390,10 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/read", post(read::post))
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
+        .route("/api/v2/library", get(library::list))
+        .route("/api/v2/library/purge", post(library::purge))
+        .route("/api/v2/library/{id}/file", get(library::file))
+        .route("/api/v2/library/{id}/thumb", get(library::thumb))
         .route("/api/v2/live", get(crate::native::live))
         .route("/api/v2/load/history", get(load_history::get))
         .route("/api/v2/new", get(crate::native::new_options))
@@ -658,6 +665,8 @@ pub(crate) enum ApiError {
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
     Invalid(&'static str),
+    #[error(transparent)]
+    Library(#[from] library::Error),
     #[error("notifications are not available")]
     NoPush,
     #[error("not found")]
@@ -693,6 +702,7 @@ impl IntoResponse for ApiError {
             Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
+            Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),

@@ -1,0 +1,30 @@
+[package]
+description            = "Index of the pictures, files, pages, and links sent in a host's chats, for Sheprd's Library"
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-library"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace               = true
+image.workspace                = true
+pulldown-cmark.workspace       = true
+rusqlite.workspace             = true
+serde.workspace                = true
+serde_json.workspace           = true
+sha2.workspace                 = true
+sheprd-chat-protocol.workspace = true
+sheprd-client.workspace        = true
+sheprd-memory.workspace        = true
+sheprd-traces.workspace        = true
+thiserror.workspace            = true
+url.workspace                  = true
+uuid.workspace                 = true
+
+[dev-dependencies]
+tempfile.workspace = true

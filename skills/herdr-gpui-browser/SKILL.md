@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout without deadlocks. Use machine commands to reserve shared virtual Macs, borrow one when full, wait with progress, run installs and tests, take screenshots, control guest UI without touching the host desktop, and release reservations. Also use it for creating spaces (Herdr 1, Herdr 2, tmux), forgetting closed Spaces rows, files, change reviews, repository memory, agent and worktree labels for iOS, worktree notes, sidebar progress, checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting agents, switching chat ACP providers or models, settings navigation, highlighting controls and guidance on desktop or phone, themes, fonts, and keeping the machine awake. Use herdr for Herdr 1 panes."
+description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout without deadlocks. Use machine commands to reserve shared virtual Macs, borrow one when full, wait with progress, run installs and tests, take screenshots, control guest UI without touching the host desktop, and release reservations. Also use it for creating spaces (Herdr 1, Herdr 2, tmux), forgetting closed Spaces rows, files, change reviews, repository memory, chat files, agent and worktree labels for iOS, worktree notes, sidebar progress, checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting agents, switching chat ACP providers or models, settings navigation, highlighting controls and guidance on desktop or phone, themes, fonts, and keeping the machine awake. Use herdr for Herdr 1 panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -561,6 +561,7 @@ what Sheprd shows or keeps.
 | Find what earlier agents learned about this repository, before a task | `sheprd memory index`, `sheprd memory search WORDS` |
 | See which chats the person started lately on this computer (often related work) | `sheprd memory recent --hours 6` |
 | Leave what you learned for the next agent in any worktree or tab | `sheprd memory add --kind gotcha TEXT` (`--branch` for this branch only) |
+| Find a picture, page, file, or link sent in any earlier chat | `sheprd library search WORDS`, then `sheprd library path ITEM` |
 | Keep a note on this worktree (repository and branch) | `sheprd notes set waiting on CI` |
 | Silence this worktree's notifications | `sheprd worktree mute` |
 | Show how far long work has come on your space's sidebar row, as it moves | `sheprd progress 15 --label "Running tests"`, `sheprd progress busy`, then `sheprd progress done` (or `failed`, `clear`) |

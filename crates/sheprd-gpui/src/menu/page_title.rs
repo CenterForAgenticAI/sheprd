@@ -99,6 +99,7 @@ impl Page {
             Self::PrReview => fl!("menu-page-pull-request"),
             Self::RemoteDevices => fl!("menu-page-remote-control-phones"),
             Self::RemoteHostAsk => fl!("menu-page-pair-another-machine"),
+            Self::PurgeLibrary => fl!("menu-page-purge-library"),
             Self::RemoteUpdate => fl!("menu-page-update-remote-sheprd"),
             Self::RemoveDevice => fl!("menu-page-remove-device"),
             Self::RemoveMerged => fl!("menu-page-remove-merged"),

@@ -9,6 +9,8 @@ struct HomeTab: View {
     @AppStorage(HomeRow.sortKey) private var sort = AgentSort.priority
     @Binding var pairing: Bool
     @State private var query = ""
+    /// The search field is in use, with or without words in it.
+    @State private var searching = false
     /// Lists only agents with a reply no one read.
     @AppStorage("homeUnreadOnly") private var unreadOnly = false
     /// What the list shows, as the toolbar needs it, changed only when it
@@ -21,21 +23,29 @@ struct HomeTab: View {
         Group {
             // With no search field, a search left from before the last
             // computer went must not hide the offer to pair.
-            if query.isEmpty || !model.hasComputers {
+            if query.isEmpty, searching, model.hasComputers {
+                LibraryFind()
+            } else if query.isEmpty || !model.hasComputers {
                 chats
             } else {
                 SearchResults(query: query, workspacesAsRoutes: true)
             }
         }
-        .searchable($query, when: model.hasComputers)
+        .searchable($query, presented: $searching, when: model.hasComputers)
         .onChange(of: model.hasComputers) { _, has in
-            if !has { query = "" }
+            if !has {
+                query = ""
+                searching = false
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { window?.home = true }
         .onDisappear { window?.home = false }
         #if DEBUG
-        .task { if let text = UserDefaults.standard.string(forKey: "homeSearch") { query = text } }
+        .task {
+            if let text = UserDefaults.standard.string(forKey: "homeSearch") { query = text }
+            if UserDefaults.standard.bool(forKey: "homeSearching") { searching = true }
+        }
         #endif
         .toolbar { if model.hasComputers { toolbar(summary.sectionKeys, unread: unread) } }
     }

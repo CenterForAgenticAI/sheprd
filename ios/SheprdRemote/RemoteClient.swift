@@ -842,7 +842,7 @@ final class RemoteClient: Sendable {
     private struct EmptyAnswer: Decodable {}
     private struct NoBody: Encodable {}
 
-    private func send<Answer: Decodable>(
+    func send<Answer: Decodable>(
         _ method: String,
         _ path: String,
         bearer: String? = nil,
@@ -851,7 +851,7 @@ final class RemoteClient: Sendable {
         try await send(method, path, body: Optional<NoBody>.none, bearer: bearer, timeout: timeout)
     }
 
-    private func send<Answer: Decodable, Body: Encodable>(
+    func send<Answer: Decodable, Body: Encodable>(
         _ method: String,
         _ path: String,
         body: Body?,

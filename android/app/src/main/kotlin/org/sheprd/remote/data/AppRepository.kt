@@ -92,6 +92,9 @@ class AppRepository(private val context: Context) {
     private val computersFile = File(context.filesDir, "computers.json")
     private val homesCacheFile = File(cacheDir, "homes.json")
 
+    /** The Library's first pages, previews, and opened files; cleared with the rest of the cache. */
+    internal val libraryCacheDir: File get() = File(cacheDir, "library")
+
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(
             appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,

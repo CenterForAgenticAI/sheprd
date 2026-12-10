@@ -105,6 +105,9 @@ class FleetController(
     val push = PushCoordinator(context)
     val relayManager = RelayManager(context)
 
+    /** What was sent in the chats of every paired computer; built when a screen first shows it. */
+    val library: LibraryController by lazy { LibraryController(this, scope) }
+
     val settings: StateFlow<UserSettings> = repository.settingsFlow
         .stateIn(scope, SharingStarted.Eagerly, UserSettings())
 
@@ -355,6 +358,7 @@ class FleetController(
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
         shortcutSync.offline(computer.device)
+        library.forget(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         _state.update { st ->
@@ -1073,6 +1077,7 @@ class FleetController(
     }
     fun clearCache() {
         repository.clearCache()
+        library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
     }
 
