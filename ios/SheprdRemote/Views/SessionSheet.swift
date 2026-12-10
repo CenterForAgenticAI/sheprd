@@ -43,7 +43,7 @@ struct SessionSheet: View {
                         shareCard()
                         if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
                             // A prompt this phone sent starts a turn before its echo arrives.
-                            agentTiles(harnesses, idle: !transcript.answering && store.outgoing.isEmpty)
+                            agentTiles(harnesses, in: transcript, idle: !transcript.answering && store.outgoing.isEmpty)
                         }
                         let settings = SessionSettings(transcript)
                         if let mode = settings.mode { choiceCard(mode) }
@@ -166,41 +166,68 @@ struct SessionSheet: View {
     }
 
     /// The agents the chat may hand its conversation to, as the desktop's
-    /// agent button offers them. The daemon refuses a switch mid-turn, so
-    /// the tiles dim and say so while the agent answers.
-    private func agentTiles(_ harnesses: Harnesses, idle: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    /// agent button offers them. While the agent answers, a pick waits for
+    /// the turn to end and is marked for the next prompt.
+    private func agentTiles(_ harnesses: Harnesses, in transcript: Transcript, idle: Bool) -> some View {
+        let next = model.nextAgents[key]?.waiting(in: transcript)
+        let chosen = next ?? harnesses.current
+        return VStack(alignment: .leading, spacing: 10) {
             Text("Agent").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 10)], spacing: 10) {
                 ForEach(harnesses.available, id: \.self) { agent in
-                    let selected = agent == harnesses.current
+                    let selected = agent == chosen
                     Button {
-                        if !selected { send(.setAgent(agent)) }
+                        // Mid-turn every pick is sent: another client may have
+                        // changed the scheduled switch since.
+                        if !selected || !idle { pickAgent(agent, in: transcript, idle: idle) }
                     } label: {
                         VStack(spacing: 6) {
                             AgentIcon(agent: agent, size: 32)
                             Text(Self.agentName(agent)).font(.caption.weight(.medium)).lineLimit(1)
+                            if agent == next {
+                                Text("Next prompt").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            }
                         }
                         .frame(maxWidth: .infinity).padding(.vertical, 10)
                         .background(selected ? AnyShapeStyle(.tint.opacity(0.16)) : AnyShapeStyle(.fill.quinary), in: .rect(cornerRadius: 14))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1.5)
+                            RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear),
+                                              style: StrokeStyle(lineWidth: 1.5, dash: agent == next ? [4, 3] : []))
                         }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Self.agentName(agent))
+                    .accessibilityValue(agent == next ? "Next prompt" : "")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            .disabled(!idle)
-            // Plain buttons with their own backgrounds do not dim themselves.
-            .opacity(idle ? 1 : 0.45)
-            .animation(.snappy, value: idle)
-            .haptic(.selection, trigger: harnesses.current)
-            Text(idle ? "The new agent picks up this conversation with your next message." : "Can't be changed during a response.")
+            .animation(.snappy, value: chosen)
+            .haptic(.selection, trigger: chosen)
+            Text(agentCaption(next: next, idle: idle))
                 .font(.caption).foregroundStyle(.secondary)
         }
         .card()
+    }
+
+    private func agentCaption(next: String?, idle: Bool) -> String {
+        if let next { return "Switches to \(Self.agentName(next)) when this response finishes, for your next prompt." }
+        if idle { return "The new agent picks up this conversation with your next message." }
+        return "A new pick applies to your next prompt, once this response finishes."
+    }
+
+    /// Switches at once while the agent is idle, else once its turn ends;
+    /// picking the running agent again cancels a scheduled switch.
+    private func pickAgent(_ agent: String, in transcript: Transcript, idle: Bool) {
+        let command: ChatCommand = idle ? .setAgent(agent) : .switchAgentWhenIdle(agent)
+        let next = idle || agent == transcript.harnesses?.current
+            ? nil : NextAgent(picking: agent, in: transcript)
+        // Queued now, in the order of the taps.
+        let sending = model.agentPicks.send(command, next: next, to: key, model: model)
+        Task {
+            problem = await sending.value
+            if problem == nil { model.recentAgent = agent }
+        }
     }
 
     /// An agent's name as Sheprd shows it (`sheprd_chat_protocol::Agent`).
@@ -359,7 +386,6 @@ struct SessionSheet: View {
             problem = await model.fleet.send(command, to: key)
             if problem == nil {
                 save?()
-                if case let .setAgent(agent) = command { model.recentAgent = agent }
             }
         }
     }

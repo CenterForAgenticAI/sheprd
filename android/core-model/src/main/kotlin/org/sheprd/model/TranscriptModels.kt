@@ -70,6 +70,28 @@ data class Transcript(
     val hasActivityPanel: Boolean
         get() = activities.isNotEmpty() || plan.isNotEmpty() || changedFiles.isNotEmpty() || pullRequests.isNotEmpty()
 
+    /**
+     * The pull requests as the desktop rail lists them: the one of the branch
+     * the chat's workspace has out, whose page is [page], then every other,
+     * newest first, which the chat only mentions.
+     */
+    fun pullRequests(page: String?): Pair<ChatPullRequest?, List<ChatPullRequest>> {
+        val newest = pullRequests.asReversed()
+        val own = page?.let(ChatPullRequest::ofPage) ?: return null to newest
+        return (newest.firstOrNull { it.isSameAs(own) } ?: own) to newest.filterNot { it.isSameAs(own) }
+    }
+
+    /**
+     * This transcript with the branch's own pull request, whose page is
+     * [page], beside any it lists, for an open panel to show and count. What
+     * opens the panel reads the transcript as it came, so the pull request
+     * alone is no reason to.
+     */
+    fun withPullRequest(page: String?): Transcript {
+        val own = pullRequests(page).first ?: return this
+        return if (pullRequests.any { it.isSameAs(own) }) this else copy(pullRequests = pullRequests + own)
+    }
+
     fun entry(id: Long): Entry? = positionOf(id)?.let { entries[it] }
 
     fun brief(id: Long): Brief? = briefs.firstOrNull { it.entry == id }
@@ -687,7 +709,7 @@ data class ChatPullRequest(
     enum class Action(val wire: String) {
         CREATED("created"), PUSHED("pushed"), EDITED("edited"), COMMENTED("commented"),
         REVIEWED("reviewed"), READY("ready"), MERGED("merged"), CLOSED("closed"),
-        REOPENED("reopened"), OTHER("other");
+        REOPENED("reopened"), VIEWED("viewed"), OTHER("other");
 
         object Serializer : KSerializer<Action> {
             override val descriptor = PrimitiveSerialDescriptor("ChatPullRequestAction", PrimitiveKind.STRING)
@@ -701,5 +723,12 @@ data class ChatPullRequest(
 
     companion object {
         const val LIMIT = 64
+        private val PAGE = Regex("https://github\\.com/([^/]+/[^/]+)/pull/([1-9][0-9]*)")
+
+        /** The pull request a page on github.com shows; null for any other address. */
+        fun ofPage(page: String): ChatPullRequest? {
+            val (repo, number) = PAGE.matchEntire(page)?.destructured ?: return null
+            return ChatPullRequest(number = number.toLongOrNull() ?: return null, repo = repo)
+        }
     }
 }

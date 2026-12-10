@@ -88,7 +88,7 @@ id order within bounded entry, text, and media caps. Older programs reject
 `Command::LoadHistory` with `Rejection::Unsupported` without dropping the
 connection.
 
-**Outline** (`outline`, revision 12): so a client shows a long conversation's
+**Outline** (`outline`, revision 13): so a client shows a long conversation's
 whole timeline before paging any of it back, `Command::LoadOutline { before }`
 asks for every prompt older than `before` in that file. The program answers the
 requesting connection with `ServerMessage::Outline { id, turns, gap }` followed by
@@ -147,9 +147,12 @@ protocol version that an older client could not decode. Revision 1 adds
 threads: `Change::Thread`, `Transcript::thread`, and `EntryKind::Handoff`;
 revision 6 adds guests; revision 7 adds drafts: `Change::Draft` and
 `Transcript::draft`; revision 8 adds history pagination: `Command::LoadHistory`
-and `ServerMessage::History`; revision 12 adds the outline:
-`Command::LoadOutline` and `ServerMessage::Outline`. `Hello::drafts` asks for drafts whatever the revision,
-as the remote control daemon does for the phones that read them. A client
+and `ServerMessage::History`. `Hello::drafts` asks for drafts whatever the revision,
+as the remote control daemon does for the phones that read them. Revision 12
+adds `PullRequestAction::Viewed`: a client before it, which could take a pull
+request the agent only read for one it works on, is not sent those, unless
+`Hello::viewed` asks for them. Revision 13 adds the outline:
+`Command::LoadOutline` and `ServerMessage::Outline`. A client
 that sends no revision always starts from a
 snapshot, and each change it could not read reaches it as `Change::Clients`
 with the count it already holds, so its cursor still moves one step at a time.

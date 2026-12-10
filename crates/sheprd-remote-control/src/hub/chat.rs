@@ -453,6 +453,7 @@ impl Chat {
             version: VERSION,
             drafts: true,
             auth: true,
+            viewed: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())

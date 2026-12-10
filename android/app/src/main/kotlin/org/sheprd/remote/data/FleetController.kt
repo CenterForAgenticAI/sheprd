@@ -38,6 +38,7 @@ import org.sheprd.github.PullRequestDetail
 import org.sheprd.github.PullRequestLists
 import org.sheprd.github.ReactionContent
 import org.sheprd.github.ReactionGroup
+import org.sheprd.model.AgentPicks
 import org.sheprd.model.ApiModels
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
@@ -109,6 +110,9 @@ class FleetController(
 
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
+
+    /** Each chat's agent picks, sent in order, and the agent it switches to next. */
+    val agentPicks = AgentPicks(scope) { key, command -> sendChatCommand(key, command) }
 
     /** Each computer's latest address attempts, for its page. */
     val attempts = LinkAttempts()
@@ -494,7 +498,13 @@ class FleetController(
             val (client, bearer) = sessionFor(key.device)
             client.sendCommand(command, key.pane, bearer)
         }.getOrElse { it.message ?: "Command failed" }
-        if (error == null && command is ChatCommand.SetAgent) recordRecentAgent(command.agent)
+        if (error == null) {
+            when (command) {
+                is ChatCommand.SetAgent -> recordRecentAgent(command.agent)
+                is ChatCommand.SwitchAgentWhenIdle -> recordRecentAgent(command.agent)
+                else -> Unit
+            }
+        }
         return error
     }
 

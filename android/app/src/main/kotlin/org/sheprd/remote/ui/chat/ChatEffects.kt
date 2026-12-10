@@ -113,6 +113,7 @@ fun AgentMessageView(
                 is AgentMessage.Part.Markdown -> MarkdownBlocksView(part.blocks, onOpenLink)
                 is AgentMessage.Part.Bubble -> BubbleEffectView(part.effect, part.blocks, onOpenLink)
                 is AgentMessage.Part.Interaction -> AgentInteractionCard(part.interaction, onSendQuickReply)
+                is AgentMessage.Part.Buttons -> ActionButtonRow(part.buttons, onOpenLink)
                 is AgentMessage.Part.Cue -> {}
             }
         }

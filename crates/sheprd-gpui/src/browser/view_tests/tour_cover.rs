@@ -5,6 +5,7 @@ use super::*;
 #[gpui::test]
 fn the_tour_covers_every_page_until_it_has_faded(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx);
+    view.update(cx, |view, _| view.config.features.onboarding_tour = true);
     draw(cx);
     assert!(view.read_with(cx, |view, _| !view.pages_covered()));
     cx.update(|window, cx| {
