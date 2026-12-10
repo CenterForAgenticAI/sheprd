@@ -14,7 +14,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ShortText
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
@@ -35,6 +46,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.TextShortcut
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /** What the composer's trailing button does. */
@@ -63,6 +75,8 @@ internal fun ChatComposerCard(
     action: ComposerAction,
     canSend: Boolean,
     onAttach: () -> Unit,
+    shortcuts: List<TextShortcut>,
+    onUseShortcut: (TextShortcut) -> Unit,
     onClearImages: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -98,7 +112,7 @@ internal fun ChatComposerCard(
             },
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            RoundButton(Icons.Default.Add, "Attach photos", onClick = onAttach)
+            AttachButton(shortcuts, onAttach, onUseShortcut)
             // Weighted, so the fixed-size buttons are measured first and the
             // chip can never take the trailing button's width.
             Box(Modifier.weight(1f)) {
@@ -124,6 +138,63 @@ internal fun ChatComposerCard(
                     border = if (canSend) null else colors.outline.copy(alpha = 0.5f),
                     enabled = canSend,
                     onClick = onSend,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The + button: straight to the photo picker, or, once there are text
+ * shortcuts, a menu of Photos and then the shortcuts, as on iOS.
+ */
+@Composable
+private fun AttachButton(
+    shortcuts: List<TextShortcut>,
+    onAttach: () -> Unit,
+    onUseShortcut: (TextShortcut) -> Unit,
+) {
+    if (shortcuts.isEmpty()) {
+        RoundButton(Icons.Default.Add, "Attach photos", onClick = onAttach)
+        return
+    }
+    var open by remember { mutableStateOf(false) }
+    Box {
+        RoundButton(Icons.Default.Add, "Add a photo or shortcut", onClick = { open = true })
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.heightIn(max = 420.dp),
+        ) {
+            DropdownMenuItem(
+                text = { Text("Photos") },
+                leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                onClick = {
+                    open = false
+                    onAttach()
+                },
+            )
+            HorizontalDivider()
+            Text(
+                "Shortcuts",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            shortcuts.forEach { shortcut ->
+                DropdownMenuItem(
+                    text = { Text(shortcut.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(
+                            if (shortcut.pinned) Icons.Outlined.PushPin else Icons.AutoMirrored.Outlined.ShortText,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        open = false
+                        onUseShortcut(shortcut)
+                    },
+                    modifier = Modifier.widthIn(max = 280.dp),
                 )
             }
         }

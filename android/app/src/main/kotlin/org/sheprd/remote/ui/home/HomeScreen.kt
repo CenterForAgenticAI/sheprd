@@ -766,10 +766,11 @@ fun HomeScreen(
                     label = index::labelOf,
                     onJump = { target -> index.itemOf(target)?.let { item -> scope.launch { listState.scrollToItem(item) } } },
                     haptics = settings.haptics,
-                    // Ends above the scroll-to-top button and the floating tab bar.
+                    // Ends above the scroll-to-top button and the floating tab bar, with as much
+                    // room above, so the strip stays centered on the list.
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(top = 8.dp, bottom = 76.dp + LocalTabChrome.current.bottomInset),
+                        .padding(vertical = 76.dp + LocalTabChrome.current.bottomInset),
                 )
             }
             ScrollToTopFab(
