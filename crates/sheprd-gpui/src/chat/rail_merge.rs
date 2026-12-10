@@ -141,6 +141,24 @@ impl RailMerge {
         self.send = None;
     }
 
+    /// Starts merging the pull request at `url`, unless a merge already
+    /// runs: then nothing changes, so the running one keeps its label.
+    fn begin(
+        &mut self,
+        target: Target,
+        url: &str,
+        action: Action,
+        allowed: &[crate::pull_request::MergeMethod],
+        token: crate::github::ServerToken,
+    ) -> crate::Result<()> {
+        if self.actions.running().is_some() {
+            return Err(pr_actions::Error::Busy.into());
+        }
+        self.actions.track(Some(target));
+        self.url = Some(url.to_owned());
+        Ok(self.actions.start(action, allowed, token)?)
+    }
+
     /// Arms the `armed` button for `head` until [`CONFIRM_FOR`] from `now`.
     fn arm(&mut self, armed: Armed<'_>, head: &str, now: Instant) {
         self.confirm = Some(Confirm {
@@ -262,12 +280,8 @@ impl SheprdWindow {
             let token = self
                 .rail_token(&target.owner)
                 .ok_or(sheprd_github::Error::Authentication)?;
-            self.rail_merge.actions.track(Some(target));
-            self.rail_merge.url = Some(pr.url.clone());
-            Ok(self
-                .rail_merge
-                .actions
-                .start(action, &pr.merge_methods, token)?)
+            self.rail_merge
+                .begin(target, &pr.url, action, &pr.merge_methods, token)
         })();
         match result {
             Ok(()) => self.show_flash(

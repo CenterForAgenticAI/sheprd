@@ -108,3 +108,47 @@ fn a_send_button_shows_its_prompt_until_sent_or_cancelled() {
     confirm.clear_send();
     assert_eq!(confirm.send_armed("w1:p1"), None);
 }
+
+#[test]
+fn a_second_merge_while_one_runs_changes_nothing() {
+    let token = || {
+        crate::github::ServerToken::github(std::sync::Arc::new(secrecy::SecretString::from(
+            "token".to_owned(),
+        )))
+    };
+    let first = green_fixture().unwrap();
+    let mut second = green_fixture().unwrap();
+    second.number = 9;
+    second.url = "https://github.com/example/project/pull/9".into();
+    let mut merge = RailMerge::default();
+    let action = Action::Merge(MergeMethod::Squash);
+    let allowed = [MergeMethod::Squash];
+    merge
+        .begin(
+            Target::try_from(&first).unwrap(),
+            &first.url,
+            action.clone(),
+            &allowed,
+            token(),
+        )
+        .unwrap();
+    assert!(merge.actions.running().is_some());
+    assert!(
+        merge
+            .begin(
+                Target::try_from(&second).unwrap(),
+                &second.url,
+                action,
+                &allowed,
+                token(),
+            )
+            .is_err(),
+        "busy"
+    );
+    assert_eq!(merge.url.as_deref(), Some(first.url.as_str()));
+    assert_eq!(
+        merge.actions.target().map(|target| target.number),
+        Some(first.number),
+        "the running merge keeps its pull request and label"
+    );
+}
