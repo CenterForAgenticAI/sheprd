@@ -72,6 +72,9 @@ impl Fixture {
                         "draft":false, "prerelease":false, "assets":[], "body":"Earlier notes"}),
                     ])?);
                 }
+                if url.ends_with("?per_page=20&page=2") {
+                    return Ok(b"[]".to_vec());
+                }
                 if url.ends_with(format.manifest().0) {
                     return Ok(self.bytes.clone());
                 }

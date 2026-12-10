@@ -61,7 +61,12 @@ fn redirects_preserve_exact_resource_and_accept_header_for_both_repositories() -
 #[test]
 fn numeric_api_redirect_is_readdressed_without_trusting_an_arbitrary_repository_id()
 -> anyhow::Result<()> {
-    for suffix in ["/latest", "?per_page=10", "?per_page=20"] {
+    for suffix in [
+        "/latest",
+        "?per_page=10",
+        "?per_page=20",
+        "?per_page=10&page=2",
+    ] {
         let original = format!("https://api.github.com/repos/penso/herdr-gpui/releases{suffix}");
         let mut calls = Vec::new();
         request_with(&original, &AtomicBool::new(false), |url, _| {
@@ -86,6 +91,37 @@ fn numeric_api_redirect_is_readdressed_without_trusting_an_arbitrary_repository_
         );
     }
     Ok(())
+}
+
+#[test]
+fn only_known_listing_pages_are_requested_and_a_redirect_keeps_the_page() {
+    let listing =
+        |suffix: &str| format!("https://api.github.com/repos/sheprd-labs/sheprd/releases{suffix}");
+    for suffix in [
+        "?per_page=10",
+        "?per_page=10&page=2",
+        "?per_page=20&page=10",
+    ] {
+        assert!(repository::initial(&listing(suffix)).is_ok(), "{suffix}");
+    }
+    for suffix in [
+        "?per_page=10&page=1",
+        "?per_page=10&page=02",
+        "?per_page=10&page=11",
+        "?per_page=10&page=2&x=1",
+        "?per_page=100",
+        "?per_page=10&page=",
+        "?page=2",
+    ] {
+        assert!(repository::initial(&listing(suffix)).is_err(), "{suffix}");
+    }
+    assert!(matches!(
+        repository::redirect(
+            &listing("?per_page=10&page=2"),
+            &listing("?per_page=10&page=3")
+        ),
+        Err(Error::UntrustedUrl)
+    ));
 }
 
 #[test]

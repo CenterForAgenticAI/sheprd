@@ -42,16 +42,22 @@ const RELEASE_LIST_LIMIT: usize = 8 * 1024 * 1024;
 pub const RELEASES_PAGE: &str = "https://github.com/sheprd-labs/sheprd/releases";
 /// GitHub's latest release is never a prerelease: this is the stable channel.
 const LATEST_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases/latest";
-/// The newest published releases of both kinds, for the beta channel.
+/// The newest published releases of both kinds, for the beta channel. Android
+/// releases share this listing, so later pages are read when one has no desktop
+/// release (see `newest_release`).
 const RELEASES_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10";
-/// The listing the grouped notes are read from. One page, sized to the cap, so
-/// a full page can be held under its own budget below.
+/// The listing the grouped notes are read from, a page at a time. A page is sized
+/// to the cap, so a full one can be held under its own budget below.
 const HISTORY_URL: &str = "https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=20";
 /// A published release carries up to 136 assets, each about 2 KiB of metadata, so
 /// a page of twenty runs to roughly 5.5 MiB before any release bodies. The beta
 /// channel's 4 MiB budget would truncate that request, which fails closed: the
 /// update would fall back to the target's notes with nothing said.
 const HISTORY_LIMIT: usize = 12 * 1024 * 1024;
+/// How far either listing is followed. A check runs unattended against GitHub's
+/// 60 requests an hour, so both stop well short of reading every release.
+const RELEASES_MAX_PAGES: usize = 10;
+const HISTORY_MAX_PAGES: usize = 5;
 /// A user months behind is dozens of releases back; past this the grouped list
 /// stops being readable long before it stops growing.
 const MAX_GROUPED_RELEASES: usize = 20;
@@ -444,6 +450,13 @@ struct ReleaseAsset {
 }
 
 impl Release {
+    /// The version of a published desktop release; `None` for a draft and for
+    /// any other tag, such as the Android app's `android-v...`.
+    fn published(&self) -> Option<(u64, u64)> {
+        let version = parse_version(self.version.strip_prefix('v')?)?;
+        (!self.draft).then_some(version)
+    }
+
     // Only called after validate_release has bound every URL to the exact
     // version/name in one of the two approved repositories.
     fn asset_url(&self, name: &str) -> Result<&str> {
@@ -475,14 +488,67 @@ fn parse_releases(bytes: &[u8]) -> Result<Release> {
     let releases: Vec<Release> = serde_json::from_slice(bytes).map_err(Error::ReleaseJson)?;
     let (_, newest) = releases
         .into_iter()
-        .filter(|release| !release.draft)
-        .filter_map(|release| {
-            let version = parse_version(release.version.strip_prefix('v')?)?;
-            Some((version, release))
-        })
+        .filter_map(|release| Some((release.published()?, release)))
         .max_by_key(|(version, _)| *version)
         .ok_or(Error::NoPublishedRelease)?;
     validate_release(newest, UpdateChannel::Beta)
+}
+
+/// The address of one page of a listing; the first is the listing itself.
+fn page_url(listing: &str, page: usize) -> String {
+    match page {
+        1 => listing.to_owned(),
+        page => format!("{listing}&page={page}"),
+    }
+}
+
+/// The beta channel's release, from the first page that lists a desktop one: a
+/// day of Android releases can fill whole pages ahead of it.
+fn newest_release(mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>) -> Result<Release> {
+    for page in 1..=RELEASES_MAX_PAGES {
+        match parse_releases(&fetch(&page_url(RELEASES_URL, page), RELEASE_LIST_LIMIT)?) {
+            Err(Error::NoPublishedRelease) => {}
+            found => return found,
+        }
+    }
+    Err(Error::NoPublishedRelease)
+}
+
+/// The releases the grouped notes come from: pages until one reaches back to the
+/// installed version, or there are as many as the notes can show.
+fn history(
+    current: (u64, u64),
+    channel: UpdateChannel,
+    mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>>,
+) -> Result<Vec<Release>> {
+    let mut releases = Vec::new();
+    for page in 1..=HISTORY_MAX_PAGES {
+        let listing = parse_history(&fetch(&page_url(HISTORY_URL, page), HISTORY_LIMIT)?)?;
+        let complete = listing.is_empty()
+            || listing.iter().any(|release| {
+                release
+                    .published()
+                    .is_some_and(|version| version <= current)
+            });
+        releases.extend(listing.into_iter().filter(|release| {
+            release.published().is_some()
+                // A stable installation never included a prerelease, so its notes
+                // are not part of what this user is being offered.
+                && (channel == UpdateChannel::Beta || !release.prerelease)
+        }));
+        // One more than shown, so the notes can say that some were left out.
+        if complete || releases.len() > MAX_GROUPED_RELEASES {
+            break;
+        }
+    }
+    Ok(releases)
+}
+
+fn parse_history(bytes: &[u8]) -> Result<Vec<Release>> {
+    if bytes.len() > HISTORY_LIMIT {
+        return Err(Error::MetadataLimit);
+    }
+    serde_json::from_slice(bytes).map_err(Error::ReleaseJson)
 }
 
 /// The notes for every release between the installed version and the target,
@@ -494,25 +560,16 @@ fn parse_releases(bytes: &[u8]) -> Result<Release> {
 /// target's own body. Notes are display-only and untrusted; they are parsed as
 /// text and never interpreted.
 fn history_notes(
-    metadata: &[u8],
+    releases: Vec<Release>,
     current: (u64, u64),
     target: &str,
     target_body: Option<&str>,
-    channel: UpdateChannel,
 ) -> Result<Option<String>> {
-    if metadata.len() > HISTORY_LIMIT {
-        return Err(Error::MetadataLimit);
-    }
     let target_version = parse_version(target).ok_or(Error::ReleaseVersion)?;
-    let releases: Vec<Release> = serde_json::from_slice(metadata).map_err(Error::ReleaseJson)?;
     let mut shown: Vec<((u64, u64), String, String)> = releases
         .into_iter()
-        .filter(|release| !release.draft)
-        // A stable installation never included a prerelease, so its notes are
-        // not part of what this user is being offered.
-        .filter(|release| channel == UpdateChannel::Beta || !release.prerelease)
         .filter_map(|release| {
-            let version = parse_version(release.version.strip_prefix('v')?)?;
+            let version = release.published()?;
             let body = release.body.unwrap_or_default();
             let body = body.trim();
             // The target is added explicitly below, from the release the
@@ -646,14 +703,9 @@ fn check_with(
     cancelled(cancel)?;
     let current = parse_version(current_version).ok_or(Error::CurrentVersion)?;
     VerifyingKey::from_bytes(&hex32(key_hex)?).map_err(Error::PublicKey)?;
-    let (url, limit) = match channel {
-        UpdateChannel::Stable => (LATEST_URL, METADATA_LIMIT),
-        UpdateChannel::Beta => (RELEASES_URL, RELEASE_LIST_LIMIT),
-    };
-    let metadata = fetch(url, limit)?;
     let release = match channel {
-        UpdateChannel::Stable => parse_release(&metadata)?,
-        UpdateChannel::Beta => parse_releases(&metadata)?,
+        UpdateChannel::Stable => parse_release(&fetch(LATEST_URL, METADATA_LIMIT)?)?,
+        UpdateChannel::Beta => newest_release(&mut fetch)?,
     };
     if parse_version(&release.version).ok_or(Error::ReleaseVersion)? <= current {
         return Ok(None);
@@ -692,18 +744,12 @@ fn check_with(
     // The grouped history is a nicety, so a listing that cannot be read — a
     // rate limit, a network blip, a body we did not expect — must never fail the
     // update: fall back to the target release's own notes.
-    let notes = fetch(HISTORY_URL, HISTORY_LIMIT)
+    let notes = history(current, channel, &mut fetch)
         .ok()
-        .and_then(|listing| {
-            history_notes(
-                &listing,
-                current,
-                &release.version,
-                release.body.as_deref(),
-                channel,
-            )
-            .ok()
-            .flatten()
+        .and_then(|releases| {
+            history_notes(releases, current, &release.version, release.body.as_deref())
+                .ok()
+                .flatten()
         })
         .unwrap_or_else(|| release.body.clone().unwrap_or_default());
     cancelled(cancel)?;

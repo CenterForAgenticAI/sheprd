@@ -98,8 +98,12 @@ gh run watch "$run_id" --repo "$repo" --exit-status
 conclusion=$(gh run view "$run_id" --repo "$repo" --json conclusion --jq .conclusion)
 [[ "$conclusion" == success ]] || fail "Release run concluded: $conclusion"
 if [[ $channel == beta ]]; then
-    published=$(gh api "repos/$repo/releases?per_page=10" \
-        --jq '[.[] | select(.prerelease and (.draft | not)) | .tag_name | select(test("^v[1-9][0-9]{7}\\.[1-9][0-9]*$"))][0] // "unknown"' 2>/dev/null || printf 'unknown')
+    # By commit, not the newest listed: a merge's beta may have come out since,
+    # and Android releases crowd the listing.
+    published=$(gh api --paginate "repos/$repo/git/matching-refs/tags/v" \
+        | jq -r --arg sha "$sha" '.[] | select(.object.sha == $sha) | .ref | ltrimstr("refs/tags/")' \
+        | sort -V | tail -n 1) || published=''
+    published=${published:-unknown}
     printf 'Beta %s completed successfully. Promote it with: just release-promote %s\n' \
         "$published" "${published#v}"
 else

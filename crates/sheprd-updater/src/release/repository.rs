@@ -1,6 +1,6 @@
 //! The two approved repository identities. A transfer changes location, never
 //! the version, asset, channel, or trust anchor of a request.
-use super::{Error, Result, allowed_url, parse_version};
+use super::{Error, RELEASES_MAX_PAGES, Result, allowed_url, parse_version};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Repository {
@@ -46,6 +46,21 @@ impl Resource<'_> {
     }
 }
 
+/// One of the two listings, or a later page of it. A page is spelled one way
+/// only, so a redirect can be compared exactly.
+fn is_listing(suffix: &str) -> bool {
+    let Some(rest) = ["?per_page=10", "?per_page=20"]
+        .iter()
+        .find_map(|listing| suffix.strip_prefix(listing))
+    else {
+        return false;
+    };
+    rest.is_empty()
+        || rest
+            .strip_prefix("&page=")
+            .is_some_and(|page| (2..=RELEASES_MAX_PAGES).any(|known| page == known.to_string()))
+}
+
 fn resource(url: &str) -> Option<(Repository, Resource<'_>)> {
     if !allowed_url(url) {
         return None;
@@ -56,7 +71,7 @@ fn resource(url: &str) -> Option<(Repository, Resource<'_>)> {
             repository.path()
         );
         if let Some(suffix) = url.strip_prefix(&api)
-            && matches!(suffix, "/latest" | "?per_page=10" | "?per_page=20")
+            && (suffix == "/latest" || is_listing(suffix))
         {
             return Some((repository, Resource::Metadata(suffix)));
         }

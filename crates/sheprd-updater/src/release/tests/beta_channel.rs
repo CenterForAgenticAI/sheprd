@@ -73,3 +73,92 @@ fn beta_listing_is_bounded() {
         Err(Error::MetadataLimit)
     ));
 }
+
+fn page(releases: &[serde_json::Value]) -> Result<Vec<u8>> {
+    serde_json::to_vec(releases).map_err(Error::ReleaseJson)
+}
+
+#[test]
+fn a_beta_behind_pages_of_android_releases_is_found() -> anyhow::Result<()> {
+    let android: Vec<_> = (0..10)
+        .map(|index| release(&format!("android-v20261210.{}", 500 + index), true))
+        .collect();
+    let mut requests = Vec::new();
+    let found = newest_release(|url, limit| {
+        assert_eq!(limit, RELEASE_LIST_LIMIT);
+        requests.push(url.to_owned());
+        if requests.len() < 3 {
+            page(&android)
+        } else {
+            page(&[release("v20261209.2", true), release("v20261209.1", false)])
+        }
+    })?;
+    assert_eq!(found.version, "20261209.2");
+    assert_eq!(
+        requests,
+        [
+            RELEASES_URL.to_owned(),
+            format!("{RELEASES_URL}&page=2"),
+            format!("{RELEASES_URL}&page=3"),
+        ]
+    );
+
+    // The usual check stays one request, and a listing without any desktop
+    // release ends instead of following every page GitHub has.
+    let mut calls = 0;
+    newest_release(|_, _| {
+        calls += 1;
+        page(&[release("v20261209.2", true)])
+    })?;
+    assert_eq!(calls, 1);
+    let mut calls = 0;
+    let none = newest_release(|_, _| {
+        calls += 1;
+        page(&android)
+    });
+    assert!(matches!(none, Err(Error::NoPublishedRelease)));
+    assert_eq!(calls, RELEASES_MAX_PAGES);
+
+    // A failed page is reported, never taken for "no newer release".
+    let mut calls = 0;
+    let failed = newest_release(|_, _| {
+        calls += 1;
+        if calls == 1 {
+            page(&android)
+        } else {
+            Err(Error::HttpStatus(500))
+        }
+    });
+    assert!(matches!(failed, Err(Error::HttpStatus(500))));
+    Ok(())
+}
+
+#[test]
+fn history_reads_back_to_the_installed_version_past_android_releases() -> anyhow::Result<()> {
+    let pages = [
+        page(&[
+            release("android-v20261210.2", true),
+            release("v20261210.9", true),
+        ])?,
+        page(&[
+            release("android-v20261210.1", true),
+            release("v20261209.2", true),
+        ])?,
+        page(&[release("v20261208.1", false), release("v20261207.1", false)])?,
+    ];
+    let mut calls = 0;
+    let releases = history((20261208, 1), UpdateChannel::Beta, |_, _| {
+        calls += 1;
+        Ok(pages[calls - 1].clone())
+    })?;
+    assert_eq!(calls, 3);
+    let versions: Vec<_> = releases
+        .iter()
+        .map(|release| release.version.as_str())
+        .collect();
+    assert_eq!(
+        versions,
+        ["v20261210.9", "v20261209.2", "v20261208.1", "v20261207.1"]
+    );
+    Ok(())
+}
