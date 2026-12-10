@@ -83,6 +83,7 @@ pub(crate) fn targets(snapshot: &ClientShellSnapshot, route: Option<&Route>) -> 
 /// recently, so the chat the user is looking at, or just left, attaches first
 /// however many chats run elsewhere. An SSH host's limit counts only that
 /// host's chats: chats on this machine never take its slots.
+#[cfg(test)]
 pub(crate) fn bounded(targets: Vec<Target>, rank: impl Fn(&str) -> u8) -> Vec<Target> {
     bounded_targets_with(targets, |target| rank(&target.pane_id), Route::multiplexed)
 }

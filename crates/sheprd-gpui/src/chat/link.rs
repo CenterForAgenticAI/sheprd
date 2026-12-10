@@ -791,6 +791,7 @@ fn write(writer: impl Write, closer: &Closer, hello: ClientMessage, queued: &Com
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     #[test]
     fn only_a_relay_hosts_chats_wait_for_its_shared_connection() {
