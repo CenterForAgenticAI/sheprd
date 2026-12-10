@@ -39,6 +39,13 @@ extension Transcript {
             ::\(screen.rawValue)
             All checks pass and :big[the PR is merged].
             """)),
+            Entry(id: 5, kind: .agent(text: """
+            The iOS build is ready.
+
+            ::button[Install with OTA](https://example.com/ota/abc)
+            ::button[Open the PR](https://github.com/o/r/pull/1)
+            ::button[See the CI run](https://github.com/o/r/actions/runs/1)
+            """)),
         ]
         return transcript
     }

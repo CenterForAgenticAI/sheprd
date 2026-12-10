@@ -148,7 +148,8 @@ internal fun ChatPullRequest.summary(lists: PullRequestLists?): GitHubPullSummar
 
 /** The repository, then what the agent did to the pull request. */
 internal fun ChatPullRequest.caption(): String {
-    val did = actions.filter { it != ChatPullRequest.Action.OTHER }
+    // A read goes without saying once the agent did more.
+    val did = actions.filter { it != ChatPullRequest.Action.OTHER && (it != ChatPullRequest.Action.VIEWED || actions.size == 1) }
         .joinToString(", ") { if (it == ChatPullRequest.Action.READY) "marked ready" else it.wire }
     return if (did.isEmpty()) repo else "$repo · $did"
 }
@@ -162,17 +163,22 @@ internal fun ChatPullRequest.caption(): String {
 @Composable
 internal fun AgentActivitySheet(
     transcript: Transcript,
+    branchPullRequest: String?,
     pullRequests: PullRequestLists?,
     onDismiss: () -> Unit,
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onStopActivity: suspend (String) -> String?,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        AgentActivityContent(transcript, pullRequests, onOpenPullRequest, onStopActivity)
+        AgentActivityContent(transcript, pullRequests, onOpenPullRequest, onStopActivity, branchPullRequest = branchPullRequest)
     }
 }
 
-/** The sheet's scrolling content, apart from the sheet so it can be previewed. */
+/**
+ * The sheet's scrolling content, apart from the sheet so it can be previewed.
+ * [branchPullRequest] is the page of the pull request of the branch the
+ * chat's workspace has out; every other one is only mentioned.
+ */
 @Composable
 internal fun AgentActivityContent(
     transcript: Transcript,
@@ -180,14 +186,16 @@ internal fun AgentActivityContent(
     onOpenPullRequest: (GitHubPullSummary) -> Unit,
     onStopActivity: suspend (String) -> String?,
     modifier: Modifier = Modifier,
+    branchPullRequest: String? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val shown = remember(transcript, branchPullRequest) { transcript.withPullRequest(branchPullRequest) }
     var folded by remember { mutableStateOf(emptySet<ActivitySection>()) }
     var stopping by remember { mutableStateOf(emptySet<String>()) }
     var problem by remember { mutableStateOf<String?>(null) }
     val changed = remember(transcript.entries) { transcript.changedFiles }
-    val sections = remember(transcript.activities, transcript.plan, transcript.pullRequests, changed) {
-        ActivitySection.shown(transcript)
+    val sections = remember(transcript.activities, transcript.plan, shown.pullRequests, changed) {
+        ActivitySection.shown(shown)
     }
     LaunchedEffect(transcript.activities) {
         val running = transcript.activities.filter { it.isRunning }.map { it.callId }.toSet()
@@ -229,7 +237,7 @@ internal fun AgentActivityContent(
             item(key = section.name) {
                 SectionHeader(
                     title = section.title,
-                    count = section.count(transcript),
+                    count = section.count(shown),
                     lead = SectionLead.Glyph(section.icon, section.tint()),
                     folded = !open,
                     onToggle = { folded = if (open) folded + section else folded - section },
@@ -237,8 +245,23 @@ internal fun AgentActivityContent(
             }
             if (open) {
                 when (section) {
-                    ActivitySection.PULL_REQUESTS -> item(key = "pulls") {
-                        PullRequestCard(transcript.pullRequests, pullRequests, onOpenPullRequest)
+                    ActivitySection.PULL_REQUESTS -> {
+                        val (own, mentioned) = shown.pullRequests(branchPullRequest)
+                        if (own != null) {
+                            item(key = "pulls") { PullRequestCard(listOf(own), pullRequests, mentioned = false, onOpenPullRequest) }
+                        }
+                        if (mentioned.isNotEmpty()) {
+                            item(key = "mentioned") {
+                                Text(
+                                    "Mentioned",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            item(key = "mentioned-pulls") {
+                                PullRequestCard(mentioned, pullRequests, mentioned = true, onOpenPullRequest)
+                            }
+                        }
                     }
                     ActivitySection.SUBAGENTS, ActivitySection.SHELLS, ActivitySection.MONITORS -> section.kind?.let { kind ->
                         activityRows(section, transcript.activityGroup(kind), !transcript.readOnly, stopping, ::stop)
@@ -283,15 +306,17 @@ private fun SheetCard(modifier: Modifier = Modifier, content: @Composable () -> 
     )
 }
 
+/** [pulls] in their order, dimmed when the chat only mentions them. */
 @Composable
 private fun PullRequestCard(
     pulls: List<ChatPullRequest>,
     lists: PullRequestLists?,
+    mentioned: Boolean,
     onOpen: (GitHubPullSummary) -> Unit,
 ) {
     SheetCard {
         Column {
-            pulls.asReversed().forEach { pull ->
+            pulls.forEach { pull ->
                 val summary = pull.summary(lists)
                 Row(
                     modifier = Modifier
@@ -306,7 +331,8 @@ private fun PullRequestCard(
                         Text(
                             pull.listed(lists)?.title ?: "Pull request #${pull.number}",
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = if (mentioned) FontWeight.Normal else FontWeight.Medium,
+                            color = if (mentioned) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -318,7 +344,8 @@ private fun PullRequestCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    PullRequestPill(Home.PullRequest(pull.number, pull.url, summary?.tone ?: Home.PullRequest.Tone.OTHER))
+                    val tone = summary?.tone?.takeUnless { mentioned } ?: Home.PullRequest.Tone.OTHER
+                    PullRequestPill(Home.PullRequest(pull.number, pull.url, tone))
                     if (summary != null) Chevron()
                 }
             }

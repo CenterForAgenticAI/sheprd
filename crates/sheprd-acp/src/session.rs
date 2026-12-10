@@ -19,6 +19,7 @@ mod library;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod repositories;
 mod reset;
 mod sign_in;
 mod steer;
@@ -316,6 +317,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// for their words that comes next takes.
     replayed_note: Option<String>,
     report: R,
+    /// The repositories of the folders this turn's commands ran in.
+    repositories: repositories::Repositories,
     seq: u64,
     /// What the chat sends, kept in the host's library.
     shared: library::Shared,
@@ -455,6 +458,7 @@ impl<R: FnMut(Update)> Session<R> {
             ready: false,
             replayed_note: None,
             report,
+            repositories: repositories::Repositories::default(),
             seq: 0,
             shared: library::Shared::default(),
             steering: HashMap::new(),

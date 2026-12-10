@@ -265,6 +265,8 @@ sealed class ChatCommand {
     data class SetAutoAccept(val on: Boolean) : ChatCommand()
     data class StopActivity(val callId: String) : ChatCommand()
     data class SetAgent(val agent: String) : ChatCommand()
+    /** Hands the chat to [agent] once the running turn ends, for the next prompt. */
+    data class SwitchAgentWhenIdle(val agent: String) : ChatCommand()
     data class StartAuth(val methodId: String) : ChatCommand()
     data class SubmitAuthCode(val value: String) : ChatCommand()
     data object CancelAuth : ChatCommand()
@@ -345,6 +347,12 @@ sealed class ChatCommand {
             is SetAgent -> {
                 put("command", "set_agent")
                 put("agent", agent)
+            }
+
+            is SwitchAgentWhenIdle -> {
+                put("command", "switch_agent")
+                put("agent", agent)
+                put("when_idle", true)
             }
 
             is StartAuth -> {

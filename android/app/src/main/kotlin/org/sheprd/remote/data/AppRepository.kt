@@ -31,6 +31,7 @@ import org.sheprd.model.Computer
 import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.LiveActivityStyle
+import org.sheprd.model.ReviewPrompt
 import org.sheprd.model.RowLines
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.TextShortcuts
@@ -202,6 +203,17 @@ class AppRepository(private val context: Context) {
         }
     }
 
+    /** Updates what decides when to ask for a rating, and returns it. */
+    suspend fun updateReviewPrompt(transform: (ReviewPrompt) -> ReviewPrompt): ReviewPrompt {
+        var next = ReviewPrompt()
+        context.dataStore.edit { p ->
+            val saved = p[KEY_REVIEW_PROMPT]?.let { runCatching { SheprdJson.decodeFromString<ReviewPrompt>(it) }.getOrNull() }
+            next = transform(saved ?: ReviewPrompt())
+            p[KEY_REVIEW_PROMPT] = SheprdJson.encodeToString(ReviewPrompt.serializer(), next)
+        }
+        return next
+    }
+
     fun loadComputers(): List<Computer> = runCatching {
         if (!computersFile.exists()) emptyList()
         else SheprdJson.decodeFromString(ListSerializer(Computer.serializer()), computersFile.readText())
@@ -313,6 +325,7 @@ class AppRepository(private val context: Context) {
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
         private val KEY_GH_SECTION = stringPreferencesKey("github_section")
         private val KEY_RECENT_AGENT = stringPreferencesKey("recent_agent")
+        private val KEY_REVIEW_PROMPT = stringPreferencesKey("review_prompt")
         private val KEY_COLLAPSED_COMPUTERS = stringSetPreferencesKey("collapsed_computers")
     }
 }

@@ -43,6 +43,7 @@ mod remote;
 mod remote_update;
 mod security;
 mod share;
+mod space_close;
 mod space_closed;
 mod space_create;
 mod tab_finished;

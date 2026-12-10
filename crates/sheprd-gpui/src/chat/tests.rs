@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod action_buttons;
 mod activity;
 mod agent_advice;
 mod agent_picker;
@@ -308,6 +309,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
         drafts: false,
         auth: false,
+        viewed: false,
     }
 }
 

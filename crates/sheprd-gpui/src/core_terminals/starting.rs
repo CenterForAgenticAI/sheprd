@@ -122,6 +122,7 @@ impl SheprdWindow {
                 group,
             } => {
                 let terminal = info.id.clone();
+                let keeps_output = super::tabs::keeps_output(&info.labels);
                 let location = Location::core_terminal(Panes::single(info.id), false);
                 let Some(id) = Store::update(cx, |store| {
                     store.open(scope, &workspace, Some(location), None)
@@ -139,6 +140,11 @@ impl SheprdWindow {
                 // load this tab without changing focus so background chats
                 // attach and receive their prompt.
                 self.load_core_tab(id, cx);
+                // Known now, before a script that fails at once is listed
+                // as finished, and no longer listed at all.
+                if keeps_output && let Some(shown) = self.core_terminals.tabs.get_mut(&id) {
+                    shown.keeps_output.insert(terminal.clone());
+                }
                 if focus {
                     self.show_browser_tab_in(group, id, window, cx);
                 }

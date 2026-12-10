@@ -126,6 +126,13 @@ pub(crate) struct ChatPane {
     pub(crate) mode_settled: Option<String>,
     /// The web pages live in the chat's messages, oldest first.
     pub(crate) pages: Vec<super::page::ChatPage>,
+    /// The agent picked while a turn ran, with that turn's start and the
+    /// command scheduling it, which the chat switches to once the turn ends.
+    pub(crate) pending_agent: Option<(
+        sheprd_chat_protocol::Agent,
+        u64,
+        sheprd_chat_protocol::CommandId,
+    )>,
     /// Trying again cannot help: the program speaks another version.
     permanent: bool,
     pub(crate) prepared: Prepared,
@@ -301,6 +308,7 @@ impl ChatPane {
             menu_search: None,
             mode_settled: None,
             pages: Vec::new(),
+            pending_agent: None,
             permanent: false,
             prepared,
             #[cfg(feature = "integration-test")]

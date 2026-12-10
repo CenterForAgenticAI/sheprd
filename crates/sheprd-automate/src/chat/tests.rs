@@ -34,6 +34,12 @@ fn spawn_mock_chat(
             .filter_map(|(repo, number)| {
                 PullRequest::new(repo, number, vec![PullRequestAction::Pushed])
             })
+            // One it only read, which is never the agent's own.
+            .chain(PullRequest::new(
+                "org/app",
+                7,
+                vec![PullRequestAction::Viewed],
+            ))
             .collect();
         let cursor = sheprd_chat_protocol::Cursor::new_epoch();
         write_frame(

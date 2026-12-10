@@ -533,6 +533,7 @@ fn serve(
         version: VERSION,
         drafts: false,
         auth: false,
+        viewed: false,
     };
     let writer_queued = Arc::clone(queued);
     if let Err(error) = thread::Builder::new()
