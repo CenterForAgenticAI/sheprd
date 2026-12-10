@@ -399,19 +399,18 @@ fn extras(row: &ChatRow, transcript: &Transcript) -> Markup {
 /// An agent's reply: its Markdown, with each row of action buttons drawn
 /// as links styled as buttons, the first the primary one.
 pub(super) fn agent_text(text: &str) -> Markup {
-    use crate::push::directives::{Segment, link_definitions, segments};
+    use crate::push::directives::{Segment, segments};
     let segments = segments(text, super::safe_href);
-    // Each segment is parsed alone, so each gets the reply's definitions.
-    let definitions = if segments.len() > 1 {
-        link_definitions(text)
-    } else {
-        String::new()
-    };
+    // Each segment is parsed alone; the whole reply's link definitions let
+    // a `[label][ref]` resolve across a row of buttons.
+    let whole = (segments.len() > 1).then(|| pulldown_cmark::Parser::new_ext(text, super::OPTIONS));
+    let defs = whole
+        .as_ref()
+        .map(pulldown_cmark::Parser::reference_definitions);
     html! {
         @for segment in segments {
             @match segment {
-                Segment::Markdown(text) if definitions.is_empty() => (markdown(&text)),
-                Segment::Markdown(text) => (markdown(&format!("{text}\n\n{definitions}"))),
+                Segment::Markdown(text) => (super::markdown_with(&text, defs)),
                 Segment::Buttons(row) => div class="action-row" {
                     @for (index, button) in row.iter().enumerate() {
                         a class={ "action-btn" @if index == 0 { " action-btn-primary" } }

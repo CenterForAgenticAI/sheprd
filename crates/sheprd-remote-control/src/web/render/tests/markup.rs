@@ -63,3 +63,18 @@ fn a_button_row_keeps_reference_links_across_it() {
     );
     assert!(html.contains("action-btn"), "{html}");
 }
+
+#[test]
+fn definitions_never_show_inside_an_open_code_block() {
+    let html = chat::agent_text(
+        "[pr]: https://github.com/o/r/pull/1\nSee [Review][pr].\n::button[Open](https://x.test)\n```\nstill streaming",
+    )
+    .into_string();
+    assert!(
+        html.contains(r#"href="https://github.com/o/r/pull/1""#),
+        "{html}"
+    );
+    let code = &html[html.find("<code").unwrap()..];
+    assert!(!code.contains("[pr]"), "{html}");
+    assert!(!code.contains("github.com"), "{html}");
+}

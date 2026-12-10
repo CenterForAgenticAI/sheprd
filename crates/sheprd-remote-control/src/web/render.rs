@@ -26,19 +26,35 @@ pub(crate) use status::status_mark;
 pub(crate) use terminal::{terminal, terminal_screen};
 
 use maud::{Markup, PreEscaped, html};
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd, html::push_html};
+use pulldown_cmark::{
+    BrokenLink, CowStr, Event, LinkType, Options, Parser, RefDefs, Tag, TagEnd, html::push_html,
+};
 use sheprd_chat_protocol::{Status, display};
 
 /// Markdown as HTML, with raw HTML shown as text, images as links, and
 /// links made inert (`rel=noopener`, opened outside the app).
 pub(crate) fn markdown(text: &str) -> Markup {
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_GFM;
+    markdown_with(text, None)
+}
+
+/// The Markdown features the web app draws.
+pub(crate) const OPTIONS: Options = Options::ENABLE_TABLES
+    .union(Options::ENABLE_STRIKETHROUGH)
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_GFM);
+
+/// [`markdown`] for one piece of a longer text, resolving a `[label][ref]`
+/// whose definition is elsewhere in it: `defs`, from parsing the whole text.
+pub(crate) fn markdown_with<'a>(text: &'a str, defs: Option<&RefDefs<'_>>) -> Markup {
+    let resolve = |link: BrokenLink<'a>| -> Option<(CowStr<'a>, CowStr<'a>)> {
+        let def = defs?.get(&link.reference)?;
+        let title = def.title.as_deref().unwrap_or("");
+        Some((def.dest.to_string().into(), title.to_owned().into()))
+    };
     // An image would load from wherever the agent's text points, telling
     // that server the phone viewed the chat; it becomes a link instead.
-    let events = Parser::new_ext(text, options).map(|event| match event {
+    let parser = Parser::new_with_broken_link_callback(text, OPTIONS, Some(resolve));
+    let events = parser.map(|event| match event {
         Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
         Event::Start(Tag::Image {
             dest_url, title, ..

@@ -106,31 +106,6 @@ pub(crate) fn segments(text: &str, openable: impl Fn(&str) -> bool) -> Vec<Segme
     out
 }
 
-/// The reply's link reference definitions (`[pr]: https://…`) outside
-/// code, each on its own line, so a [`Segment::Markdown`] parsed on its own
-/// still resolves a `[label][pr]` defined in another segment. A definition
-/// draws nothing, so repeating it changes nothing else.
-pub(crate) fn link_definitions(text: &str) -> String {
-    prose(text)
-        .filter(|(line, prose)| *prose && is_link_definition(line))
-        .map(|(line, _)| line)
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Whether `line` opens a link reference definition: indented by three
-/// spaces at most, then `[label]:`.
-fn is_link_definition(line: &str) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return false;
-    }
-    trimmed
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once("]:"))
-        .is_some_and(|(label, _)| !label.trim().is_empty() && !label.contains(['[', ']']))
-}
-
 /// A code fence: its marker, and how long a run of it opened the fence.
 #[derive(Clone, Copy)]
 struct Fence {
