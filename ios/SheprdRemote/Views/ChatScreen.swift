@@ -638,6 +638,13 @@ private struct ChatTitleRibbon: View {
         .padding(.bottom, 2)
     }
 
+    /// What VoiceOver reads for the session button: every line it shows,
+    /// or the title when it shows none.
+    static func sessionLabel(title: String, subtitle: String, fallback: String) -> String {
+        let lines = [title, subtitle].filter { !$0.isEmpty }
+        return lines.isEmpty ? fallback : lines.joined(separator: ", ")
+    }
+
     private func session(showsTitle: Bool) -> some View {
         Button(action: openSession) {
             VStack(alignment: .leading, spacing: 1) {
@@ -656,7 +663,7 @@ private struct ChatTitleRibbon: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("chat-session-title")
-        .accessibilityLabel(showsTitle || subtitle.isEmpty ? title : subtitle)
+        .accessibilityLabel(Self.sessionLabel(title: showsTitle ? title : "", subtitle: subtitle, fallback: title))
         .disabled(!canOpenSession)
         .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
     }
