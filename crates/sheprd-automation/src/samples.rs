@@ -244,7 +244,9 @@ end)
         schedule: "on every commit",
         summary: "An agent reviews each new commit and lists its findings, with Fix buttons, in the right pane of every chat in the worktree.",
         description: "Watches every open space of the repository. When a commit settles for 90 seconds, a read-only reviewer chat (one per space, reused for every commit, unable to run commands or edit files) reviews what changed since the last review, then publishes a Review panel to the worktree's right pane: findings by severity with a Fix button that drafts the fix into the chat you click from, or a Clean result. Change REVIEWER to pick the agent and WHEN to review on push instead.",
-        source: r#"-- Who reviews: "claude", "codex", or any agent harness Sheprd knows.
+        source: r#"-- Who reviews. The reviewer starts read-only, which only Claude can be held
+-- to; another agent needs `read_only` removed below, and then a commit could
+-- talk it into running commands.
 local REVIEWER = "claude"
 -- When: "commit" reviews each new commit, "push" each push.
 local WHEN = "commit"

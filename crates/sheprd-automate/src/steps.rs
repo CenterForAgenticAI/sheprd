@@ -53,7 +53,7 @@ pub enum Error {
     Tmux(#[from] crate::tmux::Error),
     #[error("worktree scripts need a Unix shell")]
     NeedsUnixShell,
-    #[error("{harness} cannot be started read-only; read_only works for claude and codex chats")]
+    #[error("{harness} cannot be started read-only; read_only works only for claude chats")]
     ReadOnlyHarness { harness: String },
     #[error("{} has no {name} script", path.display())]
     NoWorktreeScript { path: PathBuf, name: String },

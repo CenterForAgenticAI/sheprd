@@ -11,41 +11,55 @@ use std::path::{Path, PathBuf};
 /// checkout and this folder, and nothing else outside it.
 pub const REVIEW_DIR: &str = "sheprd-review";
 
-/// Arguments that keep `harness` from changing anything: Claude gets only its
-/// read tools (no shell, no edits, no web) and the rail tools to publish what
-/// it found; Codex runs in its read-only sandbox (no writes, no network) and
-/// never asks to leave it. Other agents cannot be restricted this way.
+/// Arguments that keep `harness` from changing anything, whatever the
+/// checkout it reads holds. Only Claude can be held this way: `--restricted`
+/// ignores every settings file (so no project hook runs), removes the tools
+/// that run commands or code and the web, confines file tools to the
+/// checkout and the review folder, and refuses the bypass mode;
+/// `--strict-mcp-config` keeps project MCP servers out, leaving only the
+/// ones Sheprd passes; `--tools` leaves just the read tools, and `dontAsk`
+/// denies everything else but the rail tools without asking. Other agents,
+/// Codex among them, read project configuration that can add commands, so
+/// they refuse `read_only` rather than look safe.
 pub fn chat_args(harness: &str, checkout: Option<&Path>) -> Result<Vec<String>, Error> {
-    let args: &[&str] = match harness {
-        "claude" => &[
-            "--tools",
-            "Read,Grep,Glob",
-            "--permission-mode",
-            "dontAsk",
-            "--allowedTools",
-            "mcp__sheprd-rail__rail_upsert,mcp__sheprd-rail__rail_list,mcp__sheprd-rail__rail_remove",
-        ],
-        "codex" => &[
-            "-c",
-            "sandbox_mode=\"read-only\"",
-            "-c",
-            "approval_policy=\"never\"",
-        ],
-        _ => {
-            return Err(Error::ReadOnlyHarness {
-                harness: harness.to_owned(),
-            });
-        }
-    };
-    let mut args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
-    if harness == "claude"
-        && let Some(dir) = checkout.and_then(review_dir)
-    {
+    if harness != "claude" {
+        return Err(Error::ReadOnlyHarness {
+            harness: harness.to_owned(),
+        });
+    }
+    let mut args = [
+        "--restricted",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--tools",
+        "Read,Grep,Glob",
+        "--permission-mode",
+        "dontAsk",
+        "--allowedTools",
+        "mcp__sheprd-rail__rail_upsert,mcp__sheprd-rail__rail_list,mcp__sheprd-rail__rail_remove",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect::<Vec<_>>();
+    if let Some(dir) = checkout.and_then(review_dir) {
         args.push("--add-dir".to_owned());
         args.push(dir.to_string_lossy().into_owned());
     }
     Ok(args)
 }
+
+/// Marks `pane` as a chat `script` started read-only, so reuse never hands
+/// a read-only step an agent started without those restrictions.
+pub(super) fn remember(store: &crate::store::Store, script: &str, pane: &str, now: i64) {
+    let _ = store.record_dispatch(script, KIND, pane, "1", Some(pane), now);
+}
+
+/// Whether `script` started `pane` read-only.
+pub(super) fn started_read_only(store: &crate::store::Store, script: &str, pane: &str) -> bool {
+    store.has_dispatch(script, KIND, pane, "1").unwrap_or(false)
+}
+
+const KIND: &str = "read-only-agent";
 
 /// `checkout`'s [`REVIEW_DIR`], created when missing.
 fn review_dir(checkout: &Path) -> Option<PathBuf> {
@@ -90,12 +104,26 @@ mod tests {
     }
 
     #[test]
-    fn codex_runs_sandboxed_and_others_are_refused() {
-        let args = chat_args("codex", None).unwrap();
-        assert!(args.contains(&"sandbox_mode=\"read-only\"".to_owned()));
-        assert!(matches!(
-            chat_args("gemini", None),
-            Err(Error::ReadOnlyHarness { .. })
-        ));
+    fn claude_ignores_project_settings_and_mcp_and_others_are_refused() {
+        let args = chat_args("claude", None).unwrap();
+        for flag in ["--restricted", "--strict-mcp-config"] {
+            assert!(args.iter().any(|arg| arg == flag), "{flag}: {args:?}");
+        }
+        for harness in ["codex", "gemini"] {
+            assert!(matches!(
+                chat_args(harness, None),
+                Err(Error::ReadOnlyHarness { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn only_a_pane_started_read_only_counts_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(&dir.path().join("a.db")).unwrap();
+        remember(&store, "/s/review.luau", "p1", 1);
+        assert!(started_read_only(&store, "/s/review.luau", "p1"));
+        assert!(!started_read_only(&store, "/s/review.luau", "p2"));
+        assert!(!started_read_only(&store, "/s/other.luau", "p1"));
     }
 }

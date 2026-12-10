@@ -20,6 +20,19 @@ pub(super) fn prompt_reused(
 ) -> Option<Outcome> {
     let rows = context.store.agents(false).ok()?;
     let open = discover_open_agents(context.drive, until).ok()?;
+    // A read-only step reuses only a chat started read-only; otherwise it
+    // starts a new one with the restrictions.
+    let rows = rows
+        .into_iter()
+        .filter(|row| {
+            !step.read_only
+                || super::read_only::started_read_only(
+                    context.store,
+                    context.script_path,
+                    &row.pane,
+                )
+        })
+        .collect::<Vec<_>>();
     let agent = pick(
         &rows,
         &open,

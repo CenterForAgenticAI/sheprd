@@ -116,8 +116,8 @@ To review each commit ("review my agents' commits as they land"), use
 committed, and `{space_since}`..`{space_head}` covers every commit since its
 last completed run there. Add `reuse = true` to `agent` so the same reviewer chat
 takes each commit instead of a new tab every time, and `read_only = true`
-so what a commit says cannot make it run commands or edit files (Claude and
-Codex chats; write the diff for it with `sh` first). Have it publish
+so what a commit says cannot make it run commands or edit files (Claude
+chats only; write the diff for it with `sh` first). Have it publish
 findings with `rail_upsert` and `scope: "worktree"`. The `local-review`
 sample does exactly this; install it rather than writing one from scratch.
 
@@ -129,7 +129,7 @@ sample does exactly this; install it rather than writing one from scratch.
 | `run("setup")`, `run("run")` | The `.herdr/worktree.toml` setup or run script |
 | `sh("command")` | A shell command in the repository |
 | `worktree { name, base }` | Create a worktree |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s); `reuse = true` prompts the one the script started there before while it is still open; `read_only = true` starts a Claude or Codex chat that cannot run commands or edit |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s); `reuse = true` prompts the one the script started there before while it is still open; `read_only = true` starts a Claude chat that cannot run commands, edit, or load project settings |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent or native chat |
 | `pr_check("ci_passed", { wait = "30m", check = false })` | In a `for_each = "pr"` trigger only: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`; `wait` re-asks GitHub every 30s while pending |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open PRs with an opened agent (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, `any`) and prompt matching idle agents |

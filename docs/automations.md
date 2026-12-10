@@ -112,14 +112,17 @@ open, instead of opening another tab: one reviewer per space keeps its context
 across commits, and a chat that is busy queues the prompt.
 
 A reviewer reads what others wrote, so a commit can try to steer it. Start it
-with `read_only = true` (a `chat` in an existing `space` or `cwd`, Claude or
-Codex): the restriction is on the agent's command line, not in its prompt.
-Claude gets only `Read`, `Grep` and `Glob` plus the `sheprd-rail` tools, no
-shell, edits, or web, and may also read the checkout's
-`git rev-parse --git-path sheprd-review` folder; Codex runs in its read-only
-sandbox with approvals off. Have the script, not the reviewer, run Git: write
-the diff into that folder with `sh`, as the sample does. Other agents refuse
-`read_only`. Changing the chat's mode by hand afterwards is the user's call.
+with `read_only = true` (a Claude `chat` in an existing `space` or `cwd`): the
+restriction is on Claude's command line, not in its prompt. `--restricted`
+ignores every settings file, so a hook a commit adds never runs, removes the
+tools that run commands or code and the web, and refuses the bypass mode;
+`--strict-mcp-config` keeps project MCP servers out; and only `Read`, `Grep`,
+`Glob` and the `sheprd-rail` tools remain, confined to the checkout and its
+`git rev-parse --git-path sheprd-review` folder. Have the script, not the
+reviewer, run Git: write the diff into that folder with `sh`, as the sample
+does. Other agents, Codex among them, read project configuration that can
+add commands, so they refuse `read_only`. `reuse` hands a read-only step
+only a chat that was started read-only.
 
 The built-in `local-review` sample (`sheprd-automate install-sample
 local-review --repo PATH`) writes each commit's diff with `sh`, reviews it
@@ -196,7 +199,7 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 
 | Step | Does |
 | --- | --- |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in an existing space/directory with `space`/`cwd`, and send its prompt(s); with `reuse = true`, prompt the agent the script started there before while it is still open; with `read_only = true`, start a Claude or Codex chat that cannot run commands, edit, or reach the network |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in an existing space/directory with `space`/`cwd`, and send its prompt(s); with `reuse = true`, prompt the agent the script started there before while it is still open; with `read_only = true`, start a Claude chat that cannot run commands, edit, reach the network, or load project settings |
 | `issue_agents { harness, mode?, prompt\|prompts, follow_ups?, base?, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open GitHub issues, sort them (default `importance`), skip already-handled issues, and start new workspaces/worktrees with native chats or terminal agents |
 | `notify("text")` | Post a notification |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open GitHub PRs that have an opened agent tab and prompt matching idle agents (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, or `any`) |

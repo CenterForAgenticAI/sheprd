@@ -164,6 +164,14 @@ pub fn execute_agent(
             ..StepResult::default()
         });
     }
+    if step.read_only {
+        read_only::remember(
+            context.store,
+            context.script_path,
+            &launched.pane,
+            (context.now)(),
+        );
+    }
     let kind_word = match step.mode {
         AgentMode::Chat => "chat",
         AgentMode::Terminal => "agent",
