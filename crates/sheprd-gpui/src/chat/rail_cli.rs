@@ -96,6 +96,11 @@ pub(super) fn update(
     pull_requests::acked(&mut reader, id)
 }
 
+/// [`worktree_rail::lock_updates_in`], around either update here.
+pub(super) fn lock_updates_in(base: &Path) -> Result<std::fs::File> {
+    worktree_rail::lock_updates_in(base).map_err(map_store_error)
+}
+
 /// Replaces the panel `id` of the worktree `root`, kept under `base`, with
 /// what `make` makes of it.
 pub(super) fn update_worktree_in(

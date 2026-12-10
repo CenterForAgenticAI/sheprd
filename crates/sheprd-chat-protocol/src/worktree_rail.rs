@@ -196,8 +196,20 @@ pub fn list_in(base: &Path, worktree_root: &Path) -> Result<Vec<WorktreeRailPane
 /// Acquires an exclusive advisory lock on `dir/.lock` so concurrent writers
 /// coordinate the [`MAX_WORKTREE_RAIL_PANELS`] count check and file insertion.
 fn lock_worktree_dir(dir: &Path) -> Result<fs::File> {
+    lock_in(dir, ".lock")
+}
+
+/// Holds off every other caller of this on the host until the returned file
+/// is dropped, for one that reads a panel, a chat tab's or a worktree's, and
+/// writes it back changed. `base` is [`worktree_rail_dir`], made if missing.
+pub fn lock_updates_in(base: &Path) -> Result<fs::File> {
+    lock_in(base, ".update.lock")
+}
+
+/// Locks the file `name` in the private directory `dir`, making both.
+fn lock_in(dir: &Path, name: &str) -> Result<fs::File> {
     crate::private::create_dir(dir)?;
-    let lock_path = dir.join(".lock");
+    let lock_path = dir.join(name);
     let mut options = fs::OpenOptions::new();
     options.read(true).write(true).create(true);
     #[cfg(unix)]

@@ -140,15 +140,23 @@ fn run_on(
     // signals back, which the command would inherit.
     let child = spawn(&run.command);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let signals = child.as_ref().ok().map(signals::Forwarded::to);
+    let group = child.as_ref().ok().map(signals::Group::of);
     let shown = board.map(|board| {
         let (shared, id, title) = (shared.clone(), run.id.clone(), run.title.clone());
         thread::spawn(move || publish(&board, &id, &title, &shared))
     });
 
-    let ended = child.and_then(|child| follow(child, &shared, out, err));
+    let ended = child.and_then(|child| {
+        follow(child, &shared, out, err, |child| {
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            if let Some(group) = &group {
+                return group.wait(child);
+            }
+            child.wait()
+        })
+    });
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let stopped = signals.is_some_and(|signals| signals.end());
+    let stopped = group.is_some_and(signals::Group::end);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let stopped = false;
     let (status, state, error) = match ended {
@@ -203,19 +211,30 @@ fn spawn(command: &[OsString]) -> io::Result<Child> {
     let (program, args) = command
         .split_first()
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    sheprd_client::new_command(program)
+    let mut command = sheprd_client::new_command(program);
+    command
         .args(args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stderr(Stdio::piped());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        signals::lead_group(&mut command);
+        // A terminal stops a group in its background that reads from it.
+        if io::IsTerminal::is_terminal(&io::stdin()) {
+            command.stdin(Stdio::null());
+        }
+    }
+    command.spawn()
 }
 
-/// Passes the command's output on until it ends; how it ended.
+/// Passes the command's output on until it ends, which `wait` waits for; how
+/// it ended.
 fn follow(
     mut child: Child,
     shared: &Arc<Shared>,
     out: Box<dyn Write + Send>,
     err: Box<dyn Write + Send>,
+    wait: impl FnOnce(&mut Child) -> io::Result<ExitStatus>,
 ) -> io::Result<ExitStatus> {
     let (ended, readers) = mpsc::channel::<()>();
     let read = |pipe: Option<Box<dyn io::Read + Send>>, to: Box<dyn Write + Send>| {
@@ -230,7 +249,7 @@ fn follow(
     read(child.stdout.take().map(|pipe| Box::new(pipe) as _), out);
     read(child.stderr.take().map(|pipe| Box::new(pipe) as _), err);
     drop(ended);
-    let status = child.wait()?;
+    let status = wait(&mut child)?;
     // Nothing is ever sent: this returns once both readers are done.
     let _ = readers.recv_timeout(GRACE);
     Ok(status)

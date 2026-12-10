@@ -78,6 +78,25 @@ fn pytest_reads_names_dots_and_parallel_workers() {
 }
 
 #[test]
+fn quiet_pytest_names_its_failures_once_in_its_summary() {
+    let output = "collected 4 items\n\ntests/a.py ..F                  [ 75%]\n\
+         E                               [100%]\n\
+         =========== FAILURES ===========\n____ test_y ____\n\
+         ERROR    root:a.py:3 a captured log line\n\
+         =========== short test summary info ============\n\
+         FAILED tests/a.py::test_y[a b] - AssertionError: 1 - 2\n\
+         ERROR tests/b.py::test_z\n\
+         ========= 1 failed, 2 passed, 1 error in 0.12s =========\n\
+         ERROR not a test\n";
+    counts(
+        output,
+        Some(4),
+        [2, 2, 0],
+        &["tests/a.py::test_y[a b]", "tests/b.py::test_z"],
+    );
+}
+
+#[test]
 fn other_runners_name_what_failed() {
     counts(
         "Test Case '-[App.FooTests testA]' started.\n\

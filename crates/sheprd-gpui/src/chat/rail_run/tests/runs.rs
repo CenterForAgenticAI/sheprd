@@ -109,8 +109,8 @@ fn the_panel_follows_a_command_that_still_runs() {
 #[test]
 fn checks_side_by_side_keep_each_others_rows() {
     let dir = tempfile::tempdir().unwrap();
-    // The lock's directory, which the first panel otherwise makes.
-    std::fs::create_dir_all(dir.path().join("rail")).unwrap();
+    // Nothing made beforehand: the very first panels on a host count too.
+    assert!(!dir.path().join("rail").exists());
     std::thread::scope(|scope| {
         for n in 0..8 {
             let dir = dir.path();
@@ -161,4 +161,78 @@ fn a_command_runs_without_a_chat_and_past_what_it_left_behind() {
     assert_eq!(report.json()["shown"], false);
     assert_eq!(out.text(), "done\n");
     assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+/// A command with a worker of its own, which writes its id to `file`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn with_worker(file: &Path) -> (std::process::Child, i32) {
+    let mut run = shell(
+        "worker",
+        "sleep 60 & echo $! > \"$0.new\"; mv \"$0.new\" \"$0\"; wait; :",
+    );
+    run.command.push(file.into());
+    let child = super::super::spawn(&run.command).unwrap();
+    wait_for(|| file.exists());
+    let worker = std::fs::read_to_string(file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    (child, worker)
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[track_caller]
+fn wait_for(mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while !done() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn gone(pid: i32) -> bool {
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_err()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn stopping_a_command_ends_its_workers_and_signals_nothing_after() {
+    use super::super::signals::Group;
+    use nix::sys::signal::Signal;
+    let stop = |signal: Signal| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut child, worker) = with_worker(&dir.path().join("pid"));
+        let group = Group::of(&child);
+        group.forward(signal);
+        group.wait(&mut child).unwrap();
+        assert!(group.end(), "{signal}");
+        // A shell starts background workers deaf to SIGINT; they end too.
+        wait_for(|| gone(worker));
+    };
+    // A thread each: commands inherit the signals a group holds back.
+    std::thread::scope(|scope| {
+        scope.spawn(|| stop(Signal::SIGTERM));
+        scope.spawn(|| stop(Signal::SIGINT));
+        scope.spawn(|| {
+            let mut child = super::super::spawn(&["/usr/bin/true".into()]).unwrap();
+            let group = Group::of(&child);
+            assert!(group.wait(&mut child).unwrap().success());
+            group.forward(Signal::SIGTERM);
+            assert!(!group.end(), "the command was over");
+        });
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_command_ends_with_the_process_that_ran_it() {
+    use super::super::signals::Group;
+    let dir = tempfile::tempdir().unwrap();
+    let (mut child, worker) = with_worker(&dir.path().join("pid"));
+    // Closes the guard's pipe, as this process being killed would.
+    drop(Group::of(&child));
+    child.wait().unwrap();
+    wait_for(|| gone(worker));
 }

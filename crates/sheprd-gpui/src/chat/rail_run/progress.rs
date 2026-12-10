@@ -33,6 +33,9 @@ pub(super) struct Progress {
     pub(super) failures: BTreeSet<String>,
     /// The runner printed its summary, after which it repeats its failures.
     summarized: bool,
+    /// Within pytest's list of failures, the only place it names them unless
+    /// it is verbose.
+    naming: bool,
 }
 
 /// A pattern of this file; one that does not compile matches nothing, which
@@ -60,7 +63,9 @@ patterns! {
     PYTEST_START = r"^collected (\d+) items?(?: / (\d+) deselected)?";
     PYTEST_TEST = r"^(\S+::.+?) (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b";
     PYTEST_XDIST = r"^\[gw\d+\] \[\s*\d+%\] (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) (\S.*)$";
-    PYTEST_DOTS = r"^\S+\.py ([.FEsxX]+)\s+\[\s*(\d+)%\]$";
+    PYTEST_DOTS = r"^(?:\S+\.py )?([.FEsxX]+)\s+\[\s*(\d+)%\]$";
+    PYTEST_NAMES = r"^=+ short test summary info =+$"; // i18n: data
+    PYTEST_FAILED = r"^(?:FAILED|ERROR) (\S.*?)(?: - .*)?$";
     PYTEST_END = r"^=+ (?:FAILURES|ERRORS|short test summary info|.* in [\d.]+s.*) =+$"; // i18n: data
     // swift test: XCTest, then Swift Testing
     XCTEST = r"^Test Case '(.+?)' (passed|failed|skipped) \("; // i18n: data
@@ -105,13 +110,21 @@ impl Progress {
                 .saturating_sub(number(2).unwrap_or(0));
             self.total = Some(self.total.unwrap_or(0).saturating_add(count));
             self.summarized = false;
+            self.naming = false;
             return;
         }
         if captures(&NEXTEST_END, line).is_some() || captures(&PYTEST_END, line).is_some() {
             self.summarized = true;
+            self.naming = captures(&PYTEST_NAMES, line).is_some();
             return;
         }
         if self.summarized {
+            if self.naming
+                && let Some(found) = captures(&PYTEST_FAILED, line)
+            {
+                // Counted already, from its mark or its own line.
+                self.name_failure(&found[1]);
+            }
             return;
         }
         if let Some(found) = captures(&PYTEST_DOTS, line) {
@@ -134,12 +147,16 @@ impl Progress {
             Outcome::Skipped => self.skipped += 1,
             Outcome::Failed => {
                 self.failed += 1;
-                if self.failures.len() < MAX_FAILURES {
-                    self.failures.insert(name.to_owned());
-                }
+                self.name_failure(name);
             }
         }
         self.latest = Some(name.to_owned());
+    }
+
+    fn name_failure(&mut self, name: &str) {
+        if self.failures.len() < MAX_FAILURES {
+            self.failures.insert(name.to_owned());
+        }
     }
 
     /// Tests that finished, whatever came of them.
