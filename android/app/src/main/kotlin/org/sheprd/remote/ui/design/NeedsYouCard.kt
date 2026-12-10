@@ -123,7 +123,7 @@ fun AnswerCard(
                         Text(
                             text = Home.AgentStatus.BLOCKED.label,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = SheprdColors.StatusBlocked,
+                            color = Tokens.StatusInk.blocked.current,
                             maxLines = 1,
                         )
                     }

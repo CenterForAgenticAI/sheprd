@@ -85,6 +85,39 @@ impl Session {
         self.welcomed = false;
     }
 
+    /// Seeds the session with a cached transcript loaded from disk before the
+    /// live connection finishes handshaking. The session becomes `synced()` so
+    /// the view renders immediately, while remaining not `live()` until the
+    /// live link greets and replays from `cursor`.
+    pub(crate) fn seed_cached(
+        &mut self,
+        cursor: Cursor,
+        transcript: Transcript,
+        history_loaded: bool,
+    ) {
+        if self.snapshots > 0 {
+            return;
+        }
+        self.agent = transcript.agent.clone();
+        self.transcript = transcript;
+        self.cursor = Some(cursor);
+        self.revisions.clear();
+        self.snapshots = 1;
+        self.summary_revision += 1;
+        self.history_loaded = history_loaded;
+        self.history_state = if self.transcript.truncated {
+            HistoryState::Available
+        } else {
+            HistoryState::Complete
+        };
+        self.welcomed = false;
+    }
+
+    /// Whether older history has been paged in ahead of the live window.
+    pub(crate) fn history_loaded(&self) -> bool {
+        self.history_loaded
+    }
+
     /// The connection ended. After a change that did not fit, the next one
     /// asks for a snapshot; the transcript stays on screen meanwhile.
     pub(crate) fn lost(&mut self, error: &Error) {

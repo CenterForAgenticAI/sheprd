@@ -36,6 +36,7 @@ mod body;
 mod checkpoint;
 mod checkpoint_proofs;
 mod error;
+pub mod exchange;
 mod fold;
 mod graph;
 mod hosts;

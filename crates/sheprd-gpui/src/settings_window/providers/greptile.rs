@@ -522,9 +522,14 @@ impl SettingsWindow {
                 .spawn(async move {
                     let mut cred = pending.wait_and_exchange(|| cancel.load(Ordering::Relaxed))?;
                     let mut orgs = Vec::new();
-                    if let Ok(mut client) = Client::from_credential(&greptile_cfg, &cred)
-                        && let Ok(me) = client.get_me()
-                    {
+                    let me = Client::from_credential(&greptile_cfg, &cred)
+                        .and_then(|mut client| client.get_me());
+                    // A token without the needed scopes can read nothing:
+                    // saving it would report a connection that never works.
+                    if matches!(me, Err(sheprd_greptile::Error::InsufficientScope)) {
+                        return Err(sheprd_greptile::Error::InsufficientScope);
+                    }
+                    if let Ok(me) = me {
                         if let SavedCredential::OAuth { email, tenant, .. } = &mut cred {
                             *email = me.email.or(me.name);
                             if tenant.is_none()

@@ -70,6 +70,14 @@ final class HomeRowContent {
             }
         }
 
+        /// The words' color (`Tokens.ToneInk`).
+        var ink: UIColor {
+            switch self {
+            case let .pullRequest(_, tone): UIColor(tone.ink)
+            case .unopened: UIColor(Home.PullRequest.Tone.waiting.ink)
+            }
+        }
+
         /// The state's glyph before the number, as `PullRequestPill` draws it.
         var symbol: String? {
             switch self {
@@ -254,7 +262,7 @@ final class HomeRowContent {
 
         let placeBase: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
         let place = NSMutableAttributedString()
-        let merged = UIColor(Home.PullRequest.Tone.merged.color)
+        let merged = UIColor(Home.PullRequest.Tone.merged.ink)
         for (index, part) in face.place.enumerated() {
             if index > 0 { place.append(NSAttributedString(string: " · ", attributes: placeBase)) }
             var attributes = placeBase
@@ -479,11 +487,11 @@ struct HomeRowLayout {
 
     @MainActor
     static func pill(_ pill: HomeRowContent.Pill, _ style: HomeRowStyle) -> UIImage {
-        style.art.pill(pill.text, font: style.pill, color: pill.color, horizontal: Tokens.Space.m, vertical: pillVertical, symbol: pill.symbol)
+        style.art.pill(pill.text, font: style.pill, color: pill.color, ink: pill.ink, horizontal: Tokens.Space.m, vertical: pillVertical, symbol: pill.symbol)
     }
 
     @MainActor
     static func tag(_ tag: String, _ style: HomeRowStyle) -> UIImage {
-        style.art.pill(tag, font: style.tag, color: UIColor(RepositoryAvatar.tint(tag.lowercased())), horizontal: Tokens.Space.m, vertical: 3)
+        style.art.pill(tag, font: style.tag, color: UIColor(RepositoryAvatar.tint(tag.lowercased())), ink: UIColor(Tokens.repoInk(for: tag.lowercased())), horizontal: Tokens.Space.m, vertical: 3)
     }
 }

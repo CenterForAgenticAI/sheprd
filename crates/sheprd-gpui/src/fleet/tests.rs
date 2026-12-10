@@ -6,6 +6,7 @@ use std::{
 
 mod auto_merge;
 mod join;
+mod pace;
 mod pairing_error;
 mod restart;
 mod scrub;
@@ -25,6 +26,7 @@ fn link(standing: Standing, ago: Duration, synced: &[&str]) -> (Link, Instant) {
         pull_resume: None,
         standing,
         offer: None,
+        failures: 0,
     };
     (link, now)
 }
@@ -33,26 +35,34 @@ fn link(standing: Standing, ago: Duration, synced: &[&str]) -> (Link, Instant) {
 fn a_member_syncs_when_this_computer_moved_or_now_and_then() {
     let mine = vec!["h2".to_owned()];
     let (fresh, now) = link(Standing::Member, Duration::from_secs(5), &["h2"]);
-    assert!(!fresh.due(&mine, now));
+    assert!(!fresh.due("m", &mine, now).is_some());
     let (moved, now) = link(Standing::Member, Duration::from_secs(5), &["h1"]);
-    assert!(moved.due(&mine, now));
-    let (stale, now) = link(Standing::Member, REFRESH, &["h2"]);
-    assert!(stale.due(&mine, now));
+    assert!(moved.due("m", &mine, now).is_some());
+    let (stale, now) = link(
+        Standing::Member,
+        crate::fleet::pace::REFRESH * 5 / 4,
+        &["h2"],
+    );
+    assert!(stale.due("m", &mine, now).is_some());
 }
 
 #[test]
 fn machines_outside_the_fleet_are_asked_rarely() {
     let mine = vec!["h1".to_owned()];
     let (outside, now) = link(Standing::Outside, Duration::from_secs(600), &[]);
-    assert!(!outside.due(&mine, now));
+    assert!(!outside.due("m", &mine, now).is_some());
     let (outside, now) = link(Standing::Outside, OUTSIDE, &[]);
-    assert!(outside.due(&mine, now));
-    let (failed, now) = link(Standing::Failed, RETRY, &[]);
-    assert!(failed.due(&mine, now));
+    assert!(outside.due("m", &mine, now).is_some());
+    let (failed, now) = link(
+        Standing::Failed,
+        crate::fleet::pace::RETRY_FIRST * 5 / 4,
+        &[],
+    );
+    assert!(failed.due("m", &mine, now).is_some());
     let (mut running, now) = link(Standing::Unknown, OUTSIDE, &[]);
     running.running = true;
-    assert!(!running.due(&mine, now));
-    assert!(Link::default().due(&mine, now));
+    assert!(!running.due("m", &mine, now).is_some());
+    assert!(Link::default().due("m", &mine, now).is_some());
 }
 
 #[test]
@@ -140,6 +150,8 @@ fn an_approval_at_pairing_is_used_once_and_expires() {
 
 fn fleet_view(heads: &[&str]) -> View {
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "a".into(),
         members: Vec::new(),
@@ -332,7 +344,7 @@ fn the_first_answer_of_no_fleet_counts_as_a_change() {
 fn a_removed_host_that_holds_its_removal_is_never_synced_again() {
     let mine = vec!["h1".to_owned()];
     let (removed, now) = link(Standing::Removed, OUTSIDE * 100, &[]);
-    assert!(!removed.due(&mine, now));
+    assert!(!removed.due("m", &mine, now).is_some());
 }
 
 #[test]
@@ -354,7 +366,7 @@ fn a_removed_host_shared_again_or_another_fleet_is_synced_again() {
         .push(sheprd_remote_control::control::fleet::HostView {
             id: "host-1".into(),
             name: "build-01".into(),
-            kind: sheprd_remote_control::control::fleet::HostKind::Sheprd,
+            kind: HostKind::Sheprd,
             user: "me".into(),
             added_by: "a".into(),
             grants: Vec::new(),
@@ -376,7 +388,7 @@ fn a_removed_host_shared_again_or_another_fleet_is_synced_again() {
     fleet.reads = 3;
     fleet.answered(3, Ok(Some(other)));
     assert_eq!(fleet.links["m2"].standing, Standing::Unknown);
-    assert!(Link::default().due(&[], Instant::now()));
+    assert!(Link::default().due("m", &[], Instant::now()).is_some());
 }
 
 #[test]
