@@ -18,9 +18,14 @@ final class PhoneTabsTests: XCTestCase {
         XCTAssertEqual(newWorkspace.label, "New Workspace")
         attach(app, "Home, New Workspace across the bar")
 
-        // Scrolling down folds it beside the minimized tabs; it stays a tap away.
+        // Scrolling down folds it into a + beside the minimized tabs,
+        // much narrower than across the bar; it stays a tap away.
+        let across = newWorkspace.frame.width
         app.swipeUp(velocity: .fast)
-        XCTAssertTrue(newWorkspace.waitForExistence(timeout: 5))
+        let folded = expectation(for: NSPredicate { _, _ in
+            newWorkspace.exists && newWorkspace.frame.width < across * 0.5
+        }, evaluatedWith: nil)
+        wait(for: [folded], timeout: 5)
         XCTAssertTrue(newWorkspace.isHittable)
         attach(app, "Home scrolled, New Workspace folded")
         app.swipeDown(velocity: .fast)

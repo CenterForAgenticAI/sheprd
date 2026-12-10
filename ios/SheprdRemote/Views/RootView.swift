@@ -17,13 +17,14 @@ struct RootView: View {
     @State private var workspacesPath: [Route] = []
     @State private var gitHubPath = NavigationPath()
     @State private var searchPath = NavigationPath()
+    /// The routes on `searchPath`, which cannot be read back from it.
+    @State private var searchRoutes = PathRoutes()
     @State private var workspacesQuery = ""
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
     @State private var account = AccountState()
 
-    /// Where the window stands, for `countsMoves`.
     /// What the avatar follows: the links, and the GitHub accounts the
     /// computers offer, which change apart from them.
     private struct AccountKey: Equatable {
@@ -31,11 +32,13 @@ struct RootView: View {
         var gitHub: [[Home.GitHubAccount]]
     }
 
+    /// Where the window stands, for `countsMoves`.
     private struct Place: Equatable {
         var tab: RootTab
         var home: [Route]
         var workspaces: [Route]
         var gitHub: NavigationPath
+        var search: NavigationPath
         var selection: Route?
         var account: Bool
     }
@@ -128,6 +131,11 @@ struct RootView: View {
                 // of this tab's stack; the route takes its place there.
                 workspacesPath.removeLast()
                 workspacesPath.append(route)
+            } else if let replaced, tab == .search,
+                      searchRoutes.top(of: searchPath.count)?.showsTerminal(replaced) == true {
+                // Likewise on top of the Search tab's stack.
+                searchPath.removeLast()
+                searchRoutes.push(route, onto: &searchPath)
             } else {
                 tab = .home
                 Route.navigate(route, in: &homePath, replacing: replaced)
@@ -179,15 +187,17 @@ struct RootView: View {
         }
         // Any move counts, even within a tab's stack, so a workspace made
         // in the background opens by itself only if the person stayed put.
-        .countsMoves(Place(tab: tab, home: homePath, workspaces: workspacesPath, gitHub: gitHubPath, selection: selection, account: window.account))
+        .countsMoves(Place(tab: tab, home: homePath, workspaces: workspacesPath, gitHub: gitHubPath, search: searchPath, selection: selection, account: window.account))
         .asksForReview(open: wide ? [selection].compactMap(\.self) : homePath + workspacesPath, calm: restsOnHome)
         // Folding or unfolding keeps the open chat or terminal open.
         .onChange(of: wide) { _, nowWide in
             if nowWide {
                 // The split view keeps Settings in its sidebar.
                 window.account = false
-                if let route = homePath.last { selection = route }
+                let searched = tab == .search ? searchRoutes.top(of: searchPath.count) : nil
+                if let route = searched ?? homePath.last { selection = route }
                 homePath = []
+                if searched != nil { searchPath = NavigationPath() }
             } else if let route = selection {
                 tab = .home
                 homePath = [route]
@@ -313,7 +323,7 @@ struct RootView: View {
             if showsTabs {
                 Tab(value: RootTab.search, role: .search) {
                     NavigationStack(path: $searchPath) { SearchTab(path: $searchPath).makesRoomForConnectionToast().withRoutes() }
-                        .pushesRoutes(onto: $searchPath)
+                        .pushesRoutes(onto: $searchPath, tracking: $searchRoutes)
                         .slidesTabBar(hidden: !searchPath.isEmpty)
                         .connectionToast(pairing: $window.pairing)
                 }
