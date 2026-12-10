@@ -379,3 +379,18 @@ fn auth_reaches_only_clients_that_opt_in_or_meet_revision() {
     let message = change(auth_change, 1, epoch);
     assert_eq!(current.message(message.clone()), Some(message));
 }
+
+#[test]
+fn an_outline_goes_only_to_a_client_that_reads_it() {
+    let outline = || ServerMessage::Outline {
+        id: sheprd_chat_protocol::CommandId::random(),
+        turns: Vec::new(),
+        gap: None,
+    };
+    assert_eq!(Downgrade::new(11, true, true).message(outline()), None);
+    assert!(
+        Downgrade::new(12, false, false)
+            .message(outline())
+            .is_some()
+    );
+}

@@ -35,6 +35,7 @@ fn contents() -> Contents {
         trimmed: vec![Trimmed {
             from: EntryId(2),
             to: EntryId(4),
+            prompts: Some(0),
         }],
     }
 }
@@ -138,6 +139,7 @@ fn many_trimmed_runs_count_against_the_bound_too() {
             .map(|at| Trimmed {
                 from: EntryId(at * 2 + 1),
                 to: EntryId(at * 2 + 1),
+                prompts: Some(0),
             })
             .collect(),
     };

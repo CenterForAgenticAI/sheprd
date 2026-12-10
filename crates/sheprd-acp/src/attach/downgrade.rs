@@ -30,6 +30,9 @@ const AUTH: u32 = 9;
 const RAIL_PANELS: u32 = 10;
 /// The revision that added worktree-scoped right-sidebar panels.
 const WORKTREE_RAIL_PANELS: u32 = 11;
+/// The revision that added the conversation's outline: `Command::LoadOutline`
+/// and `ServerMessage::Outline`.
+const OUTLINE: u32 = 12;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -117,6 +120,7 @@ impl Downgrade {
                 Some(ServerMessage::Change { change, cursor })
             }
             ServerMessage::History { .. } if self.revision < HISTORY => None,
+            ServerMessage::Outline { .. } if self.revision < OUTLINE => None,
             message => Some(message),
         }
     }
