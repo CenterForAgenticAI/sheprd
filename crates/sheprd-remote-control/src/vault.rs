@@ -8,10 +8,12 @@
 mod audit;
 mod deliver;
 mod ledger;
+mod receipts;
 mod remove;
 pub(crate) mod requests;
 
 pub(crate) use deliver::deliver;
+pub(crate) use receipts::tell;
 pub(crate) use remove::{held, remove};
 pub(crate) use requests::pending;
 

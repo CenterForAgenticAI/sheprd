@@ -12,7 +12,6 @@ use crate::{
 };
 use axum::{Json, body::Bytes, extract::State};
 use serde::de::DeserializeOwned;
-use sheprd_chat_protocol::Command;
 
 pub(super) async fn requests(
     State(state): State<Shared>,
@@ -44,23 +43,7 @@ pub(super) async fn deliver(
     let receipts = blocking(move || {
         let (receipts, notes) = vault::deliver(&state, &device.0, items);
         for note in notes {
-            let (state, origin) = (state.clone(), origin.clone());
-            runtime.spawn(async move {
-                let prompt = Command::Prompt {
-                    text: note.text,
-                    attachments: Vec::new(),
-                    origin: Some(origin),
-                };
-                match state.hub.command(&note.pane, prompt).await {
-                    Ok(None) => {}
-                    Ok(Some(rejection)) => {
-                        tracing::warn!(%rejection, "a chat refused its secret's receipt");
-                    }
-                    Err(error) => {
-                        tracing::warn!(%error, "could not tell a chat its secret was written");
-                    }
-                }
-            });
+            runtime.spawn(vault::tell(state.clone(), origin.clone(), note));
         }
         receipts
     })

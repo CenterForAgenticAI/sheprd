@@ -2,7 +2,7 @@
 //! pending here, for the same key, destination, and workspace: a phone
 //! writes only where an agent asked.
 
-use super::{audit, ledger::Entry, now_secs, pending, requests::Pending};
+use super::{audit, ledger::Entry, now_secs, pending, receipts::Note, requests::Pending};
 use crate::{
     control::{
         DeviceId,
@@ -20,12 +20,6 @@ use std::{
 
 /// How long Git may take to say whether a path is ignored.
 const GIT_LIMIT: Duration = Duration::from_secs(5);
-
-/// A receipt for the chat whose request was answered.
-pub(crate) struct Note {
-    pub(crate) pane: String,
-    pub(crate) text: String,
-}
 
 /// Writes each of `items` from `device`, in order, and returns a receipt
 /// for each with the notes their chats are to get. Blocking.
@@ -147,6 +141,7 @@ fn write(state: &State, device: &DeviceId, item: &DeliverItem) -> Result<(u64, N
     Ok((
         generation,
         Note {
+            request: asked.wire.id,
             pane: asked.wire.pane,
             text: receipt.summary,
         },

@@ -74,26 +74,26 @@ fn remove_one(state: &State, device: &DeviceId, item: &RemoveItem) -> Result<Rem
     };
     let dest = destination.to_string();
     let mut ledger = vault.ledger()?;
-    let here = |entry: &&Entry| {
-        entry.name == item.name && entry.dest == dest && target(entry) == item.target
-    };
     let Some(entry) = ledger
         .entries()
         .iter()
-        .filter(here)
-        .find(|entry| entry.generation == item.generation && entry.device == *device)
+        .find(|entry| {
+            entry.generation == item.generation
+                && entry.device == *device
+                && entry.name == item.name
+                && entry.dest == dest
+                && target(entry) == item.target
+        })
         .cloned()
     else {
-        let newer = ledger
-            .entries()
-            .iter()
-            .filter(here)
-            .any(|entry| entry.generation > item.generation);
-        return Ok(if newer {
-            Removed::Superseded
-        } else {
-            Removed::Absent
-        });
+        let workspace = item.target.workspace();
+        return Ok(
+            if ledger.superseded(&item.name, workspace, &dest, item.generation) {
+                Removed::Superseded
+            } else {
+                Removed::Absent
+            },
+        );
     };
     let root = entry.worktree.as_deref().map(Path::new);
     // A deleted worktree took the file with it.

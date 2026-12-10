@@ -111,6 +111,45 @@ pub(crate) fn pending(state: &State) -> Vec<Pending> {
     pending
 }
 
+/// Where a request whose secret was written stands in its chat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Standing {
+    /// Its receipt is in the transcript, or the agent asked anew.
+    Answered,
+    /// The chat cannot be reached now.
+    Away,
+    /// The chat closed, or another runs in its pane.
+    Gone,
+    /// The chat still waits for the receipt.
+    Open,
+}
+
+/// How request `request` of the chat in `pane` stands.
+pub(super) fn standing(state: &State, pane: &str, request: &str) -> Standing {
+    let layout = state.hub.layout();
+    let Some((_, row)) = layout.chat(pane) else {
+        // Nothing is listed while Herdr itself is away.
+        return if layout.connected {
+            Standing::Gone
+        } else {
+            Standing::Away
+        };
+    };
+    let Some(chat) = state.hub.chat(pane).filter(|chat| chat.summary().connected) else {
+        return Standing::Away;
+    };
+    let endpoint = row.endpoint.to_string();
+    let waits = chat
+        .read(open)
+        .iter()
+        .any(|open| id(&[pane, &endpoint], open.entry, open.index) == request);
+    if waits {
+        Standing::Open
+    } else {
+        Standing::Answered
+    }
+}
+
 /// The blocks of `transcript` nothing answered yet. Asking again for the
 /// same key and destination replaces the earlier block.
 fn open(transcript: &Transcript) -> Vec<Open> {

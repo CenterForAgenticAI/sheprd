@@ -38,8 +38,26 @@ pub(super) struct Entry {
 }
 
 impl Entry {
-    fn same_place(&self, other: &Self) -> bool {
-        self.name == other.name && self.worktree == other.worktree && self.dest == other.dest
+    /// Whether a write to one place changed the other's: the same key at
+    /// the same destination, or the same file when either write was the
+    /// whole of it, whatever the keys.
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
+        if self.worktree != other.worktree {
+            return false;
+        }
+        let whole = |entry: &Self| entry.dest.starts_with("file:");
+        if whole(self) || whole(other) {
+            let path = self.path();
+            return path.is_some() && path == other.path();
+        }
+        self.name == other.name && self.dest == other.dest
+    }
+
+    /// The path under the worktree, for the destinations that have one.
+    fn path(&self) -> Option<&str> {
+        ["env-file:", "file:"]
+            .iter()
+            .find_map(|prefix| self.dest.strip_prefix(prefix))
     }
 }
 
@@ -70,7 +88,7 @@ impl Ledger {
 
     /// Records `entry` as the latest write to its place.
     pub(super) fn record(&mut self, entry: Entry) -> Result<(), Error> {
-        self.saved.held.retain(|held| !held.same_place(&entry));
+        self.saved.held.retain(|held| !held.overlaps(&entry));
         self.saved.held.push(entry);
         let extra = self.saved.held.len().saturating_sub(MAX_HELD);
         self.saved.held.drain(..extra);
@@ -86,7 +104,31 @@ impl Ledger {
         &self.saved.held
     }
 
+    /// Whether a write after `generation` took the place of what `name`
+    /// wrote to `dest` for `workspace`.
+    pub(super) fn superseded(
+        &self,
+        name: &str,
+        workspace: Option<&str>,
+        dest: &str,
+        generation: u64,
+    ) -> bool {
+        self.saved.held.iter().any(|held| {
+            held.generation > generation
+                && held.workspace.as_deref() == workspace
+                && held.overlaps(&Entry {
+                    name: name.to_owned(),
+                    dest: dest.to_owned(),
+                    ..held.clone()
+                })
+        })
+    }
+
     fn save(&self) -> Result<(), Error> {
         Ok(crate::app::edited::save(&self.file, &self.saved)?)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

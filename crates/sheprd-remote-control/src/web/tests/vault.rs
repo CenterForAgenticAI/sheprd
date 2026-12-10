@@ -29,6 +29,11 @@ struct Computer {
 
 impl Computer {
     async fn asking(asks: &[(&str, &str)]) -> Self {
+        Self::dropping(asks, 0).await
+    }
+
+    /// Whose chat drops its connection at each of the first `drops` prompts.
+    async fn dropping(asks: &[(&str, &str)], drops: usize) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("app")).unwrap();
         let endpoint = EndpointId::random();
@@ -39,7 +44,7 @@ impl Computer {
             .map(|(key, dest)| format!(":::secret\nkey: {key}\ndest: {dest}\nRun the tests\n:::\n"))
             .collect();
         let (sent, prompts) = mpsc::channel();
-        serve(listener, text, sent);
+        serve(listener, text, sent, drops);
         let layout = Layout {
             connected: true,
             boot: "b".into(),
@@ -123,8 +128,12 @@ impl Computer {
     }
 
     async fn remove(&self, token: &str, dest: &str, generation: &Value) -> Value {
+        self.remove_key(token, "API_KEY", dest, generation).await
+    }
+
+    async fn remove_key(&self, token: &str, key: &str, dest: &str, generation: &Value) -> Value {
         let item = json!({
-            "name": "API_KEY", "dest": dest, "generation": generation,
+            "name": key, "dest": dest, "generation": generation,
             "target": { "kind": "workspace", "workspace": "w1" },
         });
         let (status, body) = self
@@ -139,40 +148,44 @@ impl Computer {
     }
 }
 
-/// A chat program whose agent said `text`, reporting each prompt it gets.
-fn serve(listener: UnixListener, text: String, prompts: mpsc::Sender<String>) {
+/// A chat program whose agent said `text`, reporting each prompt it takes.
+/// It drops the connection at each of the first `drops` prompts instead.
+fn serve(listener: UnixListener, text: String, prompts: mpsc::Sender<String>, mut drops: usize) {
     std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-        let mut writer = stream;
-        let _: Option<ClientMessage> = read_frame(&mut reader).unwrap();
         let mut transcript = Transcript::new("Claude");
         transcript.entries = vec![Entry {
             id: EntryId(1),
             kind: EntryKind::Agent { text },
         }];
-        for message in [
-            ServerMessage::Welcome {
-                agent: "Claude".into(),
-                pane: Some("p1".into()),
-                version: VERSION,
-            },
-            ServerMessage::Snapshot {
-                cursor: Cursor {
-                    epoch: uuid::Uuid::new_v4(),
-                    seq: 0,
+        let epoch = uuid::Uuid::new_v4();
+        while let Ok((stream, _)) = listener.accept() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let _: Option<ClientMessage> = read_frame(&mut reader).unwrap();
+            for message in [
+                ServerMessage::Welcome {
+                    agent: "Claude".into(),
+                    pane: Some("p1".into()),
+                    version: VERSION,
                 },
-                transcript: Box::new(transcript),
-            },
-        ] {
-            write_frame(&mut writer, &message).unwrap();
-        }
-        while let Ok(Some(message)) = read_frame::<_, ClientMessage>(&mut reader) {
-            if let ClientMessage::Command { command, id } = message {
-                if let Command::Prompt { text, .. } = command {
-                    let _ = prompts.send(text);
+                ServerMessage::Snapshot {
+                    cursor: Cursor { epoch, seq: 0 },
+                    transcript: Box::new(transcript.clone()),
+                },
+            ] {
+                write_frame(&mut writer, &message).unwrap();
+            }
+            while let Ok(Some(message)) = read_frame::<_, ClientMessage>(&mut reader) {
+                if let ClientMessage::Command { command, id } = message {
+                    if let Command::Prompt { text, .. } = command {
+                        if drops > 0 {
+                            drops -= 1;
+                            break;
+                        }
+                        let _ = prompts.send(text);
+                    }
+                    let _ = write_frame(&mut writer, &ServerMessage::Ack { id, rejected: None });
                 }
-                let _ = write_frame(&mut writer, &ServerMessage::Ack { id, rejected: None });
             }
         }
     });
@@ -336,6 +349,49 @@ async fn only_the_phone_that_wrote_takes_back_its_latest_write() {
         "MINE=1\n"
     );
     assert_eq!(computer.remove(&token, dest, &generation).await, "absent");
+}
+
+#[tokio::test]
+async fn an_older_key_taken_back_leaves_a_newer_one_in_the_same_file() {
+    let computer = Computer::asking(&[("OLD", "file:key"), ("NEW", "file:key")]).await;
+    let requests = computer.requests().await;
+    let old = computer.deliver(&requests[0], |_| {}).await;
+    let new = computer
+        .deliver(&requests[1], |item| item["value"] = json!("newer"))
+        .await;
+    let token = computer.token.clone();
+    let remove = async |key, receipt: &Value| {
+        computer
+            .remove_key(&token, key, "file:key", &receipt["generation"])
+            .await
+    };
+    assert_eq!(remove("OLD", &old).await, "superseded");
+    assert_eq!(
+        std::fs::read_to_string(computer.file("key")).unwrap(),
+        "newer"
+    );
+    assert_eq!(remove("NEW", &new).await, "removed");
+    assert!(!computer.file("key").exists());
+}
+
+#[tokio::test]
+async fn a_receipt_lost_with_the_connection_is_sent_again() {
+    let computer = Computer::dropping(&[("API_KEY", "file:key")], 2).await;
+    let request = computer.requests().await.remove(0);
+    let receipt = computer.deliver(&request, |_| {}).await;
+    assert_eq!(receipt["status"], "written");
+    let prompts = computer.prompts;
+    let (told, more) = tokio::task::spawn_blocking(move || {
+        let told = prompts.recv_timeout(Duration::from_secs(30)).unwrap();
+        (
+            told,
+            prompts.recv_timeout(Duration::from_millis(200)).is_ok(),
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(told, receipt["summary"]);
+    assert!(!more, "the receipt came twice");
 }
 
 #[tokio::test]
