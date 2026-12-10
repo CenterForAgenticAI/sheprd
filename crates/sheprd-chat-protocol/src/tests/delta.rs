@@ -130,3 +130,38 @@ fn apply_delta_rejects_invalid_deltas_atomically() {
     ));
     assert_eq!(transcript, before, "failed apply_delta must be atomic");
 }
+
+#[test]
+fn apply_delta_on_slim_tail_skips_below_window_entries_and_preserves_truncated() {
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![user(10, "window start"), agent(11, "partial")];
+    transcript.truncated = true;
+
+    let mut meta = transcript.meta();
+    // Server still holds earlier entries in memory, so server meta says not truncated.
+    meta.truncated = false;
+    let delta = DeltaSnapshot {
+        cursor: Cursor {
+            epoch: Cursor::new_epoch().epoch,
+            seq: 400,
+        },
+        base_seq: 100,
+        truncated_before: None,
+        entries: vec![
+            tool(3, ToolStatus::Completed),
+            agent(11, "finished"),
+            agent(12, "follow-up"),
+        ],
+        meta,
+    };
+    transcript.apply_delta(&delta, false).unwrap();
+
+    let ids: Vec<u64> = transcript.entries.iter().map(|entry| entry.id.0).collect();
+    assert_eq!(ids, vec![10, 11, 12]);
+    assert_eq!(transcript.entries[1].kind.text(), Some("finished"));
+    assert_eq!(transcript.entries[2].kind.text(), Some("follow-up"));
+    assert!(
+        transcript.truncated,
+        "slim-tail truncation flag must survive DeltaSnapshot"
+    );
+}

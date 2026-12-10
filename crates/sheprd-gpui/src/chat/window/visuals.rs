@@ -166,6 +166,9 @@ impl SheprdWindow {
             return;
         };
         if !pane.prepared.visuals.finish(id, ticket, drawn) {
+            // A local blob cache miss does not alter the placeholder yet, but
+            // immediately queues a `Command::LoadMedia` fetch if connected.
+            pane.flush_media_requests();
             return;
         }
         // The row's height changed with what it now draws.

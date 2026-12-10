@@ -9,6 +9,7 @@ mod diagrams;
 mod history;
 mod input;
 mod launcher;
+mod media;
 mod origin_pull;
 mod remeasure;
 mod retry;
@@ -578,6 +579,8 @@ impl ChatPane {
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
+        changed |= self.apply_received_media();
+        self.flush_media_requests();
         if shown {
             self.load_outline();
             if changed || caught_up {

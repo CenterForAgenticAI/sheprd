@@ -58,6 +58,7 @@ mod ia;
 mod imessage;
 mod jump;
 mod layouts;
+mod lazy_media;
 mod link;
 mod list;
 mod loading;
@@ -318,6 +319,8 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
         drafts: false,
         auth: false,
+        initial_tail: super::link::INITIAL_TAIL,
+        lazy_media: true,
         viewed: false,
     }
 }

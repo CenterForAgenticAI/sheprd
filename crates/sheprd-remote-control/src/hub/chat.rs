@@ -453,6 +453,8 @@ impl Chat {
             version: VERSION,
             drafts: true,
             auth: true,
+            initial_tail: 0,
+            lazy_media: false,
             viewed: true,
         };
         if thread::Builder::new()
@@ -533,7 +535,9 @@ impl Chat {
                 self.publish(Event::Change { change, cursor }, all);
                 true
             }
-            ServerMessage::History { .. } | ServerMessage::Outline { .. } => false,
+            ServerMessage::History { .. }
+            | ServerMessage::Media { .. }
+            | ServerMessage::Outline { .. } => false,
             ServerMessage::Ack { id, rejected } => {
                 if let Some(sender) = lock(&self.acks).remove(&id) {
                     let _ = sender.send(rejected);

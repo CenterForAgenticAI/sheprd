@@ -20,6 +20,8 @@ fn image_entry(id: u64, size: usize) -> Entry {
             image: Image {
                 data: "a".repeat(size),
                 kind: ImageType::Png,
+                id: None,
+                byte_len: None,
             },
         },
     }

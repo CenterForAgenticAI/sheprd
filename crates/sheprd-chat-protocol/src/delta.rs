@@ -250,13 +250,23 @@ impl Transcript {
             panel.validate()?;
         }
 
+        let was_truncated = self.truncated;
         if !preserve_history && let Some(before) = delta.truncated_before {
             let keep = self.entries.partition_point(|entry| entry.id < before);
             if keep > 0 {
                 self.entries.drain(..keep);
             }
         }
+        // A truncated or slim-tail client holds a contiguous suffix starting at
+        // `window_floor`. Skip mutations strictly older than that floor so a
+        // compacted older entry cannot punch a gap ahead of the loaded window.
+        let window_floor = was_truncated
+            .then(|| self.entries.first().map(|entry| entry.id))
+            .flatten();
         for entry in &delta.entries {
+            if window_floor.is_some_and(|floor| entry.id < floor) {
+                continue;
+            }
             if self.entries.last().is_some_and(|last| entry.id > last.id) {
                 self.entries.push(entry.clone());
             } else {
@@ -269,13 +279,9 @@ impl Transcript {
                 }
             }
         }
-        let was_truncated = self.truncated;
         self.apply_meta(delta.meta.clone());
-        if delta.truncated_before.is_some() {
+        if delta.truncated_before.is_some() || was_truncated {
             self.truncated = true;
-        }
-        if preserve_history {
-            self.truncated |= was_truncated;
         }
         Ok(())
     }

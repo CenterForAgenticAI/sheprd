@@ -7,7 +7,10 @@ use sheprd_chat_protocol::{
     Change, Cursor, DeltaSnapshot, EntryId, ServerMessage, Transcript, VERSION,
 };
 
-use super::{Attach, CATCH_UP, Session, Subscriber, Update};
+use super::{
+    Attach, CATCH_UP, Session, Subscriber, Update,
+    media::{MediaBudget, change_has_image, tail_snapshot},
+};
 
 /// Tracks the last `seq` at which each live transcript entry was created or
 /// modified, plus the newest truncation boundary in the current epoch.
@@ -70,6 +73,7 @@ impl EntrySeqs {
 impl<R: FnMut(Update)> Session<R> {
     pub(super) fn attach(&mut self, attach: Attach) {
         let Attach {
+            caps,
             conn,
             delta,
             local,
@@ -84,53 +88,83 @@ impl<R: FnMut(Update)> Session<R> {
         if outbox.try_send(welcome).is_err() {
             return;
         }
+        let mut floor = None;
         let sent = match since {
             Some(since) if since.epoch == self.epoch && since.seq <= self.seq => {
                 let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
                 if since.seq + 1 >= first && self.seq - since.seq <= CATCH_UP {
-                    self.log
-                        .iter()
-                        .filter(|(seq, _)| *seq > since.seq)
-                        .all(|(seq, change)| {
-                            outbox
-                                .try_send(ServerMessage::Change {
-                                    change: change.clone(),
-                                    cursor: Cursor {
-                                        epoch: self.epoch,
-                                        seq: *seq,
-                                    },
-                                })
-                                .is_ok()
-                        })
+                    let mut ok = true;
+                    for (seq, change) in self.log.iter().filter(|(seq, _)| *seq > since.seq) {
+                        let mut change = change.clone();
+                        if caps.lazy_media && change_has_image(&change) {
+                            self.media.strip_change(&mut change);
+                        }
+                        if outbox
+                            .try_send(ServerMessage::Change {
+                                change,
+                                cursor: Cursor {
+                                    epoch: self.epoch,
+                                    seq: *seq,
+                                },
+                            })
+                            .is_err()
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    ok
                 } else if delta {
-                    let delta = self
-                        .entry_seqs
-                        .delta(&self.transcript, self.cursor(), since.seq);
+                    let mut delta =
+                        self.entry_seqs
+                            .delta(&self.transcript, self.cursor(), since.seq);
+                    if caps.lazy_media {
+                        self.media.strip_entries(&mut delta.entries);
+                    }
                     outbox
                         .try_send(ServerMessage::DeltaSnapshot(Box::new(delta)))
                         .is_ok()
                 } else {
+                    // On a same-epoch reconnect fallback to `Snapshot`, send the
+                    // full in-memory transcript with `floor = None` so any live
+                    // entries the client already paged in are refreshed and keep
+                    // receiving live `Replace`/`Append` updates.
+                    let mut snapshot = self.transcript.clone();
+                    if caps.lazy_media {
+                        self.media.strip_transcript(&mut snapshot);
+                    }
                     outbox
                         .try_send(ServerMessage::Snapshot {
                             cursor: self.cursor(),
-                            transcript: Box::new(self.transcript.clone()),
+                            transcript: Box::new(snapshot),
                         })
                         .is_ok()
                 }
             }
-            _ => outbox
-                .try_send(ServerMessage::Snapshot {
-                    cursor: self.cursor(),
-                    transcript: Box::new(self.transcript.clone()),
-                })
-                .is_ok(),
+            _ => {
+                let (mut snapshot, sliced_floor) =
+                    tail_snapshot(&self.transcript, caps.initial_tail);
+                floor = sliced_floor;
+                if caps.lazy_media {
+                    self.media.strip_transcript(&mut snapshot);
+                }
+                outbox
+                    .try_send(ServerMessage::Snapshot {
+                        cursor: self.cursor(),
+                        transcript: Box::new(snapshot),
+                    })
+                    .is_ok()
+            }
         };
         if !sent {
             return;
         }
         self.subscribers.push(Subscriber {
+            caps,
             conn,
+            floor,
             local,
+            media_budget: MediaBudget::default(),
             outbox,
         });
         if !local {

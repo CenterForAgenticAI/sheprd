@@ -32,6 +32,7 @@ mod history_pagination;
 mod hook_steering;
 mod kept;
 mod known;
+mod lazy_media;
 mod library;
 mod linked_pictures;
 mod media;
@@ -202,7 +203,17 @@ impl Harness {
         local: bool,
         since: Option<Cursor>,
     ) -> Receiver<ServerMessage> {
-        self.subscribe_with_delta(conn, local, since, false)
+        self.subscribe_with_caps_and_delta(conn, local, since, ClientCaps::default(), false)
+    }
+
+    fn subscribe_with(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        caps: ClientCaps,
+    ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, caps, false)
     }
 
     fn subscribe_with_delta(
@@ -212,8 +223,20 @@ impl Harness {
         since: Option<Cursor>,
         delta: bool,
     ) -> Receiver<ServerMessage> {
+        self.subscribe_with_caps_and_delta(conn, local, since, ClientCaps::default(), delta)
+    }
+
+    fn subscribe_with_caps_and_delta(
+        &mut self,
+        conn: u64,
+        local: bool,
+        since: Option<Cursor>,
+        caps: ClientCaps,
+        delta: bool,
+    ) -> Receiver<ServerMessage> {
         let (outbox, receiver) = bounded(64);
         self.input(Input::Attach(Attach {
+            caps,
             conn: ConnId(conn),
             delta,
             local,
