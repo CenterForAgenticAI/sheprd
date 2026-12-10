@@ -55,7 +55,7 @@ fun SheprdButton(
             Text(text, maxLines = 1)
         }
     }
-    val tall = modifier.sizeIn(minHeight = Tokens.Size.tapTarget)
+    val tall = modifier.sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
     when (role) {
         ButtonRole.PROMINENT -> Button(
             onClick = onClick,
@@ -86,7 +86,7 @@ fun SheprdButton(
 /**
  * A round icon button: `Tokens.Size.iconCircle` across with a
  * `Tokens.Icon.md` glyph, inside a touch target of at least
- * `Tokens.Size.tapTarget`. Prominent fills it with the primary color.
+ * `Tokens.Size.tapTargetAndroid`. Prominent fills it with the primary color.
  */
 @Composable
 fun IconCircleButton(
@@ -106,7 +106,7 @@ fun IconCircleButton(
     // The outer box reserves the tap target's room; the clickable circle
     // carries the name, so TalkBack reads one named button. A clickable
     // Material Surface already widens its touch area to the minimum.
-    Box(modifier = modifier.size(Tokens.Size.tapTarget), contentAlignment = Alignment.Center) {
+    Box(modifier = modifier.size(Tokens.Size.tapTargetAndroid), contentAlignment = Alignment.Center) {
         Surface(
             onClick = onClick,
             enabled = enabled,

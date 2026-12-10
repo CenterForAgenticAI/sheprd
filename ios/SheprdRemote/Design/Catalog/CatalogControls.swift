@@ -36,7 +36,7 @@ struct CatalogControls: View {
                         } label: {
                             Pill(text: name, color: .accentColor, look: filters.contains(name) ? .filled : .neutral,
                                  symbol: filters.contains(name) ? "checkmark" : nil)
-                                .frame(minHeight: Tokens.Size.tapTarget)
+                                .frame(minHeight: Tokens.Size.tapTargetIOS)
                         }
                         .buttonStyle(.plain)
                     }

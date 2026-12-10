@@ -17,8 +17,9 @@ use std::{
 };
 
 /// Chats kept resting at once, beyond the attached ones. Each holds a
-/// transcript its program bounds, and no connection or thread.
-pub(super) const MAX_RESTING: usize = 16;
+/// transcript its program bounds, and no connection or thread. Sized to hold
+/// active chats across multiple hosts so host switching stays instant.
+pub(super) const MAX_RESTING: usize = 64;
 /// Panes remembered as seen. Well above the chats a window attaches, so the
 /// order holds however many the person moves between.
 const MAX_SEEN: usize = 64;
@@ -76,6 +77,11 @@ impl Resting {
             .iter()
             .any(|(pane, _)| pane.target.pane_id == pane_id)
     }
+
+    #[cfg(test)]
+    pub(super) fn contains_target(&self, target: &Target) -> bool {
+        self.panes.iter().any(|(pane, _)| pane.target == *target)
+    }
 }
 
 /// Outcome of offering a detached pane to [`Resting`].
@@ -114,6 +120,7 @@ impl super::Chats {
             self.flushed_shortcut_uses
                 .append(&mut pane.pending_shortcut_uses);
             if known.contains(&pane.target) {
+                self.queue_cache_write_for(&mut pane);
                 let aside = self.set_aside(pane, now);
                 if aside.rested {
                     rested += 1;
@@ -185,6 +192,11 @@ impl super::Chats {
         self.resting.contains(pane_id)
     }
 
+    #[cfg(test)]
+    pub(crate) fn resting_target(&self, target: &Target) -> bool {
+        self.resting.contains_target(target)
+    }
+
     pub(super) fn revive(&mut self, target: Target, now: Instant) -> ChatPane {
         if let Some((pane, rested)) = self.resting.take(&target, now) {
             // Layout, width, and code settings may have changed meanwhile;
@@ -207,6 +219,7 @@ impl super::Chats {
         if let Some(files) = self.parked.remove(&pane.target) {
             pane.attachments = files;
         }
+        self.maybe_mark_cache_pending(&mut pane, now);
         pane
     }
 }
@@ -221,6 +234,9 @@ impl ChatPane {
         self.retry_at = None;
         self.failures = 0;
         self.dialed = None;
+        self.loading_since = None;
+        self.loading_shown = false;
+        self.syncing = true;
         self.menu = None;
         self.menu_search = None;
         self.shortcuts.set(false, crate::motion::now(), false);
