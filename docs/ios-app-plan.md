@@ -795,7 +795,11 @@ field order:
   [suggested next message](rich-chat.md#suggested-next-message)
   (`::next Commit and open a PR`), and only under excerpt privacy, as that
   text. The phone offers it as an action that sends it to the chat as a
-  prompt; `body` never holds the `::next` line.
+  prompt; `body` never holds the `::next` line. `more` holds the reply's
+  other suggestions, at most two, in order; with any, the extension
+  registers a per-push category `finished.nexts.<digest>` with one action
+  per suggestion, titled with its text. `more` is left out when empty and
+  dropped before `next` when the payload does not fit.
 - The privacy setting decides what `body` quotes.
 - `body` is shortened, ending in `…`, until the whole payload fits 4 KB;
   `next`, then `pr`, are dropped before the push fails to fit.

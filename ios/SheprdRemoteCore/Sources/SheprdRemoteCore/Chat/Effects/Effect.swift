@@ -107,9 +107,12 @@ public struct AgentMessage: Hashable, Sendable {
     public var parts: [Part]
     /// The first screen effect the message asks for; later ones are dropped.
     public var screen: ScreenEffect?
-    /// The message the agent suggests the person send next: the last
-    /// `::next` line's with text (`NextDirective`).
-    public var next: String?
+    /// The messages the agent suggests the person send next, best first:
+    /// the first `NextDirective.maxOffered` distinct `::next` lines' with text.
+    public var nextSteps: [String]
+
+    /// The main suggestion, the first.
+    public var next: String? { nextSteps.first }
 
     /// All persistent interactions parsed from this message, in order.
     public var interactions: [AgentInteraction] {
@@ -141,10 +144,10 @@ public struct AgentMessage: Hashable, Sendable {
     /// Bubbles per message; later ones show their Markdown without effect.
     public static let maxBubbles = 8
 
-    public init(parts: [Part], screen: ScreenEffect? = nil, next: String? = nil) {
+    public init(parts: [Part], screen: ScreenEffect? = nil, nextSteps: [String] = []) {
         self.parts = parts
         self.screen = screen
-        self.next = next
+        self.nextSteps = nextSteps
     }
 
     /// How many bubbles play in the message.
@@ -220,7 +223,7 @@ public struct AgentMessage: Hashable, Sendable {
                 fence = open
                 markdown.append(line)
             } else if let next = NextDirective(line: line) {
-                message.next = next.text ?? message.next
+                NextDirective.offer(next.text, to: &message.nextSteps)
             } else if case let .screen(effect) = ChatDirective(line: line) {
                 message.screen = message.screen ?? effect
             } else if let cue = InteractionCue(line: line) {
@@ -238,7 +241,7 @@ public struct AgentMessage: Hashable, Sendable {
                     } else if ChatDirective.closes(line) {
                         break
                     } else if let next = NextDirective(line: line) {
-                        message.next = next.text ?? message.next
+                        NextDirective.offer(next.text, to: &message.nextSteps)
                         continue
                     } else {
                         code = OpenFence(opening: line)
@@ -268,7 +271,7 @@ public struct AgentMessage: Hashable, Sendable {
                         message.screen = message.screen ?? screen
                         continue
                     } else if let next = NextDirective(line: line) {
-                        message.next = next.text ?? message.next
+                        NextDirective.offer(next.text, to: &message.nextSteps)
                         continue
                     } else {
                         code = OpenFence(opening: line)

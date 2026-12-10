@@ -590,14 +590,17 @@ sealed class MarkdownBlock {
 }
 
 /**
- * Parsed agent reply with effects, interactions, cues, and Markdown blocks. [next] is the
- * agent's suggested next message from its hidden `::next` line ([NextStep]).
+ * Parsed agent reply with effects, interactions, cues, and Markdown blocks. [nextSteps] are
+ * the agent's suggested next messages from its hidden `::next` lines ([NextStep]), best first.
  */
 data class AgentMessage(
     val parts: List<Part>,
     val screen: ScreenEffect? = null,
-    val next: String? = null,
+    val nextSteps: List<String> = emptyList(),
 ) {
+    /** The main suggested next message: the first `::next` line's. */
+    val next: String? get() = nextSteps.firstOrNull()
+
     sealed class Part {
         data class Markdown(val blocks: List<MarkdownBlock>) : Part()
         data class Bubble(val effect: BubbleEffect, val blocks: List<MarkdownBlock>) : Part()
@@ -645,16 +648,16 @@ data class AgentMessage(
             val lines = text.split("\n").map { it.removeSuffix("\r") }
             val parts = mutableListOf<Part>()
             var screen: ScreenEffect? = null
-            var next: String? = null
+            val next = mutableListOf<String>()
             val md = mutableListOf<String>()
             var fence: Pair<Char, Int>? = null
             var bubbles = 0
             var i = 0
 
-            // A `::next` line is never shown; the last one with a suggestion wins.
+            // A `::next` line is never shown; the first few distinct suggestions are offered.
             fun hidesNext(line: String): Boolean {
                 val suggestion = NextStep.fromLine(line) ?: return false
-                if (suggestion.isNotEmpty()) next = suggestion
+                NextStep.offer(next, suggestion)
                 return true
             }
 

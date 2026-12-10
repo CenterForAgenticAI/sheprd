@@ -62,6 +62,10 @@ struct CatalogControls: View {
             }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepCard(
+                    texts: ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"],
+                    send: { _ in }, edit: { _ in }, dismiss: {}
+                )
             }
         }
         .searchable(text: $query, prompt: "Workspaces, chats, terminals")

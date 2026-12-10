@@ -5,7 +5,7 @@
 
 use sheprd_chat_protocol::{
     directive::{self, Directive, Interaction},
-    next_step::{next_line, offered},
+    next_step::{self, next_line},
 };
 
 /// Block directives that ask for urgent/time-sensitive attention on a phone.
@@ -17,16 +17,15 @@ const URGENT_BLOCKS: &[Interaction] = &[
     Interaction::Urgent,
 ];
 
-/// The agent's suggested next message (`::next Commit and open a PR`): the
-/// last `::next` line outside code that can be offered
-/// ([`sheprd_chat_protocol::next_step`]). An empty or too long one suggests
-/// nothing.
-pub(crate) fn next_step(text: &str) -> Option<String> {
-    prose(text)
-        .filter(|(_, prose)| *prose)
-        .filter_map(|(line, _)| next_line(line).and_then(offered))
-        .last()
-        .map(str::to_owned)
+/// The agent's suggested next messages (`::next Commit and open a PR`),
+/// main first: its `::next` lines outside code, as
+/// [`sheprd_chat_protocol::next_step::collect`] keeps them.
+pub(crate) fn next_steps(text: &str) -> Vec<String> {
+    next_step::collect(
+        prose(text)
+            .filter(|(_, prose)| *prose)
+            .filter_map(|(line, _)| next_line(line)),
+    )
 }
 
 /// `text` without its `::next` lines outside code, for a client that shows

@@ -612,19 +612,19 @@ fun ChatScreen(
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null) {
-                        NextStepPill(
-                            text = shownNext.text,
-                            onSend = {
+                        NextStepSuggestions(
+                            suggestions = shownNext.suggestions,
+                            onSend = { text ->
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
                                 }
-                                submit(shownNext.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                                submit(text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
                             },
-                            onEdit = {
-                                draft = shownNext.text
+                            onEdit = { text ->
+                                draft = text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },

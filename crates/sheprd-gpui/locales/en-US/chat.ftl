@@ -84,6 +84,9 @@ chat-composer-closed = The agent cannot take prompts
 chat-composer-restart = { $agent } exited — send a prompt to start it again
 chat-read-only-hint = Continue this conversation in its terminal.
 chat-reply-in-terminal = Reply in terminal
+# The agent's suggested next messages, as chips above the composer.
+chat-next-label = Next
+chat-next-hint = ⌥-click to edit
 # Files copying to an SSH host before the prompt is sent. $host is its name.
 chat-copying-files = { $count ->
     [one] Copying a file to { $host }…

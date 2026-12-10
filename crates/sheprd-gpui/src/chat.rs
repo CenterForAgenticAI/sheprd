@@ -33,6 +33,7 @@ mod harnesses;
 mod link;
 mod list;
 pub(crate) mod modes;
+pub(crate) mod next_steps;
 #[cfg(feature = "mockup")]
 pub(crate) mod notes;
 pub(crate) mod page;
@@ -255,7 +256,11 @@ impl Target {
         } else {
             Via::Remote
         };
-        Origin::new(Device::Desktop, via)
+        // The chat offers the agent's `::next` suggestions as chips.
+        Origin {
+            suggests: true,
+            ..Origin::new(Device::Desktop, via)
+        }
     }
 }
 
