@@ -129,6 +129,9 @@ final class AppModel {
     var nextAgents: [PaneKey: NextAgent] = [:]
     /// Sends each chat's agent picks in order (`AgentPicks`).
     @ObservationIgnored let agentPicks = AgentPicks()
+    /// When the workspace `ownRecentWorkspace` tells of was asked for: one
+    /// asked for earlier that takes longer to make does not replace it.
+    @ObservationIgnored var ownRecentAsked = Date.distantPast
     /// What new chats start with, by agent name, kept across launches.
     private(set) var startChoices = AppModel.savedStartChoices() {
         didSet {

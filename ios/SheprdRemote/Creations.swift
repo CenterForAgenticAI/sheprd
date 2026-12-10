@@ -50,14 +50,17 @@ extension AppModel {
     /// here, so the next can be asked for at once; if it fails, the one
     /// before it stands.
     var recentWorkspace: RecentWorkspace.Made? {
-        creations.last { $0.outcome == nil && $0.choices != nil }?.choices
+        creations.last { $0.outcome == nil && $0.choices != nil && $0.started > ownRecentAsked }?.choices
             ?? RecentWorkspace.latest(local: ownRecentWorkspace, homes: fleet.machines.map { ($0.id, $0.home) })
     }
 
     /// Keeps what a workspace was just made with, and tells its computer, whose
     /// home tells the person's other phones. One too old to answers 404,
-    /// and this phone alone remembers.
-    func remember(_ made: RecentWorkspace.Made) {
+    /// and this phone alone remembers. `asked` is when Create was tapped:
+    /// of several made at once, the last asked for stands.
+    func remember(_ made: RecentWorkspace.Made, asked: Date) {
+        guard asked > ownRecentAsked else { return }
+        ownRecentAsked = asked
         var made = made
         made.workspace.updatedMs = UInt64(max(Date.now.timeIntervalSince1970, 0) * 1000)
         ownRecentWorkspace = made
@@ -190,7 +193,7 @@ extension AppModel {
     /// otherwise the toast offers it for a while.
     private func finish(_ id: PendingCreation.ID, _ created: Created) {
         guard let item = creations.first(where: { $0.id == id }) else { return }
-        if let choices = item.choices { remember(choices) }
+        if let choices = item.choices { remember(choices, asked: item.started) }
         guard !item.closed else { return dismissCreation(id) }
         if navigations == item.navigations {
             dismissCreation(id)

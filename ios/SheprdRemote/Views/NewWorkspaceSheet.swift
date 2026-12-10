@@ -26,7 +26,7 @@ struct NewWorkspaceSheet: View {
     /// one meanwhile does not change the form under the person.
     @State private var recent: RecentWorkspace.Made?
     /// The last workspace's start, until the folder's repository says
-    /// whether it offers that.
+    /// whether it offers that, or the person chooses one.
     @State private var recentStart: WorkspaceStart.Kind?
     /// The last workspace's choices were put in the form, which reappears
     /// after each list it pushes.
@@ -181,7 +181,7 @@ struct NewWorkspaceSheet: View {
                 }
             }
             .disabled(options == nil)
-            Picker("Start from", selection: $start.animation()) {
+            Picker("Start from", selection: startChoice.animation()) {
                 ForEach(offered, id: \.self) { kind in
                     Label(kind.title, systemImage: kind.symbol).tag(kind)
                 }
@@ -206,6 +206,8 @@ struct NewWorkspaceSheet: View {
             EmptyView()
         case .newBranch:
             TextField("Branch", text: $branch)
+                // Typing one settles on a new branch.
+                .onChange(of: branch) { recentStart = nil }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .font(.body.monospaced())
         case .branch:
@@ -271,6 +273,17 @@ struct NewWorkspaceSheet: View {
     private var leastBusyName: String {
         guard automatic, let machine = model.fleet.machines.first(where: { $0.id == device }) else { return "Least busy" }
         return "Least busy: \(model.displayName(machine.computer))"
+    }
+
+    /// The picker's selection: a start the person chose is not replaced by
+    /// the last workspace's once the sources are read.
+    private var startChoice: Binding<WorkspaceStart.Kind> {
+        Binding {
+            start
+        } set: { choice in
+            recentStart = nil
+            start = choice
+        }
     }
 
     /// The picker's selection: a computer, or nil for the least busy one.
@@ -377,8 +390,7 @@ struct NewWorkspaceSheet: View {
             sourcesKnown = true
         }
         sourcesFrom = sourcesKey
-        // Only where the person has not chosen another start meanwhile.
-        if let recentStart, start == .newBranch { start = recentStart }
+        if let recentStart { start = recentStart }
         recentStart = nil
         if !offered.contains(start) { start = .newBranch }
         if !sourcesKnown { opens = .chat }
@@ -406,7 +418,8 @@ struct NewWorkspaceSheet: View {
             updatedMs: UInt64(max(Date.now.timeIntervalSince1970, 0) * 1000)
         ))
         problem = nil
-        creatingSince = .now
+        let asked = Date.now
+        creatingSince = asked
         Task {
             defer { creatingSince = nil }
             do {
@@ -419,7 +432,7 @@ struct NewWorkspaceSheet: View {
                 let created = try await model.fleet.call(device) { client, token in
                     try await client.createWorkspace(request, bearer: token)
                 }
-                model.remember(choices)
+                model.remember(choices, asked: asked)
                 dismiss()
                 if request.opens == .shell {
                     if let pane = created.pane {
