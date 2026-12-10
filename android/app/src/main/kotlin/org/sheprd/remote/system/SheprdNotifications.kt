@@ -31,7 +31,7 @@ import org.sheprd.remote.data.UserSettings
  * - High-priority Question alerts with inline Permission Answer buttons (never `allow_always` from lock screen)
  * - Direct Reply via `RemoteInput` for finished turns, and the agent's suggested next message
  * - Ongoing Live Progress notifications mirroring iOS Live Activities in all 5 styles
- *   (Private, Minimal, Standard, Complete, Geek)
+ *   (Private, Minimal, Standard, Complete, Geek), promoted to Live Updates on Android 16
  */
 object SheprdNotifications {
     const val CHANNEL_QUESTIONS = "sheprd_questions"
@@ -138,6 +138,11 @@ object SheprdNotifications {
         if (focus.working) {
             val pct = focus.chat.summary?.usagePercent
             builder.setProgress(100, pct ?: 0, pct == null)
+            // Android 16 Live Update: a status bar chip, the top of the shade, and the lock
+            // screen, like an iOS Live Activity. Older versions ignore both calls.
+            builder
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText(liveUpdateChipText(state.chatItems.count { it.working }))
         }
 
         // Inline answer buttons for waiting questions (never `allow_always` from notification)
