@@ -2,7 +2,7 @@ use super::*;
 use sheprd_client::HostKeys;
 
 fn host_keys(view: &SheprdWindow) -> HostKeys {
-    view.menu.device_setup.as_ref().unwrap().host_keys
+    view.menu.add.device_setup.as_ref().unwrap().host_keys
 }
 
 #[gpui::test]

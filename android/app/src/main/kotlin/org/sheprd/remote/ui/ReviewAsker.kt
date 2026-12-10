@@ -66,7 +66,7 @@ internal fun closedChats(before: List<DetailEntry>, after: List<DetailEntry>): L
 /** Nothing is open over Home. */
 internal val RootNavigation.restsOnHome: Boolean
     get() = tab == RootTab.HOME && entries.isEmpty() && !showPair && !showDeployServer && !showVoice &&
-        newWorkspaceTarget == null && newProjectDevice == null
+        !showAccount && newWorkspaceTarget == null && newProjectDevice == null
 
 /**
  * Asks Google Play for its rating prompt when someone who uses Sheprd often comes

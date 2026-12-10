@@ -47,6 +47,10 @@ class ReviewAskerTests {
         nav.showVoice = true
         assertFalse(nav.restsOnHome)
         nav.showVoice = false
+        nav.openAccount()
+        assertFalse(nav.restsOnHome)
+        nav.closeAccount()
+        assertTrue(nav.restsOnHome)
         nav.selectTab(RootTab.SETTINGS)
         assertFalse(nav.restsOnHome)
     }

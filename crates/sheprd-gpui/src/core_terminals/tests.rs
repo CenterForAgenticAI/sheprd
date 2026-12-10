@@ -56,6 +56,7 @@ mod screen;
 mod selection;
 mod settings;
 mod shared_names;
+mod shortcuts;
 mod shown_checkout;
 mod slide;
 mod split_shown;

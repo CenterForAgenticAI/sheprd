@@ -656,14 +656,14 @@ impl SheprdWindow {
             // Window chrome only, so it runs while the daemon is still away.
             Command::ToggleStatusBar => {
                 self.status_bar_visible = !self.status_bar_visible;
-                window.focus(&self.focus, cx);
+                self.return_keyboard(window, cx);
                 cx.notify();
                 return;
             }
             Command::ToggleMenuBar => {
                 if crate::menus::IN_WINDOW {
                     self.menu_bar_visible = !self.menu_bar_visible;
-                    window.focus(&self.focus, cx);
+                    self.return_keyboard(window, cx);
                     cx.notify();
                 }
                 return;
@@ -871,9 +871,22 @@ impl SheprdWindow {
                 handle.request(boot, method, params)
             });
             self.discard_composition(cx);
+            window.focus(&self.focus, cx);
+        } else {
+            self.return_keyboard(window, cx);
         }
-        window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Gives the keyboard back to Herdr 1's terminal after a command that
+    /// left Herdr 1 alone, unless a herdr-core pane holds it. Nothing draws
+    /// the window's own focus over a Herdr 2 tab, so moving it there left no
+    /// drawn element focused and every shortcut and menu command
+    /// unavailable (#1528).
+    fn return_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.core_terminals.focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
     }
 
     /// Focuses the workspace or agent a sidebar step lands on, selecting its
