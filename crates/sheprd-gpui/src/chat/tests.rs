@@ -45,6 +45,7 @@ mod effects;
 mod embeds;
 mod empty;
 mod en_xa;
+mod fast_attach;
 mod feature;
 mod file_links;
 mod focus_landing;

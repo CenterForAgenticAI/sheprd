@@ -26,6 +26,7 @@ struct ChatScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
+    @Environment(\.stackPush) private var stackPush
 
     init(key: PaneKey, title: String) {
         self.key = key
@@ -39,12 +40,12 @@ struct ChatScreen: View {
         observer.terminal.map { .term(key, title: $0.terminal.label) }
     }
 
-    /// The active Sheprd VM bound to this chat (or its workspace), if any.
+    /// The active Sheprd VM, remote host display, or Android device bound to this chat.
     private var activeMachine: Home.Machine? {
         model.fleet.machines
             .first { $0.id == key.device }?
             .home?
-            .machine(forPane: key.pane, workspace: observer.workspacePill?.id)
+            .liveTarget(forPane: key.pane, workspace: observer.workspacePill?.id)
     }
 
     /// The phone's stay near the chat's computer (presence); `nil` away.
@@ -288,10 +289,18 @@ struct ChatScreen: View {
             }
             .accessibilityLabel("Go to \(workspace.label)")
         case .push:
-            NavigationLink(value: Route.workspace(workspaceKey)) {
-                spacePillLabel(workspace)
+            if let stackPush {
+                // Back to the workspace when it is on the path below.
+                Button { stackPush.push(.workspace(workspaceKey)) } label: {
+                    spacePillLabel(workspace)
+                }
+                .accessibilityLabel("Go to \(workspace.label)")
+            } else {
+                NavigationLink(value: Route.workspace(workspaceKey)) {
+                    spacePillLabel(workspace)
+                }
+                .accessibilityLabel("Go to \(workspace.label)")
             }
-            .accessibilityLabel("Go to \(workspace.label)")
         }
     }
 

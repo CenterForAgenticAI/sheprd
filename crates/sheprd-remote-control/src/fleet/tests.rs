@@ -36,6 +36,8 @@ mod bluetooth;
 #[cfg(unix)]
 mod catch_up;
 #[cfg(unix)]
+mod checkpoint;
+#[cfg(unix)]
 mod earlier_shapes;
 #[cfg(unix)]
 mod flood;
@@ -94,6 +96,8 @@ mod sessions;
 mod settling;
 #[cfg(unix)]
 mod shared_records;
+#[cfg(unix)]
+mod spread;
 #[cfg(unix)]
 mod startup;
 #[cfg(unix)]

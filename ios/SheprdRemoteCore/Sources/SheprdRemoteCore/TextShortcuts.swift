@@ -67,13 +67,13 @@ public struct TextShortcuts: Codable, Hashable, Sendable {
     /// its use count rises by one. Under `.mostUsed`, it moves ahead of
     /// shortcuts in the same pin group used no more often (recent use breaks
     /// ties); under `.manual`, order is preserved. Returns `nil` when no
-    /// shortcut has `id`.
+    /// shortcut has `id`, or it is reserved (`TextShortcut.isReserved`).
     public static func recordingUse(
         of id: String,
         in shortcuts: [TextShortcut],
         sort: ShortcutSort = .mostUsed
     ) -> [TextShortcut]? {
-        guard let index = shortcuts.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let index = shortcuts.firstIndex(where: { $0.id == id }), !shortcuts[index].isReserved else { return nil }
         var next = shortcuts
         switch sort {
         case .manual:
@@ -94,13 +94,13 @@ public struct TextShortcuts: Codable, Hashable, Sendable {
 
     /// `shortcuts` with the pinned state of `id` flipped, placed at the top
     /// (pinned) or below pinned shortcuts (unpinned) according to `sort`.
-    /// Returns `nil` when no shortcut has `id`.
+    /// Returns `nil` when no shortcut has `id`, or it is reserved.
     public static func togglingPin(
         of id: String,
         in shortcuts: [TextShortcut],
         sort: ShortcutSort = .mostUsed
     ) -> [TextShortcut]? {
-        guard let index = shortcuts.firstIndex(where: { $0.id == id }) else { return nil }
+        guard let index = shortcuts.firstIndex(where: { $0.id == id }), !shortcuts[index].isReserved else { return nil }
         var next = shortcuts
         var item = next.remove(at: index)
         item.pinned.toggle()

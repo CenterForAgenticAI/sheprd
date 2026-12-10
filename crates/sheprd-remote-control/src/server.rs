@@ -203,6 +203,7 @@ pub async fn run(options: Options) -> Result<()> {
     let (pull_requests, _) = watch::channel(Arc::new(Default::default()));
     let (browser_tabs, _) = watch::channel(Arc::new(Default::default()));
     let (machines, _) = watch::channel(Arc::new(Default::default()));
+    let (displays, _) = watch::channel(Arc::new(Default::default()));
     let load_history = Arc::new(crate::load::history::Store::open(&options.state_dir));
     let load = crate::load::start(load_history.clone());
     // Kept even with no relay set, for ones another computer shares later.
@@ -267,6 +268,8 @@ pub async fn run(options: Options) -> Result<()> {
         browser_tabs,
         machines,
         machine_frames: Default::default(),
+        displays,
+        display_frames: Default::default(),
         push,
         launches: Default::default(),
         pushes: Default::default(),
@@ -332,7 +335,8 @@ pub async fn run(options: Options) -> Result<()> {
     }
     tokio::spawn(crate::fleet::grants::follow(state.clone()));
     if let Some(fleet) = state.fleet.clone() {
-        tokio::spawn(crate::fleet::removals::flood(fleet));
+        tokio::spawn(crate::fleet::removals::flood(fleet.clone()));
+        tokio::spawn(crate::fleet::spread::run(fleet));
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
     tokio::spawn(web::attention::keep(state.clone()));

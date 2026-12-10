@@ -6,6 +6,7 @@
 //!
 //! - [`remote`]: the halves run on another machine over SSH.
 //! - [`flows`]: syncing a machine, inviting a computer, sharing a host.
+//! - [`pace`]: how often, and how many at once, machines are synced.
 //! - [`join`]: while this computer is in no fleet, the fleets of the
 //!   computers it reaches, and joining one of them.
 //! - [`saved`]: each fleet host this computer may reach, kept as a saved
@@ -25,6 +26,7 @@ mod error;
 pub(crate) mod flows;
 pub(crate) mod join;
 pub(crate) mod joins;
+mod pace;
 pub(crate) mod plain;
 mod remote;
 pub(crate) mod restart;
@@ -39,7 +41,7 @@ use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{
     Request, Response,
     fleet::{
-        View,
+        HostKind, View,
         sync::{Answer, Ask},
     },
 };
@@ -48,12 +50,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How often a machine in the fleet is synced when nothing changed.
-const REFRESH: Duration = Duration::from_secs(600);
 /// How soon a machine that is in no fleet, or another, is asked again.
 const OUTSIDE: Duration = Duration::from_secs(3600);
-/// How soon a machine whose sync failed is tried again.
-const RETRY: Duration = Duration::from_secs(120);
 /// How often the view is read again while nothing asks for it.
 const VIEW: Duration = Duration::from_secs(60);
 /// How long a window's report counts.
@@ -94,6 +92,8 @@ pub(crate) struct Link {
     pub(crate) standing: Standing,
     /// The fleet it is a member of, while this computer is in none.
     pub(crate) offer: Option<join::Offer>,
+    /// Syncs in a row that could not ask it, which space its retries.
+    failures: u32,
 }
 
 /// What a machine said about the fleet.
@@ -136,6 +136,7 @@ impl Link {
         host: Option<String>,
     ) {
         self.running = false;
+        self.failures = 0;
         if host.is_some() {
             self.host = host;
         }
@@ -161,22 +162,48 @@ impl Link {
         };
     }
 
-    fn due(&self, mine: &[String], now: Instant) -> bool {
+    /// Keeps that a sync could not ask it: tried again after a wait that
+    /// doubles with each failure in a row ([`pace::backoff`]).
+    pub(super) fn fail(&mut self) {
+        self.running = false;
+        self.standing = Standing::Failed;
+        self.failures = self.failures.saturating_add(1);
+    }
+
+    /// Whether this computer's daemon keeps this member's log current
+    /// inside the relay tunnel (`tunneled`, its hosts) and Sheprd synced it
+    /// over SSH within [`OUTSIDE`]: Sheprd then leaves it alone.
+    fn left_to_daemon(&self, tunneled: &BTreeSet<&str>, now: Instant) -> bool {
+        self.standing == Standing::Member
+            && self
+                .host
+                .as_deref()
+                .is_some_and(|host| tunneled.contains(host))
+            && self
+                .last
+                .is_some_and(|last| now.duration_since(last) < OUTSIDE)
+    }
+
+    /// Whether `id`, this link's machine, is due given this computer's
+    /// heads `mine`, and why.
+    fn due(&self, id: &str, mine: &[String], now: Instant) -> Option<pace::Due> {
         if self.running {
-            return false;
+            return None;
         }
         let since = |wait| {
             self.last
                 .is_none_or(|last| now.duration_since(last) >= wait)
         };
+        let refresh = |wait| since(wait).then_some(pace::Due::Refresh);
         match self.standing {
-            Standing::Unknown => true,
-            Standing::Member | Standing::Agent => self.synced != mine || since(REFRESH),
+            Standing::Unknown => Some(pace::Due::Change),
+            Standing::Member | Standing::Agent => refresh(pace::refresh(id))
+                .or_else(|| (self.synced != mine).then_some(pace::Due::Change)),
             Standing::Outside | Standing::Elsewhere | Standing::NoDaemon | Standing::Unchecked => {
-                since(OUTSIDE)
+                refresh(OUTSIDE)
             }
-            Standing::Failed => since(RETRY),
-            Standing::Removed => false,
+            Standing::Failed => refresh(pace::backoff(id, self.failures)),
+            Standing::Removed => None,
         }
     }
 }
@@ -230,6 +257,9 @@ pub(crate) struct Fleet {
     expected: joins::Expected,
     /// Joins waiting for a person.
     joins: Vec<sheprd_remote_control::control::fleet::sync::Join>,
+    /// This computer's heads, and how many fleet computers were told of
+    /// them at once ([`pace::PUSH_FANOUT`]).
+    pushed: (Vec<String>, usize),
 }
 
 impl Global for Fleet {}
@@ -385,19 +415,46 @@ impl Fleet {
         };
         let mine = view.heads.clone();
         let fleet = view.fleet.clone();
+        // Fleet computers, whose Sheprd passes a change on.
+        let spreading: BTreeSet<&str> = view
+            .hosts
+            .iter()
+            .filter(|host| host.kind == HostKind::Member)
+            .map(|host| host.id.as_str())
+            .collect();
+        // Members this computer's daemon syncs inside the relay tunnel: left
+        // to it, but for an hourly check over SSH.
+        let tunneled: BTreeSet<&str> = view.tunneled.iter().map(String::as_str).collect();
         let holding = this.holding(now);
-        let due: Vec<(String, Machine, bool)> = this
+        let running = this.links.values().filter(|link| link.running).count();
+        let candidates: Vec<pace::Candidate<(String, Machine, bool)>> = this
             .reached(now)
             .into_iter()
-            .filter(|(id, _)| {
-                !this.acting.contains(id)
-                    && this.links.get(id).is_none_or(|link| link.due(&mine, now))
-            })
-            .map(|(id, machine)| {
+            .filter(|(id, _)| !this.acting.contains(id))
+            .filter_map(|(id, machine)| {
+                let link = this.links.get(&id);
+                if link.is_some_and(|link| link.left_to_daemon(&tunneled, now)) {
+                    return None;
+                }
+                let due = link.map_or(Some(pace::Due::Change), |link| link.due(&id, &mine, now))?;
+                let spreads = link
+                    .and_then(|link| link.host.as_deref())
+                    .is_some_and(|host| spreading.contains(host));
                 let approved = !holding && this.merge_approved(&machine.target, &fleet, now);
-                (id, machine, approved)
+                Some(pace::Candidate {
+                    item: (id, machine, approved),
+                    due,
+                    last: link.and_then(|link| link.last),
+                    spreads,
+                })
             })
             .collect();
+        let due = cx.update_global::<Self, _>(|this, _| {
+            if this.pushed.0 != mine {
+                this.pushed = (mine, 0);
+            }
+            pace::pick(candidates, running, &mut this.pushed.1)
+        });
         for (id, machine, auto_merge) in due {
             flows::sync(cx, id, machine, fleet.clone(), auto_merge);
         }

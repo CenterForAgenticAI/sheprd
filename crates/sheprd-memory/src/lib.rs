@@ -20,6 +20,7 @@ mod error;
 mod location;
 mod model;
 mod recall;
+pub mod recent;
 mod safety;
 mod store;
 #[cfg(test)]

@@ -1821,10 +1821,15 @@ change them.
   worker on that computer delivers it, as phones' relay keys are carried
   today (`host_relay`). A phone therefore carries operations between
   computers that cannot reach each other.
-- **When.** At once for every operation this member signs, removals
+- **When.** At once for every change to this member's log, removals
   before anything else; then whenever a host connects, and every 10
-  minutes. A failed peer is retried with backoff from 30 seconds to 1
-  hour, with jitter, one sync in flight per peer.
+  minutes, spread by up to a quarter per peer. A change goes at once to
+  at most 3 fleet computers, which pass it on when their Sheprd runs, and
+  to every Sheprd and plain host, which pass nothing on; a computer the
+  spread missed gets it at its refresh, and removals also travel between
+  daemons. At most 4 syncs run at once, first contacts and changes
+  first. A failed peer is retried with backoff from 30 seconds to 1
+  hour, with jitter, one sync in flight per peer (`fleet::pace`).
 - **Owed delivery.** Each member keeps the heads (or access digest) each
   host last reported. Settings > Fleet lists a host that has not heard of
   a removal: "build-01 has not received: laptop removed (last reached 12

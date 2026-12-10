@@ -146,7 +146,10 @@ impl SheprdWindow {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                cx.write_to_clipboard(ClipboardItem::new_string(command.into()));
+                crate::window::clipboard::write::write_item(
+                    ClipboardItem::new_string(command.into()),
+                    cx,
+                );
                 this.show_flash(Flash::success(fl!("window-notices-diagnostic-copied")), cx);
             }))
             .child(

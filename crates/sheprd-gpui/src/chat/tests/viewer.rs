@@ -220,3 +220,122 @@ fn browse_message_and_tool_pictures(cx: &mut TestAppContext) {
         px(60.)
     );
 }
+
+#[gpui::test]
+fn captioned_picture_shows_caption_and_supports_copy_and_download(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let image = png(180, 120);
+    let expected_bytes = base64::engine::general_purpose::STANDARD
+        .decode(&image.data)
+        .unwrap();
+    let mut snapshot = with_picture(&image);
+    let ServerMessage::Snapshot { transcript, .. } = &mut snapshot else {
+        unreachable!()
+    };
+    transcript.entries[1] = Entry {
+        id: EntryId(2),
+        kind: EntryKind::Image {
+            author: Author::Agent,
+            image: image.clone(),
+            caption: Some("D · pill holds sort + filter\nMatches the viewer's buttons".into()),
+        },
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    let id = VisualId::of(&image.data);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            view.chats
+                .panes()
+                .next()
+                .is_some_and(|pane| matches!(pane.prepared.visuals.shown(id), Shown::Ready(_)))
+        })
+    });
+    poll(&view, &program, cx);
+
+    // Inline image shows its caption header above the picture.
+    let caption = cx.debug_bounds("chat-visual-caption").unwrap();
+    let card = cx.debug_bounds("chat-visual").unwrap();
+    assert!(caption.top() >= card.top(), "{caption:?} vs {card:?}");
+
+    // Inline copy button copies the image without opening the viewer.
+    let inline_copy = cx.debug_bounds("chat-visual-copy").unwrap();
+    cx.simulate_click(inline_copy.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-viewer").is_none());
+    let copied = cx.read_from_clipboard().unwrap();
+    match copied.entries() {
+        [gpui::ClipboardEntry::Image(copied_image)] => {
+            assert_eq!(copied_image.format, gpui::ImageFormat::Png);
+            assert_eq!(copied_image.bytes, expected_bytes);
+        }
+        other => panic!("expected copied PNG image, got {other:?}"),
+    }
+
+    // Clicking the picture opens the viewer with its caption on top.
+    cx.simulate_click(card.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    let viewer_caption = cx.debug_bounds("chat-viewer-caption").unwrap();
+    let viewer_picture = cx.debug_bounds("chat-viewer-picture").unwrap();
+    assert!(
+        viewer_caption.bottom() <= viewer_picture.top(),
+        "caption sits above picture: {viewer_caption:?} vs {viewer_picture:?}"
+    );
+
+    // Clicking the caption does not close the viewer.
+    cx.simulate_click(viewer_caption.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-viewer").is_some());
+
+    // Viewer Copy button writes the image to the clipboard without closing.
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("cleared".into())));
+    let copy_button = cx.debug_bounds("chat-viewer-copy").unwrap();
+    cx.simulate_click(copy_button.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-viewer").is_some());
+    match cx.read_from_clipboard().unwrap().entries() {
+        [gpui::ClipboardEntry::Image(copied_image)] => {
+            assert_eq!(copied_image.bytes, expected_bytes);
+        }
+        other => panic!("expected copied PNG image from viewer, got {other:?}"),
+    }
+
+    // Viewer Download button opens the save dialog and writes the bytes.
+    let dir = tempfile::tempdir().unwrap();
+    let saved = dir.path().join("saved-mockup.png");
+    let download_button = cx.debug_bounds("chat-viewer-download").unwrap();
+    cx.simulate_click(download_button.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_new_path());
+    let dest = saved.clone();
+    cx.simulate_new_path_selection(move |_| Some(dest));
+    wait_until(|| {
+        cx.run_until_parked();
+        saved.exists()
+    });
+    assert_eq!(std::fs::read(&saved).unwrap(), expected_bytes);
+
+    // Keyboard shortcuts (Cmd/Super+C and Cmd/Super+S) also copy and save.
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("cleared".into())));
+    cx.simulate_keystrokes("cmd-c");
+    poll(&view, &program, cx);
+    match cx.read_from_clipboard().unwrap().entries() {
+        [gpui::ClipboardEntry::Image(copied_image)] => {
+            assert_eq!(copied_image.bytes, expected_bytes);
+        }
+        other => panic!("expected copied PNG image via shortcut, got {other:?}"),
+    }
+    let saved_via_key = dir.path().join("saved-via-key.png");
+    cx.simulate_keystrokes("cmd-s");
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_new_path());
+    let dest = saved_via_key.clone();
+    cx.simulate_new_path_selection(move |_| Some(dest));
+    wait_until(|| {
+        cx.run_until_parked();
+        saved_via_key.exists()
+    });
+    assert_eq!(std::fs::read(&saved_via_key).unwrap(), expected_bytes);
+}

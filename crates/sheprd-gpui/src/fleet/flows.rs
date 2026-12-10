@@ -65,7 +65,7 @@ const MAX_SYNC_ROUNDS: usize = 32;
 pub(super) enum Asked {
     /// Answered for our fleet and proved with its CA to be one of our hosts
     /// (live or removed).
-    Fleet(Applied, String),
+    Fleet(Box<Applied>, String),
     /// Answered with no fleet yet, and proved with its CA to be one of our
     /// live hosts (never a removed one): its initial handover never landed.
     MissingLog(String),
@@ -111,7 +111,7 @@ pub(super) fn classify_answer_with(
     if theirs.fleet == fleet {
         let host = prove(&theirs, nonce, live_hosts).or_else(|| prove(&theirs, nonce, removed));
         return Ok(match host {
-            Some(host) => Asked::Fleet(theirs, host),
+            Some(host) => Asked::Fleet(Box::new(theirs), host),
             None => Asked::Unproven,
         });
     }
@@ -189,7 +189,7 @@ pub(super) fn follow_up_asked(
     proven: &str,
 ) -> Result<Result<Applied, Standing>, Error> {
     match result {
-        Ok(Asked::Fleet(next, again)) if again == proven => Ok(Ok(next)),
+        Ok(Asked::Fleet(next, again)) if again == proven => Ok(Ok(*next)),
         Ok(Asked::Fleet(_, _)) | Ok(Asked::MissingLog(_)) | Err(Error::NotInFleet) => {
             Ok(Err(Standing::Outside))
         }
@@ -227,7 +227,7 @@ async fn hand_over_with(
         )
         .await?;
         let ours = part.heads.clone();
-        if part.ops.is_empty() {
+        if part.ops.is_empty() && part.checkpoint.is_none() {
             return Ok((
                 if theirs.is_empty() {
                     ours.clone()
@@ -238,11 +238,14 @@ async fn hand_over_with(
             ));
         }
         let more = part.more;
-        let progressed = frontier.advance(&part.ops);
+        let cp_progressed = sync::Frontier::summarize_checkpoint(part.checkpoint.as_deref())
+            .is_some_and(|id| frontier.advance_checkpoint(id));
+        let progressed = frontier.advance(&part.ops) || cp_progressed;
         let send = Apply {
             fleet: Some(fleet.to_owned()),
             heads: part.heads,
             ops: part.ops,
+            checkpoint: part.checkpoint,
             rejoin,
             ..Apply::default()
         };
@@ -648,7 +651,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     };
                     return Ok((standing, Vec::new(), Vec::new()));
                 }
-                Ok(Asked::Fleet(theirs, proven)) => (theirs, proven),
+                Ok(Asked::Fleet(theirs, proven)) => (*theirs, proven),
                 Err(error) => return Err(error),
             };
             proven_as = Some(proven.clone());
@@ -681,6 +684,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             let mut parts = 1;
             loop {
                 let page = sync::Frontier::summarize(&theirs.ops);
+                let cp_id = sync::Frontier::summarize_checkpoint(theirs.checkpoint.as_deref());
                 let more = theirs.more;
                 let final_round = !more || parts >= MAX_SYNC_ROUNDS;
                 // Only ask our daemon to export what the peer lacks on the
@@ -700,6 +704,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         fleet: Some(fleet.clone()),
                         heads: export_for,
                         ops: std::mem::take(&mut theirs.ops),
+                        checkpoint: theirs.checkpoint.take(),
                         peer: Some(proven.clone()),
                         ..Apply::default()
                     },
@@ -716,7 +721,8 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     pull_done = true;
                     break;
                 }
-                let progressed = pull_frontier.advance_summary(&page);
+                let cp_progressed = cp_id.is_some_and(|id| pull_frontier.advance_checkpoint(id));
+                let progressed = pull_frontier.advance_summary(&page) || cp_progressed;
                 pull_frontier.merge_hex(&ours.heads);
                 if !more {
                     pull_done = true;
@@ -751,11 +757,13 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             let mut heads = theirs.heads;
             let mut push_frontier = sync::Frontier::from_hex(&heads);
             for round in 0..MAX_SYNC_ROUNDS {
-                if ours.ops.is_empty() {
+                if ours.ops.is_empty() && ours.checkpoint.is_none() {
                     break;
                 }
                 let more = ours.more;
-                let progressed = push_frontier.advance(&ours.ops);
+                let cp_progressed = sync::Frontier::summarize_checkpoint(ours.checkpoint.as_deref())
+                    .is_some_and(|id| push_frontier.advance_checkpoint(id));
+                let progressed = push_frontier.advance(&ours.ops) || cp_progressed;
                 // Cover both the peer's prior heads and the page we are
                 // pushing so the peer's `sync::answer` does not echo the
                 // pushed page straight back.
@@ -763,6 +771,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     fleet: Some(fleet.clone()),
                     heads: push_frontier.heads(),
                     ops: ours.ops,
+                    checkpoint: ours.checkpoint,
                     ..Apply::default()
                 };
                 let target = target.clone();
@@ -813,7 +822,6 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
         }
         .await;
         cx.update(|cx| {
-            let mut retry = false;
             match outcome {
                 Ok((standing, heads, synced)) => {
                     if matches!(
@@ -828,15 +836,13 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     }
                     Fleet::set_link(cx, &id, |link| {
                         link.settle(standing, heads, synced, proven_as);
-                        retry = link.standing == Standing::Unknown;
                     });
                 }
                 Err(error) => {
                     tracing::debug!(%error, "Could not sync the fleet with a machine");
                     Fleet::set_link(cx, &id, |link| {
-                        link.running = false;
+                        link.fail();
                         link.retry_merge = false;
-                        link.standing = Standing::Failed;
                         if pull_done || matches!(error, Error::Unexpected) {
                             link.pull_resume = None;
                         } else if let Some(resume_state) = next_resume {
@@ -846,9 +852,9 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 }
             }
             Fleet::refresh(cx);
-            if retry {
-                Fleet::tick(cx);
-            }
+            // A slot freed (`pace::MAX_RUNNING`), or a machine whose merge
+            // was retried is due again.
+            Fleet::tick(cx);
         });
     })
     .detach();

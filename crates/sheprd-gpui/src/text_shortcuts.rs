@@ -204,6 +204,17 @@ pub(crate) fn drafted(draft: &str, text: &str) -> String {
     }
 }
 
+/// The draft once `text` is staged into it with a trailing newline so another
+/// shortcut can follow before sending.
+pub(crate) fn drafted_line(draft: &str, text: &str) -> String {
+    let base = if draft.trim().is_empty() { "" } else { draft };
+    let mut next = drafted(base, text);
+    if !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next
+}
+
 /// `list` with `shortcut` saved: in its place when one has its id (keeping its
 /// use count and pinned state), else last.
 pub(crate) fn with_saved(list: &[TextShortcut], mut shortcut: TextShortcut) -> Vec<TextShortcut> {
@@ -329,6 +340,25 @@ impl Store {
             return;
         };
         Self::set_with_sort(cx, next, current.sort);
+    }
+
+    /// Records several shortcut uses in order as a single store update.
+    pub(crate) fn record_uses(cx: &mut App, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        let current = Self::current(cx);
+        let mut next = current.shortcuts.clone();
+        let mut changed = false;
+        for id in ids {
+            if let Some(updated) = record_use(&next, current.sort, id) {
+                next = updated;
+                changed = true;
+            }
+        }
+        if changed {
+            Self::set_with_sort(cx, next, current.sort);
+        }
     }
 
     /// Pins or unpins the shortcut whose id is `id`, keeping pinned shortcuts

@@ -376,8 +376,9 @@ public struct ProviderUsageSummary: Equatable, Sendable {
     public let overusing: Int
     public let highestUsedPercent: Int?
 
+    /// Totals across computers, counting an account signed in on several of them once.
     public init(snapshots: [ProviderUsage], at now: Date = .now) {
-        let all = snapshots.flatMap(\.providers)
+        let all = ProviderAccounts.merge(snapshots).map(\.reading)
         connected = all.filter { $0.hasNumbers || $0.accessNeeded }.count
         overusing = all.filter { $0.isOverusing(at: now) }.count
         highestUsedPercent = all.compactMap { $0.tightestWindow?.percentUsed }.max()

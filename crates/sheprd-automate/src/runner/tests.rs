@@ -6,6 +6,7 @@ mod actions;
 mod for_each;
 mod pr_and_issues;
 mod prompt;
+mod rail;
 use crate::{
     store::{AgentRow, NewRun},
     testing::{Fixture, git},

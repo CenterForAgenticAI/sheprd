@@ -5,7 +5,6 @@
 
 use super::Part;
 use sheprd_chat_protocol::action_button::{MAX_BUTTONS, button_line};
-use std::borrow::Cow;
 
 /// One button of a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,14 +65,5 @@ pub(super) fn join(parts: &mut [Part], pending: &mut String, button: Button) -> 
             None
         }
         _ => Some(button),
-    }
-}
-
-/// `line` within a bubble effect, which draws no buttons: a button line
-/// reads as its link.
-pub(super) fn as_link(line: &str) -> Cow<'_, str> {
-    match button_line(line) {
-        Some(button) => Cow::Owned(format!("{}\n", button.markdown())),
-        None => Cow::Borrowed(line),
     }
 }

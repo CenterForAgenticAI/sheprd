@@ -1,7 +1,8 @@
 import Foundation
 
 /// An effect on the Markdown an agent wraps between `:::slam` and `:::`
-/// (`chat/effects.rs` on the desktop).
+/// (`chat/effects.rs` on the desktop; how a reply asks for one is
+/// `ChatDirective`'s).
 public enum BubbleEffect: String, CaseIterable, Codable, Hashable, Sendable {
     // keep-sorted start
     case gentle
@@ -33,15 +34,10 @@ public enum BubbleEffect: String, CaseIterable, Codable, Hashable, Sendable {
     /// Longer than any bubble plays, after which its start is forgotten.
     public static let longest = allCases.map(\.length).max() ?? 0
 
-    /// The effect a line such as `:::slam` opens.
+    /// The effect a line such as `:::slam` opens (`ChatDirective`).
     public init?(opening line: String) {
-        guard let trimmed = directive(line), trimmed.hasPrefix(":::"), let effect = Self(rawValue: String(trimmed.dropFirst(3))) else { return nil }
+        guard case let .bubble(effect, _, _) = ChatDirective(line: line) else { return nil }
         self = effect
-    }
-
-    /// Whether a line is the `:::` that ends a bubble.
-    public static func closes(_ line: String) -> Bool {
-        line.trimmingCharacters(in: .whitespaces) == ":::"
     }
 }
 
@@ -84,9 +80,7 @@ public enum ScreenEffect: String, CaseIterable, Codable, Hashable, Sendable {
     /// The effect a line such as `::confetti` asks for. `:::slam` is a
     /// bubble's opening, not a screen effect named `:slam`.
     public init?(line: String) {
-        guard let trimmed = directive(line), trimmed.hasPrefix("::"), !trimmed.hasPrefix(":::"),
-              let effect = Self(rawValue: String(trimmed.dropFirst(2)))
-        else { return nil }
+        guard case let .screen(effect) = ChatDirective(line: line) else { return nil }
         self = effect
     }
 }
@@ -251,7 +245,7 @@ public struct AgentMessage: Hashable, Sendable {
                 markdown.append(line)
             } else if let next = NextDirective(line: line) {
                 message.next = next.text ?? message.next
-            } else if let effect = ScreenEffect(line: line) {
+            } else if case let .screen(effect) = ChatDirective(line: line) {
                 message.screen = message.screen ?? effect
             } else if let cue = InteractionCue(line: line) {
                 flush()
@@ -265,7 +259,7 @@ public struct AgentMessage: Hashable, Sendable {
                     index += 1
                     if let open = code {
                         if open.closes(line) { code = nil }
-                    } else if BubbleEffect.closes(line) {
+                    } else if ChatDirective.closes(line) {
                         break
                     } else if let next = NextDirective(line: line) {
                         message.next = next.text ?? message.next
@@ -281,16 +275,18 @@ public struct AgentMessage: Hashable, Sendable {
                     inner: inner.joined(separator: "\n")
                 )
                 message.parts.append(.interaction(interaction))
-            } else if let effect = BubbleEffect(opening: line) {
+            } else if case let .bubble(effect, text, closed) = ChatDirective(line: line) {
                 flush()
-                var inner: [String] = []
-                var code: OpenFence?
-                while index < lines.count {
+                var inner: [String] = text.isEmpty ? [] : [text]
+                // Text beside the effect's name may open a code fence itself.
+                var code = closed ? nil : OpenFence(opening: text)
+                while !closed, index < lines.count {
                     let line = lines[index]
                     index += 1
                     if let open = code {
                         if open.closes(line) { code = nil }
-                    } else if BubbleEffect.closes(line) {
+                    } else if let end = ChatDirective.bubbleEnd(line) {
+                        if !end.isEmpty { inner.append(end) }
                         break
                     } else if let screen = ScreenEffect(line: line) {
                         message.screen = message.screen ?? screen

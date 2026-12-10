@@ -75,6 +75,17 @@ impl OrchestratorView {
             .retain(|key| specs.iter().any(|spec| spec.key == *key));
         specs.retain(|spec| !self.skipped_repos.contains(&spec.key));
         self.adopt_stores(&specs);
+        // Keep each repository's live workspace id current: a repo first seen
+        // through a Herdr 2 space or a workspace closed since moves onto the
+        // live Herdr 1 workspace as soon as one is available.
+        for repo in self.repos.iter_mut().filter(|repo| repo.remote.is_none()) {
+            if let Some(spec) = specs.iter().find(|spec| spec.key == repo.key) {
+                repo.request
+                    .workspace_id
+                    .clone_from(&spec.request.workspace_id);
+                repo.host.clone_from(&spec.host);
+            }
+        }
         let checkouts = self.repos.iter().filter(|repo| repo.remote.is_none());
         let same = specs.len() == checkouts.clone().count()
             && specs

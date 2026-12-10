@@ -26,9 +26,9 @@ final class HomeRowArt {
     }
 
     /// The side of an agent's tile, as `AgentIcon` draws it in a row.
-    nonisolated static let tileSide: CGFloat = 28
-    /// A status badge's disc with its ring, as `StatusMark` draws it.
-    nonisolated static let discSide: CGFloat = 19
+    nonisolated static let tileSide: CGFloat = Tokens.Size.agentIconMedium
+    /// A status badge's disc with its ring, as `StatusBadge` draws it.
+    nonisolated static let discSide: CGFloat = Tokens.Size.statusBadge + 3
 
     private var format: UIGraphicsImageRendererFormat {
         let format = UIGraphicsImageRendererFormat(for: traits)
@@ -41,20 +41,15 @@ final class HomeRowArt {
     func tile(_ mark: String, side: CGFloat = tileSide) -> UIImage {
         let key = "\(mark)/\(side)"
         if let tile = tiles[key] { return tile }
-        let brand: [String: UIColor] = [
-            "claude": UIColor(red: 0xD9 / 255, green: 0x64 / 255, blue: 0x3A / 255, alpha: 1),
-            "codex": UIColor(red: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255, alpha: 1),
-            "gemini": UIColor(red: 0x3B / 255, green: 0x7C / 255, blue: 0xF0 / 255, alpha: 1),
-            "copilot": UIColor(red: 0x6E / 255, green: 0x40 / 255, blue: 0xC9 / 255, alpha: 1),
-        ]
-        let fill = (brand[mark] ?? .secondarySystemFill).resolvedColor(with: traits)
-        let ink = (brand[mark] == nil ? UIColor.label : .white).resolvedColor(with: traits)
+        let brand = Tokens.agent[mark].map { UIColor($0) }
+        let fill = (brand ?? .secondarySystemFill).resolvedColor(with: traits)
+        let ink = (brand == nil ? UIColor.label : .white).resolvedColor(with: traits)
         let logo = UIImage(named: "Agents/\(mark)")
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
             fill.setFill()
-            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * 0.28).fill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: 0, width: side, height: side), cornerRadius: side * Tokens.Ratio.tileRadius).fill()
             guard let logo, logo.size.width > 0, logo.size.height > 0 else { return }
-            let box = side * 0.62
+            let box = side * Tokens.Ratio.tileGlyph
             let scale = min(box / logo.size.width, box / logo.size.height)
             let size = CGSize(width: logo.size.width * scale, height: logo.size.height * scale)
             let origin = CGPoint(x: (side - size.width) / 2, y: (side - size.height) / 2)
@@ -65,7 +60,7 @@ final class HomeRowArt {
     }
 
     /// A badge's disc in `status`'s color, in a ring of the row's own
-    /// color, with its white symbol, as `StatusMark` draws it. A working
+    /// color, with its white symbol, as `StatusBadge` draws it. A working
     /// agent's disc is left bare: its dots move, in a view of their own.
     func disc(_ status: Home.AgentStatus) -> UIImage {
         if let disc = discs[status] { return disc }
@@ -77,7 +72,7 @@ final class HomeRowArt {
             ring.setFill()
             UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: side, height: side)).fill()
             color.setFill()
-            UIBezierPath(ovalIn: CGRect(x: 2, y: 2, width: side - 4, height: side - 4)).fill()
+            UIBezierPath(ovalIn: CGRect(x: 1.5, y: 1.5, width: side - 3, height: side - 3)).fill()
             if let symbol {
                 let size = symbol.size
                 symbol.withTintColor(.white, renderingMode: .alwaysOriginal)
@@ -90,15 +85,10 @@ final class HomeRowArt {
 
     /// The symbol on `status`'s badge.
     static func badgeSymbol(_ status: Home.AgentStatus) -> String? {
-        switch status {
-        case .blocked: "exclamationmark"
-        case .working: "ellipsis"
-        case .done: "checkmark"
-        case .idle, .unknown: nil
-        }
+        status.badgeSymbol
     }
 
-    nonisolated static let badgeWeight = UIImage.SymbolConfiguration(pointSize: 8, weight: .black)
+    nonisolated static let badgeWeight = UIImage.SymbolConfiguration(pointSize: Tokens.Icon.badge, weight: .black)
 
     /// An SF Symbol painted in `color`, ready to be a layer's contents.
     func painted(_ name: String, font: UIFont, color: UIColor, weight: UIImage.SymbolWeight = .unspecified) -> UIImage? {
@@ -163,19 +153,30 @@ final class HomeRowArt {
         return stretched
     }
 
-    /// `text` on a capsule tinted with `color`, as `PullRequestPill`,
-    /// `UnopenedPill`, and `TagPill` draw it.
-    func pill(_ text: String, font: UIFont, color: UIColor, horizontal: CGFloat, vertical: CGFloat) -> UIImage {
-        let key = PillKey(text: text, color: color, font: font.fontName, size: font.pointSize, horizontal: horizontal)
+    /// `text` on a capsule tinted with `color`, after `symbol` when given,
+    /// as `PullRequestPill`, `UnopenedPill`, and `TagPill` draw it.
+    /// A tinted capsule: `color` at `Tokens.Opacity.tint` under words and a
+    /// glyph in `ink`, the color's text shade (the color itself when nil).
+    func pill(_ text: String, font: UIFont, color: UIColor, ink: UIColor? = nil, horizontal: CGFloat, vertical: CGFloat, symbol: String? = nil) -> UIImage {
+        let key = PillKey(text: text, color: color, ink: ink, font: font.fontName, size: font.pointSize, horizontal: horizontal, symbol: symbol)
         if let pill = pills[key] { return pill }
-        let ink = color.resolvedColor(with: traits)
+        let tint = color.resolvedColor(with: traits)
+        let ink = (ink ?? color).resolvedColor(with: traits)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
         let measured = (text as NSString).size(withAttributes: attributes)
-        let size = CGSize(width: ceil(measured.width) + horizontal * 2, height: ceil(font.lineHeight) + vertical * 2)
+        let glyph = symbol.flatMap {
+            UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: Tokens.Icon.xs, weight: .semibold))
+        }
+        let glyphWidth = glyph.map { ceil($0.size.width) + 3 } ?? 0
+        let size = CGSize(width: glyphWidth + ceil(measured.width) + horizontal * 2, height: ceil(font.lineHeight) + vertical * 2)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            ink.withAlphaComponent(0.15).setFill()
+            tint.withAlphaComponent(Tokens.Opacity.tint).setFill()
             UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: size.height / 2).fill()
-            (text as NSString).draw(at: CGPoint(x: horizontal, y: vertical), withAttributes: attributes)
+            if let glyph {
+                glyph.withTintColor(ink, renderingMode: .alwaysOriginal)
+                    .draw(at: CGPoint(x: horizontal, y: (size.height - glyph.size.height) / 2))
+            }
+            (text as NSString).draw(at: CGPoint(x: horizontal + glyphWidth, y: vertical), withAttributes: attributes)
         }
         pills[key] = image
         return image
@@ -197,8 +198,10 @@ final class HomeRowArt {
     private struct PillKey: Hashable {
         let text: String
         let color: UIColor
+        let ink: UIColor?
         let font: String
         let size: CGFloat
         let horizontal: CGFloat
+        let symbol: String?
     }
 }

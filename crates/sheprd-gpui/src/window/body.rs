@@ -26,7 +26,8 @@ impl SheprdWindow {
         let rail_drop = (self.sidebar_mode() == crate::sidebar::SidebarMode::Rail
             && self.showing_host_drop_zones(cx))
         .then(|| self.render_rail_drop_drawer(rail_width, top_inset, cx));
-        let droplet_drawer = self.render_droplet_drawer(crate::sidebar::BAR_WIDTH, top_inset, cx);
+        self.forget_ended_droplet_drag(cx);
+        let droplet_drawer = self.render_droplet_drawer(cx);
         let sidebar = sidebar.map(|(sidebar, width)| {
             let column = match merged {
                 true => self.sidebar_column(sidebar, window, cx).into_any_element(),
@@ -44,6 +45,7 @@ impl SheprdWindow {
             .flex_1()
             .min_h_0()
             .relative()
+            .child(crate::tour::probe(&self.tour.anchors.body))
             .drag_over::<gpui::ExternalPaths>(move |style, _, window, cx| {
                 let view = drag_view.clone();
                 window.defer(cx, move |window, cx| {
@@ -63,6 +65,7 @@ impl SheprdWindow {
                     .min_w_0()
                     .min_h_0()
                     .relative()
+                    .child(crate::tour::probe(&self.tour.anchors.column))
                     // Whatever the body holds, a check dims this box and hangs
                     // its prompt in the middle of it.
                     .child(

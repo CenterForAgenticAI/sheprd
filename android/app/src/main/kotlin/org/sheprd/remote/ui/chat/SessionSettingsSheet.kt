@@ -63,11 +63,11 @@ import org.sheprd.model.AgentMark
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ConfigOption
 import org.sheprd.model.Harnesses
-import org.sheprd.model.Home
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.Transcript
-import org.sheprd.remote.ui.components.AgentBadgeIcon
+import org.sheprd.remote.ui.design.AgentIcon
+import org.sheprd.remote.ui.design.AgentIconSize
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /** Segmented rows hold this many choices at most; longer lists become radio lists. */
@@ -375,7 +375,7 @@ private fun AgentRow(
 ) {
     ExpandableRow(
         icon = null,
-        leading = { AgentBadgeIcon(agent = harnesses.current, status = Home.AgentStatus.IDLE, size = 32.dp) },
+        leading = { AgentIcon(agent = harnesses.current, size = AgentIconSize.MEDIUM) },
         title = "Agent",
         value = if (idle) AgentMark.displayName(harnesses.current) else "Can't be changed during a response",
         expanded = expanded && idle,

@@ -45,6 +45,33 @@ fn directives_leave_the_text_a_notification_shows() {
     assert!(!wizzes(":::modal Review diff\nReady\n:::"));
 }
 
+#[test]
+fn a_bubble_written_on_one_line_leaves_only_its_text() {
+    assert_eq!(
+        without_directives(":::slam loud Rotate the key. :::\nAfter"),
+        "Rotate the key.\nAfter"
+    );
+    assert_eq!(
+        without_directives(":::gentle\nSoft note. :::\nAfter"),
+        "Soft note.\nAfter"
+    );
+    // A code fence opened beside the name holds its own `:::`, and the
+    // bubble's end after it is still left out.
+    assert_eq!(
+        without_directives(":::slam ```text\n:::\n```\n:::\nAfter"),
+        "```text\n:::\n```\nAfter"
+    );
+    // Inline code beside the name is no fence: what follows still counts.
+    assert_eq!(
+        without_directives(":::slam ```git status``` is clean\n:::\nAfter"),
+        "```git status``` is clean\nAfter"
+    );
+    assert!(wizzes(":::slam ```git status```\n:::\n::wizz"));
+    assert!(wizzes("```inline``` code\n::wizz"));
+    // A name no reader knows stays as written, as the chat shows it.
+    assert_eq!(without_directives("::sparkles\nHi"), "::sparkles\nHi");
+}
+
 const CHAT: Chat<'static> = Chat {
     agent: "Claude",
     pane: "w1-p3",

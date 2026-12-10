@@ -233,8 +233,7 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
     let send = |request: &Request| control::request(&address, request);
     // Sheprd on this host installed its own service: keep it, and only
     // start it.
-    let theirs = fs::read_to_string(&host.file)
-        .is_ok_and(|text| !text.contains(&*program.to_string_lossy()));
+    let theirs = fs::read_to_string(&host.file).is_ok_and(|text| !ours(&text, &program));
     if theirs {
         if send(&Request::Status).is_err() {
             for step in host.manager.start(&host.file) {
@@ -245,6 +244,31 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
         service::reconcile(config, &host, send, service::run)?;
     }
     wait_for_daemon(&address)
+}
+
+/// Whether a service file's `text` was written for `program` by Sheprd: it
+/// names `program`, or the release folder `program` sits in,
+/// `.../herdr-remote-control/bin/VERSION/NAME`, with any release, since a
+/// unit an older release wrote names that release's folder. Paths are
+/// matched as the service writers escape them.
+fn ours(text: &str, program: &Path) -> bool {
+    if service::files::mentions(text, &program.to_string_lossy()) {
+        return true;
+    }
+    let Some(bin) = program.parent().and_then(Path::parent) else {
+        return false;
+    };
+    if bin.file_name().is_none_or(|name| name != "bin")
+        || bin
+            .parent()
+            .and_then(Path::file_name)
+            .is_none_or(|name| name != "herdr-remote-control")
+    {
+        return false;
+    }
+    let mut prefix = bin.to_string_lossy().into_owned();
+    prefix.push(std::path::MAIN_SEPARATOR);
+    service::files::mentions(text, &prefix)
 }
 
 /// Sheprd's settings on this host, `None` when it has no configuration

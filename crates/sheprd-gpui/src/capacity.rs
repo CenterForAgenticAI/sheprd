@@ -50,6 +50,9 @@ pub(crate) struct View {
     pub layout: Layout,
     #[serde(default)]
     pub range: Range,
+    /// The span the Cost and Tokens pages cover.
+    #[serde(default)]
+    pub span: sheprd_traces::usage::summary::Range,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

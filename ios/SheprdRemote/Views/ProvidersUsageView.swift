@@ -2,7 +2,7 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// Per-computer cached provider usage shared between Settings' summary row and
-/// the LLM Providers screen so returning to Settings keeps the latest numbers.
+/// the Usage screen so returning to Settings keeps the latest numbers.
 @MainActor
 @Observable
 final class ProviderUsageCache {
@@ -121,7 +121,7 @@ final class ProviderUsageCache {
     }
 }
 
-/// Settings hub row leading to Settings > LLM Providers, showing connected or
+/// Settings hub row leading to Settings > Usage, showing connected or
 /// overusing counts once read.
 struct ProvidersSettingsRow: View {
     @Environment(AppModel.self) private var model
@@ -138,7 +138,7 @@ struct ProvidersSettingsRow: View {
                 }
             } label: {
                 Label {
-                    Text("LLM Providers")
+                    Text("Usage")
                 } icon: {
                     SettingsIcon(symbol: "gauge.with.dots.needle.67percent", color: .purple)
                 }
@@ -152,10 +152,12 @@ struct ProvidersSettingsRow: View {
     }
 }
 
-/// Settings > LLM Providers: shows connected AI providers across paired
-/// computers with daily, weekly, session, and model limit windows, pace ticks,
-/// balances, and clear overusing indicators matching the desktop Usage view.
-struct ProvidersUsageView: View {
+/// Usage > Limits: shows connected AI providers across paired computers with
+/// daily, weekly, session, and model limit windows, pace ticks, balances, and
+/// clear overusing indicators matching the desktop Usage view. `header` comes
+/// first, for the Usage screen's own controls; the screen owns the title and
+/// the toolbar.
+struct ProvidersLimitsList<Header: View>: View {
     private enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
         case overusing = "Overusing"
@@ -165,6 +167,7 @@ struct ProvidersUsageView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var filter: Filter = .all
+    @ViewBuilder let header: Header
     private var cache: ProviderUsageCache { ProviderUsageCache.shared }
 
     var body: some View {
@@ -173,6 +176,11 @@ struct ProvidersUsageView: View {
             let computers = model.shownComputers
             let summary = cache.summary(for: computers, at: now)
             List {
+                Section {
+                    header
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+                        .listRowBackground(Color.clear)
+                }
                 if computers.isEmpty {
                     Section {
                         ContentUnavailableView(
@@ -203,30 +211,11 @@ struct ProvidersUsageView: View {
                         }
                     }
 
-                    ForEach(computers) { computer in
-                        computerSection(computer, totalComputers: computers.count, now: now)
-                    }
+                    accountsSection(computers: computers, now: now)
                 }
             }
             .refreshable {
                 await cache.loadAll(model: model, forceRefresh: true)
-            }
-            .navigationTitle("LLM Providers")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await cache.loadAll(model: model, forceRefresh: true) }
-                    } label: {
-                        if cache.refreshing {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }
-                    .disabled(cache.refreshing || computers.isEmpty)
-                    .accessibilityLabel("Refresh provider usage")
-                }
             }
             .task(id: onlineKey) {
                 await cache.loadAll(model: model, forceRefresh: false)
@@ -283,95 +272,91 @@ struct ProvidersUsageView: View {
     }
 
     @ViewBuilder
-    private func computerSection(_ computer: Computer, totalComputers: Int, now: Date) -> some View {
-        let entry = cache.entries[computer.device]
-        let online = isOnline(computer)
-        let computerName = model.displayName(computer)
+    private func accountsSection(computers: [Computer], now: Date) -> some View {
+        let snapshots = computers.map { cache.entries[$0.device]?.usage }
+        let loaded = snapshots.compactMap { $0 }
+        let sorted = ProviderAccounts.sorted(ProviderAccounts.merge(snapshots), at: now)
+        let shown = filter == .overusing ? sorted.filter { $0.reading.isOverusing(at: now) } : sorted
+        let notices = accountNotices(computers)
+
+        if !notices.isEmpty {
+            Section {
+                ForEach(Array(notices.enumerated()), id: \.offset) { _, notice in
+                    Text(notice.text)
+                        .font(.footnote)
+                        .foregroundStyle(notice.warning ? Color.orange : Color.secondary)
+                }
+            }
+        }
 
         Section {
-            if let entry, entry.tooOld {
-                Text("Update Sheprd on \(computerName) to see its LLM provider usage.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            } else if let usage = entry?.usage {
-                if let refreshError = entry?.error {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                        Text("Refresh failed: \(refreshError)")
+            if shown.isEmpty {
+                if cache.entries.values.contains(where: \.loading) {
+                    HStack {
+                        Spacer()
+                        ProgressView("Reading providers…")
+                            .font(.footnote)
+                        Spacer()
                     }
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-                }
-                if !usage.enabled {
-                    Text("Plan usage is turned off on \(computerName). Turn on Usage in Sheprd Settings there.")
+                    .padding(.vertical, 12)
+                } else if !loaded.isEmpty {
+                    Text(sorted.isEmpty ? "No connected LLM accounts found." : "No accounts are currently overusing.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                } else {
-                    if let hostError = usage.error {
-                        Text(hostError)
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
-                    let sorted = usage.sortedProviders(at: now)
-                    let shown = filter == .overusing ? sorted.filter { $0.isOverusing(at: now) } : sorted
-                    if shown.isEmpty {
-                        Text(sorted.isEmpty
-                            ? "No connected LLM providers found on \(computerName)."
-                            : "No providers are currently overusing on \(computerName).")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(shown) { reading in
-                            ProviderUsageCard(
-                                reading: reading,
-                                computerName: computerName,
-                                now: now
-                            )
-                        }
-                    }
                 }
-            } else if entry?.loading == true {
-                HStack {
-                    Spacer()
-                    ProgressView("Reading providers…")
-                        .font(.footnote)
-                    Spacer()
-                }
-                .padding(.vertical, 12)
-            } else if let error = entry?.error {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
-            } else if !online {
-                Text("Offline — provider usage shows when \(computerName) is back online.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             } else {
-                Text("Pull to refresh to read connected providers on \(computerName).")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        } header: {
-            if totalComputers > 1 {
-                HStack {
-                    Label(computerName, systemImage: computer.via == nil ? "laptopcomputer" : "server.rack")
-                    Spacer()
-                    if !online {
-                        Text("Offline").foregroundStyle(.secondary)
-                    } else if entry?.usage?.busy == true {
-                        Text("Updating…").foregroundStyle(.secondary)
-                    }
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, account in
+                    let source = account.computers.first.flatMap { computers.indices.contains($0) ? computers[$0] : nil }
+                    ProviderUsageCard(
+                        reading: account.reading,
+                        computerName: source.map { model.displayName($0) } ?? "",
+                        now: now
+                    )
                 }
             }
         } footer: {
-            if let usage = entry?.usage {
-                let updatedText = updatedLabel(usage.updatedDate, busy: usage.busy, now: now)
-                if totalComputers == 1 {
-                    Text("\(updatedText) · \(computerName)")
-                } else {
-                    Text(updatedText)
-                }
+            if !loaded.isEmpty {
+                // The oldest reading behind the listed accounts, so a stale
+                // computer's accounts never look as fresh as another computer's.
+                let oldest = sorted.compactMap { account -> Date? in
+                    guard let index = account.computers.first, snapshots.indices.contains(index) else { return nil }
+                    return snapshots[index]?.updatedDate
+                }.min()
+                Text(updatedLabel(
+                    oldest,
+                    busy: loaded.contains(where: \.busy),
+                    now: now
+                ))
             }
+        }
+    }
+
+    /// Problems reading a computer's accounts; the accounts themselves list
+    /// without their computer.
+    private func accountNotices(_ computers: [Computer]) -> [(text: String, warning: Bool)] {
+        computers.flatMap { computer -> [(text: String, warning: Bool)] in
+            let name = model.displayName(computer)
+            let entry = cache.entries[computer.device]
+            if entry?.tooOld == true {
+                return [("Update Sheprd on \(name) to see its LLM accounts.", false)]
+            }
+            if let usage = entry?.usage {
+                var notices: [(text: String, warning: Bool)] = []
+                if let error = entry?.error { notices.append(("Refresh failed on \(name): \(error)", true)) }
+                if !usage.enabled {
+                    notices.append(("Plan usage is turned off on \(name). Turn on Usage in Sheprd Settings there.", false))
+                } else if let error = usage.error {
+                    notices.append(("\(name): \(error)", true))
+                }
+                if !isOnline(computer) {
+                    notices.append(("\(name) is offline; its accounts show their last reading.", false))
+                }
+                return notices
+            }
+            if entry?.loading == true { return [] }
+            if let error = entry?.error { return [("Could not read \(name): \(error)", true)] }
+            if !isOnline(computer) { return [("\(name) is offline; its accounts show when it is back.", false)] }
+            return []
         }
     }
 
@@ -430,8 +415,15 @@ private struct ProviderUsageCard: View {
                         Text(reading.name)
                             .font(.headline)
                     }
-                    if let subtitle = accountSubtitle {
-                        Text(subtitle)
+                    if let email = nonEmpty(reading.email) {
+                        Text(email)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .textSelection(.enabled)
+                    }
+                    if let plan = nonEmpty(reading.plan) {
+                        Text(plan)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -501,12 +493,9 @@ private struct ProviderUsageCard: View {
         .padding(.vertical, 6)
     }
 
-    private var accountSubtitle: String? {
-        let parts = [reading.plan, reading.email].compactMap { value -> String? in
-            guard let value, !value.isEmpty else { return nil }
-            return value
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return value
     }
 
     private func statusPill(_ status: ProviderHealthStatus) -> some View {
@@ -601,7 +590,7 @@ private struct UsageBalanceRow: View {
 
 /// Progress bar matching desktop's meter: shows filled usage percentage and an
 /// optional vertical tick where an even spend across the window would be.
-private struct UsageMeterBar: View {
+struct UsageMeterBar: View {
     let fillPercent: Double
     let paceMarkerPercent: Double?
     let color: Color
@@ -638,7 +627,7 @@ private func severityColor(_ severity: UsageSeverity) -> Color {
     }
 }
 
-private func windowBarColor(severity: UsageSeverity, overusing: Bool) -> Color {
+func windowBarColor(severity: UsageSeverity, overusing: Bool) -> Color {
     switch severity {
     case .critical: .red
     case .warning: .orange

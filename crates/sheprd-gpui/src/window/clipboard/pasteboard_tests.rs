@@ -193,6 +193,20 @@ fn unresolved_urls_never_hide_files_past_the_bound() {
 }
 
 #[test]
+fn macos_file_write_round_trips_through_pasteboard_reader() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("asset report.pdf");
+    std::fs::write(&file, b"%PDF-1.4\n").unwrap();
+    let canonical = file.canonicalize().unwrap();
+    objc2::rc::autoreleasepool(|_| {
+        let board = pasteboard(&[]);
+        assert!(write::write_file_to_pasteboard(&board, &canonical));
+        let read = paths(read_pasteboard(&board, false).unwrap());
+        assert_eq!(read, vec![canonical]);
+    });
+}
+
+#[test]
 fn concurrent_test_pasteboards_stay_isolated() {
     std::thread::scope(|scope| {
         for worker in 0..4 {

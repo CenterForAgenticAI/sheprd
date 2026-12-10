@@ -102,8 +102,9 @@ struct Options {
     capture: Option<PathBuf>,
     /// Text in the composer's editable line.
     draft: Option<String>,
-    /// A PNG the agent shows at the end of the conversation.
+    /// A PNG the agent shows at the end of the conversation, with optional caption.
     picture: Option<PathBuf>,
+    caption: Option<String>,
     hold: Duration,
     layout: ChatLayoutMode,
     light: bool,
@@ -159,9 +160,12 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "pull-requests-ci"
                 | "rail-panels"
                 | "rail-panels-customize"
                 | "rail-panels-empty"
+                | "rail-panels-worktree"
+                | "rail-panels-worktree-customize"
                 | "resume"
                 | "running"
                 | "running-open"
@@ -175,7 +179,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, resume, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, resume, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -212,6 +216,7 @@ impl Options {
             capture: std::env::var_os("HERDR_TEST_RICH_CHAT_CAPTURE").map(PathBuf::from),
             draft: std::env::var("HERDR_TEST_RICH_CHAT_DRAFT").ok(),
             picture: std::env::var_os("HERDR_TEST_RICH_CHAT_PICTURE").map(PathBuf::from),
+            caption: std::env::var("HERDR_TEST_RICH_CHAT_CAPTION").ok(),
             hold: Duration::from_millis(hold),
             layout,
             max_width,
@@ -551,7 +556,7 @@ fn install(
         transcript.entries = progress::entries(options.case == "progress");
     }
     if options.case.starts_with("pull-requests") {
-        pull_requests::apply(&mut transcript, options.case == "pull-requests");
+        pull_requests::apply(&mut transcript, &options.case);
     }
     if options.case.starts_with("rail-panels") {
         rail_panels::apply(&mut transcript, &options.case);
@@ -595,7 +600,7 @@ fn install(
                 author: sheprd_chat_protocol::Author::Agent,
                 image: sheprd_chat_protocol::Image::new("image/png", data)
                     .context("the preview picture is not a usable PNG")?,
-                caption: None,
+                caption: options.caption.clone(),
             },
         });
     }
@@ -685,17 +690,20 @@ fn install(
         pane.rail = true;
         if options.case.starts_with("rail-panels") {
             pane.rail_state.pinned_open = true;
-            pane.rail_state.customize_open = options.case == "rail-panels-customize";
+            pane.rail_state.customize_open = options.case.ends_with("-customize");
             view.chat_rail_width.restore(Some(340.));
         }
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
-        pull_requests::seed(&mut view.menu.pr_cache);
+        pull_requests::seed(&mut view.menu.pr_cache, &mut view.main_ci, &options.case);
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("rail-panels") {
         rail_panels::seed(&mut view.menu.pr_cache);
+    }
+    if options.case.starts_with("rail-panels-worktree") {
+        rail_panels::seed_automations(&mut view.automations, PANE);
     }
     // Every running step in full, from the working row.
     if options.case == "steps-open"

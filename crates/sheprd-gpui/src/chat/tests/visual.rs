@@ -60,7 +60,7 @@ pub(super) fn message(text: &str) -> (Prepared, Vec<String>) {
                     .collect::<Vec<_>>()
                     .join("|")
             ),
-            Part::Interaction(item) => format!("interaction:{}", item.directive.kind_name()),
+            Part::Interaction(item) => format!("interaction:{}", item.directive.name()),
             Part::Cue(cue) => format!("cue:{}", cue.name()),
             Part::File { destination, .. } => format!("file:{destination}"),
             Part::Widget(_) => "widget".to_owned(),
@@ -297,6 +297,7 @@ fn rich_cache_admission_and_retained_math_bytes_are_bounded() {
         width: 512.,
         height: 512.,
         baseline: Some(20.),
+        encoded: None,
     };
     let ids: Vec<_> = (0..=capacity)
         .map(|n| VisualId::of(("math-budget", n)))
