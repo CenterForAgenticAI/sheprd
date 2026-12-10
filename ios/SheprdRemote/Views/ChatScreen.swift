@@ -84,17 +84,25 @@ struct ChatScreen: View {
                 .opensScreenLinks(on: key.device)
                 .browsesLinks(schemes: MarkdownView.webSchemes)
             } else if let problem = observer.problem {
-                ContentUnavailableView {
-                    Label("Can't show this conversation", systemImage: "text.bubble")
-                } description: {
-                    Text(problem)
-                } actions: {
-                    if let route = terminalRoute {
-                        RouteLink(route) { Text("Open the terminal") }.buttonStyle(.glassProminent)
+                // No transcript, so no top chrome: the connection strip goes
+                // here, where it explains why the chat can't load.
+                VStack(spacing: 0) {
+                    ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    ContentUnavailableView {
+                        Label("Can't show this conversation", systemImage: "text.bubble")
+                    } description: {
+                        Text(problem)
+                    } actions: {
+                        if let route = terminalRoute {
+                            RouteLink(route) { Text("Open the terminal") }.buttonStyle(.glassProminent)
+                        }
                     }
                 }
             } else {
-                ProgressView("Loading the chat…")
+                VStack(spacing: 0) {
+                    ChatLinkBanner(device: key.device).padding(.horizontal, 14)
+                    ProgressView("Loading the chat…").frame(maxHeight: .infinity)
+                }
             }
         }
         // The title ribbon below the bar draws the chat's full name; the

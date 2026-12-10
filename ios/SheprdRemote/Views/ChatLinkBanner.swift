@@ -14,8 +14,12 @@ struct ChatLinkBanner: View {
     var body: some View {
         let connection = model.fleet.signals.connections.first { $0.id == device }
         let status = connection?.presentedStatus
-        let name = connection.map { model.displayName($0.computer) } ?? "this computer"
-        let notice = ChatLinkNotice(status, computer: name, patient: patient)
+        // Behind the Face ID lock, names stay hidden like the title above,
+        // and so does an offline reason, which can carry a host or address.
+        let locked = LockState.shared.hidesNames
+        let name = locked ? "this computer" : connection.map { model.displayName($0.computer) } ?? "this computer"
+        let shown: LinkStatus? = if locked, case .offline = status { .offline(reason: "") } else { status }
+        let notice = ChatLinkNotice(shown, computer: name, patient: patient)
         Group {
             if let notice {
                 strip(notice)
