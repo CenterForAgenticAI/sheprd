@@ -50,6 +50,10 @@ fn later_hides_a_suggestion_until_then() {
     assert!(keys(&store, now).is_empty());
     assert_eq!(keys(&store, now + 2 * HOUR), ["a"]);
     assert!(!store.later("missing", now));
+    // Offered again, as the usage check does every 15 minutes, it stays hidden.
+    assert!(store.offer(open("a", now)));
+    assert!(keys(&store, now).is_empty());
+    assert_eq!(keys(&store, now + 2 * HOUR), ["a"]);
 }
 
 #[test]
@@ -265,6 +269,7 @@ fn taking_a_suggestion_removes_it(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
     let now = SystemTime::now();
     view.update_in(cx, |view, window, cx| {
+        view.config.sidebar_style.activity_bar = true;
         view.offer_suggestions(vec![usage::suggestion(3., 0, now)], cx);
         assert!(view.open_welcome_back(None, window, cx));
     });
@@ -272,6 +277,50 @@ fn taking_a_suggestion_removes_it(cx: &mut TestAppContext) {
     press(cx, "suggestion-card-take-usage-spike-0");
     view.read_with(cx, |view, cx| {
         assert_eq!(view.suggestion_count(cx), 0);
+        assert_eq!(view.menu.page, None);
+        assert_eq!(
+            view.activity_section(),
+            Some(crate::sidebar::ActivityPanel::Usage)
+        );
+    });
+}
+
+#[gpui::test]
+fn a_section_the_window_cannot_show_keeps_its_suggestion(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let now = SystemTime::now();
+    view.update_in(cx, |view, window, cx| {
+        view.config.sidebar_style.activity_bar = false;
+        view.offer_suggestions(vec![usage::suggestion(3., 0, now)], cx);
+        assert!(view.open_welcome_back(None, window, cx));
+    });
+    draw(cx);
+    press(cx, "suggestion-card-take-usage-spike-0");
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.suggestion_count(cx), 1, "kept");
+        assert_eq!(view.menu.page, Some(Page::WelcomeBack), "still open");
+        assert!(
+            view.panel_unavailable(crate::sidebar::ActivityPanel::Usage)
+                .is_some()
+        );
+    });
+}
+
+#[gpui::test]
+fn the_card_closes_when_its_last_suggestion_goes_elsewhere(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let now = SystemTime::now();
+    view.update_in(cx, |view, window, cx| {
+        view.offer_suggestions(vec![open("a", now)], cx);
+        view.tick_suggestions(window, cx);
+        assert!(view.open_welcome_back(None, window, cx));
+    });
+    // As `suggest dismiss` or another window does.
+    cx.update(|_, cx| {
+        Store::update(cx, |store| store.dismiss("a", now));
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.tick_suggestions(window, cx);
         assert_eq!(view.menu.page, None);
     });
 }

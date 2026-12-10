@@ -70,6 +70,10 @@ impl SheprdWindow {
             self.suggestions.revision = revision;
             if self.suggestion_count(cx) == 0 {
                 self.suggestions.popover = false;
+                // Another window, a command, or Settings took the last one.
+                if self.menu.page == Some(Page::WelcomeBack) {
+                    self.dismiss_menu(window, cx);
+                }
             }
             cx.notify();
         }
@@ -153,6 +157,17 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let hidden = Store::of(cx)
+            .and_then(|store| store.all().iter().find(|item| item.key == key))
+            .and_then(|item| match item.action {
+                Action::Open { panel } => self.panel_unavailable(panel),
+                Action::Chat { .. } => None,
+            });
+        // A section the window cannot show now keeps its suggestion, and
+        // says why rather than closing on nothing.
+        if let Some(why) = hidden {
+            return self.show_flash(Flash::hint(why), cx);
+        }
         let Some(suggestion) = Store::update(cx, |store| store.take(key)) else {
             return;
         };
@@ -193,19 +208,25 @@ impl SheprdWindow {
         self.close_suggestion_surfaces(window, cx);
     }
 
+    /// Why the window cannot show `panel` now, if it cannot: its section is
+    /// turned off, or the activity bar is off or hidden by zen mode.
+    pub(super) fn panel_unavailable(&self, panel: ActivityPanel) -> Option<String> {
+        let name = crate::sidebar::activity_label(panel).to_string();
+        if !self.activity_panel_listed(panel) {
+            return Some(fl!("suggestions-panel-hidden", panel = name));
+        }
+        (panel != ActivityPanel::Workspaces && !self.activity_bar_leads())
+            .then(|| fl!("suggestions-panel-no-bar", panel = name))
+    }
+
     fn open_suggested_panel(
         &mut self,
         panel: ActivityPanel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.activity_panel_listed(panel) {
-            let name = crate::sidebar::activity_label(panel).to_string();
-            self.show_flash(
-                Flash::hint(fl!("suggestions-panel-hidden", panel = name)),
-                cx,
-            );
-            return;
+        if let Some(why) = self.panel_unavailable(panel) {
+            return self.show_flash(Flash::hint(why), cx);
         }
         if panel == ActivityPanel::Usage {
             let view = View {

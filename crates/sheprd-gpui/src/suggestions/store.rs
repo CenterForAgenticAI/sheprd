@@ -189,6 +189,11 @@ impl Store {
         if self.quiet(&suggestion.key, suggestion.at) {
             return false;
         }
+        let mut suggestion = suggestion;
+        // Offering it again, as a detector or a script may, keeps Later.
+        if let Some(earlier) = self.items.iter().find(|item| item.key == suggestion.key) {
+            suggestion.hidden_until = suggestion.hidden_until.max(earlier.hidden_until);
+        }
         self.items.retain(|item| item.key != suggestion.key);
         self.items.insert(0, suggestion);
         self.items.truncate(MAX_ITEMS);

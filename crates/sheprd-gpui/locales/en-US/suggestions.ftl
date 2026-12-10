@@ -18,7 +18,8 @@ suggestions-dismiss-hint = Dismiss it; it is not suggested again today
 suggestions-prompt-quote = “{ $prompt }”
 suggestions-starting = Starting { $agent }…
 suggestions-no-agent = No agent can start a chat on this device
-suggestions-panel-hidden = { $panel } is hidden; turn it on in Settings > Activity Bar
+suggestions-panel-no-bar = { $panel } shows in the activity bar; turn it on in Settings > Sidebar, or leave zen mode
+suggestions-panel-hidden = { $panel } is turned off; turn it on in Settings > Sidebar
 suggestions-welcome-title = Welcome back
 suggestions-welcome-away = { $hours ->
     [one] You were away for an hour.
