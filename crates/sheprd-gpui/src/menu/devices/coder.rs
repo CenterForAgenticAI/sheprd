@@ -69,9 +69,9 @@ impl SheprdWindow {
     /// Set the Coder form's error. Before the form exists, the Settings
     /// pane that stands in for it shows the shared one.
     fn set_coder_error(&mut self, error: Option<String>) {
-        match &mut self.menu.coder {
+        match &mut self.menu.add.coder {
             Some(wizard) => wizard.error = error,
-            None => self.menu.error = error,
+            None => self.menu.add.error = error,
         }
     }
 
@@ -120,17 +120,16 @@ impl SheprdWindow {
             Ok(None) => return,
             Err(error) => {
                 // No form yet: Coder's Settings pane shows why.
-                self.menu.coder = None;
-                self.menu.page = Some(Page::AddCloud(CloudProvider::Coder));
+                self.menu.add.coder = None;
+                self.show_add_device(Page::AddCloud(CloudProvider::Coder), window, cx);
                 self.set_coder_error(Some(error.to_string()));
                 cx.notify();
                 return;
             }
         };
-        window.focus(&self.menu.focus.clone(), cx);
         self.set_coder_error(None);
-        self.menu.coder = Some(self.new_wizard(settings, Phase::Checking, cx));
-        self.menu.page = Some(Page::AddCoder);
+        self.menu.add.coder = Some(self.new_wizard(settings, Phase::Checking, cx));
+        self.show_add_device_focused(Page::AddCoder, window, cx);
         self.coder_job(cx, |settings, _, send| {
             send(Update::SignedIn(setup::signed_in(settings)));
         });
@@ -160,9 +159,8 @@ impl SheprdWindow {
         wizard.presets =
             Some(serde_json::from_str(r#"[{"ID":"p1","Name":"Large","Default":true}]"#).unwrap());
         wizard.preset = Some("p1".into());
-        self.menu.coder = Some(wizard);
-        self.menu.page = Some(Page::AddCoder);
-        window.focus(&self.menu.focus.clone(), cx);
+        self.menu.add.coder = Some(wizard);
+        self.show_add_device_focused(Page::AddCoder, window, cx);
         cx.notify();
     }
 
@@ -174,7 +172,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
         work: impl FnOnce(&Settings, &dyn Fn() -> bool, &dyn Fn(Update)) + Send + 'static,
     ) {
-        let Some(wizard) = &mut self.menu.coder else {
+        let Some(wizard) = &mut self.menu.add.coder else {
             return;
         };
         // Dropping the old worker cancels it and discards its mailbox.
@@ -188,7 +186,7 @@ impl SheprdWindow {
         );
         match spawned {
             Ok(job) => {
-                if let Some(wizard) = &mut self.menu.coder {
+                if let Some(wizard) = &mut self.menu.add.coder {
                     wizard.job = Some(job);
                 }
             }
@@ -202,7 +200,7 @@ impl SheprdWindow {
     }
 
     fn apply_coder(&mut self, update: Update, cx: &mut Context<Self>) {
-        let Some(wizard) = &mut self.menu.coder else {
+        let Some(wizard) = &mut self.menu.add.coder else {
             return;
         };
         let mut error = None;
@@ -263,7 +261,7 @@ impl SheprdWindow {
     }
 
     fn coder_sign_in(&mut self, cx: &mut Context<Self>) {
-        let Some(wizard) = &mut self.menu.coder else {
+        let Some(wizard) = &mut self.menu.add.coder else {
             return;
         };
         if wizard.phase != Phase::SignedOut {
@@ -282,7 +280,7 @@ impl SheprdWindow {
     }
 
     fn coder_sign_out(&mut self, cx: &mut Context<Self>) {
-        let Some(wizard) = &mut self.menu.coder else {
+        let Some(wizard) = &mut self.menu.add.coder else {
             return;
         };
         wizard.phase = Phase::Loading;
@@ -293,7 +291,7 @@ impl SheprdWindow {
     }
 
     fn choose_coder_template(&mut self, template: Template, cx: &mut Context<Self>) {
-        let Some(wizard) = &mut self.menu.coder else {
+        let Some(wizard) = &mut self.menu.add.coder else {
             return;
         };
         wizard.choice = Some(Choice::Template(template.id.clone()));
@@ -309,7 +307,7 @@ impl SheprdWindow {
     }
 
     fn choose_coder_workspace(&mut self, workspace: &Workspace, cx: &mut Context<Self>) {
-        let Some(wizard) = &mut self.menu.coder else {
+        let Some(wizard) = &mut self.menu.add.coder else {
             return;
         };
         wizard.choice = Some(Choice::Existing(workspace.id.clone()));
@@ -320,8 +318,8 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    fn submit_coder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(wizard) = &mut self.menu.coder else {
+    fn submit_coder(&mut self, cx: &mut Context<Self>) {
+        let Some(wizard) = &mut self.menu.add.coder else {
             return;
         };
         match wizard.phase {
@@ -423,7 +421,7 @@ impl SheprdWindow {
         };
         match self.start_cloud_job(CloudProvider::Coder, name, script, work, cx) {
             // The footer's count and the picker's Adding list show progress.
-            Ok(()) => self.dismiss_menu(window, cx),
+            Ok(()) => self.close_add_device(cx),
             Err(error) => {
                 self.set_coder_error(Some(error.to_string()));
                 cx.notify();
@@ -580,7 +578,7 @@ impl SheprdWindow {
                         wizard.preset.as_ref() == Some(&preset.id),
                         cx,
                         move |this, cx| {
-                            if let Some(wizard) = &mut this.menu.coder {
+                            if let Some(wizard) = &mut this.menu.add.coder {
                                 wizard.preset = Some(id.clone());
                             }
                             cx.notify();
@@ -599,7 +597,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = &self.theme;
-        let Some(wizard) = &self.menu.coder else {
+        let Some(wizard) = &self.menu.add.coder else {
             return self.add_device_frame(
                 "coder-setup-dialog",
                 "coder-setup-close",
@@ -682,7 +680,7 @@ impl SheprdWindow {
                             wizard.install,
                             cx,
                             |this, cx| {
-                                if let Some(wizard) = &mut this.menu.coder {
+                                if let Some(wizard) = &mut this.menu.add.coder {
                                     wizard.install = !wizard.install;
                                 }
                                 cx.notify();
@@ -699,7 +697,7 @@ impl SheprdWindow {
                                 wizard.setup,
                                 cx,
                                 |this, cx| {
-                                    if let Some(wizard) = &mut this.menu.coder {
+                                    if let Some(wizard) = &mut this.menu.add.coder {
                                         wizard.setup = !wizard.setup;
                                     }
                                     cx.notify();
@@ -763,9 +761,9 @@ impl SheprdWindow {
                             })
                             .when(!ready, |button| button.text_color(rgb(theme.muted)))
                             .child(label)
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 if ready {
-                                    this.submit_coder(window, cx);
+                                    this.submit_coder(cx);
                                 }
                             })),
                     ),
@@ -779,7 +777,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(wizard) = &self.menu.coder else {
+        let Some(wizard) = &self.menu.add.coder else {
             return false;
         };
         if [&wizard.name, &wizard.label]
@@ -797,8 +795,8 @@ impl SheprdWindow {
                 };
                 window.focus(&next, cx);
             }
-            "enter" => self.submit_coder(window, cx),
-            "escape" => self.dismiss_menu(window, cx),
+            "enter" => self.submit_coder(cx),
+            "escape" => self.close_add_device(cx),
             _ => return false,
         }
         true

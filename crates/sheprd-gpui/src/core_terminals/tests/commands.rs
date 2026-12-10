@@ -21,13 +21,13 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use sheprd_backend::{Role, TerminalId};
 use std::{cell::RefCell, rc::Rc};
 
-pub(super) fn id(name: &str) -> TerminalId {
+pub(crate) fn id(name: &str) -> TerminalId {
     TerminalId::new(name).unwrap()
 }
 
 /// A window whose workspace has one herdr-core tab split into `names`, the
 /// first pane holding the keyboard.
-pub(super) fn window_with_split<'a>(
+pub(crate) fn window_with_split<'a>(
     cx: &'a mut TestAppContext,
     names: &[&str],
 ) -> (Entity<SheprdWindow>, &'a mut VisualTestContext, TabId) {
@@ -102,7 +102,7 @@ pub(super) fn flash(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> 
     })
 }
 
-pub(super) fn run(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, command: Command) {
+pub(crate) fn run(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, command: Command) {
     cx.update(|window, cx| view.update(cx, |view, cx| view.command(command, window, cx)));
 }
 

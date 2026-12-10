@@ -18,6 +18,9 @@ pub(crate) enum RailSection {
     Automations,
     #[cfg(feature = "greptile")]
     Greptile,
+    /// Last, so the other sections keep the indexes their ids are made of.
+    MainCi,
+    Shared,
 }
 
 /// How many sections there are, for the folds kept per section.
@@ -35,6 +38,8 @@ impl RailSection {
         Self::Automations,
         #[cfg(feature = "greptile")]
         Self::Greptile,
+        Self::MainCi,
+        Self::Shared,
     ];
 
     pub(crate) const fn index(self) -> usize {
@@ -44,7 +49,9 @@ impl RailSection {
     /// Whether it shows on its own, with `busy` saying anything still runs.
     fn opens_by_itself(self, busy: bool) -> bool {
         match self {
-            Self::Plan
+            Self::MainCi
+            | Self::Shared
+            | Self::Plan
             | Self::Subagents
             | Self::Shells
             | Self::Monitors

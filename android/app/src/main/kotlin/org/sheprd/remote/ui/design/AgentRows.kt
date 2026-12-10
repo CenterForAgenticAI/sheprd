@@ -87,7 +87,7 @@ fun WorkingTimerText(startedMs: Long) {
             fontWeight = FontWeight.Medium,
             fontFeatureSettings = "tnum",
         ),
-        color = SheprdColors.StatusWorking,
+        color = Tokens.StatusInk.working.current,
         maxLines = 1,
     )
 }
@@ -99,7 +99,7 @@ fun PlaceText(
     modifier: Modifier = Modifier,
 ) {
     if (parts.isEmpty()) return
-    val mergedColor = SheprdColors.PrMerged
+    val mergedColor = Tokens.ToneInk.merged.current
     val text = buildAnnotatedString {
         parts.forEachIndexed { index, part ->
             if (index > 0) append(" · ")

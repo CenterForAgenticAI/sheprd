@@ -35,6 +35,20 @@ const POLL_SLICE: Duration = Duration::from_millis(500);
 #[cfg(unix)]
 const FRAME_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The command line of a `sheprd-acp` chat running `harness`, with
+/// `agent_args` passed on to the agent itself.
+pub fn argv(acp_program: &Path, harness: &str, agent_args: &[String]) -> Vec<String> {
+    let mut argv = vec![
+        acp_program.to_string_lossy().into_owned(),
+        harness.to_owned(),
+    ];
+    if !agent_args.is_empty() {
+        argv.push("--".to_owned());
+        argv.extend(agent_args.iter().cloned());
+    }
+    argv
+}
+
 #[derive(Debug, thiserror::Error)]
 #[cfg_attr(not(unix), allow(dead_code))]
 pub enum Error {
@@ -209,15 +223,17 @@ pub(crate) fn handshake_stream(
             auth: false,
             initial_tail: 0,
             lazy_media: false,
+            viewed: false,
         },
     )?;
     loop {
         match read_server_message(&mut stream, endpoint, until)? {
             ServerMessage::Welcome { .. } => {}
             ServerMessage::Snapshot { transcript, .. } => {
+                // An agent that only read a pull request is not the one
+                // working on it.
                 let pull_requests = transcript
-                    .pull_requests
-                    .iter()
+                    .worked_pull_requests()
                     .map(|pr| (pr.repo.clone(), pr.number))
                     .collect();
                 let state = ChatState {
@@ -237,6 +253,7 @@ pub(crate) fn handshake_stream(
             | ServerMessage::DeltaSnapshot(_)
             | ServerMessage::History { .. }
             | ServerMessage::Media { .. }
+            | ServerMessage::Outline { .. }
             | ServerMessage::Ack { .. } => {}
         }
     }

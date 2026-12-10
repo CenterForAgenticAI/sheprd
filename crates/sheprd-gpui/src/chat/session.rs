@@ -5,8 +5,8 @@
 
 use super::{Error, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
-    Change, ClientMessage, Command, CommandId, Cursor, EntryId, Image, Rejection, ServerMessage,
-    Transcript, VERSION, valid_media_id,
+    Change, ClientMessage, Command, CommandId, Cursor, EntryId, Image, OutlineTurn, Rejection,
+    ServerMessage, Transcript, VERSION, valid_media_id,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -75,6 +75,8 @@ pub(crate) struct Session {
     /// Earliest instant the next `Command::LoadMedia` may be sent after a
     /// temporary server refusal (e.g. per-second media rate limit).
     media_backoff_until: Option<Instant>,
+    /// The prompts before the first entry held.
+    outline: super::outline::Outline,
     pending: Vec<Pending>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
@@ -123,6 +125,7 @@ impl Session {
         self.snapshots = 1;
         self.summary_revision += 1;
         self.history_loaded = history_loaded;
+        self.outline.clear();
         self.history_state = if self.transcript.truncated {
             HistoryState::Available
         } else {
@@ -145,6 +148,7 @@ impl Session {
         if matches!(self.history_state, HistoryState::Loading(_)) {
             self.history_state = HistoryState::Available;
         }
+        self.outline.lost();
         if error.desynced() {
             self.cursor = None;
         }
@@ -191,6 +195,40 @@ impl Session {
             command: Command::LoadHistory { before, limit },
             id,
         })
+    }
+
+    /// The prompts before the first entry held, without their entries.
+    pub(crate) fn outline(&self) -> &super::outline::Outline {
+        &self.outline
+    }
+
+    /// The prompts of the conversation before the first entry held.
+    pub(crate) fn older_prompts(&self) -> impl DoubleEndedIterator<Item = &OutlineTurn> {
+        self.outline
+            .before(self.transcript.entries.first().map(|entry| entry.id))
+    }
+
+    /// Whether every prompt of the conversation is known, loaded or not.
+    pub(crate) fn prompts_known(&self) -> bool {
+        self.history_state == HistoryState::Complete || self.outline.known()
+    }
+
+    /// Asks, once, for the prompts before the first entry held, when there
+    /// may be some.
+    pub(crate) fn request_outline(&mut self) -> Option<ClientMessage> {
+        let older = matches!(
+            self.history_state,
+            HistoryState::Available | HistoryState::Loading(_)
+        );
+        if !self.live() || !older {
+            return None;
+        }
+        self.outline.request(self.transcript.entries.first()?.id)
+    }
+
+    /// Takes back an outline request that could not be sent.
+    pub(crate) fn cancel_outline_request(&mut self) {
+        self.outline.lost();
     }
 
     /// Reverts an unsent history request back to [`HistoryState::Available`].
@@ -281,6 +319,14 @@ impl Session {
     pub(crate) fn take_ack(&mut self, id: CommandId) -> Option<Option<Rejection>> {
         let index = self.acks.iter().position(|(acked, _)| *acked == id)?;
         self.acks.remove(index).map(|(_, rejected)| rejected)
+    }
+
+    /// Whether the program refused the command `id`, leaving its answer
+    /// for [`Self::take_ack`].
+    pub(crate) fn refused(&self, id: CommandId) -> bool {
+        self.acks
+            .iter()
+            .any(|(acked, rejected)| *acked == id && rejected.is_some())
     }
 
     fn record_ack(&mut self, id: CommandId, rejected: Option<Rejection>) {
@@ -427,6 +473,7 @@ impl Session {
                     }
                 } else {
                     self.history_loaded = false;
+                    self.outline.clear();
                     self.history_state = if self.transcript.truncated {
                         HistoryState::Available
                     } else {
@@ -517,6 +564,9 @@ impl Session {
                     // in flight so the returning page joins without a gap.
                     self.transcript.truncated = true;
                 } else {
+                    if let Change::Truncate { before } = &change {
+                        self.outline.keep(&self.transcript.entries, *before);
+                    }
                     self.transcript.apply(&change).map_err(Error::Apply)?;
                     if matches!(change, Change::Truncate { .. })
                         && self.transcript.truncated
@@ -550,7 +600,11 @@ impl Session {
                 self.received_media.push_back((media_id, image));
                 Ok(true)
             }
+            ServerMessage::Outline { id, turns, gap } => Ok(self.outline.receive(id, turns, gap)),
             ServerMessage::Ack { id, rejected } => {
+                if self.outline.refused(id) {
+                    return Ok(false);
+                }
                 if self.history_state == HistoryState::Loading(id) {
                     self.history_state = if self.transcript.truncated {
                         HistoryState::Trimmed

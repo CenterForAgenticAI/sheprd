@@ -18,7 +18,7 @@ use super::{Fleet, me};
 use crate::{
     auth::devices::RelayKeys,
     control::fleet::{
-        Admit, Body, Bundle, Kind, Method,
+        Admit, Bundle, Kind, Method,
         bluetooth::{ApprovedFleet, ClaimFleet, Hint, joining, pairing_digest},
         sync,
     },
@@ -36,6 +36,8 @@ pub(crate) enum Claimed {
         fleet: crate::control::fleet::FleetId,
         bundle: Box<Bundle>,
         signature: [u8; 64],
+        /// What the claimant's build said it understands.
+        level: u8,
     },
     /// The claimant invites this computer into its fleet.
     Invite {
@@ -133,6 +135,7 @@ pub(crate) fn check_claim(
                 fleet: id,
                 bundle: Box::new(bundle),
                 signature,
+                level: joining.level,
             })
         }
     }
@@ -154,6 +157,7 @@ pub(crate) fn allowed(
             fleet: id,
             bundle,
             signature,
+            level,
         } => {
             // The dialog showed this fleet, and this computer is still a
             // live member of it.
@@ -168,12 +172,13 @@ pub(crate) fn allowed(
                 .as_ref()
                 .is_some_and(|log| log.is_member(&member));
             if !admitted {
-                fleet.sign(
-                    Body::Admit(Admit {
+                fleet.admit(
+                    Admit {
                         bundle: *bundle,
                         method: Method::Bluetooth,
                         joiner_signature: signature,
-                    }),
+                    },
+                    level,
                     now_ms,
                 )?;
             }

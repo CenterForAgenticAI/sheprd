@@ -22,6 +22,7 @@ mod convergence;
 mod drafting;
 mod dry_run;
 mod encoding;
+mod exchange;
 mod forgery;
 mod hardening;
 mod held_access;

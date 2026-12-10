@@ -71,7 +71,7 @@ fn family(name: &str) -> &'static str {
             "sheprd window [list]\n    The app's windows, with IDs for --window.\nsheprd window alerts\n    The alerts the window kept, newest first, including those held back\n    by quiet hours or with delivery off.\nsheprd window new [--session NAME]\n    Open another window: of the caller's own Herdr session, of a named\n    local session, or outside Herdr of the frontmost window's host.\nsheprd window focus ID\nsheprd window fullscreen [on|off|toggle]\nsheprd window size [WIDTHxHEIGHT]\n    Print the window's size, or resize it. Windows cannot be moved.\nsheprd window detach|reconnect\n    Detach from, or reconnect to, the window's selected host."
         }
         "ui" => {
-            "sheprd ui settings [PAGE]\n    Open Settings and list pages and row IDs, or open PAGE, such as voice for speech accounts.\nsheprd ui highlight ROW_ID\nsheprd ui guide TEXT [--highlight ROW_ID]\nsheprd ui guide --clear\n    Point out a Settings row or update one persistent three-line banner.\n    The person can dismiss it; --clear removes banner and highlight.\n    These commands do not change settings.\nsheprd ui sidebar [on|off|toggle]\nsheprd ui statusbar [on|off|toggle]\nsheprd ui menubar [on|off|toggle]\nsheprd ui font-size +|-|reset|POINTS\nsheprd ui panel workspaces|overview|pull-requests|issues|tasks|security|automations|ports|usage|traces|memory\nsheprd ui traces [--host ID|--tag TAG|--all]\n    Read prepared replication status, indexed host IDs, and the current filter.\n    With a filter, show Traces for that host or existing device label, or all hosts.\nsheprd ui agent-group [NAME|all]\n    List the agents panel's coordinator groups, or show one group's sessions\n    with its coordinator first. Needs [sidebar] coordinator_suffix.\n    For this window and session; settings are changed with `config`."
+            "sheprd ui settings [PAGE]\n    Open Settings and list pages and row IDs, or open PAGE, such as voice for speech accounts.\nsheprd ui highlight ROW_ID\nsheprd ui guide TEXT [--highlight ROW_ID]\nsheprd ui guide --clear\n    Point out a Settings row or update one persistent three-line banner.\n    The person can dismiss it; --clear removes banner and highlight.\n    These commands do not change settings.\nsheprd ui sidebar [on|off|toggle]\nsheprd ui statusbar [on|off|toggle]\nsheprd ui menubar [on|off|toggle]\nsheprd ui font-size +|-|reset|POINTS\nsheprd ui panel workspaces|overview|pull-requests|issues|tasks|security|automations|ports|usage|traces|memory|library\nsheprd ui traces [--host ID|--tag TAG|--all]\n    Read prepared replication status, indexed host IDs, and the current filter.\n    With a filter, show Traces for that host or existing device label, or all hosts.\nsheprd ui tour [welcome|workspaces|chats|worktrees|pull-requests|machines|phone|make-it-yours]\n    Open the welcome tour over the window, at its first chapter or the one\n    named. It only explains the app; the person reads it and closes it.\n    Needs [features] onboarding_tour = true (Settings > Labs).\nsheprd ui agent-group [NAME|all]\n    List the agents panel's coordinator groups, or show one group's sessions\n    with its coordinator first. Needs [sidebar] coordinator_suffix.\n    For this window and session; settings are changed with `config`."
         }
         "tab" => {
             "sheprd tab [list] [--workspace]\n    The app's own tabs: pages, code, reviews, Devices, and Herdr 2 terminal\n    tabs. With --workspace, lists only the caller's workspace and host with\n    per-pane agent/lifecycle status and close-finished eligibility. JSON also reports each pane’s backend.\n    Herdr 1 terminal tabs belong to Herdr: use `herdr tab`.\nsheprd tab close-finished [ID...] [--dry-run]\n    Revalidate live agent status and close only Herdr 2 terminal tabs in the\n    caller's workspace and host whose panes are all definitively finished\n    (`done` while running). Never closes the caller's own tab, mirrors, pages,\n    working/blocked/idle/unknown/mixed tabs, or tabs outside the caller's\n    workspace and host. Preserves focus and returns closed and skipped tabs\n    with reasons. With --dry-run, previews without closing.\nsheprd tab focus|close ID\n    Show a tab, switching to its workspace, or close it."
@@ -137,6 +137,23 @@ sheprd lock hook release-turn
 sheprd lock hooks install claude|codex|opencode
     Install opt-in file-lock hooks for an agent without replacing user hooks."
         }
+        "library" => {
+            "sheprd library [list] [--kind media|mockup|file|link] [--from me|agents]
+               [--repo NAME] [--limit N]
+    What people and agents sent in the chats of this computer and the ones
+    Sheprd read: pictures, live pages, files, and links, newest first, with
+    the agent's caption. One line each: ID, time, kind, name, address, chat,
+    and computer. A link sent several times is listed once.
+sheprd library search WORDS... [--kind KIND] [--from me|agents] [--repo NAME]
+                       [--limit N]
+    The items holding every word in a caption, file name, address, or chat.
+sheprd library path ITEM
+    Where the item's file is on this computer. Exits 5 when it was purged,
+    1 when it is on another computer.
+    These run here; Sheprd need not run. `list` and `search` exit 4 when
+    they find nothing. `ui panel library` shows the section, which also
+    purges old files."
+        }
         "memory" => {
             "sheprd memory [list] [--all] [--limit N]\n    What agents learned about the current directory's repository: pinned\n    entries first, then the most recently used, of the repository and this\n    branch (--all: every branch's too).\nsheprd memory search WORDS... [--all] [--limit N]\n    Entries holding every word (as prefixes), else any, best first.\n    Search before starting a task.\nsheprd memory index [--chars N]\n    What an agent should see first, within N characters (default 3000):\n    pinned entries, this branch's, then the most recently used.\nsheprd memory get ID\n    One entry with its details.\nsheprd memory add [--branch] [--kind KIND] [--name NAME] [--pin]\n                  [--details TEXT] TEXT...\n    Keep TEXT (at most 500 bytes; more goes in --details, up to 16 KiB) for\n    the next agent in any worktree, tab, or chat of this repository, or with\n    --branch only for this branch's work. KIND is fact (default), gotcha,\n    command, decision, preference, or handoff. With --name, a later add of\n    that name updates the entry instead of adding another. Secrets, tokens,\n    and prompt markup are refused.\nsheprd memory pin|unpin ID\n    Pinned entries come first and are never dropped; at most 50.\nsheprd memory forget ID\n    Remove an entry that is wrong or no longer true.\nsheprd memory recent [--hours N] [--limit N]\n    The chats the person started on this computer in the last N hours\n    (default 6, at most 24), newest first, with their repository, branch,\n    and first prompt. Chats started close together are often one piece of\n    work; a new chat's first note lists them too.\n    These run here, on the host the repository is on; Sheprd need not run.\n    `list`, `search`, `index`, and `recent` exit 4 when they find nothing."
         }
@@ -159,6 +176,17 @@ sheprd lock hooks install claude|codex|opencode
     sets its name. --focus switches the window to the new space. Waits until
     the first terminal starts and prints host, workspace ID, backend, label,
     folder, and pane ID (pass that pane to `sheprd chat new --pane ID`).
+sheprd space list
+    Every space Sheprd keeps on the caller's host, Git checkout or not:
+    one line each with ID, label, and folder, `own` after the caller's.
+sheprd space close ID... [--force] [--dry-run]
+    Close other spaces Sheprd keeps on the caller's host (Herdr 2, tmux,
+    and worktree spaces; IDs from `sheprd space list`), as each one's
+    menu Close does: their tabs close and their terminals end. Never the
+    caller's own space; one with an agent working or waiting on you only
+    with --force. --dry-run prints what would close. One line per ID: ID,
+    outcome, label. Exits 1 when any stays open. Herdr 1 workspaces close
+    with `herdr workspace close`.
 sheprd space closed [list] [--repo PATH] [--gone] [--merged]
     The closed spaces the window's hosts keep: the dotted Spaces rows of
     folders whose last tab closed, kept so they can reopen. One line each:

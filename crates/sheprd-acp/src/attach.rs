@@ -135,6 +135,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     let (since, caps) = match serde_json::from_value::<ClientMessage>(first) {
         Ok(ClientMessage::Hello {
             auth,
+            viewed,
             drafts,
             initial_tail,
             lazy_media,
@@ -143,7 +144,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
             version,
             ..
         }) if version == VERSION => {
-            downgrade = Downgrade::new(revision, drafts, auth).with_lazy_media(lazy_media);
+            downgrade = Downgrade::new(revision, drafts, auth, viewed).with_lazy_media(lazy_media);
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
             let since = since.filter(|_| downgrade.current());

@@ -364,6 +364,7 @@ fn offer_stamped_skips_rebuilding_unchanged_visible_panes() {
         tick_sec: 0,
         locale: None,
         greptile_rev: 0,
+        own_pull: None,
     };
     let mut builds = 0usize;
     let live = HashSet::from(["p1".to_owned()]);

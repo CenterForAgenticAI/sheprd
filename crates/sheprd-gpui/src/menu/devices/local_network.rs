@@ -77,7 +77,7 @@ impl SheprdWindow {
         claim: setup::Claim,
         cx: &mut Context<Self>,
     ) {
-        let Some(form) = &mut self.menu.device_setup else {
+        let Some(form) = &mut self.menu.add.device_setup else {
             return;
         };
         tracing::info!(

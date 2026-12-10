@@ -81,6 +81,7 @@ fn reads_survive_short_reads() {
         auth: false,
         initial_tail: 0,
         lazy_media: false,
+        viewed: false,
     };
     let bytes = encode_frame(&message).unwrap();
     assert_eq!(

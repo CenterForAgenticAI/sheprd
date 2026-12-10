@@ -220,6 +220,7 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Automations => "automations",
         ActivityPanel::Issues => "issues",
+        ActivityPanel::Library => "library",
         ActivityPanel::Memory => "memory",
         ActivityPanel::Overview => "overview",
         ActivityPanel::Ports => "ports",
@@ -665,6 +666,17 @@ impl SheprdWindow {
         let (workspaces, project_meta) = self.hosted_workspaces_and_meta(cx);
         let agents = self.hosted_agents(cx, &project_meta);
         let sidebar_pick = self.hosted_sidebar_pick();
+        // CI on the default branch for the Details pane's worktree, when it
+        // has that branch out; asking keeps it read.
+        let folder = workspaces
+            .iter()
+            .find(|row| row["focused"] == true)
+            .and_then(|row| row["local_folder"].as_str())
+            .filter(|_| self.config.features.moonframe_tools && self.details_position.visible());
+        let main_ci = self
+            .main_ci
+            .want(folder)
+            .map(crate::chat::main_ci::json_view);
         let theme = &self.theme;
         let mut main = json!({
                 "agents": agents,
@@ -705,6 +717,7 @@ impl SheprdWindow {
                 "status_bar_visible": self.status_bar_visible,
                 "usage": self.hosted_usage(),
                 "workspaces": workspaces,
+                "main_ci": main_ci,
                 "devices": self.hosted_devices(cx),
                 "device_picker": self.hosted_device_picker(),
                 "multi": self.endpoints.len() > 1,

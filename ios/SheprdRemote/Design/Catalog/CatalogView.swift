@@ -101,8 +101,12 @@ struct CatalogIndex: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    // A link that carries its page rather than a value: Settings' stack only
+    // takes settings pages, so a value link pushed from there does nothing.
     private func link(_ page: CatalogPage) -> some View {
-        NavigationLink(value: page) {
+        NavigationLink {
+            page.screen.navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
+        } label: {
             Label { Text(page.title) } icon: { SettingsIcon(symbol: page.symbol, color: page.specimen ? .indigo : .pink) }
         }
     }

@@ -16,10 +16,12 @@ mod guests;
 mod harness;
 mod keep;
 mod known;
+mod library;
 pub(crate) mod media;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod repositories;
 mod reset;
 mod sign_in;
 mod steer;
@@ -328,7 +330,11 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// for their words that comes next takes.
     replayed_note: Option<String>,
     report: R,
+    /// The repositories of the folders this turn's commands ran in.
+    repositories: repositories::Repositories,
     seq: u64,
+    /// What the chat sends, kept in the host's library.
+    shared: library::Shared,
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
@@ -467,7 +473,9 @@ impl<R: FnMut(Update)> Session<R> {
             ready: false,
             replayed_note: None,
             report,
+            repositories: repositories::Repositories::default(),
             seq: 0,
+            shared: library::Shared::default(),
             steering: HashMap::new(),
             subscribers: Vec::new(),
             thread,
@@ -722,6 +730,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.report_activity();
         self.pictures_after(&change);
+        self.share(&change);
         // Clipping an old call is no new work: it announces no pull request.
         if !self.compacting {
             self.find_pull_requests(&change);

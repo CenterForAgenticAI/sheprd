@@ -9,6 +9,7 @@ use crate::{
         favorites::Favorites,
         github::valid_login,
         pull_requests::{PullRequests, Tone, WorkspacePullRequest},
+        recent_workspace::RecentWorkspace,
         tags::ComputerTags,
     },
     hub::{self, ChatRow, Layout, Summary},
@@ -68,6 +69,11 @@ pub(crate) struct Home {
     /// Older servers leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shortcuts_ms: Option<u64>,
+    /// What the last workspace a phone made here was made with, which the
+    /// New Workspace form opens with; absent until one is made, and from
+    /// older servers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recent_workspace: Option<RecentWorkspace>,
     /// Active virtual machine sessions on or borrowed by this computer, and
     /// which chats are using them; older servers leave it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -683,6 +689,7 @@ impl Home {
             working: Some(layout.working),
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
+            recent_workspace: None,
             machines: Vec::new(),
             displays: Vec::new(),
             version: Some(version.to_owned()),

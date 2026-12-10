@@ -27,6 +27,8 @@ mod frame;
 mod handle;
 pub mod herdr;
 mod host_theme;
+#[cfg(any(windows, test))]
+mod integrity;
 mod limits;
 mod liveness;
 mod local_network;

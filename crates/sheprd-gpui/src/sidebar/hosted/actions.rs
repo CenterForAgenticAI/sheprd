@@ -67,6 +67,9 @@ pub enum Action {
     Menu(Menu),
     /// Opens the pull request the build's worktree is for.
     OpenBuildPullRequest,
+    /// Opens the Details pane's default-branch CI on GitHub: its runs, or
+    /// the listed check at this index.
+    OpenMainCi(Option<usize>),
     /// Moves a workspace of the selected device before `target`, or after it
     /// with `after`, as dropping its row there does.
     MoveWorkspace {
@@ -234,6 +237,11 @@ impl SheprdWindow {
                 let pr = env!("HERDR_BUILD_PR");
                 if !pr.is_empty() {
                     cx.open_url(&crate::worktree_banner::pull_request_url(pr));
+                }
+            }
+            Action::OpenMainCi(check) => {
+                if let Some(url) = self.main_ci.wanted_url(check) {
+                    cx.open_url(&url);
                 }
             }
             Action::Panel(id) => {

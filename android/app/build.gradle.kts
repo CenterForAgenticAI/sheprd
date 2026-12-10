@@ -187,12 +187,16 @@ dependencies {
     implementation(libs.zxing.core)
 
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.firebase.messaging)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.okhttp)
     implementation(libs.bouncycastle.prov)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+
+    // Google Play's rating prompt, in the build Google Play installs.
+    "playImplementation"(libs.play.review.ktx)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)

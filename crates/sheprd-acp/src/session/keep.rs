@@ -473,6 +473,29 @@ impl<R: FnMut(Update)> Session<R> {
         file::Contents::read(keep.writer.path()).ok()
     }
 
+    /// Where entries older than `before`, which a client holds, lie in the
+    /// thread's file, and the ids there to leave out: those the transcript
+    /// shows, recovered ones under the id they were saved with.
+    fn older_on_disk(&self, before: EntryId) -> (EntryId, BTreeSet<EntryId>) {
+        let live_ids: BTreeSet<EntryId> = self
+            .transcript
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
+        let mut start = before;
+        let mut exclude = live_ids.clone();
+        for (display, saved) in self.keep.iter().flat_map(|keep| &keep.recovered) {
+            if live_ids.contains(display) {
+                exclude.insert(saved.id);
+                if *display >= before {
+                    start = start.min(saved.id);
+                }
+            }
+        }
+        (start, exclude)
+    }
+
     /// Serves one page of older entries strictly before `before` from both the
     /// in-memory transcript (for slim-tail clients) and the kept thread file,
     /// directly to `conn`.
@@ -497,46 +520,22 @@ impl<R: FnMut(Update)> Session<R> {
 
         if !has_more {
             self.keep_entries();
-            let live_ids: BTreeSet<EntryId> = self
-                .transcript
-                .entries
-                .iter()
-                .map(|entry| entry.id)
-                .collect();
             let disk_before = entries.first().map_or(before, |entry| entry.id);
             let remaining_cap = cap.saturating_sub(entries.len());
             let remaining_text = thread::MAX_HISTORY_PAGE_BYTES.saturating_sub(mem.text_bytes);
             let remaining_media = thread::MAX_HISTORY_PAGE_MEDIA.saturating_sub(mem.media_bytes);
+            let (start, exclude) = self.older_on_disk(disk_before);
+            let query_limit = if remaining_cap == 0 { 1 } else { remaining_cap };
 
             let disk_page = match self.keep.as_mut().filter(|keep| keep.kept()) {
-                Some(keep) => {
-                    let before_on_disk = keep
-                        .recovered
-                        .range(disk_before..)
-                        .filter(|(display_id, _)| live_ids.contains(display_id))
-                        .map(|(_, saved)| saved.id)
-                        .min()
-                        .map_or(disk_before, |saved_id| disk_before.min(saved_id));
-                    let mut exclude: BTreeSet<EntryId> = keep
-                        .recovered
-                        .iter()
-                        .filter(|(display_id, _)| live_ids.contains(display_id))
-                        .map(|(_, saved)| saved.id)
-                        .collect();
-                    exclude.extend(live_ids.iter().copied());
-                    let query_limit = if remaining_cap == 0 { 1 } else { remaining_cap };
-                    match keep
-                        .writer
-                        .page_before(before_on_disk, query_limit, &exclude)
-                    {
-                        Ok(page) => page,
-                        Err(_) => thread::HistoryPage {
-                            entries: Vec::new(),
-                            has_more: false,
-                            trimmed: true,
-                        },
-                    }
-                }
+                Some(keep) => keep
+                    .writer
+                    .page_before(start, query_limit, &exclude)
+                    .unwrap_or_else(|_| thread::HistoryPage {
+                        entries: Vec::new(),
+                        has_more: false,
+                        trimmed: true,
+                    }),
                 None => thread::HistoryPage {
                     entries: Vec::new(),
                     has_more: false,
@@ -602,6 +601,28 @@ impl<R: FnMut(Update)> Session<R> {
                 has_more,
                 trimmed,
             },
+        );
+    }
+
+    /// Names every prompt strictly before `before` in the kept thread file,
+    /// directly to `conn`: none for a thread not kept or that does not read.
+    pub(super) fn load_outline(
+        &mut self,
+        conn: super::ConnId,
+        id: sheprd_chat_protocol::CommandId,
+        before: EntryId,
+    ) {
+        self.keep_entries();
+        let (start, exclude) = self.older_on_disk(before);
+        let (turns, gap) = self
+            .keep
+            .as_mut()
+            .filter(|keep| keep.kept())
+            .and_then(|keep| keep.writer.outline_before(start, &exclude).ok())
+            .unwrap_or_default();
+        self.send_to(
+            conn,
+            sheprd_chat_protocol::ServerMessage::Outline { id, turns, gap },
         );
     }
 

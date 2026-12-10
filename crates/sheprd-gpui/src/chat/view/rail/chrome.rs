@@ -112,6 +112,7 @@ impl SheprdWindow {
         let small = self.chat_small_text();
         let active = theme.active;
         let groups = [
+            ("main_ci", fl!("chat-rail-main-ci-section")),
             ("pull_requests", fl!("chat-rail-pull-requests")),
             #[cfg(feature = "greptile")]
             ("greptile", fl!("greptile-rail-issues")),
@@ -124,6 +125,7 @@ impl SheprdWindow {
             ("monitors", fl!("chat-rail-monitors")),
             ("tasks", fl!("chat-rail-tasks")),
             ("changed", fl!("chat-rail-changed")),
+            ("shared", fl!("chat-rail-shared")),
         ];
         let pane_reset = chat.target.pane_id.clone();
 

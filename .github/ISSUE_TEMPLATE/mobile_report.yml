@@ -1,0 +1,23 @@
+name: Phone App Problem
+description: Report a problem with Sheprd on iPhone, iPad, or Android
+title: "[Phone]: "
+labels:
+  - bug
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, and what did you expect? This issue is public, so leave out computer names, addresses, and chat text you want to keep private.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Filled in when you come from the app's Settings.
+  - type: input
+    id: system
+    attributes:
+      label: Phone system
+      placeholder: "iOS 26.4 or Android 16"

@@ -1,5 +1,5 @@
 use super::*;
-use crate::push::directives::{next_step, without_directives, wizzes};
+use crate::push::directives::{next_step, without_directives, without_next_steps, wizzes};
 use sheprd_chat_protocol::next_step::MAX_NEXT_CHARS;
 use sheprd_chat_protocol::{Change, Entry, EntryId, EntryKind, Transcript, TurnEnd, TurnSummary};
 
@@ -259,5 +259,54 @@ fn a_client_showing_text_as_written_loses_only_next_lines() {
     assert_eq!(
         without_next_steps("```\n::next Commit\n```"),
         "```\n::next Commit\n```"
+    );
+}
+
+#[test]
+fn an_action_button_reads_as_its_label_or_link() {
+    let reply = "Ready.\n::button[Install with OTA](https://x.test/ota)\n```\n::button[Code](https://x.test)\n```";
+    assert_eq!(
+        without_directives(reply),
+        "Ready.\nInstall with OTA\n```\n::button[Code](https://x.test)\n```"
+    );
+    assert_eq!(
+        without_next_steps(reply),
+        "Ready.\n[Install with OTA](https://x.test/ota)\n```\n::button[Code](https://x.test)\n```"
+    );
+}
+
+#[test]
+fn the_web_app_draws_rows_of_openable_buttons() {
+    use crate::push::directives::{Segment, segments};
+    use sheprd_chat_protocol::action_button::ActionButton;
+    let reply = "Ready.\n::button[A](https://a.test)\n\n::button[B](https://b.test)\n::button[C](sheprd://chat/p)\n::next Ship it\nAfter.\n```\n::button[D](https://d.test)\n```";
+    let got = segments(reply, |url| url.starts_with("https://"));
+    assert_eq!(
+        got,
+        vec![
+            Segment::Markdown("Ready.".to_owned()),
+            Segment::Buttons(vec![
+                ActionButton {
+                    label: "A",
+                    url: "https://a.test"
+                },
+                ActionButton {
+                    label: "B",
+                    url: "https://b.test"
+                },
+            ]),
+            Segment::Markdown(
+                "[C](sheprd://chat/p)\nAfter.\n```\n::button[D](https://d.test)\n```".to_owned()
+            ),
+        ]
+    );
+    let many: String = (0..10)
+        .map(|i| format!("::button[{i}](https://x.test/{i})\n"))
+        .collect();
+    let got = segments(&many, |_| true);
+    assert!(matches!(&got[0], Segment::Buttons(row) if row.len() == 8));
+    assert_eq!(
+        got[1],
+        Segment::Markdown("[8](https://x.test/8)\n[9](https://x.test/9)".to_owned())
     );
 }

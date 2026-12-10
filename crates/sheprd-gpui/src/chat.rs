@@ -34,9 +34,11 @@ mod glide;
 mod harnesses;
 mod link;
 mod list;
+pub(crate) mod main_ci;
 pub(crate) mod modes;
 #[cfg(feature = "mockup")]
 pub(crate) mod notes;
+mod outline;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;

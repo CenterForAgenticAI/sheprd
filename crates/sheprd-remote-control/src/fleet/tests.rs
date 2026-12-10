@@ -85,6 +85,8 @@ mod retry;
 #[cfg(unix)]
 mod route_claims;
 #[cfg(unix)]
+mod scale;
+#[cfg(unix)]
 mod scrub;
 #[cfg(unix)]
 mod scrub_links;
@@ -96,6 +98,8 @@ mod sessions;
 mod settling;
 #[cfg(unix)]
 mod shared_records;
+#[cfg(unix)]
+mod spread;
 #[cfg(unix)]
 mod startup;
 #[cfg(unix)]
@@ -223,7 +227,10 @@ impl Node {
 /// fleet, `by` admits it, and `by`'s log is handed to it.
 fn join(by: &Node, joiner: &Node) {
     let fleet = by.view().fleet;
-    let Answer::Bundle { bundle, signature } = joiner.ask(Ask::Bundle { fleet }) else {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = joiner.ask(Ask::Bundle { fleet })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -231,6 +238,7 @@ fn join(by: &Node, joiner: &Node) {
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );

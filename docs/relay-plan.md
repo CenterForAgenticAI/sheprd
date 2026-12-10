@@ -1821,10 +1821,15 @@ change them.
   worker on that computer delivers it, as phones' relay keys are carried
   today (`host_relay`). A phone therefore carries operations between
   computers that cannot reach each other.
-- **When.** At once for every operation this member signs, removals
+- **When.** At once for every change to this member's log, removals
   before anything else; then whenever a host connects, and every 10
-  minutes. A failed peer is retried with backoff from 30 seconds to 1
-  hour, with jitter, one sync in flight per peer.
+  minutes, spread by up to a quarter per peer. A change goes at once to
+  at most 3 fleet computers, which pass it on when their Sheprd runs, and
+  to every Sheprd and plain host, which pass nothing on; a computer the
+  spread missed gets it at its refresh, and removals also travel between
+  daemons. At most 4 syncs run at once, first contacts and changes
+  first. A failed peer is retried with backoff from 30 seconds to 1
+  hour, with jitter, one sync in flight per peer (`fleet::pace`).
 - **Owed delivery.** Each member keeps the heads (or access digest) each
   host last reported. Settings > Fleet lists a host that has not heard of
   a removal: "build-01 has not received: laptop removed (last reached 12
@@ -2030,7 +2035,7 @@ all of them. It needs no fleet key, because it only removes access.
 
 | Thing | Bound |
 | --- | --- |
-| Live members | 16 computers and 16 phones, so a host names at most 32 fleet dial keys and keeps room in a relay's 64 for its own paired devices |
+| Live members | 32 computers and 16 phones, so a host names at most 31 fleet dial keys and keeps room in a relay's 64 for its own paired devices, and a plain host's access file its 32 members. Builds before fleet v2's level 1 take 16 computers: a 17th is admitted only once every live computer said it takes more (`docs/fleet-v2-plan.md`, Phase 3). |
 | Hosts | 256. A `HostAdd` made while 256 hosts are live counts for nothing, even after one of them is removed: add the host again once there is room. |
 | Member tombstones | 1,024, kept forever. Past that, create a new fleet. |
 | Membership operations between checkpoints | 256 (`Found`, `Admit`, `Rotate`): the costly ones to fold |

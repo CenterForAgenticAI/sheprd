@@ -450,10 +450,10 @@ fn downgrade_blocks_server_media_for_non_lazy_clients() {
         media_id: "a".repeat(64),
         image: Image::new("image/png", PNG_A.to_owned()),
     };
-    let mut non_lazy = Downgrade::new(REVISION, false, false);
+    let mut non_lazy = Downgrade::new(REVISION, false, false, false);
     assert!(non_lazy.message(media.clone()).is_none());
 
-    let mut lazy = Downgrade::new(REVISION, false, false).with_lazy_media(true);
+    let mut lazy = Downgrade::new(REVISION, false, false, false).with_lazy_media(true);
     assert_eq!(lazy.message(media.clone()), Some(media));
 }
 

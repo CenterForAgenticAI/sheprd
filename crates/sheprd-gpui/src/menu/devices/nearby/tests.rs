@@ -10,7 +10,7 @@ const STUDIO: &str = "1A2B3C4D-5E6F-7081-92A3-B4C5D6E7F809";
 pub(super) fn open(view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
     let link = super::link::input(view, cx);
     let fingerprint = super::fingerprint_input(view, cx);
-    view.menu.nearby_setup = Some(NearbySetup {
+    view.menu.add.nearby_setup = Some(NearbySetup {
         discovery_id: super::next_attempt(),
         attempt: super::next_attempt(),
         found: Vec::new(),
@@ -28,11 +28,11 @@ pub(super) fn open(view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
         step: Step::Looking,
         _poll: None,
     });
-    view.menu.page = Some(Page::AddNearby);
+    view.menu.add.page = Some(Page::AddNearby);
 }
 
 pub(super) fn setup(view: &SheprdWindow) -> &NearbySetup {
-    view.menu.nearby_setup.as_ref().unwrap()
+    view.menu.add.nearby_setup.as_ref().unwrap()
 }
 
 fn found(peripheral: &str, name: &str) -> Event {
@@ -111,10 +111,10 @@ fn picking_a_computer_connects_and_losing_it_before_the_code_stops(cx: &mut Test
 #[gpui::test]
 fn the_code_shows_and_bluetooth_may_go_once_it_does(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    view.update_in(cx, |view, window, cx| {
+    view.update_in(cx, |view, _, cx| {
         view.nearby_event(found(STUDIO, "Studio"), cx);
         view.pair_nearby(STUDIO, cx);
-        view.menu.nearby_setup.as_mut().unwrap().step = Step::Exchanging(studio());
+        view.menu.add.nearby_setup.as_mut().unwrap().step = Step::Exchanging(studio());
         view.nearby_output(
             PairOutput::Code {
                 code: "428913".into(),
@@ -122,7 +122,6 @@ fn the_code_shows_and_bluetooth_may_go_once_it_does(cx: &mut TestAppContext) {
                 fleet: None,
                 pairing: "p".into(),
             },
-            window,
             cx,
         );
         let showing = |claimed| Step::Code {
@@ -134,7 +133,7 @@ fn the_code_shows_and_bluetooth_may_go_once_it_does(cx: &mut TestAppContext) {
             claimed,
         };
         assert_eq!(setup(view).step, showing(false));
-        view.nearby_output(PairOutput::Claimed { code: None }, window, cx);
+        view.nearby_output(PairOutput::Claimed { code: None }, cx);
         assert_eq!(setup(view).step, showing(true));
         // The claim goes through the relays: Bluetooth leaving is fine now.
         view.nearby_event(
@@ -151,14 +150,13 @@ fn the_code_shows_and_bluetooth_may_go_once_it_does(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_failed_pairing_says_why_and_lists_again(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    view.update_in(cx, |view, window, cx| {
+    view.update_in(cx, |view, _, cx| {
         view.nearby_event(found(STUDIO, "Studio"), cx);
         view.pair_nearby(STUDIO, cx);
         view.nearby_output(
             PairOutput::Failed {
                 message: "the other computer's user did not allow it".into(),
             },
-            window,
             cx,
         );
         assert_eq!(setup(view).step, Step::Looking);
@@ -189,7 +187,7 @@ fn escape_cancels_a_pairing_before_closing_the_page(cx: &mut TestAppContext) {
         };
         view.add_nearby_key(&escape, window, cx);
         assert_eq!(setup(view).step, Step::Looking);
-        assert_eq!(view.menu.page, Some(Page::AddNearby));
+        assert_eq!(view.menu.add.page, Some(Page::AddNearby));
     });
 }
 
@@ -221,9 +219,13 @@ fn a_reopened_page_never_reuses_an_attempt() {
 
 #[gpui::test]
 fn remote_hosts_count_for_the_rail_and_render_and_cancel_enrolling(cx: &mut TestAppContext) {
-    let (view, cx) = window(cx);
+    let (view, main) = window(cx);
+    view.update_in(main, |view, window, cx| {
+        view.show_add_device(Page::AddNearby, window, cx);
+    });
+    let cx = crate::menu::devices::add_device_test_window(&view, main);
     view.update_in(cx, |view, _, cx| {
-        let setup = view.menu.nearby_setup.as_mut().unwrap();
+        let setup = view.menu.add.nearby_setup.as_mut().unwrap();
         setup.remote_hosts.push(super::hosts::DiscoveredHost {
             via_id: "ssh:m4max".into(),
             via_label: "m4max".into(),
@@ -242,13 +244,14 @@ fn remote_hosts_count_for_the_rail_and_render_and_cancel_enrolling(cx: &mut Test
         cx.notify();
     });
     cx.run_until_parked();
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     assert!(cx.debug_bounds("nearby-setup-remote-hosts").is_some());
     assert!(cx.debug_bounds("nearby-remote-host-0").is_some());
 
     // Pressing Escape during Step::Enrolling cancels and returns to Step::Looking.
     view.update_in(cx, |view, window, cx| {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let setup = view.menu.nearby_setup.as_mut().unwrap();
+        let setup = view.menu.add.nearby_setup.as_mut().unwrap();
         setup.enroll_cancel = Some(std::sync::Arc::clone(&cancel));
         setup.step = Step::Enrolling {
             computer: "studio".into(),
@@ -266,7 +269,7 @@ fn remote_hosts_count_for_the_rail_and_render_and_cancel_enrolling(cx: &mut Test
         view.add_nearby_key(&escape, window, cx);
         assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(super::tests::setup(view).step, Step::Looking);
-        assert_eq!(view.menu.page, Some(Page::AddNearby));
+        assert_eq!(view.menu.add.page, Some(Page::AddNearby));
     });
 }
 
@@ -292,7 +295,12 @@ fn stale_discovery_callbacks_do_not_modify_reopened_dialog(cx: &mut TestAppConte
         open(view, cx);
         let new_discovery = setup(view).discovery_id;
         assert_ne!(old_discovery, new_discovery);
-        view.menu.nearby_setup.as_mut().unwrap().remote_searching = 2;
+        view.menu
+            .add
+            .nearby_setup
+            .as_mut()
+            .unwrap()
+            .remote_searching = 2;
 
         // Stale callback from the closed dialog must be ignored.
         view.apply_remote_hosts(
@@ -346,10 +354,10 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
         service: super::hosts::EnrollService::Daemon,
     };
     view.update_in(cx, |view, window, cx| {
-        view.menu.nearby_setup.as_mut().unwrap().step = Step::ConfirmHostKey(Box::new(pending));
+        view.menu.add.nearby_setup.as_mut().unwrap().step = Step::ConfirmHostKey(Box::new(pending));
         // Clicking Trust and add without a matching pasted fingerprint must be
         // refused and stay on ConfirmHostKey without starting enrollment.
-        view.confirm_remote_host(window, cx);
+        view.confirm_remote_host(cx);
         assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
         assert!(setup(view).error.is_some());
 
@@ -358,7 +366,7 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
         fp.update(cx, |input, cx| {
             input.set_text_at("SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", 0, cx);
         });
-        view.confirm_remote_host(window, cx);
+        view.confirm_remote_host(cx);
         assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
         assert!(setup(view).error.is_some());
 
@@ -387,6 +395,6 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
         };
         view.add_nearby_key(&escape, window, cx);
         assert_eq!(setup(view).step, Step::Looking);
-        assert_eq!(view.menu.page, Some(Page::AddNearby));
+        assert_eq!(view.menu.add.page, Some(Page::AddNearby));
     });
 }

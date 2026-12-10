@@ -5,7 +5,7 @@
 //! Never exposes typed text, passwords, or arbitrary command arguments.
 
 use crate::machine::live::ActionKind;
-use sheprd_chat_protocol::{EntryKind, ToolKind, Transcript, screen::valid_target_id};
+use sheprd_chat_protocol::{Entry, EntryKind, ToolKind, Transcript, screen::valid_target_id};
 
 /// One sanitized action extracted from the latest relevant tool call in a chat.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,6 +37,16 @@ pub(crate) fn latest_from_transcript(transcript: &Transcript) -> Option<Detected
         }
     }
     None
+}
+
+/// Whether any tool call in `entries` used an Android device or display.
+pub(crate) fn used_in(entries: &[Entry]) -> bool {
+    entries.iter().any(|entry| match &entry.kind {
+        EntryKind::Tool(tool) if matches!(tool.kind, ToolKind::Execute | ToolKind::Other) => {
+            parse_command_text(entry.id.0, &tool.title).is_some()
+        }
+        _ => false,
+    })
 }
 
 /// Parses a single shell command line into a privacy-safe display action.

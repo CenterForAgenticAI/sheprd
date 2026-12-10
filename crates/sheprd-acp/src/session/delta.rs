@@ -1,5 +1,5 @@
 //! Entry-level change tracking and client attach catch-up (`DeltaSnapshot` for
-//! protocol revision 12+).
+//! protocol revision 14+).
 
 use std::collections::HashMap;
 

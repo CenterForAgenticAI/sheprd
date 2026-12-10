@@ -1,7 +1,9 @@
 //! The app, its windows, and their chrome.
 use serde::{Deserialize, Serialize};
 
+mod tour;
 mod traces;
+pub use tour::TourChapter;
 pub use traces::{TaggedHost, TraceFilter, TracePeer, TraceSyncState};
 
 /// What the window shows, picked on the bar. The bar lists them in
@@ -21,6 +23,7 @@ pub enum ActivityPanel {
     Usage,
     Traces,
     Memory,
+    Library,
 }
 
 impl ActivityPanel {
@@ -36,6 +39,7 @@ impl ActivityPanel {
         Self::Usage,
         Self::Traces,
         Self::Memory,
+        Self::Library,
     ];
 
     /// The name the CLI and the preferences file use.
@@ -52,6 +56,7 @@ impl ActivityPanel {
             Self::Usage => "usage",
             Self::Traces => "traces",
             Self::Memory => "memory",
+            Self::Library => "library",
         }
     }
 
@@ -183,6 +188,11 @@ pub enum UiOp {
     AgentGroup {
         #[serde(default)]
         name: Option<String>,
+    },
+    /// Opens the welcome tour, at its first chapter or at `chapter`.
+    Tour {
+        #[serde(default)]
+        chapter: Option<TourChapter>,
     },
 }
 

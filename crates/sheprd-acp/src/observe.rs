@@ -55,7 +55,8 @@ fn inputs() -> io::Result<Receiver<ClientMessage>> {
 pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
     let receiver = inputs()?;
     let (revision, caps) = handshake(&receiver)?;
-    let mut downgrade = Downgrade::new(revision, false, false).with_lazy_media(caps.lazy_media);
+    let mut downgrade =
+        Downgrade::new(revision, false, false, false).with_lazy_media(caps.lazy_media);
     let mut observer = Observer::open(options)?;
     let (outbox, outgoing) = bounded(OUTBOX);
     observer.mirror.input(Input::Attach(Attach {

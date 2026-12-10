@@ -58,6 +58,12 @@ impl Checkout {
         })
     }
 
+    /// The checkout `dir` is in, read from its files alone, with no Git
+    /// process: what a caller that must not wait uses.
+    pub fn read(dir: &Path) -> Option<Self> {
+        find_from_fs(dir)
+    }
+
     /// The branch checked out now, `None` when `HEAD` is detached or
     /// unreadable.
     pub fn branch(&self) -> Option<String> {
@@ -99,8 +105,8 @@ impl Checkout {
     }
 }
 
-/// Pure-filesystem `.git` discovery used when `git` is unavailable or sealed
-/// (demo mode).
+/// Pure-filesystem `.git` discovery, for [`Checkout::read`] and when `git`
+/// is unavailable or sealed (demo mode).
 fn find_from_fs(start: &Path) -> Option<Checkout> {
     let mut dir = start;
     loop {

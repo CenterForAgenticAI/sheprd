@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod action_buttons;
 mod activity;
 mod agent_advice;
 mod agent_picker;
@@ -68,6 +69,8 @@ mod observed_status;
 mod observer_program;
 mod opencode;
 mod origin;
+mod origin_pull;
+mod outline;
 mod overlay;
 mod pane_menu;
 mod pane_name;
@@ -79,11 +82,13 @@ mod questions;
 mod rail;
 mod rail_pull_requests;
 mod rail_resize;
+mod rail_shared;
 mod recall;
 mod relocale;
 mod restore;
 mod resume_picker;
 mod running;
+mod scrollbar;
 mod selection;
 mod sent_notes;
 mod session;
@@ -310,6 +315,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         auth: false,
         initial_tail: super::link::INITIAL_TAIL,
         lazy_media: true,
+        viewed: false,
     }
 }
 

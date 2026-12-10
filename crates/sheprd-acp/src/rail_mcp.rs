@@ -275,6 +275,7 @@ fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
     let mut writer = BufWriter::new(writer);
     let hello = ClientMessage::Hello {
         auth: false,
+        viewed: false,
         client: ClientKind::Cli,
         drafts: false,
         initial_tail: 0,
