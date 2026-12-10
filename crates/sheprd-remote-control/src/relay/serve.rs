@@ -30,8 +30,16 @@ pub(super) async fn session(
     served: Served,
 ) {
     if let Err(error) = serve(&relays, incoming, route, served).await {
-        tracing::debug!(error = %error, "a relay session ended");
+        ended(&error);
     }
+}
+
+/// Logs why a session ended, at info, so a host that drops sessions says
+/// why: an SSH server turned off here looks like an unreachable host from
+/// the other side. Neither the error nor its cause names an address or key.
+pub(super) fn ended(error: &super::Error) {
+    let cause = std::error::Error::source(error).map(ToString::to_string);
+    tracing::info!(error = %error, cause = ?cause, "a relay session ended");
 }
 
 async fn serve(relays: &Relays, incoming: Incoming, route: RouteId, served: Served) -> Result<()> {
@@ -185,7 +193,7 @@ async fn ssh(
     .await;
     let mut server = tokio::net::TcpStream::connect(server)
         .await
-        .map_err(super::Error::Ssh)?;
+        .map_err(super::Error::SshServer)?;
     if let Some(first) = first {
         tokio::io::AsyncWriteExt::write_all(&mut server, &[first])
             .await
@@ -323,7 +331,7 @@ async fn fleet_ssh(
     let mut changed = fleet.watch();
     let mut server = tokio::net::TcpStream::connect(server)
         .await
-        .map_err(super::Error::Ssh)?;
+        .map_err(super::Error::SshServer)?;
     // The client port the SSH server sees, as `fleet scrub` reports it.
     let client_port = server.local_addr().ok().map(|local| local.port());
     if let Some(first) = first {

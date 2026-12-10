@@ -10,6 +10,10 @@ pub enum Error {
     Install(#[source] std::io::Error),
     #[error("a desktop's SSH session failed")]
     Ssh(#[source] std::io::Error),
+    /// Nothing answered on the SSH port here: Remote Login is off, or a
+    /// policy turned it off.
+    #[error("the SSH server on this computer did not answer")]
+    SshServer(#[source] std::io::Error),
     #[error("a stored relay key is not one")]
     StoredKey,
     #[error("the end-to-end tunnel failed")]
