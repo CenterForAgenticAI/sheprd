@@ -40,6 +40,11 @@
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
 
+    <!-- Lets "Share on X" on the Usage You page hand the card straight to the X app when installed. -->
+    <queries>
+        <package android:name="com.twitter.android" />
+    </queries>
+
     <application
         android:name=".SheprdApp"
         android:allowBackup="false"

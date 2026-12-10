@@ -86,7 +86,6 @@ pub(crate) use view::cached as cached_view;
 
 use agents::agents_sort;
 pub(crate) use agents::listed::{CoreAgent, CoreAgents, Listed, Target as AgentTarget};
-pub(crate) use agents::status_priority;
 use metrics::*;
 use row::{RowBadge, first_text};
 use workspaces::visible_workspace_entries;

@@ -325,6 +325,7 @@ impl SheprdWindow {
         {
             self.input_probe.actions += 1;
         }
+        crate::habits::command(command);
         self.observe_recent_focus(window, cx);
         self.observe_nav_history(Some(window), cx);
         if self.core_pane_command(command, window, cx) {

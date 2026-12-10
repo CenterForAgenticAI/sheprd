@@ -2,7 +2,7 @@
 //! and the prompt it was last sent, which titles the pane and names its tab.
 //!
 //! Reports go through Herdr's JSON API on a worker thread from a mailbox that
-//! keeps only the latest activity and prompt, so a slow daemon never holds up
+//! keeps only the latest standing and prompt, so a slow daemon never holds up
 //! the chat.
 
 pub(crate) mod naming;
@@ -19,7 +19,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::{Error, Result, session::Activity};
+use sheprd_chat_protocol::Standing;
+use sheprd_client::protocol::AgentStatus;
+
+use crate::{Error, Result};
 
 /// The report source, so Herdr can tell these reports from its own detection.
 const SOURCE: &str = "herdr-acp";
@@ -54,20 +57,32 @@ impl Target {
 
 #[derive(Default)]
 struct Mailbox {
-    activity: Option<Activity>,
     closing: bool,
     /// The agent's new display name, after the chat switched agents.
     display: Option<String>,
     prompt: Option<String>,
+    standing: Option<Standing>,
 }
 
-/// Replaces the activity waiting to be reported.
+/// The state Herdr shows for a chat at `standing`. Herdr knows no failure or
+/// sign-in: both wait on the person as a question does. An agent still
+/// starting is idle, as one that went from working to idle would be announced
+/// as finished.
+fn state(standing: Standing) -> AgentStatus {
+    match standing {
+        Standing::Working => AgentStatus::Working,
+        standing if standing.needs_user() => AgentStatus::Blocked,
+        _ => AgentStatus::Idle,
+    }
+}
+
+/// Replaces the standing waiting to be reported.
 pub(crate) struct Report(Arc<(Mutex<Mailbox>, Condvar)>);
 
 impl Report {
-    pub(crate) fn report(&self, activity: Activity) {
+    pub(crate) fn report(&self, standing: Standing) {
         let (lock, wake) = &*self.0;
-        lock.lock().unwrap_or_else(PoisonError::into_inner).activity = Some(activity);
+        lock.lock().unwrap_or_else(PoisonError::into_inner).standing = Some(standing);
         wake.notify_one();
     }
 
@@ -136,6 +151,9 @@ fn run(
     // the chat, so a failed announcement is sent again after `RETRY`.
     let mut reported = false;
     let mut announced = false;
+    // The state Herdr has not taken yet, sent again after `RETRY`: a chat
+    // may stay in one for hours, and nothing else would correct the pane.
+    let mut unsent: Option<AgentStatus> = None;
     // The tab label this chat gave last, so a label the user typed since
     // is left alone, and closing puts the agent's name back.
     let mut given: Option<String> = None;
@@ -156,19 +174,20 @@ fn run(
     // label left with the old name for one the user gave.
     let mut relabel: Option<(String, u32)> = None;
     loop {
-        let (activity, renamed, prompt, closing) = {
+        let (standing, renamed, prompt, closing) = {
             let (lock, wake) = mailbox;
             let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            while state.activity.is_none()
+            while state.standing.is_none()
                 && state.display.is_none()
                 && state.prompt.is_none()
                 && !state.closing
             {
-                if reported
-                    && (!announced
-                        || title.is_some()
-                        || relabel.is_some()
-                        || matches!(workspace_name, WorkspaceName::Retry { .. }))
+                if unsent.is_some()
+                    || reported
+                        && (!announced
+                            || title.is_some()
+                            || relabel.is_some()
+                            || matches!(workspace_name, WorkspaceName::Retry { .. }))
                 {
                     let (next, waited) = wake
                         .wait_timeout(state, RETRY)
@@ -182,7 +201,7 @@ fn run(
                 }
             }
             (
-                state.activity.take(),
+                state.standing.take(),
                 state.display.take(),
                 state.prompt.take(),
                 state.closing,
@@ -202,13 +221,11 @@ fn run(
             display = renamed;
             announced = false;
         }
-        if let Some(activity) = activity {
-            let state = match activity {
-                Activity::Idle => "idle",
-                Activity::Working => "working",
-                Activity::Blocked => "blocked",
-            };
-            let _ = report_state(target, state, &mut seq);
+        unsent = standing.map(state).or(unsent);
+        if let Some(status) = unsent.filter(|_| !closing) {
+            if report_state(target, status, &mut seq).is_ok() {
+                unsent = None;
+            }
             reported = true;
         }
         if reported
@@ -327,7 +344,7 @@ fn run(
 /// report sent again is the one Herdr keeps. The session is not one Herdr
 /// should resume either: resuming it would replace the chat with the agent's
 /// own terminal interface.
-fn report_state(target: &Target, state: &str, seq: &mut Sequence) -> Result<()> {
+fn report_state(target: &Target, state: AgentStatus, seq: &mut Sequence) -> Result<()> {
     let report = |seq: u64| {
         call(
             &target.socket,

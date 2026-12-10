@@ -9,7 +9,7 @@ use sheprd_traces::usage::summary::{Bucket, Point, Share, Summary, Totals};
 
 /// What a page measures: estimated cost, or processed tokens.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Metric {
+pub(in crate::usage) enum Metric {
     Cost,
     Tokens,
 }
@@ -38,18 +38,18 @@ impl Metric {
 }
 
 /// The colors and sizes every card shares.
-pub(super) struct Paint<'a> {
+pub(in crate::usage) struct Paint<'a> {
     pub theme: &'a Theme,
     pub size: f32,
     pub metric: Metric,
 }
 
 impl Paint<'_> {
-    pub(super) fn small(&self) -> Pixels {
+    pub(in crate::usage) fn small(&self) -> Pixels {
         px(self.size - 1.)
     }
 
-    pub(super) fn card(&self) -> Div {
+    pub(in crate::usage) fn card(&self) -> Div {
         div()
             .p_4()
             .flex()
@@ -59,14 +59,14 @@ impl Paint<'_> {
             .bg(rgb(self.theme.surface))
     }
 
-    pub(super) fn label(&self, text: impl Into<SharedString>) -> Div {
+    pub(in crate::usage) fn label(&self, text: impl Into<SharedString>) -> Div {
         div()
             .text_size(self.small())
             .text_color(rgb(self.theme.subtext()))
             .child(text.into())
     }
 
-    pub(super) fn heading(&self, text: impl Into<SharedString>) -> Div {
+    pub(in crate::usage) fn heading(&self, text: impl Into<SharedString>) -> Div {
         div()
             .mt_2()
             .text_size(self.small())
@@ -74,7 +74,7 @@ impl Paint<'_> {
             .child(text.into())
     }
 
-    fn bar(&self, fill: f64, color: u32) -> Div {
+    pub(in crate::usage) fn bar(&self, fill: f64, color: u32) -> Div {
         div()
             .h(px(4.))
             .w_full()
@@ -361,7 +361,7 @@ pub(super) fn chart(
         )
 }
 
-fn tile(paint: &Paint, title: String, value: String, note: String) -> Div {
+pub(in crate::usage) fn tile(paint: &Paint, title: String, value: String, note: String) -> Div {
     div()
         .w(relative(1. / 3.))
         .min_w(px(160.))
