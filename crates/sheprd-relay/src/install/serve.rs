@@ -291,7 +291,7 @@ a.install:active {{
 <p class="bundle">{bundle}</p>
 <a class="install" href="{link}">{button}</a>
 <p class="hint">{hint}</p>
-<p class="expiry">Over-the-air link · expires 1 hour after opening</p>
+<p class="expiry">Over-the-air link · expires 1 hour after creation or refresh on the computer</p>
 </main>
 </body>
 </html>

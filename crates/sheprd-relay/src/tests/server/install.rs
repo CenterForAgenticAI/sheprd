@@ -78,6 +78,7 @@ async fn an_install_link_writes_its_page_and_manifest_from_its_query_escaped() {
     ));
     assert!(page.contains(r#"<span class="pill">iOS</span>"#));
     assert!(page.contains(r#"<p class="bundle">so.pen.app</p>"#));
+    assert!(page.contains("expires 1 hour after creation or refresh on the computer"));
     let install = itms_services(&format!("{base}/manifest.plist?{QUERY}"));
     assert!(install.starts_with("itms-services://?action=download-manifest&url=https%3A%2F%2F"));
     assert!(page.contains(&format!("href=\"{}\"", install.replace('&', "&amp;"))));

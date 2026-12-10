@@ -12,9 +12,14 @@ struct AppInstallView: View {
     @State private var link: InstallLink?
     @State private var problem: String?
     @State private var attempt = 0
+    private enum Action {
+        case install
+        case safari
+    }
+
     @State private var opened = false
     /// Asking the computer again for the link before opening it.
-    @State private var opening = false
+    @State private var opening: Action?
 
     var body: some View {
         Group {
@@ -28,10 +33,10 @@ struct AppInstallView: View {
                 } actions: {
                     VStack(spacing: Tokens.Space.l) {
                         Button {
-                            Task { await install() }
+                            Task { await openLink(.install) }
                         } label: {
                             Group {
-                                if opening {
+                                if opening == .install {
                                     ProgressView()
                                 } else {
                                     Label(opened ? "Install Again" : "Install", systemImage: "arrow.down.app")
@@ -40,20 +45,28 @@ struct AppInstallView: View {
                             .frame(maxWidth: .infinity)
                         }
                         .buttonKind(.prominent)
-                        .disabled(opening)
+                        .disabled(opening != nil)
                         if let page = URL(string: link.page) {
                             Button {
-                                Task { await UIApplication.shared.open(page) }
+                                Task { await openLink(.safari) }
                             } label: {
-                                Label("Open in Safari", systemImage: "safari")
-                                    .frame(maxWidth: .infinity)
+                                Group {
+                                    if opening == .safari {
+                                        ProgressView()
+                                    } else {
+                                        Label("Open in Safari", systemImage: "safari")
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
                             }
                             .buttonKind(.secondary)
+                            .disabled(opening != nil)
                             ShareLink(item: page) {
                                 Label("Share Install Page", systemImage: "square.and.arrow.up")
                                     .frame(maxWidth: .infinity)
                             }
                             .buttonKind(.secondary)
+                            .disabled(opening != nil)
                         }
                     }
                     .controlSize(.large)
@@ -93,19 +106,19 @@ struct AppInstallView: View {
     }
 
     /// Asks the computer for the link again, which keeps it open another
-    /// hour however long this screen stayed up, then opens it with the
-    /// system, not an in-app browser: only iOS itself handles
-    /// `itms-services`.
-    private func install() async {
-        opening = true
-        defer { opening = false }
+    /// hour however long this screen stayed up, then opens either the
+    /// `itms-services` install link or the relay install page in Safari.
+    private func openLink(_ action: Action) async {
+        opening = action
+        defer { opening = nil }
         do {
             let fresh = try await model.fleet.call(device) { [file] client, token in
                 try await client.installLink(file, bearer: token)
             }
             link = fresh
-            guard let url = URL(string: fresh.install) else { return }
-            opened = true
+            let target = action == .install ? fresh.install : fresh.page
+            guard let url = URL(string: target) else { return }
+            if action == .install { opened = true }
             await UIApplication.shared.open(url)
         } catch {
             problem = error.localizedDescription

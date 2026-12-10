@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Tests ota.sh headless and interactive signing paths with stand-ins for
 xcodegen, xcodebuild, security, and sheprd so they need no Xcode, keychain,
-certificate, or Apple account."""
+certificate, or Apple account. Copies ota.sh and signing.sh into a temporary
+directory so running the tests never touches the checkout's ios/build/ota."""
 
 import base64
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,12 +79,17 @@ class OtaScriptTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.temp.name).resolve()
+        self.repo = root / "repo"
+        self.ios_dir = self.repo / "ios"
+        self.tools_dir = self.ios_dir / "tools"
         self.home = root / "home"
         self.state = root / "state"
         self.stubs = root / "bin"
-        for directory in (self.home, self.state, self.stubs):
-            directory.mkdir()
+        for directory in (self.tools_dir, self.home, self.state, self.stubs):
+            directory.mkdir(parents=True)
+        for script_name in ("ota.sh", "signing.sh"):
+            shutil.copy2(HERE / script_name, self.tools_dir / script_name)
         (self.state / "search").write_text("".join(path + "\n" for path in ORIGINAL))
         for name, script in (
             ("xcodegen", XCODEGEN),
@@ -103,11 +110,12 @@ class OtaScriptTests(unittest.TestCase):
             "BUILD_NUMBER": "202612091730",
         }
 
-    def run_ota(self, **extra_env):
+    def run_ota(self, cwd=None, **extra_env):
         env = {**self.env, **extra_env}
         env = {key: value for key, value in env.items() if value is not None}
         return subprocess.run(
-            ["/bin/sh", str(HERE / "ota.sh")],
+            ["/bin/sh", str(self.tools_dir / "ota.sh")],
+            cwd=cwd or self.repo,
             env=env,
             capture_output=True,
             text=True,
@@ -134,6 +142,7 @@ class OtaScriptTests(unittest.TestCase):
             self.assertNotIn("-authenticationKeyPath", call)
         sheprd_calls = [c for c in self.calls() if c[0] == "sheprd"]
         self.assertEqual(sheprd_calls, [["sheprd", "phone", "share", "build/ota/Sheprd-202612091730.ipa"]])
+        self.assertTrue((self.ios_dir / "build" / "ota" / "Sheprd-202612091730.ipa").is_file())
 
     def test_headless_signing_dir_sets_up_keychain_and_asc_auth(self):
         signing_dir = self.home / ".config" / "sheprd" / "ios-ota"
@@ -160,6 +169,47 @@ class OtaScriptTests(unittest.TestCase):
             self.assertEqual(call[call.index("-authenticationKeyPath") + 1], str(signing_dir / "auth-key.p8"))
             self.assertEqual(call[call.index("-authenticationKeyID") + 1], "KEY123")
             self.assertEqual(call[call.index("-authenticationKeyIssuerID") + 1], "ISSUER123")
+
+    def test_relative_signing_paths_resolve_from_caller_working_directory(self):
+        creds = self.repo / "credentials"
+        creds.mkdir()
+        (creds / "signing.p12").write_bytes(b"p12-bytes")
+        (creds / "signing.passphrase").write_text("p12-pass\n")
+        (creds / "auth-key.p8").write_text("-----BEGIN PRIVATE KEY-----\ndummy\n-----END PRIVATE KEY-----\n")
+        (creds / "asc-key-id").write_text("RELKEY\n")
+        (creds / "asc-issuer-id").write_text("RELISSUER\n")
+
+        result = self.run_ota(cwd=self.repo, IOS_OTA_SIGNING_DIR="credentials")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+        import_calls = [c for c in self.calls() if c[:2] == ["security", "import"]]
+        self.assertEqual(len(import_calls), 1)
+        self.assertEqual(import_calls[0][2], str(creds / "signing.p12"))
+
+        xcode_calls = [c for c in self.calls() if c[0] == "xcodebuild"]
+        self.assertEqual(len(xcode_calls), 2)
+        for call in xcode_calls:
+            self.assertEqual(call[call.index("-authenticationKeyPath") + 1], str(creds / "auth-key.p8"))
+
+    def test_relative_p12_and_asc_key_env_paths_resolve_from_caller_cwd(self):
+        creds = self.repo / "env-creds"
+        creds.mkdir()
+        (creds / "dev.p12").write_bytes(b"p12-bytes")
+        (creds / "key.p8").write_text("-----BEGIN PRIVATE KEY-----\ndummy\n-----END PRIVATE KEY-----\n")
+
+        result = self.run_ota(
+            cwd=self.repo,
+            IOS_SIGNING_P12_PATH="env-creds/dev.p12",
+            IOS_SIGNING_P12_PASSWORD="secret",
+            ASC_KEY_PATH="env-creds/key.p8",
+            ASC_KEY_ID="ENVKEY",
+            ASC_ISSUER_ID="ENVISSUER",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        import_calls = [c for c in self.calls() if c[:2] == ["security", "import"]]
+        self.assertEqual(import_calls[0][2], str(creds / "dev.p12"))
+        xcode_calls = [c for c in self.calls() if c[0] == "xcodebuild"]
+        self.assertEqual(xcode_calls[0][xcode_calls[0].index("-authenticationKeyPath") + 1], str(creds / "key.p8"))
 
     def test_env_p12_base64_and_asc_key_p8_cleans_up_temp_files(self):
         result = self.run_ota(

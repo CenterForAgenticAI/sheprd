@@ -15,6 +15,24 @@
 # ~/.config/sheprd/ios-ota), and SHEPRD (the sheprd command; default the one
 # on PATH, else the installed app's).
 set -eu
+caller_pwd=$PWD
+resolve_caller_path() {
+    case "$1" in
+        /*) printf '%s' "$1" ;;
+        *) printf '%s/%s' "$caller_pwd" "$1" ;;
+    esac
+}
+
+if [ -n "${IOS_OTA_SIGNING_DIR:-}" ]; then
+    IOS_OTA_SIGNING_DIR=$(resolve_caller_path "$IOS_OTA_SIGNING_DIR")
+fi
+if [ -n "${IOS_SIGNING_P12_PATH:-}" ]; then
+    IOS_SIGNING_P12_PATH=$(resolve_caller_path "$IOS_SIGNING_P12_PATH")
+fi
+if [ -n "${ASC_KEY_PATH:-}" ]; then
+    ASC_KEY_PATH=$(resolve_caller_path "$ASC_KEY_PATH")
+fi
+
 cd "$(dirname "$0")/.."
 
 team=${APPLE_TEAM_ID:-VJAHQVZ96V}
