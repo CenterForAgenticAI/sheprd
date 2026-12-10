@@ -234,7 +234,10 @@ fun RootScreen(
     // Workspaces being made in the background: one opens by itself when the
     // person is still where they asked for it, else its toast offers it.
     val creations by fleet.creations.items.collectAsState()
-    fun place(): String = "${nav.tab}:${nav.entries.lastOrNull()?.id}:${nav.showAccount}"
+    fun place(): String = "${nav.tab}:${nav.entries.lastOrNull()?.id}"
+    // A sheet over the screen: a workspace opened now would land behind it.
+    fun sheetShown(): Boolean = nav.showPair || nav.showDeployServer || nav.showVoice || nav.showAccount ||
+        nav.newWorkspaceTarget != null || nav.newProjectDevice != null
     fun openCreation(item: PendingCreation, created: Created) {
         fleet.creations.dismiss(item.id)
         val pane = created.pane ?: return
@@ -245,7 +248,7 @@ fun RootScreen(
         creations.forEach { item ->
             val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
             if (item.offered) return@forEach
-            if (item.origin == place() && nav.newWorkspaceTarget == null) {
+            if (item.origin == place() && !sheetShown()) {
                 openCreation(item, ready.created)
             } else {
                 fleet.creations.offer(item.id, ready.created)
