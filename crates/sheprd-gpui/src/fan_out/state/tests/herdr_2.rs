@@ -115,8 +115,8 @@ fn a_started_shell_is_shown_once_and_a_removed_lane_closes() {
 #[test]
 fn a_herdr_1_removal_leaves_closing_to_its_daemon() {
     let mut fan_out = launched();
-    for index in 0..3 {
-        fan_out.lanes[index].checkout = Some(checkout(index));
+    for (index, lane) in fan_out.lanes.iter_mut().enumerate().take(3) {
+        lane.checkout = Some(checkout(index));
     }
     fan_out.stage = Stage::Removing(2);
     send(&fan_out, Event::Removed(vec![(0, Ok(())), (1, Ok(()))]));
