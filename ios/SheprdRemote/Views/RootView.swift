@@ -2,18 +2,21 @@ import SheprdRemoteCore
 import SheprdNearby
 import SwiftUI
 
-enum RootTab: Hashable { case home, workspaces, pullRequests, settings }
+/// `search` is a phone's Search tab; the split view searches in its sidebar.
+enum RootTab: Hashable { case home, workspaces, pullRequests, settings, search }
 
-/// Home B: attention first, with Workspaces and its search, and GitHub, as
-/// tabs, each with the person's avatar opening the account sheet and
-/// Settings, and New Workspace under the thumb; or iPad B's split view
-/// when the window is wide: an iPad, or a foldable iPhone opened flat.
+/// Home B: attention first, with Workspaces and GitHub, as tabs, each with
+/// the person's avatar opening the account sheet and Settings, a Search
+/// tab apart at the bottom right, and New Workspace in the bar above the
+/// tabs; or iPad B's split view when the window is wide: an iPad, or a
+/// foldable iPhone opened flat.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var tab = RootTab.home
     @State private var homePath: [Route] = []
     @State private var workspacesPath: [Route] = []
     @State private var gitHubPath = NavigationPath()
+    @State private var searchPath = NavigationPath()
     @State private var workspacesQuery = ""
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
@@ -98,6 +101,7 @@ struct RootView: View {
                 case .home: homePath = []
                 case .workspaces: workspacesPath = []
                 case .pullRequests: gitHubPath = NavigationPath()
+                case .search: searchPath = NavigationPath()
                 case .settings: break
                 }
                 model.pendingTabRoot = false
@@ -259,9 +263,7 @@ struct RootView: View {
     private var accountCovers: Bool { window.account && !wide }
 
     private var tabs: some View {
-        // New Workspace floats above the tab bar on each tab's first screen.
-        let floats = showsTabs
-        return TabView(selection: $tab) {
+        TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
                 NavigationStack(path: $homePath) {
                     HomeTab(pairing: $window.pairing).makesRoomForConnectionToast().withRoutes()
@@ -270,7 +272,7 @@ struct RootView: View {
                 .pushesRoutes(onto: $homePath)
                 // No tabs until there is something to show in them.
                 .slidesTabBar(hidden: !homePath.isEmpty || !showsTabs)
-                .connectionToast(pairing: $window.pairing, newWorkspace: floats && homePath.isEmpty)
+                .connectionToast(pairing: $window.pairing)
             }
             .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
@@ -279,19 +281,36 @@ struct RootView: View {
                 }
                 .pushesRoutes(onto: $workspacesPath)
                 .slidesTabBar(hidden: !workspacesPath.isEmpty)
-                .connectionToast(pairing: $window.pairing, newWorkspace: floats && workspacesPath.isEmpty)
+                .connectionToast(pairing: $window.pairing)
             }
             Tab("GitHub", image: "GitHubMark", value: RootTab.pullRequests) {
                 // A workspace opened from a pull request's menu goes on the
                 // path, with the tabs it opens in turn.
                 NavigationStack(path: $gitHubPath) { PullRequestsTab().makesRoomForConnectionToast().withRoutes() }
                     .pushesRoutes(onto: $gitHubPath)
-                    .connectionToast(pairing: $window.pairing, newWorkspace: floats && gitHubPath.isEmpty)
+                    .connectionToast(pairing: $window.pairing)
+            }
+            if showsTabs {
+                Tab(value: RootTab.search, role: .search) {
+                    NavigationStack(path: $searchPath) { SearchTab(path: $searchPath).makesRoomForConnectionToast().withRoutes() }
+                        .pushesRoutes(onto: $searchPath)
+                        .slidesTabBar(hidden: !searchPath.isEmpty)
+                        .connectionToast(pairing: $window.pairing)
+                }
             }
         }
-        // The Workspaces tab's own New Workspace gives way to this one,
-        // and each tab's bar ends with the avatar.
+        // New Workspace in the bar above the tabs, under the thumb; not
+        // while searching, nor before there is anything to make it on.
+        .tabViewBottomAccessory(isEnabled: showsTabs && tab != .search) {
+            NewWorkspaceAccessory()
+        }
+        // Scrolling down shrinks the tabs and folds New Workspace into a
+        // + beside them; scrolling up or back to the top brings both back.
+        .tabBarMinimizeBehavior(.onScrollDown)
+        // The tabs' own search and New Workspace give way to these, and
+        // each tab's bar ends with the avatar.
         .environment(\.newWorkspaceInBar, false)
+        .environment(\.searchInTab, false)
         .environment(\.accountInBar, true)
     }
 }
@@ -302,8 +321,8 @@ extension RootView {
     /// `-pairLink URL` pairs without the camera (the desktop still
     /// approves), `-openLink URL` opens a Live Activity's link as a tap on
     /// the activity would, `-openTerm PANE` opens the terminal pane of
-    /// whichever computer lists it, `-tab workspaces|pullRequests` picks
-    /// that tab and `-tab settings` opens the account sheet (`-accountDetent
+    /// whichever computer lists it, `-tab workspaces|pullRequests|search` picks
+    /// that tab (`-search TEXT` types into Search) and `-tab settings` opens the account sheet (`-accountDetent
     /// large` raises it, `-accountFace nobody|unnamed|broken|LOGIN` picks
     /// its avatar), `-openWorkspace ID` opens that workspace in the Workspaces
     /// tab, `-newWorkspace YES` opens the new workspace form,
@@ -359,6 +378,7 @@ extension RootView {
         switch defaults.string(forKey: "tab") {
         case "workspaces": tab = .workspaces
         case "pullRequests": tab = .pullRequests
+        case "search": tab = .search
         // A phone's Settings is the account sheet.
         case "settings": window.account = true
         default: break
