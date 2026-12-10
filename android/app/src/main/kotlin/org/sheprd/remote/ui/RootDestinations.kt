@@ -171,6 +171,7 @@ internal fun DetailContent(
             onBack = onBack,
             onOpenWorkspace = { onPush(DetailRoute.Workspace(it)) },
             onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+            onOpenPullRequest = { onPush(DetailRoute.PullRequest(it)) },
         )
 
         is DetailRoute.Term -> TerminalScreen(

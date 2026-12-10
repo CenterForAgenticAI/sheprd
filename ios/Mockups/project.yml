@@ -25,7 +25,7 @@ targets:
     platform: iOS
     # The app's own effect views and permission sheet, so those mockups
     # draw what ships.
-    sources: [Sources, ../SheprdRemote/Views/Effects, ../SheprdRemote/Views/PermissionRequest.swift]
+    sources: [Sources, ../SheprdRemote/Views/Effects, ../SheprdRemote/Views/FittedSheet.swift, ../SheprdRemote/Views/PermissionRequest.swift]
     dependencies:
       - package: SheprdRemoteCore
     info:
