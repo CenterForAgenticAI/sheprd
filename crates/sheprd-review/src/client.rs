@@ -501,6 +501,9 @@ impl Client {
                 }
                 Err(Error::InsufficientScope) => return Err(Error::InsufficientScope),
                 Err(error) => {
+                    // Without the repository-wide findings to fall back on,
+                    // a pull request that could not be read may hide some.
+                    incomplete |= !capabilities.security;
                     tracing::debug!(
                         category = "greptile",
                         repo = %pr.repository,

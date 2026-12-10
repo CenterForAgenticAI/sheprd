@@ -720,3 +720,43 @@ fn custom_server_without_an_authorization_server_never_falls_back_to_greptile() 
         ));
     }
 }
+
+#[test]
+fn a_failed_pull_request_read_without_security_tools_is_incomplete() {
+    let base = spawn_mock_server(|_method, _path, body| {
+        let req: Value = serde_json::from_str(body).unwrap();
+        let id = req.get("id").cloned().unwrap_or(json!(1));
+        let result = match req["method"].as_str().unwrap_or("") {
+            "initialize" => json!({ "capabilities": {} }),
+            "notifications/initialized" => return (202, "application/json", "{}".to_owned()),
+            // Findings, but no repository-wide security pass to fall back on.
+            "tools/list" => json!({ "tools": [
+                { "name": "get_me" },
+                { "name": "get_merge_request" },
+                { "name": "list_merge_request_comments" }
+            ] }),
+            _ => {
+                let reply = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "upstream unavailable" } });
+                return (200, "application/json", reply.to_string());
+            }
+        };
+        let reply = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+        (200, "application/json", reply.to_string())
+    });
+    let config = ServiceConfig {
+        api_url: Some(base),
+        ..ServiceConfig::default()
+    };
+    let cred = SavedCredential::ApiKey {
+        token: SecretString::from("grp_test_token".to_owned()),
+        organization: None,
+        label: None,
+        api_url: None,
+    };
+    let mut client = Client::from_credential(&config, &cred).unwrap();
+    let target = PullRequestTarget::from_url("https://github.com/acme/app/pull/7", None).unwrap();
+    let insights = client
+        .fetch_chat_insights("acme/app", &[target], true)
+        .unwrap();
+    assert!(insights.incomplete);
+}
