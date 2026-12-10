@@ -229,10 +229,12 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
         |route| matches!(route, Route::Ssh(host) if host == "muxed-host"),
     );
 
-    assert_eq!(known.len(), 2);
+    assert_eq!(known.len(), 3);
     assert_eq!(known[0], selected_target);
-    assert_eq!(known[1].pane_id, "remote-1");
+    assert_eq!(known[1].pane_id, "shared-id");
     assert_eq!(known[1].route, Route::Ssh("muxed-host".into()));
+    assert_eq!(known[2].pane_id, "remote-1");
+    assert_eq!(known[2].route, Route::Ssh("muxed-host".into()));
 
     // A background Herdr pane is never considered shown on screen for another selected route.
     assert!(background::is_shown_target(
@@ -247,9 +249,15 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
         &["shared-id".into(), "remote-1".into()],
         &[],
     ));
+    assert!(!background::is_shown_target(
+        &known[2],
+        Some(&Route::Local),
+        &["shared-id".into(), "remote-1".into()],
+        &[],
+    ));
     // Once the user switches back to muxed-host, remote-1 becomes shown and High priority.
     assert!(background::is_shown_target(
-        &known[1],
+        &known[2],
         Some(&Route::Ssh("muxed-host".into())),
         &["remote-1".into()],
         &[],
@@ -276,6 +284,97 @@ fn background_sync_keeps_only_multiplexed_ssh_hosts_without_colliding_with_selec
         .filter(|target| target.route == Route::Ssh("muxed-host".into()))
         .count();
     assert_eq!(remote_count, sheprd_chat_protocol::mux::MAX_STREAMS);
+}
+
+#[gpui::test]
+fn background_host_chat_with_matching_pane_id_never_covers_or_focuses_selected_terminal(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::sidebar::layout_tests::full_draw;
+
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    // Clear the chat token on the selected local host so `w1:p1` is an ordinary
+    // shell terminal, not a chat.
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.agents[0].tokens.clear();
+    });
+
+    let mut program = Program::new();
+    let socket = program.path.clone();
+    let bg_target = Target {
+        endpoint: EP_B.parse().unwrap(),
+        existing: None,
+        pane_id: "w1:p1".into(),
+        route: Route::Ssh("bg-host".into()),
+        surface: Surface::Herdr,
+    };
+
+    // Attach the background host's `w1:p1` chat while the selected route is Local.
+    view.update(cx, |view, _| {
+        view.chats.set_selected_route(Some(Route::Local));
+        view.chats.reconcile_prioritized(
+            vec![bg_target.clone()],
+            std::slice::from_ref(&bg_target),
+            Instant::now(),
+            |_| false,
+            &mut |_, since, resend| Link::start(socket.clone(), since, resend),
+        );
+    });
+    let (mut bg_stream, _) = program.accept();
+    send(&mut bg_stream, &welcome());
+    send(
+        &mut bg_stream,
+        &snapshot(cursor(7, 1), vec![agent(1, "Background host reply")]),
+    );
+
+    // Wait for the background chat to sync in `all_panes`.
+    wait_until(|| {
+        view.update(cx, |view, _| {
+            view.chats.poll_targets(Instant::now(), |_| false);
+            view.chats
+                .all_panes()
+                .any(|pane| pane.target == bg_target && pane.available())
+        })
+    });
+
+    // Draw the window and run focus reconciliation while Local is selected.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.follow_chat_focus(window, cx);
+        });
+        full_draw(window, cx).clear(cx);
+    });
+
+    // The background host's `w1:p1` chat must NOT be visible, rendered, or
+    // focused over the selected host's `w1:p1` shell terminal.
+    assert!(cx.debug_bounds("chat-view").is_none());
+    view.read_with(cx, |view, _| {
+        assert!(view.chats.pane("w1:p1").is_none());
+        assert!(!view.chats.shown("w1:p1"));
+        assert!(!view.chats.raw("w1:p1"));
+    });
+    assert!(cx.update(|window, cx| !view.read(cx).chat_focused(window, cx)));
+
+    // Switching the selected route to the background host exposes its already-
+    // synced `w1:p1` chat immediately without reconnecting.
+    view.update(cx, |view, _| {
+        view.chats
+            .set_selected_route(Some(Route::Ssh("bg-host".into())));
+        let pane = view
+            .chats
+            .pane("w1:p1")
+            .expect("foreground chat on bg-host");
+        assert!(pane.available());
+        assert_eq!(
+            pane.session.transcript().entries[0].kind.text(),
+            Some("Background host reply")
+        );
+        assert!(view.chats.shown("w1:p1"));
+    });
+
+    drop(bg_stream);
+    program.stop();
 }
 
 #[gpui::test]
@@ -398,4 +497,165 @@ fn disk_cache_hydrates_remote_pane_and_applies_delta_snapshot_and_updates_cache(
             .load(&Key::for_target(&target))
             .is_some_and(|item| item.cursor == delta_cursor && item.transcript.entries.len() == 3)
     });
+}
+
+#[test]
+fn delta_snapshot_drops_saved_history_when_truncation_moves_past_last_entry() {
+    use crate::chat::session::HistoryState;
+
+    let mut session = Session::default();
+    session.begin();
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "Claude".into(),
+            pane: Some("p1".into()),
+            version: VERSION,
+        })
+        .unwrap();
+
+    let epoch = Cursor::new_epoch().epoch;
+    let mut initial = Transcript::new("Claude");
+    initial.truncated = true;
+    initial.entries = vec![sample_entry(10, "ten"), sample_entry(11, "eleven")];
+    session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor { epoch, seq: 20 },
+            transcript: Box::new(initial),
+        })
+        .unwrap();
+
+    // User pages back to load older entries 1 and 2.
+    let Some(ClientMessage::Command { id: load_id, .. }) = session.request_history(50) else {
+        panic!("expected history load command");
+    };
+    session
+        .receive(ServerMessage::History {
+            id: load_id,
+            entries: vec![sample_entry(1, "one"), sample_entry(2, "two")],
+            has_more: false,
+            trimmed: false,
+        })
+        .unwrap();
+    assert!(session.history_loaded());
+    assert_eq!(session.history_state(), HistoryState::Complete);
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        vec![EntryId(1), EntryId(2), EntryId(10), EntryId(11)]
+    );
+
+    // Client disconnects long enough for entries 12 and 13 to be created and
+    // truncated before 14; live window no longer overlaps our last entry (11).
+    let mut next_meta = session.transcript().meta();
+    next_meta.truncated = true;
+    session
+        .receive(ServerMessage::DeltaSnapshot(Box::new(DeltaSnapshot {
+            cursor: Cursor { epoch, seq: 600 },
+            base_seq: 20,
+            truncated_before: Some(EntryId(14)),
+            entries: vec![sample_entry(14, "fourteen"), sample_entry(15, "fifteen")],
+            meta: next_meta,
+        })))
+        .unwrap();
+
+    // Saved prefix must be dropped (no hole between 11 and 14) and history
+    // paging reset so the user can page back into 13, 12, 11, ...
+    assert!(!session.history_loaded());
+    assert_eq!(session.history_state(), HistoryState::Available);
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        vec![EntryId(14), EntryId(15)]
+    );
+    assert_eq!(session.keys().len(), 2);
+}
+
+#[test]
+fn delta_snapshot_preserves_saved_history_when_truncation_overlaps() {
+    use crate::chat::session::HistoryState;
+
+    let mut session = Session::default();
+    session.begin();
+    session
+        .receive(ServerMessage::Welcome {
+            agent: "Claude".into(),
+            pane: Some("p1".into()),
+            version: VERSION,
+        })
+        .unwrap();
+
+    let epoch = Cursor::new_epoch().epoch;
+    let mut initial = Transcript::new("Claude");
+    initial.truncated = true;
+    initial.entries = vec![
+        sample_entry(10, "ten"),
+        sample_entry(11, "eleven"),
+        sample_entry(12, "twelve"),
+    ];
+    session
+        .receive(ServerMessage::Snapshot {
+            cursor: Cursor { epoch, seq: 20 },
+            transcript: Box::new(initial),
+        })
+        .unwrap();
+
+    // Load older entries and also leave a second load in flight across reconnect.
+    let Some(ClientMessage::Command { id: load_id, .. }) = session.request_history(50) else {
+        panic!("expected history load command");
+    };
+    session
+        .receive(ServerMessage::History {
+            id: load_id,
+            entries: vec![sample_entry(1, "one"), sample_entry(2, "two")],
+            has_more: true,
+            trimmed: false,
+        })
+        .unwrap();
+    let Some(ClientMessage::Command { id: in_flight, .. }) = session.request_history(50) else {
+        panic!("expected second history load command");
+    };
+    assert_eq!(session.history_state(), HistoryState::Loading(in_flight));
+
+    // Truncation boundary (12) still overlaps our newest saved entry (12), so
+    // no entries between 12 and 13 could have been dropped.
+    let mut next_meta = session.transcript().meta();
+    next_meta.truncated = true;
+    session
+        .receive(ServerMessage::DeltaSnapshot(Box::new(DeltaSnapshot {
+            cursor: Cursor { epoch, seq: 600 },
+            base_seq: 20,
+            truncated_before: Some(EntryId(12)),
+            entries: vec![sample_entry(13, "thirteen"), sample_entry(14, "fourteen")],
+            meta: next_meta,
+        })))
+        .unwrap();
+
+    assert!(session.history_loaded());
+    // In-flight load from the dropped connection resets to Available.
+    assert_eq!(session.history_state(), HistoryState::Available);
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        vec![
+            EntryId(1),
+            EntryId(2),
+            EntryId(10),
+            EntryId(11),
+            EntryId(12),
+            EntryId(13),
+            EntryId(14),
+        ]
+    );
 }

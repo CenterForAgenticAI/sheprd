@@ -605,6 +605,18 @@ impl ChatPane {
     }
 }
 
+/// Which endpoint route owns `Surface::Herdr` lookups in [`Chats`].
+#[derive(Default)]
+enum SelectedRoute {
+    /// No window route filter set (unit tests exercising `Chats` directly).
+    #[default]
+    Any,
+    /// Only the selected endpoint's route is foreground; other hosts'
+    /// `Surface::Herdr` chats sync in the background without colliding on
+    /// `pane_id`.
+    Only(Option<super::Route>),
+}
+
 /// Every chat pane of the window's daemon, in its snapshot's order.
 #[derive(Default)]
 pub(crate) struct Chats {
@@ -670,6 +682,9 @@ pub(crate) struct Chats {
     /// The panes on screen, most recently seen first, which the bound
     /// keeps attached ahead of the others.
     pub(crate) seen: Seen,
+    /// The selected endpoint's route, isolating foreground `Surface::Herdr`
+    /// lookups from background SSH host chats that share the same `pane_id`.
+    selected_route: SelectedRoute,
     /// The `herdr-acp` new chats run.
     pub(crate) program: super::Program,
     /// Whether that program lets a new chat switch agents.
@@ -876,18 +891,50 @@ impl Chats {
         std::mem::take(&mut self.released)
     }
 
-    pub(crate) fn panes(&self) -> impl Iterator<Item = &ChatPane> {
+    /// Sets the selected endpoint's route so `Surface::Herdr` lookups,
+    /// rendering, and focus never match a background host's chat that shares
+    /// the same `pane_id`.
+    pub(crate) fn set_selected_route(&mut self, route: Option<super::Route>) {
+        self.selected_route = SelectedRoute::Only(route);
+    }
+
+    pub(in crate::chat) fn is_foreground_target(&self, target: &Target) -> bool {
+        target.surface != super::Surface::Herdr
+            || match &self.selected_route {
+                SelectedRoute::Any => true,
+                SelectedRoute::Only(selected) => selected.as_ref() == Some(&target.route),
+            }
+    }
+
+    fn is_foreground(&self, pane: &ChatPane) -> bool {
+        self.is_foreground_target(&pane.target)
+    }
+
+    pub(in crate::chat) fn all_panes(&self) -> impl Iterator<Item = &ChatPane> {
         self.panes.iter()
     }
 
-    pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+    pub(in crate::chat) fn all_panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
         self.panes.iter_mut()
     }
 
+    pub(crate) fn panes(&self) -> impl Iterator<Item = &ChatPane> {
+        self.panes.iter().filter(|pane| self.is_foreground(pane))
+    }
+
+    pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = &mut ChatPane> {
+        let selected = &self.selected_route;
+        self.panes.iter_mut().filter(move |pane| {
+            pane.target.surface != super::Surface::Herdr
+                || match selected {
+                    SelectedRoute::Any => true,
+                    SelectedRoute::Only(route) => route.as_ref() == Some(&pane.target.route),
+                }
+        })
+    }
+
     pub(crate) fn pane(&self, pane_id: &str) -> Option<&ChatPane> {
-        self.panes
-            .iter()
-            .find(|pane| pane.target.pane_id == pane_id)
+        self.panes().find(|pane| pane.target.pane_id == pane_id)
     }
 
     /// Whether `pane_id` is currently kept resting after being set aside for room.
@@ -896,9 +943,7 @@ impl Chats {
     }
 
     pub(crate) fn pane_mut(&mut self, pane_id: &str) -> Option<&mut ChatPane> {
-        self.panes
-            .iter_mut()
-            .find(|pane| pane.target.pane_id == pane_id)
+        self.panes_mut().find(|pane| pane.target.pane_id == pane_id)
     }
 
     /// Whether `pane_id` shows the chat view rather than its terminal.

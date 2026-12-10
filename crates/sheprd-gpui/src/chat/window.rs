@@ -133,7 +133,13 @@ impl SheprdWindow {
         let known = super::core_pane::with_core(targets, core.unwrap_or_default());
         let known = self.with_background_host_chats(known, enabled);
         let resting_known = self.resting_known_chat_targets(enabled, &known);
-        let targets = discovery::bounded(known.clone(), rank);
+        let targets = discovery::bounded_targets(known.clone(), |target| {
+            if target.surface == super::Surface::Herdr && route.as_ref() != Some(&target.route) {
+                u8::MAX
+            } else {
+                rank(&target.pane_id)
+            }
+        });
         if enabled {
             self.locate_chat_program(cx);
             self.probe_chat_agents(cx);
@@ -143,6 +149,7 @@ impl SheprdWindow {
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
         let monitors = self.running_monitor_counts();
+        self.chats.set_selected_route(route.clone());
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
         let painted = self.chat_turns.panes();
@@ -166,7 +173,7 @@ impl SheprdWindow {
             changed |= self.chats.rediagram(self.config.features.chat_diagrams);
         }
         changed |= self.chats.relocale(crate::i18n::shown_locale());
-        for pane in self.chats.panes_mut() {
+        for pane in self.chats.all_panes_mut() {
             if pane.effects.set_enabled(self.config.chat.message_effects) {
                 pane.list.remeasure();
                 changed = true;
@@ -382,18 +389,19 @@ impl SheprdWindow {
         // would; Herdr's focused pane has no say over it.
         let holding = self
             .chats
-            .panes()
+            .all_panes()
             .filter(|pane| pane.target.surface == super::Surface::Herdr)
             .find_map(|pane| {
                 let focus = pane.focused_handle(window, cx)?;
-                Some((focus, &pane.target.pane_id))
+                Some((focus, &pane.target))
             });
         // A click or a selection in another chat gives it the keyboard at
         // once and asks Herdr to focus its pane. Until Herdr answers, its
         // focused pane is still the old one: keep the keyboard where the user
         // put it, or Cmd-C would go to the old pane's composer.
-        if let Some((_, pane_id)) = &holding
-            && self.chat_focus_landing(pane_id)
+        if let Some((_, target)) = &holding
+            && self.chats.is_foreground_target(target)
+            && self.chat_focus_landing(&target.pane_id)
         {
             return;
         }
@@ -428,7 +436,7 @@ impl SheprdWindow {
     /// Whether a chat owns the keyboard, so its hidden terminal cannot act
     /// on a keystroke bubbling out of the overlay or one of its fields.
     pub(crate) fn chat_focused(&self, window: &Window, cx: &App) -> bool {
-        self.chats.panes().any(|pane| {
+        self.chats.all_panes().any(|pane| {
             pane.focused_handle(window, cx).is_some()
                 || pane
                     .menu_search

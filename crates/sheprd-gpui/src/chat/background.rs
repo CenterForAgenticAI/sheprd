@@ -15,16 +15,20 @@ use std::collections::HashSet;
 /// Appends native ACP chat targets from background SSH hosts whose single
 /// multiplexer connection is already active.
 ///
-/// Targets whose `pane_id` already exists in `known` are skipped so the
-/// selected endpoint and herdr-core tabs always take precedence. Only native
-/// ACP endpoints (`existing: None`) are included; observed CLI agents never
-/// open background direct SSH channels.
+/// Targets are deduplicated by `(route, pane_id)` so a background host's chat
+/// can stay synced even when the selected host has a pane with the same id;
+/// `Chats::set_selected_route` isolates foreground rendering and focus lookups
+/// to the selected route. Only native ACP endpoints (`existing: None`) are
+/// included; observed CLI agents never open background direct SSH channels.
 pub(super) fn collect_background_targets<'a>(
     mut known: Vec<Target>,
     hosts: impl IntoIterator<Item = (&'a ConnectTarget, &'a crate::state::LiveState)>,
     multiplexed: impl Fn(&Route) -> bool,
 ) -> Vec<Target> {
-    let mut seen: HashSet<String> = known.iter().map(|target| target.pane_id.clone()).collect();
+    let mut seen: HashSet<(Route, String)> = known
+        .iter()
+        .map(|target| (target.route.clone(), target.pane_id.clone()))
+        .collect();
     for (connect_target, live) in hosts {
         let Some(route @ Route::Ssh(_)) = discovery::route(connect_target, live) else {
             continue;
@@ -42,12 +46,13 @@ pub(super) fn collect_background_targets<'a>(
 
 fn extend_snapshot_targets(
     known: &mut Vec<Target>,
-    seen: &mut HashSet<String>,
+    seen: &mut HashSet<(Route, String)>,
     snapshot: &ClientShellSnapshot,
     route: &Route,
 ) {
     for target in discovery::targets(snapshot, Some(route)) {
-        if target.existing.is_none() && seen.insert(target.pane_id.clone()) {
+        if target.existing.is_none() && seen.insert((target.route.clone(), target.pane_id.clone()))
+        {
             known.push(target);
         }
     }

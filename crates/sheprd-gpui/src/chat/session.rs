@@ -494,8 +494,19 @@ impl Session {
                         got: delta.cursor,
                     });
                 }
-                let preserve_history =
+                let had_history =
                     self.history_loaded || matches!(self.history_state, HistoryState::Loading(_));
+                // Only preserve paged history when the server's live window still
+                // overlaps our held entries without a gap, matching `Snapshot`.
+                let overlaps = match delta.truncated_before {
+                    None => true,
+                    Some(before) => self
+                        .transcript
+                        .entries
+                        .last()
+                        .is_some_and(|last| before <= last.id),
+                };
+                let preserve_history = had_history && overlaps;
                 let prev_last = self.transcript.entries.last().cloned();
                 self.transcript
                     .apply_delta(&delta, preserve_history)
@@ -521,9 +532,20 @@ impl Session {
                 self.last_activity_ms = (self.transcript.status
                     == sheprd_chat_protocol::Status::Working)
                     .then(super::now_ms);
-                if !preserve_history
-                    && self.transcript.truncated
-                    && self.history_state == HistoryState::Complete
+                if preserve_history {
+                    if matches!(self.history_state, HistoryState::Loading(_)) {
+                        self.history_state = HistoryState::Available;
+                    }
+                } else if had_history {
+                    self.history_loaded = false;
+                    self.history_state = if self.transcript.truncated {
+                        HistoryState::Available
+                    } else {
+                        HistoryState::Complete
+                    };
+                } else if self.transcript.truncated
+                    && (self.history_state == HistoryState::Complete
+                        || delta.truncated_before.is_some())
                 {
                     self.history_state = HistoryState::Available;
                 }

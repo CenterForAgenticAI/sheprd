@@ -31,7 +31,7 @@ impl SheprdWindow {
         for page in self.chats.take_closed_pages() {
             self.close_chat_page(page);
         }
-        for pane in self.chats.panes_mut() {
+        for pane in self.chats.all_panes_mut() {
             for texture in pane.prepared.visuals.take_released() {
                 cx.drop_image(texture, Some(window));
             }
