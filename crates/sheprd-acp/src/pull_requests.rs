@@ -1,19 +1,32 @@
 //! The pull requests a finished tool call worked on, read from the command
 //! it ran and what that printed: `gh pr` commands that change a pull
-//! request, `gh api` writes to one, and `git push`. Commands that only read,
-//! such as `gh pr view` or `gh pr list`, name none.
+//! request, `gh api` writes to one, and `git push`; and those it only read,
+//! with `gh pr view`, `diff`, `checks`, or `checkout`, or a `gh api` `GET`
+//! of one. Commands that name many, such as `gh pr list`, name none.
 //!
 //! The command is read whole from the call's input when the session kept
 //! it, else from its title, and split the way a shell would only as far as
 //! quotes and command separators go; anything subtler is left unread, as a
 //! missed pull request costs less than a wrong one. Each pull request a
-//! command names gets that command's actions alone. Only github.com
-//! addresses are kept, through [`PullRequest::new`]; a command aimed at
-//! another host names none.
+//! command names gets that command's actions alone, and one a call both
+//! read and changed keeps only the change. Only github.com addresses are
+//! kept, through [`PullRequest::new`]; a command aimed at another host
+//! names none.
+//!
+//! A read that gives a bare number, or prints one, means the repository of
+//! the folder it ran in, which the caller looks up: the call's own folder,
+//! or where a plain `cd` before it led. A folder this cannot follow names
+//! no repository.
+
+mod printed;
+
+use std::path::{Path, PathBuf};
 
 use sheprd_chat_protocol::{
     PullRequest, PullRequestAction as Action, Tool, ToolContent, ToolKind, ToolStatus,
 };
+
+use printed::Prints;
 
 /// Pull requests one call may name; the rest are left out.
 pub(crate) const MAX_FOUND: usize = 8;
@@ -27,15 +40,60 @@ const HOST: &str = "https://github.com/";
 #[derive(Debug)]
 struct Work {
     action: Action,
+    /// The folder whose repository a bare number means, from the call's
+    /// own; `None` when that cannot be told, or the command names another.
+    dir: Option<PathBuf>,
     named: Option<PullRequest>,
-    /// A `gh pr` command, whose messages name what it changed.
-    gh_pr: bool,
+    /// The number its arguments give without saying whose.
+    number: Option<u64>,
+    /// Its output went into another program, so what shows may be any part
+    /// of it, such as a line of what a person wrote.
+    piped: bool,
+    prints: Prints,
+    /// The repository `--repo` names.
+    repo: Option<String>,
+}
+
+impl Work {
+    /// Whether `pull` can be the one this command gives only by number, or
+    /// not at all.
+    fn may_be(&self, pull: &PullRequest) -> bool {
+        self.number.is_none_or(|number| number == pull.number)
+    }
+}
+
+/// The pull requests a call worked on, each once.
+#[derive(Default)]
+struct Found(Vec<PullRequest>);
+
+impl Found {
+    fn changed(&mut self, mut pull: PullRequest, actions: &[Action]) {
+        if let Some(known) = self.0.iter_mut().find(|known| known.is(&pull)) {
+            known.record(actions);
+        } else if self.0.len() < MAX_FOUND {
+            pull.record(actions);
+            self.0.push(pull);
+        }
+    }
+
+    /// A read says nothing of a pull request the call also changed.
+    fn viewed(&mut self, pull: PullRequest) {
+        if !self.0.iter().any(|known| known.is(&pull)) {
+            self.changed(pull, &[Action::Viewed]);
+        }
+    }
 }
 
 /// The pull requests `tool` worked on, each once with what was done to it.
 /// `command` is the whole command the call ran, when the session kept it
-/// from the call's input; the title shows only its first line.
-pub(crate) fn found(tool: &Tool, command: Option<&str>) -> Vec<PullRequest> {
+/// from the call's input; the title shows only its first line. `repo_in`
+/// gives the `OWNER/REPO` that `gh` means in a folder, given from the one
+/// the call ran in; it is asked only for a read nothing else names.
+pub(crate) fn found(
+    tool: &Tool,
+    command: Option<&str>,
+    repo_in: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Vec<PullRequest> {
     if tool.status != ToolStatus::Completed
         || !matches!(tool.kind, ToolKind::Execute | ToolKind::Other)
     {
@@ -46,57 +104,74 @@ pub(crate) fn found(tool: &Tool, command: Option<&str>) -> Vec<PullRequest> {
         |command| head(command, MAX_COMMAND).to_owned(),
     );
     let work: Vec<Work> = commands(&words(without_here_documents(&text)))
-        .filter(|command| !elsewhere(command))
+        .into_iter()
+        .filter(|command| !elsewhere(&command.words))
         .filter_map(|command| {
             gh_pr(&command)
                 .or_else(|| gh_api(&command))
                 .or_else(|| git_push(&command))
         })
         .collect();
-    let mut pulls: Vec<PullRequest> = Vec::new();
-    let mut record = |mut pull: PullRequest, actions: &[Action]| {
-        if let Some(known) = pulls.iter_mut().find(|known| known.is(&pull)) {
-            known.record(actions);
-        } else if pulls.len() < MAX_FOUND {
-            pull.record(actions);
-            pulls.push(pull);
-        }
-    };
-    for command in &work {
+    let printed: Vec<&str> = tool
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            ToolContent::Text { text } => Some(head(text, MAX_OUTPUT)),
+            _ => None,
+        })
+        .collect();
+    let (reads, changes): (Vec<Work>, Vec<Work>) = work
+        .into_iter()
+        .partition(|command| command.action == Action::Viewed);
+    // Changes first, so reading many pull requests never leaves out one the
+    // call changed.
+    let mut found = Found::default();
+    for command in &changes {
         if let Some(pull) = &command.named {
-            record(pull.clone(), &[command.action]);
+            found.changed(pull.clone(), &[command.action]);
         }
     }
     // What the call printed names the pull requests of the commands that
     // named none, such as `gh pr create`; those commands' actions are
     // theirs. A pull request a command named keeps only its own.
-    let unnamed: Vec<Action> = work
+    let named = |pull: &PullRequest| {
+        changes
+            .iter()
+            .any(|command| command.named.as_ref().is_some_and(|known| known.is(pull)))
+    };
+    let unnamed: Vec<&Work> = changes
         .iter()
         .filter(|command| command.named.is_none())
-        .map(|command| command.action)
         .collect();
-    if unnamed.is_empty() {
-        return pulls;
-    }
-    let gh_pr = work
-        .iter()
-        .any(|command| command.gh_pr && command.named.is_none());
-    let printed = tool.content.iter().filter_map(|content| match content {
-        ToolContent::Text { text } => Some(head(text, MAX_OUTPUT)),
-        _ => None,
-    });
-    for text in printed {
-        let messages = gh_pr.then(|| messages(text)).into_iter().flatten();
-        for pull in addresses(text).chain(messages) {
-            let named = work
+    if reads.is_empty() {
+        for pull in printed::any(&unnamed, &printed) {
+            let actions: Vec<Action> = unnamed
                 .iter()
-                .any(|command| command.named.as_ref().is_some_and(|known| known.is(&pull)));
-            if !named {
-                record(pull, &unnamed);
+                .filter(|command| command.may_be(&pull))
+                .map(|command| command.action)
+                .collect();
+            if !actions.is_empty() && !named(&pull) {
+                found.changed(pull, &actions);
+            }
+        }
+        return found.0;
+    }
+    // A read prints text that may mention any pull request, so beside one
+    // each change is given only what it prints itself.
+    let loose = reads
+        .iter()
+        .any(|command| command.piped || command.prints == Prints::Text);
+    for command in &unnamed {
+        for pull in printed::own(command, &printed, loose, repo_in) {
+            if !named(&pull) {
+                found.changed(pull, &[command.action]);
             }
         }
     }
-    pulls
+    for pull in printed::read(&reads, &printed, repo_in) {
+        found.viewed(pull);
+    }
+    found.0
 }
 
 /// The command a call's title shows: agents such as Claude Code put it in
@@ -221,7 +296,24 @@ fn head(text: &str, limit: usize) -> &str {
 #[derive(Debug, PartialEq, Eq)]
 enum Word {
     Text(String),
-    Break,
+    Break(Then),
+    /// A parenthesis, where a subshell may begin or end.
+    Group,
+}
+
+/// When the command after a separator runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    /// `;` or a newline.
+    Always,
+    /// `&&`.
+    And,
+    /// `&`, which puts what came before in a shell of its own.
+    Background,
+    /// `||`.
+    Or,
+    /// `|`, between two commands that may each be in a shell of its own.
+    Pipe,
 }
 
 /// `command` in words, with quotes taken off and separators (`;`, `&`, `|`,
@@ -230,7 +322,7 @@ fn words(command: String) -> Vec<Word> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut started = false;
-    let mut chars = command.chars();
+    let mut chars = command.chars().peekable();
     let end_word = |words: &mut Vec<Word>, word: &mut String, started: &mut bool| {
         if *started {
             words.push(Word::Text(std::mem::take(word)));
@@ -257,10 +349,32 @@ fn words(command: String) -> Vec<Word> {
                 started = true;
                 word.extend(chars.next().filter(|&ch| ch != '\n'));
             }
-            ';' | '&' | '|' | '\n' | '(' | ')' => {
+            '(' | ')' => {
                 end_word(&mut words, &mut word, &mut started);
-                if words.last().is_some_and(|last| *last != Word::Break) {
-                    words.push(Word::Break);
+                words.push(Word::Group);
+            }
+            // A redirection, as in `2>&1` or `&>file`.
+            '&' if word.ends_with(['>', '<']) || chars.peek() == Some(&'>') => {
+                started = true;
+                word.push(ch);
+            }
+            ';' | '&' | '|' | '\n' => {
+                end_word(&mut words, &mut word, &mut started);
+                let then = match ch {
+                    '&' if chars.next_if_eq(&'&').is_some() => Then::And,
+                    '&' => Then::Background,
+                    '|' if chars.next_if_eq(&'|').is_some() => Then::Or,
+                    '|' => {
+                        chars.next_if_eq(&'&');
+                        Then::Pipe
+                    }
+                    _ => Then::Always,
+                };
+                if words
+                    .last()
+                    .is_some_and(|last| !matches!(last, Word::Break(_)))
+                {
+                    words.push(Word::Break(then));
                 }
             }
             ch if ch.is_whitespace() => end_word(&mut words, &mut word, &mut started),
@@ -274,17 +388,174 @@ fn words(command: String) -> Vec<Word> {
     words
 }
 
-/// Each command's words, between separators.
-fn commands(words: &[Word]) -> impl Iterator<Item = Vec<&str>> {
-    words.split(|word| *word == Word::Break).map(|command| {
-        command
-            .iter()
-            .filter_map(|word| match word {
-                Word::Text(text) => Some(text.as_str()),
-                Word::Break => None,
-            })
-            .collect()
-    })
+/// One command of a call.
+struct Run<'a> {
+    /// The folder it ran in, from the call's own, when that can be told.
+    dir: Option<PathBuf>,
+    piped: bool,
+    words: Vec<&'a str>,
+}
+
+/// Each command's words, between separators, and where it ran.
+fn commands(words: &[Word]) -> Vec<Run<'_>> {
+    // A variable that points `gh` or `git` elsewhere may outlive its command.
+    let pointed = words.iter().any(|word| {
+        matches!(word, Word::Text(text)
+            if ["GH_REPO=", "GH_HOST=", "GIT_DIR="].iter().any(|name| text.starts_with(name)))
+    });
+    let mut folder = Folder {
+        dir: (!pointed).then(PathBuf::new),
+        ..Folder::default()
+    };
+    let mut runs = Vec::new();
+    let mut current = Vec::new();
+    let mut before = None;
+    for word in words.iter().chain([&Word::Break(Then::Always)]) {
+        let then = match word {
+            Word::Text(text) => {
+                current.push(text.as_str());
+                continue;
+            }
+            Word::Break(then) => Some(*then),
+            Word::Group => None,
+        };
+        let command = std::mem::take(&mut current);
+        let dir = folder.dir.clone();
+        folder.step(&command, before, then);
+        runs.push(Run {
+            dir,
+            piped: then == Some(Then::Pipe),
+            words: command,
+        });
+        before = then;
+    }
+    runs
+}
+
+/// Where the commands of a call run, followed only as far as each `cd`
+/// surely ran, and in the shell the next command runs in.
+#[derive(Default)]
+struct Folder {
+    /// The folder once this list of commands ends, when a `cd` of it left
+    /// one; `None` when that cannot be told.
+    after: Option<PathBuf>,
+    /// An `if`, a loop, or a function began, so a `cd` may not run.
+    compound: bool,
+    /// The next command runs only as the ones before it in the list ended.
+    conditional: bool,
+    /// The folder the next command runs in.
+    dir: Option<PathBuf>,
+    /// A `cd` ran anywhere before.
+    moved: bool,
+    /// A `cd` ran in this list, the commands joined by `&&`, `||`, or `|`.
+    moved_in_list: bool,
+}
+
+impl Folder {
+    /// Steps past `command`, between the separators `before` and `then`;
+    /// a parenthesis is none.
+    fn step(&mut self, command: &[&str], before: Option<Then>, then: Option<Then>) {
+        self.compound |= command.first().is_some_and(|word| {
+            matches!(
+                *word,
+                "case" | "for" | "function" | "if" | "select" | "until" | "while" | "{"
+            )
+        });
+        if changes_folder(command) {
+            let own_shell = before == Some(Then::Pipe) || then == Some(Then::Pipe);
+            self.dir = self
+                .dir
+                .take()
+                .filter(|_| !own_shell && !self.compound)
+                .and_then(|dir| Some(dir.join(cd_target(command)?)));
+            self.after = self.dir.clone().filter(|_| !self.conditional);
+            self.moved = true;
+            self.moved_in_list = true;
+        }
+        match then {
+            Some(Then::And) => self.conditional = true,
+            Some(Then::Or) => {
+                self.conditional = true;
+                // What follows runs when the `cd` failed, or not.
+                if self.moved_in_list {
+                    self.dir = None;
+                }
+            }
+            Some(Then::Pipe) => {}
+            Some(Then::Always) => {
+                if self.moved_in_list {
+                    self.dir = self.after.take();
+                }
+                self.end_list();
+            }
+            Some(Then::Background) => {
+                if self.moved_in_list {
+                    self.dir = None;
+                }
+                self.end_list();
+            }
+            // Whether the `cd` was inside the subshell is not followed.
+            None => {
+                if self.moved {
+                    self.dir = None;
+                    self.after = None;
+                }
+            }
+        }
+    }
+
+    fn end_list(&mut self) {
+        self.conditional = false;
+        self.moved_in_list = false;
+    }
+}
+
+fn changes_folder(command: &[&str]) -> bool {
+    command
+        .iter()
+        .any(|word| matches!(*word, "cd" | "chdir" | "pushd" | "popd"))
+}
+
+/// The folder a plain `cd FOLDER` names; `None` for anything a shell would
+/// expand or that may not have run.
+fn cd_target<'a>(command: &[&'a str]) -> Option<&'a str> {
+    let (program, args) = command.split_first()?;
+    let mut args = args
+        .iter()
+        .filter(|arg| !arg.contains('>') && !matches!(**arg, "--" | "-P" | "-L"));
+    let target = *args.next()?;
+    (*program == "cd"
+        && args.next().is_none()
+        && !target.is_empty()
+        && !target.starts_with(['-', '~'])
+        && !target.contains(['$', '`', '*', '?', '[', '{']))
+    .then_some(target)
+}
+
+/// Whether `gh` runs here, rather than on another machine, in a container,
+/// or only in another program's arguments.
+fn runs_here(command: &[&str]) -> bool {
+    command
+        .iter()
+        .take_while(|word| !runs(word, "gh"))
+        .all(|word| {
+            matches!(
+                *word,
+                "!" | "-c"
+                    | "-lc"
+                    | "command"
+                    | "do"
+                    | "else"
+                    | "env"
+                    | "if"
+                    | "then"
+                    | "time"
+                    | "until"
+                    | "while"
+                    | "{"
+            ) || ["bash", "sh", "zsh"].iter().any(|shell| runs(word, shell))
+                || (!word.starts_with('-') && word.contains('='))
+        })
 }
 
 /// Whether `word` runs `program`, by any path.
@@ -341,6 +612,24 @@ const PR_VALUES: &[&str] = &[
     "-r",
     "-t",
 ];
+/// Those of the commands that only read, where `-c` and `-f` are switches.
+const READ_VALUES: &[&str] = &[
+    "--branch",
+    "--color",
+    "--exclude",
+    "--interval",
+    "--jq",
+    "--json",
+    "--repo",
+    "--template",
+    "--worktree",
+    "-R",
+    "-b",
+    "-e",
+    "-i",
+    "-q",
+    "-t",
+];
 const REVIEW_VALUES: &[&str] = &["--body", "--body-file", "--repo", "-F", "-R", "-b"];
 const MERGE_VALUES: &[&str] = &[
     "--author-email",
@@ -356,9 +645,9 @@ const MERGE_VALUES: &[&str] = &[
     "-t",
 ];
 
-/// A `gh pr` command that changes a pull request.
-fn gh_pr(command: &[&str]) -> Option<Work> {
-    let (verb, args) = gh(command, "pr")?.split_first()?;
+/// A `gh pr` command that changes one pull request, or reads one.
+fn gh_pr(command: &Run<'_>) -> Option<Work> {
+    let (verb, args) = gh(&command.words, "pr")?.split_first()?;
     let flag = |name: &str| args.contains(&name);
     let action = match *verb {
         "create" | "new" => Action::Created,
@@ -371,23 +660,33 @@ fn gh_pr(command: &[&str]) -> Option<Work> {
         "ready" => Action::Ready,
         "close" => Action::Closed,
         "reopen" => Action::Reopened,
+        "view" | "diff" | "checks" | "checkout" | "co" => Action::Viewed,
         _ => return None,
     };
     let values = match *verb {
         "merge" => MERGE_VALUES,
         "review" => REVIEW_VALUES,
+        _ if action == Action::Viewed => READ_VALUES,
         _ => PR_VALUES,
     };
-    let mut repo = None;
+    let (mut repo, mut json, mut jq, mut template) = (None, None, None, false);
     let mut target = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if let Some(value) = arg.strip_prefix("--repo=") {
-            repo = Some(value);
-        } else if values.contains(arg) {
-            let value = args.next().copied();
-            if matches!(*arg, "-R" | "--repo") {
-                repo = value;
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+            _ => (*arg, None),
+        };
+        if let Some(value) = arg.strip_prefix("-R").filter(|value| !value.is_empty()) {
+            repo = Some(value.strip_prefix('=').unwrap_or(value));
+        } else if values.contains(&name) {
+            let value = inline.or_else(|| args.next().copied());
+            match name {
+                "-R" | "--repo" => repo = Some(value.unwrap_or_default()),
+                "--json" => json = value,
+                "-q" | "--jq" => jq = value,
+                "-t" | "--template" => template = true,
+                _ => {}
             }
         } else if target.is_none() && !arg.starts_with('-') {
             target = Some(*arg);
@@ -396,18 +695,37 @@ fn gh_pr(command: &[&str]) -> Option<Work> {
     // The pull request a command names: its address, or its number with
     // `--repo`. Without either, its own messages name it. `create` takes
     // none: what it makes is in what it prints.
-    let named = target
-        .filter(|_| action != Action::Created)
-        .and_then(|arg| {
-            PullRequest::parse(arg).or_else(|| {
-                let number = arg.strip_prefix('#').unwrap_or(arg).parse().ok()?;
-                PullRequest::new(repo?, number, Vec::new())
-            })
-        });
+    let target = target.filter(|_| action != Action::Created);
+    let number = target.and_then(|arg| arg.strip_prefix('#').unwrap_or(arg).parse().ok());
+    let named = target.and_then(|arg| {
+        PullRequest::parse(arg).or_else(|| PullRequest::new(repo?, number?, Vec::new()))
+    });
+    let prints = match (*verb, json, jq) {
+        (_, _, _) if action != Action::Viewed => Prints::Message,
+        ("view", None, None) if !template && !flag("--comments") && !flag("-c") => Prints::Header,
+        ("view", Some(fields), None) if !template => Prints::Json(
+            fields
+                .split(',')
+                .map(|field| field.trim().to_owned())
+                .collect(),
+        ),
+        ("view", Some(_), Some(".url")) => Prints::Address,
+        ("view", _, _) => Prints::Text,
+        _ => Prints::Nothing,
+    };
     Some(Work {
         action,
+        dir: command
+            .dir
+            .clone()
+            .filter(|_| repo.is_none() && runs_here(&command.words)),
         named,
-        gh_pr: true,
+        number,
+        piped: command.piped,
+        prints,
+        repo: repo
+            .filter(|repo| PullRequest::new(repo, 1, Vec::new()).is_some())
+            .map(str::to_owned),
     })
 }
 
@@ -432,13 +750,14 @@ const API_VALUES: &[&str] = &[
     "-t",
 ];
 
-/// A `gh api` request that writes to a pull request:
-/// `repos/OWNER/REPO/pulls/NUMBER[/PART]` with a method other than `GET`,
-/// or with fields, which `gh` sends as a `POST`.
-fn gh_api(command: &[&str]) -> Option<Work> {
-    let args = gh(command, "api")?;
+/// A `gh api` request for a pull request:
+/// `repos/OWNER/REPO/pulls/NUMBER[/PART]`. It writes with a method other
+/// than `GET`, or with fields, which `gh` sends as a `POST`; else it reads.
+fn gh_api(command: &Run<'_>) -> Option<Work> {
+    let args = gh(&command.words, "api")?;
     let mut path = None;
     let mut method = None;
+    let mut prints = Prints::Nothing;
     let mut fields = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -456,6 +775,7 @@ fn gh_api(command: &[&str]) -> Option<Work> {
         match name {
             "--hostname" if !value.is_some_and(is_github) => return None,
             "-X" | "--method" => method = value,
+            "-q" | "--jq" | "-t" | "--template" => prints = Prints::Text,
             "-f" | "-F" | "--field" | "--raw-field" => fields.extend(value),
             "--input" => fields.push(""),
             _ => {}
@@ -464,10 +784,9 @@ fn gh_api(command: &[&str]) -> Option<Work> {
     let writes = method.map_or(!fields.is_empty(), |method| {
         !method.eq_ignore_ascii_case("GET")
     });
-    if !writes {
-        return None;
-    }
-    let mut parts = path?.trim_start_matches('/').split('/');
+    let path = path?;
+    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    let mut parts = path.trim_start_matches('/').split('/');
     let (repos, owner, repo, pulls, number) = (
         parts.next()?,
         parts.next()?,
@@ -478,7 +797,22 @@ fn gh_api(command: &[&str]) -> Option<Work> {
     if repos != "repos" || pulls != "pulls" {
         return None;
     }
-    let pull = PullRequest::new(&format!("{owner}/{repo}"), number.parse().ok()?, Vec::new())?;
+    let number = number.parse().ok()?;
+    let named = PullRequest::new(&format!("{owner}/{repo}"), number, Vec::new());
+    if !writes {
+        // `gh` fills these in from the folder it runs in.
+        let here = owner == "{owner}" && repo == "{repo}" && runs_here(&command.words);
+        return (named.is_some() || here).then(|| Work {
+            action: Action::Viewed,
+            dir: command.dir.clone().filter(|_| here),
+            named,
+            number: Some(number),
+            piped: command.piped,
+            prints,
+            repo: None,
+        });
+    }
+    let named = Some(named?);
     let state = |value: &str| fields.contains(&format!("state={value}").as_str());
     let action = match parts.next() {
         Some("merge") => Action::Merged,
@@ -491,16 +825,20 @@ fn gh_api(command: &[&str]) -> Option<Work> {
     };
     Some(Work {
         action,
-        named: Some(pull),
-        gh_pr: false,
+        dir: None,
+        named,
+        number: None,
+        piped: command.piped,
+        prints: Prints::Nothing,
+        repo: None,
     })
 }
 
 /// `git push`, past `git`'s own options; what it printed may name the pull
 /// request the branch belongs to.
-fn git_push(command: &[&str]) -> Option<Work> {
-    let at = command.iter().position(|word| runs(word, "git"))?;
-    let mut args = command[at + 1..].iter();
+fn git_push(command: &Run<'_>) -> Option<Work> {
+    let at = command.words.iter().position(|word| runs(word, "git"))?;
+    let mut args = command.words[at + 1..].iter();
     while let Some(arg) = args.next() {
         match *arg {
             "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
@@ -510,8 +848,12 @@ fn git_push(command: &[&str]) -> Option<Work> {
             "push" => {
                 return Some(Work {
                     action: Action::Pushed,
+                    dir: None,
                     named: None,
-                    gh_pr: false,
+                    number: None,
+                    piped: command.piped,
+                    prints: Prints::Remote,
+                    repo: None,
                 });
             }
             _ => return None,

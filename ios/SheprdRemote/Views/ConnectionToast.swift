@@ -122,8 +122,10 @@ extension View {
     /// Says at the bottom which computers are not live, on this view and
     /// on every screen a navigation stack it wraps pushes. Those screens
     /// make room for it with `makesRoomForConnectionToast`.
-    func connectionToast(pairing: Binding<Bool>) -> some View {
-        modifier(ConnectionToastHost(pairing: pairing))
+    /// With `newWorkspace`, the floating New Workspace button stands above
+    /// it at the trailing edge, and the screens make room for both.
+    func connectionToast(pairing: Binding<Bool>, newWorkspace: Bool = false) -> some View {
+        modifier(ConnectionToastHost(pairing: pairing, newWorkspace: newWorkspace))
     }
 
     /// Lets this screen scroll its last rows above the connection toast.
@@ -143,6 +145,7 @@ extension View {
 private struct ConnectionToastHost: ViewModifier {
     @Environment(WindowState.self) private var window: WindowState?
     @Binding var pairing: Bool
+    var newWorkspace = false
     @State private var space = ConnectionToastSpace()
 
     func body(content: Content) -> some View {
@@ -150,11 +153,19 @@ private struct ConnectionToastHost: ViewModifier {
             .environment(space)
             .overlay(alignment: .bottom) {
                 VStack(spacing: 0) {
+                    if newWorkspace {
+                        NewWorkspaceButton()
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.horizontal, Tokens.Space.xl)
+                            .padding(.bottom, Tokens.Space.l)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                     // New workspaces being made share the slot, and stay
                     // away from chats and terminals as it does.
                     if (window?.typing ?? 0) == 0 { CreationToast() }
                     ConnectionToast(pairing: $pairing)
                 }
+                .animation(.snappy, value: newWorkspace)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
             }
     }

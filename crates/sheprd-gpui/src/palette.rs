@@ -365,6 +365,7 @@ pub(super) struct Palette {
     keymap: crate::keymap::Keymap,
     supports_clear: bool,
     supports_edit_scrollback: bool,
+    onboarding_tour: bool,
     /// What the Herdr 2 rows showed when the entries were prepared.
     core_rows: Vec<go_to::CoreRow>,
     /// The herdr-core pane that held the keyboard as the palette opened. It
@@ -653,6 +654,7 @@ impl SheprdWindow {
             keymap: self.keymap().clone(),
             supports_clear: self.live.supports_pane_clear,
             supports_edit_scrollback: self.live.supports_edit_scrollback,
+            onboarding_tour: self.config.features.onboarding_tour,
             core_rows: Vec::new(),
             core_view,
             notes_revision: None,

@@ -203,6 +203,8 @@ fn the_speaking_voice_lends_its_key_when_its_provider_transcribes() {
         provider,
         voice: provider.default_voice().into(),
         key: SecretString::from("sk-1").into(),
+        address: None,
+        model: None,
     };
     assert_eq!(
         derived(&speaking(Provider::OpenAI)),

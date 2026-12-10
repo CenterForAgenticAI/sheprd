@@ -513,6 +513,14 @@ final class RemoteClient: Sendable {
         )
     }
 
+    // MARK: Last workspace
+
+    /// Tells the computer what a workspace was just made with; answers what
+    /// it keeps, stamped by its clock. An older computer answers 404.
+    func madeWorkspace(_ made: RecentWorkspace, bearer: String) async throws -> RecentWorkspace {
+        try await send("PUT", "/api/v2/new/recent", body: made, bearer: bearer)
+    }
+
     // MARK: Text shortcuts
 
     /// The computer's text shortcuts. An older computer answers 404, and
@@ -842,7 +850,7 @@ final class RemoteClient: Sendable {
     private struct EmptyAnswer: Decodable {}
     private struct NoBody: Encodable {}
 
-    private func send<Answer: Decodable>(
+    func send<Answer: Decodable>(
         _ method: String,
         _ path: String,
         bearer: String? = nil,
@@ -851,7 +859,7 @@ final class RemoteClient: Sendable {
         try await send(method, path, body: Optional<NoBody>.none, bearer: bearer, timeout: timeout)
     }
 
-    private func send<Answer: Decodable, Body: Encodable>(
+    func send<Answer: Decodable, Body: Encodable>(
         _ method: String,
         _ path: String,
         body: Body?,

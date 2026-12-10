@@ -14,7 +14,9 @@ final class LuauPullRequestsTabTests: XCTestCase {
                                "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
         app.launch()
 
+        // `-tab settings` opens the account sheet, where Settings lives.
         choose("Luau", in: app)
+        closeSheet(app)
         app.buttons["GitHub"].firstMatch.tap()
         let teleport = app.staticTexts["Teleport: carry checkpoints across hosts"]
         XCTAssertTrue(teleport.waitForExistence(timeout: 10))
@@ -33,10 +35,19 @@ final class LuauPullRequestsTabTests: XCTestCase {
         app.buttons["Close"].firstMatch.tap()
 
         // Back to SwiftUI, live: the same rows.
-        app.buttons["Settings"].firstMatch.tap()
+        app.buttons["account"].firstMatch.tap()
         choose("SwiftUI", in: app)
+        closeSheet(app)
         app.buttons["GitHub"].firstMatch.tap()
         XCTAssertTrue(teleport.waitForExistence(timeout: 10))
+    }
+
+    /// Swipes the account sheet back to its top and away.
+    @MainActor
+    private func closeSheet(_ app: XCUIApplication) {
+        let gitHub = app.tabBars.buttons["GitHub"]
+        for _ in 0..<6 where !gitHub.isHittable { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(gitHub.isHittable)
     }
 
     @MainActor

@@ -1,8 +1,8 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Workspaces, chats, and terminals across every computer, by name, and
-/// the messages in chats that contain the query, backed by UIKit `UITableView`.
+/// Workspaces, chats, and terminals across every computer, by name, the
+/// messages in chats that contain the query, and what the Library finds, backed by UIKit `UITableView`.
 struct SearchResults: View {
     @Environment(AppModel.self) private var model
     @Environment(\.routeOpener) private var opener
@@ -14,6 +14,7 @@ struct SearchResults: View {
     @State private var isEmpty = false
     @State private var openedRoute: Route?
     @State private var openedWorkspace: WorkspaceKey?
+    @State private var openedItem: LibraryOpening?
 
     var body: some View {
         SearchResultsTable(
@@ -27,12 +28,14 @@ struct SearchResults: View {
                         openedWorkspace = key
                     }
                 },
-                openRoute: open
+                openRoute: open,
+                openLibrary: { openedItem = $0 }
             ),
             onEmptyChanged: { isEmpty = $0 }
         )
         .equatable()
         .ignoresSafeArea()
+        .opensLibrary($openedItem)
         .navigationDestination(item: $openedRoute) { $0.screen }
         .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast().offStackPath() }
         .overlay {

@@ -325,7 +325,7 @@ impl SheprdWindow {
             match snap.status {
                 StreamStatus::Streaming | StreamStatus::Connecting => {
                     if let Some(streamed) = snap.frame {
-                        frame = Some(streamed.image.clone());
+                        frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
                         problem = None;
@@ -341,7 +341,7 @@ impl SheprdWindow {
                             .0
                             .get_mut(&pane_id)
                         {
-                            let retired = watch.picture.show(streamed.image.clone());
+                            let retired = watch.picture.show(streamed.texture.clone());
                             watch.frame_size = frame_size;
                             watch.frame_bytes = frame_bytes;
                             watch.hash = Some(streamed.hash.clone());
@@ -355,7 +355,7 @@ impl SheprdWindow {
                 }
                 StreamStatus::Failed(msg) => {
                     if let Some(streamed) = snap.frame {
-                        frame = Some(streamed.image.clone());
+                        frame = Some(streamed.texture.clone());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
                         if let Some(watch) = cx
@@ -363,7 +363,7 @@ impl SheprdWindow {
                             .0
                             .get_mut(&pane_id)
                         {
-                            let retired = watch.picture.show(streamed.image.clone());
+                            let retired = watch.picture.show(streamed.texture.clone());
                             watch.frame_size = frame_size;
                             watch.frame_bytes = frame_bytes;
                             picture::release(retired, cx);

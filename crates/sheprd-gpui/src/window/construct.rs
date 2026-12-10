@@ -277,6 +277,7 @@ impl SheprdWindow {
             last_pointer: None,
             last_queued_options: None,
             last_typed: None,
+            library: Default::default(),
             link_complaint: None,
             links: Default::default(),
             listening_ports: Default::default(),
@@ -295,6 +296,7 @@ impl SheprdWindow {
             merged_cleanup: Default::default(),
             mod_panel_width: crate::panel_resize::MOD_PANEL,
             mods: Default::default(),
+            nav_history: Default::default(),
             #[cfg(feature = "integration-test")]
             navigations: Default::default(),
             network_quality_seen: 0,

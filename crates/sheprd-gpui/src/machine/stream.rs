@@ -46,8 +46,9 @@ pub(crate) struct StreamFrame {
     /// JPEG quality used to encode this payload.
     pub(crate) encoded_quality: u8,
     pub(crate) jpeg: Arc<[u8]>,
-    /// The payload decoded, ready to paint.
-    pub(crate) image: Arc<RenderImage>,
+    /// The frame decoded on the stream thread, ready to paint without a
+    /// blank frame while it loads.
+    pub(crate) texture: Arc<RenderImage>,
     pub(crate) seq: u64,
     pub(crate) received_at: Instant,
 }
@@ -646,9 +647,8 @@ fn publish_stream_frame(
         );
         return false;
     };
-    // Decoded here, off the UI thread, so it replaces the last one at once. One
-    // that does not decode is skipped and the last one stays.
-    let Ok(image) = picture::decode(&jpeg, image::ImageFormat::Jpeg) else {
+    // A frame that passed the size checks but does not decode is skipped.
+    let Ok(texture) = picture::decode(&jpeg, image::ImageFormat::Jpeg) else {
         return true;
     };
     *seq = seq.wrapping_add(1);
@@ -659,7 +659,7 @@ fn publish_stream_frame(
         encoded_width,
         encoded_quality,
         jpeg: Arc::<[u8]>::from(jpeg),
-        image,
+        texture,
         seq: *seq,
         received_at: Instant::now(),
     });

@@ -581,6 +581,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Labels(command) => labels::run(command),
         ControlCommand::Lock(command) => locks::run(command, context),
         ControlCommand::Notes(command) => work::notes(command, context),
+        ControlCommand::Library(command) => work::library(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),

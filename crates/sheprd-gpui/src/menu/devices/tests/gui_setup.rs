@@ -19,11 +19,11 @@ fn native_setup_keeps_the_selected_host_and_needs_no_local_daemon(cx: &mut gpui:
             view.device_setup_started(Ok(crate::setup_relay::gui::Session::fixture()), cx);
             assert!(matches!(step(view), Step::Running(..)));
             assert_eq!(view.selected_endpoint, 1);
-            assert_eq!(view.menu.page, Some(Page::AddDevice));
+            assert_eq!(view.menu.add.page, Some(Page::AddDevice));
             assert!(view.pending_navigation.is_none());
             view.cancel_device_step(cx);
             assert!(matches!(step(view), Step::Form));
-            assert!(view.menu.device_setup.as_ref().unwrap().claim.is_none());
+            assert!(view.menu.add.device_setup.as_ref().unwrap().claim.is_none());
         });
     });
 }
@@ -40,7 +40,15 @@ fn native_setup_failure_preserves_the_key_offer(cx: &mut gpui::TestAppContext) {
                 cx,
             );
             assert!(matches!(step(view), Step::Confirm(_, Offer::InstallKey)));
-            assert!(view.menu.device_setup.as_ref().unwrap().error().is_some());
+            assert!(
+                view.menu
+                    .add
+                    .device_setup
+                    .as_ref()
+                    .unwrap()
+                    .error()
+                    .is_some()
+            );
         });
     });
 }
@@ -48,20 +56,25 @@ fn native_setup_failure_preserves_the_key_offer(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn native_confirmation_stays_inside_narrow_and_wide_dialogs(cx: &mut gpui::TestAppContext) {
     use gpui::{px, size};
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, main) = cx.add_window_view(fixture_window);
     for width in [360., 960.] {
-        cx.simulate_resize(size(px(width), px(640.)));
-        cx.update(|window, cx| {
+        main.update(|window, cx| {
             view.update(cx, |view, cx| {
                 let request = setup::Request::new("dev@box", "Box", "").unwrap();
                 open_form(view, Step::Verifying(request, Offer::Restart), cx);
+                view.show_add_device(Page::AddDevice, window, cx);
                 view.device_setup_started(Ok(crate::setup_relay::gui::Session::fixture_state(
                     "Restarting the remote server stops its running panes. Review this before continuing.\nRestart the server? [y/N]", None,
                 )), cx);
+                // The main window's tick polls the setup.
                 view.poll_device_setup(window, cx);
-                assert!(view.menu.focus.is_focused(window));
             });
-            window.draw(cx).clear(cx);
+        });
+        let cx = crate::menu::devices::add_device_test_window(&view, main);
+        cx.simulate_resize(size(px(width), px(640.)));
+        cx.update(|window, cx| {
+            assert!(view.read(cx).menu.add.focus.is_focused(window));
+            crate::sidebar::layout_tests::full_draw(window, cx).clear(cx);
         });
         let output = cx.debug_bounds("device-progress-output").unwrap();
         let yes = cx.debug_bounds("device-progress-yes").unwrap();
@@ -98,6 +111,7 @@ fn native_completion_and_failures_stay_with_the_ssh_form(cx: &mut gpui::TestAppC
                     assert!(matches!(step(view), Step::Form));
                     assert!(
                         view.menu
+                            .add
                             .device_setup
                             .as_ref()
                             .unwrap()
@@ -158,7 +172,7 @@ fn core_install_completes_or_returns_to_confirm_with_claim(cx: &mut gpui::TestAp
             );
             assert!(flag.load(Ordering::Acquire));
             assert!(matches!(step(view), Step::Confirm(_, Offer::Install)));
-            let setup = view.menu.device_setup.as_ref().unwrap();
+            let setup = view.menu.add.device_setup.as_ref().unwrap();
             assert!(setup.claim.is_some());
             assert!(setup.error().unwrap().contains("curl"));
 

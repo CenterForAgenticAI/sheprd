@@ -386,7 +386,7 @@ terminals that do not resume programs.
 | `kimi` | `kimi acp` |
 | `muse` | `muse acp` (sign in with `muse login`) |
 | `opencode` | `opencode acp` |
-| `pi` | `pi --mode rpc` (see below); with `--acp`, `pi-acp`, else `npx -y pi-acp` |
+| `pi` | a pi-family program `--mode rpc`: the one `SHEPRD_PI_PROGRAM` names (Sheprd's **Settings > Chat > Pi program** picks it, default `pi`), else the first of `pi`, `pi-bolt`, `pig` installed (see below); with `--acp`, `pi-acp`, else `npx -y pi-acp` |
 
 Arguments after `--` go to the agent. Each agent signs in its own way; when it
 reports that it needs authentication, the chat says how.
@@ -452,8 +452,13 @@ The same holds for two more agents, each through a translator of its own
   file-change, and extra-access approvals become permission requests. A
   configured model the account does not offer gives way to Codex's default.
   `--load` shows earlier messages from Codex's own rollout log, as for Claude.
-- **pi** (`@earendil-works/pi-coding-agent`) runs as `pi --mode rpc`, the JSON
-  lines its `docs/rpc.md` documents. pi asks no tool approvals of its own; an
+- **pi** (`@earendil-works/pi-coding-agent`) runs as `--mode rpc`, the JSON
+  lines pi's `docs/rpc.md` documents. Which pi-family program starts is the
+  `SHEPRD_PI_PROGRAM` choice — **Settings > Chat > Pi program** offers `pi`,
+  the default, plus Pi-Bolt and pig, builds of pi under their own names —
+  and the first of that choice and the others found on the search path
+  starts, so a chat still opens when one is missing. pi asks no tool
+  approvals of its own; an
   extension's `select` and `confirm` dialogs become permission requests, and
   its models and thinking levels are the session's settings. `--load` passes
   pi's `--session`; earlier messages are not shown again. A turn ends when pi

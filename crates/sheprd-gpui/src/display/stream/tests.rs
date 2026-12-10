@@ -60,5 +60,8 @@ fn a_broken_frame_keeps_the_last_picture() {
     assert_eq!(snapshot.status, StreamStatus::Stopped);
     let frame = snapshot.frame.expect("the good frame");
     assert_eq!(frame.hash, format!("{:016x}", 1));
-    assert_eq!(frame.image.size(0).map(|side| side.0), gpui::size(54, 120));
+    assert_eq!(
+        frame.texture.size(0).map(|side| side.0),
+        gpui::size(54, 120)
+    );
 }

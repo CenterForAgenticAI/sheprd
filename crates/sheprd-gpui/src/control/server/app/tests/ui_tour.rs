@@ -11,6 +11,21 @@ fn ui_tour_opens_the_deck_at_a_chapter_unless_a_dialog_holds_the_window(
     cx: &mut gpui::TestAppContext,
 ) {
     let (view, cx) = cx.add_window_view(fixture_window);
+    // Off by default until enabled under Settings > Labs.
+    let disabled = cx
+        .cx
+        .update(|cx| ui(call(UiOp::Tour { chapter: None }), cx));
+    assert!(
+        matches!(
+            disabled,
+            Response::Error {
+                code: ErrorCode::Unsupported,
+                ..
+            }
+        ),
+        "{disabled:?}"
+    );
+    view.update(cx, |view, _| view.config.features.onboarding_tour = true);
     let shown = cx.cx.update(|cx| {
         ui(
             call(UiOp::Tour {

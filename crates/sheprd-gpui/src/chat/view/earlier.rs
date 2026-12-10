@@ -59,6 +59,16 @@ impl SheprdWindow {
                 .child(row)
                 .into_any_element();
         }
+        // A device the chat used shows under the call that used it.
+        if let Some(viewer) = self.render_chat_display_inline(pane_id, index, cx) {
+            row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(row)
+                .child(viewer)
+                .into_any_element();
+        }
         if index == 0
             && let Some(header) = self.render_chat_history_header(pane_id, cx)
         {

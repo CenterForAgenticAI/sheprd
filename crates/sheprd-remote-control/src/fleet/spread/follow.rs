@@ -5,11 +5,13 @@
 //! Either side sends `Hello` when the session opens and whenever its log
 //! moves, with what the other lacks before it; a `Hello` that names less
 //! than this side holds is answered with what it lacks. Every change
-//! crosses each open session once, so members whose views of the anchor
-//! differ still form a tree the change floods. The side dialed in to sends
-//! the `Roster` of the members connected to it. A session that hears
-//! nothing for [`SILENCE`] ends, and so does one whose peer is no longer
-//! a live member here: removed or suspended, it is sent nothing more.
+//! crosses each open session once, so the sessions, a tree
+//! ([`exchange::parent`]), carry it to every computer on them. The side
+//! that dialed sends `Below`, the members connected through it; the side
+//! dialed in to sends `Roster`, every member it knows is connected. A
+//! session that hears nothing for [`SILENCE`] ends, and so does one whose
+//! peer is no longer a live member here: removed or suspended, it is sent
+//! nothing more.
 //!
 //! Reading and writing run apart: the session only queues frames, and a
 //! writer drains them with a deadline on each, so a side that stops
@@ -52,7 +54,9 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// One open session, as [`super::Shared::streams`] keeps it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Stream {
-    id: u64,
+    pub(super) id: u64,
+    /// Dialed from here: the one this computer follows.
+    pub(super) outbound: bool,
 }
 
 /// Keeps the session's place among the open ones while it runs.
@@ -71,6 +75,7 @@ impl Drop for Registered<'_> {
             .is_some_and(|stream| stream.id == self.id)
         {
             shared.streams.remove(&self.peer);
+            shared.below.remove(&self.peer);
             if shared
                 .roster
                 .as_ref()
@@ -132,7 +137,11 @@ pub(super) async fn run(
     io: &mut (impl AsyncRead + AsyncWrite + Unpin),
 ) -> bool {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let replaced = fleet.peers.shared().streams.insert(peer, Stream { id });
+    let replaced = fleet
+        .peers
+        .shared()
+        .streams
+        .insert(peer, Stream { id, outbound });
     if replaced.is_none() {
         fleet.peers.bump_roster();
     }
@@ -171,10 +180,15 @@ async fn session(
     let mut theirs: Option<Vec<OpId>> = None;
     let mut given: Vec<OpId> = Vec::new();
     let mut said: Option<[u8; 32]> = None;
+    // Who is connected, as last told the other side.
+    let mut told: Option<Message> = None;
+    // What the other side said it runs: until it says, it may be a build
+    // that reads no levels.
+    let mut level = 0;
     if !hello(fleet, serving, outbox, &mut said) {
         return;
     }
-    if !outbound && !send_roster(fleet, outbox) {
+    if !tell(fleet, outbox, outbound, level, &mut told) {
         return;
     }
     loop {
@@ -186,19 +200,35 @@ async fn session(
                 }
                 heard = Instant::now();
                 let ok = match message {
-                    Message::Hello { digest, locators } => {
+                    Message::Hello { digest, level: said_level, locators } => {
+                        fleet.peers.heard(peer, said_level);
                         given.clear();
                         *followed = true;
                         let ok = answer(fleet, serving, peer, outbox, digest, &locators, &mut said);
                         theirs = Some(locators);
-                        ok
+                        let retell = said_level != level;
+                        level = said_level;
+                        ok && (!retell || tell(fleet, outbox, outbound, level, &mut told))
                     }
                     Message::Ops { ops, .. } => take(fleet, serving, ops, &mut given).await,
                     Message::Checkpoint(json) => adopt(fleet, serving, json).await,
                     Message::Ping => outbox.queue(Message::Pong),
                     Message::Roster(members) => {
                         if outbound {
-                            fleet.peers.shared().roster = Some((peer, members));
+                            fleet.peers.take_roster(peer, members);
+                        }
+                        true
+                    }
+                    Message::Members(members) => {
+                        if outbound {
+                            let members = members.into_iter().map(|member| (member, 0)).collect();
+                            fleet.peers.take_roster(peer, members);
+                        }
+                        true
+                    }
+                    Message::Below(members) => {
+                        if !outbound {
+                            fleet.peers.take_below(peer, members);
                         }
                         true
                     }
@@ -223,10 +253,10 @@ async fn session(
                     break;
                 }
             }
-            result = roster.changed(), if !outbound => {
+            result = roster.changed() => {
                 if result.is_err()
                     || !still_member(fleet, serving, peer)
-                    || !send_roster(fleet, outbox)
+                    || !tell(fleet, outbox, outbound, level, &mut told)
                 {
                     break;
                 }
@@ -423,10 +453,35 @@ fn remember(given: &mut Vec<OpId>, ids: Vec<OpId>) {
     }
 }
 
-fn send_roster(fleet: &Fleet, outbox: &Outbox) -> bool {
-    let mut members = fleet.peers.connected(fleet.me());
+/// Tells the other side who is connected, unless it was told the same:
+/// up to the one this computer follows, those connected through it; down
+/// to one that follows it, every member it knows is connected. To a side
+/// whose build reads no levels (it said `level` 0, or nothing yet), it
+/// says only who, and nothing up.
+fn tell(
+    fleet: &Fleet,
+    outbox: &Outbox,
+    outbound: bool,
+    level: u8,
+    told: &mut Option<Message>,
+) -> bool {
+    let mut members = if outbound {
+        fleet.peers.below_me(fleet.me())
+    } else {
+        fleet.peers.everyone(fleet.me())
+    };
     members.truncate(exchange::MAX_ROSTER);
-    outbox.queue(Message::Roster(members))
+    let message = match (outbound, level > 0) {
+        (true, true) => Message::Below(members),
+        (true, false) => return true,
+        (false, true) => Message::Roster(members),
+        (false, false) => Message::Members(members.into_iter().map(|(member, _)| member).collect()),
+    };
+    if told.as_ref() == Some(&message) {
+        return true;
+    }
+    *told = Some(message.clone());
+    outbox.queue(message)
 }
 
 #[cfg(test)]

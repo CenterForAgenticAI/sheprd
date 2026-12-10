@@ -6,6 +6,7 @@
 
 mod activity;
 mod automations;
+mod buttons;
 pub(crate) use automations::chat_cwd;
 mod composer;
 mod copy;

@@ -50,13 +50,7 @@ pub(super) fn open_with(
         .and_then(WeakEntity::upgrade);
     let bounds = Bounds::centered(None, size(px(960.), px(780.)), cx);
     match cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(680.), px(560.))),
-            titlebar: Some(crate::titlebar::options(&fl!("settings-title"))),
-            app_owns_titlebar_drag: cfg!(target_os = "macos"),
-            ..Default::default()
-        },
+        crate::aux_window::options(bounds, size(px(680.), px(560.)), &fl!("settings-title")),
         move |window, cx| {
             crate::taskbar::mark(window, cx);
             let model = retained.unwrap_or_else(|| {

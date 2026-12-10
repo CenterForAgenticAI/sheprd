@@ -370,6 +370,7 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     feature(Feature::MoonframeLayouts),
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
+    feature(Feature::OnboardingTour),
     feature(Feature::QaMenu),
     #[cfg(feature = "rex")]
     feature(Feature::Rex),
@@ -537,6 +538,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
         "chat-agents",
         "settings-chat-agents",
         "settings-chat-agents-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-pi-program",
+        "settings-chat-pi-program",
+        "settings-chat-pi-program-description",
     ),
     entry(
         Section::Chat,
