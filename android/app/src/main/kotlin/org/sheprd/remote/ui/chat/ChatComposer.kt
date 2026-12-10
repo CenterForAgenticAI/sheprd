@@ -66,6 +66,7 @@ internal fun ChatComposerCard(
     onDraftChange: (String) -> Unit,
     placeholder: String,
     imageCount: Int,
+    pasting: Boolean,
     action: ComposerAction,
     canSend: Boolean,
     onAttach: () -> Unit,
@@ -117,12 +118,12 @@ internal fun ChatComposerCard(
                     // Checked on each tap: the clipboard may change while another app is open.
                     canPaste = ClipboardPictures.available(context)
                     // A menu holding only the photo library goes straight to it.
-                    if (shortcuts.isEmpty() && !canPaste && !full) onAttach() else menuOpen = true
+                    if (shortcuts.isEmpty() && !canPaste && !full && !pasting) onAttach() else menuOpen = true
                 }
                 AttachMenu(
                     expanded = menuOpen,
                     canPaste = canPaste,
-                    picturesFull = full,
+                    picturesEnabled = !full && !pasting,
                     shortcuts = shortcuts,
                     shortcutsEnabled = shortcutsEnabled,
                     onDismiss = { menuOpen = false },
@@ -134,7 +135,15 @@ internal fun ChatComposerCard(
             // Weighted, so the fixed-size buttons are measured first and the
             // chip can never take the trailing button's width.
             Box(Modifier.weight(1f)) {
-                if (imageCount > 0) {
+                if (pasting) {
+                    Text(
+                        "Adding photo…",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (imageCount > 0) {
                     ImagesChip(imageCount, onClearImages)
                 }
             }

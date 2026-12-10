@@ -7,7 +7,12 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -52,6 +57,7 @@ internal object ClipboardPictures {
     private val SENDABLE = setOf("image/jpeg", "image/png", "image/gif", "image/webp")
     private val mutex = Mutex()
     private var cleared = false
+    private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Whether a picture is copied. Reads only the clip's description, so Android shows no paste notice. */
     fun available(context: Context): Boolean =
@@ -60,13 +66,39 @@ internal object ClipboardPictures {
     /**
      * The copied pictures, up to [limit], as files of our own: the clipboard's URIs stop
      * being readable once something else is copied, which may be before the message is sent.
+     * Hand them to [discard] once no message needs them.
      */
     @Throws(IOException::class)
-    suspend fun paste(context: Context, limit: Int): List<Uri> = withContext(Dispatchers.IO) {
+    suspend fun paste(context: Context, limit: Int): List<Uri> {
+        val files = mutableListOf<File>()
+        var kept = false
+        try {
+            withContext(Dispatchers.IO) { copyInto(files, context, limit) }
+            kept = true
+            return files.map { Uri.fromFile(it) }
+        } finally {
+            // Out here so a paste cancelled just as it finished leaves no files either.
+            if (!kept) delete(files)
+        }
+    }
+
+    /** Deletes those of [pictures] that [paste] made; photos picked from the library are left alone. */
+    fun discard(context: Context, pictures: List<Uri>) {
+        val directory = directory(context)
+        delete(pictures.filter { it.scheme == "file" }.mapNotNull { it.path }.map(::File).filter { it.parentFile == directory })
+    }
+
+    private fun delete(files: List<File>) {
+        if (files.isNotEmpty()) cleanup.launch { files.forEach { it.delete() } }
+    }
+
+    private fun directory(context: Context) = File(context.cacheDir, "pasted")
+
+    private suspend fun copyInto(files: MutableList<File>, context: Context, limit: Int) {
         val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
             ?: throw IOException("There is no photo to paste")
         val resolver = context.contentResolver
-        val directory = File(context.cacheDir, "pasted")
+        val directory = directory(context)
         mutex.withLock {
             // Drafts last as long as the process, so files from an earlier one are unused.
             if (!cleared) directory.deleteRecursively()
@@ -80,19 +112,20 @@ internal object ClipboardPictures {
             }
             .take(limit)
         if (pictures.isEmpty()) throw IOException("There is no photo to paste")
-        pictures.map { uri ->
+        for (uri in pictures) {
+            currentCoroutineContext().ensureActive()
             val file = File(directory, UUID.randomUUID().toString())
+            files += file
             try {
                 val input = resolver.openInputStream(uri) ?: throw IOException("Could not read the copied photo")
-                val kept = input.use { resolver.getType(uri) in SENDABLE && copyBounded(it, file, MAX_BYTES) }
-                if (!kept) {
+                val whole = input.use { resolver.getType(uri) in SENDABLE && copyBounded(it, file, MAX_BYTES) }
+                if (!whole) {
                     val shrunk = prepareSharedImage(context, uri) ?: throw IOException("Could not read the copied photo")
                     file.writeBytes(shrunk.jpegBytes)
                 }
             } catch (e: SecurityException) {
                 throw IOException("Could not read the copied photo", e)
             }
-            Uri.fromFile(file)
         }
     }
 }

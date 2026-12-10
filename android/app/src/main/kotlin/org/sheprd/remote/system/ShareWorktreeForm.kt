@@ -3,8 +3,6 @@ package org.sheprd.remote.system
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -121,25 +119,6 @@ private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteAr
         out.write(buf, 0, n)
     }
     return out.toByteArray()
-}
-
-/** [bitmap] turned as [raw]'s EXIF says, since the JPEG made from it carries no EXIF. */
-private fun uprighted(bitmap: Bitmap, raw: ByteArray): Bitmap {
-    val degrees = runCatching {
-        when (
-            ExifInterface(raw.inputStream())
-                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-        ) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-            else -> 0f
-        }
-    }.getOrDefault(0f)
-    if (degrees == 0f) return bitmap
-    val turned = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
-    if (turned !== bitmap) bitmap.recycle()
-    return turned
 }
 
 /**

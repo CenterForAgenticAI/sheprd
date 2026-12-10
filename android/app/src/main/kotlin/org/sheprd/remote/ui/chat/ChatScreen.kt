@@ -211,6 +211,8 @@ fun ChatScreen(
     var draft by draftText
     var pickedImages by draftImages
     var sending by remember { mutableStateOf(false) }
+    // A copied photo is still being read; nothing is sent until it has joined the message.
+    var pasting by remember(key) { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -270,6 +272,7 @@ fun ChatScreen(
             } else {
                 sendError = err
             }
+            ClipboardPictures.discard(context, uris - pickedImages.toSet())
             sending = false
         }
     }
@@ -292,7 +295,7 @@ fun ChatScreen(
         recordShortcutUse(shortcut.id)
         if (composerEmpty) {
             draft = shortcut.expansion
-            submit(shortcut.expansion.trim(), emptyList()) { draft = "" }
+            submit(shortcut.expansion.trim(), emptyList()) { draft = draft.removePrefix(shortcut.expansion) }
         } else {
             draft = shortcut.addedTo(draft)
             composerFocus.requestFocus()
@@ -309,13 +312,18 @@ fun ChatScreen(
     ) { uris -> if (uris.isNotEmpty()) pickedImages = withPictures(pickedImages, uris) }
 
     fun pastePhotos() {
+        if (pasting) return
+        pasting = true
         sendError = null
         scope.launch {
             try {
                 val pasted = ClipboardPictures.paste(context, MAX_CHAT_PICTURES - pickedImages.size)
                 pickedImages = withPictures(pickedImages, pasted)
+                ClipboardPictures.discard(context, pasted - pickedImages.toSet())
             } catch (e: IOException) {
                 sendError = e.message
+            } finally {
+                pasting = false
             }
         }
     }
@@ -735,18 +743,27 @@ fun ChatScreen(
                         },
                         placeholder = if (transcript?.readOnly == true) "Send to terminal" else "Message ${transcript?.agent ?: "agent"}",
                         imageCount = pickedImages.size,
+                        pasting = pasting,
                         action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
-                        canSend = !sending && !composerEmpty,
+                        canSend = !sending && !pasting && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onPaste = ::pastePhotos,
                         shortcuts = offeredShortcuts,
-                        shortcutsEnabled = !sending,
+                        shortcutsEnabled = !sending && !pasting,
                         onShortcut = ::useShortcut,
-                        onClearImages = { pickedImages = emptyList() },
+                        onClearImages = {
+                            val cleared = pickedImages
+                            pickedImages = emptyList()
+                            // A send under way may still be reading them; it discards them itself.
+                            if (!sending) ClipboardPictures.discard(context, cleared)
+                        },
                         onSend = {
-                            submit(draft.trim(), pickedImages) {
-                                draft = ""
-                                pickedImages = emptyList()
+                            // Clears only what was sent: words and pictures added meanwhile stay.
+                            val sentDraft = draft
+                            val sentImages = pickedImages
+                            submit(sentDraft.trim(), sentImages) {
+                                draft = draft.removePrefix(sentDraft)
+                                pickedImages = pickedImages - sentImages.toSet()
                             }
                         },
                         onStop = { scope.launch { fleet.sendChatCommand(key, ChatCommand.Cancel) } },

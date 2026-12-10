@@ -25,7 +25,7 @@ import org.sheprd.model.TextShortcut
 internal fun AttachMenu(
     expanded: Boolean,
     canPaste: Boolean,
-    picturesFull: Boolean,
+    picturesEnabled: Boolean,
     shortcuts: List<TextShortcut>,
     shortcutsEnabled: Boolean,
     onDismiss: () -> Unit,
@@ -36,7 +36,7 @@ internal fun AttachMenu(
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         AttachMenuItems(
             canPaste = canPaste,
-            picturesFull = picturesFull,
+            picturesEnabled = picturesEnabled,
             shortcuts = shortcuts,
             shortcutsEnabled = shortcutsEnabled,
             onPaste = { onDismiss(); onPaste() },
@@ -49,7 +49,7 @@ internal fun AttachMenu(
 @Composable
 internal fun AttachMenuItems(
     canPaste: Boolean,
-    picturesFull: Boolean,
+    picturesEnabled: Boolean,
     shortcuts: List<TextShortcut>,
     shortcutsEnabled: Boolean,
     onPaste: () -> Unit,
@@ -60,14 +60,14 @@ internal fun AttachMenuItems(
         DropdownMenuItem(
             text = { Text("Paste Photo") },
             leadingIcon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null) },
-            enabled = !picturesFull,
+            enabled = picturesEnabled,
             onClick = onPaste,
         )
     }
     DropdownMenuItem(
         text = { Text("Photo Library") },
         leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
-        enabled = !picturesFull,
+        enabled = picturesEnabled,
         onClick = onPhotos,
     )
     if (shortcuts.isEmpty()) return
