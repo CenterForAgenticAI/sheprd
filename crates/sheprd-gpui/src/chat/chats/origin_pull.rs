@@ -2,19 +2,19 @@
 //! request at once, so its rail shows it before the first prompt rather
 //! than only once the agent runs `gh`.
 
-use super::Chats;
+use super::{Chats, Target};
 use crate::i18n::Localize;
 use sheprd_chat_protocol::{Command, PullRequest};
 
 impl Chats {
     /// Asks each attached chat whose list is still empty to list the pull
     /// request its checkout was made for, as `origin` gives it for the
-    /// chat's pane and the folder its session reports, if it does yet: once
+    /// chat's target and the folder its session reports, if it does yet: once
     /// per stream, so a chat that took it, or refused it, is not asked again
     /// each tick. Whether any chat was asked.
     pub(crate) fn list_origin_pulls(
         &mut self,
-        origin: impl Fn(&str, Option<&str>) -> Option<String>,
+        origin: impl Fn(&Target, Option<&str>) -> Option<String>,
     ) -> bool {
         let mut asked = false;
         for pane in &mut self.panes {
@@ -26,8 +26,7 @@ impl Chats {
                 .session
                 .as_ref()
                 .and_then(|session| session.cwd.as_deref());
-            let Some(pull) =
-                origin(&pane.target.pane_id, cwd).and_then(|url| PullRequest::parse(&url))
+            let Some(pull) = origin(&pane.target, cwd).and_then(|url| PullRequest::parse(&url))
             else {
                 continue;
             };
