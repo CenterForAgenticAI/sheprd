@@ -216,3 +216,22 @@ fn directives_inside_tilde_and_longer_fences_stay_as_code() {
         "{shown:?}"
     );
 }
+
+#[test]
+fn an_action_button_reads_as_its_link() {
+    let entry = Entry {
+        id: EntryId(1),
+        kind: EntryKind::Agent {
+            text: "Ready.\n::button[Install](https://x.test/ota)".to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    assert!(
+        shown.iter().any(|line| line.contains("▸ Install")),
+        "{shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|line| line.contains("::button")),
+        "{shown:?}"
+    );
+}

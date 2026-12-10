@@ -1002,6 +1002,39 @@ suggestion as `next`, under excerpt privacy only, which the phone offers as a
 notification action ([iOS app plan](ios-app-plan.md#notifications-exactly)).
 The desktop chat does not offer the button yet.
 
+### Action buttons
+
+When a reply hands the person something to open, such as an over-the-air
+install, a pull request, or a preview, the agent may offer it as a button,
+one per line:
+
+```markdown
+The Android build is ready.
+::button[Install with OTA](https://example.com/ota/abc)
+::button[Open the PR](https://github.com/o/r/pull/1)
+```
+
+The desktop chat, the iPhone and iPad app, the Android app, and the phone
+web app draw these as pill buttons. Consecutive button lines, blank lines between them allowed,
+make one wrapping row whose first button is the primary one. A tap opens the
+link exactly as the same link in prose would, under the same rules for
+`sheprd://` links, shared files, and install links. The rule for a line
+(`sheprd_chat_protocol::action_button`) is shared by every Rust reader, and
+the apps mirror it:
+
+- It sits outside a code fence, indented by three spaces at most and no
+  tab, and is `::button[label](url)` with nothing after it but spaces.
+- The label is 1 to 40 characters without brackets; the destination has no
+  spaces or parentheses and is at most 2,048 bytes. Any other line shows as
+  written.
+- A reply draws at most 8 buttons; later button lines show as links.
+- A destination the client would not open from prose shows as a link, not a
+  button: the web app opens only `http(s)` and `mailto:`.
+
+Where buttons cannot be drawn, a line still reads well: the terminal chat
+view shows `▸` and a link, and a push or a list row's excerpt and voice
+reading use its label.
+
 ## Voice mode
 
 The waveform button beside the composer's send button opens voice mode over

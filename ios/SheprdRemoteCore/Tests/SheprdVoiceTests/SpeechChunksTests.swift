@@ -51,6 +51,14 @@ struct SpeechChunksTests {
         #expect(SpeechChunks.speakable("```\ncode only\n```") == "")
     }
 
+    @Test func anActionButtonReadsAsItsLabel() {
+        let text = "The build is ready.\n::button[Install with OTA](https://e.x/ota)\n  ::button[Done!](https://e.x/pr) "
+        #expect(SpeechChunks.speakable(text) == "The build is ready. Install with OTA. Done!")
+        // Not a button: an invalid one is markup all the same, and code is code.
+        #expect(SpeechChunks.speakable("::button[](https://e.x)") == "")
+        #expect(SpeechChunks.speakable("```\n::button[A](https://e.x)\n```") == "")
+    }
+
     @Test func replacedTextStartsFromWhereItStands() {
         var chunks = SpeechChunks()
         #expect(chunks.next(in: "A long first sentence here. ") == ["A long first sentence here."])

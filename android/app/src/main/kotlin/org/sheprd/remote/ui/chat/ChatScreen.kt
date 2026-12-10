@@ -194,6 +194,12 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
+    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet.
+    val openChatLink: (String) -> Unit = { url ->
+        val shared = SharedFileLink.parse(url)
+        if (shared != null) activeSharedFile = shared
+        else openWebLink(context, url, settings.linkOpening)
+    }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     var draft by remember { mutableStateOf("") }
     var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -485,17 +491,11 @@ fun ChatScreen(
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
-                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block) { url ->
-                                        val shared = SharedFileLink.parse(url)
-                                        if (shared != null) activeSharedFile = shared
-                                        else openWebLink(context, url, settings.linkOpening)
-                                    }
+                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink)
 
-                                    is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks) { url ->
-                                        val shared = SharedFileLink.parse(url)
-                                        if (shared != null) activeSharedFile = shared
-                                        else openWebLink(context, url, settings.linkOpening)
-                                    }
+                                    is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
+
+                                    is ChatListItem.ButtonRow -> ActionButtonRow(row.buttons, openChatLink)
 
                                     is ChatListItem.InteractionRow -> AgentInteractionCard(row.interaction) { reply ->
                                         scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }

@@ -342,6 +342,25 @@ fn extras(row: &ChatRow, transcript: &Transcript) -> Markup {
     }
 }
 
+/// An agent's reply: its Markdown, with each row of action buttons drawn
+/// as links styled as buttons, the first the primary one.
+pub(super) fn agent_text(text: &str) -> Markup {
+    use crate::push::directives::{Segment, segments};
+    html! {
+        @for segment in segments(text, super::safe_href) {
+            @match segment {
+                Segment::Markdown(text) => (markdown(&text)),
+                Segment::Buttons(row) => div class="action-row" {
+                    @for (index, button) in row.iter().enumerate() {
+                        a class={ "action-btn" @if index == 0 { " action-btn-primary" } }
+                            href=(button.url) target="_blank" rel="noopener noreferrer" { (button.label) }
+                    }
+                },
+            }
+        }
+    }
+}
+
 /// One entry. In the latest turn the user's prompt is the heading and tool
 /// calls are steps; in the history everything is a plain line.
 fn entry_view(entry: &Entry, focus: bool) -> Markup {
@@ -354,7 +373,7 @@ fn entry_view(entry: &Entry, focus: bool) -> Markup {
         },
         EntryKind::Agent { text } => html! {
             div class={ "prose " @if focus { "text-[15.5px]" } } {
-                (markdown(&crate::push::directives::without_next_steps(text)))
+                (agent_text(text))
             }
         },
         EntryKind::Thought { text } => html! {

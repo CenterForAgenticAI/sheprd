@@ -6,6 +6,7 @@
 
 mod activity;
 mod automations;
+mod buttons;
 mod composer;
 mod copy;
 pub(crate) mod diagram;

@@ -305,6 +305,11 @@ fn agent_text(lines: &mut Vec<Line<'static>>, text: &str, width: usize) {
             Some(_) => {}
         }
         let code = fence.is_some();
+        // An action button, which a terminal cannot draw, reads as its link.
+        if !code && let Some(button) = sheprd_chat_protocol::action_button::button_line(raw) {
+            prose::prose(lines, &format!("▸ {}", button.markdown()), width);
+            continue;
+        }
         if !code && let Some(fallback) = directive_fallback(raw) {
             if let Some(title) = fallback {
                 prose::prose(lines, title, width);

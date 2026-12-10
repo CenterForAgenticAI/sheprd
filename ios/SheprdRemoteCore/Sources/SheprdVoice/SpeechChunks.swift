@@ -1,4 +1,5 @@
 import Foundation
+import SheprdRemoteCore
 
 /// Cuts an answer that is still arriving into pieces to read aloud, so
 /// speech starts with the first sentence instead of the whole answer.
@@ -99,6 +100,11 @@ public struct SpeechChunks: Sendable {
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") {
                 inCode.toggle()
+                continue
+            }
+            // An action button reads as its label, a sentence of its own.
+            if !inCode, let button = ActionButton(line: String(raw)) {
+                lines.append(".!?".contains(button.label.last ?? ".") ? button.label : button.label + ".")
                 continue
             }
             // Code is for reading, and markup blocks (:::modal, ::wizz) are

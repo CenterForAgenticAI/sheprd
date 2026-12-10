@@ -32,3 +32,21 @@ fn images_in_agent_text_become_links_that_load_nothing() {
     assert!(html.contains(r#"href="https://tracker.example/p.gif?chat=1""#));
     assert!(html.contains("pixel"));
 }
+
+#[test]
+fn action_buttons_draw_as_buttons_only_for_safe_links() {
+    let html = chat::agent_text(
+        "Ready.\n::button[Install](https://x.test/ota)\n::button[Two](https://y.test)\n::button[Bad](javascript:alert)",
+    )
+    .into_string();
+    assert!(
+        html.contains(r#"class="action-btn action-btn-primary" href="https://x.test/ota""#),
+        "{html}"
+    );
+    assert!(
+        html.contains(r#"class="action-btn" href="https://y.test""#),
+        "{html}"
+    );
+    assert!(!html.contains("javascript:"), "{html}");
+    assert!(!html.contains("::button"), "{html}");
+}

@@ -130,9 +130,17 @@ fn speakable_in(text: &str, in_code: &mut bool) -> String {
             *in_code = !*in_code;
             continue;
         }
+        if *in_code {
+            continue;
+        }
+        // An action button reads as its label.
+        if let Some(button) = sheprd_chat_protocol::action_button::button_line(raw) {
+            lines.push(button.label);
+            continue;
+        }
         // Code is for reading, and markup blocks (:::modal, ::wizz) are for
         // the screen; a `::next` suggestion is for a phone's button.
-        if *in_code || line.starts_with("::") {
+        if line.starts_with("::") {
             continue;
         }
         line = line.trim_start_matches(['#', '>']).trim();
@@ -246,6 +254,10 @@ mod tests {
         assert_eq!(
             speakable("Tests pass.\n::next Commit and open a PR"),
             "Tests pass."
+        );
+        assert_eq!(
+            speakable("Ready.\n::button[Install with OTA](https://x.y/ota)"),
+            "Ready. Install with OTA"
         );
         assert_eq!(speakable("1. First\n2. Second"), "First Second");
         assert_eq!(

@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod action_button;
 mod activities;
 mod agents;
 mod assist;

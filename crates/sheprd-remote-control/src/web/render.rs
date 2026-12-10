@@ -58,6 +58,15 @@ pub(crate) fn markdown(text: &str) -> Markup {
     PreEscaped(neutralize_links(&out))
 }
 
+/// Whether a link may keep `target`: `http(s):`, `mailto:`, or a fragment.
+pub(crate) fn safe_href(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with('#')
+}
+
 /// Keeps `http(s):` and `mailto:` links; any other scheme (`javascript:`,
 /// `data:`) loses its target.
 fn neutralize_links(html: &str) -> String {
@@ -68,12 +77,7 @@ fn neutralize_links(html: &str) -> String {
         out.push_str(before);
         let end = after.find('"').unwrap_or(after.len());
         let target = &after[..end];
-        let lower = target.to_ascii_lowercase();
-        let safe = lower.starts_with("http://")
-            || lower.starts_with("https://")
-            || lower.starts_with("mailto:")
-            || lower.starts_with('#');
-        out.push_str(if safe { target } else { "#" });
+        out.push_str(if safe_href(target) { target } else { "#" });
         rest = &after[end..];
     }
     out.push_str(rest);
