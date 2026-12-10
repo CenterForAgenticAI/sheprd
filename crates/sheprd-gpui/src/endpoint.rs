@@ -568,6 +568,14 @@ impl SheprdWindow {
         self.endpoints[index].connection.start_local_herdr =
             self.endpoints[index].starts_herdr(self.config.terminal_backend, cx);
         self.endpoints[index].connect(self.options, index == 0);
+        // The host's herdr-core is asked again too: one found missing is
+        // otherwise never dialed until an install from this app, so a core
+        // the user installed there another way would stay unseen.
+        if self.endpoints[index].connection.target.is_remote() {
+            let host =
+                crate::core_terminals::Host::of(&crate::browser::scope(&self.endpoints[index]));
+            self.core_installed(&host);
+        }
         self.reset_selected(cx);
     }
 
