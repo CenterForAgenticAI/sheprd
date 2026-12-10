@@ -233,7 +233,12 @@ impl SheprdWindow {
     /// so nothing under it should take typing. Runs every tick.
     pub(crate) fn tick_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.config.features.onboarding_tour {
-            if self.tour.is_open() {
+            if self.tour_held(window, cx) {
+                if self.tour.stage().is_some() {
+                    self.tour.drop_hidden();
+                    cx.notify();
+                }
+            } else if self.tour.is_open() {
                 self.close_tour(window, cx);
             }
             return;

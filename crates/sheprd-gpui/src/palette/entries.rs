@@ -205,6 +205,7 @@ impl SheprdWindow {
         palette.keymap = self.keymap().clone();
         palette.supports_clear = self.live.supports_pane_clear;
         palette.supports_edit_scrollback = self.live.supports_edit_scrollback;
+        palette.onboarding_tour = self.config.features.onboarding_tour;
         palette.core_rows = core_rows;
         palette.notes_revision = notes.map(crate::worktree_notes::Notes::revision);
     }
@@ -245,6 +246,7 @@ impl SheprdWindow {
             || palette.keymap != *self.keymap()
             || palette.supports_clear != self.live.supports_pane_clear
             || palette.supports_edit_scrollback != self.live.supports_edit_scrollback
+            || palette.onboarding_tour != self.config.features.onboarding_tour
             || go_to::core_rows(&self.core_palette_entries(cx)) != palette.core_rows
             || self.palette_chat_revisions() != palette.chat_revisions
             || sources.len() != palette.sources.len()

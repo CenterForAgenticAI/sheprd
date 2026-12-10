@@ -54,3 +54,32 @@ fn turning_the_flag_off_closes_an_open_tour(cx: &mut gpui::TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn turning_the_flag_off_behind_a_dialog_keeps_the_dialogs_focus(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.features.onboarding_tour = true;
+        view
+    });
+    let pane = cx.update(|_, cx| cx.focus_handle());
+    let dialog = cx.update(|_, cx| cx.focus_handle());
+    cx.update(|window, cx| {
+        window.focus(&pane, cx);
+        view.update(cx, |view, cx| {
+            assert!(view.open_tour(Chapter::Welcome, window, cx));
+            // A dialog opens over the tour and takes the keyboard.
+            view.menu.page = Some(crate::menu::Page::About);
+            window.focus(&dialog, cx);
+            view.config.features.onboarding_tour = false;
+            view.tick_tour(window, cx);
+            assert!(!view.tour.is_open());
+            assert_eq!(view.tour.stage(), None);
+            assert!(
+                dialog.is_focused(window),
+                "disabling the flag must not steal focus from the dialog"
+            );
+            assert!(!pane.is_focused(window));
+        })
+    });
+}
