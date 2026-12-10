@@ -8,9 +8,10 @@
 ; which posts notifications while the app is closed, sheprd-nearby.exe, the
 ; Bluetooth helper for nearby pairing and presence, and the licenses.
 ; Closing applications before replacing files also ends running chats, whose
-; agents' sessions can be resumed, and Remote control, which the app starts
-; again. It never installs, starts, or stops the Herdr daemon, and uninstalling
-; keeps settings and Herdr sessions.
+; agents' sessions can be resumed, and Remote control, which Setup starts
+; again. It never installs, starts, or stops the Herdr daemon: a running
+; herdr-core.exe is moved aside and keeps running, and uninstalling keeps
+; settings and Herdr sessions.
 ; The directory and shortcut match site/install.ps1, so either replaces the other.
 
 #ifndef Version
@@ -41,6 +42,10 @@
 #define Notify "sheprd-notify.exe"
 ; The logon task sheprd-notify installs itself as (its service.rs TASK).
 #define NotifyTask "Sheprd Notifications"
+#define RemoteControl "sheprd-remote-control.exe"
+; The logon task the app installs Remote control as (its service.rs TASK).
+#define RemoteControlTask "Herdr UI Remote Control"
+#define Core "herdr-core.exe"
 ; The app's AppUserModelID (sheprd_updater::APP_ID), which each window carries with
 ; relaunch properties naming the launcher (src/taskbar.rs). Shortcuts carry it
 ; too, so a pinned shortcut and the window share one taskbar button.
@@ -67,8 +72,12 @@ ArchitecturesInstallIn64BitMode={#Architecture}
 ; Broadcasts the PATH change so new terminals see it without signing out.
 ChangesEnvironment=yes
 ; A running app is closed before its files are replaced; Herdr sessions live
-; in the daemon and keep running.
+; in the daemon and keep running. Restart Manager cannot close herdr-core.exe,
+; which has no window and must not end, and with /SUPPRESSMSGBOXES its failure
+; aborted every update (#1308), so Setup moves the running one aside instead
+; (MoveCoreAside).
 CloseApplications=yes
+CloseApplicationsFilterExcludes={#Core}
 RestartApplications=no
 OutputDir={#OutputDir}
 OutputBaseFilename=Sheprd-{#Version}-{#Target}-setup
@@ -120,13 +129,15 @@ Source: "{#SourceDir}\herdr-remote-control.exe"; DestDir: "{app}"; Flags: ignore
 Source: "{#SourceDir}\herdr-automate.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\herdr-nearby.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; herdr-core keeps running Herdr 2 terminals after the app closes, and Setup
-; never stops it: a running one is replaced when Windows next restarts.
-Source: "{#SourceDir}\herdr-core.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace uninsrestartdelete
+; never stops it: a running one is moved aside first (MoveCoreAside).
+Source: "{#SourceDir}\herdr-core.exe"; DestDir: "{app}"; Flags: ignoreversion uninsrestartdelete
 Source: "{#SourceDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 ; Uninstall removes only directories Setup created. Over an install.ps1 copy
 ; these already existed, and would otherwise be left behind empty.
 [UninstallDelete]
+; Cores an update moved aside; one still running stays until a later update.
+Type: files; Name: "{app}\herdr-core-*.old"
 Type: dirifempty; Name: "{app}\licenses"
 Type: dirifempty; Name: "{app}"
 ; A pre-Setup install may have supplied the desktop shortcut we renamed.
@@ -181,6 +192,8 @@ Filename: "{app}\{#Launcher}"; WorkingDir: "{app}"; Flags: nowait; Check: Relaun
 Filename: "{app}\{#Automate}"; Parameters: "start"; WorkingDir: "{app}"; Flags: runhidden nowait; Check: AutomateStopped
 ; The notification service Setup ended to replace it, now the new copy.
 Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""{#NotifyTask}"""; Flags: runhidden nowait; Check: NotifyEnded
+; Remote control, likewise.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""{#RemoteControlTask}"""; Flags: runhidden nowait; Check: RemoteControlEnded
 
 [Code]
 const
@@ -189,6 +202,10 @@ const
 var
   StoppedAutomate: Boolean;
   EndedNotify: Boolean;
+  EndedRemoteControl: Boolean;
+  { Where MoveCoreAside put the running core, or ''. }
+  MovedCore: String;
+  Installed: Boolean;
 
 { Set by the app's own updater, which has quit for the install. }
 function RelaunchRequested(): Boolean;
@@ -279,6 +296,7 @@ var
 begin
   if CurStep <> ssPostInstall then
     exit;
+  Installed := True;
   Path := PathWithoutApp();
   if WizardIsTaskSelected('addtopath') then
   begin
@@ -425,10 +443,96 @@ begin
   Result := EndedNotify;
 end;
 
+{ Remote control runs from a logon task with no window, so Restart Manager
+  cannot close it and a silent update aborted. Ended like sheprd-notify, and
+  started again once the new copy is in place. }
+procedure EndRemoteControl();
+var
+  Code: Integer;
+begin
+  if Exec(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "{#RemoteControlTask}"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) and
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "{#RemoteControlTask}"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+    EndedRemoteControl := True;
+  EndProcessesAt(ExpandConstant('{app}\{#RemoteControl}'));
+  EndProcessesAt(ExpandConstant('{app}\herdr-remote-control.exe'));
+end;
+
+function RemoteControlEnded(): Boolean;
+begin
+  Result := EndedRemoteControl;
+end;
+
+{ Windows will not overwrite a running executable, but it does rename one.
+  The core running from the app directory holds the user's terminals, so
+  rather than end it, Setup renames it to a unique herdr-core-*.old beside
+  it, where it keeps running, and the new copy goes in its place. Cores
+  moved aside by earlier updates are deleted once they have exited. Returns
+  an error message, or an empty string. }
+function MoveCoreAside(): String;
+var
+  CorePath, Aside: String;
+  Found: TFindRec;
+begin
+  Result := '';
+  if FindFirst(ExpandConstant('{app}\herdr-core-*.old'), Found) then
+  try
+    repeat
+      DeleteFile(ExpandConstant('{app}\') + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+  CorePath := ExpandConstant('{app}\{#Core}');
+  if not FileExists(CorePath) or not AutomateRunsFrom(CorePath) then
+    exit;
+  Aside := ExpandConstant('{app}\herdr-core-') + GetDateTimeString('yyyymmddhhnnsszzz', #0, #0) + '.old';
+  if RenameFile(CorePath, Aside) then
+  begin
+    Log('Moved the running ' + CorePath + ' to ' + Aside);
+    MovedCore := Aside;
+  end
+  else
+    Result := FmtMessage(CustomMessage('CoreNotMoved'), [CorePath]);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   EndNotify();
+  EndRemoteControl();
   Result := StopAutomate();
+  if Result = '' then
+    Result := MoveCoreAside();
+end;
+
+{ A failed or cancelled install rolls back its own files, but not the core
+  moved aside or the helpers PrepareToInstall stopped, which [Run] only
+  starts after a successful install, so put the core back and start the
+  helpers again on the old copies. The in-app updater quit for this install:
+  start the app again either way rather than leave it closed. }
+procedure DeinitializeSetup();
+var
+  CorePath: String;
+  Code: Integer;
+begin
+  if Installed then
+    exit;
+  try
+    CorePath := ExpandConstant('{app}\{#Core}');
+    if (MovedCore <> '') and not FileExists(CorePath) and RenameFile(MovedCore, CorePath) then
+      Log('Restored ' + CorePath);
+    if EndedRemoteControl then
+      Exec(ExpandConstant('{sys}\schtasks.exe'), '/Run /TN "{#RemoteControlTask}"', '', SW_HIDE, ewNoWait, Code);
+    if EndedNotify then
+      Exec(ExpandConstant('{sys}\schtasks.exe'), '/Run /TN "{#NotifyTask}"', '', SW_HIDE, ewNoWait, Code);
+    if StoppedAutomate and FileExists(ExpandConstant('{app}\{#Automate}')) then
+      Exec(ExpandConstant('{app}\{#Automate}'), 'start', ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code);
+    if RelaunchRequested() and FileExists(ExpandConstant('{app}\{#Launcher}')) then
+      Exec(ExpandConstant('{app}\{#Launcher}'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
+  except
+    Log('Could not recover from the failed install: ' + GetExceptionMessage);
+  end;
 end;
 
 function AutomateStopped(): Boolean;

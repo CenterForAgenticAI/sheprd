@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -78,6 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.sheprd.model.ChatImage
+import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import kotlin.math.abs
@@ -101,12 +103,20 @@ private val rowBitmaps = object : LruCache<ChatImage, Bitmap>(32 * 1024 * 1024) 
 }
 
 /** Decodes `image` no larger than `maxSide` pixels on its longest side; call off the main thread. */
-private fun decodePicture(image: ChatImage, maxSide: Int): Bitmap? {
-    val bytes = PictureDecoding.bytes(image) ?: return null
+private fun decodePicture(image: ChatImage, maxSide: Int): Bitmap? =
+    PictureDecoding.bytes(image)?.let { decodePicture(it, maxSide) }
+
+/** Decodes a picture file's `bytes` no larger than `maxSide` pixels on its longest side; call off the main thread. */
+internal fun decodePicture(bytes: ByteArray, maxSide: Int): Bitmap? = decodePicture(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), maxSide)
+
+/** Decodes a picture `file`, as [decodePicture] does its bytes. */
+internal fun decodePicture(file: File, maxSide: Int): Bitmap? = decodePicture(ImageDecoder.createSource(file), maxSide)
+
+private fun decodePicture(source: ImageDecoder.Source, maxSide: Int): Bitmap? {
     return try {
         // Decoded straight at the fitted size, so a picture claiming huge
         // dimensions never allocates more than `maxSide` on its long side.
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val (width, height) = PictureDecoding.fittedSize(info.size.width, info.size.height, maxSide)
             decoder.setTargetSize(width, height)
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -132,11 +142,15 @@ private fun rememberPicture(image: ChatImage, maxSide: Int, cache: Boolean): Pic
     return state
 }
 
-/** A picture in the chat list, up to 280 dp tall, with its caption's title; a tap opens it full screen. */
+/** A picture in the chat list, centered and up to 280 dp tall, with its caption's title; a tap opens it full screen. */
 @Composable
 internal fun ChatPictureRow(picture: ChatPicture, onOpen: () -> Unit) {
     val title = picture.title
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+    ) {
         when (val state = rememberPicture(picture.image, PictureDecoding.ROW_MAX_SIDE, cache = true)) {
             is PictureState.Ready -> Image(
                 bitmap = remember(state.bitmap) { state.bitmap.asImageBitmap() },
@@ -180,6 +194,7 @@ internal fun ChatPictureRow(picture: ChatPicture, onOpen: () -> Unit) {
                 title,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -314,11 +329,6 @@ private fun PictureCaption(picture: ChatPicture, modifier: Modifier = Modifier) 
 private const val MAX_ZOOM = 5f
 private const val DOUBLE_TAP_ZOOM = 2.5f
 
-/**
- * One picture fit to the screen. Two fingers zoom and pan; zoomed in, one
- * finger pans; at full size, a horizontal swipe goes to the pager and a
- * downward pull past a threshold closes the viewer.
- */
 @Composable
 private fun ZoomablePicture(picture: ChatPicture, onTap: () -> Unit, onPulledDown: () -> Unit) {
     // While the larger decode runs, show the chat row's bitmap if it is still cached.
@@ -335,6 +345,17 @@ private fun ZoomablePicture(picture: ChatPicture, onTap: () -> Unit, onPulledDow
         }
         return
     }
+    ZoomableBitmap(bitmap, description = picture.title ?: "Picture", key = picture.entryId, onTap = onTap, onPulledDown = onPulledDown)
+}
+
+/**
+ * One picture fit to the screen. Two fingers zoom and pan; zoomed in, one
+ * finger pans; at full size, a horizontal swipe goes to the pager and a
+ * downward pull past a threshold closes the viewer. [key] names the picture,
+ * whose bitmap may be swapped for a sharper one.
+ */
+@Composable
+internal fun ZoomableBitmap(bitmap: Bitmap, description: String, key: Any, onTap: () -> Unit, onPulledDown: () -> Unit) {
     val scope = rememberCoroutineScope()
     val touchSlop = LocalViewConfiguration.current.touchSlop
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -355,12 +376,12 @@ private fun ZoomablePicture(picture: ChatPicture, onTap: () -> Unit, onPulledDow
 
     Image(
         bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-        contentDescription = picture.title ?: "Picture",
+        contentDescription = description,
         contentScale = ContentScale.Fit,
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { size = it }
-            .pointerInput(picture.entryId) {
+            .pointerInput(key) {
                 detectTapGestures(
                     onTap = { onTap() },
                     onDoubleTap = { tap ->
@@ -375,7 +396,7 @@ private fun ZoomablePicture(picture: ChatPicture, onTap: () -> Unit, onPulledDow
                     },
                 )
             }
-            .pointerInput(picture.entryId) {
+            .pointerInput(key) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     // At full size with one finger: undecided, then a pull down or a swipe for the pager.

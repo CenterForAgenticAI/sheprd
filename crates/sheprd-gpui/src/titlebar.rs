@@ -112,6 +112,7 @@ impl SheprdWindow {
                 pr.additions,
                 pr.deletions,
                 pr.url.clone(),
+                pr.has_details(),
             )),
             _ => None,
         };
@@ -154,7 +155,7 @@ impl SheprdWindow {
                     )
                 })
                 .map(|button| match pr {
-                    Some((number, color, additions, deletions, url)) => button
+                    Some((number, color, additions, deletions, url, details)) => button
                         .child(
                             div()
                                 .id("titlebar-git-pr-link")
@@ -183,6 +184,8 @@ impl SheprdWindow {
                                 .child(
                                     div()
                                         .debug_selector(|| "titlebar-git-pr-lines".into())
+                                        // A host's report may not say.
+                                        .when(!details, |lines| lines.hidden())
                                         .row()
                                         .child(
                                             div()
@@ -676,7 +679,7 @@ pub(crate) fn sidebar_glyph(expanded: bool, theme: &crate::config::Theme) -> Div
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod git_button_tests;

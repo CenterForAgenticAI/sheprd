@@ -76,16 +76,15 @@ data class DropletSize(
             else -> "Basic"
         }
 
-    val displayLabel: String
-        get() = String.format(
-            java.util.Locale.US,
-            "%d vCPU · %d GB · %d GB NVMe ($%.2f/hr · $%.0f/mo)",
-            vcpus,
-            memoryGb,
-            diskGb,
-            priceHourly,
-            priceMonthly,
-        )
+    /** The named preset this size is, if it is one. */
+    val preset: ServerPreset?
+        get() = ServerPreset.entries.firstOrNull { it.slug == slug }
+
+    val specs: String
+        get() = "$vcpus vCPU · $memoryGb GB · $diskGb GB NVMe"
+
+    val monthlyPrice: String
+        get() = String.format(java.util.Locale.US, "$%,.0f/mo", priceMonthly)
 
     companion object {
         const val MIN_MEMORY_MB = 2048
@@ -99,6 +98,19 @@ object DropletSizing {
             .sortedWith(
                 compareBy<DropletSize>({ it.vcpus }, { it.memoryMb }, { it.priceMonthly }, { it.slug }),
             )
+
+    /** The sizes matching what a person typed: a slug, a preset's name, a tier, or an amount of vCPU or GB. */
+    fun search(sizes: List<DropletSize>, query: String): List<DropletSize> {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return sizes
+        return sizes.filter { size ->
+            q in size.slug.lowercase() ||
+                q in size.tier.lowercase() ||
+                q in size.preset?.title.orEmpty().lowercase() ||
+                q in "${size.vcpus} vcpu" ||
+                q in "${size.memoryGb} gb"
+        }
+    }
 
     fun resolveForRegion(desiredSlug: String, region: String, liveSizes: List<DropletSize>): String? {
         if (liveSizes.isEmpty()) return desiredSlug

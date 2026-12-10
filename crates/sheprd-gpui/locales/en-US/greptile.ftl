@@ -4,6 +4,7 @@ greptile-rail-issues = Greptile issues
 greptile-rail-open-count = { $count } open
 greptile-rail-confidence = Confidence { $score }/5
 greptile-rail-incomplete = Findings unavailable
+greptile-rail-sign-in-again = Sign in again
 greptile-rail-pr = PR #{ $number }
 greptile-rail-trigger = Review
 greptile-rail-triggering = Queuing…

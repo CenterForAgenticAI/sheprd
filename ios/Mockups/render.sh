@@ -71,6 +71,8 @@ case "$round" in
      ipad="" ;;
   nearby) phone="nearby-Now-0 nearby-A-0 nearby-A-1 nearby-B-0 nearby-B-1 nearby-C-0 nearby-C-1 nearby-D-0 nearby-D-1"
      ipad="" ;;
+  context) phone="context-A-0 context-A-1 context-B-0 context-B-1 context-C-0 context-C-1 context-D-0 context-D-1"
+     ipad="" ;;
   *) echo "unknown round $round" >&2; exit 2 ;;
 esac
 

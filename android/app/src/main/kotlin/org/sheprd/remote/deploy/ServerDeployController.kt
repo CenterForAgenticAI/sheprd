@@ -45,7 +45,6 @@ data class ServerDeployUiState(
     val signingIn: Boolean = false,
     val loadingCatalog: Boolean = false,
     val catalog: DigitalOceanCatalog = DigitalOceanCatalog(),
-    val preset: ServerPreset = ServerPreset.FAST,
     val selectedSizeSlug: String = ServerPreset.FAST.slug,
     val region: String = "nyc3",
     val serverName: String = ServerCloudInit.defaultServerName("nyc3"),
@@ -345,13 +344,6 @@ class ServerDeployController(
         _ui.update { cur ->
             val next = if (agent in cur.selectedAgents) cur.selectedAgents - agent else cur.selectedAgents + agent
             cur.copy(selectedAgents = next)
-        }
-    }
-
-    fun selectPreset(preset: ServerPreset) {
-        _ui.update { cur ->
-            val resolved = DropletSizing.resolveForRegion(preset.slug, cur.region, cur.catalog.sizes) ?: preset.slug
-            cur.copy(preset = preset, selectedSizeSlug = resolved)
         }
     }
 

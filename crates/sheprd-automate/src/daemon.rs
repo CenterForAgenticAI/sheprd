@@ -121,6 +121,9 @@ struct Daemon<'a> {
     live: HashMap<String, Live>,
     slots: Arc<Slots>,
     done: mpsc::Sender<(String, i64, Result<Ended>)>,
+    /// `on_commit` debounce state, and when it next looks at the spaces.
+    commit_watch: crate::commits::Watch,
+    next_commit_poll: i64,
 }
 
 pub fn serve(paths: &Paths) -> Result<()> {
@@ -168,6 +171,8 @@ pub fn serve(paths: &Paths) -> Result<()> {
         live: HashMap::new(),
         slots: Arc::default(),
         done,
+        commit_watch: crate::commits::Watch::default(),
+        next_commit_poll: 0,
     };
     let served = daemon.serve(started, &finished);
     daemon.shut_down(&finished)?;
@@ -224,6 +229,7 @@ impl Daemon<'_> {
             for path in paths {
                 self.schedule(&path, paused_all, now)?;
             }
+            self.watch_commits(paused_all, now);
             while let Ok((path, run, ended)) = finished.try_recv() {
                 self.live.remove(&path);
                 self.finish(&path, run, ended)?;
@@ -424,7 +430,7 @@ impl Daemon<'_> {
         let mut due_now = Vec::new();
         let at = |second: i64| Timestamp::from_second(second).unwrap_or(Timestamp::UNIX_EPOCH);
         for (index, trigger) in script.plan.triggers.iter().enumerate() {
-            if matches!(trigger.schedule, Schedule::Manual) {
+            if matches!(trigger.schedule, Schedule::Manual | Schedule::Commit { .. }) {
                 continue;
             }
             let zone = trigger.zone.time_zone();
@@ -639,6 +645,7 @@ pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput)
     find_for(input.kind).or_else(|| input.single_pane_id().and_then(|_| find_for(InputKind::Pr)))
 }
 
+mod commits;
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]
 mod tests;

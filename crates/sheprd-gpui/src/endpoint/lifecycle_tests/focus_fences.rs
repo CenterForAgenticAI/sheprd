@@ -203,7 +203,8 @@ fn every_focus_changing_command_fences_immediate_input_until_ack_and_surface(
                             // Open and New Virtual Machine show on macOS and Linux.
                             + 2 * usize::from(!cfg!(any(target_os = "macos", target_os = "linux")))
                             // Try the Demo shows outside demo; Demo Journal shows inside demo.
-                            + 1;
+                            + 1
+                            + usize::from(!view.config.features.onboarding_tour);
                         for _ in 0..crate::controls::COMMANDS.len() - 2 - hidden {
                             view.palette_key(&key("down"), window, cx);
                         }

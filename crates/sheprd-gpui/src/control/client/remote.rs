@@ -151,12 +151,6 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
             let lines: Vec<String> = shares
                 .iter()
                 .map(|share| {
-                    let history = match share.history {
-                        sheprd_remote_control::control::sharing::ShareHistory::FromNow => {
-                            "from now"
-                        }
-                        sheprd_remote_control::control::sharing::ShareHistory::All => "all",
-                    };
                     let tools = if share.include_tools {
                         "tools on"
                     } else {
@@ -170,6 +164,18 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
                         sheprd_remote_control::control::sharing::ShareCard::Transcript => {
                             " · transcript card"
                         }
+                    };
+                    if share.mode == sheprd_remote_control::control::sharing::ShareMode::Static {
+                        return format!(
+                            "{}  pane={}  snapshot · {}{} · {}",
+                            share.share, share.pane, tools, card, share.relay
+                        );
+                    }
+                    let history = match share.history {
+                        sheprd_remote_control::control::sharing::ShareHistory::FromNow => {
+                            "from now"
+                        }
+                        sheprd_remote_control::control::sharing::ShareHistory::All => "all",
                     };
                     format!(
                         "{}  pane={}  {} · {}{} · {} grant(s) · {} watching · {}",

@@ -18,20 +18,58 @@ data class ThemedColor(val light: Color, val dark: Color) {
 object Tokens {
     object Status {
         val blocked = ThemedColor(Color(0xFFE5484D), Color(0xFFE5484D))
-        val working = ThemedColor(Color(0xFFD98A00), Color(0xFFF5A623))
-        val done = ThemedColor(Color(0xFF12A594), Color(0xFF12A594))
-        val idle = ThemedColor(Color(0xFF30A46C), Color(0xFF30A46C))
-        val unknown = ThemedColor(Color(0xFF8B949E), Color(0xFF8B949E))
+        val working = ThemedColor(Color(0xFFB67400), Color(0xFFF5A623))
+        val done = ThemedColor(Color(0xFF109384), Color(0xFF12A594))
+        val idle = ThemedColor(Color(0xFF2B9361), Color(0xFF30A46C))
+        val unknown = ThemedColor(Color(0xFF79848F), Color(0xFF8B949E))
     }
 
     object Tone {
         val attention = ThemedColor(Color(0xFFE5484D), Color(0xFFE5484D))
-        val held = ThemedColor(Color(0xFFF76B15), Color(0xFFF76B15))
-        val waiting = ThemedColor(Color(0xFFC98A00), Color(0xFFE5A00D))
-        val queued = ThemedColor(Color(0xFFAD7F58), Color(0xFFAD7F58))
-        val ready = ThemedColor(Color(0xFF30A46C), Color(0xFF30A46C))
-        val merged = ThemedColor(Color(0xFF8E4EC6), Color(0xFF8E4EC6))
-        val other = ThemedColor(Color(0xFF8B949E), Color(0xFF8B949E))
+        val held = ThemedColor(Color(0xFFDC5808), Color(0xFFF76B15))
+        val waiting = ThemedColor(Color(0xFFAE7800), Color(0xFFE5A00D))
+        val queued = ThemedColor(Color(0xFFA77952), Color(0xFFAD7F58))
+        val ready = ThemedColor(Color(0xFF2B9361), Color(0xFF30A46C))
+        val merged = ThemedColor(Color(0xFF8E4EC6), Color(0xFF975CCA))
+        val other = ThemedColor(Color(0xFF79848F), Color(0xFF8B949E))
+    }
+
+    object StatusInk {
+        val blocked = ThemedColor(Color(0xFFAB181D), Color(0xFFEF9194))
+        val working = ThemedColor(Color(0xFF7B4E00), Color(0xFFF5A623))
+        val done = ThemedColor(Color(0xFF0B6359), Color(0xFF15BFAB))
+        val idle = ThemedColor(Color(0xFF1E6543), Color(0xFF38C07F))
+        val unknown = ThemedColor(Color(0xFF525A62), Color(0xFFA6ADB4))
+    }
+
+    object ToneInk {
+        val attention = ThemedColor(Color(0xFFAB181D), Color(0xFFEF9194))
+        val held = ThemedColor(Color(0xFF953C05), Color(0xFFF98F4E))
+        val waiting = ThemedColor(Color(0xFF775200), Color(0xFFE5A00D))
+        val queued = ThemedColor(Color(0xFF725238), Color(0xFFC6A68B))
+        val ready = ThemedColor(Color(0xFF1E6543), Color(0xFF38C07F))
+        val merged = ThemedColor(Color(0xFF7838AF), Color(0xFFC19EE0))
+        val other = ThemedColor(Color(0xFF525A62), Color(0xFFA6ADB4))
+    }
+
+    /** The light-appearance ink, in both appearances: a fill white text reads on. */
+    object StatusSolid {
+        val blocked = Color(0xFFAB181D)
+        val working = Color(0xFF7B4E00)
+        val done = Color(0xFF0B6359)
+        val idle = Color(0xFF1E6543)
+        val unknown = Color(0xFF525A62)
+    }
+
+    /** The light-appearance ink, in both appearances: a fill white text reads on. */
+    object ToneSolid {
+        val attention = Color(0xFFAB181D)
+        val held = Color(0xFF953C05)
+        val waiting = Color(0xFF775200)
+        val queued = Color(0xFF725238)
+        val ready = Color(0xFF1E6543)
+        val merged = Color(0xFF7838AF)
+        val other = Color(0xFF525A62)
     }
 
     /** Brand tiles by agent name; agents not listed draw on a neutral fill. */
@@ -46,16 +84,40 @@ object Tokens {
         "pi" to Color(0xFF8E4EC6),
     )
 
-    /** Repository and tag tints, picked by [repoTint]. */
-    val repo: List<Color> = listOf(
-        Color(0xFF2E9E5B),
-        Color(0xFFE67E22),
-        Color(0xFF2F7CF6),
-        Color(0xFF8E4EC6),
-        Color(0xFFD6409F),
-        Color(0xFF12A594),
-        Color(0xFF5B5BD6),
-        Color(0xFF9C6644),
+    /** Repository and tag tints for marks and pill backgrounds, picked by `repoTint`. */
+    val repo: List<ThemedColor> = listOf(
+        ThemedColor(Color(0xFF2B9556), Color(0xFF2E9E5B)),
+        ThemedColor(Color(0xFFC76916), Color(0xFFE67E22)),
+        ThemedColor(Color(0xFF2F7CF6), Color(0xFF2F7CF6)),
+        ThemedColor(Color(0xFF8E4EC6), Color(0xFF975CCA)),
+        ThemedColor(Color(0xFFD6409F), Color(0xFFD6409F)),
+        ThemedColor(Color(0xFF109384), Color(0xFF12A594)),
+        ThemedColor(Color(0xFF5B5BD6), Color(0xFF6B6BDA)),
+        ThemedColor(Color(0xFF9C6644), Color(0xFFA36B47)),
+    )
+
+    /** The same hues for text, picked by `repoInk`. */
+    val repoInk: List<ThemedColor> = listOf(
+        ThemedColor(Color(0xFF1D663B), Color(0xFF39C270)),
+        ThemedColor(Color(0xFF89480F), Color(0xFFEB984E)),
+        ThemedColor(Color(0xFF0851C3), Color(0xFF7DADF9)),
+        ThemedColor(Color(0xFF7838AF), Color(0xFFC19EE0)),
+        ThemedColor(Color(0xFF9E2271), Color(0xFFE78FC7)),
+        ThemedColor(Color(0xFF0B6359), Color(0xFF15BFAB)),
+        ThemedColor(Color(0xFF4343D0), Color(0xFFA6A6E9)),
+        ThemedColor(Color(0xFF7A5035), Color(0xFFCCA48A)),
+    )
+
+    /** The same hues under white text, picked by `repoSolid`. */
+    val repoSolid: List<Color> = listOf(
+        Color(0xFF1D663B),
+        Color(0xFF89480F),
+        Color(0xFF0851C3),
+        Color(0xFF7838AF),
+        Color(0xFF9E2271),
+        Color(0xFF0B6359),
+        Color(0xFF4343D0),
+        Color(0xFF7A5035),
     )
 
     object Space {
@@ -89,7 +151,7 @@ object Tokens {
         val unreadDot = 8.dp
         val workspaceMark = 10.dp
         val iconCircle = 36.dp
-        val tapTarget = 44.dp
+        val tapTargetIOS = 44.dp
         val tapTargetAndroid = 48.dp
     }
 
@@ -135,7 +197,15 @@ object Tokens {
     }
 
     /** The repository palette color for a name, hashed as the iOS app does. */
-    fun repoTint(name: String): Color {
+    fun repoTint(name: String): ThemedColor = repo[repoIndex(name)]
+
+    /** The palette's ink for a name, for its text. */
+    fun repoInk(name: String): ThemedColor = repoInk[repoIndex(name)]
+
+    /** The palette's solid for a name, under white text. */
+    fun repoSolid(name: String): Color = repoSolid[repoIndex(name)]
+
+    fun repoIndex(name: String): Int {
         var sum = 0
         var i = 0
         while (i < name.length) {
@@ -143,6 +213,6 @@ object Tokens {
             sum += cp
             i += Character.charCount(cp)
         }
-        return repo[Math.floorMod(sum, repo.size)]
+        return Math.floorMod(sum, repo.size)
     }
 }

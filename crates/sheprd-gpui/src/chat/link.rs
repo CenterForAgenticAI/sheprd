@@ -13,7 +13,7 @@
 mod mux;
 mod stderr;
 
-pub(super) use mux::multiplexed;
+pub(super) use mux::{multiplexed, prewarm as prewarm_mux};
 
 use super::{Error, MAX_EVENTS, MAX_PENDING, Result};
 use sheprd_chat_protocol::{
@@ -533,6 +533,7 @@ fn serve(
         version: VERSION,
         drafts: false,
         auth: false,
+        viewed: false,
     };
     let writer_queued = Arc::clone(queued);
     if let Err(error) = thread::Builder::new()

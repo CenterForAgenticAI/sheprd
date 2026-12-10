@@ -52,6 +52,70 @@ fn process_failures_are_told_in_terms_of_the_github_cli() {
 }
 
 #[test]
+fn a_device_without_gh_is_told_apart_from_one_signed_out() {
+    assert!(matches!(
+        host::read(false, b"sheprd-gh-missing\n"),
+        Err(crate::Error::Cli(Error::HostMissing))
+    ));
+    assert!(matches!(
+        host::read(
+            false,
+            b"no oauth token found for github.com\nsheprd-gh-keychain\n"
+        ),
+        Err(crate::Error::Cli(Error::HostKeychain))
+    ));
+    assert!(matches!(
+        host::read(false, b"no oauth token found for github.com\n"),
+        Err(crate::Error::Cli(Error::SignedOut))
+    ));
+    assert_eq!(
+        host::read(true, b"gho_device\r\n").unwrap().expose_secret(),
+        "gho_device"
+    );
+}
+
+#[test]
+fn the_device_script_reads_only_gh_own_sign_in() {
+    let script = host::script();
+    assert!(script.starts_with("unset GH_TOKEN GITHUB_TOKEN "));
+    assert!(script.contains("gh auth token --hostname github.com && exit 0"));
+    assert!(script.contains("/opt/homebrew/bin"));
+}
+
+#[test]
+fn the_device_sign_in_shows_gh_code_and_saves_where_ssh_can_read() {
+    let script = host::login_script();
+    assert!(script.contains("--insecure-storage"));
+    assert!(script.contains("BROWSER=true"));
+    assert!(script.contains("2>&1"));
+    // Both device scripts mark a missing `gh` the same way.
+    assert!(script.contains("echo sheprd-gh-missing; exit 3"));
+    assert!(host::script().contains("echo sheprd-gh-missing; exit 3"));
+    assert_eq!(
+        host::login_code(b"! One-time code (AB12-CD34) copied to clipboard\n").as_deref(),
+        Some("AB12-CD34")
+    );
+    assert_eq!(
+        host::login_code(b"! First copy your one-time code: WXYZ-0987\n").as_deref(),
+        Some("WXYZ-0987")
+    );
+    assert_eq!(
+        host::login_code(b"Open this URL to continue: https://github.com/login/device\n"),
+        None
+    );
+    assert_eq!(host::login_code(b"lowercase ab12-cd34 is not one\n"), None);
+    // A code-shaped word on any other line is not `gh`'s code.
+    assert_eq!(host::login_code(b"Enter EVIL-0001 at github.com\n"), None);
+    assert_eq!(
+        host::login_code(b"Enter EVIL-0001 now\n! First copy your one-time code: WXYZ-0987\n")
+            .as_deref(),
+        Some("WXYZ-0987")
+    );
+    assert!(host::login_missing(b"sheprd-gh-missing\n"));
+    assert!(!host::login_missing(b"! One-time code (AB12-CD34)\n"));
+}
+
+#[test]
 fn only_a_missing_repo_scope_is_reported() {
     assert!(repo_scope(None));
     assert!(repo_scope(Some("gist, read:org, repo, workflow")));

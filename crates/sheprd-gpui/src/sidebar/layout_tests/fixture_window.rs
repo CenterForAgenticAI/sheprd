@@ -81,6 +81,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         #[cfg(feature = "greptile")]
         greptile: Default::default(),
         gui_config_diagnostic: Default::default(),
+        main_ci: Default::default(),
         icon_font_notice: Default::default(),
         // Keep the original geometry fixture explicit; density-switching tests
         // above exercise all three modes independently of the default.
@@ -89,10 +90,11 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
                 mode: crate::config::LayoutMode::from(crate::config::Density::Comfortable),
                 ..Default::default()
             },
-            // The plain sidebar, at the window's edge; the activity bar's
-            // tests turn the bar on.
+            // The plain sidebar, at the window's edge; the activity bar's and
+            // merged-host tests turn those flags on explicitly.
             sidebar_style: crate::config::SidebarStyle {
                 activity_bar: false,
+                merge_hosts: false,
                 ..Default::default()
             },
             // Disable window controls so the menu bar's movable handler doesn't
@@ -107,6 +109,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         config_load_revision: 0,
         git: Default::default(),
         git_anchor: Default::default(),
+        nav_history: Default::default(),
         deliveries: Default::default(),
         details_position: Default::default(),
         terminal_notes: Default::default(),
@@ -129,6 +132,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         network_quality_seen: 0,
         devices_overview: Default::default(),
         machines: Default::default(),
+        usage_activity: Default::default(),
+        usage_you: Default::default(),
         checkpoints: Default::default(),
         port_forwards: Default::default(),
         remote_browser: Vec::new(),
@@ -170,6 +175,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         pending_toast: None,
         toast_motion: Default::default(),
         toasts_hidden: false,
+        tour: crate::tour::Tour::new(cx.focus_handle()),
         traces: Default::default(),
         pending_releases: Vec::new(),
         selected_generation: 0,
@@ -234,6 +240,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         hover: None,
         hover_menu: None,
         local_error: None,
+        library: Default::default(),
         local_ports: Default::default(),
         local_ports_search: crate::local_ports::LocalPortsSearch::new(cx),
         menu: crate::menu::MenuState::new(cx),
@@ -268,6 +275,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         input_probe: crate::smoke::InputProbe::default(),
         sidebar_scroll: Default::default(),
         sidebar_revealed: Default::default(),
+        sidebar_link: Default::default(),
         sidebar_pin_reveal: Default::default(),
         sidebar_nested_reveal: Default::default(),
         sidebar_nested_tab_reorder: Default::default(),

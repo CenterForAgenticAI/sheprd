@@ -1,5 +1,7 @@
 use super::*;
-use control::{ChatCommand, ChatPrCommand, ChatRailCommand, ControlCommand, Invocation};
+use control::{
+    ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun, ControlCommand, Invocation,
+};
 
 fn chat(args: &[&str]) -> Result<Invocation, CliError> {
     let mut all = vec!["chat", "pr"];
@@ -118,4 +120,62 @@ fn chat_rail_parses_list_upsert_and_remove() {
         parse(&["remove", "bad id!"]),
         Err(CliError::InvalidValue("ID"))
     ));
+}
+
+#[test]
+fn chat_rail_run_takes_everything_after_the_dashes_as_the_command() {
+    let parse = |args: &[&str]| -> Result<ControlCommand, CliError> {
+        let mut all = vec!["chat", "rail", "run"];
+        all.extend_from_slice(args);
+        match LaunchOptions::parse(all)?.mode {
+            LaunchMode::Control(invocation) => Ok(invocation.command),
+            mode => panic!("{mode:?}"),
+        }
+    };
+    let run = |run| ControlCommand::Chat(ChatCommand::Rail(ChatRailCommand::Run(run)));
+    assert_eq!(
+        parse(&["--", "cargo", "test", "--", "--worktree", "--json"]).unwrap(),
+        run(ChatRailRun {
+            name: None,
+            id: "tests".into(),
+            title: "Tests".into(),
+            worktree: false,
+            command: ["cargo", "test", "--", "--worktree", "--json"]
+                .map(Into::into)
+                .to_vec(),
+        })
+    );
+    assert_eq!(
+        parse(&[
+            "--name",
+            "iOS",
+            "--id",
+            "ios",
+            "--title",
+            "Phone",
+            "--worktree",
+            "--",
+            "true"
+        ])
+        .unwrap(),
+        run(ChatRailRun {
+            name: Some("iOS".into()),
+            id: "ios".into(),
+            title: "Phone".into(),
+            worktree: true,
+            command: vec!["true".into()],
+        })
+    );
+    for missing in [&[][..], &["--"], &["--", ""], &["cargo", "test"]] {
+        assert!(
+            matches!(parse(missing), Err(CliError::MissingArgument { .. })),
+            "{missing:?}"
+        );
+    }
+    assert!(matches!(
+        parse(&["--id", "a b", "--", "true"]),
+        Err(CliError::InvalidValue("--id"))
+    ));
+    assert!(parse(&["--cwd", "/tmp", "--", "true"]).is_err());
+    assert!(parse(&["extra", "--", "true"]).is_err());
 }

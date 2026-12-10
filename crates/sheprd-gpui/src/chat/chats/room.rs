@@ -17,8 +17,9 @@ use std::{
 };
 
 /// Chats kept resting at once, beyond the attached ones. Each holds a
-/// transcript its program bounds, and no connection or thread.
-pub(super) const MAX_RESTING: usize = 16;
+/// transcript its program bounds, and no connection or thread. Sized to hold
+/// active chats across multiple hosts so host switching stays instant.
+pub(super) const MAX_RESTING: usize = 64;
 /// Panes remembered as seen. Well above the chats a window attaches, so the
 /// order holds however many the person moves between.
 const MAX_SEEN: usize = 64;
@@ -76,6 +77,11 @@ impl Resting {
             .iter()
             .any(|(pane, _)| pane.target.pane_id == pane_id)
     }
+
+    #[cfg(test)]
+    pub(super) fn contains_target(&self, target: &Target) -> bool {
+        self.panes.iter().any(|(pane, _)| pane.target == *target)
+    }
 }
 
 /// Outcome of offering a detached pane to [`Resting`].
@@ -114,6 +120,7 @@ impl super::Chats {
             self.flushed_shortcut_uses
                 .append(&mut pane.pending_shortcut_uses);
             if known.contains(&pane.target) {
+                self.queue_cache_write_for(&mut pane);
                 let aside = self.set_aside(pane, now);
                 if aside.rested {
                     rested += 1;
@@ -185,6 +192,11 @@ impl super::Chats {
         self.resting.contains(pane_id)
     }
 
+    #[cfg(test)]
+    pub(crate) fn resting_target(&self, target: &Target) -> bool {
+        self.resting.contains_target(target)
+    }
+
     pub(super) fn revive(&mut self, target: Target, now: Instant) -> ChatPane {
         if let Some((pane, rested)) = self.resting.take(&target, now) {
             // Layout, width, and code settings may have changed meanwhile;
@@ -204,9 +216,11 @@ impl super::Chats {
             "Chat attaching without a transcript"
         );
         let mut pane = ChatPane::new(target);
+        pane.rail = !self.rail_starts_closed;
         if let Some(files) = self.parked.remove(&pane.target) {
             pane.attachments = files;
         }
+        self.maybe_mark_cache_pending(&mut pane, now);
         pane
     }
 }
@@ -221,6 +235,9 @@ impl ChatPane {
         self.retry_at = None;
         self.failures = 0;
         self.dialed = None;
+        self.loading_since = None;
+        self.loading_shown = false;
+        self.syncing = true;
         self.menu = None;
         self.menu_search = None;
         self.shortcuts.set(false, crate::motion::now(), false);
@@ -293,6 +310,92 @@ impl Seen {
                 u8::try_from(at).map_or(u8::MAX - 1, |at| at.saturating_add(3).min(u8::MAX - 1))
             })
         }
+    }
+}
+
+/// Compact row metadata read directly from an attached or resting chat
+/// transcript in memory, matching the iOS home list preview.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct RowPreview {
+    /// Waiting question title, else latest agent reply, else latest user prompt.
+    pub(crate) text: Option<String>,
+    /// Start timestamp (ms since Unix epoch) of an in-flight turn.
+    pub(crate) turn_started_ms: Option<u64>,
+    /// End timestamp (ms since Unix epoch) of the latest completed turn.
+    pub(crate) last_turn_ended_ms: Option<u64>,
+}
+
+impl super::Chats {
+    /// Lightweight revision of attached/resting chat transcripts so hosted
+    /// layouts notice new agent replies without walking full transcripts.
+    pub(crate) fn preview_revision(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for pane in self
+            .panes
+            .iter()
+            .chain(self.resting.panes.iter().map(|(pane, _)| pane))
+        {
+            let t = pane.session.transcript();
+            pane.target.pane_id.hash(&mut hasher);
+            t.entries.len().hash(&mut hasher);
+            t.entries.last().map(|e| e.id).hash(&mut hasher);
+            t.permissions.len().hash(&mut hasher);
+            t.turn.map(|turn| turn.started_ms).hash(&mut hasher);
+        }
+        hasher.finish()
+    }
+
+    /// Reads the latest preview text and turn timestamps for `pane_id` from
+    /// memory (attached or resting chat panes only; zero I/O).
+    pub(crate) fn row_preview(&self, pane_id: &str) -> Option<RowPreview> {
+        let pane = self
+            .panes
+            .iter()
+            .chain(self.resting.panes.iter().map(|(pane, _)| pane))
+            .find(|pane| pane.target.pane_id == pane_id)?;
+        let transcript = pane.session.transcript();
+        let question = transcript
+            .permissions
+            .first()
+            .map(|perm| sheprd_chat_protocol::excerpt::one_line(&perm.title, 220))
+            .filter(|line| !line.is_empty());
+        let last_agent = transcript
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.kind {
+                sheprd_chat_protocol::EntryKind::Agent { text } => {
+                    let line = sheprd_chat_protocol::excerpt::one_line(text, 220);
+                    (!line.is_empty()).then_some(line)
+                }
+                _ => None,
+            });
+        let last_user = transcript
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.kind {
+                sheprd_chat_protocol::EntryKind::User { text, .. } => {
+                    let line = sheprd_chat_protocol::excerpt::one_line(text, 220);
+                    (!line.is_empty()).then_some(line)
+                }
+                _ => None,
+            });
+        let last_turn_ended_ms = transcript
+            .entries
+            .iter()
+            .rev()
+            .find_map(|entry| match &entry.kind {
+                sheprd_chat_protocol::EntryKind::Turn(turn) => Some(turn.ended_ms),
+                _ => None,
+            })
+            .flatten();
+        Some(RowPreview {
+            text: question.or(last_agent).or(last_user),
+            turn_started_ms: transcript.turn.map(|turn| turn.started_ms),
+            last_turn_ended_ms,
+        })
     }
 }
 

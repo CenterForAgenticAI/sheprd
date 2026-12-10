@@ -69,6 +69,8 @@ fn compact_usage_and_icon_buttons_give_the_bar_back(cx: &mut TestAppContext) {
         view.config.usage.show = true;
         // Every button stays in the bar, so each style's width shows.
         view.config.status_bar.overflow = crate::config::status_bar::Overflow::Shrink;
+        view.config.status_bar.theme = Button::Label;
+        view.config.status_bar.shortcuts = Button::Label;
         view.usage = super::super::Usage::showing(super::super::Host::Local, vec![antigravity()]);
         view
     });

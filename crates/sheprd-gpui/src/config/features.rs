@@ -136,10 +136,14 @@ features! {
     #[cfg(feature = "mcp")]
     mcp: Mcp = false, "features-mcp",
         "features-mcp-description";
+    moonframe_layouts: MoonframeLayouts = false, "features-moonframe-layouts",
+        "features-moonframe-layouts-description";
     moonframe_tools: MoonframeTools = false, "features-moonframe-tools",
         "features-moonframe-tools-description";
     moonframe_window: MoonframeWindow = false, "features-moonframe-window",
         "features-moonframe-window-description";
+    onboarding_tour: OnboardingTour = false, "features-onboarding-tour",
+        "features-onboarding-tour-description";
     qa_menu: QaMenu = false, "features-qa-menu",
         "features-qa-menu-description";
     // Opt-in Rex terminal server backend and session-tree projection (`sheprd-rex`).

@@ -98,7 +98,7 @@ struct ChatRowLabel: View {
                     if item.working, let started = item.chat.summary?.turnStartedMs {
                         Text(timerInterval: Date(timeIntervalSince1970: Double(started) / 1000)...Date.distantFuture, countsDown: false)
                             .font(.footnote.monospacedDigit().weight(.medium))
-                            .foregroundStyle(Home.AgentStatus.working.color)
+                            .foregroundStyle(Home.AgentStatus.working.ink)
                             .fixedSize()
                     } else if !item.needsYou, let date = item.lastAnswer {
                         LastAnswer(date: date, unread: item.unread)
@@ -219,7 +219,7 @@ enum RowPlace {
     /// merged, so a row whose badge is hidden still says it is done.
     static func name(of workspace: Home.Workspace) -> AttributedString {
         var name = AttributedString(workspace.label)
-        if workspace.merged { name.foregroundColor = Home.PullRequest.Tone.merged.color }
+        if workspace.merged { name.foregroundColor = Home.PullRequest.Tone.merged.ink }
         return name
     }
 
@@ -239,7 +239,7 @@ enum RowPlace {
     static func workspace(_ workspace: Home.Workspace) -> Text {
         let base = Text(workspace.label).fontWeight(.medium)
         if workspace.merged {
-            return base.foregroundStyle(Home.PullRequest.Tone.merged.color)
+            return base.foregroundStyle(Home.PullRequest.Tone.merged.ink)
         }
         return base.foregroundStyle(Color.primary.opacity(0.78))
     }
@@ -362,7 +362,7 @@ struct AnswerCard: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Text("Needs you")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(Home.AgentStatus.blocked.color)
+                                .foregroundStyle(Home.AgentStatus.blocked.ink)
                                 .fixedSize()
                         }
                         if let place = RowPlace.place(workspace: item.workspace, computer: item.computer.name) {

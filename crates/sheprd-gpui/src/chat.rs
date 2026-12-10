@@ -17,6 +17,7 @@
 
 mod auto_convert;
 pub(crate) mod brief;
+pub(crate) mod cache;
 pub(crate) mod chats;
 pub(crate) mod code_block;
 mod code_choices;
@@ -32,9 +33,12 @@ mod glide;
 mod harnesses;
 mod link;
 mod list;
+pub(crate) mod main_ci;
 pub(crate) mod modes;
+pub(crate) mod next_steps;
 #[cfg(feature = "mockup")]
 pub(crate) mod notes;
+mod outline;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;
@@ -44,6 +48,7 @@ pub(crate) mod preview;
 pub(crate) mod pull_requests;
 pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
+pub(crate) mod rail_run;
 pub(crate) mod rail_state;
 mod reader;
 pub(crate) mod remote_route;
@@ -72,7 +77,7 @@ pub(crate) mod widgets;
 mod window;
 
 pub(crate) use auto_convert::Typed;
-pub(crate) use chats::{ChatInput, Chats, LauncherDeck, Toward};
+pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 pub(crate) use text::duration as format_duration;
 
 /// The wall clock in milliseconds since the Unix epoch, which the program
@@ -255,7 +260,11 @@ impl Target {
         } else {
             Via::Remote
         };
-        Origin::new(Device::Desktop, via)
+        // The chat offers the agent's `::next` suggestions as chips.
+        Origin {
+            suggests: true,
+            ..Origin::new(Device::Desktop, via)
+        }
     }
 }
 

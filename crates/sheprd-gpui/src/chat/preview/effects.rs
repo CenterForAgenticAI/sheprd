@@ -7,7 +7,7 @@
 use super::PANE;
 use crate::{
     SheprdWindow,
-    chat::effects::{Bubble, Screen},
+    chat::effects::{Bubble, Look as _, Screen},
 };
 use anyhow::Result;
 use gpui::{AsyncApp, WindowHandle};

@@ -21,8 +21,16 @@ fn a_local_network_refusal_waits_for_the_user(cx: &mut gpui::TestAppContext) {
             open_form(view, Step::Checking(request), cx);
             view.device_probed(denied("local-network-wait"), cx);
             assert!(matches!(step(view), Step::AwaitingLocalNetwork(_)));
-            assert!(view.menu.device_setup.as_ref().unwrap().error().is_none());
-            let form = view.menu.device_setup.as_ref().unwrap();
+            assert!(
+                view.menu
+                    .add
+                    .device_setup
+                    .as_ref()
+                    .unwrap()
+                    .error()
+                    .is_none()
+            );
+            let form = view.menu.add.device_setup.as_ref().unwrap();
             assert!(form.task.is_some());
             assert!(
                 super::super::local_network::waiting_status("penso@10.0.0.19")
@@ -32,7 +40,7 @@ fn a_local_network_refusal_waits_for_the_user(cx: &mut gpui::TestAppContext) {
             // Cancelling ends the wait, and with it the claim it holds.
             view.cancel_device_step(cx);
             assert!(matches!(step(view), Step::Form));
-            assert!(view.menu.device_setup.as_ref().unwrap().task.is_none());
+            assert!(view.menu.add.device_setup.as_ref().unwrap().task.is_none());
         });
     });
 }
@@ -49,6 +57,7 @@ fn a_refusal_after_the_wait_returns_to_the_form(cx: &mut gpui::TestAppContext) {
             assert!(matches!(step(view), Step::Form));
             assert!(
                 view.menu
+                    .add
                     .device_setup
                     .as_ref()
                     .unwrap()

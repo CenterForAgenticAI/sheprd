@@ -124,6 +124,44 @@ struct Cache: Sendable {
         folder.appending(path: "github/issues.json")
     }
 
+    // MARK: Library
+
+    /// Previews kept per computer; the first kept go first.
+    private static let previewsKept = 300
+
+    /// The first page of `kind`, or of everything, as `device` last listed
+    /// it, so the Library opens at once and without a connection.
+    func library(_ device: String, kind: LibraryKind?) -> LibraryListing? {
+        read(LibraryListing.self, at: libraryFile(device, kind))
+    }
+
+    func save(library listing: LibraryListing, device: String, kind: LibraryKind?) {
+        write(listing, to: libraryFile(device, kind))
+    }
+
+    /// An item's preview, which never changes.
+    func libraryPreview(_ id: String, device: String) -> Data? {
+        try? Data(contentsOf: previewFolder(device).appending(path: "\(Self.name(id)).jpg"))
+    }
+
+    func save(libraryPreview jpeg: Data, id: String, device: String) {
+        let folder = previewFolder(device)
+        let file = folder.appending(path: "\(Self.name(id)).jpg")
+        Self.writes.async {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? jpeg.write(to: file, options: [.atomic, .completeFileProtection])
+            Self.evict(in: folder, keeping: Self.previewsKept)
+        }
+    }
+
+    private func libraryFile(_ device: String, _ kind: LibraryKind?) -> URL {
+        computerFolder(device).appending(path: "library/\(kind?.rawValue ?? "all").json")
+    }
+
+    private func previewFolder(_ device: String) -> URL {
+        computerFolder(device).appending(path: "library/previews", directoryHint: .isDirectory)
+    }
+
     /// When this phone saw the computer's chats answer.
     func answers(_ device: String) -> AnswerTimes {
         read(AnswerTimes.self, at: computerFolder(device).appending(path: "answers.json")) ?? AnswerTimes()

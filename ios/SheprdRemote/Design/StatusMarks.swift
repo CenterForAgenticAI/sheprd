@@ -42,6 +42,18 @@ extension Home.AgentStatus {
         }
     }
 
+    /// The status's color for text (`Tokens.StatusInk`), at least 4.5:1,
+    /// such as "Needs you" or a working timer.
+    var ink: Color {
+        switch self {
+        case .blocked: Tokens.StatusInk.blocked
+        case .working: Tokens.StatusInk.working
+        case .done: Tokens.StatusInk.done
+        case .idle: Tokens.StatusInk.idle
+        case .unknown: Tokens.StatusInk.unknown
+        }
+    }
+
     /// The shape used alongside or in place of color when Differentiate
     /// Without Color is enabled: none while idle or unknown.
     var railSymbol: String? {

@@ -1,6 +1,6 @@
 //! Back and Forward beside the sidebar toggle, drawn the way each platform's
 //! own toolbars draw them. Only the look differs; every platform walks the
-//! same focus trail (`endpoint::history`).
+//! same window-wide navigation trail (`window::history`).
 
 use crate::direction::Logical;
 use crate::i18n::fl;
@@ -82,13 +82,32 @@ impl SheprdWindow {
         let theme = &self.theme;
         let (ink, surface) = (theme.foreground, theme.surface);
         let button = |step: Step| {
-            let enabled = self.can_travel(step);
+            let enabled = self.can_travel(step, cx);
+            let menu_open = self.menu.page == Some(crate::menu::Page::NavigationHistory)
+                && self
+                    .menu
+                    .history
+                    .as_ref()
+                    .is_some_and(|menu| menu.step == step);
             let (frame, radius) = style.button();
             let (id, label) = match step {
                 Step::Back => ("titlebar-back", fl!("titlebar-back")),
                 Step::Forward => ("titlebar-forward", fl!("titlebar-forward")),
             };
             let label = SharedString::from(label);
+            let hint: SharedString = if enabled {
+                match (step, self.next_travel_summary(step, cx)) {
+                    (Step::Back, Some(summary)) => {
+                        fl!("titlebar-back-to", target = summary.title.as_ref()).into()
+                    }
+                    (Step::Forward, Some(summary)) => {
+                        fl!("titlebar-forward-to", target = summary.title.as_ref()).into()
+                    }
+                    _ => label.clone(),
+                }
+            } else {
+                label.clone()
+            };
             let (hover, pressed) = match style {
                 Style::Segmented => (0x14, 0x24),
                 Style::Fluent => (0x0f, 0x0a),
@@ -98,7 +117,7 @@ impl SheprdWindow {
                 .id(id)
                 .debug_selector(move || id.into())
                 .role(Role::Button)
-                .aria_label(label.clone())
+                .aria_label(label)
                 // With no history that way it is unavailable, and Tab skips it.
                 .map(|control| crate::accessibility::disabled(control, !enabled))
                 .when(enabled, |control| {
@@ -113,6 +132,7 @@ impl SheprdWindow {
                 .when(style != Style::Segmented, |button| {
                     button.rounded(px(radius))
                 })
+                .when(menu_open, |button| button.bg(wash(ink, pressed)))
                 .child(
                     svg()
                         .path(style.icon(step))
@@ -128,6 +148,15 @@ impl SheprdWindow {
                 )
                 // A press never moves the window, even on a disabled button.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if this.can_travel(step, cx) {
+                            this.open_navigation_history_menu(step, event.position, window, cx);
+                        }
+                    }),
+                )
                 .when(enabled, |button| {
                     button
                         .cursor_pointer()
@@ -135,7 +164,7 @@ impl SheprdWindow {
                         .active(move |button| button.bg(wash(ink, pressed)))
                         .tooltip(move |_, cx| {
                             cx.new(|_| crate::usage::Hint {
-                                text: label.clone(),
+                                text: hint.clone(),
                                 foreground: ink,
                                 surface,
                             })
@@ -144,10 +173,6 @@ impl SheprdWindow {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.travel(step, window, cx);
-                            // A section returned to keeps the keyboard it took.
-                            if this.activity_section().is_none() {
-                                window.focus(&this.focus, cx);
-                            }
                         }))
                 })
         };

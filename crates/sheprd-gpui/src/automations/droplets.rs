@@ -134,8 +134,8 @@ impl SheprdWindow {
         let pr = chat
             .session
             .transcript()
-            .pull_requests
-            .last()
+            .worked_pull_requests()
+            .next_back()
             .map(|pr| (pr.repo.clone(), pr.number));
         Some((
             machine,

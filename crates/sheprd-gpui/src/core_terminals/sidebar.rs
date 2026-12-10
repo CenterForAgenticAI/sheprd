@@ -92,13 +92,30 @@ impl SheprdWindow {
         let Some(index) = self.core_host() else {
             return false;
         };
+        self.show_core_terminal_on(index, terminal, window, cx)
+    }
+
+    /// [`Self::show_local_core_terminal`] for the endpoint at `index`.
+    pub(crate) fn show_core_terminal_on(
+        &mut self,
+        index: usize,
+        terminal: &TerminalId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let local = self.core_host() == Some(index);
+        let scope = crate::browser::scope(&self.endpoints[index]);
         // The tab it types in before a read-only mirror of it.
         let holder = |mirror: bool| {
             cx.try_global::<Store>().and_then(|store| {
                 store.tabs().find_map(|tab| match &tab.location {
                     Some(Location::CoreTerminal { panes, observe, .. })
                         if *observe == mirror
-                            && tab.scope.is_local()
+                            && if local {
+                                tab.scope.is_local()
+                            } else {
+                                tab.scope == scope
+                            }
                             && panes.terminals().contains(&terminal) =>
                     {
                         Some((tab.id, tab.workspace_id.clone()))
@@ -109,7 +126,7 @@ impl SheprdWindow {
         };
         let Some((tab, workspace)) = holder(false).or_else(|| holder(true)) else {
             // The shell shown in place of a missing Herdr 1 is in no tab.
-            if self.core_terminals.fallback_terminal() != Some(terminal) {
+            if !local || self.core_terminals.fallback_terminal() != Some(terminal) {
                 return false;
             }
             let Some(view) = self.core_fallback_view() else {
@@ -130,6 +147,54 @@ impl SheprdWindow {
         }
         self.show_core_pane(tab, terminal, window, cx);
         true
+    }
+
+    /// Title reported by `tab`'s `terminal` view, if one is live.
+    pub(crate) fn core_pane_title(
+        &self,
+        tab: TabId,
+        terminal: &TerminalId,
+        cx: &App,
+    ) -> Option<String> {
+        self.core_terminals
+            .views
+            .get(&(tab, terminal.clone()))
+            .and_then(|view| view.read(cx).title().map(str::to_owned))
+    }
+
+    /// Active terminal ID for `tab`, if its panes are loaded.
+    pub(crate) fn core_tab_active_terminal(&self, tab: TabId) -> Option<TerminalId> {
+        self.core_terminals
+            .tabs
+            .get(&tab)
+            .map(|shown| shown.active.clone())
+    }
+
+    /// Whether `tab`'s loaded panes contain `terminal` (`None` if unloaded).
+    pub(crate) fn core_tab_has_terminal(&self, tab: TabId, terminal: &TerminalId) -> Option<bool> {
+        self.core_terminals
+            .tabs
+            .get(&tab)
+            .map(|shown| shown.panes.contains(terminal))
+    }
+
+    /// Activates `terminal` in `tab` without needing a `Window` yet, optionally
+    /// flagging `tab` for focus on the next frame.
+    pub(crate) fn activate_core_pane_deferred(
+        &mut self,
+        tab: TabId,
+        terminal: TerminalId,
+        focus: bool,
+    ) {
+        if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
+            if shown.zoom.is_open() && shown.zoomed.as_ref() != Some(&terminal) {
+                shown.set_zoom(None);
+            }
+            shown.activate(terminal);
+        }
+        if focus {
+            self.core_terminals.focus_wanted = Some(tab);
+        }
     }
 
     /// Shows `tab` with `terminal` as its pane in use, unzoomed if another
@@ -153,6 +218,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.observe_nav_history(Some(window), cx);
         if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
             if shown.zoom.is_open() && shown.zoomed.as_ref() != Some(terminal) {
                 shown.set_zoom(None);
@@ -160,6 +226,7 @@ impl SheprdWindow {
             shown.activate(terminal.clone());
         }
         self.show_browser_tab_in(group, tab, window, cx);
+        self.observe_nav_history(Some(window), cx);
         cx.notify();
     }
 

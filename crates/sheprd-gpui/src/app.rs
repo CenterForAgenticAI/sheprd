@@ -178,6 +178,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
             crate::remote::nearby::desktop::install(cx);
         }
         crate::device_tags::DeviceTags::install(cx);
+        crate::remote::host_pull_requests::HostPullRequests::install(cx);
         crate::agent_favorites::AgentFavorites::install(cx);
         crate::agent_read::AgentRead::install(cx);
         if !demo {
@@ -186,6 +187,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         }
         // Nor do they read the user's agent sessions.
         crate::traces::service::Service::install(cx);
+        // Nor do they, or the demo, count the person's clicks and keys.
+        if !demo {
+            crate::habits::install(cx);
+        }
+        crate::library::service::Service::install(cx);
         crate::text_shortcuts::Store::install(cx);
         #[cfg(feature = "cloud")]
         if !demo {

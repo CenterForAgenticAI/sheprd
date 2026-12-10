@@ -31,10 +31,13 @@ daemon.
 | Default (`just run`, releases) | Compiled in, written to `~/.cache/sheprd/app/<hash>` to run | Your copies in `~/.config/sheprd` |
 | `moonframe-studio` (`just run-moonframe`) | Read from `crates/sheprd-gpui/moonframe/app`, reloaded on save | The checkout's files |
 
-Both windows show the same stock controls. **Settings > General > Moonframe tools**
+Both windows show the same stock controls. **Settings > Labs > Moonframe tools**
 adds the layout editor button, worktree details toggle, and chat turn timeline
-to the Moonframe window. You can also set `moonframe_tools = true` under
-`[features]`. The Developer menu and Inspect Element are available in Moonframe
+to the Moonframe window (`moonframe_tools = true` under `[features]`).
+**Settings > Labs > Moonframe layouts (experimental)** enables widescreen and
+3-Pane layouts, custom split-tree layouts, the top-right layout switcher, and
+merged cross-host spaces (`moonframe_layouts = true` under `[features]`; off by
+default). The Developer menu and Inspect Element are available in Moonframe
 with either setting.
 
 `just run-moonframe` uses your settings and daemon, so quit Sheprd first.
@@ -118,6 +121,54 @@ copy a build carries). It loads what is
 drawn at that moment, so a mistake in a row that only appears with an agent
 shows in the log when one appears: `unknown key` names it.
 
+## Custom layouts & live pane rearrangement
+
+Every non-classic Moonframe layout runs on Moonframe's `split-tree` component:
+
+- **Live drag resizing**: drag any split border between panes.
+- **Full-Canvas command centers**: `War Room`, `Factory Pipeline`, `Fleet Table`, `Chrono-River`, `Agent Arena`, and `Swarm Radar` open at 100% canvas width and unzoom to a resizable split when you click an agent/worktree or click **Split Pane**.
+- **⌘-drag pane moves**: hold **⌘** (or **Ctrl** on Linux/Windows) and drag any pane onto another pane's center to swap them, or onto its left/right/top/bottom edge to re-split the tree. Click **Save Layout** in the top-right bar to save the rearranged tree as a custom layout, or **Reset** to restore the layout's default splits.
+
+The top-right Layout Switcher lists the built-in window layouts alongside any
+user-created layouts discovered from `~/.config/sheprd/layouts/*.json` (via the
+`sheprd_layouts` provider). Click **+ New** in the Layout Switcher to save your
+current ⌘-dragged split tree or compose a slot-based layout (name, icon,
+left/top/right panels, activity/status bar toggles, and an optional starter
+Luau mod in `~/.config/sheprd/mods/`), or drop a JSON file directly into
+`~/.config/sheprd/layouts/`:
+
+```json
+{
+  "name": "Deep Review",
+  "description": "Top pipeline over chat with settled stream",
+  "icon": "sparkles",
+  "tree": {
+    "id": "root",
+    "kind": "row",
+    "a": { "id": "settled_agents", "kind": "leaf" },
+    "b": {
+      "id": "right-stack",
+      "kind": "column",
+      "a": { "id": "pipeline", "kind": "leaf" },
+      "b": { "id": "body", "kind": "leaf" }
+    }
+  },
+  "show_activity_bar": true,
+  "show_status_bar": true
+}
+```
+
+Legacy slot-based files (`left`, `top`, `right`, `bottom`) remain supported and
+automatically map onto `split-tree` (including the composite `three_pane` slot
+preset). Tree leaf IDs may reference any built-in mountable panel (`body`,
+`worktrees_col`, `settled_agents`, `classic_stack`, `worktrees`, `agents`,
+`project_dock`, `host_dock`, `host_matrix`, `war_room`, `spaces_peek`, `issue_ledger`, `swarm_radar`,
+`details`, `pipeline`, `fleet_table`, `chrono_river`, `agent_arena`) with an
+optional bounded `size` hint in pixels (`100`–`1200`), or any custom Luau
+mod under `~/.config/sheprd/mods/<name>/main.luau`. Switching between built-in
+and custom layouts keeps `region "body"` mounted without remounting active
+terminals or chats.
+
 ## `app.sheprd`
 
 | Field | Holds |
@@ -127,7 +178,7 @@ shows in the log when one appears: `unknown key` names it.
 | `device_picker` | The device picker: `footer` (`label`, `initials` beside the activity bar, `hosts`, `connected`, `adding`, `settings` (its tooltip, without the bar), `aria`, `shown`, `width`), `online` and `wash` (the connected dot's and the current line's colors), `open`, and while open `sheet`: `activity` (`heading`, `overview`, `working`, `blocked`, `bars` of `working` and `blocked`, or `false` before a step was seen, and their `peak`), `heading`, `hint`, `selected` (the line the keys are on), `lines` (each `kind`: `all`, `device`, `session`, `add`, `note` or `error`; the lines the keys reach have `ordinal`, `key`, `label`, `detail`, `checked`, `enabled`, and `online`, a device its session `chip` (`word`, `session`, `open`, `hint`), a session `delete` (whether it can be deleted now); a note or error its `text`), and `adding` (cloud machines still being added) |
 | `moonframe_tools` | Whether the stock layout shows the editor, worktree details control and chat turn timeline |
 | `build` | The worktree a build came from: `worktree`, `branch`, `pr` |
-| `chat_turns` | The turns of the chat on screen (Herdr's focused pane when several are), or `null` while Moonframe tools are off, none shows, or no prompt has been sent yet. Its gutter is the room its reading column (`[chat] max_width`) leaves on the left, never under 32 pixels: the column narrows to leave that much, and the mod draws smaller ticks, without a card, in a gutter that narrow: `pane`; `left`, `top`, `width`, `height`, where the ticks go in the `main` region's coordinates: the gutter's width, and a stack only as tall as the ticks need at `spacing` points apart, in the gutter's middle (the whole gutter once they fill it), since the timeline spreads its ticks over the height it gets; `entries`, each prompt's `id` (its entry), `label` and the start of its reply as `summary`, once there is one; and `selected`, the turn being read |
+| `chat_turns` | The turns of the chat on screen (Herdr's focused pane when several are), or `null` while Moonframe tools are off, none shows, or no prompt has been sent yet. Its gutter is the room its reading column (`[chat] max_width`) leaves on the left, never under 32 pixels: the column narrows to leave that much, and the mod draws smaller ticks, without a card, in a gutter that narrow: `pane`; `left`, `top`, `width`, `height`, where the ticks go in the `main` region's coordinates: the gutter's width, and a stack only as tall as the ticks need at `spacing` points apart, in the gutter's middle (the whole gutter once they fill it), since the timeline spreads its ticks over the height it gets; `entries`, each prompt's `id` (its entry), `label`, which starts with its number among all the prompts (`3/340 · `) once their total is known, and the start of its reply as `summary`, once there is one. Prompts too old to be loaded are listed too, as the chat program names them; past 1,000 prompts, the first and the newest. A marker follows the first when prompts are left out or were deleted to bound the saved conversation: an entry with a `day`, which draws its tick longer, saying how many; a click on it goes to the newest left out, or past the deleted ones. `total` is how many prompts there are in all, when known, and `deleted` whether some are gone. And `selected`, the turn being read, or the one the chat is paging back to |
 | `workspaces` | The selected device's, folded or not, in the sidebar's order: `id`, `number`, `label`, `branch`, `repo`, `repo_key`, `repo_tile` (initials and colors when repository icons are enabled), `linked`, `child` (shown under its checkout), `focused`, `agent_status`, `ahead`, `behind`, `added`, `removed`, `dirty`, `pr`, `pr_color` (the number's color for its state) |
 | `agents` | In Sheprd's sort: `name`, `kind` (`claude`, `codex`, ...), `status`, `state` (the status's word, when the agent's integration shows one), `title`, `pane`, `pane_name`, `workspace`, `workspace_label`, `tab`, `focused`, `unread` (a reply no one read), `drafted` (its chat holds a draft not sent) |
 | `agent_sort` | `grouped` or `priority` |
@@ -184,7 +235,7 @@ Send a message with `to = "provider:sheprd"`:
 | `{ open_build_pr = true }` | Opens the pull request a worktree build came from |
 | `{ device_picker = true }`, `{ device_picker_dismiss = true }` | Opens the device picker or closes it, or only closes it (a click outside, Escape) |
 | `{ device_line = ordinal, key = key, how = "choose" }` | Picks a picker line: a device (with Cmd, Ctrl elsewhere, listed too or no longer, the sheet left open), a session, or Add Device. `how = "sessions"` unfolds a device's sessions or folds them, `how = "delete"` asks to delete a session. A line whose `key` no longer matches its `ordinal` is left alone |
-| `{ chat_turn = pane, revision = id }` | Scrolls the chat in `pane` back to the prompt `id`, as the revision timeline sends it with `select = { chat_turn = pane }`. A prompt the chat no longer has is left alone |
+| `{ chat_turn = pane, revision = id }` | Scrolls the chat in `pane` back to the prompt `id`, as the revision timeline sends it with `select = { chat_turn = pane }`. One not loaded yet is paged back to, unless the user scrolls away meanwhile. A prompt the chat no longer has is left alone |
 | `{ device_key = key }` | A key the open picker took (`up`, `down`, `left`, `right`, `enter`, `backspace`, `delete`, `escape`), as Sheprd's own picker reads it |
 | `{ devices_overview = true }` | Opens the Devices overview, as the picker's activity card does |
 | `{ usage = id }`, `{ usage_refresh = true }` | Opens a usage provider's panel above the status bar, or reads usage again |

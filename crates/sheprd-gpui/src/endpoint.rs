@@ -23,7 +23,6 @@ use std::{
 mod catalog;
 mod config_reload;
 mod follow;
-mod history;
 mod online;
 mod order;
 pub(crate) mod origin;
@@ -36,7 +35,12 @@ mod tailscale;
 mod wake;
 
 pub(super) use catalog::Catalog;
-pub(crate) use history::Step;
+/// Direction along a navigation trail or MRU cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Back,
+    Forward,
+}
 pub(super) use release::{Release, ReleasePhase};
 use tailscale::PendingCheck;
 pub(super) use wake::WakeClock;
@@ -92,8 +96,6 @@ pub(super) struct Endpoint {
     pub live: LiveState,
     /// Each tab's last frame before `live` moved on, for Go To's preview.
     pub(crate) last_seen: crate::palette::LastSeen,
-    /// Back and Forward through the panes `live` has focused.
-    pub(crate) history: history::History,
     pub generation: u64,
     pub(crate) toasts: crate::notifications::Toasts,
     /// Derived from `live.snapshot`; refreshed by `sync_live` whenever `live` changes.
@@ -129,6 +131,10 @@ pub(super) struct Endpoint {
     /// When the window last stopped showing this host.
     left_at: Option<Instant>,
     sounds: crate::sound::Policy,
+    /// What this host's own daemon last reported of its checkouts' pull
+    /// requests, as copied into the store; `None` while none is shown and
+    /// this computer looks them up itself.
+    pub(crate) reported_prs: Option<crate::remote::host_pull_requests::apply::Shown>,
 }
 
 impl Endpoint {
@@ -177,12 +183,6 @@ impl Endpoint {
         if let Some(warning) = self.live.local_peer_warning.take() {
             self.toasts.receive([warning.notice(Instant::now())]);
         }
-        // Without surface support there is no navigation fence to watch, so
-        // a travel waits for the next focus change instead.
-        let navigating = self.live.snapshot.is_some()
-            && (self.live.activation_pending() || !self.live.supports_surface);
-        self.history
-            .observe(self.live.snapshot.as_deref(), navigating);
         self.config_diagnostic.sync(
             self.live
                 .snapshot
@@ -206,7 +206,6 @@ impl Endpoint {
             collapsed_repos: HashSet::new(),
             live: LiveState::default(),
             last_seen: Default::default(),
-            history: Default::default(),
             generation: 0,
             toasts: Default::default(),
             config_diagnostic: Default::default(),
@@ -224,6 +223,7 @@ impl Endpoint {
             focus_requested: false,
             left_at: None,
             sounds: Default::default(),
+            reported_prs: None,
         }
     }
 

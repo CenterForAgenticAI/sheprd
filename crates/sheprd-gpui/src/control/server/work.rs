@@ -1,4 +1,4 @@
-//! `notes`, `progress`, `worktree`, `space closed`, `checkpoint restore`,
+//! `notes`, `progress`, `worktree`, `space list`, `space close`, `space closed`, `checkpoint restore`,
 //! `scripts`, `teleport`, and `fan-out`.
 //!
 //! Every command acts on the caller's checkout: the workspace of the caller's
@@ -7,6 +7,7 @@
 //! branch, never by workspace ID, which does not survive a daemon restart.
 //! Flows that change things for real only open the app's own dialog, already
 //! pointed at that checkout; the user confirms them there.
+mod close;
 mod closed;
 mod flows;
 mod mute;
@@ -79,6 +80,15 @@ pub(super) fn serve(
         );
         return;
     }
+    if let WorkOp::SpaceClose {
+        ids,
+        force,
+        dry_run,
+    } = op
+    {
+        incoming.respond(close::close(&caller, &ids, force, dry_run, cx));
+        return;
+    }
     let ask = match op {
         WorkOp::ClosedList { filter } => closed::Ask::List(filter),
         WorkOp::ClosedForget(forget) => closed::Ask::Forget(forget),
@@ -95,6 +105,7 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         | WorkOp::ClosedList { .. }
         | WorkOp::ClosedForget(_)
         | WorkOp::SpaceCreate { .. }
+        | WorkOp::SpaceClose { .. }
         | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {
@@ -131,6 +142,9 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
             )
         }),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
+        WorkOp::SpaceList {} => {
+            in_window(&caller, cx, |view, _, cx| close::list(view, &caller, cx))
+        }
         WorkOp::KeptCreate {
             branch,
             backend,

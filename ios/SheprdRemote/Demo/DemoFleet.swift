@@ -15,9 +15,20 @@ enum DemoFleet {
     /// The machines `Fleet` shows while the demo runs.
     static func machines(now: Date = .now) -> [Fleet.Machine] {
         computers.map { computer in
-            Fleet.Machine(computer: computer, status: .online(origin: DemoData.origin),
+            Fleet.Machine(computer: computer, status: status(of: computer),
                           home: scaled(DemoData.home(of: computer.device, now: now)), stale: false, updated: now, watching: true)
         }
+    }
+
+    /// Online, or, with `-demoUnpaired YES`, unpaired for the last
+    /// computer, to show what the avatar's exclamation mark leads to.
+    private static func status(of computer: Computer) -> LinkStatus {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "demoUnpaired"), computer.device == computers.last?.device {
+            return .revoked
+        }
+        #endif
+        return .online(origin: DemoData.origin)
     }
 
     /// `-demoScale N` repeats each computer's workspaces N times, so Home

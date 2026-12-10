@@ -67,14 +67,23 @@ pub fn lock_path(path: &Path) -> PathBuf {
     path.with_extension("lock")
 }
 
-/// Opens the lock file at `path`, unlocked, creating it when missing.
+/// Opens the lock file at `path`, unlocked, creating it when missing. On
+/// Windows a denial a below-medium integrity level explains says so (#357).
 pub fn open_lock(path: &Path) -> io::Result<fs::File> {
-    fs::OpenOptions::new()
+    let opened = fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(path)
+        .open(path);
+    #[cfg(windows)]
+    {
+        opened.map_err(crate::integrity::explain_denial)
+    }
+    #[cfg(not(windows))]
+    {
+        opened
+    }
 }
 
 /// A settings file's text, `None` when there is none. A link to nothing

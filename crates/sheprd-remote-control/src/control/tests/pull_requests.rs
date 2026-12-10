@@ -1,7 +1,7 @@
 use super::*;
 use crate::control::pull_requests::{
-    MAX_PULL_REQUESTS, PullRequests, Tone, UncommittedCheckout, UnopenedBranch,
-    WorkspacePullRequest,
+    AbsentPullRequest, Details, MAX_PULL_REQUESTS, PullRequests, Tone, UncommittedCheckout,
+    UnopenedBranch, WorkspacePullRequest,
 };
 
 fn snapshot() -> PullRequests {
@@ -14,9 +14,14 @@ fn snapshot() -> PullRequests {
             number: 850,
             url: "https://github.com/sheprd-labs/sheprd/pull/850".into(),
             tone: Tone::Held,
+            title: String::new(),
+            state: Default::default(),
+            details: None,
+            head_oid: String::new(),
         }],
         unopened: Vec::new(),
         uncommitted: Vec::new(),
+        absent: Vec::new(),
     }
 }
 
@@ -117,4 +122,64 @@ fn checkouts_with_uncommitted_changes_are_bounded() {
         .map(|n| uncommitted(&format!("w{n}")))
         .collect();
     assert!(!value.valid());
+}
+
+#[test]
+fn workspaces_without_a_pull_request_are_bounded_and_optional() {
+    let absent = |id: &str| AbsentPullRequest {
+        workspace_id: id.into(),
+        cwd: "/code/app".into(),
+        branch: "topic".into(),
+    };
+    let mut value = snapshot();
+    value.absent.push(absent("w2"));
+    assert!(value.valid());
+    value.absent.push(absent("w2"));
+    assert!(!value.valid(), "duplicate workspace identity");
+    value.absent = (0..=MAX_PULL_REQUESTS)
+        .map(|n| absent(&format!("w{n}")))
+        .collect();
+    assert!(!value.valid());
+    value.absent = vec![AbsentPullRequest {
+        branch: String::new(),
+        ..absent("w2")
+    }];
+    assert!(!value.valid());
+    // An older app or daemon sends none.
+    let older: PullRequests = serde_json::from_str(r#"{"boot_id":"boot","entries":[]}"#).unwrap();
+    assert!(older.absent.is_empty() && older.valid());
+}
+
+#[test]
+fn a_badges_head_and_details_are_checked_and_optional() {
+    let mut value = snapshot();
+    value.entries[0].head_oid = "0123456789abcdef0123456789abcdef01234567".into();
+    value.entries[0].details = Some(Details {
+        base: "main".into(),
+        additions: 1,
+        deletions: 2,
+        changed_files: 3,
+    });
+    assert!(value.valid());
+    for oid in [
+        "0123",
+        "0123456789ABCDEF0123456789ABCDEF01234567",
+        "../../etc/passwd",
+    ] {
+        let mut bad = value.clone();
+        bad.entries[0].head_oid = oid.into();
+        assert!(!bad.valid(), "{oid}");
+    }
+    for base in ["", "main\u{1b}[2J"] {
+        let mut bad = value.clone();
+        bad.entries[0].details.as_mut().unwrap().base = base.into();
+        assert!(!bad.valid(), "{base:?}");
+    }
+    // An older app or daemon sends neither.
+    let older: PullRequests = serde_json::from_str(
+        r#"{"boot_id":"boot","entries":[{"workspace_id":"w1","cwd":"/code/app","branch":"topic","number":1,"url":"https://github.com/a/b/pull/1","tone":"ready"}]}"#,
+    )
+    .unwrap();
+    assert!(older.valid());
+    assert!(older.entries[0].details.is_none() && older.entries[0].head_oid.is_empty());
 }
