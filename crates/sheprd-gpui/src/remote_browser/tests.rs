@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
 
+/// Requests this app writes for windows elsewhere, read back as they read them.
+mod forward_labels;
+
 /// The shim's line endings, on every platform it is built on.
 mod line_endings;
 

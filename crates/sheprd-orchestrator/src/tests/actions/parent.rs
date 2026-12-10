@@ -15,8 +15,23 @@ fn a_linked_worktree_creates_through_its_repositorys_parent() {
     assert_eq!(parent_of(&open, "w1", "/r"), Some("w2"));
     assert_eq!(parent_of(&open, "w2", "/r"), Some("w2"));
     assert_eq!(parent_of(&decoded(&[("w1", true)]), "w1", "/r"), None);
-    // Herdr reports a workspace closed meanwhile.
-    assert_eq!(parent_of(&open, "gone", "/r"), Some("gone"));
+    // A workspace absent from Herdr 1's snapshot (a Herdr 2 space ID or one
+    // closed meanwhile) uses the open parent on `main_root`, or asks Herdr 1
+    // to open `main_root` when none is open.
+    assert_eq!(parent_of(&open, "space-89dcbdd8b82f2ad0", "/r"), Some("w2"));
+    assert_eq!(
+        parent_of(&decoded(&[("w1", true)]), "space-89dcbdd8b82f2ad0", "/r"),
+        None
+    );
+    assert_eq!(parent_of(&open, "space-89dcbdd8b82f2ad0", "/other"), None);
+    // Matches `repo_key` when `repo_root` differs by a symlink (e.g. `/tmp` vs `/private/tmp`).
+    let mut symlinked = decoded(&[("w2", false)]);
+    symlinked.workspaces[0].worktree.as_mut().unwrap().repo_root = "/tmp/repo".into();
+    symlinked.workspaces[0].worktree.as_mut().unwrap().repo_key = "/private/tmp/repo/.git".into();
+    assert_eq!(
+        parent_of(&symlinked, "space-89dcbdd8b82f2ad0", "/private/tmp/repo"),
+        Some("w2")
+    );
 }
 
 #[test]
@@ -134,6 +149,58 @@ fn dispatch_from_a_workspace_without_a_checkout_uses_the_open_parent() {
     let calls = calls(dir.path());
     assert!(
         calls[1].starts_with("worktree create --workspace w2 --branch 377-icons "),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn dispatch_from_a_herdr2_space_id_uses_the_open_herdr1_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(dir.path(), "");
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&snapshot(&[("w1", true), ("w2", false)])).unwrap();
+    for workspace in snapshot["result"]["snapshot"]["workspaces"]
+        .as_array_mut()
+        .unwrap()
+    {
+        workspace["worktree"]["repo_root"] = site.main_root.clone().into();
+    }
+    std::fs::write(dir.path().join("home/snapshot"), snapshot.to_string()).unwrap();
+    let mut request = request();
+    request.workspace_id = "space-89dcbdd8b82f2ad0".into();
+    perform(
+        &site,
+        &Action::Dispatch(Box::new(request)),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let calls = calls(dir.path());
+    assert!(
+        calls[1].starts_with("worktree create --workspace w2 --branch 377-icons "),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn dispatch_from_a_herdr2_space_id_opens_the_main_checkout_when_herdr1_lacks_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = site(dir.path(), "");
+    std::fs::write(dir.path().join("home/snapshot"), snapshot(&[])).unwrap();
+    let mut request = request();
+    request.workspace_id = "space-89dcbdd8b82f2ad0".into();
+    perform(
+        &site,
+        &Action::Dispatch(Box::new(request)),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let calls = calls(dir.path());
+    assert_eq!(
+        calls[1],
+        format!("workspace create --cwd {} --no-focus", site.main_root)
+    );
+    assert!(
+        calls[2].starts_with("worktree create --workspace w0 --branch 377-icons "),
         "{calls:?}"
     );
 }

@@ -132,6 +132,11 @@ pub enum Invocation {
     PushStatus {
         state_dir: Option<PathBuf>,
     },
+    /// Prints the pull request badges the running daemon shows as JSON, or
+    /// nothing when none answers (`app::pull_requests`).
+    PullRequests {
+        state_dir: Option<PathBuf>,
+    },
     /// Prints the running daemon's public identity and relay details as JSON
     /// (`app::relay_info`).
     RelayInfo {
@@ -250,6 +255,9 @@ pub enum FleetAction {
     /// (`control::fleet::sync::Admission`) and admits it: the person who
     /// asked reaches this account over SSH, which proves they control it.
     Admit,
+    /// Signs a checkpoint covering the current fleet log and prunes superseded
+    /// history.
+    Checkpoint,
 }
 
 pub const USAGE: &str = "\
@@ -259,6 +267,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control relay-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-info [--state-dir DIR]
        sheprd-remote-control push-status [--state-dir DIR]
+       sheprd-remote-control pull-requests [--state-dir DIR]
        sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
@@ -273,6 +282,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control fleet scrub [--state-dir DIR]
        sheprd-remote-control fleet status [--state-dir DIR]
        sheprd-remote-control fleet admit [--state-dir DIR] < ADMISSION.json
+       sheprd-remote-control fleet checkpoint [--state-dir DIR]
        sheprd-remote-control desktop-pair --name NAME [--link] [--state-dir DIR]
        sheprd-remote-control desktop-keys [--state-dir DIR]
        sheprd-remote-control desktop-save [--state-dir DIR] < ENROLLED.json
@@ -342,6 +352,10 @@ push-status prints how the daemon running here sends iPhone pushes, as
 JSON (its mode, and how the last alert and Live Activity push went), so
 Sheprd on another computer can show it; it prints nothing when no daemon
 answers.
+pull-requests prints the pull request badges the daemon running here
+shows phones, as JSON, so Sheprd on another computer shows this computer's
+workspaces' pull requests as read with this computer's own accounts; it
+prints nothing when no daemon answers.
 presence --near marks a phone near Sheprd on another computer, so the
 daemon here holds its alerts too until presence --away, or until two
 minutes pass without another --near; Sheprd there runs it over SSH.
@@ -384,6 +398,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("push-status") => {
             return parse_host(true, args).map(|invocation| match invocation {
                 Invocation::Enroll { state_dir } => Invocation::PushStatus { state_dir },
+                other => other,
+            });
+        }
+        Some("pull-requests") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::PullRequests { state_dir },
                 other => other,
             });
         }
@@ -786,13 +806,13 @@ fn parse_desktop(
     })
 }
 
-/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
+/// `fleet apply|bundle|checkpoint|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
 fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, ParseError> {
     let verb = args
         .next()
         .and_then(|verb| verb.to_str().map(str::to_owned))
         .ok_or(ParseError::Missing(
-            "apply, bundle, intro, scrub, status, or admit",
+            "apply, bundle, checkpoint, intro, scrub, status, or admit",
         ))?;
     let (mut state_dir, mut fleet, mut auto) = (None, None, false);
     while let Some(arg) = args.next() {
@@ -825,6 +845,7 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
         "scrub" if fleet.is_none() && !auto => FleetAction::Scrub,
         "status" if fleet.is_none() && !auto => FleetAction::Status,
         "admit" if fleet.is_none() && !auto => FleetAction::Admit,
+        "checkpoint" if fleet.is_none() && !auto => FleetAction::Checkpoint,
         "bundle" => FleetAction::Bundle {
             fleet: fleet.ok_or(ParseError::Missing("--fleet"))?,
             auto,

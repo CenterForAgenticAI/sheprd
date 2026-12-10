@@ -70,9 +70,9 @@ import org.sheprd.remote.R
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.components.EmptyStateView
-import org.sheprd.remote.ui.components.PullRequestPill
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
+import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @Immutable

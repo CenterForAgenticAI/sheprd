@@ -170,7 +170,7 @@ impl SheprdWindow {
         };
         match pane.selection.text(pane.prepared.text()) {
             Some(text) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
                 if self.config.clipboard_toast.enabled {
                     self.show_flash(
                         crate::window::Flash::success(crate::i18n::fl!("window-find-copied")),
@@ -196,7 +196,7 @@ impl SheprdWindow {
         }
         if let Some(pane) = self.chats.pane(pane_id) {
             if let Some(text) = pane.selection.text(pane.prepared.text()) {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
             } else if !pane.selection.is_empty() {
                 self.show_flash(
                     crate::window::Flash::warning(crate::i18n::fl!("chat-select-less")),

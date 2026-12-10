@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum agent-authored panels kept per chat transcript.
 pub const MAX_RAIL_PANELS: usize = 8;
+/// Maximum worktree-scoped panels shared across chats in one worktree.
+pub const MAX_WORKTREE_RAIL_PANELS: usize = 8;
 /// Maximum top-level components in one panel body.
 pub const MAX_PANEL_COMPONENTS: usize = 48;
 /// Maximum items in a checklist, list, stat strip, kv table, group, or table rows.
@@ -346,6 +348,56 @@ pub struct RailPanel {
     pub below_header: Option<RailProgress>,
     #[serde(default)]
     pub body: Vec<RailComponent>,
+}
+
+/// Scope of a right-sidebar panel: this chat tab only, or every chat in the
+/// same worktree.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RailScope {
+    #[default]
+    Tab,
+    Worktree,
+}
+
+/// Who published a worktree-scoped right-sidebar panel.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RailSource {
+    #[default]
+    Agent,
+    Automation,
+}
+
+/// A right-sidebar panel shared by every chat in a worktree.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeRailPanel {
+    pub panel: RailPanel,
+    #[serde(default)]
+    pub source: RailSource,
+    /// Optional human-readable owner (such as an automation script or agent name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Optional automation run ID when owned by a `sheprd-automate` run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<i64>,
+    /// Unix timestamp in seconds when created or last updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<i64>,
+}
+
+impl WorktreeRailPanel {
+    /// Checks the underlying panel and optional owner metadata.
+    pub fn validate(&self) -> Result<(), RailError> {
+        self.panel.validate()?;
+        if let Some(owner) = &self.owner
+            && (owner.is_empty() || !valid_text(owner, MAX_LABEL_BYTES, false))
+        {
+            return Err(RailError::InvalidText("owner"));
+        }
+        Ok(())
+    }
 }
 
 /// Whether `id` is a safe ASCII slug for a panel or control.

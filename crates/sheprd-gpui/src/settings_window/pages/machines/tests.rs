@@ -12,6 +12,7 @@ fn listing(name: &str, saved: bool) -> Listing {
         saved,
         ready: false,
         disk_bytes: 25_300_000_000,
+        custom_iso: None,
     }
 }
 
@@ -139,6 +140,8 @@ fn deleting_an_image_asks_a_second_time(cx: &mut TestAppContext) {
 
 /// Making a machine from Apple's macOS, and how far that has got.
 mod create;
+#[cfg(target_os = "linux")]
+mod custom;
 mod delete_layout;
 
 /// Stepper buttons that bring a value outside the allowed range back in.

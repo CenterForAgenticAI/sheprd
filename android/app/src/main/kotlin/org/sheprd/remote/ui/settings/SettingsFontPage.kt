@@ -29,6 +29,12 @@ import androidx.compose.ui.unit.sp
 import org.sheprd.model.AppFont
 import org.sheprd.model.AppTextSize
 import org.sheprd.remote.data.UserSettings
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.theme.resolveFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)

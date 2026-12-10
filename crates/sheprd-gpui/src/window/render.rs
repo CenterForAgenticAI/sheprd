@@ -709,7 +709,13 @@ impl Render for SheprdWindow {
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .on_modifiers_changed(cx.listener(Self::double_shift_modifiers))
             .on_modifiers_changed(cx.listener(Self::recent_pane_modifiers))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shift_taps.cancel()))
+            .capture_key_down(cx.listener(|this, _, _, _| {
+                this.viewer.touch(std::time::Instant::now());
+            }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.shift_taps.cancel();
+                this.viewer.touch(std::time::Instant::now());
+            }))
             .child({
                 let entity = cx.weak_entity();
                 let menu_bounds = (!self.hosted).then(|| self.menu.application_bar.content.clone());

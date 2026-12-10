@@ -91,7 +91,7 @@ impl SheprdWindow {
             return false;
         }
         for text in writes {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::window::clipboard::write::write_item(ClipboardItem::new_string(text), cx);
         }
         if self.config.clipboard_toast.enabled {
             self.show_flash(crate::window::Flash::success(fl!("endpoint-copied")), cx);

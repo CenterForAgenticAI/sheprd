@@ -2,6 +2,7 @@ package org.sheprd.github
 
 import kotlinx.serialization.Serializable
 import org.sheprd.model.Home
+import org.sheprd.model.TextShortcut
 
 /**
  * Untrusted remote GitHub text hygiene, matching `ios/SheprdRemoteCore/Sources/SheprdGitHub/`.
@@ -514,16 +515,24 @@ data class IssueWorktrees(
         }
 
         /**
-         * Safe opt-in prompt referencing only the validated issue number, repository, and https URL —
-         * never untrusted issue title or body prose.
+         * The person's issue worktree [template] (`TextShortcuts.issuePromptTemplate`) filled in with
+         * `{number}`, `{repository}`, and `{url}` — the validated https URL, else nothing. It offers no
+         * placeholder for the issue's title or body, so untrusted issue prose never reaches the agent.
          */
-        fun seedPrompt(number: Long, repository: String, url: String? = null): String {
-            val safeUrl = GitHubTextSanitizer.validHttpsUrl(url)
-            return if (safeUrl != null) {
-                "Work on GitHub issue #$number in $repository.\n$safeUrl"
-            } else {
-                "Work on GitHub issue #$number in $repository."
-            }
+        fun issuePrompt(
+            number: Long,
+            repository: String,
+            url: String? = null,
+            template: String = TextShortcut.DEFAULT_ISSUE_PROMPT,
+        ): String {
+            val safeUrl = GitHubTextSanitizer.validHttpsUrl(url).orEmpty()
+            return Regex("\\{(number|repository|url)\\}").replace(template) { match ->
+                when (match.groupValues[1]) {
+                    "number" -> number.toString()
+                    "repository" -> repository
+                    else -> safeUrl
+                }
+            }.trim()
         }
     }
 }

@@ -239,6 +239,19 @@ pub(crate) fn display_session(name: &Name) -> Option<RfbSession> {
     })
 }
 
+/// True when `name` is a running Custom QEMU VM booted with an empty disk and
+/// no attached installer ISO.
+#[cfg(target_os = "linux")]
+pub(crate) fn custom_unbootable_hint(name: &Name) -> bool {
+    MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .get(name)
+            .and_then(|entry| entry.phase.live())
+            .is_some_and(|live| live.vm.custom_unbootable_hint())
+    })
+}
+
 /// The machines taking this host's memory and CPU, whether a tab shows them
 /// or not, by name.
 pub(crate) fn running() -> Vec<Name> {

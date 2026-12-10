@@ -754,6 +754,94 @@ pub(crate) fn read_in(folder: &Path) -> Result<QemuCustomConfig> {
     Ok(config)
 }
 
+/// Returns the file path of the first attached read-only CD-ROM ISO in `config`, if any.
+pub(crate) fn attached_iso(config: &QemuCustomConfig) -> Option<&str> {
+    config
+        .drives
+        .iter()
+        .find(|drive| drive.media == DriveMedia::Cdrom && drive.readonly)
+        .map(|drive| drive.file.as_str())
+}
+
+/// Attaches or replaces the read-only `.iso` CD-ROM drive in `folder/qemu.json`,
+/// preserving every other drive and configuration field.
+pub(crate) fn attach_iso_in(folder: &Path, iso: &Path) -> Result<QemuCustomConfig> {
+    let config_path = folder.join(FILE);
+    if !iso.is_file() {
+        return Err(Error::Read {
+            path: iso.to_owned(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "ISO file not found"),
+        });
+    }
+    if !has_allowed_extension(iso, &["iso"]) {
+        return Err(Error::InvalidMetadata {
+            path: config_path,
+            reason: format!("installer image `{}` must be an .iso file", iso.display()),
+        });
+    }
+    let canonical = fs::canonicalize(iso).map_err(|source| store::read_error(iso, source))?;
+    if !has_allowed_extension(&canonical, &["iso"]) {
+        return Err(Error::InvalidMetadata {
+            path: config_path,
+            reason: format!(
+                "installer image `{}` resolves to `{}` which is not an .iso file",
+                iso.display(),
+                canonical.display()
+            ),
+        });
+    }
+    let iso_str = canonical
+        .to_str()
+        .ok_or_else(|| Error::InvalidMetadata {
+            path: canonical.clone(),
+            reason: "ISO path must be valid UTF-8".to_owned(),
+        })?
+        .to_owned();
+
+    let mut config = read_in(folder)?;
+    // When `drives` is empty or omitted in `qemu.json`, `args::build` attaches
+    // `disk.img` automatically. Preserve that implicit primary disk before
+    // adding a CD-ROM so attaching an ISO never hides the hard disk.
+    if config.drives.is_empty() {
+        config.drives.push(CustomDrive {
+            file: store::DISK.to_owned(),
+            format: DiskFormat::Raw,
+            interface: DriveInterface::Virtio,
+            media: DriveMedia::Disk,
+            readonly: false,
+        });
+    }
+    let drive = CustomDrive {
+        file: iso_str,
+        format: DiskFormat::Raw,
+        interface: DriveInterface::Sata,
+        media: DriveMedia::Cdrom,
+        readonly: true,
+    };
+    if let Some(existing) = config
+        .drives
+        .iter_mut()
+        .find(|d| d.media == DriveMedia::Cdrom && d.readonly)
+    {
+        *existing = drive;
+    } else {
+        config.drives.push(drive);
+    }
+    write_in(folder, &config)?;
+    Ok(config)
+}
+
+/// Removes any attached read-only CD-ROM ISO drives from `folder/qemu.json`,
+/// preserving primary disks and all other configuration fields.
+pub(crate) fn eject_iso_in(folder: &Path) -> Result<QemuCustomConfig> {
+    let mut config = read_in(folder)?;
+    config
+        .drives
+        .retain(|drive| !(drive.media == DriveMedia::Cdrom && drive.readonly));
+    write_in(folder, &config)?;
+    Ok(config)
+}
+
 /// Atomically writes `qemu.json` into `folder`.
 pub(crate) fn write_in(folder: &Path, config: &QemuCustomConfig) -> Result<()> {
     let path = folder.join(FILE);

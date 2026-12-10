@@ -101,6 +101,9 @@ impl Localize for cli::Error {
     fn localize(&self) -> String {
         match self {
             // keep-sorted start
+            Self::HostKeychain => fl!("error-github-cli-host-keychain"),
+            Self::HostMissing => fl!("error-github-cli-host-missing"),
+            Self::HostTimeout => fl!("error-github-cli-host-timeout"),
             Self::Missing => fl!("error-github-cli-missing"),
             Self::Process(_) => fl!("error-github-cli-process"),
             Self::Rejected => fl!("error-github-cli-rejected"),

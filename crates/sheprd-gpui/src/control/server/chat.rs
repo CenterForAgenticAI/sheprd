@@ -59,16 +59,16 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
         ChatOp::Shortcuts => in_window(&caller, cx, |_, _, cx| {
             let list = crate::text_shortcuts::Store::current(cx);
             let (shortcuts, complete) =
-                crate::control::protocol::chat::bounded_shortcuts(list.shortcuts.iter().map(
-                    |shortcut| crate::control::protocol::chat::ShortcutInfo {
+                crate::control::protocol::chat::bounded_shortcuts(list.visible().map(|shortcut| {
+                    crate::control::protocol::chat::ShortcutInfo {
                         id: shortcut.id.clone(),
                         label: shortcut.label(),
                         title: shortcut.title.clone(),
                         text: shortcut.text.clone(),
                         uses: shortcut.uses,
                         pinned: shortcut.pinned,
-                    },
-                ));
+                    }
+                }));
             Response::Chat {
                 reply: Reply::Shortcuts {
                     shortcuts,

@@ -1,5 +1,5 @@
 //! Ordering, visibility, and drag-and-drop payload for chat right-sidebar
-//! sections. Built-in sections use fixed keys (`pull_requests`, `plan`,
+//! sections. Built-in sections use fixed keys (`main_ci`, `pull_requests`, `plan`,
 //! `subagents`, `shells`, `monitors`, `tasks`, `changed`), and agent-authored
 //! panels use `agent:<id>`.
 
@@ -12,7 +12,9 @@ use gpui::{prelude::*, *};
 /// Stable section key for a built-in [`RailSection`].
 pub(super) fn section_key(section: RailSection) -> &'static str {
     match section {
+        RailSection::MainCi => "main_ci",
         RailSection::PullRequests => "pull_requests",
+        RailSection::Automations => "automations",
         RailSection::Plan => "plan",
         RailSection::Subagents => "subagents",
         RailSection::Shells => "shells",
@@ -24,6 +26,11 @@ pub(super) fn section_key(section: RailSection) -> &'static str {
     }
 }
 
+/// Stable section key for a worktree-scoped panel `id`.
+pub(super) fn worktree_panel_key(id: &str) -> String {
+    format!("worktree:{id}")
+}
+
 /// Stable section key for an agent-authored panel `id`.
 pub(super) fn agent_panel_key(id: &str) -> String {
     format!("agent:{id}")
@@ -31,7 +38,9 @@ pub(super) fn agent_panel_key(id: &str) -> String {
 
 /// Visibility toggle group key in the `Sections` customize panel.
 pub(super) fn visibility_group(key: &str) -> &str {
-    if key.starts_with("agent:") {
+    if key.starts_with("worktree:") {
+        "worktree"
+    } else if key.starts_with("agent:") {
         "agent"
     } else {
         key
@@ -39,20 +48,24 @@ pub(super) fn visibility_group(key: &str) -> &str {
 }
 
 /// Default vertical rank matching Sheprd's canonical rail order:
-/// Pull requests -> Greptile -> Agent panels -> Plan -> Work (Subagents,
-/// Shells, Monitors, Tasks) -> Changed.
+/// CI on the default branch -> Pull requests -> Greptile -> Worktree panels
+/// -> Automations -> Agent panels -> Plan -> Work (Subagents, Shells,
+/// Monitors, Tasks) -> Changed.
 pub(super) fn default_rank(key: &str) -> usize {
     match key {
-        "pull_requests" => 0,
-        "greptile" => 1,
-        other if other.starts_with("agent:") => 2,
-        "plan" => 3,
-        "subagents" => 4,
-        "shells" => 5,
-        "monitors" => 6,
-        "tasks" => 7,
-        "changed" => 8,
-        _ => 9,
+        "main_ci" => 0,
+        "pull_requests" => 1,
+        "greptile" => 2,
+        other if other.starts_with("worktree:") => 3,
+        "automations" => 4,
+        other if other.starts_with("agent:") => 5,
+        "plan" => 6,
+        "subagents" => 7,
+        "shells" => 8,
+        "monitors" => 9,
+        "tasks" => 10,
+        "changed" => 11,
+        _ => 12,
     }
 }
 

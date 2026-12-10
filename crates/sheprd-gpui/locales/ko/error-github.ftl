@@ -51,6 +51,9 @@ error-github-accounts-too-many = [github] accounts에는 계정을 최대 { $lim
 
 ## GitHub CLI(gh)입니다. `gh auth login`과 `gh auth status`는 명령입니다.
 
+error-github-cli-host-keychain = 이 기기의 GitHub CLI는 토큰을 macOS 키체인에 보관하며, SSH 세션은 이를 읽을 수 없습니다. 여기에서 로그인하거나, 그곳에서 `gh auth login --insecure-storage`를 실행하세요.
+error-github-cli-host-missing = 이 기기에서 GitHub CLI(gh)를 찾지 못했습니다. 그곳에 설치하고 `gh auth login`을 실행하거나, 여기에서 로그인하세요.
+error-github-cli-host-timeout = 이 기기의 GitHub CLI가 20초 안에 응답하지 않았습니다. 기기에 연결할 수 있는지와 그곳의 `gh auth status`를 확인한 뒤 다시 시도하세요.
 error-github-cli-missing = GitHub CLI(gh)를 찾지 못했습니다. 설치하고 `gh auth login`을 실행하거나, 여기에서 로그인하세요.
 error-github-cli-process = GitHub CLI(gh)를 실행하지 못했습니다.
 error-github-cli-rejected = GitHub가 GitHub CLI의 토큰을 거부했습니다. `gh auth login`으로 갱신한 뒤 다시 시도하세요.

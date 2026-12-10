@@ -55,3 +55,26 @@ struct DemoDataTests {
         #expect(!screen.rows.isEmpty)
     }
 }
+
+/// What the demo's computers answer: the forms and the changes screen
+/// show them to App Review.
+struct DemoAnswersTests {
+    @Test func newTabsAndWorkspacesOfferAgentsAndAFolder() throws {
+        let options = try #require(DemoData.newOptions)
+        #expect(options.agents.map(\.name) == ["Claude", "Codex", "Copilot", "Gemini", "OpenCode"])
+        #expect(options.agent(preferring: "claude")?.id == "claude")
+        #expect(options.folders.first == "/Users/demo/forecast")
+        #expect(!DemoData.newSources.branches.isEmpty)
+    }
+
+    @Test func changesListTheirFilesWithADiff() {
+        #expect(DemoData.changes.total == DemoData.changes.files.count)
+        #expect(DemoData.changes.unlisted == 0)
+        for file in DemoData.changes.files {
+            let diff = DemoData.fileDiff(path: file.path)
+            #expect(diff.path == file.path)
+            #expect(diff.note == nil)
+            #expect(diff.lines.contains { $0.kind == .added })
+        }
+    }
+}

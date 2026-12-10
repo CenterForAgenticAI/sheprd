@@ -5,25 +5,38 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
+import org.sheprd.model.AppAppearance
 import org.sheprd.model.ChatLink
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.ui.PendingDeepLink
 import org.sheprd.remote.ui.RootScreen
+import org.sheprd.remote.ui.design.catalog.CatalogPage
+import org.sheprd.remote.ui.design.catalog.CatalogScreen
 import org.sheprd.remote.ui.theme.SheprdTheme
 
 class MainActivity : FragmentActivity() {
     private val pendingLink = mutableStateOf<PendingDeepLink?>(null)
 
+    /** The Design Catalog request, debug builds only; each request gets a fresh screen. */
+    private data class CatalogOpen(val page: CatalogPage?, val appearance: AppAppearance?, val serial: Int)
+    private val catalog = mutableStateOf<CatalogOpen?>(null)
+    private var catalogSerial = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIntent(intent)
+        // A recreated activity (rotation, appearance) already handled its launch intent.
+        if (savedInstanceState == null) handleIntent(intent)
 
         val app = SheprdApp.from(this)
         setContent {
@@ -44,12 +57,27 @@ class MainActivity : FragmentActivity() {
                 appFont = settings.appFont,
                 textSize = settings.textSize,
             ) {
-                RootScreen(
-                    fleet = app.fleet,
-                    activity = this,
-                    deepLink = pendingLink.value,
-                    onDeepLinkConsumed = { pendingLink.value = null },
-                )
+                Box(Modifier.fillMaxSize()) {
+                    RootScreen(
+                        fleet = app.fleet,
+                        activity = this@MainActivity,
+                        deepLink = pendingLink.value,
+                        onDeepLinkConsumed = { pendingLink.value = null },
+                    )
+                    val open = catalog.value
+                    if (open != null) {
+                        // A requested appearance overrides the saved one for the
+                        // catalog only, so screenshots show what they are named for.
+                        SheprdTheme(
+                            appearance = open.appearance ?: settings.appearance,
+                            dynamicColor = settings.dynamicColor,
+                            appFont = settings.appFont,
+                            textSize = settings.textSize,
+                        ) {
+                            key(open) { CatalogScreen(initialPage = open.page, onClose = { catalog.value = null }) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -69,6 +97,15 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_CATALOG, false) == true) {
+            catalogSerial += 1
+            catalog.value = CatalogOpen(
+                page = CatalogPage.fromId(intent.getStringExtra(EXTRA_CATALOG_PAGE)),
+                appearance = catalogAppearance(intent.getStringExtra(EXTRA_CATALOG_APPEARANCE)),
+                serial = catalogSerial,
+            )
+            return
+        }
         val data = intent?.data?.toString() ?: return
         val app = SheprdApp.from(this)
         when {
@@ -94,6 +131,27 @@ class MainActivity : FragmentActivity() {
                     pendingLink.value = PendingDeepLink(openChat = PaneKey(matched.computer.device, chat.pane))
                 }
             }
+        }
+    }
+
+    companion object {
+        /** Debug builds: `--ez catalog true` opens the Design Catalog. */
+        const val EXTRA_CATALOG = "catalog"
+
+        /** Debug builds: `--es catalogPage ID` opens one catalog page (`CatalogPage.id`). */
+        const val EXTRA_CATALOG_PAGE = "catalogPage"
+
+        /**
+         * Debug builds: `--es catalogAppearance dark|light` draws the catalog in
+         * that appearance without changing the saved setting.
+         */
+        const val EXTRA_CATALOG_APPEARANCE = "catalogAppearance"
+
+        /** The appearance a `catalogAppearance` extra names, or null to keep the saved one. */
+        internal fun catalogAppearance(value: String?): AppAppearance? = when (value?.lowercase()) {
+            "dark" -> AppAppearance.DARK
+            "light" -> AppAppearance.LIGHT
+            else -> null
         }
     }
 }

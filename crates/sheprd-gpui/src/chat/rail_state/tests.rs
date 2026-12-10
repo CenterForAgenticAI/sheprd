@@ -68,7 +68,7 @@ fn retain_panels_prunes_removed_panels_and_removed_controls() {
     state.set_choice("old", "mode", "b".to_owned());
     state.set_choice("live", "mode", "b".to_owned());
 
-    state.retain_panels(&[check_panel("live", &["keep"])]);
+    state.retain_panels(&[check_panel("live", &["keep"])], &[]);
 
     assert!(state.is_panel_open("old"));
     assert!(!state.is_panel_open("live"));
@@ -105,4 +105,29 @@ fn controls_still_respond_at_capacity_via_oldest_eviction() {
     assert_eq!(state.choice("p", "fresh", "a"), "b");
     assert_eq!(state.checks.len(), MAX_STATE_ENTRIES);
     assert!(!state.is_checked("p", "c0", false));
+}
+
+#[test]
+fn retain_panels_keeps_worktree_state_distinct_from_tab_panels() {
+    use sheprd_chat_protocol::{RailSource, WorktreeRailPanel};
+
+    let mut state = RailPanelState::default();
+    let wt_key = worktree_state_key("security");
+    state.toggle_panel("security");
+    state.toggle_panel(&wt_key);
+    state.toggle_check(&wt_key, "keep", false);
+
+    let wt = WorktreeRailPanel {
+        panel: check_panel("security", &["keep"]),
+        source: RailSource::Automation,
+        owner: Some("audit".to_owned()),
+        run_id: Some(1),
+        updated_at: None,
+    };
+    state.retain_panels(&[], &[wt]);
+
+    // Tab panel "security" was pruned, while worktree panel "security" stayed.
+    assert!(state.is_panel_open("security"));
+    assert!(!state.is_panel_open(&wt_key));
+    assert!(state.is_checked(&wt_key, "keep", false));
 }

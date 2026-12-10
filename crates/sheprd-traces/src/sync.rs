@@ -20,8 +20,10 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_RECORDS: usize = 64;
 pub(crate) const MAX_EVENTS: usize = 32;
+/// The most usage rows one record carries.
+pub(crate) const MAX_USAGE: usize = 256;
 pub(crate) const BATCH_BYTES: usize = 512 * 1024;
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 // Host labels may change; the account before the final @ does not.
 fn account(user: &str) -> &str {
@@ -45,6 +47,10 @@ pub(crate) struct Record {
     host: crate::Host,
     session: crate::Session,
     events: Vec<crate::Event>,
+    /// What the session's model replies used; journals written before
+    /// usage was recorded carry none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    usage: Vec<crate::usage::Usage>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

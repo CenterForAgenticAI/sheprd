@@ -12,6 +12,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
@@ -27,69 +28,49 @@ import org.sheprd.model.AppFont
 import org.sheprd.model.AppTextSize
 import org.sheprd.model.Home
 import org.sheprd.remote.R
+import org.sheprd.remote.ui.design.LocalIsDarkTheme
+import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.current
+import org.sheprd.remote.ui.design.token
 
-/** Semantic status & brand colors aligned with Sheprd desktop and iOS. */
+/**
+ * Semantic status and brand colors, backed by the shared design tokens
+ * (`ui/design/Tokens.kt`, generated from design/mobile-tokens.json) so they
+ * match the iOS app. Status and tone colors follow the app's appearance.
+ */
 object SheprdColors {
-    val StatusBlocked = Color(0xFFE5484D)
-    val StatusWorking = Color(0xFFF5A623)
-    val StatusDone = Color(0xFF12A594)
-    val StatusIdle = Color(0xFF30A46C)
-    val StatusUnknown = Color(0xFF8B949E)
+    val StatusBlocked: Color @Composable @ReadOnlyComposable get() = Tokens.Status.blocked.current
+    val StatusWorking: Color @Composable @ReadOnlyComposable get() = Tokens.Status.working.current
+    val StatusDone: Color @Composable @ReadOnlyComposable get() = Tokens.Status.done.current
+    val StatusIdle: Color @Composable @ReadOnlyComposable get() = Tokens.Status.idle.current
+    val StatusUnknown: Color @Composable @ReadOnlyComposable get() = Tokens.Status.unknown.current
 
-    val PrAttention = Color(0xFFE5484D)
-    val PrHeld = Color(0xFFF76B15)
-    val PrMerged = Color(0xFF8E4EC6)
-    val PrQueued = Color(0xFFAD7F58)
-    val PrReady = Color(0xFF30A46C)
-    val PrWaiting = Color(0xFFE5A00D)
-    val PrOther = Color(0xFF8B949E)
+    val PrAttention: Color @Composable @ReadOnlyComposable get() = Tokens.Tone.attention.current
+    val PrHeld: Color @Composable @ReadOnlyComposable get() = Tokens.Tone.held.current
+    val PrMerged: Color @Composable @ReadOnlyComposable get() = Tokens.Tone.merged.current
+    val PrQueued: Color @Composable @ReadOnlyComposable get() = Tokens.Tone.queued.current
+    val PrReady: Color @Composable @ReadOnlyComposable get() = Tokens.Tone.ready.current
+    val PrWaiting: Color @Composable @ReadOnlyComposable get() = Tokens.Tone.waiting.current
+    val PrOther: Color @Composable @ReadOnlyComposable get() = Tokens.Tone.other.current
 
     val TerminalBackground = Color(0xFF0E1116)
     val TerminalSurface = Color(0xFF161B22)
     val TerminalForeground = Color(0xFFE6EDF3)
 
-    val AgentAgy = Color(0xFF2B6BF3)
-    val AgentClaude = Color(0xFFD9643A)
-    val AgentCodex = Color(0xFF1A1D24)
-    val AgentGemini = Color(0xFF4285F4)
-    val AgentCopilot = Color(0xFF6E40C9)
-    val AgentCursor = Color(0xFF22272E)
-    val AgentOpenCode = Color(0xFF1D9A6C)
-    val AgentPi = Color(0xFF8E4EC6)
+    @Composable
+    @ReadOnlyComposable
+    fun statusColor(status: Home.AgentStatus): Color = status.token().current
 
-    val RepoPalette = listOf(
-        Color(0xFF2E9E5B),
-        Color(0xFFE67E22),
-        Color(0xFF2F7CF6),
-        Color(0xFF8E4EC6),
-        Color(0xFFD6409F),
-        Color(0xFF12A594),
-        Color(0xFF5B5BD6),
-        Color(0xFF9C6644),
-    )
+    @Composable
+    @ReadOnlyComposable
+    fun prToneColor(tone: Home.PullRequest.Tone): Color = tone.token().current
 
-    fun statusColor(status: Home.AgentStatus): Color = when (status) {
-        Home.AgentStatus.BLOCKED -> StatusBlocked
-        Home.AgentStatus.WORKING -> StatusWorking
-        Home.AgentStatus.DONE -> StatusDone
-        Home.AgentStatus.IDLE -> StatusIdle
-        Home.AgentStatus.UNKNOWN -> StatusUnknown
-    }
+    /** A brand tile color for an agent mark (`AgentMark.named`), or null for a neutral tile. */
+    fun agentTile(mark: String): Color? = Tokens.agent[mark]
 
-    fun prToneColor(tone: Home.PullRequest.Tone): Color = when (tone) {
-        Home.PullRequest.Tone.ATTENTION -> PrAttention
-        Home.PullRequest.Tone.HELD -> PrHeld
-        Home.PullRequest.Tone.MERGED -> PrMerged
-        Home.PullRequest.Tone.QUEUED -> PrQueued
-        Home.PullRequest.Tone.READY -> PrReady
-        Home.PullRequest.Tone.WAITING -> PrWaiting
-        Home.PullRequest.Tone.OTHER -> PrOther
-    }
-
-    fun repoTint(label: String): Color {
-        val sum = label.fold(0) { acc, ch -> acc + ch.code }
-        return RepoPalette[Math.floorMod(sum, RepoPalette.size)]
-    }
+    @Composable
+    @ReadOnlyComposable
+    fun repoTint(label: String): Color = Tokens.repoTint(label).current
 }
 
 private val BrandDarkScheme = darkColorScheme(
@@ -223,7 +204,7 @@ fun buildSheprdTypography(font: AppFont, textSize: AppTextSize): Typography {
 @Composable
 fun SheprdTheme(
     appearance: AppAppearance = AppAppearance.SYSTEM,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     appFont: AppFont = AppFont.SYSTEM,
     textSize: AppTextSize = AppTextSize.STANDARD,
     content: @Composable () -> Unit,
@@ -244,7 +225,7 @@ fun SheprdTheme(
     val codeFamily = remember(appFont) {
         if (appFont.isMonospace) resolveFontFamily(appFont) else FontFamily.Monospace
     }
-    CompositionLocalProvider(LocalCodeFontFamily provides codeFamily) {
+    CompositionLocalProvider(LocalCodeFontFamily provides codeFamily, LocalIsDarkTheme provides dark) {
         MaterialTheme(
             colorScheme = scheme,
             typography = typography,

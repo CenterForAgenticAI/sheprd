@@ -132,7 +132,7 @@ fn kind(tab: &Tab) -> TabKind {
     match &tab.location {
         None => TabKind::Blank,
         Some(Location::Web { .. }) => TabKind::Web,
-        Some(Location::Local { .. }) => TabKind::File,
+        Some(Location::Local { .. } | Location::HostFile { .. }) => TabKind::File,
         Some(Location::Review { .. }) => TabKind::Review,
         Some(Location::Orchestrator { .. }) => TabKind::Orchestrator,
         Some(Location::Code { .. }) => TabKind::Code,
@@ -152,6 +152,7 @@ fn location(tab: &Tab) -> Option<String> {
     Some(match tab.location.as_ref()? {
         Location::Web { url } => url.as_str().to_owned(),
         Location::Local { file } => file.path().display().to_string(),
+        Location::HostFile { file } => file.path(),
         Location::Review { checkout } => checkout
             .checkout
             .clone()
