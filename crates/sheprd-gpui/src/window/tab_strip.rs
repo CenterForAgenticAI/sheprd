@@ -410,6 +410,7 @@ impl SheprdWindow {
             .flex()
             .flex_none()
             .relative()
+            .child(crate::tour::probe_union(&self.tour.anchors.tabs))
             .bg(self.fill().panel(self.theme.surface))
             .text_color(rgb(self.theme.foreground))
             .when(self.tab_drag_in(slot.id), |strip| {

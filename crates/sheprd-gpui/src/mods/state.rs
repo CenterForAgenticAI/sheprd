@@ -243,6 +243,7 @@ impl SheprdWindow {
                 })
                 .collect(),
             greptile: self.chat_greptile_mod_state(chat),
+            main_ci: self.chat_main_ci(chat).map(crate::chat::main_ci::mod_view),
             labels: ChatLabels {
                 plan: fl!("chat-rail-plan"),
                 pull_requests: fl!("chat-rail-pull-requests"),
@@ -285,7 +286,11 @@ impl SheprdWindow {
 
     #[cfg(feature = "greptile")]
     fn chat_greptile_open_label(&self, chat: &ChatPane) -> String {
-        let Some(insights) = self.chat_greptile_insights(chat) else {
+        let insights = self.chat_greptile_insights(chat);
+        if self.greptile.needs_sign_in() && insights.is_none_or(|i| i.total_open() == 0) {
+            return fl!("greptile-rail-sign-in-again");
+        }
+        let Some(insights) = insights else {
             return String::new();
         };
         let total = insights.total_open();

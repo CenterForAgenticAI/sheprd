@@ -199,6 +199,7 @@ mod text_shortcuts;
 mod theme_picker;
 mod titlebar;
 mod toggles;
+mod tour;
 mod traces;
 mod truncate;
 mod update_panel;

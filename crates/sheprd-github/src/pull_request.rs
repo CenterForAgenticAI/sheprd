@@ -2,6 +2,7 @@
 //! Writes to a pull request live in `pr_actions`, behind explicit user actions.
 
 mod batch;
+mod branch;
 mod cache;
 mod error;
 mod fetch;
@@ -17,6 +18,7 @@ mod store;
 mod tests;
 
 pub use {
+    branch::{BranchCheck, BranchChecks, default_branch_checks},
     cache::Cache,
     error::Error,
     fetch::{fetch, local_checkout, run, run_bytes},
@@ -36,6 +38,7 @@ pub use fetch::{by_number, local_repository, repository_key};
 pub use model::MergeState;
 #[cfg(any(test, feature = "test-support"))]
 pub use {
+    branch::fixture as branch_fixture,
     model::fixture,
     stack::{ready_stacked_fixture, restack_fixture, stacked_fixture},
 };

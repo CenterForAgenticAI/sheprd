@@ -36,7 +36,7 @@ struct BannerCard: View {
                         Image(systemName: "xmark")
                             .font(.system(size: Tokens.Icon.xs, weight: .bold))
                             .foregroundStyle(.secondary)
-                            .frame(width: Tokens.Size.tapTarget, height: Tokens.Size.tapTarget)
+                            .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
                             .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
@@ -117,7 +117,7 @@ struct ToastCapsule<Detail: View>: View {
             }
         }
         .padding(.horizontal, Tokens.Space.xl).padding(.vertical, Tokens.Space.m)
-        .frame(maxWidth: .infinity, minHeight: Tokens.Size.tapTarget, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Tokens.Size.tapTargetIOS, alignment: .leading)
         .glassEffect(.regular, in: .capsule)
         // The whole capsule takes the tap; a button inside keeps its own.
         .contentShape(.capsule)

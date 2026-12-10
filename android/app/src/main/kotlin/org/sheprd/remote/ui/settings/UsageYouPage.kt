@@ -104,6 +104,7 @@ internal fun UsageYouContent(fleet: FleetController, range: YouRange) {
                         machines = emptyList(),
                         host = null,
                         onHost = {},
+                        offersAll = false,
                     )
                 }
                 if (entry?.tooOld != true) {
