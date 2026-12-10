@@ -90,11 +90,6 @@ settings-preview-workspace = Workspace
 settings-preview-worktree = feature-branch
 settings-preview-agent = Agent · working
 settings-preview-terminal = Terminal ready
-settings-preview-usage = Claude
-settings-preview-cpu = CPU
-settings-preview-gpu = GPU
-settings-preview-disk = Disk
-settings-preview-network = 12 ms
 
 ## Pages, and the line under each page's title.
 

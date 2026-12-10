@@ -117,3 +117,48 @@ fn a_full_preview_bar_clips_nothing(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// The readings keep every part the real bar draws, in both details.
+#[gpui::test]
+fn the_preview_readings_keep_the_real_bars_parts(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(1400.), px(1200.)));
+    let ids = [
+        "preview-status-usage",
+        "preview-status-system-load",
+        "preview-status-gpu",
+        "preview-status-disk",
+    ];
+    let mut widths = Vec::new();
+    for detail in [Detail::Detailed, Detail::Compact] {
+        view.update(cx, |view, cx| {
+            view.section = Section::StatusBar;
+            let config = &mut view.config;
+            config.usage.show = true;
+            config.show_system_load = true;
+            config.show_gpu_load = true;
+            config.show_disk_space = true;
+            let bar = &mut config.status_bar;
+            bar.usage = detail;
+            bar.system_load = detail;
+            bar.gpu_detail = detail;
+            bar.disk_detail = detail;
+            cx.notify();
+        });
+        draw(cx);
+        for part in [
+            "system-load-cpu",
+            "system-load-memory",
+            "system-load-gpu",
+            "system-load-vram",
+            "system-load-disk",
+            "system-load-disk-free",
+        ] {
+            assert!(cx.debug_bounds(part).is_some(), "{part} in {detail:?}");
+        }
+        widths.push(ids.map(|id| cx.debug_bounds(id).unwrap().size.width));
+    }
+    for (index, id) in ids.into_iter().enumerate() {
+        assert!(widths[1][index] < widths[0][index], "{id} shrinks");
+    }
+}
