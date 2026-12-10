@@ -56,8 +56,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentSort
+import org.sheprd.model.ChatRowState
 import org.sheprd.model.Home
 import org.sheprd.model.HomeRow
 import org.sheprd.remote.ui.chat.NextStepPill
@@ -96,6 +98,8 @@ import org.sheprd.remote.ui.design.SettingsNavRow
 import org.sheprd.remote.ui.design.SettingsSwitchRow
 import org.sheprd.remote.ui.design.SheprdButton
 import org.sheprd.remote.ui.design.StatusBadge
+import org.sheprd.remote.ui.design.StatusGlyph
+import org.sheprd.remote.ui.design.StatusLine
 import org.sheprd.remote.ui.design.StatusRail
 import org.sheprd.remote.ui.design.TagPill
 import org.sheprd.remote.ui.design.Toast
@@ -138,8 +142,22 @@ internal fun StatusPage() {
     CatalogSection("Status rail · color, then Color Correction") {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
             statuses.forEach { StatusRail(it, Modifier.height(36.dp), differentiateWithoutColor = false) }
+            StatusRail(Home.AgentStatus.WORKING, Modifier.height(36.dp), dashed = true, differentiateWithoutColor = false)
             statuses.forEach { StatusRail(it, differentiateWithoutColor = true) }
+            StatusRail(Home.AgentStatus.WORKING, dashed = true, differentiateWithoutColor = true)
         }
+        CatalogCaption("Dashed: the turn is over and only work it left behind still runs.")
+    }
+    CatalogSection("Status glyph · color, then Color Correction") {
+        listOf(false, true).forEach { correction ->
+            Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
+                ChatRowState.entries.forEach { StatusGlyph(it, differentiateWithoutColor = correction) }
+            }
+        }
+    }
+    CatalogSection("Status line") {
+        val chats = remember { CatalogSamples.statusRows() }
+        chats.forEach { StatusLine(it.chat) }
     }
     CatalogSection("Workspace mark") {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xl), verticalAlignment = Alignment.CenterVertically) {
@@ -191,6 +209,24 @@ internal fun ListsPage() {
             }
         }
         CatalogCaption("Long press opens the action menu. Swiping right toggles read, left closes (phase 2).")
+    }
+    CatalogSection("Agent rows · every status line") {
+        val chats = remember { CatalogSamples.statusRows() }
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+            chats.forEachIndexed { i, item ->
+                ChatAgentRow(
+                    item = item,
+                    titleLines = 1,
+                    detailLines = 1,
+                    onClick = {},
+                    onRestart = {
+                        delay(2_000L)
+                        null
+                    },
+                    shape = settingsItemShape(settingsPositionFor(i, chats.size)),
+                )
+            }
+        }
     }
     CatalogSection("Section headers") {
         var folded by remember { mutableStateOf(false) }

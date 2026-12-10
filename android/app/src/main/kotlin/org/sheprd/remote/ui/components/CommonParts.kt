@@ -43,9 +43,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.sheprd.model.LinkOpening
+import org.sheprd.model.RowText
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.theme.SheprdColors
-import kotlin.math.abs
 
 /** Opens a web URL either in an Android Custom Tab or the system browser per Settings. */
 fun openWebLink(context: Context, url: String, opening: LinkOpening) {
@@ -191,13 +191,5 @@ fun PlaceLabel(
     )
 }
 
-fun relativeTimeLabel(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
-    if (timestampMs <= 0L) return ""
-    val diffSec = abs(nowMs - timestampMs) / 1000L
-    return when {
-        diffSec < 60 -> "now"
-        diffSec < 3600 -> "${diffSec / 60}m"
-        diffSec < 86_400 -> "${diffSec / 3600}h"
-        else -> "${diffSec / 86_400}d"
-    }
-}
+fun relativeTimeLabel(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String =
+    RowText.age(timestampMs, nowMs)

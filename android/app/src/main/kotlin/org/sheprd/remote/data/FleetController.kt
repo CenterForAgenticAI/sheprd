@@ -506,6 +506,17 @@ class FleetController(
     suspend fun stopActivity(key: PaneKey, callId: String): String? =
         scope.async { sendChatCommand(key, ChatCommand.StopActivity(callId)) }.await()
 
+    /**
+     * Starts a failed chat's agent again; returns why it could not, or null,
+     * and shows a refusal as a notice. Sent in the fleet's scope, so
+     * scrolling its row away does not drop the request.
+     */
+    suspend fun restartAgent(key: PaneKey): String? = scope.async {
+        sendChatCommand(key, ChatCommand.Restart)?.also { error ->
+            _state.update { it.copy(notice = "Could not restart the agent: $error") }
+        }
+    }.await()
+
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
         return runCatching {
