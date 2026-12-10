@@ -156,21 +156,21 @@ pub(crate) fn seed_fixture(steps: &mut CiSteps) {
         }
     };
     let windows = job(&[
-        ("Set up job", StepState::Passed, 2),
-        ("Checkout", StepState::Passed, 11),
-        ("Install Rust toolchain", StepState::Passed, 48),
-        ("Restore cargo cache", StepState::Passed, 62),
-        ("Run cargo nextest", StepState::Cancelled, 3600),
-        ("Upload test report", StepState::Skipped, 0),
+        ("Set up job", StepState::Passed, 2),              // i18n: data
+        ("Checkout", StepState::Passed, 11),               // i18n: data
+        ("Install Rust toolchain", StepState::Passed, 48), // i18n: data
+        ("Restore cargo cache", StepState::Passed, 62),    // i18n: data
+        ("Run cargo nextest", StepState::Cancelled, 3600), // i18n: data
+        ("Upload test report", StepState::Skipped, 0),     // i18n: data
     ]);
     let gate = job(&[
-        ("Set up job", StepState::Passed, 1),
-        ("Require all jobs", StepState::Failed, 3),
+        ("Set up job", StepState::Passed, 1),       // i18n: data
+        ("Require all jobs", StepState::Failed, 3), // i18n: data
     ]);
     let mut android = job(&[
-        ("Set up job", StepState::Passed, 2),
-        ("Gradle assembleDebug", StepState::Running, 0),
-        ("Instrumented tests", StepState::Queued, 0),
+        ("Set up job", StepState::Passed, 2),            // i18n: data
+        ("Gradle assembleDebug", StepState::Running, 0), // i18n: data
+        ("Instrumented tests", StepState::Queued, 0),    // i18n: data
     ]);
     if let Some(step) = android.steps.get_mut(1) {
         step.started = Some(now - Span::minutes(6));

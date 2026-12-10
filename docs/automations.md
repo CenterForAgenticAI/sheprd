@@ -301,7 +301,7 @@ Every command takes `--json`; errors are then `{"ok": false, "message": ...}`.
   to publish custom progress bars or persistent panels (suppressing the
   automatic progress bar for that pass), and any agent tab running in the
   same worktree can add shared findings via `sheprd-rail` MCP (`scope =
-  "worktree"`) or `sheprd chat rail upsert --worktree`.
+  "worktree"`) or `sheprd chat rail add --worktree`.
 - Each ACP chat right sidebar also includes an **Automations** section
   showing runs attached to that tab/agent (such as runs started from the
   composer's automations button or targeted at that pane, with live step

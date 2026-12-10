@@ -276,9 +276,10 @@ that chat.
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
 | `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
-| `chat rail [list] [--worktree] [--cwd PATH]` | List structured panels in the chat's right sidebar. Without `--worktree`, lists the calling chat tab's panels over `SHEPRD_CHAT_ENDPOINT`. With `--worktree` (or `--cwd PATH`), lists worktree-shared panels visible across every chat tab in that worktree. Exits 4 when there are none |
-| `chat rail upsert [--worktree] [--cwd PATH] JSON\|-\|@FILE` | Create or replace a structured panel in the chat right sidebar by stable `id` (supports `progress`, `score`, `stat_strip`, `checklist`, `list`, `grid`, `metric`, `kv`, `callout`, `group`, `choice`, `toggle`, `actions`, `table`, `log`, `text`, `divider`). Pass `--worktree` (or `--cwd PATH`) to share the panel across every chat tab in the worktree (works from ACP chats, terminals, and automation `sh` steps) |
-| `chat rail remove [--worktree] [--cwd PATH] ID` | Remove a previously added right-sidebar panel by `id` (pass `--worktree` / `--cwd PATH` for worktree-shared panels) |
+| `chat rail [list] [TARGET]` | List the panels that were added to a chat's right sidebar. `TARGET` is `--pane ID`, `--cwd PATH`, or `--worktree`, else your own chat (see [Panels in a chat's right sidebar](#panels-in-a-chats-right-sidebar)). Exits 4 when there are none |
+| `chat rail add ID --title TEXT [PARTS] [TARGET]` | Add a panel built from flags, such as `--progress 3/5` and `--button "Fix=send:Fix the build"`, or replace the one with that ID. Exits 2 for a panel that is not valid, and 5 when no running chat is in the pane |
+| `chat rail add JSON\|-\|@FILE [TARGET]` | The same from panel JSON, given as text, on standard input (`-`), or in a file. `upsert` and `set` are other names for `add` |
+| `chat rail remove ID [TARGET]` | Remove a panel |
 | `chat voice [on\|off\|toggle] [--pane ID]` | Open voice mode over the chat in your pane (or ID, else the focused one), or end it (default: toggle): it listens on the microphone, sends what the person says as a spoken prompt once they pause, and reads the answer aloud (see [Voice mode](rich-chat.md#voice-mode)). Needs a transcription provider in Settings > Voice; without one, voice mode opens and asks for it. Exits 5 when the pane shows no chat that takes prompts |
 | `chat show\|hide\|toggle [--pane ID]` | Show the native chat view over your pane (or ID, else the focused one), or its terminal |
 | `chat switch [AGENT] [--model MODEL] [--pane ID]` | Inspect the current ACP agent/provider, current model, available ACP agents, and selectable models for your chat (or `--pane ID`, else the focused chat) when both `AGENT` and `--model` are omitted, or switch its ACP agent/provider (`antigravity`, `claude`, `codex`, `copilot`, `gemini`, `kimi`, `muse`, `opencode`, `pi`) and/or `--model MODEL` (matched by id or display name). When run inside a `sheprd-acp` chat without `--pane` or `--window`, reaches that chat directly over `SHEPRD_CHAT_ENDPOINT` so it works with or without Sheprd running (including on SSH hosts). Switching to another agent while a turn is running schedules the switch for when that turn finishes, preserving the conversation handoff; switching models on the current agent applies immediately. Exits 5 when the pane has no chat, 8 when the chat cannot switch or the agent is not installed, and 1 for an unknown model |
@@ -1083,6 +1084,69 @@ failed and running check with the step it stopped on. The first failure
 opens on its steps, with its log and **Fix in chat**, which adds a prompt
 about it to the composer. When Sheprd's lookups drop a pull request it keeps
 showing the last answer, for up to 30 minutes, until a new one arrives.
+
+## Panels in a chat's right sidebar
+
+Any program on the computer a chat runs on can put a panel in that chat's
+right sidebar: a deploy script, a Git hook, a CI watcher, or another agent.
+Sheprd itself need not run. Say whose sidebar with one of:
+
+| Target | Where the panel shows |
+| --- | --- |
+| `--pane ID` | The one chat in that pane (`sheprd chat` lists them), also when the app is closed. A chat's endpoint id (its `SHEPRD_CHAT_ENDPOINT`) works too, and is the only way to name a chat that keeps no record of its pane, such as one in tmux or started with extra agent arguments |
+| `--cwd PATH` | Every chat in that folder's worktree, including ones opened later. No chat need run |
+| `--worktree` | Every chat in your own worktree, or with `--pane` in that chat's |
+| none | Your own chat, when its agent runs the command |
+
+Each place holds up to eight panels. Adding a panel with the same ID replaces
+it, so a script updates its panel by running the command again:
+
+```sh
+sheprd chat rail add deploy --cwd ~/code/app --title "Deploy" \
+  --badge "accent:running" --progress "Steps=3/5" \
+  --row "Host=web-1" --done "Build" --todo "Migrate" \
+  --button "Roll back=send:Roll back the deploy" \
+  --button "Open logs=https://logs.example.com/42"
+sheprd chat rail remove deploy --cwd ~/code/app
+```
+
+Parts show in the order they are given, and neighbours of one kind are
+grouped: `--text`, `--callout`, `--item`, `--log`, `--row KEY=VALUE`, `--todo`,
+`--done`, and `--progress [LABEL=]N[/MAX]` (a percentage without `MAX`).
+`--badge` and `--pinned` are for the header. A text, badge, or button label may
+start with a color: `muted:`, `accent:`, `success:`, `warning:`, `danger:`, or
+`purple:`.
+
+A button is `--button "LABEL=ACTION"`:
+
+| Action | On click |
+| --- | --- |
+| `send:PROMPT` | Sends the prompt to the chat's agent; hovering shows it first |
+| `draft:PROMPT` | Puts the prompt in the composer |
+| `copy:TEXT` | Copies the text |
+| `https://...` | Opens the address |
+| `merge:PR_URL` | Merges the GitHub pull request after a second click, if it is open, green, and free of conflicts |
+
+`--when CONDITION:PR_URL` after a button shows it only while one of its
+conditions holds: `pr_ready`, `pr_conflicts`, `checks_failed`, or
+`greptile_below:N`. The app checks them live, also after your program ended:
+
+```sh
+PR=https://github.com/OWNER/REPO/pull/7
+sheprd chat rail add ship --pane w1:p2 --title "Ship #7" \
+  --button "success:Merge=merge:$PR" --when "pr_ready:$PR" \
+  --button "danger:Fix CI=send:Fix the failing checks" --when "checks_failed:$PR"
+```
+
+No button runs a command: a panel can only ask the agent, and only when the
+person clicks. Panel JSON, up to 32 KB, also has tables, metrics, scores,
+groups, choices, toggles, and actions on list rows:
+
+```sh
+echo '{"id":"size","title":"Bundle","body":[
+  {"type":"grid","items":[{"label":"app.js","value":"412 KB","delta":"+3%","tone":"warning"}]}
+]}' | sheprd chat rail add - --cwd .
+```
 
 ## Recovering a kept Herdr 2 chat
 

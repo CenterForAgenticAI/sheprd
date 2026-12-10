@@ -47,6 +47,7 @@ pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
 pub(crate) mod rail_merge;
 pub(crate) mod rail_state;
+pub(crate) mod rail_target;
 mod reader;
 pub(crate) mod remote_route;
 mod restore;

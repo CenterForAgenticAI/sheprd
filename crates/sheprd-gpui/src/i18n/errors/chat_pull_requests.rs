@@ -16,11 +16,30 @@ impl Localize for Error {
             ),
             Self::InvalidUrl => fl!("error-chat-pull-requests-invalid-url"),
             Self::Io(_) => fl!("error-chat-pull-requests-io"),
+            Self::ManyPaneChats(pane) => fl!(
+                "error-chat-pull-requests-many-pane-chats",
+                pane = pane.as_str()
+            ),
             Self::NoChat => fl!(
                 "error-chat-pull-requests-no-chat",
                 variable = AGENT_CHAT_ENV
             ),
             Self::NoEndpointDir => fl!("error-chat-pull-requests-no-endpoint-dir"),
+            Self::NoPaneChat(pane) => fl!(
+                "error-chat-pull-requests-no-pane-chat",
+                pane = pane.as_str()
+            ),
+            Self::NoRailTarget => fl!("error-chat-pull-requests-no-rail-target"),
+            Self::Open { path, source } => fl!(
+                "error-chat-pull-requests-open",
+                path = path.as_str(),
+                reason = source.to_string()
+            ),
+            Self::Panel(error) => fl!("error-chat-pull-requests-panel", reason = error.to_string()),
+            Self::PanelJson(error) => fl!(
+                "error-chat-pull-requests-panel-json",
+                reason = error.to_string()
+            ),
             Self::Protocol(_) => fl!("error-chat-pull-requests-protocol"),
             Self::Refused => fl!("error-chat-pull-requests-refused"),
             Self::Rejected(rejection) => fl!(
