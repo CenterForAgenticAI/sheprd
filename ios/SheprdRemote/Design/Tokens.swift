@@ -8,20 +8,58 @@ import UIKit
 enum Tokens {
     enum Status {
         static let blocked = Tokens.adaptive(light: 0xE5484D, dark: 0xE5484D)
-        static let working = Tokens.adaptive(light: 0xD98A00, dark: 0xF5A623)
-        static let done = Tokens.adaptive(light: 0x12A594, dark: 0x12A594)
-        static let idle = Tokens.adaptive(light: 0x30A46C, dark: 0x30A46C)
-        static let unknown = Tokens.adaptive(light: 0x8B949E, dark: 0x8B949E)
+        static let working = Tokens.adaptive(light: 0xB67400, dark: 0xF5A623)
+        static let done = Tokens.adaptive(light: 0x109384, dark: 0x12A594)
+        static let idle = Tokens.adaptive(light: 0x2B9361, dark: 0x30A46C)
+        static let unknown = Tokens.adaptive(light: 0x79848F, dark: 0x8B949E)
     }
 
     enum Tone {
         static let attention = Tokens.adaptive(light: 0xE5484D, dark: 0xE5484D)
-        static let held = Tokens.adaptive(light: 0xF76B15, dark: 0xF76B15)
-        static let waiting = Tokens.adaptive(light: 0xC98A00, dark: 0xE5A00D)
-        static let queued = Tokens.adaptive(light: 0xAD7F58, dark: 0xAD7F58)
-        static let ready = Tokens.adaptive(light: 0x30A46C, dark: 0x30A46C)
-        static let merged = Tokens.adaptive(light: 0x8E4EC6, dark: 0x8E4EC6)
-        static let other = Tokens.adaptive(light: 0x8B949E, dark: 0x8B949E)
+        static let held = Tokens.adaptive(light: 0xDC5808, dark: 0xF76B15)
+        static let waiting = Tokens.adaptive(light: 0xAE7800, dark: 0xE5A00D)
+        static let queued = Tokens.adaptive(light: 0xA77952, dark: 0xAD7F58)
+        static let ready = Tokens.adaptive(light: 0x2B9361, dark: 0x30A46C)
+        static let merged = Tokens.adaptive(light: 0x8E4EC6, dark: 0x975CCA)
+        static let other = Tokens.adaptive(light: 0x79848F, dark: 0x8B949E)
+    }
+
+    enum StatusInk {
+        static let blocked = Tokens.adaptive(light: 0xAB181D, dark: 0xEF9194)
+        static let working = Tokens.adaptive(light: 0x7B4E00, dark: 0xF5A623)
+        static let done = Tokens.adaptive(light: 0x0B6359, dark: 0x15BFAB)
+        static let idle = Tokens.adaptive(light: 0x1E6543, dark: 0x38C07F)
+        static let unknown = Tokens.adaptive(light: 0x525A62, dark: 0xA6ADB4)
+    }
+
+    enum ToneInk {
+        static let attention = Tokens.adaptive(light: 0xAB181D, dark: 0xEF9194)
+        static let held = Tokens.adaptive(light: 0x953C05, dark: 0xF98F4E)
+        static let waiting = Tokens.adaptive(light: 0x775200, dark: 0xE5A00D)
+        static let queued = Tokens.adaptive(light: 0x725238, dark: 0xC6A68B)
+        static let ready = Tokens.adaptive(light: 0x1E6543, dark: 0x38C07F)
+        static let merged = Tokens.adaptive(light: 0x7838AF, dark: 0xC19EE0)
+        static let other = Tokens.adaptive(light: 0x525A62, dark: 0xA6ADB4)
+    }
+
+    /// The light-appearance ink, in both appearances: a fill white text reads on.
+    enum StatusSolid {
+        static let blocked = Tokens.rgb(0xAB181D)
+        static let working = Tokens.rgb(0x7B4E00)
+        static let done = Tokens.rgb(0x0B6359)
+        static let idle = Tokens.rgb(0x1E6543)
+        static let unknown = Tokens.rgb(0x525A62)
+    }
+
+    /// The light-appearance ink, in both appearances: a fill white text reads on.
+    enum ToneSolid {
+        static let attention = Tokens.rgb(0xAB181D)
+        static let held = Tokens.rgb(0x953C05)
+        static let waiting = Tokens.rgb(0x775200)
+        static let queued = Tokens.rgb(0x725238)
+        static let ready = Tokens.rgb(0x1E6543)
+        static let merged = Tokens.rgb(0x7838AF)
+        static let other = Tokens.rgb(0x525A62)
     }
 
     /// Brand tiles by agent name; agents not listed draw on a neutral fill.
@@ -36,16 +74,40 @@ enum Tokens {
         "pi": Tokens.rgb(0x8E4EC6),
     ]
 
-    /// Repository and tag tints, picked by `Tokens.repoTint(for:)`.
+    /// Repository and tag tints for marks and pill backgrounds, picked by `repoTint`.
     static let repo: [Color] = [
-        Tokens.rgb(0x2E9E5B),
-        Tokens.rgb(0xE67E22),
-        Tokens.rgb(0x2F7CF6),
-        Tokens.rgb(0x8E4EC6),
-        Tokens.rgb(0xD6409F),
-        Tokens.rgb(0x12A594),
-        Tokens.rgb(0x5B5BD6),
-        Tokens.rgb(0x9C6644),
+        Tokens.adaptive(light: 0x2B9556, dark: 0x2E9E5B),
+        Tokens.adaptive(light: 0xC76916, dark: 0xE67E22),
+        Tokens.adaptive(light: 0x2F7CF6, dark: 0x2F7CF6),
+        Tokens.adaptive(light: 0x8E4EC6, dark: 0x975CCA),
+        Tokens.adaptive(light: 0xD6409F, dark: 0xD6409F),
+        Tokens.adaptive(light: 0x109384, dark: 0x12A594),
+        Tokens.adaptive(light: 0x5B5BD6, dark: 0x6B6BDA),
+        Tokens.adaptive(light: 0x9C6644, dark: 0xA36B47),
+    ]
+
+    /// The same hues for text, picked by `repoInk`.
+    static let repoInk: [Color] = [
+        Tokens.adaptive(light: 0x1D663B, dark: 0x39C270),
+        Tokens.adaptive(light: 0x89480F, dark: 0xEB984E),
+        Tokens.adaptive(light: 0x0851C3, dark: 0x7DADF9),
+        Tokens.adaptive(light: 0x7838AF, dark: 0xC19EE0),
+        Tokens.adaptive(light: 0x9E2271, dark: 0xE78FC7),
+        Tokens.adaptive(light: 0x0B6359, dark: 0x15BFAB),
+        Tokens.adaptive(light: 0x4343D0, dark: 0xA6A6E9),
+        Tokens.adaptive(light: 0x7A5035, dark: 0xCCA48A),
+    ]
+
+    /// The same hues under white text, picked by `repoSolid`.
+    static let repoSolid: [Color] = [
+        Tokens.rgb(0x1D663B),
+        Tokens.rgb(0x89480F),
+        Tokens.rgb(0x0851C3),
+        Tokens.rgb(0x7838AF),
+        Tokens.rgb(0x9E2271),
+        Tokens.rgb(0x0B6359),
+        Tokens.rgb(0x4343D0),
+        Tokens.rgb(0x7A5035),
     ]
 
     enum Space {
@@ -84,7 +146,8 @@ enum Tokens {
         static let unreadDot: CGFloat = 8
         static let workspaceMark: CGFloat = 10
         static let iconCircle: CGFloat = 36
-        static let tapTarget: CGFloat = 44
+        static let tapTargetIOS: CGFloat = 44
+        static let tapTargetAndroid: CGFloat = 48
     }
 
     enum Icon {
@@ -115,8 +178,22 @@ enum Tokens {
     /// The repository palette color for a name: the same sum of Unicode
     /// scalars the Android app uses, so a name gets one color on both.
     static func repoTint(for name: String) -> Color {
+        repo[repoIndex(for: name)]
+    }
+
+    /// The palette's ink for a name, for its text.
+    static func repoInk(for name: String) -> Color {
+        repoInk[repoIndex(for: name)]
+    }
+
+    /// The palette's solid for a name, under white text.
+    static func repoSolid(for name: String) -> Color {
+        repoSolid[repoIndex(for: name)]
+    }
+
+    static func repoIndex(for name: String) -> Int {
         let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
-        return repo[((sum % repo.count) + repo.count) % repo.count]
+        return ((sum % repo.count) + repo.count) % repo.count
     }
 
     static func adaptive(light: UInt32, dark: UInt32) -> Color {
