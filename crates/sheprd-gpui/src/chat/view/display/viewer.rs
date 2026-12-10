@@ -31,7 +31,7 @@ use std::{
 const COMPACT_HEIGHT: f32 = 320.;
 const TALL_HEIGHT: f32 = 600.;
 const CAPTION_HEIGHT: f32 = 28.;
-const MIN_WIDTH: f32 = 180.;
+const MIN_WIDTH: f32 = 120.;
 const ACTION_PILL_DURATION: Duration = Duration::from_secs(3);
 
 /// Width over height of the screen: the frame's, else what discovery said,
@@ -339,8 +339,11 @@ impl SheprdWindow {
         let screen_height = if tall { TALL_HEIGHT } else { COMPACT_HEIGHT };
         let screen_width = (screen_height * aspect(frame_size, &active)).max(MIN_WIDTH);
         let body = match frame {
+            // Sized outright: an image laid out at the full width takes its
+            // own aspect for its height and overflows the screen's box.
             Some(frame) => img(frame)
-                .size_full()
+                .w_full()
+                .h(px(screen_height))
                 .object_fit(ObjectFit::Contain)
                 .into_any_element(),
             None => div()
@@ -382,6 +385,9 @@ impl SheprdWindow {
             .max_w_full()
             .h(px(screen_height))
             .relative()
+            .flex()
+            .items_center()
+            .justify_center()
             .overflow_hidden()
             .rounded(px(corners::CONTROL))
             .border_1()
