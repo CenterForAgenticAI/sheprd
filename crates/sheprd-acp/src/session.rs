@@ -17,6 +17,7 @@ mod harness;
 mod keep;
 mod known;
 mod library;
+pub(crate) mod media;
 mod picks;
 mod pictures;
 mod pull_requests;
@@ -37,7 +38,7 @@ use std::{
 };
 
 use acp::v1 as wire;
-use crossbeam_channel::{Sender, TrySendError};
+use crossbeam_channel::Sender;
 use sheprd_chat_protocol::{
     Agent, ByeReason, Change, Command, CommandId, Cursor, Draft, Harnesses, Origin, PermissionId,
     Queued, Rejection, ServerMessage, Status, Transcript,
@@ -47,6 +48,7 @@ use uuid::Uuid;
 use crate::{context::Context, project::Projector, rpc};
 
 pub(crate) use keep::Start as ThreadStart;
+pub(crate) use media::ClientCaps;
 
 /// Changes kept for clients that reconnect with a cursor.
 const LOG: usize = 8192;
@@ -125,6 +127,7 @@ pub(crate) struct SteerLease {
 
 #[derive(Debug)]
 pub(crate) struct Attach {
+    pub caps: ClientCaps,
     pub conn: ConnId,
     /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 14+).
     pub delta: bool,
@@ -237,8 +240,13 @@ enum Pending {
 }
 
 struct Subscriber {
+    caps: ClientCaps,
     conn: ConnId,
+    /// Oldest entry id sent to a slim-tail subscriber; mutations to older
+    /// entries are replaced with a no-op cursor advance until paged in.
+    floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
+    media_budget: media::MediaBudget,
     outbox: Sender<ServerMessage>,
 }
 
@@ -304,6 +312,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
     log: VecDeque<(u64, Change)>,
     /// What the logged changes weigh, by [`change_size`].
     log_bytes: usize,
+    media: media::MediaIndex,
     next_permission: u64,
     next_request: i64,
     outbox: rpc::Outbox,
@@ -450,6 +459,7 @@ impl<R: FnMut(Update)> Session<R> {
             legacy_model_option: false,
             log: VecDeque::new(),
             log_bytes: 0,
+            media: media::MediaIndex::default(),
             next_permission: 0,
             next_request: 0,
             outbox,
@@ -683,6 +693,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         if let Change::Truncate { before } = &change {
             self.projector.forget_before(*before);
+            let keep = self.keep.as_ref();
+            self.media
+                .prune_live_before(*before, |entry_id| keep.map(|k| k.saved_id(entry_id)));
         }
         if let Some(checkpoint) = &mut self.checkpoint {
             checkpoint.changed(&change);
@@ -700,19 +713,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.log_bytes += size;
         self.log.push_back((self.seq, change.clone()));
-        let message = ServerMessage::Change {
-            change: change.clone(),
-            cursor: self.cursor(),
-        };
         let before = self.remote_clients();
         // A client that cannot keep up is dropped; its connection closes and
         // it reconnects with its cursor.
-        self.subscribers.retain(
-            |subscriber| match subscriber.outbox.try_send(message.clone()) {
-                Ok(()) => true,
-                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
-            },
-        );
+        self.fan_out_change(&change);
         if matches!(
             change,
             Change::Push { .. } | Change::Append { .. } | Change::Replace { .. }

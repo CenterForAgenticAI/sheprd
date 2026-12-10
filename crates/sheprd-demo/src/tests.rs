@@ -263,6 +263,8 @@ fn a_chat_serves_its_transcript_and_records_prompts_and_answers() {
             version: VERSION,
             drafts: false,
             auth: false,
+            initial_tail: 0,
+            lazy_media: false,
             viewed: false,
         },
     )
@@ -679,6 +681,8 @@ fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
             version: VERSION,
             drafts: false,
             auth: false,
+            initial_tail: 0,
+            lazy_media: false,
             viewed: false,
         },
     )

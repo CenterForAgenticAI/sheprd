@@ -108,6 +108,8 @@ fn every_chat_visual_variant_has_a_message() {
         visual::Error::MathParse(parse),
         visual::Error::Math("unknown command".into()),
         visual::Error::MathLimit,
+        visual::Error::MediaMismatch,
+        visual::Error::MediaUnavailable,
         visual::Error::NotAnImage,
         visual::Error::Panicked,
     ]);

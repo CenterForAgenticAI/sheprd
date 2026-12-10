@@ -62,7 +62,9 @@ pub use guest::{
 };
 pub use harnesses::Harnesses;
 pub use inventory::{AgentInfo, HostAgents, MAX_INVENTORY_BYTES};
-pub use media::{Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA};
+pub use media::{
+    Author, Image, ImageType, MAX_CAPTION, MAX_IMAGE_DATA, MEDIA_ID_LEN, sha256_hex, valid_media_id,
+};
 pub use model::*;
 pub use origin::{Device, Origin, SPOKEN_TAG, Via, note_is_spoken};
 pub use outline::{OutlineGap, OutlineTurn};
