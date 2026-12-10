@@ -103,4 +103,30 @@ public enum AccountSummary {
     public static func pairedLine(paired: Int, online: Int) -> String {
         "\(paired) paired · \(online) online"
     }
+
+    /// What the avatar's exclamation mark is about, counted by reason:
+    /// "3 offline · 1 needs an update". Nil when no computer needs a look.
+    public static func troubleLine(_ entries: [AccountLink.Entry]) -> String? {
+        var offline = 0, unpaired = 0, refused = 0, update = 0
+        for entry in entries {
+            if entry.needsUpdate {
+                update += 1
+                continue
+            }
+            switch entry.status {
+            case .online, .connecting: break
+            case .offline: offline += 1
+            case .revoked: unpaired += 1
+            case .relayBanned: refused += 1
+            case .outdated: update += 1
+            }
+        }
+        let parts = [
+            offline > 0 ? "\(offline) offline" : nil,
+            unpaired > 0 ? "\(unpaired) unpaired" : nil,
+            refused > 0 ? "\(refused) refused by the relay" : nil,
+            update > 0 ? "\(update) \(update == 1 ? "needs" : "need") an update" : nil,
+        ].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
 }

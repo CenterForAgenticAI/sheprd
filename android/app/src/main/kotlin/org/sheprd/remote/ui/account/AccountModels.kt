@@ -24,6 +24,22 @@ internal fun accountLink(machines: List<MachineState>): AccountLink {
     }
 }
 
+/**
+ * What the avatar's exclamation mark is about, counted by reason:
+ * "3 offline · 1 needs an update". Null when no computer needs a look.
+ */
+internal fun troubleLine(machines: List<MachineState>): String? {
+    val counts = machines.groupingBy { it.presentedStatus }.eachCount()
+    fun count(status: MachineLinkState) = counts[status] ?: 0
+    val update = count(MachineLinkState.OUTDATED)
+    val parts = listOfNotNull(
+        count(MachineLinkState.OFFLINE).takeIf { it > 0 }?.let { "$it offline" },
+        count(MachineLinkState.REVOKED).takeIf { it > 0 }?.let { "$it unpaired" },
+        update.takeIf { it > 0 }?.let { "$it ${if (it == 1) "needs" else "need"} an update" },
+    )
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
+
 /** A computer's line in the account sheet: its agents while it is reachable, else what is wrong with it. */
 internal fun computerLine(machine: MachineState): String {
     val status = machine.presentedStatus

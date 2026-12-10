@@ -22,7 +22,9 @@ struct AccountQuickSections: View {
     }
 }
 
-/// The avatar, who it is, how the computers stand, and Pair.
+/// The avatar, who it is, how the computers stand, and Pair. When the
+/// avatar's exclamation mark shows, the line under the name says why, and
+/// a tap on either opens Computers, where each says what it needs.
 private struct AccountHeader: View {
     @Environment(AppModel.self) private var model
     @Environment(AccountState.self) private var account: AccountState?
@@ -30,21 +32,36 @@ private struct AccountHeader: View {
 
     var body: some View {
         let connections = model.fleet.signals.connections
-        let link = AccountLink(connections.map { .init(status: $0.presentedStatus, needsUpdate: $0.needsUpdate) })
+        let entries = connections.map { AccountLink.Entry(status: $0.presentedStatus, needsUpdate: $0.needsUpdate) }
+        let link = AccountLink(entries)
+        let trouble = AccountSummary.troubleLine(entries)
         let face = account?.face ?? .unnamed
         HStack(spacing: Tokens.Space.l) {
-            AccountAvatar(face: face, link: link, size: 52)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: face.login ?? String(localized: "Your computers"))
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(1)
-                Text(AccountSummary.pairedLine(paired: connections.count, online: connections.count(where: \.isOnline)))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+            Button {
+                model.agents.settingsPath.append(.computers)
+            } label: {
+                HStack(spacing: Tokens.Space.l) {
+                    AccountAvatar(face: face, link: link, size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: face.login ?? String(localized: "Your computers"))
+                            .font(.title3.weight(.semibold))
+                            .lineLimit(1)
+                        status(paired: connections.count, online: connections.count(where: \.isOnline), trouble: trouble)
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                }
+                .contentShape(.rect)
             }
+            // Its own style, as a plain button in a list row fires at a
+            // tap on any button of the row.
+            .buttonStyle(.borderless)
+            .foregroundStyle(.primary)
             .accessibilityElement(children: .combine)
             .accessibilityValue(link?.label ?? "")
+            .accessibilityHint("Opens Computers")
+            .accessibilityIdentifier("accountHeader")
             Spacer(minLength: 0)
             Button("Pair a Computer", systemImage: "qrcode.viewfinder") { window?.pairing = true }
                 .glassCircle()
@@ -52,6 +69,16 @@ private struct AccountHeader: View {
                 .glassCircle()
         }
         .padding(.top, Tokens.Space.xl)
+    }
+
+    /// "12 paired · 9 online", or what needs a look in the dot's color:
+    /// "12 paired · 3 offline ›".
+    private func status(paired: Int, online: Int, trouble: String?) -> Text {
+        guard let trouble else {
+            return Text(AccountSummary.pairedLine(paired: paired, online: online)).foregroundStyle(.secondary)
+        }
+        let problem = Text("\(trouble) \(Image(systemName: "chevron.forward"))").foregroundStyle(Tokens.Tone.held)
+        return Text("\(paired) paired · \(problem)").foregroundStyle(.secondary)
     }
 }
 

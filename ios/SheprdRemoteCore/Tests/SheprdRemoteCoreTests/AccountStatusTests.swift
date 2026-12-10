@@ -23,6 +23,15 @@ struct AccountStatusTests {
         #expect(AccountLink.connected.label == "All computers connected")
     }
 
+    @Test func theSheetSaysWhatTheExclamationMarkIsAbout() {
+        #expect(AccountSummary.troubleLine([.init(status: online), .init(status: .connecting)]) == nil)
+        let offline = AccountLink.Entry(status: .offline(reason: "timed out"))
+        #expect(AccountSummary.troubleLine([offline, offline, .init(status: online)]) == "2 offline")
+        #expect(AccountSummary.troubleLine([offline, .init(status: online, needsUpdate: true)]) == "1 offline · 1 needs an update")
+        #expect(AccountSummary.troubleLine([.init(status: .outdated), .init(status: online, needsUpdate: true)]) == "2 need an update")
+        #expect(AccountSummary.troubleLine([.init(status: .revoked), offline]) == "1 offline · 1 unpaired")
+    }
+
     @Test func anUnreachableComputerSaysWhyInsteadOfCountingAgents() {
         let home = Home(computer: "studio", fingerprint: "", connected: true, waiting: 1,
                         load: Home.Load(cpu: 38, memory: 50), working: 2, workspaces: [])

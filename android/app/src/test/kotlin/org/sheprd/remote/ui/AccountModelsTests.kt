@@ -17,6 +17,7 @@ import org.sheprd.remote.ui.account.accountLink
 import org.sheprd.remote.ui.account.accountPerson
 import org.sheprd.remote.ui.account.computerLine
 import org.sheprd.remote.ui.account.tightestAccounts
+import org.sheprd.remote.ui.account.troubleLine
 import org.sheprd.remote.ui.account.usageLine
 import org.sheprd.remote.ui.design.AccountFace
 import org.sheprd.remote.ui.design.AccountLink
@@ -34,6 +35,14 @@ class AccountModelsTests {
         for (trouble in listOf(MachineLinkState.OFFLINE, MachineLinkState.REVOKED, MachineLinkState.OUTDATED)) {
             assertEquals(AccountLink.ATTENTION, accountLink(machines(MachineLinkState.CONNECTING, trouble)))
         }
+    }
+
+    @Test
+    fun `the sheet says what the exclamation mark is about`() {
+        assertNull(troubleLine(machines(MachineLinkState.ONLINE, MachineLinkState.CONNECTING)))
+        assertEquals("2 offline", troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OFFLINE, MachineLinkState.ONLINE)))
+        assertEquals("1 offline · 1 needs an update", troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OUTDATED)))
+        assertEquals("1 unpaired · 2 need an update", troubleLine(machines(MachineLinkState.REVOKED, MachineLinkState.OUTDATED, MachineLinkState.OUTDATED)))
     }
 
     @Test
