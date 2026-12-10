@@ -16,6 +16,7 @@ mod guests;
 mod harness;
 mod keep;
 mod known;
+mod library;
 mod picks;
 mod pictures;
 mod pull_requests;
@@ -125,7 +126,7 @@ pub(crate) struct SteerLease {
 #[derive(Debug)]
 pub(crate) struct Attach {
     pub conn: ConnId,
-    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 13+).
+    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 14+).
     pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
@@ -323,6 +324,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// The repositories of the folders this turn's commands ran in.
     repositories: repositories::Repositories,
     seq: u64,
+    /// What the chat sends, kept in the host's library.
+    shared: library::Shared,
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
     steering: HashMap<CommandId, commands::Outgoing>,
@@ -462,6 +465,7 @@ impl<R: FnMut(Update)> Session<R> {
             report,
             repositories: repositories::Repositories::default(),
             seq: 0,
+            shared: library::Shared::default(),
             steering: HashMap::new(),
             subscribers: Vec::new(),
             thread,
@@ -722,6 +726,7 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.report_activity();
         self.pictures_after(&change);
+        self.share(&change);
         // Clipping an old call is no new work: it announces no pull request.
         if !self.compacting {
             self.find_pull_requests(&change);

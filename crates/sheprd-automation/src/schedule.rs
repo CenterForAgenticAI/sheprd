@@ -1,6 +1,7 @@
 //! When a trigger fires: a time of day on some days, an interval, a cron
 //! expression, or only when someone starts it. Every trigger can also be
-//! started by hand; `Manual` is the one with no schedule at all.
+//! started by hand; `Manual` is the one with no schedule at all, and `Commit`
+//! fires on a space's new commit rather than on the clock.
 
 use serde::Serialize;
 use std::{fmt, time::Duration};
@@ -14,10 +15,43 @@ pub use next::{Due, LATE_AFTER, due};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 pub enum Schedule {
-    At { time: ClockTime, days: Days },
-    Cron { cron: Cron },
-    Every { seconds: u64 },
+    At {
+        time: ClockTime,
+        days: Days,
+    },
+    Cron {
+        cron: Cron,
+    },
+    Every {
+        seconds: u64,
+    },
+    /// A new commit (or push) settled in an open space for `debounce` seconds.
+    Commit {
+        on: CommitEvent,
+        debounce: u64,
+    },
     Manual,
+}
+
+/// What `sheprd.on_commit` watches in each open space.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommitEvent {
+    /// The space's `HEAD` moved to a new commit.
+    #[default]
+    Commit,
+    /// The branch's upstream (`@{upstream}`) moved, as after a push.
+    Push,
+}
+
+impl CommitEvent {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "commit" => Some(Self::Commit),
+            "push" => Some(Self::Push),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for Schedule {
@@ -30,6 +64,17 @@ impl fmt::Display for Schedule {
                 "every {}",
                 format_duration(Duration::from_secs(*seconds))
             ),
+            Self::Commit { on, debounce } => {
+                let event = match on {
+                    CommitEvent::Commit => "on every commit",
+                    CommitEvent::Push => "on every push",
+                };
+                write!(
+                    f,
+                    "{event}, {} after the last one",
+                    format_duration(Duration::from_secs(*debounce))
+                )
+            }
             Self::Manual => f.write_str("manual only"),
         }
     }

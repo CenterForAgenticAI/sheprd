@@ -1,0 +1,106 @@
+import Foundation
+
+/// What the dot on the person's avatar says of their computers, as
+/// Android's `AccountLink` does: one that needs a look outweighs one
+/// connecting, which outweighs the rest being connected.
+public enum AccountLink: Equatable, Sendable {
+    case connected
+    case connecting
+    case attention
+
+    /// One computer's link, as the avatar weighs it.
+    public struct Entry: Equatable, Sendable {
+        public var status: LinkStatus
+        public var needsUpdate: Bool
+
+        public init(status: LinkStatus, needsUpdate: Bool = false) {
+            self.status = status
+            self.needsUpdate = needsUpdate
+        }
+    }
+
+    /// Nil with no computer paired: there is nothing to report.
+    public init?(_ entries: [Entry]) {
+        guard !entries.isEmpty else { return nil }
+        let attention = entries.contains { entry in
+            if entry.needsUpdate { return true }
+            switch entry.status {
+            case .online, .connecting: return false
+            case .offline, .relayBanned, .revoked, .outdated: return true
+            }
+        }
+        if attention {
+            self = .attention
+        } else if entries.contains(where: { $0.status == .connecting }) {
+            self = .connecting
+        } else {
+            self = .connected
+        }
+    }
+
+    /// Read with the avatar, so the dot never speaks by color alone.
+    public var label: String {
+        switch self {
+        case .connected: "All computers connected"
+        case .connecting: "Connecting to a computer"
+        case .attention: "A computer needs a look"
+        }
+    }
+}
+
+/// The lines of the account sheet's quick section.
+public enum AccountSummary {
+    /// A computer's line: its agents and load while it is reachable, else
+    /// what is wrong with it. "1 waiting · 38% CPU", "Idle", "Offline".
+    public static func computerLine(status: LinkStatus, needsUpdate: Bool, home: Home?) -> String {
+        if needsUpdate { return "Needs an update" }
+        switch status {
+        case .online: break
+        case .connecting: return "Connecting"
+        case .offline: return "Offline"
+        case .relayBanned: return "Relay refused"
+        case .revoked: return "Unpaired"
+        case .outdated: return "Needs an update"
+        }
+        let cpu = home?.load.map { " · \($0.cpu)% CPU" } ?? ""
+        let waiting = home?.waiting ?? 0
+        let working = home?.working ?? 0
+        if waiting > 0 { return "\(waiting) waiting\(cpu)" }
+        if working > 0 { return "\(working) working\(cpu)" }
+        return "Idle\(cpu)"
+    }
+
+    /// An account's tightest plan limit, as the account sheet lists it.
+    public struct Limit: Equatable, Identifiable, Sendable {
+        /// The account, not only its provider: two computers can be signed
+        /// in to different accounts of one provider.
+        public let id: String
+        public let reading: ProviderReading
+        public let window: UsageWindow
+    }
+
+    /// The `limit` accounts closest to their plan's limit, an account
+    /// signed in on several computers counted once.
+    public static func tightest(_ snapshots: [ProviderUsage], at now: Date = .now, limit: Int = 2) -> [Limit] {
+        ProviderAccounts.merge(snapshots)
+            .compactMap { account -> Limit? in
+                guard let window = account.reading.tightestWindow else { return nil }
+                let who = account.reading.email.map { "e:\($0.lowercased())" } ?? "c:\(account.computers.first ?? 0)"
+                return Limit(id: "\(account.reading.id)/\(who)", reading: account.reading, window: window)
+            }
+            .sorted { $0.reading.urgency(at: now) > $1.reading.urgency(at: now) }
+            .prefix(limit)
+            .map { $0 }
+    }
+
+    /// Where a plan limit stands: "62% used · resets in 2h 18m".
+    public static func usageLine(_ window: UsageWindow, at now: Date = .now) -> String {
+        guard let left = window.resetsIn(at: now), left > 0 else { return "\(window.percentUsed)% used" }
+        return "\(window.percentUsed)% used · resets in \(UsageWindow.countdown(left))"
+    }
+
+    /// "2 paired · 2 online".
+    public static func pairedLine(paired: Int, online: Int) -> String {
+        "\(paired) paired · \(online) online"
+    }
+}

@@ -40,6 +40,8 @@ struct WorkspacesTab: View {
     @Environment(AppModel.self) private var model
     @Environment(WindowState.self) private var window: WindowState?
     @Environment(\.stackPush) private var stackPush
+    /// A phone's tabs put New Workspace under the thumb instead.
+    @Environment(\.newWorkspaceInBar) private var newWorkspaceInBar
     /// Shared with the iPad sidebar's Chats tab, so one search follows
     /// the person across both.
     @Binding var query: String
@@ -90,10 +92,13 @@ struct WorkspacesTab: View {
                     }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                    .disabled(!summary.hasMachines)
+            if newWorkspaceInBar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
+                        .disabled(!summary.hasMachines)
+                }
             }
+            AccountToolbarItem()
         }
     }
 

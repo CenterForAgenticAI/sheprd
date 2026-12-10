@@ -381,6 +381,24 @@ fn auth_reaches_only_clients_that_opt_in_or_meet_revision() {
 }
 
 #[test]
+fn an_outline_goes_only_to_a_client_that_reads_it() {
+    let outline = || ServerMessage::Outline {
+        id: sheprd_chat_protocol::CommandId::random(),
+        turns: Vec::new(),
+        gap: None,
+    };
+    assert_eq!(
+        Downgrade::new(12, true, true, true).message(outline()),
+        None
+    );
+    assert!(
+        Downgrade::new(13, false, false, false)
+            .message(outline())
+            .is_some()
+    );
+}
+
+#[test]
 fn a_client_before_viewed_never_learns_of_pull_requests_only_read() {
     use sheprd_chat_protocol::PullRequestAction::{Merged, Viewed};
     let pull = |number, actions: &[_]| PullRequest::new("o/r", number, actions.to_vec()).unwrap();

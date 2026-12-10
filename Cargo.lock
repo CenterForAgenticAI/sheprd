@@ -11477,6 +11477,7 @@ dependencies = [
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-library",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-t3",
@@ -11810,6 +11811,7 @@ dependencies = [
  "sheprd-github",
  "sheprd-greptile",
  "sheprd-i18n",
+ "sheprd-library",
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
@@ -11901,6 +11903,27 @@ dependencies = [
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
  "winresource",
+]
+
+[[package]]
+name = "sheprd-library"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "image",
+ "pulldown-cmark",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "sheprd-chat-protocol",
+ "sheprd-client",
+ "sheprd-memory",
+ "sheprd-traces",
+ "tempfile",
+ "thiserror 2.0.21",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -12201,6 +12224,7 @@ dependencies = [
  "sheprd-core-client",
  "sheprd-credentials",
  "sheprd-github",
+ "sheprd-library",
  "sheprd-relay",
  "sheprd-relay-agent",
  "sheprd-session",

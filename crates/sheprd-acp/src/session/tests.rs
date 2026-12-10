@@ -32,6 +32,7 @@ mod history_pagination;
 mod hook_steering;
 mod kept;
 mod known;
+mod library;
 mod linked_pictures;
 mod media;
 mod muse;

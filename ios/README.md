@@ -15,6 +15,13 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub. The avatar at
+  the top right of each opens the account sheet: at half height it shows your
+  computers, Mark All Read, Reconnect, Speak Results, Appearance, and the plan
+  limits closest to running out; scrolling up raises it into every setting.
+  The avatar is your GitHub picture, and its dot is green when every computer
+  is connected, gray while one connects, and orange when one needs a look. New
+  Workspace sits at the bottom right. iPad keeps Settings as a sidebar tab.
 - In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
@@ -135,6 +142,9 @@ and nothing goes through your phone.
    - `-homeSearch TEXT` types into Home's search, and `-pullRequestSearch TEXT`
      into the Pull Requests tab's. With `-gitHubDemo signedIn`,
      `-gitHubDemoLoading N` holds the Pull Requests tab loading N seconds.
+   - `-openLibrary all|media|mockup|file|link` opens the Library on that
+     kind; with `-demo YES` it lists the demo's. `-homeSearching YES` focuses
+     Home's search, which shows the Library's kinds before anything is typed.
    - `-homeJump N` scrolls Home to the bottom, then jumps to section N as
      its edge index does; `-homeJumpRow YES` jumps to that section's first
      row, as its first dot does, and `-homeJumpSweep YES` first crosses every

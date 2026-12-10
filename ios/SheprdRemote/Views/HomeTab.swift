@@ -9,6 +9,8 @@ struct HomeTab: View {
     @AppStorage(HomeRow.sortKey) private var sort = AgentSort.priority
     @Binding var pairing: Bool
     @State private var query = ""
+    /// The search field is in use, with or without words in it.
+    @State private var searching = false
     /// Lists only agents with a reply no one read.
     @AppStorage("homeUnreadOnly") private var unreadOnly = false
     /// What the list shows, as the toolbar needs it, changed only when it
@@ -21,53 +23,55 @@ struct HomeTab: View {
         Group {
             // With no search field, a search left from before the last
             // computer went must not hide the offer to pair.
-            if query.isEmpty || !model.hasComputers {
+            if query.isEmpty, searching, model.hasComputers {
+                LibraryFind()
+            } else if query.isEmpty || !model.hasComputers {
                 chats
             } else {
                 SearchResults(query: query, workspacesAsRoutes: true)
             }
         }
-        .searchable($query, when: model.hasComputers)
+        .searchable($query, presented: $searching, when: model.hasComputers)
         .onChange(of: model.hasComputers) { _, has in
-            if !has { query = "" }
+            if !has {
+                query = ""
+                searching = false
+            }
         }
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { window?.home = true }
         .onDisappear { window?.home = false }
         #if DEBUG
-        .task { if let text = UserDefaults.standard.string(forKey: "homeSearch") { query = text } }
+        .task {
+            if let text = UserDefaults.standard.string(forKey: "homeSearch") { query = text }
+            if UserDefaults.standard.bool(forKey: "homeSearching") { searching = true }
+        }
         #endif
         .toolbar { if model.hasComputers { toolbar(summary.sectionKeys, unread: unread) } }
     }
 
     @ToolbarContentBuilder
     private func toolbar(_ shown: [String], unread: [PaneKey]) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) { AgentSortMenu(sort: $sort) }
+        // Folding every section is in the sort menu, so the bar keeps room
+        // for the avatar even at large text sizes.
+        ToolbarItem(placement: .topBarLeading) {
+            AgentSortMenu(sort: $sort, folding: query.isEmpty && shown.count > 1 ? AgentSortMenu.Folding(
+                folded: model.collapsed.home.allCollapsed(shown),
+                toggle: { withAnimation(.snappy) { model.collapsed.home.toggleAll(shown) } }
+            ) : nil)
+        }
         ToolbarItem(placement: .topBarLeading) { AgentFilterMenu() }
         if query.isEmpty, !unread.isEmpty || unreadOnly {
             ToolbarItem(placement: .topBarLeading) {
                 UnreadMenu(unread: unread, only: $unreadOnly)
             }
         }
-        if query.isEmpty, shown.count > 1 {
-            ToolbarItem(placement: .topBarTrailing) {
-                let folded = model.collapsed.home.allCollapsed(shown)
-                Button(
-                    folded ? "Expand All" : "Collapse All",
-                    systemImage: folded ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
-                ) {
-                    withAnimation(.snappy) { model.collapsed.home.toggleAll(shown) }
-                }
-            }
-        }
         ToolbarItem(placement: .topBarTrailing) {
             Button("Talk to Sheprd", systemImage: "waveform") { model.talk() }
                 .disabled(!summary.hasMachines)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                .disabled(!summary.hasMachines)
-        }
+        // New Workspace comes from `RootView`.
+        AccountToolbarItem()
     }
 
     /// Home's sections in `sort`'s order, with the unread agents' panes

@@ -64,6 +64,10 @@ automations-sample-security-check-name = Security check with worktree findings
 automations-sample-security-check-category = Security
 automations-sample-security-check-schedule = from a space or chat
 automations-sample-security-check-description = Runs on a selected space (or from any chat in the worktree). Displays a progress bar in the worktree's ACP right pane while opening a Claude chat tab that audits the branch for security issues and publishes findings to the shared worktree rail panel.
+automations-sample-local-review-name = Local review on every commit
+automations-sample-local-review-category = Review
+automations-sample-local-review-schedule = on every commit
+automations-sample-local-review-description = Watches every open space of the repository. When a commit settles for 90 seconds, a read-only reviewer chat (one per space, reused for every commit, unable to run commands or edit files) reviews what changed since the last review, then publishes a Review panel to the worktree's right pane: findings by severity with a Fix button that drafts the fix into the chat you click from, or a Clean result. Change REVIEWER to pick the agent and WHEN to review on push instead.
 automations-enable = Enable automations
 # $version is sheprd-automate's version, such as 0.4.2.
 automations-update-to = Update to { $version }

@@ -38,8 +38,11 @@ const WORKTREE_RAIL_PANELS: u32 = 11;
 /// reads that as an action it does not know, and so a pull request the
 /// agent only read as one it works on, which an automation may then run for.
 const VIEWED: u32 = 12;
+/// The revision that added the conversation's outline: `Command::LoadOutline`
+/// and `ServerMessage::Outline`.
+const OUTLINE: u32 = 13;
 /// The revision that added entry-level delta snapshots (`ServerMessage::DeltaSnapshot`).
-const DELTA_SNAPSHOT: u32 = 13;
+const DELTA_SNAPSHOT: u32 = 14;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -70,7 +73,7 @@ impl Downgrade {
         self.revision >= REVISION
     }
 
-    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 13+).
+    /// Whether the client decodes `ServerMessage::DeltaSnapshot` (revision 14+).
     pub(crate) fn supports_delta(&self) -> bool {
         self.revision >= DELTA_SNAPSHOT
     }
@@ -150,6 +153,7 @@ impl Downgrade {
             }
             ServerMessage::DeltaSnapshot(_) if self.revision < DELTA_SNAPSHOT => None,
             ServerMessage::History { .. } if self.revision < HISTORY => None,
+            ServerMessage::Outline { .. } if self.revision < OUTLINE => None,
             message => Some(message),
         }
     }

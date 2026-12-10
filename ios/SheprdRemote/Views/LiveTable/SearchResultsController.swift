@@ -19,6 +19,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
     struct Actions {
         var openWorkspace: (WorkspaceKey) -> Void = { _ in }
         var openRoute: (Route) -> Void = { _ in }
+        var openLibrary: (LibraryOpening) -> Void = { _ in }
     }
 
     enum RowKind {
@@ -26,6 +27,9 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         case chat(HomeRowContent)
         case message(MessageHit, query: String)
         case terminal(title: String, route: Route)
+        case library(LibraryEntry)
+        /// Everything the Library finds for the query.
+        case wholeLibrary(query: String)
     }
 
     private struct SectionModel: Equatable {
@@ -46,6 +50,9 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
     private var searching = false
     private var searchTask: Task<Void, Never>?
     private var messageSearchDone = false
+    private var library: [LibraryEntry] = []
+    private var librarySearch: Task<Void, Never>?
+    private var librarySearchDone = false
 
     private var sections: [SectionModel] = []
     private var rowsByID: [String: RowKind] = [:]
@@ -56,6 +63,9 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
 
     private static let messageCellID = "SearchMessage"
     private static let terminalCellID = "SearchTerminal"
+    private static let libraryCellID = "SearchLibrary"
+    /// Items listed here; the Library itself has the rest.
+    private static let libraryShown = 5
 
     init(model: AppModel) {
         self.model = model
@@ -80,6 +90,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         table.register(HomeRowCell.self, forCellReuseIdentifier: HomeRowCell.reuseID)
         table.register(UITableViewCell.self, forCellReuseIdentifier: Self.messageCellID)
         table.register(UITableViewCell.self, forCellReuseIdentifier: Self.terminalCellID)
+        table.register(UITableViewCell.self, forCellReuseIdentifier: Self.libraryCellID)
 
         let source = TitledSearchDataSource(tableView: table) { [unowned self] table, indexPath, id in
             makeCell(table, indexPath, id)
@@ -124,6 +135,9 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         if !query.isEmpty, !messageSearchDone, searchTask == nil {
             startMessageSearch(for: query)
         }
+        if !query.isEmpty, !librarySearchDone, librarySearch == nil {
+            startLibrarySearch(for: query)
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -131,6 +145,8 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         follower.pause()
         searchTask?.cancel()
         searchTask = nil
+        librarySearch?.cancel()
+        librarySearch = nil
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -145,12 +161,17 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         messageSearchDone = next.isEmpty
         searchTask?.cancel()
         searchTask = nil
+        library = []
+        librarySearchDone = next.isEmpty
+        librarySearch?.cancel()
+        librarySearch = nil
         if next.isEmpty {
             searching = false
             follower.changed()
             return
         }
         startMessageSearch(for: next)
+        startLibrarySearch(for: next)
     }
 
     private func startMessageSearch(for q: String) {
@@ -165,6 +186,19 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             self.searching = false
             self.messageSearchDone = true
             self.searchTask = nil
+            self.follower.changed()
+        }
+    }
+
+    private func startLibrarySearch(for q: String) {
+        librarySearch?.cancel()
+        let fleet = model.fleet
+        librarySearch = Task { @MainActor [weak self] in
+            let found = await fleet.searchLibrary(q, limit: Self.libraryShown)
+            guard !Task.isCancelled, let self, self.query == q else { return }
+            self.library = found
+            self.librarySearchDone = true
+            self.librarySearch = nil
             self.follower.changed()
         }
     }
@@ -286,11 +320,25 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             }
         }
 
+        if !library.isEmpty {
+            var ids: [String] = []
+            for entry in library {
+                let id = "s/lib/\(entry.id)"
+                ids.append(id)
+                nextRows[id] = .library(entry)
+            }
+            let all = "s/lib/all"
+            ids.append(all)
+            nextRows[all] = .wholeLibrary(query: query)
+            nextUnseparated.insert(all)
+            nextSections.append(SectionModel(id: "library", title: "Library", rows: ids))
+        }
+
         sections = nextSections
         rowsByID = nextRows
         unseparated = nextUnseparated
 
-        let isEmpty = sections.isEmpty && !searching
+        let isEmpty = sections.isEmpty && !searching && librarySearchDone
         if lastEmpty != isEmpty {
             lastEmpty = isEmpty
             onEmptyChanged?(isEmpty)
@@ -342,6 +390,24 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             cell.contentConfiguration = config
             cell.accessoryType = .disclosureIndicator
             return cell
+        case let .library(entry):
+            let cell = table.dequeueReusableCell(withIdentifier: Self.libraryCellID, for: indexPath)
+            let opened = Binding<LibraryOpening?>(get: { nil }, set: { [weak self] opening in
+                if let opening { self?.actions.openLibrary(opening) }
+            })
+            cell.contentConfiguration = UIHostingConfiguration {
+                LibraryRowButton(entry: entry, among: library, opened: opened).id(entry.id).environment(model)
+            }
+            cell.accessoryType = .none
+            return cell
+        case .wholeLibrary:
+            let cell = table.dequeueReusableCell(withIdentifier: Self.terminalCellID, for: indexPath)
+            var config = cell.defaultContentConfiguration()
+            config.text = String(localized: "See All in Library")
+            config.image = UIImage(systemName: "photo.on.rectangle.angled")
+            cell.contentConfiguration = config
+            cell.accessoryType = .disclosureIndicator
+            return cell
         }
     }
 
@@ -356,9 +422,9 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             let margins = table.layoutMargins
             let w = max(table.bounds.width - margins.left - margins.right, 280)
             return content.layout(chatStyle, width: w, leading: RowGeometry.inset, trailing: RowGeometry.inset).height
-        case .terminal:
+        case .terminal, .wholeLibrary:
             return 44
-        case .message:
+        case .message, .library:
             return UITableView.automaticDimension
         }
     }
@@ -367,6 +433,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         guard let id = dataSource?.itemIdentifier(for: indexPath), let row = rowsByID[id] else { return 56 }
         switch row {
         case .message: return 74
+        case .library: return 88
         default: return self.tableView(tableView, heightForRowAt: indexPath)
         }
     }
@@ -383,6 +450,10 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             actions.openRoute(.chat(hit.item.key, title: hit.item.chat.title))
         case let .terminal(_, route):
             actions.openRoute(route)
+        case let .library(entry):
+            actions.openLibrary(LibraryOpening(entry: entry, among: library))
+        case let .wholeLibrary(query):
+            actions.openRoute(.library(LibraryQuery(words: query)))
         }
     }
 

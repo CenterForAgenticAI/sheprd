@@ -17,6 +17,7 @@ mod schedule;
 mod view_sync;
 
 pub(crate) use connect::connect;
+pub(in crate::chat) use history::HISTORY_PAGE_LIMIT;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use room::{RowPreview, Seen};
@@ -117,6 +118,8 @@ pub(crate) struct ChatPane {
     pub(crate) list: ListState,
     list_history: super::session::HistoryState,
     list_keys: Vec<(EntryId, u64)>,
+    /// Where the pointer holds the scrollbar's thumb, from its top.
+    pub(crate) thumb_grab: f32,
     list_snapshots: u64,
     pub(crate) menu: Option<Menu>,
     /// The search field over a long menu while one is open, with the
@@ -150,6 +153,8 @@ pub(crate) struct ChatPane {
     retry_at: Option<Instant>,
     /// Whether the table of running sub-agents and shells is open.
     pub(crate) running: crate::motion::Toggle,
+    /// The prompt the view is paging back to ([`Self::seek`]).
+    seek: Option<EntryId>,
     pub(crate) selection: super::selection::Selection,
     /// What the composer's round button does; the poll keeps it current as
     /// the composer changes, since typing does not redraw the window.
@@ -296,6 +301,7 @@ impl ChatPane {
             error: None,
             expanded: HashSet::new(),
             failures: 0,
+            thumb_grab: 0.,
             generation: 0,
             glide,
             history: Default::default(),
@@ -322,6 +328,7 @@ impl ChatPane {
             read_only_focus: None,
             retry_at: None,
             running: Default::default(),
+            seek: None,
             selection: Default::default(),
             send: SendButton::Off,
             session: Session::default(),
@@ -508,6 +515,7 @@ impl ChatPane {
         } else {
             sheprd_chat_protocol::mux::Priority::Background
         });
+        self.check_seek();
         let caught_up = shown && std::mem::take(&mut self.view_stale);
         if caught_up {
             self.sync_view();
@@ -567,8 +575,14 @@ impl ChatPane {
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
-        if shown && self.should_auto_load_history() {
-            changed |= self.load_earlier_history();
+        if shown {
+            self.load_outline();
+            if changed || caught_up {
+                self.continue_seek();
+            }
+            if self.should_auto_load_history() {
+                changed |= self.load_earlier_history(HISTORY_PAGE_LIMIT);
+            }
         }
         let now_loading = self.loading_at(now);
         let loading_changed = self.loading_shown != now_loading;

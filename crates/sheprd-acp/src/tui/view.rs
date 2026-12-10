@@ -225,7 +225,7 @@ impl View {
                 self.cursor = Some(cursor);
                 self.invalidate(&change);
             }
-            ServerMessage::History { .. } => {}
+            ServerMessage::History { .. } | ServerMessage::Outline { .. } => {}
             ServerMessage::Ack { rejected, .. } => {
                 self.flash = rejected.map(|rejected: Rejection| rejected.to_string());
             }
