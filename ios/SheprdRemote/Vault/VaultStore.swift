@@ -105,6 +105,16 @@ final class VaultStore {
         return try vault.value(id, key: key)
     }
 
+    /// Opens one value to send it to `computer`, with one biometric prompt.
+    /// The value goes only to the caller's memory, for that delivery; it is
+    /// never written, logged, or kept here.
+    func openForDelivery(_ id: String, to computer: String) async throws -> VaultSecret {
+        guard let entry = vault.entry(id) else { throw VaultError.notFound }
+        let key = try await unlock(reason: String(localized: "Send \(entry.name) to \(computer)"), create: false)
+        // Read again after the prompt, in case the entry changed meanwhile.
+        return try vault.value(id, key: key)
+    }
+
     /// Deletes the vault file and its key, after an enrollment change or a
     /// file that cannot be read.
     func reset() async throws {

@@ -185,6 +185,8 @@ fun ChatScreen(
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
+    // The agent picked while this chat's agent answered, switched to once that turn ends.
+    val nextAgents by fleet.agentPicks.next.collectAsState()
     var showActivityPanel by remember { mutableStateOf(false) }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
@@ -194,6 +196,12 @@ fun ChatScreen(
     }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
+    // A link tapped in a reply, in prose or on an action button: a shared file opens its sheet.
+    val openChatLink: (String) -> Unit = { url ->
+        val shared = SharedFileLink.parse(url)
+        if (shared != null) activeSharedFile = shared
+        else openWebLink(context, url, settings.linkOpening)
+    }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
     // Kept per pane outside this screen, so leaving the chat or rotating keeps the message.
     val draftText = remember(key) { ChatDrafts.text(key) }
@@ -526,21 +534,19 @@ fun ChatScreen(
 
                                     is ChatListItem.Tools -> ToolStepsCard(row.tools)
 
-                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block) { url ->
-                                        val shared = SharedFileLink.parse(url)
-                                        if (shared != null) activeSharedFile = shared
-                                        else openWebLink(context, url, settings.linkOpening)
-                                    }
+                                    is ChatListItem.MarkdownRow -> MarkdownBlockItem(row.block, openChatLink)
 
-                                    is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks) { url ->
-                                        val shared = SharedFileLink.parse(url)
-                                        if (shared != null) activeSharedFile = shared
-                                        else openWebLink(context, url, settings.linkOpening)
-                                    }
+                                    is ChatListItem.BubbleRow -> BubbleEffectView(row.effect, row.blocks, openChatLink)
 
-                                    is ChatListItem.InteractionRow -> AgentInteractionCard(row.interaction) { reply ->
-                                        scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }
-                                    }
+                                    is ChatListItem.ButtonRow -> ActionButtonRow(row.buttons, openChatLink)
+
+                                    is ChatListItem.InteractionRow -> AgentInteractionCard(
+                                        interaction = row.interaction,
+                                        onQuickReply = { reply -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) } },
+                                        secretCard = { secret ->
+                                            SecretRequestCard(fleet, key, row.id, row.interaction, secret, activity, settings.requireBiometricLock)
+                                        },
+                                    )
 
                                     is ChatListItem.ReplayEffectRow -> {
                                         TextButton(onClick = { activeScreenEffect = row.effect }) {
@@ -658,19 +664,19 @@ fun ChatScreen(
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     val shownNext = nextStep?.takeUnless { sending }
                     if (shownNext != null) {
-                        NextStepPill(
-                            text = shownNext.text,
-                            onSend = {
+                        NextStepSuggestions(
+                            suggestions = shownNext.suggestions,
+                            onSend = { text ->
                                 if (settings.haptics) {
                                     view.performHapticFeedback(
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
                                         else HapticFeedbackConstants.VIRTUAL_KEY,
                                     )
                                 }
-                                submit(shownNext.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                                submit(text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
                             },
-                            onEdit = {
-                                draft = shownNext.text
+                            onEdit = { text ->
+                                draft = text
                                 composerFocus.requestFocus()
                                 keyboard?.show()
                             },
@@ -725,6 +731,8 @@ fun ChatScreen(
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
+            nextAgent = nextAgents[key]?.waiting(transcript),
+            onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },
         )
     }
 
@@ -734,6 +742,7 @@ fun ChatScreen(
         }.collectAsState(initial = fleet.state.value.pullRequests)
         AgentActivitySheet(
             transcript = transcript,
+            branchPullRequest = workspace?.pullRequest?.url,
             pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
             onOpenPullRequest = { pull ->

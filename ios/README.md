@@ -15,6 +15,17 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- **Tabs and Settings on iPhone:** Home, Workspaces, and GitHub, and Search
+  apart at the bottom right: one search across your computers' workspaces,
+  chats, messages, and terminals, then pull requests and issues. The avatar at
+  the top right of each opens the account sheet: at half height it shows your
+  computers, Mark All Read, Reconnect, Speak Results, Appearance, and the plan
+  limits closest to running out; scrolling up raises it into every setting.
+  The avatar is your GitHub picture, and its dot is green when every computer
+  is connected, gray while one connects, and orange when one needs a look. New
+  Workspace sits in the bar above the tabs and folds into a + beside them as
+  you scroll down. iPad keeps Settings as a sidebar tab and searches in its
+  sidebar.
 - In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
@@ -132,9 +143,12 @@ and nothing goes through your phone.
      opens a chat, as tapping a Live Activity does.
    - `-openTerm PANE` opens a terminal; `-type TEXT` then types into it
      (a newline presses Enter).
-   - `-homeSearch TEXT` types into Home's search, and `-pullRequestSearch TEXT`
+   - `-tab search -search TEXT` types into the Search tab, and `-pullRequestSearch TEXT`
      into the Pull Requests tab's. With `-gitHubDemo signedIn`,
      `-gitHubDemoLoading N` holds the Pull Requests tab loading N seconds.
+   - `-openLibrary all|media|mockup|file|link` opens the Library on that
+     kind; with `-demo YES` it lists the demo's. `-tab search` shows the
+     Library's kinds before anything is typed.
    - `-homeJump N` scrolls Home to the bottom, then jumps to section N as
      its edge index does; `-homeJumpRow YES` jumps to that section's first
      row, as its first dot does, and `-homeJumpSweep YES` first crosses every
@@ -390,6 +404,15 @@ call with `FleetError.demo`, so nothing is sent; widgets, the badge, and
 Spotlight ignore them, and pairing a computer ends it. App Review uses it, as
 the app shows nothing without a computer. In the simulator, `-demo YES`
 starts it and `-demoChat PANE` opens one of its chats.
+
+### Ratings
+
+The app asks the App Store for its rating prompt when a regular user comes
+back to Home from a finished chat (`ReviewPrompt`, `ReviewAsker`). iOS decides
+whether it shows, at most three times a year, and never shows it in TestFlight,
+so the app does not ask there. Never put a question or a custom screen before
+it: App Review disallows them (guideline 5.6.1). Settings links to the review
+page and to a public GitHub form (`mobile_report.yml`).
 
 ## Pair
 

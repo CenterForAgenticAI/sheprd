@@ -21,6 +21,7 @@ mod hosts;
 mod indicators;
 mod kept;
 pub(crate) mod labels;
+pub(crate) mod library;
 mod load_history;
 mod log;
 mod nearby;
@@ -28,6 +29,7 @@ mod origins;
 mod pace;
 pub(crate) mod prompt;
 mod read;
+mod recent_workspace;
 mod relay;
 mod render;
 mod share;
@@ -43,6 +45,7 @@ mod update;
 mod uploads;
 pub(crate) mod usage;
 mod usage_activity;
+mod vault;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -52,6 +55,7 @@ pub(crate) use indicators::{Indicators, Look};
 pub(crate) use log::report_limit;
 pub(crate) use origins::Origins;
 pub(crate) use pace::Typed;
+pub(crate) use recent_workspace::RecentWorkspaces;
 pub(crate) use render::{Folders, now_ms};
 pub(crate) use shortcuts::Shortcuts;
 pub(crate) use stream::Connected;
@@ -113,6 +117,8 @@ pub(crate) struct State {
     /// This computer's favorite agents, which its phones and desktops share.
     pub(crate) favorites: Favorites,
     pub(crate) labels: labels::Labels,
+    /// The library of what chats sent (`sheprd_library`).
+    pub(crate) library: Option<std::path::PathBuf>,
     pub(crate) fingerprint: String,
     /// The fleet, when its key could be read or made.
     pub(crate) fleet: Option<Arc<crate::fleet::Fleet>>,
@@ -168,6 +174,8 @@ pub(crate) struct State {
     /// Host-side read-only session sharing coordinator; starts no routes until
     /// the owner confirms creating a share.
     pub(crate) sharing: Option<Arc<crate::sharing::service::Service>>,
+    /// What the last workspace a phone made here was made with.
+    pub(crate) recent_workspace: RecentWorkspaces,
     /// This computer's text shortcuts, which its phones and desktops share.
     pub(crate) shortcuts: Shortcuts,
     /// This computer's tags, which its phones and desktops share.
@@ -179,6 +187,8 @@ pub(crate) struct State {
     pub(crate) uploads: Uploads,
     /// Connected LLM providers and plan usage snapshots for phones.
     pub(crate) usage: usage::Store,
+    /// Agents' secret requests, and what phones answered them with.
+    pub(crate) vault: crate::vault::Vault,
 }
 
 impl State {
@@ -387,9 +397,14 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/read", post(read::post))
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
+        .route("/api/v2/library", get(library::list))
+        .route("/api/v2/library/purge", post(library::purge))
+        .route("/api/v2/library/{id}/file", get(library::file))
+        .route("/api/v2/library/{id}/thumb", get(library::thumb))
         .route("/api/v2/live", get(crate::native::live))
         .route("/api/v2/load/history", get(load_history::get))
         .route("/api/v2/new", get(crate::native::new_options))
+        .route("/api/v2/new/recent", put(recent_workspace::put))
         .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))
         .route("/api/v2/search", get(crate::native::search))
@@ -412,6 +427,16 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/usage", get(usage::get))
         .route("/api/v2/usage/activity", get(usage_activity::get))
         .route("/api/v2/usage/refresh", post(usage::refresh))
+        .route(
+            "/api/v2/vault/deliver",
+            post(vault::deliver).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
+        )
+        .route("/api/v2/vault/held", get(vault::held))
+        .route(
+            "/api/v2/vault/remove",
+            post(vault::remove).layer(DefaultBodyLimit::max(crate::control::vault::MAX_BODY)),
+        )
+        .route("/api/v2/vault/requests", get(vault::requests))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
@@ -658,6 +683,8 @@ pub(crate) enum ApiError {
     Hub(#[from] crate::hub::Error),
     #[error("{0}")]
     Invalid(&'static str),
+    #[error(transparent)]
+    Library(#[from] library::Error),
     #[error("notifications are not available")]
     NoPush,
     #[error("not found")]
@@ -682,6 +709,8 @@ pub(crate) enum ApiError {
     Upload(#[from] uploads::Error),
     #[error(transparent)]
     UsageActivity(#[from] usage_activity::Error),
+    #[error(transparent)]
+    Vault(#[from] crate::vault::Error),
     // keep-sorted end
 }
 
@@ -693,6 +722,7 @@ impl IntoResponse for ApiError {
             Self::Agents(error) => error.status(),
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
+            Self::Library(error) => error.status(),
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
@@ -739,7 +769,7 @@ impl IntoResponse for ApiError {
             Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
             Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
             Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::App(_) | Self::Upload(uploads::Error::Write(_)) => {
+            Self::App(_) | Self::Upload(uploads::Error::Write(_)) | Self::Vault(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
             Self::Auth(_) | Self::Folder | Self::Invalid(_) | Self::Push(_) | Self::Upload(_) => {

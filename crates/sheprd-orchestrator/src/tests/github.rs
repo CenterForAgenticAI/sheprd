@@ -92,3 +92,48 @@ fn a_response_without_the_connection_is_a_typed_error() {
         Err(Error::Output { .. })
     ));
 }
+
+#[test]
+fn an_issues_assignees_are_kept_and_matched_by_login() {
+    let issue: IssueNode = serde_json::from_value(json!({
+        "number": 2289, "title": "Universal buttons", "body": null, "state": "OPEN",
+        "url": "https://github.com/sheprd-labs/sheprd/issues/2289",
+        "createdAt": "2026-10-07T00:00:00Z", "updatedAt": "2026-10-08T00:00:00Z",
+        "author": null, "assignees": {"nodes": [{"login": "penso"}, {"login": "ada"}]},
+        "labels": {"nodes": [{"name": "hp:P0"}]}, "comments": {"totalCount": 0}
+    }))
+    .unwrap();
+    let item = issue.into_item(&github());
+    assert_eq!(item.assignee.as_deref(), Some("penso, ada"));
+    assert!(item.assigned_to("Penso") && item.assigned_to("ada"));
+    assert!(!item.assigned_to("pens"));
+    assert_eq!(item.urgency(), Some(0));
+    // Pull requests are listed without assignees.
+    let pull = serde_json::from_value::<PullRequestNode>(node("OPEN", false)).unwrap();
+    assert_eq!(pull.into_item(&github()).assignee, None);
+}
+
+#[test]
+fn priority_labels_rank_an_item_and_a_beads_own_priority_wins() {
+    use crate::model::label_priority;
+    for (label, priority) in [
+        ("hp:P0", Some(0)),
+        ("P2-medium", Some(2)),
+        ("P0-critical", Some(0)),
+        ("priority/p1", Some(1)),
+        ("priority: P3", Some(3)),
+        ("P1", Some(1)),
+        ("P2P", None),
+        ("Perf", None),
+        ("hp:imported", None),
+        ("p", None),
+        ("P123", None),
+    ] {
+        assert_eq!(label_priority(label), priority, "{label}");
+    }
+    let mut issue = item(&github(), "1", "Ranked");
+    issue.labels = vec!["P2-medium".into(), "hp:P1".into(), "ui".into()];
+    assert_eq!(issue.urgency(), Some(1), "the most urgent label");
+    issue.priority = Some(3);
+    assert_eq!(issue.urgency(), Some(3), "a bead's own priority");
+}

@@ -225,6 +225,8 @@ lists every one.
 | `RELAY_TOTAL_BANDWIDTH` | 0 (unlimited) |
 | `RELAY_IDLE_TIMEOUT` | 5m |
 | `RELAY_MAX_SESSION_DURATION` | 24h |
+| `RELAY_MAX_STATIC_SHARE_DURATION` | `1h` on public relays (no listen token), `24h` on private relays (listen token set); `off` disables static snapshots; ceiling `7d` |
+| `RELAY_MAX_STATIC_SHARE_BYTES` | `64MiB` (total in-memory budget for encrypted static snapshots; ceiling `1GiB`) |
 | `RELAY_LISTEN_TOKEN` | unset: any computer may listen; droplets from `create-droplet.sh` or sheprd.org/relay get their own |
 
 ## Who may use it

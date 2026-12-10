@@ -129,6 +129,35 @@ can see it, and those sites keep their copy after the share ends.
 - If the relay cannot hold the card, the link has none; `ShareSummary.card` says
   what the link shows, and the dialog tells the owner.
 
+### Static session snapshots
+
+An owner who wants a shared link to stay readable after their computer sleeps or
+shuts down may choose **Snapshot** mode in the share dialog.
+
+- The host builds a read-only `StaticSnapshot` (`sheprd_chat_protocol::sharing::snapshot`)
+  through the same strict allowlist projection (`User`, `Agent`, and opt-in `Tool`
+  text only; no thoughts, paths, diffs, images, terminal handles, or internal
+  metadata), bounded to 1,024 entries and 1 MiB.
+- The host seals the snapshot JSON with `sheprd_tunnel::sealed` using a fresh
+  random 32-byte secret, derives the 16-byte snapshot id from that secret, and
+  uploads the ciphertext (plus an optional PNG preview card) to the selected
+  relay over QUIC (`0x03` `PublishStatic`) along with the SHA-256 hash of an
+  independent 32-byte `delete_token`.
+- The link uses the `#s.` fragment prefix (`https://HOST/share/[CARD_ID]#s.SECRET`).
+  The browser viewer strips the fragment immediately, derives the snapshot id in
+  WASM, fetches `GET /v1/snapshot/{id}` from its own origin, decrypts and
+  validates the snapshot against the landing origin and expiry, and clears the
+  DOM when the snapshot expires.
+- The relay enforces `--max-static-share-duration` (default `1h` on public
+  relays without a listen token, `24h` on private relays with a listen token,
+  `off` to disable, ceiling `7d`), per-IP/block quotas, and a bounded in-memory
+  store (`--max-static-share-bytes`, default 64 MiB), sweeping expired entries
+  every 60 seconds and keeping nothing on disk.
+- The host persists only non-secret metadata and `delete_token` in a `0600`
+  `static-shares.json` file (never the link secret or transcript) so the owner
+  can delete a snapshot early via QUIC (`0x04` `DeleteStatic`) even across
+  daemon restarts.
+
 `sharing::link::decode` takes a relay from the recipient's trusted configuration
 and checks the landing URL and embedded relay against it before returning
 credentials. Parsing performs no network access. An anonymous link is a bearer

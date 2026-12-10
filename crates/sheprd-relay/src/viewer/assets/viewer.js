@@ -11,13 +11,19 @@
     connecting: ["Connecting", "Connecting to the host", "Opening an end-to-end encrypted WebSocket tunnel."],
     reconnecting: ["Reconnecting", "Reconnecting to the host", "Waiting for the shared session to resume."],
     live: ["Live", "", ""],
+    snapshot: ["Snapshot", "", ""],
     offline: ["Unavailable", "Host offline or link revoked", "Ask the owner to check the host and invitation."],
+    snapshot_gone: ["Unavailable", "Snapshot unavailable", "This snapshot has expired or was removed by the owner."],
     withdrawn: ["Unavailable", "Access ended", "The owner may have revoked the link or gone offline."],
     expired: ["Expired", "This invitation has expired", "Ask the owner for a new link."],
     ended: ["Ended", "Session ended", "The shared conversation has finished."],
     invalid: ["Unavailable", "Invitation unavailable", "Open the complete invitation link from the owner."],
     version: ["Unsupported", "Unsupported version", "This relay needs a viewer compatible with the invitation."]
   };
+
+  function looksStatic(text) {
+    return typeof text === "string" && text.startsWith("s.") && text.length === 45;
+  }
 
   const TOOL_LABELS = {
     read: "Read",
@@ -701,6 +707,11 @@
       return min < 5 && rem ? `In ${min}m ${rem}s` : `In ${min} min`;
     }
     const hrs = Math.floor(min / 60);
+    if (hrs >= 24) {
+      const days = Math.floor(hrs / 24);
+      const remHrs = hrs % 24;
+      return remHrs ? `In ${days}d ${remHrs}h` : `In ${days}d`;
+    }
     const remMin = min % 60;
     return remMin ? `In ${hrs}h ${remMin}m` : `In ${hrs}h`;
   }
@@ -715,6 +726,8 @@
     let expiryTimer = null;
     let countdownTimer = null;
     let expiryMs = null;
+    let createdMs = null;
+    let isStatic = false;
     let currentState = "join";
     let pinnedToBottom = true;
     let lastAgent = "";
@@ -805,7 +818,12 @@
       jumpText.textContent = "Jump to latest";
     }
     scroller.addEventListener("scroll", () => {
-      if (currentState !== "live" && currentState !== "ended" && currentState !== "reconnecting") {
+      if (
+        currentState !== "live" &&
+        currentState !== "snapshot" &&
+        currentState !== "ended" &&
+        currentState !== "reconnecting"
+      ) {
         jumpBtn.hidden = true;
         return;
       }
@@ -884,6 +902,11 @@
         wsDot.className = "relative inline-flex rounded-full h-2 w-2 bg-green";
         wsLabel.textContent = "Live updates";
         streamStatus.textContent = "WebSocket · Live";
+      } else if (name === "snapshot") {
+        wsPing.hidden = true;
+        wsDot.className = "relative inline-flex rounded-full h-2 w-2 bg-accent";
+        wsLabel.textContent = "Static snapshot";
+        streamStatus.textContent = "Static copy · Offline capable";
       } else if (name === "reconnecting") {
         wsPing.hidden = false;
         wsPing.className = "live-ping absolute inline-flex h-full w-full rounded-full bg-yellow opacity-75";
@@ -896,9 +919,9 @@
         wsLabel.textContent = "Session ended";
         streamStatus.textContent = "WebSocket · Session ended";
       } else if (name === "connecting") {
-        streamStatus.textContent = "WebSocket · Connecting";
+        streamStatus.textContent = isStatic ? "Static copy · Loading" : "WebSocket · Connecting";
       } else if (name === "join") {
-        streamStatus.textContent = "WebSocket · Standby";
+        streamStatus.textContent = isStatic ? "Static copy · Ready" : "WebSocket · Standby";
       } else {
         streamStatus.textContent = "Disconnected";
       }
@@ -947,17 +970,29 @@
     function state(name) {
       currentState = name;
       document.body.dataset.state = name;
-      const [badgeLabel, titleText, detailText] = STATES[name];
+      let [badgeLabel, titleText, detailText] = STATES[name];
+      if (isStatic && name === "join") {
+        badgeLabel = "Snapshot";
+        titleText = "Open this snapshot?";
+        detailText = "A saved, read-only copy of an agent conversation. Encrypted end-to-end; the owner's computer does not need to be online.";
+      } else if (isStatic && name === "connecting") {
+        badgeLabel = "Opening";
+        titleText = "Opening snapshot";
+        detailText = "Fetching and decrypting the saved conversation.";
+      }
       byId("badge").textContent = badgeLabel;
       byId("title").textContent = titleText;
       byId("detail").textContent = detailText;
       byId("notice-icon").replaceChildren(noticeIconFor(name));
       byId("join").hidden = name !== "join";
+      byId("join").textContent = isStatic ? "Open snapshot" : "Join session";
       byId("join-chips").hidden = name !== "join";
+      byId("join-mode-chip").textContent = isStatic ? "Static snapshot" : "Live updates";
 
       const hasTranscript = rendered.size > 0;
       const showTranscript =
         name === "live" ||
+        name === "snapshot" ||
         ((name === "reconnecting" || name === "ended") && hasTranscript);
 
       byId("notice").hidden = showTranscript;
@@ -966,33 +1001,47 @@
       byId("readonly-footer").hidden = !showTranscript;
 
       byId("scope-text").textContent =
-        name === "reconnecting"
-          ? "Reconnecting to host… Existing messages stay visible while re-establishing encryption."
-          : name === "ended"
-            ? "Session ended · The shared conversation has finished."
-            : "Private link · Only this conversation is shared";
+        name === "snapshot"
+          ? "Static snapshot · Saved copy of this conversation · No live updates"
+          : name === "reconnecting"
+            ? "Reconnecting to host… Existing messages stay visible while re-establishing encryption."
+            : name === "ended"
+              ? "Session ended · The shared conversation has finished."
+              : "Private link · Only this conversation is shared";
 
       byId("footer-note").textContent =
-        name === "ended"
-          ? "This shared session has ended · Read-only snapshot"
-          : "View-only access · Agent stays on the owner's machine";
+        name === "snapshot"
+          ? createdMs
+            ? `View-only snapshot · Captured ${new Date(createdMs).toLocaleString()}`
+            : "View-only snapshot · Saved conversation"
+          : name === "ended"
+            ? "This shared session has ended · Read-only snapshot"
+            : "View-only access · Agent stays on the owner's machine";
+
+      byId("about-text").textContent = isStatic
+        ? "A saved, read-only snapshot of an agent conversation. It stays available until it expires without needing the owner's machine online."
+        : "Follow the conversation live as it happens. The agent, files, and terminals remain on the owner's machine.";
 
       byId("connection").textContent =
-        name === "live"
-          ? "Encrypted"
-          : name === "join"
-            ? "Waiting to join"
-            : badgeLabel;
+        name === "snapshot"
+          ? "Encrypted snapshot"
+          : name === "live"
+            ? "Encrypted"
+            : name === "join"
+              ? isStatic
+                ? "Ready to open"
+                : "Waiting to join"
+              : badgeLabel;
 
       updateWsChrome(name);
 
       // Immediately purge any transcript data on terminal revocation/expiry/error states.
-      if (!["live", "reconnecting", "ended"].includes(name)) {
+      if (!["live", "snapshot", "reconnecting", "ended"].includes(name)) {
         clearConversation();
         lastAgent = "";
         updateAgentChrome("", "");
       }
-      if (["withdrawn", "offline", "invalid", "version"].includes(name)) {
+      if (["withdrawn", "offline", "snapshot_gone", "invalid", "version"].includes(name)) {
         byId("expiry").textContent = name === "withdrawn" ? "Revoked" : "Unavailable";
         byId("expiry-exact").hidden = true;
       } else if (name === "expired") {
@@ -1001,11 +1050,13 @@
       if (name !== "live") {
         byId("working-row").hidden = true;
       }
-      // Keep the worker and expiry timer active while ended messages remain
-      // visible so link expiry or owner revocation still purges them immediately.
-      if (!["join", "connecting", "live", "reconnecting", "ended"].includes(name)) {
+      // Keep the expiry timer active while ended or static messages remain
+      // visible so link expiry still purges them immediately.
+      if (!["join", "connecting", "live", "snapshot", "reconnecting", "ended"].includes(name)) {
         stopWorker();
         clearTimers();
+      } else if (name === "snapshot") {
+        stopWorker();
       }
     }
 
@@ -1195,6 +1246,18 @@
       const wrap = byId("history-wrap");
       const label = byId("history");
       const more = byId("history-more");
+      if (currentState === "snapshot") {
+        const text = !count
+          ? "No shared messages in this snapshot"
+          : truncated
+            ? "Showing the newest shared messages that fit this snapshot"
+            : "";
+        wrap.hidden = text === "";
+        label.hidden = text === "";
+        label.textContent = text;
+        more.hidden = true;
+        return;
+      }
       const canPage =
         pages && !olderFull && historyMore !== false && (truncated || older.length > 0);
       let text = "";
@@ -1380,6 +1443,8 @@
       worker = new Worker("worker.js", { type: "module" });
       worker.onerror = () => state("invalid");
       worker.onmessage = ({ data }) => {
+        if (data.created) createdMs = data.created;
+        if (data.staticSnapshot) isStatic = true;
         if (data.expiry) setExpiry(data.expiry);
         if (data.pages !== undefined) {
           pages = data.pages === true;
@@ -1388,6 +1453,12 @@
         }
         if (data.page !== undefined) receivePage(data.page, data.epoch);
         if (data.transcript) {
+          if (data.state === "snapshot") {
+            state("snapshot");
+            render(data.transcript, data.epoch);
+            scroller.scrollTop = 0;
+            return;
+          }
           if (data.state === "live" && currentState !== "live") {
             state("live");
           }
@@ -1411,7 +1482,9 @@
       stopWorker();
       clearTimers();
       expiryMs = null;
-      byId("expiry").textContent = "Available after joining";
+      createdMs = null;
+      isStatic = looksStatic(fragment);
+      byId("expiry").textContent = isStatic ? "Available after opening" : "Available after joining";
       byId("expiry-exact").hidden = true;
       state(fragment && fragment.length + landing.length < 8192 ? "join" : "invalid");
     }

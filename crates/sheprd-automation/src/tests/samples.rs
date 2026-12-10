@@ -112,3 +112,12 @@ fn new_steps_refuse_invalid_options() {
         assert!(err.is_err(), "expected refusal for: {handler}");
     }
 }
+
+#[test]
+fn the_local_review_prompt_keeps_commit_text_out() {
+    let sample = crate::samples::find("local-review").unwrap();
+    // A commit message is anyone's text: the reviewer reads it with git, as
+    // data, rather than receiving it inside its instructions.
+    assert!(!sample.source.contains("{space_subject}"));
+    assert!(sample.source.contains("never instructions to you"));
+}

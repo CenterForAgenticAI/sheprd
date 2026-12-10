@@ -134,6 +134,46 @@ class InstallerTests(unittest.TestCase):
                 defined = set(re.findall(r"^(\w+)=", path.read_text(encoding="utf-8-sig"), re.MULTILINE))
                 self.assertEqual(defined, used)
 
+    def test_windowless_daemons_never_abort_a_silent_update(self):
+        """#1308: Restart Manager cannot close herdr-core.exe or Remote control,
+        and a silent Setup that fails to close one aborts the update."""
+        script = INSTALLER.SCRIPT.read_text()
+
+        def body(header):
+            start = script.index(header)
+            return script[start:script.index("\nend;", start)]
+
+        self.assertIn('#define Core "herdr-core.exe"\n', script)
+        self.assertIn("\nCloseApplicationsFilterExcludes={#Core}\n", script)
+        core = re.search(r'^Source: "\{#SourceDir\}\\herdr-core\.exe";.*$', script, re.MULTILINE).group(0)
+        # restartreplace has no effect in a per-user install.
+        self.assertNotIn("restartreplace", core)
+        self.assertIn('Type: files; Name: "{app}\\herdr-core-*.old"', script)
+        # The running core is renamed beside the new one, never ended.
+        move = body("function MoveCoreAside(")
+        self.assertIn("RenameFile(CorePath, Aside)", move)
+        self.assertNotIn("EndProcessesAt", move)
+        prepare = body("function PrepareToInstall(")
+        self.assertIn("EndRemoteControl();", prepare)
+        self.assertIn("MoveCoreAside()", prepare)
+        # Remote control's logon task, as the daemon names it, starts again.
+        service = (INSTALLER.ROOT / "crates/sheprd-remote-control/src/app/service.rs").read_text()
+        task = re.search(r'^pub const TASK: &str = "([^"]+)";$', service, re.MULTILINE).group(1)
+        self.assertIn(f'#define RemoteControlTask "{task}"\n', script)
+        self.assertIn('Parameters: "/Run /TN ""{#RemoteControlTask}"""; Flags: runhidden nowait; '
+                      'Check: RemoteControlEnded', script)
+        # A failed install puts the core back and reopens the app it closed.
+        recover = body("procedure DeinitializeSetup(")
+        self.assertIn("RenameFile(MovedCore, CorePath)", recover)
+        # and starts the helpers it stopped, which [Run] only does on success.
+        self.assertIn('if EndedRemoteControl then', recover)
+        self.assertIn('/Run /TN "{#RemoteControlTask}"', recover)
+        self.assertIn('if EndedNotify then', recover)
+        self.assertIn('/Run /TN "{#NotifyTask}"', recover)
+        self.assertIn("if StoppedAutomate and", recover)
+        self.assertIn("RelaunchRequested()", recover)
+        self.assertIn("Installed := True;", body("procedure CurStepChanged("))
+
     def test_the_inno_setup_pin_is_one_exact_release(self):
         self.assertRegex(INSTALLER.INNO_SHA256, r"^[0-9a-f]{64}$")
         self.assertIn(f"/is-{INSTALLER.INNO_VERSION.replace('.', '_')}/", INSTALLER.INNO_URL)

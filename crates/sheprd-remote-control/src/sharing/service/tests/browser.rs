@@ -89,9 +89,11 @@ async fn browser_share_fixture() {
                 Support {
                     invitations: scenario != "ended",
                     cards: scenario != "ended",
+                    static_max_secs: None,
                 },
                 &[],
                 Policy {
+                    mode: ShareMode::Live,
                     history: ShareHistory::All,
                     include_tools: true,
                     card: if scenario == "history" {
@@ -135,7 +137,7 @@ async fn browser_share_fixture() {
         signal(&dir, &format!("finish-{scenario}")).await;
         if scenario != "expiry" {
             service
-                .revoke(ShareId(created.share.share), None)
+                .revoke(None, ShareId(created.share.share), None)
                 .await
                 .unwrap();
         }

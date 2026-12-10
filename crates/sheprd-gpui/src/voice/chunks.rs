@@ -62,7 +62,15 @@ impl SpeechChunks {
     fn cut(&self, text: &[char], start: usize) -> Option<usize> {
         let want = if self.given == 0 { 1 } else { GATHER };
         let mut last_sentence = None;
-        for index in start..text.len() {
+        let mut index = start;
+        while index < text.len() {
+            // A directive line, such as `::button[Yes! Open it](url)`, is
+            // read whole or not at all: no sentence ends inside it.
+            if (index == 0 || text[index - 1] == '\n') && opens_directive(&text[index..]) {
+                let offset = text[index..].iter().position(|c| *c == '\n')?;
+                index += offset;
+                last_sentence = Some(index);
+            }
             let character = text[index];
             // A blank line ends a paragraph: always a place to stop.
             if character == '\n' && text.get(index + 1) == Some(&'\n') {
@@ -91,9 +99,17 @@ impl SpeechChunks {
                 }
                 return Some(index);
             }
+            index += 1;
         }
         None
     }
+}
+
+/// Whether `line` starts with a directive: `::`, indented by three spaces
+/// at most.
+fn opens_directive(line: &[char]) -> bool {
+    let indent = line.iter().take(4).take_while(|c| **c == ' ').count();
+    indent <= 3 && line[indent..].starts_with(&[':', ':'])
 }
 
 /// `text` as a voice should read it: Markdown marks, code, links, and
@@ -130,9 +146,17 @@ fn speakable_in(text: &str, in_code: &mut bool) -> String {
             *in_code = !*in_code;
             continue;
         }
+        if *in_code {
+            continue;
+        }
+        // An action button reads as its label.
+        if let Some(button) = sheprd_chat_protocol::action_button::button_line(raw) {
+            lines.push(button.label);
+            continue;
+        }
         // Code is for reading, and markup blocks (:::modal, ::wizz) are for
         // the screen; a `::next` suggestion is for a phone's button.
-        if *in_code || line.starts_with("::") {
+        if line.starts_with("::") {
             continue;
         }
         line = line.trim_start_matches(['#', '>']).trim();
@@ -194,6 +218,20 @@ mod tests {
     }
 
     #[test]
+    fn a_button_line_is_never_cut_at_its_labels_sentence_end() {
+        let reply = "::button[Yes! Open it](https://x.test)";
+        let mut chunks = SpeechChunks::default();
+        assert!(chunks.next(reply).is_empty());
+        assert_eq!(chunks.finish(reply), ["Yes! Open it"]);
+        let reply = "Done. ::not a cut\n::button[Yes! Open it](https://x.test)\nNext. More";
+        let mut chunks = SpeechChunks::default();
+        let mut pieces = chunks.next(reply);
+        pieces.extend(chunks.finish(reply));
+        assert_eq!(pieces.concat().matches("Open it").count(), 1, "{pieces:?}");
+        assert!(!pieces.concat().contains("]("), "{pieces:?}");
+    }
+
+    #[test]
     fn later_pieces_gather_sentences_up_to_a_paragraph() {
         let mut chunks = SpeechChunks::default();
         let first = "Yes. ".to_owned();
@@ -246,6 +284,10 @@ mod tests {
         assert_eq!(
             speakable("Tests pass.\n::next Commit and open a PR"),
             "Tests pass."
+        );
+        assert_eq!(
+            speakable("Ready.\n::button[Install with OTA](https://x.y/ota)"),
+            "Ready. Install with OTA"
         );
         assert_eq!(speakable("1. First\n2. Second"), "First Second");
         assert_eq!(

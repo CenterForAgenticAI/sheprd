@@ -13,7 +13,7 @@ extension PaneKey {
 
 extension Transcript {
     /// An earlier turn, then a prompt longer than three lines and an answer
-    /// long enough to scroll it away, which suggests a next message.
+    /// long enough to scroll it away, which suggests three next messages.
     static var sample: Transcript {
         var transcript = Transcript(agent: "Claude Code")
         transcript.status = .idle
@@ -63,6 +63,8 @@ extension Transcript {
             against a budget of 40 to 70.
 
             ::next Commit and open a PR
+            ::next Run the widget tests 50 times to confirm they are stable
+            ::next Apply the same fix to the Android widget
             """)),
         ]
         // Ended three minutes ago, so the turn shows when it was sent and ended.

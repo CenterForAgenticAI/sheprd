@@ -280,6 +280,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-device-tags",
+        "settings-status-device-tags",
+        "settings-status-device-tags-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
@@ -370,6 +376,7 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     feature(Feature::MoonframeLayouts),
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
+    feature(Feature::OnboardingTour),
     feature(Feature::QaMenu),
     #[cfg(feature = "rex")]
     feature(Feature::Rex),

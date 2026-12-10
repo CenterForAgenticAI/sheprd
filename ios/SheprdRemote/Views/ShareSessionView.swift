@@ -30,6 +30,7 @@ struct ShareSessionView: View {
     /// fresh preview after a single-use card token is consumed or expires.
     private var previewKey: [String] {
         [
+            choice.mode.rawValue,
             choice.history.rawValue,
             "\(choice.includeTools)",
             choice.card.rawValue,
@@ -38,8 +39,24 @@ struct ShareSessionView: View {
         ]
     }
 
+    private var displayedLifetimes: [Int] {
+        switch choice.mode {
+        case .live:
+            return SessionShare.lifetimes
+        case .static:
+            let maxSecs = overview?.staticShareMaxSecs ?? 3600
+            return SessionShare.staticLifetimes(maxSecs: maxSecs)
+        }
+    }
+
+    private var staticSupported: Bool {
+        (overview?.staticShareMaxSecs ?? 0) > 0
+    }
+
     private var canCreate: Bool {
-        overview?.relay != nil && !creating && !previewing
+        let modeReady = choice.mode == .live
+            || (staticSupported && !(preview?.entries.isEmpty ?? true))
+        return overview?.relay != nil && !creating && !previewing && modeReady
             && (choice.card == .none || cardApproval?.usableToken() != nil)
     }
 
@@ -68,11 +85,32 @@ struct ShareSessionView: View {
             } header: { Text("Access") }
 
             Section {
-                Picker("Conversation history", selection: $choice.history) {
-                    Text("From this point").tag(SessionShare.History.fromNow)
-                    Text("Entire conversation").tag(SessionShare.History.all)
+                Picker("Share type", selection: $choice.mode) {
+                    Text("Live").tag(SessionShare.Mode.live)
+                    Text("Snapshot").tag(SessionShare.Mode.static)
                 }
                 .pickerStyle(.segmented)
+            } header: {
+                Text("Share type")
+            } footer: {
+                if choice.mode == .live {
+                    Text("Streams live while this computer stays on.")
+                } else if overview != nil && !staticSupported {
+                    Text("This relay does not host static snapshots.")
+                        .foregroundStyle(.red)
+                } else {
+                    Text("Encrypted snapshot stays on the relay after this computer goes offline.")
+                }
+            }
+
+            Section {
+                if choice.mode == .live {
+                    Picker("Conversation history", selection: $choice.history) {
+                        Text("From this point").tag(SessionShare.History.fromNow)
+                        Text("Entire conversation").tag(SessionShare.History.all)
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Toggle("Include tool text", isOn: $choice.includeTools)
             } header: {
                 Text("Conversation history")
@@ -82,7 +120,7 @@ struct ShareSessionView: View {
 
             Section {
                 Picker("Link expires in", selection: $choice.lifetimeSecs) {
-                    ForEach(SessionShare.lifetimes, id: \.self) { seconds in
+                    ForEach(displayedLifetimes, id: \.self) { seconds in
                         Text(Self.lifetimeName(seconds)).tag(seconds)
                     }
                 }
@@ -90,7 +128,11 @@ struct ShareSessionView: View {
             } header: {
                 Text("Link expires in")
             } footer: {
-                Text("You can stop sharing earlier at any time.")
+                if choice.mode == .static, let maxSecs = overview?.staticShareMaxSecs, maxSecs > 0 {
+                    Text("Up to \(Self.lifetimeName(maxSecs)) on this relay. You can delete the snapshot earlier at any time.")
+                } else {
+                    Text("You can stop sharing earlier at any time.")
+                }
             }
 
             cardSection()
@@ -102,9 +144,12 @@ struct ShareSessionView: View {
                         Spacer()
                         if creating {
                             ProgressView()
-                            Text("Creating link…")
+                            Text(choice.mode == .static ? "Uploading snapshot…" : "Creating link…")
                         } else {
-                            Label("Create Invitation Link", systemImage: "link")
+                            Label(
+                                choice.mode == .static ? "Create Static Snapshot" : "Create Invitation Link",
+                                systemImage: "link"
+                            )
                         }
                         Spacer()
                     }
@@ -143,6 +188,7 @@ struct ShareSessionView: View {
                 refreshCardIfExpired()
             }
         }
+        .onChange(of: choice.mode) { _, _ in clampLifetime() }
         .task(id: previewKey) { await loadPreview() }
     }
 
@@ -171,12 +217,15 @@ struct ShareSessionView: View {
             }
             .sensoryFeedback(.success, trigger: copied)
         } header: {
-            Text("One-time invitation link")
+            Text(created.share.mode == .static ? "Static snapshot link" : "One-time invitation link")
         } footer: {
+            let suffix = created.share.mode == .static
+                ? "Anyone with this link can view this encrypted snapshot on the relay until it expires."
+                : "Anyone with this link can view this session until it expires."
             if createdCardRequested != .none, created.share.card == .none {
-                Text("This link was created without a preview image. Anyone with this link can view this session until it expires.")
+                Text("This link was created without a preview image. \(suffix)")
             } else {
-                Text("Anyone with this link can view this session until it expires.")
+                Text(suffix)
             }
         }
     }
@@ -186,7 +235,11 @@ struct ShareSessionView: View {
             ForEach(shares) { share in
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(share.viewers == 1 ? "1 watching" : "\(share.viewers) watching")
+                        if share.mode == .static {
+                            Text("Static snapshot")
+                        } else {
+                            Text(share.viewers == 1 ? "1 watching" : "\(share.viewers) watching")
+                        }
                         Text(Self.describe(share)).font(.caption).foregroundStyle(.secondary)
                         if share.expires > Date() {
                             Text("Ends \(share.expires, style: .relative)").font(.caption).foregroundStyle(.secondary)
@@ -198,7 +251,7 @@ struct ShareSessionView: View {
                     if stopping.contains(share.share) {
                         ProgressView()
                     } else {
-                        Button("Stop", role: .destructive) { stop(share) }
+                        Button(share.mode == .static ? "Delete" : "Stop", role: .destructive) { stop(share) }
                             .buttonStyle(.bordered)
                     }
                 }
@@ -247,7 +300,7 @@ struct ShareSessionView: View {
         Section {
             if let preview {
                 if preview.entries.isEmpty {
-                    Text(choice.history == .fromNow
+                    Text(choice.mode == .live && choice.history == .fromNow
                          ? "No prior messages will be shared. Guests only see messages sent after the link is created."
                          : "No shareable messages yet.")
                         .foregroundStyle(.secondary)
@@ -285,6 +338,7 @@ struct ShareSessionView: View {
             let loaded = try await model.fleet.shareOverview(key)
             guard generation == overviewGeneration, !Task.isCancelled else { return }
             overview = loaded
+            clampLifetime()
             if !creating, let current = created,
                !loaded.active.contains(where: { $0.share == current.share.share }) {
                 created = nil
@@ -399,10 +453,21 @@ struct ShareSessionView: View {
         }
     }
 
+    private func clampLifetime() {
+        let options = displayedLifetimes
+        guard !options.isEmpty else { return }
+        if options.contains(choice.lifetimeSecs) { return }
+        choice.lifetimeSecs = options.last(where: { $0 <= choice.lifetimeSecs }) ?? options.last ?? choice.lifetimeSecs
+    }
+
     // MARK: Names
 
     static func lifetimeName(_ seconds: Int) -> String {
-        seconds < 3600 ? "\(seconds / 60) min" : (seconds == 3600 ? "1 hour" : "\(seconds / 3600) hours")
+        if seconds >= 86_400 && seconds % 86_400 == 0 {
+            let days = seconds / 86_400
+            return days == 1 ? "1 day" : "\(days) days"
+        }
+        return seconds < 3600 ? "\(seconds / 60) min" : (seconds == 3600 ? "1 hour" : "\(seconds / 3600) hours")
     }
 
     static func roleName(_ role: SessionShare.PreviewEntry.Role) -> String {
@@ -414,8 +479,11 @@ struct ShareSessionView: View {
     }
 
     static func describe(_ share: SessionShare.Summary) -> String {
-        let history = share.history == .all ? "Entire conversation" : "From this point"
         let tools = share.includeTools ? "Tool text" : "No tool text"
+        if share.mode == .static {
+            return "Snapshot · \(tools)"
+        }
+        let history = share.history == .all ? "Entire conversation" : "From this point"
         return "\(history) · \(tools)"
     }
 }
@@ -425,7 +493,7 @@ private extension SessionShare.Overview {
     /// One share three people are reading, for the sample chat.
     static var sample: Self {
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
-        return Self(relay: "https://relay.sheprd.org", active: [
+        return Self(relay: "https://relay.sheprd.org", staticShareMaxSecs: 3600, active: [
             SessionShare.Summary(share: UUID(), pane: "sample", history: .fromNow, includeTools: false,
                                  createdMs: now - 600_000, expiresMs: now + 3_000_000,
                                  relay: "https://relay.sheprd.org", card: .none, viewers: 3),
@@ -435,7 +503,7 @@ private extension SessionShare.Overview {
 
 private extension SessionShare.Preview {
     static func sample(_ choice: SessionShare.Choice) -> Self? {
-        let json = choice.history == .fromNow
+        let json = choice.mode == .live && choice.history == .fromNow
             ? #"{"entries": [], "truncated": false, "total_entries": 0}"#
             : #"{"entries": [{"role": "user", "text": "Fix the flaky login test"}, {"role": "agent", "text": "The test races the session cookie. I made it wait for the redirect, and it passes 50 runs in a row."}], "truncated": false, "total_entries": 2}"#
         return try? JSONDecoder().decode(Self.self, from: Data(json.utf8))

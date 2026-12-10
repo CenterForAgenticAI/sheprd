@@ -34,7 +34,9 @@ public enum Expected: Hashable, Sendable {
         case let .unqueue(id): self = .unqueue(id)
         case let .setAgent(agent): self = .agent(agent)
         case .restart: self = .restart
-        case .prompt, .cancel, .stopActivity, .sendNow, .setDraft, .startAuth, .submitAuthCode, .cancelAuth: return nil
+        // A scheduled switch shows only once the turn ends, which may take
+        // longer than a change is waited for (`NextAgent` shows it meanwhile).
+        case .prompt, .cancel, .stopActivity, .sendNow, .setDraft, .startAuth, .submitAuthCode, .cancelAuth, .switchAgentWhenIdle: return nil
         }
     }
 

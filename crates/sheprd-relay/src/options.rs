@@ -5,7 +5,10 @@
 
 use crate::{
     Error, Limits, Result,
-    limits::{parse_bytes, parse_duration},
+    limits::{
+        DEFAULT_PRIVATE_STATIC_SHARE_DURATION, DEFAULT_PUBLIC_STATIC_SHARE_DURATION,
+        MAX_STATIC_SHARE_BYTES, MAX_STATIC_SHARE_DURATION, parse_bytes, parse_duration,
+    },
 };
 use secrecy::SecretString;
 use std::{
@@ -13,6 +16,7 @@ use std::{
     fs,
     net::SocketAddr,
     path::PathBuf,
+    time::Duration,
 };
 
 pub const USAGE: &str = "\
@@ -44,6 +48,13 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  WebSocket fallback is off. QUIC needs nothing.
   --share-viewer on|off          Serve browser invitations at /share/ (default off;
                                  requires --public-host and a QUIC listener for the host)
+  --max-static-share-duration DURATION|off
+                                 Longest time an encrypted static session snapshot
+                                 may stay on this relay, up to 7d (default 1h on a
+                                 public relay, 24h when listen tokens are set;
+                                 requires --share-viewer)
+  --max-static-share-bytes BYTES Total memory for static session snapshots and their
+                                 link-preview cards, up to 1GiB (default 64MiB)
   --install-links on|off         Serve install links at /install/, which install
                                  an iOS app a computer shares over the air; the
                                  app crosses the relay readable (default off;
@@ -153,6 +164,8 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("max-sessions-per-ip", Kind::Count),
     ("max-sessions-per-key", Kind::Count),
     ("max-sessions-per-route", Kind::Count),
+    ("max-static-share-bytes", Kind::Bytes),
+    ("max-static-share-duration", Kind::Text),
     ("max-transfer-per-hour", Kind::Bytes),
     ("metrics", Kind::Address),
     ("metrics-token-file", Kind::File),
@@ -188,6 +201,10 @@ pub struct Options {
     pub share_viewer: bool,
     /// Serve install links ([`crate::install`]).
     pub install_links: bool,
+    /// Explicit override for static session snapshot lifetime: `None` uses the
+    /// default (1h public, 24h when listen tokens are set); `Some(None)` turns
+    /// static shares off; `Some(Some(d))` sets the cap explicitly.
+    pub max_static_share_duration: Option<Option<Duration>>,
     /// The header the proxy in front puts the caller's address in.
     pub client_ip_header: Option<String>,
     /// The dashboard's access token; without one, the dashboard is off.
@@ -220,6 +237,7 @@ impl Default for Options {
             behind_proxy: false,
             share_viewer: false,
             install_links: false,
+            max_static_share_duration: None,
             client_ip_header: None,
             dashboard_token: None,
             limits: Limits::default(),
@@ -403,6 +421,24 @@ impl Options {
             "max-sessions-per-ip" => limits.max_sessions_per_ip = count()?,
             "max-sessions-per-key" => limits.max_sessions_per_key = count()?,
             "max-sessions-per-route" => limits.max_sessions_per_route = count()?,
+            "max-static-share-bytes" => {
+                let cap = bytes()?;
+                if cap > MAX_STATIC_SHARE_BYTES {
+                    return Err(invalid());
+                }
+                limits.max_static_share_bytes = usize::try_from(cap).map_err(|_| invalid())?;
+            }
+            "max-static-share-duration" => {
+                let trimmed = text.trim();
+                if matches!(trimmed, "off" | "0" | "false" | "none") {
+                    self.max_static_share_duration = Some(None);
+                } else {
+                    let cap = parse_duration(trimmed)
+                        .filter(|d| !d.is_zero() && *d <= MAX_STATIC_SHARE_DURATION)
+                        .ok_or_else(invalid)?;
+                    self.max_static_share_duration = Some(Some(cap));
+                }
+            }
             "max-transfer-per-hour" => limits.max_transfer_per_hour = bytes()?,
             "metrics" if text == "off" => self.metrics = None,
             "metrics" => self.metrics = Some(text.parse().map_err(|_| invalid())?),
@@ -424,6 +460,31 @@ impl Options {
             _ => return Err(invalid()),
         }
         Ok(())
+    }
+
+    /// Effective longest lifetime for static session snapshots given whether
+    /// the browser viewer is active and whether this relay requires listen
+    /// tokens (private relay: 24h default; public relay: 1h default).
+    #[must_use]
+    pub fn resolved_static_share_duration(
+        &self,
+        share_viewer: bool,
+        requires_token: bool,
+    ) -> Duration {
+        if !share_viewer || self.limits.max_static_share_bytes == 0 {
+            return Duration::ZERO;
+        }
+        match self.max_static_share_duration {
+            Some(None) => Duration::ZERO,
+            Some(Some(duration)) => duration.min(MAX_STATIC_SHARE_DURATION),
+            None => {
+                if requires_token {
+                    DEFAULT_PRIVATE_STATIC_SHARE_DURATION
+                } else {
+                    DEFAULT_PUBLIC_STATIC_SHARE_DURATION
+                }
+            }
+        }
     }
 }
 

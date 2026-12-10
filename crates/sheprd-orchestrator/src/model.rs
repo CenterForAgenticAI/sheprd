@@ -167,6 +167,46 @@ impl Item {
             .as_ref()
             .filter(|_| self.key.source.provider == Provider::Github)
     }
+
+    /// How urgent the item is, 0 the most: a bead's own priority, else the
+    /// most urgent priority label it carries, such as `P0-critical`,
+    /// `priority/p1`, or a team's own `hp:P0`.
+    pub fn urgency(&self) -> Option<i64> {
+        self.priority.or_else(|| {
+            self.labels
+                .iter()
+                .filter_map(|label| label_priority(label))
+                .min()
+        })
+    }
+
+    /// Whether `login` is one of the people the item is assigned to,
+    /// ignoring case as forges do.
+    pub fn assigned_to(&self, login: &str) -> bool {
+        self.assignee.as_deref().is_some_and(|assignees| {
+            assignees
+                .split(',')
+                .any(|name| name.trim().eq_ignore_ascii_case(login))
+        })
+    }
+}
+
+/// What joins an item's assignees when a forge gives several: forge logins
+/// hold neither a comma nor a space.
+pub const ASSIGNEE_SEPARATOR: &str = ", ";
+
+/// The priority a label names: `P` and a number as its last part, after any
+/// `:` or `/` prefix, then nothing or a separator and words. `P2-medium` and
+/// `hp:P0` name one; `P2P` and `Perf` do not.
+pub fn label_priority(label: &str) -> Option<i64> {
+    let last = label.rsplit([':', '/']).next()?.trim();
+    let rest = last.strip_prefix(['P', 'p'])?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let after = rest[digits..].chars().next();
+    if digits == 0 || digits > 2 || after.is_some_and(char::is_alphanumeric) {
+        return None;
+    }
+    rest[..digits].parse().ok()
 }
 
 /// Provider-reported engagement counts.
@@ -192,7 +232,8 @@ pub struct Item {
     pub url: Option<String>,
     pub author: Option<String>,
     /// Who a bead is assigned to, which is who claimed it once it is in
-    /// progress; other providers leave it empty.
+    /// progress; for a GitHub or GitLab issue, its assignees' logins joined
+    /// by [`ASSIGNEE_SEPARATOR`]. Other items leave it empty.
     pub assignee: Option<String>,
     pub labels: Vec<String>,
     pub parent_id: Option<String>,

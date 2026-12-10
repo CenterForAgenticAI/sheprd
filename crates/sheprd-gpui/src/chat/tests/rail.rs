@@ -759,3 +759,17 @@ fn rail_shows_scheduled_and_tab_attached_automations_and_toggles_visibility(
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-rail-automations").is_none());
 }
+
+#[gpui::test]
+fn a_closed_rail_setting_keeps_the_rail_shut_until_the_button_opens_it(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |window, _| window.config.chat.rail_starts_open = false);
+    let program = Program::new();
+    let work = vec![activity("shell", ActivityKind::Shell, false)];
+    let _stream = attach_with(&view, &program, snapshot(work, false), cx);
+    assert!(cx.debug_bounds("chat-rail").is_none());
+    let toggle = cx.debug_bounds("chat-rail-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-rail").is_some());
+}

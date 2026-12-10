@@ -11,7 +11,7 @@
 //! what the person asked.
 //!
 //! With the memory guide it also says that the pull requests the agent
-//! works on show in the chat's rail, and how to list one it changed
+//! works on or reads show in the chat's rail, and how to list one it changed
 //! without `gh`, when the chat listens for the `sheprd` command to reach it.
 //!
 //! With the first prompt, and again when it changes, it tells the agent
@@ -104,8 +104,18 @@ pub(crate) fn memory_guide(sheprd: &Path) -> String {
 pub(crate) fn pull_requests_guide(sheprd: &Path) -> String {
     format!(
         "Pull requests you create, push to, comment on, review, merge, or close show in \
-         this chat's side rail. `gh pr` commands are picked up on their own; for one you \
-         changed another way, run `{} chat pr add URL`.\n",
+         this chat's side rail, and so do those you only read. `gh pr` commands are picked \
+         up on their own; for one you changed another way, run `{} chat pr add URL`.\n",
+        quoted(sheprd)
+    )
+}
+
+/// How the agent runs tests so the person can watch them in the rail.
+pub(crate) fn checks_guide(sheprd: &Path) -> String {
+    format!(
+        "When you run tests or other checks, put `{} chat rail run --name NAME --` in front \
+         of each command: the person sees its progress in this chat's side rail, then green \
+         or red and the tests that failed. Output and exit status pass through.\n",
         quoted(sheprd)
     )
 }
@@ -139,8 +149,8 @@ pub(crate) struct Context {
     /// How to use the repository's memory, escaped for the note; `None`
     /// without a `sheprd` command to use it with.
     memory: Option<String>,
-    /// How to list a pull request, told with the memory guide; `None`
-    /// without a `sheprd` command that reaches this chat.
+    /// How to list a pull request and show checks in the rail, told with the
+    /// memory guide; `None` without a `sheprd` command that reaches this chat.
     pull_requests: Option<String>,
     /// The repository's memory, for the index and each prompt's recall.
     recall: Option<Recall>,
@@ -203,9 +213,16 @@ impl Context {
     }
 
     /// Tells the agent, with the memory guide, that its pull requests show
-    /// in the rail and how `sheprd` lists one; `None` leaves it out.
+    /// in the rail, how `sheprd` lists one, and how it shows the checks the
+    /// agent runs; `None` leaves them out.
     pub(crate) fn with_pull_requests(mut self, sheprd: Option<&Path>) -> Self {
-        self.pull_requests = sheprd.map(|sheprd| note::escape(&pull_requests_guide(sheprd)));
+        self.pull_requests = sheprd.map(|sheprd| {
+            note::escape(&format!(
+                "{}{}",
+                pull_requests_guide(sheprd),
+                checks_guide(sheprd)
+            ))
+        });
         self
     }
 

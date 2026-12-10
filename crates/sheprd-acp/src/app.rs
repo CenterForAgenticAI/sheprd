@@ -681,6 +681,9 @@ pub(crate) fn run_owned(
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);
             }
+            if let Some(recorder) = crate::library::Recorder::start() {
+                session.keep_library(recorder);
+            }
             if let Some(dir) = picks_dir {
                 session.keep_picks(dir);
             }
@@ -719,7 +722,12 @@ pub(crate) fn run_owned(
                 };
                 match flow {
                     Flow::Continue => {}
-                    Flow::Exit => return (expected, current, stopping),
+                    Flow::Exit => {
+                        if let Some(recorder) = session.finish_library() {
+                            recorder.finish(crate::library::FINISH);
+                        }
+                        return (expected, current, stopping);
+                    }
                     Flow::Launch {
                         agent,
                         harness,

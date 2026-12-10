@@ -42,6 +42,7 @@ const ISSUES: &str = r#"query($owner: String!, $repo: String!, $after: String) {
       nodes {
         number title body state url createdAt updatedAt
         author { login }
+        assignees(first: 10) { nodes { login } }
         labels(first: 20) { nodes { name } }
         comments { totalCount }
       }
@@ -58,6 +59,7 @@ const CHANGED_ISSUES: &str = r#"query($owner: String!, $repo: String!, $after: S
       nodes {
         number title body state url createdAt updatedAt
         author { login }
+        assignees(first: 10) { nodes { login } }
         labels(first: 20) { nodes { name } }
         comments { totalCount }
       }
@@ -94,6 +96,7 @@ const CHANGES: &str = r#"query($owner: String!, $repo: String!, $since: DateTime
       nodes {
         number title body state url createdAt updatedAt
         author { login }
+        assignees(first: 10) { nodes { login } }
         labels(first: 20) { nodes { name } }
         comments { totalCount }
       }
@@ -488,6 +491,11 @@ struct Login {
 }
 
 #[derive(Deserialize)]
+struct Assignees {
+    nodes: Vec<Login>,
+}
+
+#[derive(Deserialize)]
 struct Labels {
     nodes: Vec<Label>,
 }
@@ -514,6 +522,9 @@ pub struct IssueNode {
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
     author: Option<Login>,
+    /// Asked for with issues only: a pull request's are not listed.
+    #[serde(default)]
+    assignees: Option<Assignees>,
     labels: Option<Labels>,
     comments: Option<Count>,
 }
@@ -539,7 +550,14 @@ impl IssueNode {
                 .unwrap_or_default(),
             parent_id: None,
             blocked_by: Vec::new(),
-            assignee: None,
+            assignee: self.assignees.and_then(|assignees| {
+                let logins: Vec<String> = assignees
+                    .nodes
+                    .into_iter()
+                    .map(|assignee| assignee.login)
+                    .collect();
+                (!logins.is_empty()).then(|| logins.join(super::model::ASSIGNEE_SEPARATOR))
+            }),
             acceptance: None,
             priority: None,
             created_at: Some(self.created_at),

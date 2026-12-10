@@ -59,8 +59,8 @@ struct Composer: View {
     /// typed goes to the agent's terminal.
     private var readOnly: Bool { transcript.readOnly && destination == .chat }
 
-    /// The agent's suggested next message, offered while the composer is
-    /// empty and the person neither dictates nor put it away.
+    /// The agent's suggested next messages, offered while the composer is
+    /// empty and the person neither dictates nor put them away.
     private var nextStep: NextStep.Offer? {
         guard destination == .chat, draft.isEmpty, pictures.isEmpty, !dictation.active else { return nil }
         return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
@@ -69,10 +69,10 @@ struct Composer: View {
     var body: some View {
         VStack(spacing: 8) {
             if let nextStep {
-                NextStepPill(
-                    text: nextStep.text,
-                    send: { sendNext(nextStep) },
-                    edit: { editNext(nextStep) },
+                NextStepCard(
+                    texts: nextStep.texts,
+                    send: { sendNext($0) },
+                    edit: { editNext($0, of: nextStep) },
                     dismiss: { model.spentNextSteps[key] = nextStep.entry }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -444,16 +444,16 @@ struct Composer: View {
         }
     }
 
-    /// Sends the agent's suggested next message as the send button would.
-    private func sendNext(_ offer: NextStep.Offer) {
-        draft = offer.text
+    /// Sends one of the agent's suggested next messages as the send button would.
+    private func sendNext(_ text: String) {
+        draft = text
         sendPrompt()
     }
 
-    /// Puts the suggested next message in the field to change first.
-    private func editNext(_ offer: NextStep.Offer) {
+    /// Puts one of `offer`'s suggested next messages in the field to change first.
+    private func editNext(_ text: String, of offer: NextStep.Offer) {
         model.spentNextSteps[key] = offer.entry
-        draft = offer.text
+        draft = text
         focused = true
     }
 

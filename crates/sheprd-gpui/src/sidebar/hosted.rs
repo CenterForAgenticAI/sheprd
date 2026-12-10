@@ -224,6 +224,7 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Automations => "automations",
         ActivityPanel::Issues => "issues",
+        ActivityPanel::Library => "library",
         ActivityPanel::Memory => "memory",
         ActivityPanel::Overview => "overview",
         ActivityPanel::Ports => "ports",

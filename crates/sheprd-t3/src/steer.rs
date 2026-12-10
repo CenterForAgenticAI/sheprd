@@ -311,7 +311,9 @@ pub fn dispatch(
         | Command::RemoveWorktreeRailPanel { .. } => {
             return Err(Rejection::NotReady);
         }
-        Command::LoadHistory { .. } => return Err(Rejection::Unsupported),
+        Command::LoadHistory { .. } | Command::LoadOutline { .. } => {
+            return Err(Rejection::Unsupported);
+        }
     };
     Ok(Dispatch {
         command_id: format!("sheprd:{}", id.0),
