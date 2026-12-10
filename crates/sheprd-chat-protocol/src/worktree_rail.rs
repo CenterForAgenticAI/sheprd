@@ -58,6 +58,20 @@ struct EntryStamp {
     modified: Option<SystemTime>,
     #[cfg(unix)]
     ino: u64,
+    /// NTFS modification timestamps tick coarsely (~15.6 ms) and Windows lacks
+    /// stable inode numbers in `std`, so hash the bounded panel bytes to detect
+    /// rapid same-length replacements.
+    #[cfg(not(unix))]
+    content_hash: Option<u64>,
+}
+
+#[cfg(not(unix))]
+fn content_hash(path: &Path) -> Option<u64> {
+    use std::hash::{Hash as _, Hasher as _};
+    let bytes = crate::private::read_up_to(path, MAX_STORED_BYTES).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Some(hasher.finish())
 }
 
 /// The private directory holding per-worktree rail panels on this host.
@@ -136,6 +150,8 @@ pub fn fingerprint_in(base: &Path, worktree_root: &Path) -> Fingerprint {
             modified: meta.modified().ok(),
             #[cfg(unix)]
             ino,
+            #[cfg(not(unix))]
+            content_hash: content_hash(&entry.path()),
         });
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
