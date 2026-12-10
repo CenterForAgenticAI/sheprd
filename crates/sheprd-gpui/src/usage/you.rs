@@ -12,7 +12,7 @@ use crate::{
 use gpui::{Context, Task};
 use sheprd_traces::habits::{
     Query, Range, Summary,
-    counts::{Counts, POINTS_PER_METER},
+    counts::{Counts, Day, POINTS_PER_METER},
 };
 use std::{
     sync::Arc,
@@ -41,6 +41,9 @@ pub(crate) struct You {
     attempted: Option<(Range, Instant)>,
     /// Drawing the share card, while it lasts.
     sharing: Option<Task<()>>,
+    /// What this app had saved when the summary's counts were read; what it
+    /// saved since is added on top until the next read includes it.
+    seen: Day,
 }
 
 impl You {
@@ -75,12 +78,17 @@ fn offset_ms() -> i64 {
 }
 
 /// `summary` with the app's saved counts for its span, read off the UI
-/// thread. Counts that do not read leave the app's numbers empty.
-fn with_counts(mut summary: Summary, query: &Query) -> Summary {
-    if let Some(counts) = Counts::path().and_then(|path| Counts::load(&path).ok()) {
+/// thread, and what of this app's counts they already hold. Counts that do
+/// not read leave the app's numbers empty.
+fn with_counts(mut summary: Summary, query: &Query) -> (Summary, Day) {
+    let Some(path) = Counts::path() else {
+        return (summary, Day::default());
+    };
+    let (counts, seen) = crate::habits::load(&path);
+    if let Some(counts) = counts {
         summary.app = counts.totals(&query.date(query.since), &query.date(query.until));
     }
-    summary
+    (summary, seen)
 }
 
 impl SheprdWindow {
@@ -114,11 +122,12 @@ impl SheprdWindow {
                 you.read = None;
                 you.attempted = Some((range, Instant::now()));
                 match result {
-                    Ok(summary) => {
+                    Ok((summary, seen)) => {
                         if you.summary.as_ref().map(|shown| shown.range) != Some(range) {
                             you.hovered = None;
                         }
                         you.summary = Some(Arc::new(summary));
+                        you.seen = seen;
                         you.error = None;
                     }
                     Err(error) => you.error = Some(error.to_string()),
@@ -154,16 +163,28 @@ impl SheprdWindow {
     }
 }
 
-/// The app's counts with what it counted since it last saved, so a click
-/// shows at once rather than a minute later.
-pub(super) fn app_now(summary: &Summary) -> sheprd_traces::habits::counts::Totals {
-    let mut app = summary.app.clone();
+/// The app's counts with what it saved after they were read (`seen` is
+/// what it had saved by then) and what it counted since it last saved, so a
+/// click shows at once and never drops when the minute's save lands
+/// between two reads.
+pub(super) fn app_now(summary: &Summary, seen: &Day) -> sheprd_traces::habits::counts::Totals {
+    let saved = crate::habits::saved();
     let pending = crate::habits::pending();
-    app.clicks += pending.clicks;
-    app.keys += pending.keys;
-    app.shortcuts += pending.shortcuts;
-    app.pointer_meters += pending.pointer / POINTS_PER_METER;
-    if app.since.is_none() && !pending.is_empty() {
+    with_unread(summary.app.clone(), &saved, seen, &pending)
+}
+
+fn with_unread(
+    mut app: sheprd_traces::habits::counts::Totals,
+    saved: &Day,
+    seen: &Day,
+    pending: &Day,
+) -> sheprd_traces::habits::counts::Totals {
+    app.clicks += saved.clicks.saturating_sub(seen.clicks) + pending.clicks;
+    app.keys += saved.keys.saturating_sub(seen.keys) + pending.keys;
+    app.shortcuts += saved.shortcuts.saturating_sub(seen.shortcuts) + pending.shortcuts;
+    app.pointer_meters +=
+        ((saved.pointer - seen.pointer).max(0.) + pending.pointer) / POINTS_PER_METER;
+    if app.since.is_none() && !(pending.is_empty() && saved.is_empty()) {
         app.since = Some(chrono::Local::now().date_naive().to_string());
     }
     app
@@ -181,5 +202,41 @@ mod tests {
         assert!(!due(Some(&just), Range::Month, now));
         assert!(due(Some(&just), Range::Month, now + REFRESH));
         assert!(due(Some(&just), Range::Year, now));
+    }
+
+    #[test]
+    fn counts_saved_after_a_read_stay_until_the_next_one() {
+        let read = sheprd_traces::habits::counts::Totals {
+            since: Some("2026-12-09".into()),
+            clicks: 100,
+            ..Default::default()
+        };
+        // 10 clicks were saved before the read, so it holds them; 5 more
+        // were saved since, and 2 are waiting to be saved.
+        let seen = Day {
+            clicks: 10,
+            ..Day::default()
+        };
+        let saved = Day {
+            clicks: 15,
+            ..Day::default()
+        };
+        let pending = Day {
+            clicks: 2,
+            ..Day::default()
+        };
+        assert_eq!(
+            with_unread(read.clone(), &saved, &seen, &pending).clicks,
+            107
+        );
+        // The next read holds all 15: nothing is added twice.
+        let next = sheprd_traces::habits::counts::Totals {
+            clicks: 105,
+            ..read
+        };
+        assert_eq!(
+            with_unread(next, &saved, &saved, &Day::default()).clicks,
+            105
+        );
     }
 }

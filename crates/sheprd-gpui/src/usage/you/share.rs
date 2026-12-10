@@ -69,7 +69,7 @@ impl SheprdWindow {
             return;
         };
         let mut summary = (*shown).clone();
-        summary.app = app_now(&shown);
+        summary.app = app_now(&shown, &self.usage_you.seen);
         let intent = share::intent(&summary);
         let work = cx
             .background_executor()

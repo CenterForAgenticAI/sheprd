@@ -32,6 +32,32 @@ fn machine_messages_are_no_prompts() {
 }
 
 #[test]
+fn joined_blocks_count_only_what_the_person_wrote() {
+    // Codex and Pi index one text: note, quoted context, the prompt, a file.
+    let joined = "<sheprd device=\"desktop\" sum=\"a\">note</sheprd>\n\
+        [Context from Sheprd, not a request] You are taking over.\n\
+        <<<quote b1\n> lots of quoted words here\nquote b1>>>\n\
+        ship it now\n<file path=\"/tmp/a.png\">\nmany file words here\n</file>\n\
+        <system-reminder>ignore these words</system-reminder> thanks";
+    let found = prompt([joined]).unwrap();
+    assert_eq!(found.words, 4);
+    assert_eq!(found.device, Some("desktop"));
+    assert!(found.image);
+    // Context with nothing typed after it is no prompt.
+    assert_eq!(
+        prompt(["[Context from Sheprd, not a request] Quoted."]),
+        None
+    );
+    // A file the index cut off ends the count.
+    assert_eq!(
+        prompt(["fix this <file path=\"x.rs\">fn main"])
+            .unwrap()
+            .words,
+        2
+    );
+}
+
+#[test]
 fn a_message_from_sheprd_counts_once_with_its_device() {
     let blocks = [
         "<sheprd device=\"phone_app\" paths=\"elsewhere\" sum=\"ab\">\nNote for the agent.\n</sheprd>",

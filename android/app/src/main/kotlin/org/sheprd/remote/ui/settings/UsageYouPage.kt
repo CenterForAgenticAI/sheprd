@@ -190,7 +190,16 @@ private fun LazyListScope.youItems(
         summary == null && error != null -> padded("notice") { NoticeCard(error, isWarning = true) }
         summary == null && loading -> padded("notice") { NoticeCard("Reading your prompts on $computerName…") }
         summary == null -> Unit
-        summary.isEmpty -> padded("notice") { NoticeCard("No prompts on $computerName in the last ${range.label}.") }
+        // The app's own counts don't come from prompts, so they show without any.
+        summary.isEmpty -> {
+            padded("notice") { NoticeCard("No prompts on $computerName in the last ${range.label}.") }
+            if (summary.app.since != null) {
+                padded("app") { YouAppCard(summary.app) }
+                padded("commands") {
+                    YouBarList("Commands you run most", summary.app.commands.map { YouBarRow(YouFormat.commandName(it.name), it.count) })
+                }
+            }
+        }
         else -> {
             if (error != null) padded("error") { NoticeCard("Refresh failed: $error", isWarning = true) }
             padded("headline") { YouHeadlineTiles(summary, range) }

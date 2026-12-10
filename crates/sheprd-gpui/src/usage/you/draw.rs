@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use gpui::{prelude::*, *};
-use sheprd_traces::habits::{Range, Share, Summary};
+use sheprd_traces::habits::{Range, Share, Summary, counts::Day};
 
 impl SheprdWindow {
     /// The span picker, for the section's header.
@@ -151,7 +151,7 @@ impl SheprdWindow {
                     ))
                     .child(column(
                         paint.heading(fl!("usage-you-hands")),
-                        hands(&paint, &summary),
+                        hands(&paint, &summary, &you.seen),
                     )),
             )
             .child(
@@ -330,8 +330,8 @@ fn prompting(paint: &Paint, summary: &Summary) -> Div {
 }
 
 /// Clicks, keystrokes, pointer travel, and the share run by shortcut.
-fn hands(paint: &Paint, summary: &Summary) -> Div {
-    let app = app_now(summary);
+fn hands(paint: &Paint, summary: &Summary, seen: &Day) -> Div {
+    let app = app_now(summary, seen);
     let meters = app.pointer_meters.max(0.);
     let pointer = if meters >= 1000. {
         fl!("usage-you-km", km = format!("{:.1}", meters / 1000.))

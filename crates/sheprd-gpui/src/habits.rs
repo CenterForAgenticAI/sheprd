@@ -8,7 +8,13 @@
 use gpui::{App, Pixels, Point, WindowId};
 use sheprd_commands::Command;
 use sheprd_traces::habits::counts::{Counts, Day};
-use std::{cell::RefCell, mem, path::Path, time::Duration};
+use std::{
+    cell::RefCell,
+    mem,
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 
 /// How often counts are saved.
 const SAVE: Duration = Duration::from_secs(60);
@@ -106,11 +112,34 @@ pub(crate) fn install(cx: &mut App) {
     .detach();
 }
 
+/// Everything this app saved since it started. Saving and reading hold it
+/// with the file, so a read sees the file and what it holds of this app's
+/// counts together, and the page can add only what came after.
+static SAVED: Mutex<Option<Day>> = Mutex::new(None);
+
+fn saved_lock() -> MutexGuard<'static, Option<Day>> {
+    SAVED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn save(path: &Path, day: &Day) {
+    let mut saved = saved_lock();
     let today = chrono::Local::now().date_naive().to_string();
-    if let Err(error) = Counts::add(path, &today, day) {
-        tracing::warn!(%error, "could not save usage counts");
+    match Counts::add(path, &today, day) {
+        Ok(()) => saved.get_or_insert_with(Day::default).add(day),
+        Err(error) => tracing::warn!(%error, "could not save usage counts"),
     }
+}
+
+/// The saved counts, or none when they do not read, with what this app had
+/// saved when they were read. Blocking: reads the file.
+pub(crate) fn load(path: &Path) -> (Option<Counts>, Day) {
+    let saved = saved_lock();
+    (Counts::load(path).ok(), saved.clone().unwrap_or_default())
+}
+
+/// What this app saved since it started.
+pub(crate) fn saved() -> Day {
+    saved_lock().clone().unwrap_or_default()
 }
 
 #[cfg(test)]
