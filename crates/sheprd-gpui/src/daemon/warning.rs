@@ -113,10 +113,11 @@ fn endpoint_body(reason: UntrustedEndpoint, socket: &std::path::Path) -> String 
 fn privacy_body(session: Option<&str>) -> String {
     // Herdr's name for the session `--session` omitted.
     let name = session.unwrap_or("default");
+    // The command is the shell's, the same in every language.
+    // i18n: data
     let command = safe_quote(name).map(|name| format!("herdr --session {name} server stop"));
     let shown = if command.is_some() { "yes" } else { "no" };
     let advice = fl!("daemon-warning-privacy-body", command = shown);
-    // The command is the shell's, the same in every language.
     match command {
         Some(command) => format!("{advice}\n{command}"),
         None => advice,
