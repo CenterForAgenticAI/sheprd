@@ -58,6 +58,11 @@ impl ChatPane {
         self.seek
     }
 
+    /// Gives up paging back: the user chose another place to read.
+    pub(in crate::chat) fn cancel_seek(&mut self) {
+        self.seek = None;
+    }
+
     /// Unfolds the brought conversation when it hides the row at `index`.
     pub(crate) fn reveal(&mut self, index: usize) {
         if let Some(fold) = self.earlier().filter(|fold| fold.hides(index)) {

@@ -123,7 +123,7 @@ pub(crate) fn turns<'a>(
     let mut prompts: Vec<&OutlineTurn> = older.collect();
     prompts.extend(&loaded);
     let gap = gap.filter(|gap| prompts.first().is_some_and(|first| first.id == gap.after));
-    let missing = gap.and_then(|gap| gap.prompts).unwrap_or(0);
+    let missing = gap.map_or(0, |gap| gap.unnamed + gap.deleted.unwrap_or(0));
     let skipped = prompts.len().saturating_sub(MAX_TURNS);
     let row = |id: EntryId| entries.binary_search_by_key(&id, |entry| entry.id).ok();
     let mut turns: Vec<Turn> = prompts
@@ -161,9 +161,9 @@ pub(crate) fn turns<'a>(
                 summary: String::new(),
                 hidden: Some(Hidden {
                     prompts: gap
-                        .is_none_or(|gap| gap.prompts.is_some())
+                        .is_none_or(|gap| gap.deleted.is_some())
                         .then_some(skipped + missing),
-                    deleted: gap.is_some_and(|gap| gap.deleted),
+                    deleted: gap.is_some_and(|gap| gap.deleted != Some(0)),
                 }),
             },
         );
@@ -351,7 +351,9 @@ impl SheprdWindow {
         let (turns, total) = turns(
             chat.session.older_prompts(),
             &chat.session.transcript().entries,
-            chat.session.outline().gap(),
+            chat.session
+                .outline()
+                .gap(&chat.session.transcript().entries),
         );
         if turns.is_empty() {
             return Value::Null;
@@ -412,7 +414,9 @@ impl SheprdWindow {
         let (turns, _) = turns(
             chat.session.older_prompts(),
             &chat.session.transcript().entries,
-            chat.session.outline().gap(),
+            chat.session
+                .outline()
+                .gap(&chat.session.transcript().entries),
         );
         // The marker of deleted prompts goes to the first one after them.
         let entry = turns

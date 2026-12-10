@@ -38,12 +38,26 @@ pub struct OutlineTurn {
 pub struct OutlineGap {
     /// The first prompt, which the gap follows.
     pub after: EntryId,
-    /// Whether messages there were deleted to bound the thread's file.
-    pub deleted: bool,
-    /// How many prompts are missing; none when the program that deleted them
-    /// did not count.
+    /// How many were deleted to bound the thread's file; none when the
+    /// program that deleted them did not count.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompts: Option<usize>,
+    pub deleted: Option<usize>,
+    /// How many are kept but past [`MAX_OUTLINE_TURNS`]: paging back brings
+    /// them, newest first.
+    #[serde(default)]
+    pub unnamed: usize,
+}
+
+impl OutlineGap {
+    /// Whether no prompt is missing.
+    pub fn is_empty(&self) -> bool {
+        self.unnamed == 0 && self.deleted == Some(0)
+    }
+
+    /// How many prompts are missing, when that is known.
+    pub fn prompts(&self) -> Option<usize> {
+        Some(self.deleted?.saturating_add(self.unnamed))
+    }
 }
 
 /// The start of `text` on one running line, at most `max` characters.

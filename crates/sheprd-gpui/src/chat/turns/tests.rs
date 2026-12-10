@@ -168,11 +168,11 @@ fn past_the_cap_a_marker_stands_for_those_between_the_first_and_the_newest() {
 #[test]
 fn deleted_prompts_count_in_the_numbers_and_show_as_a_marker() {
     let entries = [user(1, "first"), agent(2, "yes"), user(40, "later")];
-    let gap = |prompts| {
+    let gap = |deleted| {
         Some(OutlineGap {
             after: EntryId(1),
-            deleted: true,
-            prompts,
+            deleted,
+            unnamed: 0,
         })
     };
     let (turns, total) = super::turns(std::iter::empty(), &entries, gap(Some(7)));

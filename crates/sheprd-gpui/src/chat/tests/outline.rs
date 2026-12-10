@@ -305,8 +305,8 @@ fn the_marker_of_deleted_prompts_counts_them_and_goes_to_the_next_one(cx: &mut T
     let program = Program::new();
     let gap = OutlineGap {
         after: EntryId(1),
-        deleted: true,
-        prompts: Some(6),
+        deleted: Some(6),
+        unnamed: 0,
     };
     let mut stream = outlined(&view, &program, Some(gap), cx);
     let shown = turns(&view, cx);
@@ -321,4 +321,78 @@ fn the_marker_of_deleted_prompts_counts_them_and_goes_to_the_next_one(cx: &mut T
     click(&view, 2, cx);
     assert_eq!(turns(&view, cx)["selected"], "20");
     page_asked(&mut stream);
+}
+
+#[gpui::test]
+fn prompts_the_outline_did_not_name_count_once_when_paged_back(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    // Prompts 10 and 12 are past the outline's cap, and two were deleted.
+    let gap = OutlineGap {
+        after: EntryId(1),
+        deleted: Some(2),
+        unnamed: 2,
+    };
+    let mut stream = outlined(&view, &program, Some(gap), cx);
+    assert_eq!(turns(&view, cx)["total"], 8);
+
+    click(&view, 1, cx);
+    for (from, to, hidden) in [(11, 100, 3), (1, 11, 2)] {
+        let (id, _) = page_asked(&mut stream);
+        let entries = (from..to)
+            .filter(|id| !(2..5).contains(id))
+            .map(|id| match id {
+                1 | 10 | 12 | 20 | 60 => user(id, "a prompt"),
+                _ => agent(id, "Some of the reply."),
+            })
+            .collect();
+        send(
+            &mut stream,
+            &ServerMessage::History {
+                id,
+                entries,
+                has_more: from > 1,
+                trimmed: false,
+            },
+        );
+        wait_until(|| {
+            poll(&view, &program, cx);
+            view.read_with(cx, |view, _| {
+                view.chats.pane(PANE).unwrap().session.transcript().entries[0].id == EntryId(from)
+            })
+        });
+        redraw(&view, cx);
+        let shown = turns(&view, cx);
+        assert_eq!(shown["total"], 8, "after the page from {from}");
+        let label = shown["entries"][1]["label"].as_str().unwrap();
+        assert!(label.contains(&hidden.to_string()), "{label}");
+    }
+}
+
+#[gpui::test]
+fn a_click_on_a_loaded_prompt_gives_up_an_earlier_jump(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = outlined(&view, &program, None, cx);
+    click(&view, 1, cx);
+    let (id, _) = page_asked(&mut stream);
+    // The first row, where the jump holds the list too.
+    click(&view, 100, cx);
+    assert_eq!(turns(&view, cx)["selected"], "100");
+    page(&mut stream, id, 50, 100);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane(PANE).unwrap().session.transcript().entries[0].id == EntryId(50)
+        })
+    });
+    view.read_with(cx, |view, _| {
+        let pane = view.chats.pane(PANE).unwrap();
+        assert_eq!(pane.seeking(), None);
+        assert_eq!(
+            pane.list.logical_scroll_top().item_ix,
+            50,
+            "still on the prompt clicked last"
+        );
+    });
 }

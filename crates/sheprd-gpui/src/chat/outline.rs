@@ -112,8 +112,27 @@ impl Outline {
             .map(|(_, turn)| turn)
     }
 
-    pub(crate) fn gap(&self) -> Option<OutlineGap> {
-        self.gap
+    /// What is missing after the first prompt with `entries` held, which may
+    /// hold prompts the program did not name by now.
+    pub(crate) fn gap(&self, entries: &[Entry]) -> Option<OutlineGap> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let mut gap = self.gap?;
+        if gap.unnamed > 0 {
+            // Those not named come before the first one named after the gap.
+            let end = self
+                .turns
+                .range((Excluded(gap.after), Unbounded))
+                .next()
+                .map_or(EntryId(u64::MAX), |(id, _)| *id);
+            let held = entries
+                .iter()
+                .skip_while(|entry| entry.id <= gap.after)
+                .take_while(|entry| entry.id < end)
+                .filter(|entry| matches!(entry.kind, EntryKind::User { .. }))
+                .count();
+            gap.unnamed = gap.unnamed.saturating_sub(held);
+        }
+        (!gap.is_empty()).then_some(gap)
     }
 
     pub(crate) fn contains(&self, id: EntryId) -> bool {

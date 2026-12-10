@@ -196,10 +196,10 @@ fn an_outline_counts_the_prompts_trimming_deleted() {
             .unwrap();
         let (turns, gap) = &outline;
         let gap = gap.unwrap();
-        assert_eq!((gap.after, gap.deleted), (EntryId(1), true));
+        assert_eq!((gap.after, gap.unnamed), (EntryId(1), 0));
         assert_eq!(turns[0].label, "prompt 0");
         assert_eq!(
-            turns.len() + gap.prompts.unwrap(),
+            turns.len() + gap.deleted.unwrap(),
             20,
             "every prompt counts once"
         );
@@ -235,8 +235,8 @@ fn a_run_an_older_program_trimmed_leaves_an_uncounted_gap() {
         gap(r#"{"line":"trimmed","from":2,"to":8}"#),
         Some(OutlineGap {
             after: EntryId(1),
-            deleted: true,
-            prompts: None
+            deleted: None,
+            unnamed: 0,
         })
     );
     // An output too large to keep is no missing prompt, nor is a long reply.
@@ -244,5 +244,36 @@ fn a_run_an_older_program_trimmed_leaves_an_uncounted_gap() {
     assert_eq!(
         gap(r#"{"line":"trimmed","from":2,"to":8,"prompts":0}"#),
         None
+    );
+}
+
+#[test]
+fn an_outline_past_its_cap_counts_the_prompts_it_does_not_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = Writer::open(dir.path(), &ThreadId::random()).unwrap();
+    let entries: Vec<Entry> = (1..=MAX_OUTLINE_TURNS as u64 + 3)
+        .map(|id| Entry {
+            id: EntryId(id),
+            kind: EntryKind::User {
+                files: 0,
+                guest: None,
+                note: None,
+                text: "q".into(),
+            },
+        })
+        .collect();
+    writer.append(&entries.iter().collect::<Vec<_>>()).unwrap();
+    let (turns, gap) = writer
+        .outline_before(EntryId(u64::MAX), &BTreeSet::new())
+        .unwrap();
+    assert_eq!(turns.len(), MAX_OUTLINE_TURNS);
+    assert_eq!((turns[0].id, turns[1].id), (EntryId(1), EntryId(5)));
+    assert_eq!(
+        gap,
+        Some(OutlineGap {
+            after: EntryId(1),
+            deleted: Some(0),
+            unnamed: 3
+        })
     );
 }

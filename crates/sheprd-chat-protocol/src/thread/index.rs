@@ -276,19 +276,18 @@ impl Index {
         let (entries, _) = read_spans(path, &mut spans)?;
         let mut turns = outline::turns(&entries);
         outline::bound_summaries(&mut turns, MAX_OUTLINE_SUMMARIES);
-        let gap = turns.first().and_then(|first| {
-            let deleted = self
-                .trimmed
-                .iter()
-                .filter(|range| range.from > first.id && range.from < before)
-                .try_fold(0usize, |sum, range| Some(sum + range.prompts()?));
-            let prompts = deleted.map(|deleted| deleted + unnamed);
-            (prompts != Some(0)).then_some(OutlineGap {
+        let gap = turns
+            .first()
+            .map(|first| OutlineGap {
                 after: first.id,
-                deleted: deleted != Some(0),
-                prompts,
+                deleted: self
+                    .trimmed
+                    .iter()
+                    .filter(|range| range.from > first.id && range.from < before)
+                    .try_fold(0usize, |sum, range| Some(sum + range.prompts()?)),
+                unnamed,
             })
-        });
+            .filter(|gap| !gap.is_empty());
         Ok((turns, gap))
     }
 
