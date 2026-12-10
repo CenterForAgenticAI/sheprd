@@ -712,6 +712,10 @@ private struct ChatTopChromeOverlay: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
 
+            ChatLinkBanner(device: device)
+                .frame(maxWidth: ChatDocument.readableWidth + 40)
+                .padding(.horizontal, 14)
+
             if showingMachine, !expandedMachine, let machine = activeMachine {
                 LiveMachineBanner(
                     device: device,

@@ -119,6 +119,7 @@ import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
@@ -133,6 +134,9 @@ private data class ChatScreenMeta(
     val workspace: Home.Workspace? = null,
     val activeMachine: Home.Machine? = null,
     val title: String = "",
+    val link: MachineLinkState? = null,
+    val computerName: String = "",
+    val linkDiagnostic: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -154,12 +158,15 @@ fun ChatScreen(
             val foundItem = st.chatItems.firstOrNull { it.key == key }
             val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
             val ws = foundItem?.workspace ?: foundTerm?.workspace
-            val machine = st.machines
-                .firstOrNull { it.computer.device == key.device }
-                ?.home
-                ?.liveTargetFor(key.pane, ws?.id)
+            val computer = st.machines.firstOrNull { it.computer.device == key.device }
+            val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
             val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
-            ChatScreenMeta(foundItem, foundTerm, ws, machine, resolvedTitle)
+            ChatScreenMeta(
+                foundItem, foundTerm, ws, machine, resolvedTitle,
+                link = computer?.presentedStatus.takeUnless { st.demoMode },
+                computerName = computer?.computer?.name.orEmpty(),
+                linkDiagnostic = computer?.diagnostic,
+            )
         }.distinctUntilChanged()
     }
     val meta by metaFlow.collectAsState(initial = ChatScreenMeta(title = fallbackTitle))
@@ -404,7 +411,14 @@ fun ChatScreen(
                                 exit = shrinkVertically() + fadeOut(),
                             ) {
                                 latestPrompt?.let { prompt ->
-                                    PinnedPromptText(prompt, ::revealLatestPrompt, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                                    ) {
+                                        PinnedPromptText(prompt, ::revealLatestPrompt, Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                                    }
                                 }
                             }
                             Row(
@@ -432,6 +446,8 @@ fun ChatScreen(
                     }
                 }
             }
+
+            ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic)
 
             // Live VM session preview card (zero frames fetched while collapsed)
             if (showLiveMachine && activeMachine != null) {
