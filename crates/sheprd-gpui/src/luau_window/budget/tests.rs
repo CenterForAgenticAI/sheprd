@@ -249,3 +249,40 @@ fn focused_agents_keep_title_and_activity_while_null_activity_is_stripped() {
         }
     }
 }
+
+#[test]
+fn trimmed_chat_turns_keep_the_first_and_count_the_rest_in_a_marker() {
+    let turn = |id: usize| json!({"id": id.to_string(), "label": "x".repeat(400)});
+    let mut entries: Vec<Value> = (1..=4000).map(turn).collect();
+    entries.insert(
+        1,
+        marker(
+            "2",
+            Hidden {
+                prompts: Some(100),
+                deleted: true,
+            },
+        ),
+    );
+    let mut value = json!({
+        "chat_turns": {"total": 4100, "deleted": true, "entries": entries},
+    });
+    fit(&mut value);
+    assert!(within_limits(&value));
+    let entries = value["chat_turns"]["entries"].as_array().unwrap();
+    assert_eq!(entries[0]["id"], "1");
+    assert_eq!(entries.last().unwrap()["id"], "4000");
+    let shown = entries.len() - 1;
+    let markers: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.get("day").is_some())
+        .collect();
+    assert_eq!(markers.len(), 1);
+    assert_eq!(markers[0], &entries[1]);
+    let label = entries[1]["label"].as_str().unwrap();
+    let digits: String = label.chars().filter(char::is_ascii_digit).collect();
+    assert_eq!(digits, (4100 - shown).to_string(), "{label}");
+    // The marker stands right before the first prompt still shown.
+    let next: usize = entries[2]["id"].as_str().unwrap().parse().unwrap();
+    assert_eq!(entries[1]["id"], (next - 1).to_string());
+}

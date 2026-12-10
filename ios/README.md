@@ -146,6 +146,9 @@ and nothing goes through your phone.
    - `-tab search -search TEXT` types into the Search tab, and `-pullRequestSearch TEXT`
      into the Pull Requests tab's. With `-gitHubDemo signedIn`,
      `-gitHubDemoLoading N` holds the Pull Requests tab loading N seconds.
+   - `-openLibrary all|media|mockup|file|link` opens the Library on that
+     kind; with `-demo YES` it lists the demo's. `-tab search` shows the
+     Library's kinds before anything is typed.
    - `-homeJump N` scrolls Home to the bottom, then jumps to section N as
      its edge index does; `-homeJumpRow YES` jumps to that section's first
      row, as its first dot does, and `-homeJumpSweep YES` first crosses every

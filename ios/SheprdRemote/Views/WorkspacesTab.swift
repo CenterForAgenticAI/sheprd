@@ -63,7 +63,7 @@ struct WorkspacesTab: View {
         // The rows' pull request badges; the lists have a tab of their own.
         .gitHubRefresh(showsLists: false)
         // A phone searches in its Search tab instead.
-        .searchable($query, when: searchInTab)
+        .searchable($query, prompt: "Workspaces, chats, terminals", when: searchInTab)
         // No title, as Home and Settings have none.
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }

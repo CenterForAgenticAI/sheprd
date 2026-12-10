@@ -126,6 +126,7 @@ the same change.
 | `AccountAvatar`, `AccountButton` | Phones: the person's GitHub picture (GitHub's mark while it loads, their initial when it fails or on GitHub Enterprise, a portrait with no GitHub) ending each tab's header or bar. Its dot is green when every computer is connected, gray while one connects, and orange when one needs a look (on iOS with an exclamation mark), and is spoken with the button. Opens the account sheet. |
 | `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
+| `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
 | `NextStepPill`, `Composer` | The suggested next prompt and the message field with attach, mic, send, and stop. |
 
 ## Rules for new screens

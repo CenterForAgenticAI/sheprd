@@ -16,6 +16,7 @@ pub mod pull_requests;
 pub mod push_status;
 pub mod qr;
 pub mod read;
+pub mod recent_workspace;
 pub mod relay_enroll;
 pub mod relay_info;
 pub mod relay_tokens;

@@ -235,6 +235,7 @@ pub(crate) fn handshake_stream(
             }
             ServerMessage::Change { .. }
             | ServerMessage::History { .. }
+            | ServerMessage::Outline { .. }
             | ServerMessage::Ack { .. } => {}
         }
     }

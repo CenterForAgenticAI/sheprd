@@ -21,6 +21,8 @@ enum Route: Codable, Hashable {
     case changes(WorkspaceKey)
     /// A browser tab the computer serves (`ServedBrowserScreen`).
     case browser(BrowserKey, title: String)
+    /// What the chats sent and received, on every computer (`LibraryScreen`).
+    case library(LibraryQuery)
 
     /// Whether this opens the same tab as `other`, whatever either's title:
     /// a renamed chat, or a tab opened before its name arrived, is still it.
@@ -30,6 +32,7 @@ enum Route: Codable, Hashable {
         case let (.workspace(one), .workspace(two)), let (.worktrees(one), .worktrees(two)),
              let (.changes(one), .changes(two)): one == two
         case let (.browser(one, _), .browser(two, _)): one == two
+        case let (.library(one), .library(two)): one == two
         default: false
         }
     }
@@ -117,11 +120,21 @@ final class AppModel {
     var recentAgent = UserDefaults.standard.string(forKey: "recentAgent") {
         didSet { UserDefaults.standard.set(recentAgent, forKey: "recentAgent") }
     }
+    /// What the New Workspace form was last created with on this phone,
+    /// for computers too old to keep it (`recentWorkspace`). Kept across
+    /// launches.
+    @ObservationIgnored var ownRecentWorkspace = UserDefaults.standard.data(forKey: "recentWorkspace")
+        .flatMap({ try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }) {
+        didSet { UserDefaults.standard.set(ownRecentWorkspace.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace") }
+    }
     /// Agents picked while a chat's agent answered, which each chat switches
     /// to once that turn ends.
     var nextAgents: [PaneKey: NextAgent] = [:]
     /// Sends each chat's agent picks in order (`AgentPicks`).
     @ObservationIgnored let agentPicks = AgentPicks()
+    /// When the workspace `ownRecentWorkspace` tells of was asked for: one
+    /// asked for earlier that takes longer to make does not replace it.
+    @ObservationIgnored var ownRecentAsked = Date.distantPast
     /// What new chats start with, by agent name, kept across launches.
     private(set) var startChoices = AppModel.savedStartChoices() {
         didSet {
@@ -611,6 +624,7 @@ final class AppModel {
     func forget(_ computer: Computer) {
         computers.removeAll { $0.device == computer.device }
         save()
+        if ownRecentWorkspace?.device == computer.device { ownRecentWorkspace = nil }
         try? NotifyKey.forget(computer.fingerprint)
         if ActivityGrouping.shared(for: computer.fingerprint) {
             Task { await tokens.groupingChanged(sharedChanged: true) }

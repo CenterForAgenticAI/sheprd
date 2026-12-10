@@ -7,6 +7,8 @@ struct WorkspacePictures: View {
     let pictures: WorkspacePictureStore
     /// The workspace's chats, in the order its tab list shows them.
     let chats: [ChatItem]
+    /// The repository's name in the Library, whose pictures See All shows.
+    let repository: String?
     /// Shows a tab, as a tap on its row does.
     let open: (Route) -> Void
 
@@ -28,7 +30,14 @@ struct WorkspacePictures: View {
                 }
                     .listRowInsets(EdgeInsets())
             } header: {
-                Text(shown.count == 1 ? "1 attachment" : "\(shown.count) attachments")
+                HStack {
+                    Text(shown.count == 1 ? "1 attachment" : "\(shown.count) attachments")
+                    Spacer()
+                    Button("See All") { open(.library(LibraryQuery(kind: .media, repository: repository))) }
+                        .font(.subheadline)
+                        .textCase(nil)
+                        .accessibilityLabel("See all media in the Library")
+                }
             }
         }
     }

@@ -13,9 +13,9 @@
 use super::discovery::{build_remote_command, locate_local_acp, route_key};
 use crate::{
     chat::Route,
-    machine::stream::{StreamFrame, StreamSnapshot, StreamStatus},
+    machine::stream::{StreamFrame, StreamSnapshot, StreamStatus, texture},
 };
-use gpui::{App, AsyncApp, Global, Image, ImageFormat};
+use gpui::{App, AsyncApp, Global};
 use sheprd_chat_protocol::screen::{
     DisplayTargetSpec, FLAG_HEARTBEAT, FrameHeader, HEADER_LEN, RateVerdict, StreamRateLimiter,
     StreamSpec, decode_header, encode_config, read_handshake, validate_jpeg_dimensions,
@@ -839,8 +839,11 @@ fn publish_frame(
         );
         return false;
     };
+    // A frame that passed the size checks but does not decode is skipped.
+    let Some(texture) = texture::decode(&jpeg) else {
+        return true;
+    };
     *seq = seq.wrapping_add(1);
-    let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
     let frame = Arc::new(StreamFrame {
         hash: format!("{:016x}", header.hash),
         width: header.screen_w,
@@ -848,7 +851,7 @@ fn publish_frame(
         encoded_width,
         encoded_quality,
         jpeg: Arc::<[u8]>::from(jpeg),
-        image,
+        texture,
         seq: *seq,
         received_at: Instant::now(),
     });

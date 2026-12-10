@@ -9,6 +9,7 @@
 //! redundant lists while preserving chrome, device headers, the selected
 //! device's project groups, and the focused workspace and its agents.
 
+use crate::chat::turns::{Hidden, marker};
 use serde_json::Value;
 
 /// Matches `moonframe_providers::MAX_ENTRIES`.
@@ -91,7 +92,8 @@ fn shed(value: &mut Value) {
         return;
     }
 
-    // 4. Trim `chat_turns.entries` (keeping the newest turns) or drop it.
+    // 4. Trim `chat_turns.entries` (keeping the first turn and the newest) or
+    // drop it.
     if trim_chat_turns(root) && within_limits_obj(root) {
         return;
     }
@@ -179,30 +181,48 @@ fn drop_device_field(
 }
 
 fn trim_chat_turns(root: &mut serde_json::Map<String, Value>) -> bool {
-    let has_entries = root
-        .get("chat_turns")
-        .and_then(|turns| turns.get("entries"))
-        .and_then(Value::as_array)
-        .is_some_and(|entries| !entries.is_empty());
-    if !has_entries {
+    let Some(turns) = root.get_mut("chat_turns").and_then(Value::as_object_mut) else {
         return false;
-    }
-    while let Some(entries) = root
-        .get_mut("chat_turns")
-        .and_then(Value::as_object_mut)
-        .and_then(|turns| turns.get_mut("entries"))
-        .and_then(Value::as_array_mut)
-    {
-        if entries.is_empty() {
+    };
+    let total = turns.get("total").and_then(Value::as_u64);
+    let deleted = turns.get("deleted") == Some(&Value::Bool(true));
+    let Some(mut prompts) = turns
+        .get("entries")
+        .and_then(Value::as_array)
+        .filter(|entries| !entries.is_empty())
+        .cloned()
+    else {
+        return false;
+    };
+    // The marker of those left out, which counts anew below.
+    prompts.retain(|entry| entry.get("day").is_none());
+    while prompts.len() > 1 {
+        let Some(last) = prompts.drain(1..=prompts.len() / 2).next_back() else {
             break;
-        }
-        let drop = (entries.len() / 2).max(1);
-        entries.drain(..drop);
+        };
+        let hidden = Hidden {
+            prompts: total
+                .and_then(|total| usize::try_from(total).ok())
+                .map(|total| total.saturating_sub(prompts.len())),
+            deleted,
+        };
+        let mut entries = prompts.clone();
+        let mut marker = marker(last["id"].as_str().unwrap_or_default(), hidden);
+        strip_nulls(&mut marker);
+        entries.insert(1, marker);
+        set_chat_turns(root, entries);
         if within_limits_obj(root) {
             return true;
         }
     }
+    set_chat_turns(root, Vec::new());
     true
+}
+
+fn set_chat_turns(root: &mut serde_json::Map<String, Value>, entries: Vec<Value>) {
+    if let Some(turns) = root.get_mut("chat_turns").and_then(Value::as_object_mut) {
+        turns.insert("entries".to_owned(), Value::Array(entries));
+    }
 }
 
 fn focused_workspace(root: &serde_json::Map<String, Value>) -> Option<(String, String)> {

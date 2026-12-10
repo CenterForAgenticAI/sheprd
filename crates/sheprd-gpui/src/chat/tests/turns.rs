@@ -75,7 +75,14 @@ fn a_hosted_chat_reports_its_gutter_and_turns(cx: &mut TestAppContext) {
         .iter()
         .map(|entry| entry["label"].as_str().unwrap())
         .collect();
-    assert_eq!(labels, ["Why does it flicker?", "Fix it", "Ship it"]);
+    assert_eq!(
+        labels,
+        [
+            "1/3 · Why does it flicker?",
+            "2/3 · Fix it",
+            "3/3 · Ship it"
+        ]
+    );
     assert_eq!(turns["entries"][1]["summary"], "Reply 1: the start of it.");
     // At the end and following: the last turn is the one read.
     assert_eq!(turns["selected"], "41");

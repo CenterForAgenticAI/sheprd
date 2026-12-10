@@ -392,6 +392,10 @@ extension RootView {
            let item = model.fleet.chatItems.first(where: { $0.key.pane == pane && DemoFleet.owns($0.key.device) }) {
             model.pendingRoute = .chat(item.key, title: item.chat.title)
         }
+        // `-openLibrary all|media|mockup|file|link` opens the Library there.
+        if let kind = defaults.string(forKey: "openLibrary"), !kind.isEmpty {
+            model.pendingRoute = .library(LibraryQuery(kind: LibraryKind(rawValue: kind)))
+        }
         if let link = defaults.string(forKey: "pairLink"),
            !model.computers.contains(where: { (try? PairingLink(link))?.fingerprint == $0.fingerprint }) {
             let pairing = PairingModel()
@@ -512,6 +516,7 @@ extension Route {
         case let .worktrees(key): WorktreesScreen(key: key)
         case let .changes(key): ChangesScreen(key: key)
         case let .browser(key, title): ServedBrowserScreen(key: key, title: title)
+        case let .library(query): LibraryScreen(query: query)
         }
     }
 }
