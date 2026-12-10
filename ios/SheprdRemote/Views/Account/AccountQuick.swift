@@ -2,8 +2,9 @@ import SheprdRemoteCore
 import SwiftUI
 
 /// The top of the account sheet, what a half-height sheet shows: who and
-/// which computers, the actions and switches used often, and the plan
-/// limits closest to running out. Every setting follows in the same list.
+/// which computers, the actions and switches used often, and every
+/// account's plan limit, the closest to running out first. Every setting
+/// follows in the same list.
 struct AccountQuickSections: View {
     var body: some View {
         Section {
@@ -220,7 +221,8 @@ private struct UnreadTile: View {
     }
 }
 
-/// The two plan limits closest to running out; a tap opens Usage.
+/// Each account's tightest plan limit, the closest to running out first; a
+/// tap opens Usage.
 private struct TightestLimits: View {
     @Environment(AppModel.self) private var model
     private var cache: ProviderUsageCache { .shared }
