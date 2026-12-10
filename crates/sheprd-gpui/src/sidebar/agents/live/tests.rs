@@ -158,8 +158,15 @@ fn a_row_says_in_a_word_what_its_mark_cannot() {
     assert_eq!(word(working, 59_999), says("<1m", false, true));
     assert_eq!(word(working, 4 * minute), says("4m", false, true));
     assert_eq!(word(working, 65 * minute), says("1h 5m", false, true));
-    let idle = word(saying(Standing::Idle, 0), 3 * minute);
-    assert!(idle.0.starts_with('3') && idle.1 && idle.2, "{idle:?}");
+    let idle = saying(Standing::Idle, 0);
+    for (after, text) in [
+        (0, "now"),
+        (3 * minute, "3m"),
+        (119 * minute, "1h"),
+        (50 * 60 * minute, "2d"),
+    ] {
+        assert_eq!(word(idle, after), says(text, true, true));
+    }
     // An agent with no chat here has only the daemon's status.
     assert_eq!(reading(AgentStatus::Working, 0, 0).word(0), None);
 }

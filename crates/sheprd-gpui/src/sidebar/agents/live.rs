@@ -96,6 +96,17 @@ fn running_for(ms: u64) -> String {
     }
 }
 
+/// How long ago a chat answered, as short as the phones say it: the names
+/// beside it need the room.
+fn age(ms: u64) -> String {
+    match ms / 60_000 {
+        0 => fl!("sidebar-word-now"),
+        minutes @ 1..60 => fl!("sidebar-word-minutes", count = minutes),
+        minutes @ 60..1440 => fl!("sidebar-word-age-hours", count = minutes / 60),
+        minutes => fl!("sidebar-word-age-days", count = minutes / 1440),
+    }
+}
+
 impl Reading {
     fn reported(status: AgentStatus) -> Self {
         Self {
@@ -169,7 +180,7 @@ impl Reading {
             }
             Standing::Idle | Standing::Exited => said
                 .ended_ms
-                .map(|ended| time(quiet(crate::ago::text(now_ms.saturating_sub(ended) / 1000)))),
+                .map(|ended| time(quiet(age(now_ms.saturating_sub(ended))))),
         }
     }
 

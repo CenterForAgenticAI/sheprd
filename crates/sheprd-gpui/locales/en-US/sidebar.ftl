@@ -52,9 +52,13 @@ sidebar-status-closed = closed
 sidebar-status-unknown = unknown
 
 # The word at the end of a chat's row, kept short.
+# How long ago a chat answered.
+sidebar-word-age-days = { $count }d
+sidebar-word-age-hours = { $count }h
 sidebar-word-failed = Failed
 sidebar-word-hours = { $hours }h { $minutes }m
 sidebar-word-minutes = { $count }m
+sidebar-word-now = now
 sidebar-word-permission = Permission
 sidebar-word-question = Question
 sidebar-word-running = { $count } running
