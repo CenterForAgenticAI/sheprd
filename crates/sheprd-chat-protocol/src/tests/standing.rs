@@ -50,6 +50,14 @@ fn a_sign_in_needs_the_person_unless_a_turn_runs() {
         (Status::Starting, Standing::SignIn),
         (Status::Idle, Standing::SignIn),
         (failed(), Standing::SignIn),
+        // It quit for want of an account, and signing in starts it again.
+        (
+            Status::Exited {
+                message: "exited".into(),
+                restarts: true,
+            },
+            Standing::SignIn,
+        ),
         (Status::Working, Standing::Working),
     ] {
         let mut transcript = with(status);

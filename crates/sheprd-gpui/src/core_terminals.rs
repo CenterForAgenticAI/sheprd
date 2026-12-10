@@ -590,13 +590,13 @@ impl CoreTerminals {
         let Some(infos) = self.infos_of(host) else {
             return AgentStatus::Unknown;
         };
-        panes
-            .terminals()
-            .into_iter()
-            .filter_map(|terminal| infos.get(terminal))
-            .map(|info| info.agent)
-            .max_by_key(|status| crate::sidebar::status_priority(*status))
-            .unwrap_or(AgentStatus::Unknown)
+        sheprd_session::session::most_pressing(
+            panes
+                .terminals()
+                .into_iter()
+                .filter_map(|terminal| infos.get(terminal))
+                .map(|info| info.agent),
+        )
     }
 
     /// Whether the user named `tab`.

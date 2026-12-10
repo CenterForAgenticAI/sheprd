@@ -144,7 +144,8 @@ chat stands. `sheprd-acp` reports it, and the window's marks show it:
 
 - **Reports.** A permission request, a question, a sign-in, and a failed
   session all reach Herdr 1 as `blocked`; a chat still starting is `idle`, so
-  its start is not announced as a finished turn. A report Herdr does not take
+  its start is not announced as a finished turn. An agent that exited is `idle`
+  too, unless it quit signed out: signing in is what starts it again. A report Herdr does not take
   is sent again every two seconds until it does.
 - **Marks.** While the window is attached to a chat, its agent row, tab,
   workspace, and Overview row show the chat's own standing

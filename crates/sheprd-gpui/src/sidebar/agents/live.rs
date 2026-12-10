@@ -10,7 +10,7 @@
 //! locks, ends waits on the agent, and lets "finished" notifications fire
 //! once.
 
-use super::{listed::Listed, status_priority};
+use super::listed::Listed;
 use crate::{
     SheprdWindow,
     chat::{ChatInput, chats::ChatPane, drafts::Place},
@@ -20,7 +20,7 @@ use crate::{
 use sheprd_backend::{TerminalId, TerminalInfo};
 use sheprd_chat_protocol::Standing;
 use sheprd_client::protocol::{AgentStatus, ClientShellAgent, ClientShellSnapshot, ClientShellTab};
-use sheprd_session::Keeper;
+use sheprd_session::{Keeper, session::most_pressing};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
@@ -122,18 +122,20 @@ fn rest(herdr_1: bool, focused: bool) -> AgentStatus {
 
 /// The status of a tab or workspace holding `agents`, each given as the
 /// daemon reported it and as it shows: the daemon's own, `reported`, unless
-/// one of them shows something else.
+/// one of them shows something else. Work outranks a finished turn here, as
+/// in every session, so one agent's unread mark never hides another at work.
 fn rollup(
     reported: AgentStatus,
     agents: impl IntoIterator<Item = (AgentStatus, AgentStatus)>,
 ) -> AgentStatus {
     let mut changed = false;
-    let top = agents
-        .into_iter()
-        .inspect(|(told, shown)| changed |= told != shown)
-        .map(|(_, shown)| shown)
-        .max_by_key(|status| status_priority(*status));
-    top.filter(|_| changed).unwrap_or(reported)
+    let top = most_pressing(
+        agents
+            .into_iter()
+            .inspect(|(told, shown)| changed |= told != shown)
+            .map(|(_, shown)| shown),
+    );
+    if changed { top } else { reported }
 }
 
 impl SheprdWindow {

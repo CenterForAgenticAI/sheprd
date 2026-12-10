@@ -19,7 +19,7 @@ pub enum Standing {
     SignIn,
     /// The session could not start, or the agent stopped answering.
     Failed,
-    /// The agent process ended.
+    /// The agent process ended, with no sign-in left to do.
     Exited,
 }
 
@@ -38,7 +38,10 @@ impl Standing {
 
 impl Transcript {
     /// Where the chat stands. A running turn outweighs a sign-in prompt: the
-    /// agent answers, so it has an account to answer with.
+    /// agent answers, so it has an account to answer with. The prompt outlasts
+    /// the agent's process: many quit once refused for want of an account, and
+    /// signing in is what starts them again, so one that exited signed out
+    /// still waits on the person.
     pub fn standing(&self) -> Standing {
         if self.is_blocked() {
             return Standing::Asking;

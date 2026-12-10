@@ -91,10 +91,12 @@ fn what_runs_past_the_turn_reads_as_working_unless_a_mark_would_be_lost() {
 
 #[test]
 fn a_rollup_follows_its_most_pressing_agent_once_one_differs() {
-    use AgentStatus::{Blocked, Idle, Working};
+    use AgentStatus::{Blocked, Done, Idle, Working};
     // The daemon's own word stands while every agent shows as reported.
     assert_eq!(rollup(Working, [(Idle, Idle)]), Working);
     assert_eq!(rollup(Working, []), Working);
     assert_eq!(rollup(Idle, [(Idle, Blocked), (Working, Working)]), Blocked);
     assert_eq!(rollup(Working, [(Working, Idle), (Idle, Idle)]), Idle);
+    // A finished agent never hides another that starts working.
+    assert_eq!(rollup(Done, [(Done, Done), (Idle, Working)]), Working);
 }
