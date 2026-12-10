@@ -27,6 +27,29 @@ struct Watches {
 
 impl Global for Watches {}
 
+/// Drops what the tabs the app no longer has kept, and frees their pictures.
+/// A hidden tab has no frame loop, so closing one cannot rely on its loop.
+pub(super) fn forget_closed(cx: &mut App) {
+    let (Some(watches), Some(store)) = (cx.try_global::<Watches>(), cx.try_global::<Store>())
+    else {
+        return;
+    };
+    let closed: Vec<TabId> = watches
+        .watches
+        .keys()
+        .filter(|id| store.get(**id).is_none())
+        .copied()
+        .collect();
+    for id in closed {
+        let watches = cx.global_mut::<Watches>();
+        watches.areas.remove(&id);
+        watches.inputs.remove(&id);
+        if let Some(watch) = watches.watches.remove(&id) {
+            picture::release(watch.picture.into_textures(), cx);
+        }
+    }
+}
+
 /// What the frame loop does next.
 enum Step {
     Stop,
@@ -178,16 +201,11 @@ impl SheprdWindow {
                         .try_global::<Store>()
                         .and_then(|store| store.get(id))
                         .is_some();
-                    let watches = cx.default_global::<Watches>();
                     if !exists {
-                        let gone = watches.watches.remove(&id);
-                        watches.areas.remove(&id);
-                        watches.inputs.remove(&id);
-                        if let Some(watch) = gone {
-                            picture::release(watch.picture.into_textures(), cx);
-                        }
+                        forget_closed(cx);
                         return Step::Stop;
                     }
+                    let watches = cx.default_global::<Watches>();
                     let Some(watch) = watches.watches.get(&id) else {
                         return Step::Stop;
                     };

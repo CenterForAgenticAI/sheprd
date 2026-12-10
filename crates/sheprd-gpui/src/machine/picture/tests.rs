@@ -32,6 +32,24 @@ fn decodes_to_the_byte_order_gpui_uploads() {
     assert!(decode(b"\xff\xd8 not a picture", ImageFormat::Jpeg).is_err());
 }
 
+/// A few bytes can claim any size, so the claim is checked before decoding.
+#[test]
+fn a_frame_claiming_a_huge_size_is_refused() {
+    let mut claimed = jpeg(200);
+    let sof = claimed
+        .windows(2)
+        .position(|pair| pair == [0xff, 0xc0])
+        .expect("SOF0 marker");
+    for (width, height) in [(60_000u16, 60_000u16), (4_097, 1), (1, 4_097)] {
+        claimed[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
+        claimed[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
+        assert!(matches!(
+            decode(&claimed, ImageFormat::Jpeg),
+            Err(image::ImageError::Limits(_))
+        ));
+    }
+}
+
 /// Each frame is painted by the first draw that has it, with no empty draw
 /// in between, and the textures of frames gone by are freed.
 #[gpui::test]
