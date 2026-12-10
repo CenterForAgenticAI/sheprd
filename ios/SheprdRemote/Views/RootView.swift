@@ -166,6 +166,7 @@ struct RootView: View {
         // Any move counts, even within a tab's stack, so a workspace made
         // in the background opens by itself only if the person stayed put.
         .countsMoves(Place(tab: tab, home: homePath, workspaces: workspacesPath, gitHub: gitHubPath, selection: selection, account: window.account))
+        .asksForReview(open: wide ? [selection].compactMap(\.self) : homePath + workspacesPath, calm: restsOnHome)
         // Folding or unfolding keeps the open chat or terminal open.
         .onChange(of: wide) { _, nowWide in
             if nowWide {
@@ -229,6 +230,15 @@ struct RootView: View {
             unnamed: (tab == .workspaces && !workspacesPath.isEmpty) || window.pairing || window.nearby != nil,
             settingsPage: model.agents.settingsPath.last
         )
+    }
+
+    /// Home shows with nothing open over it, or asking for attention.
+    private var restsOnHome: Bool {
+        let home = wide ? window.home && selection == nil : tab == .home && homePath.isEmpty
+        let sheets = window.pairing || window.nearby != nil || window.panelOpen || window.account
+            || model.creating != nil || model.voice != nil || model.pendingPullRequest != nil
+        return home && !sheets && model.notice == nil && model.agents.guide == nil
+            && !LockState.shared.hidesNames && scenePhase == .active
     }
 
     /// Goes back to the workspace when it is in the stack, else makes it

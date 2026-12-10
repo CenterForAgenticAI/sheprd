@@ -1,6 +1,7 @@
 //! The attach wire between the `herdr-acp` chat program and its clients.
 #![doc = include_str!("../README.md")]
 
+pub mod action_button;
 pub mod agent_manage;
 mod agents;
 pub mod assist;

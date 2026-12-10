@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.chat
 
 import androidx.compose.runtime.Immutable
+import org.sheprd.model.ActionButton
 import org.sheprd.model.AgentInteraction
 import org.sheprd.model.AgentMessage
 import org.sheprd.model.Author
@@ -48,6 +49,11 @@ internal sealed class ChatListItem {
     data class InteractionRow(val id: String, val interaction: AgentInteraction) : ChatListItem() {
         override val key: String = id
         override val contentType: String = "interaction"
+    }
+
+    data class ButtonRow(val id: String, val buttons: List<ActionButton>) : ChatListItem() {
+        override val key: String = id
+        override val contentType: String = "buttons"
     }
 
     data class ReplayEffectRow(val id: String, val effect: ScreenEffect) : ChatListItem() {
@@ -109,6 +115,9 @@ internal fun flattenChatTurns(entries: List<Entry>, promptsOnly: Boolean): List<
                                 }
                                 is AgentMessage.Part.Interaction -> {
                                     add(ChatListItem.InteractionRow("ix:${turn.id}:$entryIdx:$partIdx", part.interaction))
+                                }
+                                is AgentMessage.Part.Buttons -> {
+                                    add(ChatListItem.ButtonRow("btn:${turn.id}:$entryIdx:$partIdx", part.buttons))
                                 }
                                 is AgentMessage.Part.Cue -> {}
                             }

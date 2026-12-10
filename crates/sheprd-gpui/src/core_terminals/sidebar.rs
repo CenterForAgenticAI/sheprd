@@ -132,6 +132,54 @@ impl SheprdWindow {
         true
     }
 
+    /// Title reported by `tab`'s `terminal` view, if one is live.
+    pub(crate) fn core_pane_title(
+        &self,
+        tab: TabId,
+        terminal: &TerminalId,
+        cx: &App,
+    ) -> Option<String> {
+        self.core_terminals
+            .views
+            .get(&(tab, terminal.clone()))
+            .and_then(|view| view.read(cx).title().map(str::to_owned))
+    }
+
+    /// Active terminal ID for `tab`, if its panes are loaded.
+    pub(crate) fn core_tab_active_terminal(&self, tab: TabId) -> Option<TerminalId> {
+        self.core_terminals
+            .tabs
+            .get(&tab)
+            .map(|shown| shown.active.clone())
+    }
+
+    /// Whether `tab`'s loaded panes contain `terminal` (`None` if unloaded).
+    pub(crate) fn core_tab_has_terminal(&self, tab: TabId, terminal: &TerminalId) -> Option<bool> {
+        self.core_terminals
+            .tabs
+            .get(&tab)
+            .map(|shown| shown.panes.contains(terminal))
+    }
+
+    /// Activates `terminal` in `tab` without needing a `Window` yet, optionally
+    /// flagging `tab` for focus on the next frame.
+    pub(crate) fn activate_core_pane_deferred(
+        &mut self,
+        tab: TabId,
+        terminal: TerminalId,
+        focus: bool,
+    ) {
+        if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
+            if shown.zoom.is_open() && shown.zoomed.as_ref() != Some(&terminal) {
+                shown.set_zoom(None);
+            }
+            shown.activate(terminal);
+        }
+        if focus {
+            self.core_terminals.focus_wanted = Some(tab);
+        }
+    }
+
     /// Shows `tab` with `terminal` as its pane in use, unzoomed if another
     /// pane filled it, and gives that pane the keyboard.
     pub(crate) fn show_core_pane(
@@ -153,6 +201,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.observe_nav_history(Some(window), cx);
         if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
             if shown.zoom.is_open() && shown.zoomed.as_ref() != Some(terminal) {
                 shown.set_zoom(None);
@@ -160,6 +209,7 @@ impl SheprdWindow {
             shown.activate(terminal.clone());
         }
         self.show_browser_tab_in(group, tab, window, cx);
+        self.observe_nav_history(Some(window), cx);
         cx.notify();
     }
 

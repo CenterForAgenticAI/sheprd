@@ -115,6 +115,7 @@ jobs:
           python3 tools/test_app_store_connect.py
           python3 tools/test_testflight_distribution.py
           python3 tools/test_signing.py
+          python3 tools/test_ota.py
           python3 tools/test_testflight.py
           python3 tools/test_privacy.py
           python3 tools/test_app_store.py

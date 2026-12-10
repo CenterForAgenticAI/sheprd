@@ -257,6 +257,39 @@ fn tab_core_panes(
     (mirror, list)
 }
 
+/// The terminals in `workspace`'s tabs whose agents are working or waiting
+/// on the person, by the last report from their host: what `space close`
+/// refuses to end without `--force`.
+pub(crate) fn busy_terminals(
+    view: &SheprdWindow,
+    scope: &Scope,
+    workspace: &str,
+    cx: &App,
+) -> Vec<String> {
+    let Some(store) = cx.try_global::<Store>() else {
+        return Vec::new();
+    };
+    let mut busy = Vec::new();
+    for tab in store.in_workspace(scope, workspace) {
+        let (_, panes) = tab_core_panes(view, tab, None, None);
+        busy.extend(
+            panes
+                .into_iter()
+                .filter(|pane| {
+                    pane.lifecycle == PaneLifecycle::Running
+                        && matches!(
+                            pane.agent_status,
+                            AgentStatus::Working | AgentStatus::Blocked
+                        )
+                })
+                .map(|pane| pane.id),
+        );
+    }
+    busy.sort();
+    busy.dedup();
+    busy
+}
+
 /// Builds an enriched [`TabInfo`] for `tab` within a caller's space.
 pub(super) fn tab_info_in_space(
     view: &SheprdWindow,

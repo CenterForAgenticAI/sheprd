@@ -361,7 +361,15 @@ pub(crate) fn join(
             )
             .await?
             {
-                Answer::Bundle { bundle, signature } => Admission { bundle, signature },
+                Answer::Bundle {
+                    bundle,
+                    signature,
+                    level,
+                } => Admission {
+                    bundle,
+                    signature,
+                    level,
+                },
                 _ => return Err(Error::Unexpected),
             };
             let target = machine.target.clone();

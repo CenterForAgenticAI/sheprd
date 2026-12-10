@@ -25,6 +25,7 @@ use std::{
     rc::Rc,
 };
 
+pub(crate) mod buttons;
 mod files;
 mod picture;
 pub(crate) mod tool;
@@ -204,6 +205,9 @@ pub(crate) enum Part {
     /// The pane effect an agent's message asks for, as a `::confetti` line
     /// does; it draws as the link that plays it again.
     Screen(super::effects::Screen),
+    /// A row of action buttons, from consecutive `::button[label](url)`
+    /// lines; the first is the primary one.
+    Buttons(Rc<[buttons::Button]>),
     /// A persistent interaction block (`:::modal`, `:::urgent`, `:::secret`,
     /// `:::progress`, `:::runbook`, `:::diff`, `:::spotlight`, `:::drop`, etc.).
     Interaction(Rc<crate::agent_interactions::ParsedInteraction>),
@@ -278,6 +282,7 @@ impl Body {
                     | Part::Widget(_)
                     | Part::Picture { .. }
                     | Part::Screen(_)
+                    | Part::Buttons(_)
                     | Part::Interaction(_)
                     | Part::Cue(_) => (None, &[]),
                 };
@@ -705,6 +710,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
     let mut lines = text.split_inclusive('\n');
     let (mut diagrams, mut pages, mut widgets, mut bubbles) = (0, 0, 0, 0);
     let mut screen = None;
+    let mut drawn = buttons::Drawn::default();
     while let Some(line) = lines.next() {
         let trimmed = line.trim_start();
         let indentation = &line[..line.len() - trimmed.len()];
@@ -716,6 +722,20 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             // A suggested next message is for a phone's button, never shown.
             if next_line(line).is_some() {
                 continue;
+            }
+            match drawn.line(line) {
+                Some(buttons::Line::Button(button)) => {
+                    if let Some(button) = buttons::join(&mut parts, &mut markdown, button) {
+                        flush(&mut markdown, &mut parts, visuals);
+                        parts.push(Part::Buttons(Rc::new([button])));
+                    }
+                    continue;
+                }
+                Some(buttons::Line::Link(link)) => {
+                    markdown.push_str(&link);
+                    continue;
+                }
+                None => {}
             }
             match directive::line(line) {
                 // Only the first pane effect plays; later ones are dropped too.

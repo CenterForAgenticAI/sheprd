@@ -113,6 +113,7 @@ the same change.
 | `Pill` | Tinted (tone at 15%), filled (selected filters), or neutral; PR, tag, and count pills are pills. |
 | `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's white initial on its solid. |
 | `SectionHeader` | Muted: fold chevron, optional status glyph, title, count. |
+| `EdgeIndexStrip` | A long list's trailing edge, from 12 rows: a letter per section and a dot per row in its status color. A touch or drag jumps there; Android adds a bubble naming the section and row. |
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |
 | `AnswerCard` | The needs-you card: answers a question or permission in place. |
@@ -205,6 +206,10 @@ silent.
   discourages app-specific appearance settings; Sheprd keeps it because
   people run it beside terminals whose theme they pick separately. System is
   the default.
+- **A narrow `EdgeIndexStrip`.** Its touch area is 18 pt on iOS and 24 dp on
+  Android, under both minimums, so it does not take taps from the rows beside
+  it. It is a shortcut for scrolling, and VoiceOver and TalkBack skip it for
+  the section headers.
 - **Toasts on iOS.** Apple has no toast: it puts status in the interface,
   near what it describes, and avoids views that dismiss on a timer. Sheprd's
   `Toast` reports work in progress (connecting, creating) and stays until
