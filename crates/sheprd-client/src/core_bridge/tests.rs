@@ -13,6 +13,22 @@ fn home(name: &str) -> PathBuf {
     root
 }
 
+/// Whether the machine running the tests has a core in one of the fixed
+/// system locations, which a fake home cannot hide; a test that needs a host
+/// without a core is skipped there.
+fn system_core() -> bool {
+    [
+        "/opt/homebrew/bin/herdr-core",
+        "/usr/local/bin/herdr-core",
+        "/home/linuxbrew/.linuxbrew/bin/herdr-core",
+        "/nix/var/nix/profiles/default/bin/herdr-core",
+        "/run/current-system/sw/bin/herdr-core",
+        "/Applications/Sheprd.app/Contents/MacOS/herdr-core",
+    ]
+    .iter()
+    .any(|path| std::path::Path::new(path).exists())
+}
+
 /// The bridge command run by `/bin/sh` here rather than by `ssh` there.
 fn local(home: &std::path::Path) -> Command {
     let mut command = Command::new("/bin/sh");
@@ -55,6 +71,9 @@ fn the_bridge_runs_the_installed_core_as_connect_after_the_banner() {
 
 #[test]
 fn a_host_without_a_core_is_missing_rather_than_unreachable() {
+    if system_core() {
+        return;
+    }
     let root = home("missing");
     let Err(error) = command(local(&root), &AtomicBool::new(false)) else {
         panic!("a host without herdr-core bridged");
@@ -69,6 +88,9 @@ fn a_host_without_a_core_is_missing_rather_than_unreachable() {
 
 #[test]
 fn a_core_that_cannot_run_is_skipped_for_the_next_location() {
+    if system_core() {
+        return;
+    }
     let root = home("skip");
     // Not executable, so the search moves on and finds none.
     std::fs::write(root.join(".local/bin/herdr-core"), "#!/bin/sh\n").unwrap();
@@ -108,7 +130,29 @@ fn scripts_find_the_core_the_bridge_runs_even_with_unset_variables() {
     assert!(found.status.success(), "{found:?}");
     assert_eq!(found.stdout, core.to_string_lossy().as_bytes());
     std::fs::remove_file(&core).unwrap();
-    let missing = local(&root).arg(&script).output().unwrap();
-    assert!(missing.stdout.is_empty(), "{missing:?}");
+    if !system_core() {
+        let missing = local(&root).arg(&script).output().unwrap();
+        assert!(missing.stdout.is_empty(), "{missing:?}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_core_bundled_in_a_sheprd_app_is_found_after_the_installed_ones() {
+    // A Mac added as a nearby Sheprd has no core but its app's.
+    let root = home("bundle");
+    let bundled = root.join("Applications/Sheprd.app/Contents/MacOS/herdr-core");
+    std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+    crate::test_executable::write(&bundled, "#!/bin/sh\n", 0o700).unwrap();
+    let script = format!("set +u\n{}\nprintf '%s' \"$herdr_core\"", locate_script());
+    if !system_core() {
+        let found = local(&root).arg(&script).output().unwrap();
+        assert_eq!(found.stdout, bundled.to_string_lossy().as_bytes());
+    }
+    // A core installed on its own still comes first.
+    let installed = root.join(".local/bin/herdr-core");
+    crate::test_executable::write(&installed, "#!/bin/sh\n", 0o700).unwrap();
+    let found = local(&root).arg(&script).output().unwrap();
+    assert_eq!(found.stdout, installed.to_string_lossy().as_bytes());
     std::fs::remove_dir_all(root).unwrap();
 }
