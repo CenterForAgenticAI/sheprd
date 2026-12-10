@@ -42,32 +42,26 @@ struct HomeTab: View {
 
     @ToolbarContentBuilder
     private func toolbar(_ shown: [String], unread: [PaneKey]) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) { AgentSortMenu(sort: $sort) }
+        // Folding every section is in the sort menu, so the bar keeps room
+        // for the avatar even at large text sizes.
+        ToolbarItem(placement: .topBarLeading) {
+            AgentSortMenu(sort: $sort, folding: query.isEmpty && shown.count > 1 ? AgentSortMenu.Folding(
+                folded: model.collapsed.home.allCollapsed(shown),
+                toggle: { withAnimation(.snappy) { model.collapsed.home.toggleAll(shown) } }
+            ) : nil)
+        }
         ToolbarItem(placement: .topBarLeading) { AgentFilterMenu() }
         if query.isEmpty, !unread.isEmpty || unreadOnly {
             ToolbarItem(placement: .topBarLeading) {
                 UnreadMenu(unread: unread, only: $unreadOnly)
             }
         }
-        if query.isEmpty, shown.count > 1 {
-            ToolbarItem(placement: .topBarTrailing) {
-                let folded = model.collapsed.home.allCollapsed(shown)
-                Button(
-                    folded ? "Expand All" : "Collapse All",
-                    systemImage: folded ? "rectangle.expand.vertical" : "rectangle.compress.vertical"
-                ) {
-                    withAnimation(.snappy) { model.collapsed.home.toggleAll(shown) }
-                }
-            }
-        }
         ToolbarItem(placement: .topBarTrailing) {
             Button("Talk to Sheprd", systemImage: "waveform") { model.talk() }
                 .disabled(!summary.hasMachines)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                .disabled(!summary.hasMachines)
-        }
+        // New Workspace comes from `RootView`.
+        AccountToolbarItem()
     }
 
     /// Home's sections in `sort`'s order, with the unread agents' panes

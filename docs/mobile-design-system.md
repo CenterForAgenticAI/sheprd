@@ -121,19 +121,21 @@ the same change.
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |
 | `CompactSwitch` | Android: picks between a screen's lists (PRs, Issues) ahead of its filter chips, at their height (32). |
-| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar. |
-| `AccountButton` | Android phones: the person's GitHub picture (GitHub's mark until it loads, their initial if there is none, a default portrait with no GitHub connection) ending a tab's header, its dot green when every computer is connected, gray while connecting, and orange when one needs a look. Opens the account sheet. |
-| `QuickTile` | Android: one tap on something done often, in pairs in the account sheet. A toggle fills while on; its value line always says where it stands. |
+| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar and floats `NewWorkspaceButton` above it. |
+| `NewWorkspaceButton` | iOS phones: New Workspace as a round glass button under the thumb, above the tab bar's trailing end; lists make room for it. Android draws it in `FloatingTabBar`. |
+| `AccountAvatar`, `AccountButton` | Phones: the person's GitHub picture (GitHub's mark while it loads, their initial when it fails or on GitHub Enterprise, a portrait with no GitHub) ending each tab's header or bar. Its dot is green when every computer is connected, gray while one connects, and orange when one needs a look (on iOS with an exclamation mark), and is spoken with the button. Opens the account sheet. |
+| `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
 | `NextStepPill`, `Composer` | The suggested next prompt and the message field with attach, mic, send, and stop. |
 
 ## Rules for new screens
 
-- Navigation has at most four tabs: Home, Workspaces, GitHub, and, on iOS and
-  in the wide split layouts, Settings. An Android phone shows the first three
-  in a `FloatingTabBar` and reaches Settings from the `AccountButton` each tab's
-  header ends with: its sheet opens half height on the quick section and scrolls
-  up into every setting. A full view opens as a pushed screen or a sheet.
+- Navigation has at most four tabs: Home, Workspaces, GitHub, and, in the
+  wide split layouts, Settings. A phone shows the first three (Android in a
+  `FloatingTabBar`, iOS in the system tab bar) and reaches Settings from the
+  `AccountButton` each tab's header or bar ends with: its sheet opens half
+  height on the quick section and scrolls up into every setting, and settings
+  pages open inside it. A full view opens as a pushed screen or a sheet.
 - A list under the `FloatingTabBar` adds `LocalTabChrome.current.bottomInset`
   to its bottom padding, so its last row scrolls clear of the bar.
 - Sheets fit short choices to their content and open forms large.

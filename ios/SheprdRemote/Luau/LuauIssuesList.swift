@@ -51,6 +51,7 @@ struct LuauIssuesList: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     IssueFilterMenu()
                 }
+                AccountToolbarItem()
             }
             .gitHubIssueRefresh()
             .navigationDestination(for: LuauValue.self) { route in

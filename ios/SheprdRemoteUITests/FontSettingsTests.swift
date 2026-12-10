@@ -18,16 +18,9 @@ final class FontSettingsTests: XCTestCase {
         ]
         app.launch()
 
-        let fontRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Font & Text Size")).firstMatch
-        if !fontRow.waitForExistence(timeout: 5) {
-            app.swipeUp()
-        }
-        XCTAssertTrue(fontRow.waitForExistence(timeout: 10), "Settings should list Font & Text Size")
-        if !fontRow.isHittable { app.swipeUp() }
-        fontRow.tap()
-
+        // `-tab settings` opens the account sheet, where Settings lives.
         let navTitle = app.navigationBars["Font & Text Size"]
-        XCTAssertTrue(navTitle.waitForExistence(timeout: 5), "Should open Font & Text Size")
+        openFontSettings(app)
 
         let extraLarge = app.segmentedControls.buttons["Extra Large"]
         let compact = app.segmentedControls.buttons["Compact"]
@@ -49,17 +42,18 @@ final class FontSettingsTests: XCTestCase {
         attachScreenshot(app, "font-settings-extra-large")
 
         // Verify Home's UIKit list also rescaled to Extra Large.
+        closeSheet(app)
         let homeTab = app.tabBars.buttons["Home"]
-        XCTAssertTrue(homeTab.exists)
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 5))
         homeTab.tap()
         let firstCell = app.tables.cells.firstMatch
         XCTAssertTrue(firstCell.waitForExistence(timeout: 5))
         let extraLargeCellHeight = firstCell.frame.height
         attachScreenshot(app, "home-agents-extra-large")
 
-        // Return to Settings (still on Font & Text Size) and switch to Compact.
-        app.tabBars.buttons["Settings"].tap()
-        XCTAssertTrue(navTitle.waitForExistence(timeout: 5))
+        // Back to Font & Text Size through the avatar, and switch to Compact.
+        app.buttons["account"].firstMatch.tap()
+        openFontSettings(app)
         compact.tap()
         XCTAssertTrue(navTitle.waitForExistence(timeout: 2), "Tapping Compact must not pop back to Home")
         XCTAssertTrue(compact.isSelected)
@@ -67,6 +61,7 @@ final class FontSettingsTests: XCTestCase {
         XCTAssertLessThan(compactPreviewHeight, extraLargePreviewHeight, "Compact preview should shrink")
         attachScreenshot(app, "font-settings-compact")
 
+        closeSheet(app)
         homeTab.tap()
         XCTAssertTrue(firstCell.waitForExistence(timeout: 5))
         let compactCellHeight = firstCell.frame.height
@@ -74,11 +69,31 @@ final class FontSettingsTests: XCTestCase {
         attachScreenshot(app, "home-agents-compact")
 
         // Restore Standard so we leave defaults clean.
-        app.tabBars.buttons["Settings"].tap()
+        app.buttons["account"].firstMatch.tap()
+        openFontSettings(app)
         XCTAssertTrue(standard.waitForExistence(timeout: 5))
         standard.tap()
         XCTAssertTrue(navTitle.waitForExistence(timeout: 2), "Tapping Standard must not pop back to Home")
         XCTAssertTrue(standard.isSelected)
+    }
+
+    /// Scrolls the open account sheet up to Font & Text Size and opens it;
+    /// the sheet may already show it, as it reopens where it was left.
+    @MainActor
+    private func openFontSettings(_ app: XCUIApplication) {
+        if app.navigationBars["Font & Text Size"].waitForExistence(timeout: 2) { return }
+        let fontRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Font & Text Size")).firstMatch
+        for _ in 0..<6 where !(fontRow.exists && fontRow.isHittable) { app.swipeUp() }
+        XCTAssertTrue(fontRow.waitForExistence(timeout: 10), "Settings should list Font & Text Size")
+        fontRow.tap()
+        XCTAssertTrue(app.navigationBars["Font & Text Size"].waitForExistence(timeout: 5), "Should open Font & Text Size")
+    }
+
+    /// Swipes the account sheet away, back to the tabs.
+    @MainActor
+    private func closeSheet(_ app: XCUIApplication) {
+        app.navigationBars.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(app.buttons["account"].firstMatch.waitForExistence(timeout: 5))
     }
 
     @MainActor
