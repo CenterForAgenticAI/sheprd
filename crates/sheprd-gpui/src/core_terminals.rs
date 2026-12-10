@@ -67,7 +67,7 @@ mod workspaces;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use attention::forget_pending_posts;
 pub(crate) use checkouts::CachedCheckouts;
@@ -828,18 +828,7 @@ impl SheprdWindow {
         // The next terminal waiting starts once the last one answered.
         self.start_core_shell();
         self.sync_core_tabs(window, cx);
-        if let Some(tab) = self.core_terminals.focus_wanted
-            && self.core_pane_view(tab).is_some()
-        {
-            // Focus the user gave something else while the pane waited, such
-            // as a picker's search field, is newer than the wish: keep it.
-            let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
-            if !menu_open && keyboard_free(window.focused(cx).as_ref(), &self.focus) {
-                self.focus_core_terminal(tab, window, cx);
-            } else {
-                self.core_terminals.focus_wanted = None;
-            }
-        }
+        self.flush_core_focus(window, cx);
         self.poll_core_fallback(cx);
         self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
@@ -916,6 +905,23 @@ impl SheprdWindow {
             .any(|tab| tab.zoom.moving(now))
         {
             cx.notify();
+        }
+    }
+
+    /// Applies a deferred core-terminal focus request once its view exists and
+    /// no menu or unrelated field holds the keyboard.
+    pub(crate) fn flush_core_focus(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some(tab) = self.core_terminals.focus_wanted
+            && self.core_pane_view(tab).is_some()
+        {
+            // Focus the user gave something else while the pane waited, such
+            // as a picker's search field, is newer than the wish: keep it.
+            let menu_open = self.menu.page.is_some() || self.menu.application.is_some();
+            if !menu_open && keyboard_free(window.focused(cx).as_ref(), &self.focus) {
+                self.focus_core_terminal(tab, window, cx);
+            } else {
+                self.core_terminals.focus_wanted = None;
+            }
         }
     }
 
