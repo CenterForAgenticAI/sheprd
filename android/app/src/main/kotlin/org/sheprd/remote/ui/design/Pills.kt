@@ -47,10 +47,14 @@ fun Pill(
     tone: Color = MaterialTheme.colorScheme.primary,
     style: PillStyle = PillStyle.TINTED,
     icon: ImageVector? = null,
+    // The tone's text shade (`Tokens.*Ink`) when tinted, and the fill under
+    // white words (`Tokens.*Solid`) when filled; the tone itself when null.
+    toneInk: Color? = null,
+    toneSolid: Color? = null,
 ) {
     val (fill, ink) = when (style) {
-        PillStyle.TINTED -> tone.copy(alpha = Tokens.Opacity.tint) to tone
-        PillStyle.FILLED -> tone to Color.White
+        PillStyle.TINTED -> tone.copy(alpha = Tokens.Opacity.tint) to (toneInk ?: tone)
+        PillStyle.FILLED -> (toneSolid ?: tone) to Color.White
         PillStyle.NEUTRAL -> MaterialTheme.colorScheme.surfaceContainerHighest to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(modifier = modifier, color = fill, shape = RoundedCornerShape(50)) {
@@ -84,7 +88,7 @@ fun Home.PullRequest.Tone.icon(): ImageVector = when (this) {
 /** A pull request's number in its tone, with the tone's glyph. */
 @Composable
 fun PullRequestPill(pr: Home.PullRequest, modifier: Modifier = Modifier) {
-    Pill(text = "#${pr.number}", modifier = modifier, tone = pr.tone.token().current, icon = pr.tone.icon())
+    Pill(text = "#${pr.number}", modifier = modifier, tone = pr.tone.token().current, icon = pr.tone.icon(), toneInk = pr.tone.ink().current)
 }
 
 /** Commits pushed without a pull request yet. */
@@ -96,7 +100,14 @@ fun UnopenedPrPill(commits: Int, modifier: Modifier = Modifier) {
 /** A tag in its hashed repository tint. */
 @Composable
 fun TagPill(tag: String, modifier: Modifier = Modifier, selected: Boolean = false) {
-    Pill(text = tag, modifier = modifier, tone = Tokens.repoTint(tag), style = if (selected) PillStyle.FILLED else PillStyle.TINTED)
+    Pill(
+        text = tag,
+        modifier = modifier,
+        tone = Tokens.repoTint(tag).current,
+        style = if (selected) PillStyle.FILLED else PillStyle.TINTED,
+        toneInk = Tokens.repoInk(tag).current,
+        toneSolid = Tokens.repoSolid(tag),
+    )
 }
 
 /** A workspace with uncommitted changes: a gold pencil tile. */

@@ -1,0 +1,76 @@
+{
+  "id": "onboarding-tour",
+  "feature": "Welcome tour",
+  "title": {
+    "en": "A welcome tour on first launch"
+  },
+  "fill": false,
+  "setup": [
+    ["exec", "pkill -x sheprd; true"],
+    ["wait", 2],
+    ["exec", "cd ~/.local/state/herdr/gpui && mv -f tour.json /tmp/tour.json.old 2>/dev/null; mv -f window-state.json /tmp/window-state.json.old 2>/dev/null; true"],
+    ["exec", "open ~/Apps/Sheprd.app --args --classic"],
+    ["wait", 10],
+    ["exec", "open ~/Apps/Sheprd.app"],
+    ["wait", 1],
+    ["key", "ctrl+fn+f"],
+    ["wait", 2],
+    ["exec", "nohup sh -c 'sleep 1; pkill -x sheprd-machine-agent; sleep 1; open -a \"Sheprd Agent\"' >/dev/null 2>&1 &"],
+    ["wait", 8],
+    ["key", "down"],
+    ["wait", 1]
+  ],
+  "segments": [
+    {
+      "say": {
+        "en": "The first time you open Sheprd, a short welcome tour shows you around."
+      },
+      "actions": [["wait", 1.5]]
+    },
+    {
+      "say": {
+        "en": "Each chapter covers one part of the app: workspaces, chats, worktrees, and more."
+      },
+      "actions": [
+        ["wait", 0.8],
+        ["click", 1826, 1058],
+        ["wait", 1.6],
+        ["click", 1826, 1058]
+      ]
+    },
+    {
+      "say": {
+        "en": "Show me dims the window and points at the real thing, here the tabs where chats start."
+      },
+      "actions": [
+        ["wait", 0.6],
+        ["click", 1556, 1056]
+      ]
+    },
+    {
+      "say": {
+        "en": "Continue picks the tour up at the next chapter, and you can skip it anytime."
+      },
+      "actions": [
+        ["wait", 0.4],
+        ["click", 1072, 404],
+        ["wait", 2.0],
+        ["click", 1826, 432]
+      ]
+    },
+    {
+      "say": {
+        "en": "Bring it back whenever you like, from Help, Take the Tour."
+      },
+      "actions": [
+        ["wait", 0.5],
+        ["click", 814, 28],
+        ["wait", 1.0],
+        ["click", 870, 166]
+      ]
+    }
+  ],
+  "teardown": [
+    ["key", "escape"]
+  ]
+}

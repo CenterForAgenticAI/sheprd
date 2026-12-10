@@ -31,12 +31,20 @@ final class DesignTokensTests: XCTestCase {
     }
 
     func testStatusesUseTokenColors() {
-        XCTAssertEqual(rgb(Home.AgentStatus.blocked.color), [0xE5, 0x48, 0x4D])
+        let statuses: [(Home.AgentStatus, Color, Color)] = [
+            (.blocked, Tokens.Status.blocked, Tokens.StatusInk.blocked), (.working, Tokens.Status.working, Tokens.StatusInk.working),
+            (.done, Tokens.Status.done, Tokens.StatusInk.done), (.idle, Tokens.Status.idle, Tokens.StatusInk.idle),
+            (.unknown, Tokens.Status.unknown, Tokens.StatusInk.unknown),
+        ]
+        for (status, fill, ink) in statuses {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                XCTAssertEqual(rgb(status.color, style), rgb(fill, style), status.label)
+                XCTAssertEqual(rgb(status.ink, style), rgb(ink, style), status.label)
+            }
+        }
         XCTAssertEqual(rgb(Home.AgentStatus.working.color, .dark), [0xF5, 0xA6, 0x23])
-        XCTAssertEqual(rgb(Home.AgentStatus.working.color, .light), [0xD9, 0x8A, 0x00])
-        XCTAssertEqual(rgb(Home.AgentStatus.done.color), [0x12, 0xA5, 0x94])
-        XCTAssertEqual(rgb(Home.AgentStatus.idle.color), [0x30, 0xA4, 0x6C])
-        XCTAssertEqual(rgb(Home.AgentStatus.unknown.color), [0x8B, 0x94, 0x9E])
+        XCTAssertEqual(rgb(Home.AgentStatus.working.color, .light), [0xB6, 0x74, 0x00])
+        XCTAssertEqual(rgb(Home.AgentStatus.working.ink, .light), [0x7B, 0x4E, 0x00])
     }
 
     func testBadgesShowOnlyForStatusesThatSaySomething() {
@@ -57,7 +65,8 @@ final class DesignTokensTests: XCTestCase {
             XCTAssertEqual(rgb(tone.color, .dark), rgb(color, .dark), tone.label)
             XCTAssertFalse(tone.symbol.isEmpty, tone.label)
         }
-        XCTAssertEqual(rgb(Home.PullRequest.Tone.waiting.color, .light), [0xC9, 0x8A, 0x00])
+        XCTAssertEqual(rgb(Home.PullRequest.Tone.waiting.color, .light), [0xAE, 0x78, 0x00])
+        XCTAssertEqual(rgb(Home.PullRequest.Tone.waiting.ink, .light), [0x77, 0x52, 0x00])
     }
 
     func testAgentTilesCoverTheSharedAgents() {
@@ -70,7 +79,7 @@ final class DesignTokensTests: XCTestCase {
 
     func testNoGlyphBelowTheSmallestIconSize() {
         XCTAssertGreaterThanOrEqual(Tokens.Icon.xs, 13)
-        XCTAssertGreaterThanOrEqual(Tokens.Size.iconCircle + 8, Tokens.Size.tapTarget)
+        XCTAssertGreaterThanOrEqual(Tokens.Size.iconCircle + 8, Tokens.Size.tapTargetIOS)
         XCTAssertGreaterThanOrEqual(HomeRowStyle.railSymbolSide, Tokens.Icon.xs)
         XCTAssertGreaterThanOrEqual(HomeRowStyle.dotSide, Tokens.Size.unreadDot)
     }

@@ -56,6 +56,15 @@ return mod {
 		details.update(pane, {tab = "git"})
 		assert(not has(details.view(pane, app), "notes.md"))
 		app.sheprd_details.scope = "/projects"
-		return ui.row { tree, details.view(pane, app) }
+		-- CI on the default branch shows its verdict and the failed check.
+		assert(not has(details.view(pane, app), "CI on main"))
+		desktop.main_ci = {
+			title = "CI on main", summary = "1 failed", tone = "danger", branch = "main",
+			headline = "Merge pull request #7", short_oid = "0123456",
+			checks = { { name = "lint", tone = "danger", url = "https://github.com/acme/app/actions/runs/1" } },
+		}
+		local with_ci = details.view(pane, app)
+		assert(has(with_ci, "CI on main") and has(with_ci, "1 failed") and has(with_ci, "lint"))
+		return ui.row { tree, with_ci }
 	end,
 }

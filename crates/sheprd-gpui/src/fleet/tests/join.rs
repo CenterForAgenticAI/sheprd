@@ -108,9 +108,9 @@ fn the_member_named_leads_and_the_others_keep_their_order() {
 #[test]
 fn a_machine_in_another_fleet_is_asked_rarely() {
     let (elsewhere, now) = link(Standing::Elsewhere, Duration::from_secs(600), &[]);
-    assert!(!elsewhere.due(&[], now));
+    assert!(!elsewhere.due("m", &[], now).is_some());
     let (elsewhere, now) = link(Standing::Elsewhere, OUTSIDE, &[]);
-    assert!(elsewhere.due(&[], now));
+    assert!(elsewhere.due("m", &[], now).is_some());
 }
 
 #[test]

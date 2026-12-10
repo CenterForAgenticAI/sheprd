@@ -54,7 +54,7 @@ fun Toast(
     val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier
-                .sizeIn(minHeight = Tokens.Size.tapTarget)
+                .sizeIn(minHeight = Tokens.Size.tapTargetAndroid)
                 .padding(start = Tokens.Space.xl, end = if (actionLabel != null) Tokens.Space.xs else Tokens.Space.xl, top = Tokens.Space.s, bottom = Tokens.Space.s),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l),

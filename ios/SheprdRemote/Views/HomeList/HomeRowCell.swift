@@ -113,7 +113,7 @@ final class HomeRowCell: UITableViewCell {
         if face.drafted { draft.contents = style.art.painted("pencil.circle.fill", font: style.footnote, color: tintColor)?.cgImage }
         time.font = HomeRowLayout.timeFont(face, style)
         switch face.trailing {
-        case .timer: time.textColor = UIColor(Home.AgentStatus.working.color)
+        case .timer: time.textColor = UIColor(Home.AgentStatus.working.ink)
         case .time(_, unread: true): time.textColor = tintColor
         case .time(_, unread: false), .none: time.textColor = .secondaryLabel
         }

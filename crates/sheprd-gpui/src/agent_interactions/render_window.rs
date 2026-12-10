@@ -53,6 +53,20 @@ pub(super) fn card_keys(
 }
 
 impl SheprdWindow {
+    /// Whether an agent's card, such as a secret or one-time code prompt,
+    /// shows in this window now: what [`Self::render_agent_interactions`]
+    /// draws. Nothing the app draws of its own may cover one.
+    pub(crate) fn agent_interaction_shown(&self, window: &Window, cx: &App) -> bool {
+        self.menu.page.is_none()
+            && !self.zen_active()
+            && InteractionStore::try_global(cx).is_some_and(|store| {
+                !store
+                    .read(cx)
+                    .for_window(window.window_handle().window_id(), Instant::now())
+                    .is_empty()
+            })
+    }
+
     /// Renders the active persistent modal / runbook / mini-diff / spotlight
     /// overlay for this window (called from `append_overlays`).
     pub(crate) fn render_agent_interactions(

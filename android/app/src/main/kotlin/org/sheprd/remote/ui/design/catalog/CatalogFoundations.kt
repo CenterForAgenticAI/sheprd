@@ -64,7 +64,7 @@ internal fun FoundationsPage() {
     }
     CatalogSection("Repository palette") {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l), verticalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
-            Tokens.repo.forEachIndexed { i, c -> Swatch("repo $i", ThemedColor(c, c)) }
+            Tokens.repo.forEachIndexed { i, c -> Swatch("repo $i", c) }
         }
         CatalogCaption("“sheprd” → repo ${Tokens.repo.indexOf(Tokens.repoTint("sheprd"))}, the same on iOS")
     }
@@ -107,7 +107,7 @@ internal fun FoundationsPage() {
                 "lg" to Tokens.Icon.lg, "xl" to Tokens.Icon.xl,
             ).forEach { (name, size) -> IconSample(name, size) }
         }
-        CatalogCaption("badge is only for the glyph inside a status badge; nothing else goes below xs. Touch targets are at least ${Tokens.Size.tapTarget.value.toInt()}.")
+        CatalogCaption("badge is only for the glyph inside a status badge; nothing else goes below xs. Touch targets are at least ${Tokens.Size.tapTargetAndroid.value.toInt()}.")
     }
 }
 

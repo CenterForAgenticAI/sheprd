@@ -5,6 +5,7 @@ use sheprd_remote_control::control::fleet::{Kind, MemberView, View};
 
 fn member_view() -> View {
     View {
+        tunneled: Vec::new(),
         fleet: "f".repeat(64),
         me: "me".into(),
         members: vec![MemberView {

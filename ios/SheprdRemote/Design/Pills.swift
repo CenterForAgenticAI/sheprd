@@ -15,6 +15,12 @@ struct Pill: View {
 
     var text: String
     var color: Color = .accentColor
+    /// The color's ink, for the words when tinted (`Tokens.*Ink`), so they
+    /// reach 4.5:1; the color itself when nil.
+    var ink: Color?
+    /// The fill under white words when filled (`Tokens.*Solid`); the color
+    /// itself when nil.
+    var solid: Color?
     var look = Look.tinted
     /// A glyph before the words, such as a pull request's state.
     var symbol: String?
@@ -30,14 +36,14 @@ struct Pill: View {
             if let trailingSymbol { Image(systemName: trailingSymbol).font(.system(size: Tokens.Icon.xs, weight: .semibold)) }
         }
         .font(monospacedDigits ? .caption.weight(.semibold).monospacedDigit() : .caption.weight(.semibold))
-        .foregroundStyle(ink)
+        .foregroundStyle(words)
         .padding(.horizontal, Tokens.Space.m).padding(.vertical, 3)
         .background(fill, in: .capsule)
     }
 
-    private var ink: AnyShapeStyle {
+    private var words: AnyShapeStyle {
         switch look {
-        case .tinted: AnyShapeStyle(color)
+        case .tinted: AnyShapeStyle(ink ?? color)
         case .filled: AnyShapeStyle(.white)
         case .neutral: AnyShapeStyle(.secondary)
         }
@@ -46,7 +52,7 @@ struct Pill: View {
     private var fill: AnyShapeStyle {
         switch look {
         case .tinted: AnyShapeStyle(color.opacity(Tokens.Opacity.tint))
-        case .filled: AnyShapeStyle(color)
+        case .filled: AnyShapeStyle(solid ?? color)
         case .neutral: AnyShapeStyle(.fill.tertiary)
         }
     }
@@ -61,7 +67,11 @@ struct TagPill: View {
     var symbol: String?
 
     var body: some View {
-        Pill(text: tag, color: RepositoryAvatar.tint(tag.lowercased()), look: selected ? .filled : .tinted, trailingSymbol: symbol)
+        let name = tag.lowercased()
+        Pill(
+            text: tag, color: RepositoryAvatar.tint(name), ink: Tokens.repoInk(for: name), solid: Tokens.repoSolid(for: name),
+            look: selected ? .filled : .tinted, trailingSymbol: symbol
+        )
     }
 }
 
@@ -108,7 +118,7 @@ struct PullRequestPill: View {
     var pullRequest: Home.PullRequest
 
     var body: some View {
-        Pill(text: "#\(pullRequest.number)", color: pullRequest.tone.color, symbol: pullRequest.tone.symbol, monospacedDigits: true)
+        Pill(text: "#\(pullRequest.number)", color: pullRequest.tone.color, ink: pullRequest.tone.ink, symbol: pullRequest.tone.symbol, monospacedDigits: true)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Pull request \(pullRequest.number), \(pullRequest.tone.label)")
     }
@@ -120,7 +130,7 @@ struct UnopenedPill: View {
     var commits: Int
 
     var body: some View {
-        Pill(text: "+PR", color: Home.PullRequest.Tone.waiting.color, monospacedDigits: true)
+        Pill(text: "+PR", color: Home.PullRequest.Tone.waiting.color, ink: Home.PullRequest.Tone.waiting.ink, monospacedDigits: true)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(commits == 1 ? "1 commit, no pull request" : "\(commits) commits, no pull request")
     }
@@ -154,6 +164,19 @@ extension Home.PullRequest.Tone {
         case .ready: Tokens.Tone.ready
         case .waiting: Tokens.Tone.waiting
         case .other: Tokens.Tone.other
+        }
+    }
+
+    /// The state's color for text (`Tokens.ToneInk`), at least 4.5:1.
+    var ink: Color {
+        switch self {
+        case .attention: Tokens.ToneInk.attention
+        case .held: Tokens.ToneInk.held
+        case .merged: Tokens.ToneInk.merged
+        case .queued: Tokens.ToneInk.queued
+        case .ready: Tokens.ToneInk.ready
+        case .waiting: Tokens.ToneInk.waiting
+        case .other: Tokens.ToneInk.other
         }
     }
 

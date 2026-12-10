@@ -36,6 +36,8 @@ import org.sheprd.model.TerminalItem
 import org.sheprd.remote.ui.components.SwipeActionsRow
 import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.TerminalAgentRow
+import org.sheprd.remote.ui.design.Tokens
+import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.theme.SheprdColors
 
 internal enum class GroupRowPosition {
@@ -117,7 +119,7 @@ internal fun AgentSectionHeader(
             Text(
                 text = section.title,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = if (section.id == "needs_you") SheprdColors.StatusBlocked else MaterialTheme.colorScheme.onSurface,
+                color = if (section.id == "needs_you") Tokens.StatusInk.blocked.current else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
