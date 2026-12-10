@@ -571,11 +571,13 @@ impl Chat {
                     ToolKind::Execute
                 };
                 let mut card = tool(0, shown, label, ToolStatus::InProgress, Vec::new());
-                call.clone_into(&mut card.call_id);
+                // A script can play again, so each start has an id of its own.
+                let call_id = format!("{call}-{}", self.next_entry);
+                card.call_id.clone_from(&call_id);
                 self.push(EntryKind::Tool(card));
                 self.apply(Change::Activity {
                     activity: Activity {
-                        call_id: call.to_owned(),
+                        call_id,
                         detail: detail.map(str::to_owned),
                         finished_ms: None,
                         kind,
@@ -587,7 +589,11 @@ impl Chat {
                 });
             }
             Step::Finish { call } => {
-                self.finish(|activity| activity.call_id == call, ActivityState::Finished);
+                let started = |activity: &Activity| {
+                    let id = activity.call_id.rsplit_once('-');
+                    id.is_some_and(|(name, _)| name == call)
+                };
+                self.finish(started, ActivityState::Finished);
             }
             Step::Show(change) => self.apply(*change),
         }
@@ -849,15 +855,9 @@ pub(crate) fn listen(_chat: Shared, _socket: &std::path::Path) -> Result<(), cra
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_rate_limits_turn_fills_the_side_rail_and_leaves_nothing_running() {
-        let mut chat = Chat::new(
-            "demo-studio",
-            "t1",
-            Journal::default(),
-            Story::RateLimits,
-            true,
-        );
+    /// Plays the turn under way to its end, and returns how many activities
+    /// ran at once.
+    fn play(chat: &mut Chat) -> usize {
         let mut most = 0;
         for _ in 0..200 {
             chat.tick();
@@ -867,15 +867,45 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(most, 3, "two sub-agents and a shell run at once");
         assert_eq!(chat.turn_started, 0, "the turn ends");
+        most
+    }
+
+    fn assert_nothing_runs(chat: &Chat) {
         let transcript = &chat.transcript;
-        assert_eq!(transcript.activities.len(), 3);
         assert!(transcript.activities.iter().all(|one| !one.is_running()));
         assert!(transcript.entries.iter().all(|entry| {
             !matches!(&entry.kind, EntryKind::Tool(tool) if tool.status == ToolStatus::InProgress)
         }));
-        assert_eq!(transcript.pull_requests.len(), 1);
-        assert_eq!(transcript.rail_panels.len(), 1);
+    }
+
+    fn rate_limits() -> Chat {
+        Chat::new(
+            "demo-studio",
+            "t1",
+            Journal::default(),
+            Story::RateLimits,
+            true,
+        )
+    }
+
+    #[test]
+    fn the_rate_limits_turn_fills_the_side_rail_and_leaves_nothing_running() {
+        let mut chat = rate_limits();
+        assert_eq!(play(&mut chat), 3, "two sub-agents and a shell run at once");
+        assert_nothing_runs(&chat);
+        assert_eq!(chat.transcript.activities.len(), 3);
+        assert_eq!(chat.transcript.pull_requests.len(), 1);
+        assert_eq!(chat.transcript.rail_panels.len(), 1);
+    }
+
+    #[test]
+    fn a_replayed_turn_ends_its_own_cards() {
+        let mut chat = rate_limits();
+        play(&mut chat);
+        chat.set_state(crate::spec::AgentState::Working);
+        assert_eq!(play(&mut chat), 3, "the replay starts its own activities");
+        assert_nothing_runs(&chat);
+        assert_eq!(chat.transcript.activities.len(), 6);
     }
 }
