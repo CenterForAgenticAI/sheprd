@@ -1,5 +1,8 @@
 chat-rail-context = Context
 chat-rail-sections = Sections
+# Pull requests the agent worked on or read that are not the one of the
+# branch the chat's checkout has out.
+chat-rail-mentioned = Mentioned
 chat-rail-worktree-panels = Worktree panels
 chat-rail-automations = Automations
 chat-rail-automations-attached-heading = On this tab

@@ -97,7 +97,7 @@ pub(crate) fn short_path(path: &str) -> &str {
 }
 
 impl SheprdWindow {
-    fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
+    pub(crate) fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
         let transcript = chat.session.transcript();
         let has_greptile = {
             #[cfg(feature = "greptile")]

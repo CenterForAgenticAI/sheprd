@@ -308,6 +308,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
         drafts: false,
         auth: false,
+        viewed: false,
     }
 }
 

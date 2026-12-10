@@ -738,6 +738,7 @@ fun ChatScreen(
         }.collectAsState(initial = fleet.state.value.pullRequests)
         AgentActivitySheet(
             transcript = transcript,
+            branchPullRequest = workspace?.pullRequest?.url,
             pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
             onOpenPullRequest = { pull ->
