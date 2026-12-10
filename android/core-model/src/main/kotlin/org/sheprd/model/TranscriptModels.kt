@@ -98,12 +98,15 @@ data class ChangedText(val path: String, val old: String?, val new: String) {
     /**
      * The removed and added lines, in the file's order: a longest common
      * subsequence, so repeated and reordered lines count. A change too large
-     * to compare line by line is shown as all removed, then all added.
+     * to compare line by line is shown as all removed, then all added. A final
+     * newline ends the last line rather than starting another; when it is all
+     * that changed, the last line shows as replaced.
      */
     val changedLines: List<DiffLine>
         get() {
-            val before = old?.split("\n").orEmpty()
-            val after = new.split("\n")
+            val before = old?.let(::fileLines).orEmpty()
+            val after = fileLines(new)
+            if (before == after && old != null && old != new) return diff(before.takeLast(1), emptyList()) + diff(emptyList(), after.takeLast(1))
             val shorter = minOf(before.size, after.size)
             var head = 0
             while (head < shorter && before[head] == after[head]) head++
@@ -111,6 +114,8 @@ data class ChangedText(val path: String, val old: String?, val new: String) {
             while (tail < shorter - head && before[before.size - 1 - tail] == after[after.size - 1 - tail]) tail++
             return diff(before.subList(head, before.size - tail), after.subList(head, after.size - tail))
         }
+
+    private fun fileLines(text: String): List<String> = if (text.isEmpty()) emptyList() else text.removeSuffix("\n").split("\n")
 
     private fun diff(before: List<String>, after: List<String>): List<DiffLine> {
         fun removed(line: String) = DiffLine(DiffLine.Kind.REMOVED, text = line)

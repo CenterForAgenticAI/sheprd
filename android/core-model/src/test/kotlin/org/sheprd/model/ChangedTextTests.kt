@@ -29,4 +29,20 @@ class ChangedTextTests {
         val new = (1..600).joinToString("\n") { "new $it" }
         assertEquals(1200, lines(old, new).size)
     }
+
+    @Test
+    fun `a final newline is not a line of its own, and blank lines are`() {
+        assertEquals(listOf("+one"), lines(null, "one\n"))
+        assertEquals(listOf("+one", "+"), lines(null, "one\n\n"))
+        assertEquals(emptyList<String>(), lines(null, ""))
+        assertEquals(listOf("-one"), lines("one\n", ""))
+        assertEquals(listOf("+two"), lines("one", "one\ntwo\n"))
+    }
+
+    @Test
+    fun `adding or dropping only the final newline still shows`() {
+        assertEquals(listOf("-two", "+two"), lines("one\ntwo", "one\ntwo\n"))
+        assertEquals(listOf("-two", "+two"), lines("one\ntwo\n", "one\ntwo"))
+        assertEquals(listOf("+"), lines("", "\n"))
+    }
 }
