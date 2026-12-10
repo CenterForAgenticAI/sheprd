@@ -299,6 +299,13 @@ fun RootScreen(
     // other than Home goes to Home before Back leaves the app.
     BackHandler(enabled = nav.entries.isEmpty() && nav.tab != RootTab.HOME) { nav.back() }
 
+    ReviewAsker(
+        fleet = fleet,
+        activity = activity,
+        nav = nav,
+        covered = agentGuide != null || agentBanner != null,
+    )
+
     CompositionLocalProvider(LocalAgentHighlight provides agentHighlight) {
     Column(modifier = Modifier.fillMaxSize()) {
     agentGuide?.let { guide ->
