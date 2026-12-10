@@ -182,8 +182,20 @@ fn the_chip_shows_while_suggestions_wait_and_lists_them(cx: &mut TestAppContext)
     assert!(cx.debug_bounds("suggestions-chip").is_none());
 
     view.update(cx, |view, cx| {
-        view.config.suggestions.enabled = false;
+        view.config.status_bar.suggestions = false;
         view.offer_suggestions(vec![open("c", now)], cx);
+    });
+    draw(cx);
+    assert!(
+        cx.debug_bounds("suggestions-chip").is_none(),
+        "left out of the bar"
+    );
+    view.read_with(cx, |view, cx| assert_eq!(view.suggestion_count(cx), 1));
+
+    view.update(cx, |view, cx| {
+        view.config.status_bar.suggestions = true;
+        view.config.suggestions.enabled = false;
+        cx.notify();
     });
     draw(cx);
     assert!(cx.debug_bounds("suggestions-chip").is_none(), "turned off");

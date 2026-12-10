@@ -105,6 +105,8 @@ pub struct StatusBar {
     /// Every other device's link as a dot, with how many are connected,
     /// while the window lists two or more.
     pub hosts: bool,
+    /// The suggestions chip, while suggestions wait.
+    pub suggestions: bool,
     pub keep_awake: bool,
     pub keep_awake_scope: AwakeScope,
     /// Start an indefinite keep-awake hold when the personal app launches.
@@ -124,6 +126,7 @@ impl Default for StatusBar {
             gpu_detail: Detail::default(),
             disk_detail: Detail::default(),
             hosts: true,
+            suggestions: true,
             keep_awake: true,
             keep_awake_scope: AwakeScope::default(),
             keep_awake_on_launch: false,
@@ -143,6 +146,7 @@ pub(crate) enum Edit {
     GpuDetail(Detail),
     DiskDetail(Detail),
     Hosts(bool),
+    Suggestions(bool),
     KeepAwake(bool),
     KeepAwakeScope(AwakeScope),
     KeepAwakeOnLaunch(bool),
@@ -160,6 +164,7 @@ impl Edit {
             Self::GpuDetail(detail) => ("gpu_detail", detail.name().into()),
             Self::DiskDetail(detail) => ("disk_detail", detail.name().into()),
             Self::Hosts(shown) => ("hosts", shown.into()),
+            Self::Suggestions(shown) => ("suggestions", shown.into()),
             Self::KeepAwake(shown) => ("keep_awake", shown.into()),
             Self::KeepAwakeScope(scope) => ("keep_awake_scope", scope.name().into()),
             Self::KeepAwakeOnLaunch(enabled) => ("keep_awake_on_launch", enabled.into()),

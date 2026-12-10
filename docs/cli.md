@@ -786,7 +786,8 @@ machine reach twice a usual day's (the average of the week's days with usage,
 read every 15 minutes from [Traces](traces.md)), it suggests the Usage
 section. **Later** hides a suggestion for four hours; dismissing it keeps its
 key quiet for a day. Settings > Notifications > Suggestions turns each kind
-off, and the `[suggestions]` table tunes them:
+off; Settings > Status Bar > Suggestions (`[status_bar] suggestions = false`)
+leaves the lightbulb chip out of the bar. The `[suggestions]` table tunes them:
 
 ```toml
 [suggestions]

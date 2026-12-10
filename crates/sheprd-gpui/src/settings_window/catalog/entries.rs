@@ -280,6 +280,12 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-suggestions",
+        "settings-status-suggestions",
+        "settings-status-suggestions-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",

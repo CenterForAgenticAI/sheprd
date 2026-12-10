@@ -60,7 +60,7 @@ impl SheprdWindow {
                 (crate::sidebar::panel_icon(*panel), theme.palette[3])
             }
             (Action::Open { panel }, _) => (crate::sidebar::panel_icon(*panel), theme.palette[4]),
-            (Action::Chat { .. }, _) => ("icons/sparkles.svg", theme.palette[5]),
+            (Action::Chat { .. }, _) => ("icons/chat.svg", theme.palette[5]),
         };
         let ink = theme.ink(color);
         div()

@@ -204,6 +204,20 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "status-suggestions",
+                    fl!("settings-status-suggestions"),
+                )
+                .description(fl!("settings-status-suggestions-description"))
+                .switch(self.preference_toggle(
+                    "status-suggestions-toggle",
+                    items.suggestions,
+                    Preference::StatusBar(Edit::Suggestions(!items.suggestions)),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "status-keep-awake",
                     fl!("settings-status-keep-awake"),
                 )

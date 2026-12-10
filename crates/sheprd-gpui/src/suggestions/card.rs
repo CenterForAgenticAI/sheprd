@@ -80,10 +80,10 @@ impl SheprdWindow {
                             .min_w_0()
                             .text_size(px(self.config.ui.size - 1.))
                             .text_color(rgb(theme.subtext()))
-                            .child(if more > 0 {
-                                fl!("suggestions-welcome-more", count = more)
-                            } else {
-                                fl!("suggestions-welcome-kept")
+                            .child(match (self.config.status_bar.suggestions, more) {
+                                (false, _) => fl!("suggestions-welcome-kept-hidden"),
+                                (true, 0) => fl!("suggestions-welcome-kept"),
+                                (true, more) => fl!("suggestions-welcome-more", count = more),
                             }),
                     )
                     .child(close),

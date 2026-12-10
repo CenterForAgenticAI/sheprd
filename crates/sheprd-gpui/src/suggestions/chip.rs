@@ -13,7 +13,7 @@ impl SheprdWindow {
     /// The chip, while suggestions wait.
     pub(crate) fn render_suggestions_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let count = self.suggestion_count(cx);
-        if count == 0 {
+        if count == 0 || !self.config.status_bar.suggestions {
             return None;
         }
         let theme = &self.theme;
@@ -41,7 +41,7 @@ impl SheprdWindow {
                 .when(!open, |chip| chip.tooltip(self.suggestion_hint(label)))
                 .child(
                     svg()
-                        .path("icons/sparkles.svg")
+                        .path("icons/lightbulb.svg")
                         .size(px(14.))
                         .flex_none()
                         .text_color(rgb(theme.ink(theme.primary()))),

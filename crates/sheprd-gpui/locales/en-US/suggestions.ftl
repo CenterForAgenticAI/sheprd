@@ -36,6 +36,7 @@ suggestions-welcome-more = { $count ->
    *[other] { $count } more wait in the status bar.
 }
 suggestions-welcome-kept = Closing keeps them in the status bar.
+suggestions-welcome-kept-hidden = Closing keeps them for the next time you come back.
 suggestions-not-now = Not now
 suggestions-chip = { $count ->
     [one] One suggestion
