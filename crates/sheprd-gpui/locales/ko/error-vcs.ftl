@@ -1,5 +1,6 @@
 # Git 자체 출력($details)은 그대로 둡니다.
 error-vcs-cloud-host-unsupported = 클라우드 머신에서는 아직 쓸 수 없습니다.
+error-vcs-demo-host = 데모의 호스트에서는 Git이 실행되지 않습니다.
 
 ## 각 호스트에 Git ref로 보관하는 체크포인트입니다.
 
