@@ -1,13 +1,15 @@
-package org.sheprd.remote.ui.home
+package org.sheprd.remote.ui.design
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
@@ -32,12 +34,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Single-row search pill for the Home action bar. Holds the query field and,
- * at its trailing edge, the caller's [actions] (sort and filter menus), so
- * search no longer takes its own row above the list.
+ * The one row heading each tab: its [SearchPill], then what the tab keeps beside
+ * it and the account. Every tab uses it, so switching tabs moves nothing.
  */
 @Composable
-internal fun HomeSearchPill(
+fun TabHeader(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .height(48.dp)
+            .padding(horizontal = Tokens.Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
+/**
+ * A tab's search, as a filled pill in its [TabHeader]. Holds the query and, at
+ * its trailing edge, the caller's [actions] (such as sort and filter menus), so
+ * neither takes a row of its own above the list.
+ */
+@Composable
+fun SearchPill(
     query: String,
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -92,4 +111,10 @@ internal fun HomeSearchPill(
             actions()
         }
     }
+}
+
+/** A button inside a [SearchPill], a little tighter than one standing alone. */
+@Composable
+fun SearchPillButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    IconButton(onClick = onClick, modifier = modifier.size(36.dp), content = content)
 }

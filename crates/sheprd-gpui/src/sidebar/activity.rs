@@ -47,7 +47,7 @@ const TITLE_END: f32 = 4.;
 /// One breath of a busy icon's pulse.
 const BUSY_PULSE: std::time::Duration = std::time::Duration::from_millis(1600);
 
-pub(super) fn label(panel: ActivityPanel) -> SharedString {
+pub(crate) fn label(panel: ActivityPanel) -> SharedString {
     match panel {
         ActivityPanel::Overview => fl!("sidebar-activity-overview"),
         ActivityPanel::Workspaces => fl!("sidebar-activity-workspaces"),
@@ -65,7 +65,7 @@ pub(super) fn label(panel: ActivityPanel) -> SharedString {
     .into()
 }
 
-pub(super) fn icon(panel: ActivityPanel) -> &'static str {
+pub(crate) fn icon(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Overview => "icons/pulse.svg",
         ActivityPanel::Workspaces => "icons/terminal.svg",
@@ -298,6 +298,19 @@ impl SheprdWindow {
     /// Shows `panel`, whatever was shown before: Workspaces with its sidebar
     /// expanded, a section with its orchestrator holding the keyboard.
     pub(crate) fn show_activity_panel(
+        &mut self,
+        panel: ActivityPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.observe_nav_history(Some(window), cx);
+        self.show_activity_panel_without_recording(panel, window, cx);
+        self.observe_nav_history(Some(window), cx);
+    }
+
+    /// Shows `panel` without pushing an extra navigation history entry (used
+    /// when Back/Forward itself is traveling to a panel).
+    pub(crate) fn show_activity_panel_without_recording(
         &mut self,
         panel: ActivityPanel,
         window: &mut Window,

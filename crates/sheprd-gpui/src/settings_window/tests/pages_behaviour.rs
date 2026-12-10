@@ -101,6 +101,50 @@ fn voice_providers_show_their_account_controls(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_custom_speaking_voice_asks_for_its_address_and_model(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(1000.)));
+    show(&view, Section::Voice, cx);
+    // OpenAI, then a service at an address of the user's own, in
+    // `Provider::ALL`'s order.
+    for (selector, named) in [("voice-option-1", false), ("voice-option-5", true)] {
+        let point = cx.debug_bounds("voice-change").unwrap().center();
+        cx.simulate_click(point, Default::default());
+        cx.run_until_parked();
+        draw(cx);
+        let point = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(point, Default::default());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("voice-key").is_some());
+        assert_eq!(cx.debug_bounds("voice-address").is_some(), named);
+        assert_eq!(cx.debug_bounds("voice-model").is_some(), named);
+        // Discover queries a service at an address of the user's own, and only
+        // for such a provider; it now sits above the Model field it fills.
+        assert_eq!(cx.debug_bounds("voice-discover").is_some(), named);
+        if named {
+            // The Custom dialog makes Model and Voice editable comboboxes and
+            // drops the separate voice picker button.
+            let discover_y = cx.debug_bounds("voice-discover").unwrap().center().y;
+            let model_y = cx.debug_bounds("voice-model-combo").unwrap().center().y;
+            assert!(discover_y < model_y, "Discover should sit above Model");
+            assert!(cx.debug_bounds("voice-combo").is_some());
+            assert!(cx.debug_bounds("voice-choice").is_none());
+        } else {
+            // Other providers keep the plain model input and the voice picker.
+            assert!(cx.debug_bounds("voice-model-combo").is_none());
+            assert!(cx.debug_bounds("voice-combo").is_none());
+            assert!(cx.debug_bounds("voice-choice").is_some());
+        }
+        let point = cx.debug_bounds("voice-sheet-close").unwrap().center();
+        cx.simulate_click(point, Default::default());
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("voice-key").is_none());
+    }
+}
+
+#[gpui::test]
 fn behaviour_pages_route_every_row_to_its_preference(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
     let edits = view.update(cx, |view, _| recording(view));

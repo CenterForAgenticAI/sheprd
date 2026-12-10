@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload a signed Play App Bundle to a Google Play testing track.
+"""Upload or promote a signed Play App Bundle on Google Play testing tracks.
 
 Calls the Google Play Developer API (androidpublisher v3) directly with
 Python's standard library; the service-account JWT is signed by the `openssl`
@@ -9,10 +9,14 @@ CLI so no third-party package or action ever sees the key.
         --package org.sheprd.remote --aab app.aab --version-code 123 \
         --track internal --release-name 20261208.123 --notes "commit abc"
 
-The upload is idempotent: when the track already serves this versionCode, or a
-newer one, it exits successfully without changing anything, and when Play
-already holds the bundle (a re-run of the same workflow run), it is assigned to
-the track without being uploaded again.
+    PLAY_SERVICE_ACCOUNT_JSON='{...}' play_upload.py \
+        --package org.sheprd.remote --promote-from internal --version-code 123 \
+        --track alpha --release-name 20261208.123 --notes "commit abc"
+
+Uploads and promotions are idempotent: when the target track already serves
+this versionCode, or a newer one, it exits successfully without changing
+anything, and when Play already holds the bundle (a re-run of the same workflow
+run), it is assigned to the track without being uploaded again.
 """
 from __future__ import annotations
 
@@ -144,11 +148,31 @@ def access_token(account: dict) -> str:
         raise PlayError(f"service-account token request failed: HTTP {error.code}: {detail}") from error
 
 
+def commit_edit(play: Play, edit_id: str) -> bool:
+    """Commit a Play edit, falling back to changesNotSentForReview when Play requires it.
+
+    Returns True when changes were sent for review normally, False when staged
+    with changesNotSentForReview=true.
+    """
+    try:
+        play.json_call("POST", play.edit_url(edit_id, ":commit"))
+        return True
+    except PlayError as error:
+        if "HTTP 400:" not in str(error) or "changesNotSentForReview" not in str(error):
+            raise
+        play.json_call("POST", play.edit_url(edit_id, ":commit?changesNotSentForReview=true"))
+        return False
+
+
+def track_path(track: str) -> str:
+    return f"/tracks/{urllib.parse.quote(track, safe='')}"
+
+
 def upload(play: Play, aab: Path, version_code: int, track: str, name: str, notes: str) -> str:
     edit_id = play.json_call("POST", f"{API}/{play.package}/edits", {})["id"]
     committed = False
     try:
-        current = play.json_call("GET", play.edit_url(edit_id, f"/tracks/{track}"))
+        current = play.json_call("GET", play.edit_url(edit_id, track_path(track)))
         served = track_version_codes(current)
         if served and max(served) >= version_code:
             return (f"{track} track already serves versionCode {max(served)} "
@@ -172,11 +196,42 @@ def upload(play: Play, aab: Path, version_code: int, track: str, name: str, note
                     f"expected {version_code}"
                 )
 
-        play.json_call("PUT", play.edit_url(edit_id, f"/tracks/{track}"),
+        play.json_call("PUT", play.edit_url(edit_id, track_path(track)),
                        build_track(version_code, name, notes))
-        play.json_call("POST", play.edit_url(edit_id, ":commit"))
+        sent_for_review = commit_edit(play, edit_id)
         committed = True
-        return f"released versionCode {version_code} to the {track} track"
+        suffix = "" if sent_for_review else " (staged with changesNotSentForReview=true)"
+        return f"released versionCode {version_code} to the {track} track{suffix}"
+    finally:
+        if not committed:
+            try:
+                play.request("DELETE", play.edit_url(edit_id))
+            except (PlayError, urllib.error.URLError):
+                pass
+
+
+def promote(play: Play, version_code: int, source_track: str, track: str, name: str, notes: str) -> str:
+    edit_id = play.json_call("POST", f"{API}/{play.package}/edits", {})["id"]
+    committed = False
+    try:
+        current = play.json_call("GET", play.edit_url(edit_id, track_path(track)))
+        served = track_version_codes(current)
+        if served and max(served) >= version_code:
+            return (f"{track} track already serves versionCode {max(served)} "
+                    f">= {version_code}; nothing to promote")
+
+        source = play.json_call("GET", play.edit_url(edit_id, track_path(source_track)))
+        if version_code not in track_version_codes(source):
+            raise PlayError(
+                f"versionCode {version_code} is not on the {source_track} track"
+            )
+
+        play.json_call("PUT", play.edit_url(edit_id, track_path(track)),
+                       build_track(version_code, name, notes))
+        sent_for_review = commit_edit(play, edit_id)
+        committed = True
+        suffix = "" if sent_for_review else " (staged with changesNotSentForReview=true)"
+        return f"promoted versionCode {version_code} from {source_track} to the {track} track{suffix}"
     finally:
         if not committed:
             try:
@@ -188,7 +243,9 @@ def upload(play: Play, aab: Path, version_code: int, track: str, name: str, note
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--package", required=True)
-    parser.add_argument("--aab", required=True, type=Path)
+    source_group = parser.add_mutually_exclusive_group(required=True)
+    source_group.add_argument("--aab", type=Path)
+    source_group.add_argument("--promote-from")
     parser.add_argument("--version-code", required=True, type=int)
     parser.add_argument("--track", default="internal")
     parser.add_argument("--release-name", required=True)
@@ -197,8 +254,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if not 1 <= args.version_code <= MAX_VERSION_CODE:
         parser.error(f"--version-code must be between 1 and {MAX_VERSION_CODE}")
-    if not args.aab.is_file():
+    if args.aab is not None and not args.aab.is_file():
         parser.error(f"{args.aab} does not exist")
+    if args.promote_from is not None and args.promote_from == args.track:
+        parser.error("--promote-from must differ from --track")
     raw_account = os.environ.get("PLAY_SERVICE_ACCOUNT_JSON", "")
     if not raw_account.strip():
         parser.error("PLAY_SERVICE_ACCOUNT_JSON is not set")
@@ -211,7 +270,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         play = Play(args.package, access_token(account))
-        print(upload(play, args.aab, args.version_code, args.track, args.release_name, args.notes))
+        if args.promote_from is not None:
+            print(promote(play, args.version_code, args.promote_from, args.track, args.release_name, args.notes))
+        else:
+            print(upload(play, args.aab, args.version_code, args.track, args.release_name, args.notes))
     except (PlayError, urllib.error.URLError) as error:
         print(f"::error::Google Play upload failed: {error}", file=sys.stderr)
         return 1

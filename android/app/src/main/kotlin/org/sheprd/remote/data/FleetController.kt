@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -501,6 +502,14 @@ class FleetController(
         return error
     }
 
+    /**
+     * Asks the agent to end one activity; returns why it could not, or null.
+     * Sent in the fleet's scope, so leaving the chat while its computer
+     * reconnects does not drop the request.
+     */
+    suspend fun stopActivity(key: PaneKey, callId: String): String? =
+        scope.async { sendChatCommand(key, ChatCommand.StopActivity(callId)) }.await()
+
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
         return runCatching {
@@ -627,9 +636,12 @@ class FleetController(
         }
     }
 
+    private val readRequests = OrderedRequests(scope)
+
+    /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
         if (DemoData.owns(device) || panes.isEmpty()) return
-        scope.launch {
+        readRequests.launch(device) {
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)

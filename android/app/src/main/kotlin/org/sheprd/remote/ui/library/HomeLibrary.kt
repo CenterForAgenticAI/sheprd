@@ -34,6 +34,7 @@ import org.sheprd.model.LibraryKind
 import org.sheprd.model.LibraryQuery
 import org.sheprd.model.LibraryText
 import org.sheprd.model.PaneKey
+import org.sheprd.remote.ui.account.LocalTabChrome
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.design.LibraryCard
@@ -77,7 +78,7 @@ internal fun LibraryBrowseContent(
     val time = rememberSentWhen()
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = Tokens.Space.m, bottom = Tokens.Space.xxxl),
+        contentPadding = PaddingValues(top = Tokens.Space.m, bottom = Tokens.Space.xxxl + LocalTabChrome.current.bottomInset),
     ) {
         item(key = "tiles") {
             Column(Modifier.padding(horizontal = Tokens.Space.xl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {

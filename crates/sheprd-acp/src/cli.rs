@@ -137,6 +137,9 @@ pub(crate) struct Options {
     pub mcp_servers: Vec<crate::mcp::Server>,
     /// The display name for a custom command.
     pub name: Option<String>,
+    /// The pi-family program a Pi chat starts, overriding its environment
+    /// when set; a restore sets it from the record of the chat it continues.
+    pub pi_program: Option<sheprd_chat_protocol::PiProgram>,
     /// Stop rather than start a new session when the agent cannot continue
     /// `load`, as `--resume` asks.
     pub require_load: bool,
@@ -159,6 +162,7 @@ impl Options {
             load: None,
             mcp_servers: Vec::new(),
             name: None,
+            pi_program: None,
             require_load: false,
             thread: None,
         }
@@ -310,7 +314,10 @@ Agents:
   kimi       kimi acp
   muse       muse acp
   opencode   opencode acp
-  pi         pi --mode rpc, or with --acp pi-acp (or npx pi-acp)
+  pi         pi-family --mode rpc: the one SHEPRD_PI_PROGRAM names
+             (Sheprd's Settings > Chat > Pi program picks it, default
+             pi), else the first of pi, pi-bolt, pig installed; with
+             --acp pi-acp (or npx pi-acp)
 
 Options:
   --acp          Use the agent's ACP adapter, not the agent itself

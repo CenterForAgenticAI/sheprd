@@ -1,0 +1,11 @@
+chat-resume-command = 이 프로젝트의 이전 세션 이어 가기
+chat-resume-search = 세션 검색
+chat-resume-loading = 이 프로젝트의 세션을 찾는 중…
+chat-resume-empty = 이 프로젝트의 이전 세션이 없습니다
+chat-resume-no-match = 일치하는 세션이 없습니다
+chat-resume-failed = 세션을 읽지 못했습니다: { $error }
+chat-resume-untitled = 제목 없는 세션
+chat-resume-open = 열기
+chat-resume-messages = 메시지 { $count }개
+chat-resume-needs-chat = 프로젝트의 이전 세션을 이어 가려면 채팅에 포커스하세요
+chat-resume-unavailable = 여기서는 채팅을 시작할 수 없어서 세션을 이어 갈 수 없습니다

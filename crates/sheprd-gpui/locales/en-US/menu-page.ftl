@@ -42,6 +42,7 @@ menu-page-end-processes = End processes
 menu-page-file-locks = File locks
 menu-page-move-pane = Move pane
 menu-page-move-tab = Move tab
+menu-page-navigation-history = Navigation history
 menu-page-open-checkout = Open checkout
 menu-page-open-link = Open link
 menu-page-command-palette = Command palette

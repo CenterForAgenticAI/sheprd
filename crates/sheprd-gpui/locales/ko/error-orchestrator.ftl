@@ -6,7 +6,6 @@ error-orchestrator-bead-held-unknown = { $id }은(는) 이미 누군가 맡았�
 error-orchestrator-busy = 이미 여러 작업이 실행 중입니다. 하나가 끝나면 다시 시도하세요
 error-orchestrator-cancelled = 취소했습니다
 error-orchestrator-database = 오케스트레이터 데이터베이스 실패: { $error }
-# $kind의 키는 그대로 두고 각 갈래만 번역합니다. $operation은 영어 설명입니다.
 error-orchestrator-failed = { $kind ->
     [claim-bead] bead 맡기 실패: { $error }
     [create-worktree] 워크트리 만들기 실패: { $error }
@@ -29,10 +28,12 @@ error-orchestrator-failed = { $kind ->
     [resolve-beads-folder] Beads 폴더 찾기 실패: { $error }
     [send-message] 메시지 보내기 실패: { $error }
     [send-prompt] 프롬프트 보내기 실패: { $error }
+    [start-dolt] Dolt 시작 실패: { $error }
     [start-agent] 에이전트 시작 실패: { $error }
     [stop-agent] 에이전트 멈추기 실패: { $error }
    *[other] { $operation } 실패: { $error }
 }
+# $kind의 키는 그대로 두고 각 갈래만 번역합니다. $operation은 영어 설명입니다.
 error-orchestrator-host-cannot-take = 그 호스트는 이 저장소를 받을 수 없습니다
 error-orchestrator-host-not-shown = 다른 곳으로 보내려면 이 저장소의 호스트를 보이게 하세요
 error-orchestrator-invalid-checkout = 저장된 오케스트레이터 탭이 절대 경로가 아닌 폴더를 가리킵니다
@@ -106,6 +107,9 @@ error-orchestrator-output-json = { $kind ->
 error-orchestrator-owner = 알 수 없는 실행 소유자 { $owner }
 error-orchestrator-provider = 알 수 없는 이슈 제공자 { $provider }
 error-orchestrator-pull-request-changed = 확인한 뒤 풀 리퀘스트가 바뀌었습니다. 병합하기 전에 다시 보세요
+error-orchestrator-chat-elsewhere = 채팅은 이 컴퓨터의 Herdr에만 보낼 수 있습니다
+error-orchestrator-chat-brief = 채팅의 프롬프트를 쓰지 못했습니다: { $error }
+error-orchestrator-chat-line = 채팅의 명령을 셸에 입력할 수 없습니다. [chat.env] 값에 따옴표가 있는지 확인하세요
 error-orchestrator-remote-url = 원격 URL { $url }이(가) 저장소를 가리키지 않습니다
 error-orchestrator-run-not-found = 실행 { $run }을(를) 찾지 못했습니다
 error-orchestrator-teleport = 다른 호스트 준비 실패: { $error }

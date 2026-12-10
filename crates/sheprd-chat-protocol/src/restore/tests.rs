@@ -20,6 +20,7 @@ fn record(endpoint: &str) -> Record {
         session: "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10".to_owned(),
         socket: abs("/home/me/.config/herdr/herdr.sock"),
         thread: None,
+        pi_program: None,
     }
 }
 
@@ -90,6 +91,36 @@ fn a_record_of_another_version_or_agent_does_not_read() {
     assert!(matches!(Record::read(&path), Err(Error::Size)));
     // The listing skips what does not read rather than failing.
     assert!(list(dir.path(), None).records.is_empty());
+}
+
+#[test]
+fn a_record_keeps_the_pi_program_its_chat_ran_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().join("restore");
+    let mut chat = record(ONE);
+    chat.agent = Agent::Pi;
+    chat.pi_program = Some(PiProgram::PiBolt);
+    chat.write(&dir).unwrap();
+    let path = record_path(&dir, &chat.endpoint);
+    assert_eq!(
+        Record::read(&path).unwrap().pi_program,
+        Some(PiProgram::PiBolt)
+    );
+
+    // A record written before the choice existed carries no such key.
+    let mut stored = serde_json::to_value(Stored::from(&chat)).unwrap();
+    stored.as_object_mut().unwrap().remove("pi_program");
+    fs::write(&path, stored.to_string()).unwrap();
+    assert_eq!(Record::read(&path).unwrap().pi_program, None);
+
+    // One this build does not know reads as no choice, not a refusal: the
+    // record still continues its chat, with the first installed program.
+    let mut stored = serde_json::to_value(Stored::from(&chat)).unwrap();
+    stored["pi_program"] = "other-pi".into();
+    fs::write(&path, stored.to_string()).unwrap();
+    let read = Record::read(&path).unwrap();
+    assert_eq!(read.pi_program, None);
+    assert_eq!(read.session, chat.session);
 }
 
 #[test]

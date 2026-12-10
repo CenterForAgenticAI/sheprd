@@ -90,6 +90,8 @@ pub(crate) enum Page {
     MovePane,
     /// Where the tab menu's tab can move: a new workspace, then other workspaces.
     MoveTab,
+    /// Back or Forward history dropdown opened from the title bar navigation buttons.
+    NavigationHistory,
     /// Asks before opening a workspace for a checkout a link named.
     OpenCheckout,
     /// Asks before opening a terminal hyperlink with an unlisted scheme.
@@ -222,6 +224,7 @@ impl Page {
                 | Self::Tab
                 | Self::RenameTab
                 | Self::MoveTab
+                | Self::NavigationHistory
                 | Self::Group
                 | Self::Pane
                 | Self::RenamePane
@@ -255,6 +258,7 @@ impl Page {
             Self::Tab
                 | Self::RenameTab
                 | Self::MoveTab
+                | Self::NavigationHistory
                 | Self::Group
                 | Self::Pane
                 | Self::RenamePane

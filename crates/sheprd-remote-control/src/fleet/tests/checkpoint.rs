@@ -81,9 +81,12 @@ async fn full_log_auto_checkpoints_before_admit_and_joiner_syncs_from_checkpoint
     // checkpoints & prunes BEFORE signing `Body::Admit`, so `Admit` lands
     // after the checkpoint root and succeeds!
     let fleet_id = a.view().fleet;
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet_id.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -91,6 +94,7 @@ async fn full_log_auto_checkpoints_before_admit_and_joiner_syncs_from_checkpoint
             bundle,
             signature,
             method: Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -530,9 +534,12 @@ async fn delayed_join_completes_after_multiple_checkpoints_prune_admit() {
 
     // `a` admits `b`, then checkpoints TWICE before `b` ever receives the log,
     // pruning `Body::Admit(b)` completely out of `a.ops()`.
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet_id.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -540,6 +547,7 @@ async fn delayed_join_completes_after_multiple_checkpoints_prune_admit() {
             bundle,
             signature,
             method: Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );

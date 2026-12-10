@@ -1,5 +1,6 @@
 //! Blocking speech requests and audio playback, run by a background worker.
 mod chunks;
+pub(crate) mod discover;
 pub(crate) mod gemini;
 pub(crate) mod listen;
 #[cfg(test)]
@@ -29,6 +30,8 @@ pub(crate) enum Error {
     Invalid,
     #[error("Could not complete the voice request: {0}")]
     Http(#[from] ureq::Error),
+    #[error("The provider returned HTTP {status}: {detail}")]
+    Rejected { status: u16, detail: String },
     #[error("The provider returned an invalid response.")]
     Json(#[from] serde_json::Error),
     #[error("Speech download interrupted: {0}")]
@@ -45,8 +48,8 @@ pub(crate) enum Error {
     TranscriptionInvalid,
     #[error("The transcription provider sent an answer Sheprd cannot read.")]
     TranscriptionUnreadable,
-    #[error("The transcription provider returned HTTP {0}. Check the account's key and credits.")]
-    TranscriptionStatus(u16),
+    #[error("The transcription provider returned HTTP {0}: {1}")]
+    TranscriptionStatus(u16, String),
     #[error(transparent)]
     Account(#[from] sheprd_remote_control::app::voice::Error),
     #[error(transparent)]
@@ -64,6 +67,43 @@ fn http_agent(seconds: u64) -> ureq::Agent {
         .timeout_global(Some(Duration::from_secs(seconds)))
         .build()
         .into()
+}
+
+/// An agent that hands a provider's refusal back as a response instead of an
+/// error, so the request path can read the reason from its body. Only the
+/// speech and transcription posts use it, and they check the status themselves.
+fn http_agent_lenient(seconds: u64) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(seconds)))
+        .build()
+        .into()
+}
+
+/// The most of a provider's refusal answer read for the notice.
+const ERROR_BODY_LIMIT: u64 = 1024;
+
+/// The provider's own words about a refusal: a bounded, single-line slice of
+/// its answer without control characters, or a fallback when it gave nothing
+/// readable. The notice caps the whole line at 300 characters.
+pub(crate) fn error_detail(bytes: &[u8]) -> String {
+    const LIMIT: usize = 400;
+    let cleaned: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out = joined.chars().take(LIMIT).collect::<String>();
+    if joined.chars().count() > LIMIT {
+        out.push('…');
+    }
+    if out.is_empty() {
+        "it gave no reason".to_owned()
+    } else {
+        out
+    }
 }
 
 pub(crate) fn accounts() -> Result<sheprd_remote_control::app::voice::Accounts, Error> {
@@ -111,6 +151,9 @@ enum Answer {
     Mp3,
     /// Bare 16-bit mono samples at this rate, which start sooner than MP3.
     Pcm(u32),
+    /// A WAV with the service's own header, which passes through raw for the
+    /// decoder to sniff; uncompressed, so it reads under its own cap.
+    Wav,
     /// Gemini's server-sent events.
     Events,
 }
@@ -121,7 +164,7 @@ fn request_speech(account: &Account, words: &str, agent: &ureq::Agent) -> Result
     if !account.valid() || words.is_empty() || words.len() > 8000 {
         return Err(Error::Invalid);
     }
-    let (url, body, answer) = speech_request(account, words);
+    let (url, body, answer) = speech_request(account, words)?;
     let request = agent.post(&url).header("Content-Type", "application/json");
     let key = account.key.expose();
     let request = match account.provider {
@@ -131,26 +174,45 @@ fn request_speech(account: &Account, words: &str, agent: &ureq::Agent) -> Result
         Provider::OpenAI | Provider::OpenRouter => {
             request.header("Authorization", format!("Bearer {key}"))
         }
+        // A server on the user's own machine may ask for no key.
+        Provider::Custom if key.is_empty() => request,
+        Provider::Custom => request.header("Authorization", format!("Bearer {key}")),
     };
-    let body = request
-        .send(serde_json::to_vec(&body)?.as_slice())?
-        .into_body()
-        .into_with_config();
+    let mut response = request.send(serde_json::to_vec(&body)?.as_slice())?;
+    let status = response.status();
+    if !status.is_success() {
+        let detail = response
+            .body_mut()
+            .with_config()
+            .limit(ERROR_BODY_LIMIT)
+            .read_to_vec()
+            .map(|bytes| error_detail(&bytes))
+            .unwrap_or_else(|_| "it gave no reason".to_owned());
+        return Err(Error::Rejected {
+            status: status.as_u16(),
+            detail,
+        });
+    }
+    let body = response.into_body().into_with_config();
     Ok(match answer {
         Answer::Mp3 => Box::new(body.limit(stream::LIMIT).reader()),
         Answer::Pcm(rate) => Box::new(
             std::io::Cursor::new(wav::header(rate, 1))
                 .chain(body.limit(stream::PCM_LIMIT).reader()),
         ),
+        Answer::Wav => Box::new(body.limit(stream::WAV_LIMIT).reader()),
         Answer::Events => Box::new(gemini::Stream::new(std::io::BufReader::new(
             body.limit(gemini::LIMIT).reader(),
         ))),
     })
 }
 
-fn speech_request(account: &Account, words: &str) -> (String, serde_json::Value, Answer) {
+fn speech_request(
+    account: &Account,
+    words: &str,
+) -> Result<(String, serde_json::Value, Answer), Error> {
     let voice = &account.voice;
-    match account.provider {
+    Ok(match account.provider {
         Provider::ElevenLabs => (
             format!("https://api.elevenlabs.io/v1/text-to-speech/{voice}/stream"),
             json!({"text":words,"model_id":"eleven_flash_v2_5"}),
@@ -166,6 +228,16 @@ fn speech_request(account: &Account, words: &str) -> (String, serde_json::Value,
             json!({"input":words,"voice":voice,"model":"mistralai/voxtral-mini-tts-2603","response_format":"mp3"}),
             Answer::Mp3,
         ),
+        // WAV, not MP3: a server of the user's choosing answers with what it
+        // implements, and stricter ones reject the MP3 OpenAI defaults to,
+        // allowing only 'wav' or 'pcm'. Whatever arrives passes through raw,
+        // so the decoder sniffs its format, and it is uncompressed, so it
+        // reads under the WAV cap rather than MP3's much smaller one.
+        Provider::Custom => (
+            speech_base(account)?.to_string(),
+            json!({"input":words,"voice":voice,"model":account.model(),"response_format":"wav"}),
+            Answer::Wav,
+        ),
         Provider::Deepgram => (
             format!(
                 "https://api.deepgram.com/v1/speak?encoding=linear16&container=none&sample_rate=24000&model={voice}"
@@ -177,7 +249,17 @@ fn speech_request(account: &Account, words: &str) -> (String, serde_json::Value,
             let (url, body) = gemini::request(voice, words);
             (url, body, Answer::Events)
         }
-    }
+    })
+}
+
+/// The custom service's speech endpoint: its own base, with OpenAI's path.
+fn speech_base(account: &Account) -> Result<url::Url, Error> {
+    let mut url = account.base().ok_or(Error::Invalid)?;
+    url.set_path(&format!(
+        "{}/audio/speech",
+        url.path().trim_end_matches('/')
+    ));
+    Ok(url)
 }
 
 #[derive(Deserialize)]
@@ -199,6 +281,11 @@ pub(crate) fn choices(provider: Provider) -> Vec<Choice> {
     let ids: &[&str] = match provider {
         Provider::OpenAI => &["marin", "cedar", "coral", "alloy", "nova", "sage"],
         Provider::Deepgram => &["aura-2-thalia-en", "aura-2-apollo-en"],
+        // A server of the user's own defines which voices exist, so
+        // inventing one — "alloy" is OpenAI's, not theirs — would offer
+        // a voice the chosen model may not serve. Discover and the
+        // per-model refresh fill the list from the server instead.
+        Provider::Custom => &[],
         _ => &[provider.default_voice()],
     };
     ids.iter()
@@ -269,3 +356,7 @@ pub(crate) fn exchange(
     let answer: Answer = serde_json::from_slice(&bytes)?;
     Ok(answer.key)
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

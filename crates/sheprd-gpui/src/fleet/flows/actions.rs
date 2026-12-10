@@ -178,7 +178,7 @@ pub(super) async fn invite_one(
 ) -> Result<InviteOutcome, Error> {
     let target = machine.target.clone();
     let named = fleet.to_owned();
-    let (bundle, signature) = executor
+    let (bundle, signature, level) = executor
         .spawn(async move { remote::bundle(&target, &named, auto, &AtomicBool::new(false)) })
         .await?;
     let parsed = sync::bytes(&bundle)
@@ -197,6 +197,7 @@ pub(super) async fn invite_one(
             bundle,
             signature,
             method: Method::Ssh,
+            level,
         },
     )
     .await?;

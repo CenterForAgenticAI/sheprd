@@ -12,7 +12,7 @@ use crate::{
     window::MockPeer,
 };
 use serde_json::json;
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, PiProgram};
 
 fn brief() -> Brief {
     Brief {
@@ -54,7 +54,8 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
     assert_eq!(tab["params"]["focus"], false);
     assert_eq!(
         tab["params"]["env"],
-        json!({"HERDR_ACP": "/opt/herdr-acp", FILE_ENV: "/tmp/sheprd-brief-1.md",
+        json!({"HERDR_ACP": "/opt/herdr-acp", "SHEPRD_PI_PROGRAM": "pi",
+                FILE_ENV: "/tmp/sheprd-brief-1.md",
                 (Delegation::ENV): serde_json::to_string(&parent).unwrap(),
                 (sheprd_chat_protocol::ENDPOINT_ENV): brief().endpoint.as_str()})
     );
@@ -143,7 +144,7 @@ fn a_brief_starts_a_chat_on_an_ssh_host_from_its_copy(cx: &mut gpui::TestAppCont
     );
     // The host's program is found there, never this machine's.
     assert!(tab["params"]["env"].get("HERDR_ACP").is_none());
-    let line = start::remote_command_line(Agent::Claude, Some(&copied));
+    let line = start::remote_command_line(Agent::Claude, Some(&copied), PiProgram::default());
     assert!(
         line.contains(r#"exec "$p" --brief-file "$SHEPRD_BRIEF_FILE" --brief-from claude claude;"#),
         "{line}"
