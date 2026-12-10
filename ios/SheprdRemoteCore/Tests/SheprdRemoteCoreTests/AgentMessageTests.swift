@@ -12,6 +12,7 @@ import Testing
             case let .bubble(effect, _): "bubble:\(effect.rawValue)"
             case let .interaction(item): "interaction:\(item.directive.rawValue)"
             case let .cue(cue): "cue:\(cue.rawValue)"
+            case let .buttons(row): "buttons:" + row.map(\.label).joined(separator: ",")
             }
         }
         return parts + (message.screen.map { ["screen:\($0.rawValue)"] } ?? [])
