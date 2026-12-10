@@ -62,6 +62,14 @@ pub(crate) enum Command {
         host: Option<String>,
         json: bool,
     },
+    /// The person's prompts, hours, and app counts over a range ending now.
+    Habits {
+        range: sheprd_traces::habits::Range,
+        host: Option<String>,
+        /// Where to write the share card, a PNG.
+        card: Option<std::path::PathBuf>,
+        json: bool,
+    },
 }
 
 pub(crate) fn run(command: Command) -> Result<()> {
@@ -215,8 +223,91 @@ pub(crate) fn run(command: Command) -> Result<()> {
             }
             usage_text(&summary);
         }
+        Command::Habits {
+            range,
+            host,
+            card,
+            json,
+        } => {
+            let offset = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000;
+            let query = sheprd_traces::habits::Query::ending(range, now, offset, host);
+            let mut summary = store.habits(&query)?;
+            if let Some(path) = sheprd_traces::habits::counts::Counts::path() {
+                let counts = sheprd_traces::habits::counts::Counts::load(&path)?;
+                summary.app = counts.totals(&query.date(query.since), &query.date(query.until));
+            }
+            if let Some(path) = card {
+                let png = sheprd_traces::habits::card::png(&summary)?;
+                std::fs::write(&path, png)
+                    .with_context(|| format!("could not write {}", path.display()))?;
+            }
+            if json {
+                println!("{}", serde_json::to_string(&summary)?);
+                return Ok(());
+            }
+            habits_text(&summary);
+            println!(
+                "share on X: {}",
+                sheprd_traces::habits::share::intent(&summary)
+            );
+        }
     }
     Ok(())
+}
+
+/// `habits` for a person: the totals, then the shares.
+fn habits_text(summary: &sheprd_traces::habits::Summary) {
+    let totals = &summary.totals;
+    let hours = |ms: i64| ms as f64 / 3_600_000.0;
+    println!(
+        "{}: {} prompts ({} from the phone, {} with an image), {} words",
+        summary.range.as_str(),
+        totals.prompts,
+        totals.phone_prompts,
+        totals.image_prompts,
+        totals.words
+    );
+    println!(
+        "  you ~{:.1} h, agents ~{:.1} h{}",
+        hours(totals.active_ms),
+        hours(totals.agent_ms),
+        totals
+            .leverage()
+            .map_or_else(String::new, |leverage| format!(", {leverage:.1}x leverage"))
+    );
+    println!(
+        "  {} active days, streak {} (longest {}), {} sessions, {} new worktrees",
+        totals.active_days,
+        summary.streak.current,
+        summary.streak.longest,
+        totals.sessions,
+        totals.worktrees
+    );
+    if let Some(since) = summary.history_since {
+        println!("  history since {}", time(since));
+    }
+    let app = &summary.app;
+    match &app.since {
+        Some(since) => println!(
+            "  app since {since}: {} clicks, {} keys, {} shortcuts, {:.1} m of pointer",
+            app.clicks, app.keys, app.shortcuts, app.pointer_meters
+        ),
+        None => println!("  app counts: none yet"),
+    }
+    for (title, shares) in [
+        ("devices", &summary.devices),
+        ("agents", &summary.agents),
+        ("models", &summary.models),
+    ] {
+        println!("{title}:");
+        for share in shares {
+            println!("  {:<28} {:>8} prompts", share.label, share.count);
+        }
+    }
+    println!("projects:");
+    for share in &summary.projects {
+        println!("  {:<28} {:>8.1} h", share.label, hours(share.count));
+    }
 }
 
 /// `usage` for a person: the totals, then each agent and model.

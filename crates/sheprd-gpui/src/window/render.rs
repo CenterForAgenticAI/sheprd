@@ -724,6 +724,12 @@ impl Render for SheprdWindow {
                 canvas(
                     move |bounds, _, _| menu_bounds.iter().for_each(|cell| cell.set(bounds)),
                     move |_, _, window, _| {
+                        let own = window.window_handle().window_id();
+                        window.on_mouse_event(|_: &MouseDownEvent, phase, _, _| {
+                            if phase == DispatchPhase::Capture {
+                                crate::habits::click();
+                            }
+                        });
                         // Native page clicks bypass GPUI. Every click reaching
                         // it must return the keyboard before a child handles
                         // it, even when that child occludes the root hitbox.
@@ -745,8 +751,9 @@ impl Render for SheprdWindow {
                             }
                         });
                         let entity = entity.clone();
-                        window.on_mouse_event(move |_: &MouseMoveEvent, phase, _, cx| {
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
+                                crate::habits::pointer(own, event.position);
                                 let _ = entity.update(cx, |this, _| this.shift_taps.cancel());
                             }
                         });

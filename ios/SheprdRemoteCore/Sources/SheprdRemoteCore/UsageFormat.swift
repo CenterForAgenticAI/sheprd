@@ -143,7 +143,7 @@ public enum UsageFormat {
         return text
     }
 
-    private static func grouped(_ value: Int64) -> String {
+    static func grouped(_ value: Int64) -> String {
         let digits = String(value.magnitude)
         var out = ""
         for (index, character) in digits.enumerated() {

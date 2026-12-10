@@ -546,6 +546,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
     pub(crate) usage_activity: crate::usage::activity::Activity,
+    pub(crate) usage_you: crate::usage::you::You,
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
@@ -885,6 +886,9 @@ impl SheprdWindow {
             self.poll_machines(false);
             if self.usage_activity_shown() {
                 self.poll_usage_activity(cx);
+            }
+            if self.usage_you_shown() {
+                self.poll_usage_you(cx);
             }
         }
         self.poll_devices_overview(cx);
