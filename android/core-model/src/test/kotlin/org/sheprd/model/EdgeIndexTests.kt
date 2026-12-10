@@ -43,6 +43,30 @@ class EdgeIndexTests {
     }
 
     @Test
+    fun `one long section beside short ones keeps its dots`() {
+        val parts = listOf(part("Idle", 100), part("Done", 1), part("Working", 1), part("Starred", 1))
+        val entries = EdgeIndex.fitting(parts, 514f, metrics)
+        assertTrue(metrics.total(entries) <= 514f)
+        assertEquals(4, entries.count { it.mark is Mark.Letter })
+        assertEquals(50, entries.count { it.mark is Mark.Dot })
+        assertTrue(entries.map { it.target }.containsAll(listOf("Done/0", "Working/0", "Starred/0")))
+    }
+
+    @Test
+    fun `entries stay within capacity whenever each open section has a dot`() {
+        for (sizes in listOf(listOf(100, 1, 1, 1), listOf(3, 3, 3), listOf(0, 40, 7, 2), listOf(1, 1, 1, 60, 5))) {
+            val parts = sizes.mapIndexed { i, size -> part("s$i", size) }
+            val fewest = sizes.size + sizes.count { it > 0 }
+            for (capacity in fewest..sizes.size + sizes.sum()) {
+                val targets = EdgeIndex.entries(parts, capacity).map { it.target }
+                assertTrue("$sizes in $capacity", targets.size <= capacity)
+                assertEquals(targets.size, targets.toSet().size)
+                assertTrue(sizes.indices.all { sizes[it] == 0 || "s$it/0" in targets })
+            }
+        }
+    }
+
+    @Test
     fun `what fits never runs past the height`() {
         val long = listOf(part("Done", 20), part("Idle", 122))
         val byWorkspace = List(40) { part("w$it", 1) }

@@ -28,12 +28,22 @@ object EdgeIndex {
         fun total(entries: List<Entry>): Float = entries.fold(0f) { sum, entry -> sum + height(entry) }
     }
 
-    /** The entries for [parts], at most [capacity] when the letters leave room for any dots; each section keeps at least one. */
+    /**
+     * The entries for [parts], at most [capacity] when the letters leave room
+     * for a dot per open section. Each keeps that one, and shares what is left
+     * by its size, rounded down so the shares never add up past the room.
+     */
     fun entries(parts: List<Part>, capacity: Int): List<Entry> {
         val rows = parts.sumOf { it.rows.size }
         val room = (capacity - parts.size).coerceAtLeast(0)
+        val open = parts.count { it.rows.isNotEmpty() }
+        val spare = (room - open).coerceAtLeast(0)
         return parts.flatMap { part ->
-            val share = if (rows <= room) part.rows.size else (room * part.rows.size / rows).coerceIn(minOf(1, part.rows.size), part.rows.size)
+            val share = when {
+                rows <= room || part.rows.isEmpty() -> part.rows.size
+                // With one row in every open section there is nothing to share, hence the guard.
+                else -> 1 + spare * (part.rows.size - 1) / (rows - open).coerceAtLeast(1)
+            }
             listOf(Entry(part.target, Mark.Letter(part.title.take(1).uppercase().ifEmpty { "•" }))) +
                 evenly(part.rows, share).map { Entry(it.id, Mark.Dot(it.status)) }
         }
