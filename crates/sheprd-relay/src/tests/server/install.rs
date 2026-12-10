@@ -72,6 +72,12 @@ async fn an_install_link_writes_its_page_and_manifest_from_its_query_escaped() {
     assert_eq!(headers["cache-control"], "no-store");
     let page = String::from_utf8(body).unwrap();
     assert!(page.contains("<h1>Sheprd &lt;dev&gt;</h1>"));
+    assert!(page.contains(r#"<meta name="color-scheme" content="light dark">"#));
+    assert!(page.contains(
+        r##"<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">"##
+    ));
+    assert!(page.contains(r#"<span class="pill">iOS</span>"#));
+    assert!(page.contains(r#"<p class="bundle">so.pen.app</p>"#));
     let install = itms_services(&format!("{base}/manifest.plist?{QUERY}"));
     assert!(install.starts_with("itms-services://?action=download-manifest&url=https%3A%2F%2F"));
     assert!(page.contains(&format!("href=\"{}\"", install.replace('&', "&amp;"))));
