@@ -210,6 +210,12 @@ impl Keep {
         self.writer.read_entries(ids).ok()
     }
 
+    pub(super) fn saved_id(&self, display_id: EntryId) -> EntryId {
+        self.recovered
+            .get(&display_id)
+            .map_or(display_id, |saved| saved.id)
+    }
+
     fn write_record(&mut self, thread: &Thread) -> Result<(), thread::Error> {
         let Some(created_ms) = self.created_ms else {
             return Ok(());

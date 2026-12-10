@@ -24,8 +24,8 @@ use crate::{
     session::{
         ClientCaps, ConnId, Input,
         media::{
-            MediaIndex, change_entry_below, change_has_image, find_in_entries, page_memory,
-            tail_snapshot,
+            MediaBudget, MediaIndex, change_entry_below, change_has_image, find_in_entries_by_id,
+            page_memory, tail_snapshot,
         },
     },
 };
@@ -70,6 +70,7 @@ pub(crate) fn run(options: MirrorOptions) -> anyhow::Result<()> {
 struct MirrorClient {
     caps: ClientCaps,
     floor: Option<EntryId>,
+    media_budget: MediaBudget,
     outbox: Sender<ServerMessage>,
 }
 
@@ -95,8 +96,18 @@ impl Mirror {
         }
     }
 
-    fn snapshot_for(&mut self, caps: ClientCaps) -> (ServerMessage, Option<EntryId>) {
-        let (mut transcript, floor) = tail_snapshot(&self.transcript, caps.initial_tail);
+    fn snapshot_for(
+        &mut self,
+        caps: ClientCaps,
+        same_epoch_reconnect: bool,
+    ) -> (ServerMessage, Option<EntryId>) {
+        let (mut transcript, floor) = if same_epoch_reconnect {
+            // Refresh all live in-memory entries and clear `floor` so older
+            // entries preserved by the client stay current across reconnects.
+            (self.transcript.clone(), None)
+        } else {
+            tail_snapshot(&self.transcript, caps.initial_tail)
+        };
         if caps.lazy_media {
             self.media.strip_transcript(&mut transcript);
         }
@@ -120,7 +131,10 @@ impl Mirror {
                     pane: self.pane.clone(),
                     version: VERSION,
                 };
-                let (snapshot, floor) = self.snapshot_for(attach.caps);
+                let same_epoch = attach.since.is_some_and(|since| {
+                    since.epoch == self.cursor.epoch && since.seq <= self.cursor.seq
+                });
+                let (snapshot, floor) = self.snapshot_for(attach.caps, same_epoch);
                 if attach.outbox.try_send(welcome).is_ok()
                     && attach.outbox.try_send(snapshot).is_ok()
                 {
@@ -129,6 +143,7 @@ impl Mirror {
                         MirrorClient {
                             caps: attach.caps,
                             floor,
+                            media_budget: MediaBudget::default(),
                             outbox: attach.outbox,
                         },
                     );
@@ -179,11 +194,24 @@ impl Mirror {
                 conn,
                 id,
             } => {
+                let Some(client) = self.clients.get_mut(&conn) else {
+                    return;
+                };
+                if !client.caps.lazy_media {
+                    self.ack(conn, id, Some(Rejection::Unsupported));
+                    return;
+                }
+                if !client.media_budget.allow(Instant::now()) {
+                    self.ack(conn, id, Some(Rejection::Other));
+                    return;
+                }
                 let image = self
                     .media
                     .get(&media_id)
                     .or_else(|| {
-                        let found = find_in_entries(&self.transcript.entries, &media_id)?;
+                        let entry_id = self.media.live_entry(&media_id)?;
+                        let found =
+                            find_in_entries_by_id(&self.transcript.entries, entry_id, &media_id)?;
                         self.media.insert_full(media_id.clone(), found.clone());
                         Some(found)
                     })
@@ -232,7 +260,7 @@ impl Mirror {
             .map(|(conn, client)| (*conn, client.caps))
             .collect();
         for (conn, caps) in conns {
-            let (snapshot, floor) = self.snapshot_for(caps);
+            let (snapshot, floor) = self.snapshot_for(caps, false);
             if let Some(client) = self.clients.get_mut(&conn) {
                 client.floor = floor;
                 if client.outbox.try_send(snapshot).is_err() {

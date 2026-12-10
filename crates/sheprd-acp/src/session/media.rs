@@ -1,10 +1,13 @@
 //! Slim initial tail snapshots, lazy content-addressed image stripping, and
 //! bounded on-demand media lookup for `sheprd-acp` sessions and mirrors.
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::{Duration, Instant},
+};
 
 use sheprd_chat_protocol::{
-    Change, CommandId, Entry, EntryId, EntryKind, Image, MAX_IMAGE_DATA, ServerMessage,
+    Change, CommandId, Entry, EntryId, EntryKind, Image, MAX_IMAGE_DATA, Rejection, ServerMessage,
     ToolContent, Transcript,
     thread::{MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_ENTRIES, MAX_HISTORY_PAGE_MEDIA},
     valid_media_id,
@@ -16,9 +19,36 @@ use super::{ConnId, MAX_ENTRIES, Session, Update};
 const MAX_INDEX_BYTES: usize = 32 * 1024 * 1024;
 /// Most distinct images kept in the in-memory media lookup cache.
 const MAX_INDEX_ITEMS: usize = 256;
-/// Most disk-sourced `media_id -> EntryId` hints remembered so evicted
-/// historical images can still be fetched directly by byte offset.
-const MAX_DISK_LOCATIONS: usize = 1024;
+/// Most live or disk `media_id -> EntryId` hints remembered so evicted images
+/// can still be fetched by exact entry ID without scanning the transcript.
+const MAX_ENTRY_LOCATIONS: usize = 1024;
+/// Sliding window for per-connection `Command::LoadMedia` rate limiting.
+const LOAD_MEDIA_WINDOW: Duration = Duration::from_secs(1);
+/// Most `Command::LoadMedia` requests answered per connection per window.
+pub(crate) const MAX_LOAD_MEDIA_PER_WINDOW: usize = 64;
+
+/// Per-connection sliding-window budget for `Command::LoadMedia`.
+#[derive(Debug, Default)]
+pub(crate) struct MediaBudget {
+    recent: VecDeque<Instant>,
+}
+
+impl MediaBudget {
+    pub(crate) fn allow(&mut self, now: Instant) -> bool {
+        while self
+            .recent
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= LOAD_MEDIA_WINDOW)
+        {
+            self.recent.pop_front();
+        }
+        if self.recent.len() >= MAX_LOAD_MEDIA_PER_WINDOW {
+            return false;
+        }
+        self.recent.push_back(now);
+        true
+    }
+}
 
 /// Per-connection opt-in capabilities negotiated in `ClientMessage::Hello`.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -39,6 +69,8 @@ pub(crate) struct MediaIndex {
     disk_entries: HashMap<String, EntryId>,
     disk_order: VecDeque<String>,
     entries: HashMap<String, Image>,
+    live_entries: HashMap<String, EntryId>,
+    live_order: VecDeque<String>,
     order: VecDeque<String>,
 }
 
@@ -91,13 +123,39 @@ impl MediaIndex {
         self.entries.get(media_id).cloned()
     }
 
+    /// Remembers which live in-memory entry holds `media_id` so it can be
+    /// fetched by exact entry ID if evicted from RAM without scanning.
+    pub(crate) fn record_live(&mut self, media_id: String, entry_id: EntryId) {
+        if !valid_media_id(&media_id) {
+            return;
+        }
+        if let Some(existing) = self.live_entries.get_mut(&media_id) {
+            *existing = entry_id;
+            return;
+        }
+        if self.live_entries.len() >= MAX_ENTRY_LOCATIONS
+            && let Some(oldest) = self.live_order.pop_front()
+        {
+            self.live_entries.remove(&oldest);
+        }
+        self.live_order.push_back(media_id.clone());
+        self.live_entries.insert(media_id, entry_id);
+    }
+
+    pub(crate) fn live_entry(&self, media_id: &str) -> Option<EntryId> {
+        if !valid_media_id(media_id) {
+            return None;
+        }
+        self.live_entries.get(media_id).copied()
+    }
+
     /// Remembers which on-disk thread entry holds `media_id` so it can be
     /// re-read by offset if evicted from RAM.
     pub(crate) fn record_disk(&mut self, media_id: String, entry_id: EntryId) {
         if !valid_media_id(&media_id) || self.disk_entries.contains_key(&media_id) {
             return;
         }
-        if self.disk_entries.len() >= MAX_DISK_LOCATIONS
+        if self.disk_entries.len() >= MAX_ENTRY_LOCATIONS
             && let Some(oldest) = self.disk_order.pop_front()
         {
             self.disk_entries.remove(&oldest);
@@ -116,11 +174,15 @@ impl MediaIndex {
     /// Strips every inline image inside `entry` to a lazy reference, indexing
     /// the original bytes for later `LoadMedia` queries.
     pub(crate) fn strip_entry(&mut self, entry: &mut Entry, disk_id: Option<EntryId>) {
+        let entry_id = entry.id;
         match &mut entry.kind {
             EntryKind::Image { image, .. } => {
                 if let Some(lazy) = self.insert_and_strip(image) {
-                    if let (Some(disk_id), Some(media_id)) = (disk_id, lazy.id.clone()) {
-                        self.record_disk(media_id, disk_id);
+                    if let Some(media_id) = lazy.id.clone() {
+                        match disk_id {
+                            Some(disk_id) => self.record_disk(media_id, disk_id),
+                            None => self.record_live(media_id, entry_id),
+                        }
                     }
                     *image = lazy;
                 }
@@ -130,8 +192,11 @@ impl MediaIndex {
                     if let ToolContent::Image { image } = content
                         && let Some(lazy) = self.insert_and_strip(image)
                     {
-                        if let (Some(disk_id), Some(media_id)) = (disk_id, lazy.id.clone()) {
-                            self.record_disk(media_id, disk_id);
+                        if let Some(media_id) = lazy.id.clone() {
+                            match disk_id {
+                                Some(disk_id) => self.record_disk(media_id, disk_id),
+                                None => self.record_live(media_id, entry_id),
+                            }
                         }
                         *image = lazy;
                     }
@@ -162,8 +227,23 @@ impl MediaIndex {
     }
 }
 
-/// Searches `entries` for a full inline image matching `media_id`.
-pub(crate) fn find_in_entries(entries: &[Entry], media_id: &str) -> Option<Image> {
+/// Looks up a full inline image matching `media_id` inside the single entry
+/// with `entry_id` in sorted `entries` (O(log N) lookup, no full-transcript scan).
+pub(crate) fn find_in_entries_by_id(
+    entries: &[Entry],
+    entry_id: EntryId,
+    media_id: &str,
+) -> Option<Image> {
+    if !valid_media_id(media_id) {
+        return None;
+    }
+    let idx = entries.binary_search_by_key(&entry_id, |e| e.id).ok()?;
+    find_in_entry(&entries[idx], media_id)
+}
+
+/// Searches a small slice of entries (e.g. a single disk-loaded entry) for a
+/// full inline image matching `media_id`.
+fn find_in_entries(entries: &[Entry], media_id: &str) -> Option<Image> {
     if !valid_media_id(media_id) {
         return None;
     }
@@ -367,9 +447,32 @@ impl<R: FnMut(Update)> Session<R> {
         });
     }
 
-    /// Answers `Command::LoadMedia` for `conn` by looking up `media_id` in the
-    /// bounded media cache, live transcript, or on-disk thread entry hint.
+    /// Answers `Command::LoadMedia` for `conn` when `conn` opted into
+    /// `Hello::lazy_media` and is within its per-connection rate budget.
     pub(super) fn load_media(&mut self, conn: ConnId, id: CommandId, media_id: String) {
+        let Some(subscriber) = self.subscribers.iter_mut().find(|s| s.conn == conn) else {
+            return;
+        };
+        if !subscriber.caps.lazy_media {
+            self.send_to(
+                conn,
+                ServerMessage::Ack {
+                    id,
+                    rejected: Some(Rejection::Unsupported),
+                },
+            );
+            return;
+        }
+        if !subscriber.media_budget.allow(Instant::now()) {
+            self.send_to(
+                conn,
+                ServerMessage::Ack {
+                    id,
+                    rejected: Some(Rejection::Other),
+                },
+            );
+            return;
+        }
         let image = self
             .resolve_media(&media_id)
             .filter(|image| image.validate_inline() && image.data.len() <= MAX_IMAGE_DATA);
@@ -391,9 +494,22 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(image) = self.media.get(media_id) {
             return Some(image);
         }
-        if let Some(image) = find_in_entries(&self.transcript.entries, media_id) {
-            self.media.insert_full(media_id.to_owned(), image.clone());
-            return Some(image);
+        if let Some(entry_id) = self.media.live_entry(media_id) {
+            if let Some(image) = find_in_entries_by_id(&self.transcript.entries, entry_id, media_id)
+            {
+                self.media.insert_full(media_id.to_owned(), image.clone());
+                return Some(image);
+            }
+            // The entry may have been truncated to disk after being stripped.
+            if let Some(keep) = self.keep.as_mut() {
+                let saved_id = keep.saved_id(entry_id);
+                if let Some(entries) = keep.read_saved_entries(&[saved_id])
+                    && let Some(image) = find_in_entries(&entries, media_id)
+                {
+                    self.media.insert_full(media_id.to_owned(), image.clone());
+                    return Some(image);
+                }
+            }
         }
         let disk_entry = self.media.disk_entry(media_id)?;
         let entries = self.keep.as_mut()?.read_saved_entries(&[disk_entry])?;

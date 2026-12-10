@@ -1,5 +1,5 @@
 //! Entry-level change tracking and client attach catch-up (`DeltaSnapshot` for
-//! protocol revision 11+).
+//! protocol revision 12+).
 
 use std::collections::HashMap;
 
@@ -9,7 +9,7 @@ use sheprd_chat_protocol::{
 
 use super::{
     Attach, CATCH_UP, Session, Subscriber, Update,
-    media::{change_has_image, tail_snapshot},
+    media::{MediaBudget, change_has_image, tail_snapshot},
 };
 
 /// Tracks the last `seq` at which each live transcript entry was created or
@@ -125,9 +125,11 @@ impl<R: FnMut(Update)> Session<R> {
                         .try_send(ServerMessage::DeltaSnapshot(Box::new(delta)))
                         .is_ok()
                 } else {
-                    let (mut snapshot, sliced_floor) =
-                        tail_snapshot(&self.transcript, caps.initial_tail);
-                    floor = sliced_floor;
+                    // On a same-epoch reconnect fallback to `Snapshot`, send the
+                    // full in-memory transcript with `floor = None` so any live
+                    // entries the client already paged in are refreshed and keep
+                    // receiving live `Replace`/`Append` updates.
+                    let mut snapshot = self.transcript.clone();
                     if caps.lazy_media {
                         self.media.strip_transcript(&mut snapshot);
                     }
@@ -162,6 +164,7 @@ impl<R: FnMut(Update)> Session<R> {
             conn,
             floor,
             local,
+            media_budget: MediaBudget::default(),
             outbox,
         });
         if !local {

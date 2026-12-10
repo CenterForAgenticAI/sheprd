@@ -664,3 +664,305 @@ fn delta_snapshot_strips_inline_images_for_lazy_clients_and_serves_load_media() 
         ))
     )));
 }
+
+#[test]
+fn same_epoch_reconnect_snapshot_refreshes_older_tool_cards_and_clears_floor() {
+    let mut harness = ready();
+    let turn = prompt(&mut harness, 0, "run build");
+    harness.update(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "early-tool",
+        "title": "Build project",
+        "kind": "execute",
+        "status": "in_progress"
+    }));
+    harness.agent_says("working");
+    for i in 0..3 {
+        harness.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": format!("later-tool-{i}"),
+            "title": format!("Later step {i}"),
+            "kind": "execute",
+            "status": "completed"
+        }));
+    }
+
+    // Client attaches cold with a slim tail, then pages in the earlier tool card.
+    let caps = ClientCaps {
+        initial_tail: 2,
+        lazy_media: false,
+    };
+    let first_rx = harness.subscribe_with(1, false, None, caps);
+    let (cursor, initial_snap) = drain(&first_rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { cursor, transcript } => Some((cursor, *transcript)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(initial_snap.entries.len(), 2);
+    let (older, _, _) = load_page(
+        &mut harness,
+        ConnId(1),
+        &first_rx,
+        initial_snap.entries[0].id,
+        10,
+    );
+    assert!(older.iter().any(|e| matches!(
+        &e.kind,
+        EntryKind::Tool(tool)
+            if tool.call_id == "early-tool"
+                && tool.status == sheprd_chat_protocol::ToolStatus::InProgress
+    )));
+    harness.input(Input::Detach(ConnId(1)));
+
+    // While disconnected, the older tool card updates AND > CATCH_UP changes happen.
+    harness.update(json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "early-tool",
+        "status": "in_progress",
+        "content": [{"type": "content", "content": {"type": "text", "text": "step 1 done"}}]
+    }));
+    for _ in 0..=CATCH_UP + 5 {
+        harness.agent_says("x");
+    }
+
+    // Reconnect in the same epoch with `delta: false` so the server falls back
+    // to `ServerMessage::Snapshot`. It must send the full in-memory transcript
+    // (refreshing `early-tool`) and clear `floor` so later updates still arrive.
+    let reconnected_rx = harness.subscribe_with_caps_and_delta(2, false, Some(cursor), caps, false);
+    let reconnected_snap = drain(&reconnected_rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(*transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        reconnected_snap.entries.len(),
+        harness.transcript().entries.len(),
+        "same-epoch fallback snapshot must refresh all live entries"
+    );
+    assert!(reconnected_snap.entries.iter().any(|e| matches!(
+        &e.kind,
+        EntryKind::Tool(tool)
+            if tool.call_id == "early-tool"
+                && tool.content.iter().any(|c| matches!(c, ToolContent::Text { text } if text == "step 1 done"))
+    )));
+
+    // Subsequent live completion of `early-tool` must be delivered as Replace,
+    // not swallowed as a Change::Clients no-op.
+    harness.update(json!({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "early-tool",
+        "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text", "text": "all green"}}]
+    }));
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    let live_msgs = drain(&reconnected_rx);
+    assert!(live_msgs.iter().any(|m| matches!(
+        m,
+        ServerMessage::Change {
+            change: Change::Replace { entry },
+            ..
+        } if matches!(
+            &entry.kind,
+            EntryKind::Tool(tool)
+                if tool.call_id == "early-tool"
+                    && tool.status == sheprd_chat_protocol::ToolStatus::Completed
+        )
+    )));
+}
+
+#[test]
+fn load_media_rejects_non_lazy_clients_enforces_rate_budget_and_skips_full_scan() {
+    let mut harness = ready();
+    let turn = prompt(&mut harness, 0, "show image");
+    harness.update(json!({
+        "sessionUpdate": "agent_message_chunk",
+        "content": {"type": "image", "data": PNG_A, "mimeType": "image/png"}
+    }));
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    let (media_id, _) = Image::new("image/png", PNG_A.to_owned())
+        .unwrap()
+        .content_meta()
+        .unwrap();
+
+    // Non-lazy client (e.g. phone via remote-control or legacy client) is rejected
+    // with Unsupported and receives no ServerMessage::Media.
+    let legacy_rx = harness.subscribe(1, false, None);
+    let _ = drain(&legacy_rx);
+    let legacy_cmd = CommandId::random();
+    harness.session.handle(Input::Command {
+        command: Command::LoadMedia {
+            id: media_id.clone(),
+        },
+        conn: ConnId(1),
+        id: legacy_cmd,
+    });
+    let legacy_msgs = drain(&legacy_rx);
+    assert!(legacy_msgs.iter().any(|m| matches!(
+        m,
+        ServerMessage::Ack {
+            id,
+            rejected: Some(Rejection::Unsupported)
+        } if *id == legacy_cmd
+    )));
+    assert!(
+        !legacy_msgs
+            .iter()
+            .any(|m| matches!(m, ServerMessage::Media { .. }))
+    );
+
+    // Lazy client that never received a stripped ref for an unstripped image
+    // (or asks for a random unknown 64-hex id) gets None without scanning.
+    let lazy_rx = harness.subscribe_with(
+        2,
+        false,
+        None,
+        ClientCaps {
+            initial_tail: 0,
+            lazy_media: true,
+        },
+    );
+    let _ = drain(&lazy_rx);
+
+    // Known stripped image resolves cleanly.
+    assert_eq!(
+        load_media(&mut harness, ConnId(2), &lazy_rx, &media_id)
+            .unwrap()
+            .data,
+        PNG_A
+    );
+
+    // Flood beyond the per-connection sliding-window budget is rejected cleanly.
+    let unknown = "f".repeat(64);
+    let mut rejected_other = 0usize;
+    for _ in 0..crate::session::media::MAX_LOAD_MEDIA_PER_WINDOW + 4 {
+        let cmd = CommandId::random();
+        harness.session.handle(Input::Command {
+            command: Command::LoadMedia {
+                id: unknown.clone(),
+            },
+            conn: ConnId(2),
+            id: cmd,
+        });
+        let msgs = drain(&lazy_rx);
+        if msgs.iter().any(|m| {
+            matches!(
+                m,
+                ServerMessage::Ack {
+                    id,
+                    rejected: Some(Rejection::Other)
+                } if *id == cmd
+            )
+        }) {
+            assert!(
+                !msgs
+                    .iter()
+                    .any(|m| matches!(m, ServerMessage::Media { .. }))
+            );
+            rejected_other += 1;
+        }
+    }
+    assert!(
+        rejected_other >= 4,
+        "requests past MAX_LOAD_MEDIA_PER_WINDOW must be rejected"
+    );
+}
+
+#[test]
+fn mirror_same_epoch_reconnect_refreshes_entries_and_rejects_non_lazy_load_media() {
+    let mut transcript = Transcript::new("Codex");
+    transcript.read_only = true;
+    let img = Image::new("image/png", PNG_A.to_owned()).unwrap();
+    let (media_id, _) = img.content_meta().unwrap();
+    transcript.entries = vec![
+        sheprd_chat_protocol::Entry {
+            id: EntryId(1),
+            kind: EntryKind::Image {
+                author: Author::Agent,
+                image: img,
+                caption: None,
+            },
+        },
+        sheprd_chat_protocol::Entry {
+            id: EntryId(2),
+            kind: EntryKind::Agent {
+                text: "second".into(),
+            },
+        },
+        sheprd_chat_protocol::Entry {
+            id: EntryId(3),
+            kind: EntryKind::Agent {
+                text: "third".into(),
+            },
+        },
+    ];
+    let mut mirror = Mirror::new(transcript, None);
+
+    // Non-lazy client cannot invoke LoadMedia on a mirror.
+    let (legacy_tx, legacy_rx) = bounded(16);
+    mirror.input(Input::Attach(Attach {
+        caps: ClientCaps {
+            initial_tail: 1,
+            lazy_media: false,
+        },
+        conn: ConnId(1),
+        delta: false,
+        local: false,
+        outbox: legacy_tx,
+        since: None,
+    }));
+    let initial_cursor = drain(&legacy_rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { cursor, transcript } => {
+                assert_eq!(transcript.entries.len(), 1);
+                Some(cursor)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let cmd = CommandId::random();
+    mirror.input(Input::Command {
+        command: Command::LoadMedia { id: media_id },
+        conn: ConnId(1),
+        id: cmd,
+    });
+    let msgs = drain(&legacy_rx);
+    assert!(msgs.iter().any(|m| matches!(
+        m,
+        ServerMessage::Ack {
+            id,
+            rejected: Some(Rejection::Unsupported)
+        } if *id == cmd
+    )));
+    assert!(
+        !msgs
+            .iter()
+            .any(|m| matches!(m, ServerMessage::Media { .. }))
+    );
+
+    // Same-epoch reconnect on the mirror receives the full in-memory transcript.
+    let (reconn_tx, reconn_rx) = bounded(16);
+    mirror.input(Input::Attach(Attach {
+        caps: ClientCaps {
+            initial_tail: 1,
+            lazy_media: true,
+        },
+        conn: ConnId(2),
+        delta: false,
+        local: false,
+        outbox: reconn_tx,
+        since: Some(initial_cursor),
+    }));
+    let snap = drain(&reconn_rx)
+        .into_iter()
+        .find_map(|m| match m {
+            ServerMessage::Snapshot { transcript, .. } => Some(*transcript),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(snap.entries.len(), 3);
+}

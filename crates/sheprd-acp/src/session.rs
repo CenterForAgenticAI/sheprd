@@ -244,6 +244,7 @@ struct Subscriber {
     /// entries are replaced with a no-op cursor advance until paged in.
     floor: Option<sheprd_chat_protocol::EntryId>,
     local: bool,
+    media_budget: media::MediaBudget,
     outbox: Sender<ServerMessage>,
 }
 
