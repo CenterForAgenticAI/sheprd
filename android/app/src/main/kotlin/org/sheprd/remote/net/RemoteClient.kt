@@ -55,6 +55,7 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.PushApiPayloads
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.SearchAnswer
 import org.sheprd.model.SessionMessage
 import org.sheprd.model.SheprdJson
@@ -484,6 +485,10 @@ class RemoteClient(
 
     suspend fun offerTags(tags: Home.Tags, bearer: String): Home.Tags =
         send("PUT", "/api/v2/tags", bodyJson = SheprdJson.encodeToString(Home.Tags.serializer(), tags), bearer = bearer)
+
+    /** Tells the computer what a workspace was just made with; an older computer answers 404. */
+    suspend fun madeWorkspace(made: RecentWorkspace, bearer: String): RecentWorkspace =
+        send("PUT", "/api/v2/new/recent", bodyJson = SheprdJson.encodeToString(RecentWorkspace.serializer(), made), bearer = bearer)
 
     suspend fun getShortcuts(bearer: String): TextShortcuts = send("GET", "/api/v2/shortcuts", bearer = bearer)
 

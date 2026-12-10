@@ -66,6 +66,7 @@ import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
 import org.sheprd.model.SheprdJson
@@ -361,6 +362,7 @@ class FleetController(
         library.forget(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
+        if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
         _state.update { st ->
             st.copy(
                 machines = st.machines.filterNot { it.computer.device == computer.device },
@@ -767,6 +769,34 @@ class FleetController(
             val created = client.createWorkspace(req, bearer)
             if (req.opens != "shell") recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
+        }
+    }
+
+    /** What the last workspace was made with, from this phone or another: the New Workspace form opens with it. */
+    fun recentWorkspace(): RecentWorkspace.Made? = RecentWorkspace.latest(
+        repository.recentWorkspace,
+        _state.value.machines.map { it.computer.device to it.home },
+    )
+
+    /**
+     * Keeps what the form was created with, and tells its computer, whose home tells the person's
+     * other phones. One too old to answers 404, and this phone alone remembers.
+     */
+    fun rememberWorkspace(made: RecentWorkspace.Made) {
+        repository.recentWorkspace = made
+        scope.launch {
+            try {
+                val (client, bearer) = sessionFor(made.device)
+                val kept = client.madeWorkspace(made.workspace, bearer)
+                // By the computer's clock, as the other phones read it.
+                if (repository.recentWorkspace == made) {
+                    repository.recentWorkspace = made.copy(workspace = made.workspace.copy(updatedMs = kept.updatedMs))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The workspace was made; only its choices stay on this phone.
+            }
         }
     }
 

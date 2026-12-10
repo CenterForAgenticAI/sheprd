@@ -31,6 +31,7 @@ import org.sheprd.model.Computer
 import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.LiveActivityStyle
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.ReviewPrompt
 import org.sheprd.model.RowLines
 import org.sheprd.model.SheprdJson
@@ -202,6 +203,22 @@ class AppRepository(private val context: Context) {
             p[KEY_COLLAPSED_COMPUTERS] = next.collapsedComputers
         }
     }
+
+    private val creationPrefs = context.getSharedPreferences("sheprd_new_workspace", Context.MODE_PRIVATE)
+
+    /**
+     * What the New Workspace form was last created with on this phone, for computers too old to keep
+     * it ([FleetController.recentWorkspace]). Read at once, unlike [settingsFlow], so the form is right
+     * even when it is the first thing a launch shows.
+     */
+    var recentWorkspace: RecentWorkspace.Made?
+        get() = creationPrefs.getString("recent", null)
+            ?.let { runCatching { SheprdJson.decodeFromString(RecentWorkspace.Made.serializer(), it) }.getOrNull() }
+        set(value) {
+            creationPrefs.edit()
+                .putString("recent", value?.let { SheprdJson.encodeToString(RecentWorkspace.Made.serializer(), it) })
+                .apply()
+        }
 
     /** Updates what decides when to ask for a rating, and returns it. */
     suspend fun updateReviewPrompt(transform: (ReviewPrompt) -> ReviewPrompt): ReviewPrompt {

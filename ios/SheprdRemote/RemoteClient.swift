@@ -513,6 +513,14 @@ final class RemoteClient: Sendable {
         )
     }
 
+    // MARK: Last workspace
+
+    /// Tells the computer what a workspace was just made with; answers what
+    /// it keeps, stamped by its clock. An older computer answers 404.
+    func madeWorkspace(_ made: RecentWorkspace, bearer: String) async throws -> RecentWorkspace {
+        try await send("PUT", "/api/v2/new/recent", body: made, bearer: bearer)
+    }
+
     // MARK: Text shortcuts
 
     /// The computer's text shortcuts. An older computer answers 404, and

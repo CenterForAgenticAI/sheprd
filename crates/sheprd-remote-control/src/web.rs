@@ -29,6 +29,7 @@ mod origins;
 mod pace;
 pub(crate) mod prompt;
 mod read;
+mod recent_workspace;
 mod relay;
 mod render;
 mod share;
@@ -53,6 +54,7 @@ pub(crate) use indicators::{Indicators, Look};
 pub(crate) use log::report_limit;
 pub(crate) use origins::Origins;
 pub(crate) use pace::Typed;
+pub(crate) use recent_workspace::RecentWorkspaces;
 pub(crate) use render::{Folders, now_ms};
 pub(crate) use shortcuts::Shortcuts;
 pub(crate) use stream::Connected;
@@ -171,6 +173,8 @@ pub(crate) struct State {
     /// Host-side read-only session sharing coordinator; starts no routes until
     /// the owner confirms creating a share.
     pub(crate) sharing: Option<Arc<crate::sharing::service::Service>>,
+    /// What the last workspace a phone made here was made with.
+    pub(crate) recent_workspace: RecentWorkspaces,
     /// This computer's text shortcuts, which its phones and desktops share.
     pub(crate) shortcuts: Shortcuts,
     /// This computer's tags, which its phones and desktops share.
@@ -397,6 +401,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/live", get(crate::native::live))
         .route("/api/v2/load/history", get(load_history::get))
         .route("/api/v2/new", get(crate::native::new_options))
+        .route("/api/v2/new/recent", put(recent_workspace::put))
         .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))
         .route("/api/v2/search", get(crate::native::search))
