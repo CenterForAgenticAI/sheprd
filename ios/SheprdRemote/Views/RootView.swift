@@ -19,7 +19,6 @@ struct RootView: View {
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
     @State private var account = AccountState()
-    @AppStorage(NewWorkspacePlacement.key) private var plus = NewWorkspacePlacement.floating
 
     /// Where the window stands, for `countsMoves`.
     private struct Place: Equatable {
@@ -259,37 +258,13 @@ struct RootView: View {
     /// The account sheet is up, and presents what the window would.
     private var accountCovers: Bool { window.account && !wide }
 
-    /// New Workspace when it sits in the top bar. Each tab's own toolbar
-    /// ends with the avatar (`AccountToolbarItem`): items from here would
-    /// come before the tab's own.
-    @ToolbarContentBuilder
-    private var tabToolbar: some ToolbarContent {
-        if plus == .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                    .disabled(!model.hasComputers)
-            }
-        }
-    }
-
-    /// Selecting the tab bar's New Workspace slot opens the form instead
-    /// (`NewWorkspacePlacement.tabBar`).
-    private var tabSelection: Binding<RootTab> {
-        Binding(get: { tab }, set: { wanted in
-            if plus == .tabBar, wanted == .settings {
-                model.creating = .workspace(device: nil)
-            } else {
-                tab = wanted
-            }
-        })
-    }
-
     private var tabs: some View {
-        let floats = plus == .floating && showsTabs
-        return TabView(selection: tabSelection) {
+        // New Workspace floats above the tab bar on each tab's first screen.
+        let floats = showsTabs
+        return TabView(selection: $tab) {
             Tab("Home", systemImage: "house", value: RootTab.home) {
                 NavigationStack(path: $homePath) {
-                    HomeTab(pairing: $window.pairing).toolbar { tabToolbar }.makesRoomForConnectionToast().withRoutes()
+                    HomeTab(pairing: $window.pairing).makesRoomForConnectionToast().withRoutes()
                 }
                 .environment(\.workspaceDestination, .pending)
                 .pushesRoutes(onto: $homePath)
@@ -300,7 +275,7 @@ struct RootView: View {
             .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 NavigationStack(path: $workspacesPath) {
-                    WorkspacesTab(query: $workspacesQuery).toolbar { tabToolbar }.makesRoomForConnectionToast().withRoutes()
+                    WorkspacesTab(query: $workspacesQuery).makesRoomForConnectionToast().withRoutes()
                 }
                 .pushesRoutes(onto: $workspacesPath)
                 .slidesTabBar(hidden: !workspacesPath.isEmpty)
@@ -309,13 +284,9 @@ struct RootView: View {
             Tab("GitHub", image: "GitHubMark", value: RootTab.pullRequests) {
                 // A workspace opened from a pull request's menu goes on the
                 // path, with the tabs it opens in turn.
-                NavigationStack(path: $gitHubPath) { PullRequestsTab().toolbar { tabToolbar }.makesRoomForConnectionToast().withRoutes() }
+                NavigationStack(path: $gitHubPath) { PullRequestsTab().makesRoomForConnectionToast().withRoutes() }
                     .pushesRoutes(onto: $gitHubPath)
                     .connectionToast(pairing: $window.pairing, newWorkspace: floats && gitHubPath.isEmpty)
-            }
-            if plus == .tabBar, showsTabs {
-                // Never shown: selecting it opens the form (`tabSelection`).
-                Tab("New Workspace", systemImage: "plus", value: RootTab.settings, role: .search) { Color.clear }
             }
         }
         // The Workspaces tab's own New Workspace gives way to this one,
@@ -334,8 +305,7 @@ extension RootView {
     /// whichever computer lists it, `-tab workspaces|pullRequests` picks
     /// that tab and `-tab settings` opens the account sheet (`-accountDetent
     /// large` raises it, `-accountFace nobody|unnamed|broken|LOGIN` picks
-    /// its avatar), `-plusPlacement floating|tabBar|toolbar` moves New
-    /// Workspace, `-openWorkspace ID` opens that workspace in the Workspaces
+    /// its avatar), `-openWorkspace ID` opens that workspace in the Workspaces
     /// tab, `-newWorkspace YES` opens the new workspace form,
     /// `-openComputer YES` opens the first computer's page from Workspaces,
     /// `-editComputers YES` opens Settings > Computers in Edit, and
