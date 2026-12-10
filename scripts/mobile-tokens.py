@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -62,6 +63,8 @@ def curves(tokens: dict) -> list[tuple[str, list[float]]]:
         where = f"easing.{key}"
         if not isinstance(value, list) or len(value) != 4 or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in value):
             raise TokenError(f"{where}: expected [x1, y1, x2, y2], got {value!r}")
+        if not all(math.isfinite(v) for v in value):
+            raise TokenError(f"{where}: every value must be finite, got {value!r}")
         if not (0 <= value[0] <= 1 and 0 <= value[2] <= 1):
             raise TokenError(f"{where}: x1 and x2 must be within 0...1, got {value!r}")
         out.append((key, value))

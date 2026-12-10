@@ -85,7 +85,7 @@ shared components (`EmptyState`, `Toast`, `BannerCard`, `SectionHeader`,
    - **Icons:** Rounded everywhere (about 300 uses in 46 files).
    - **Theme shapes:** 16, 22 and 28.
    - **Glyphs and targets:** no glyph under 13 (the context ring shows 9 sp),
-     and 44 dp targets.
+     and 48 dp targets (`size.tapTargetAndroid`).
    - **Terminal:** Enter key and status-bar fixes.
    - **Diff:** themed colors, full-width rows, and the code font.
 5. **iOS design-system adoption.**
@@ -179,6 +179,7 @@ Creation sheets), that would be new and needs a mockup first.
   - The `IconButton`s are shrunk to 36 dp (`HomeScreen.kt:243, 283`,
     `HomeSearchPill.kt:85`).
   - The section header is about 28 dp tall.
+  - Each needs a 48 dp target (`size.tapTargetAndroid`).
 - **Wrong (Android) *(code)*:** **Mark All Read** marks chats only
   (`HomeScreen.kt:327-334`); terminal agents stay unread.
 - **Polish (Android) *(code)*:** swipe actions use iOS system gray and blue
@@ -358,7 +359,8 @@ Sort and filter, iOS then Android:
 - **Wrong (Android, light):** the terminal stays dark, but the status bar
   icons turn dark for light mode, so the clock almost disappears. Force light
   status-bar icons on the terminal screen.
-- **Wrong (Android):** the key caps are about 28 dp tall, under 44. The input
+- **Wrong (Android):** the key caps are about 28 dp tall, under the 48 dp
+  minimum (`size.tapTargetAndroid`). The input
   is a stock `OutlinedTextField` (phase 2: filled field).
 - **Broken (Android) *(code)*:** scrolling and closing are unreliable.
   - Pan-to-scroll and pinch use `detectTransformGestures` on the parent of a
