@@ -148,7 +148,7 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
-        let monitors = self.running_monitor_counts();
+        let marks = self.chat_marks_stamp();
         self.chats.set_selected_route(route.clone());
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
@@ -350,10 +350,10 @@ impl SheprdWindow {
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
         changed |= self.poll_chat_rail(window, cx);
-        // Running-monitor counts feed the cached sidebar's workspace rows,
+        // The cached sidebar and the tab strip show where each chat stands,
         // which a terminal-only redraw deliberately skips.
-        if self.running_monitor_counts() != monitors {
-            self.sidebar_view.update(cx, |_, cx| cx.notify());
+        if self.chat_marks_stamp() != marks {
+            cx.notify();
         }
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.

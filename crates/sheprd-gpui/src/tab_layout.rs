@@ -93,6 +93,14 @@ impl Mark {
             Self::Icon(_) | Self::Favicon(_) => Lead::Icon,
         }
     }
+
+    /// A Herdr tab's mark showing `shown` instead.
+    pub(crate) fn with_status(mut self, shown: AgentStatus) -> Self {
+        if let Self::Herdr { status, .. } = &mut self {
+            *status = shown;
+        }
+        self
+    }
 }
 
 /// Which tab a face draws, for the probes tests find its parts by.

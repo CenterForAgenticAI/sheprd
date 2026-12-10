@@ -859,10 +859,11 @@ fn tooltips_name_host_place_and_status() {
     );
     let mut snapshot = snapshot(1);
     let word = |snapshot: &sheprd_client::protocol::ClientShellSnapshot| {
-        agent_status_word(&crate::sidebar::Listed::Herdr1 {
+        let agent = crate::sidebar::Listed::Herdr1 {
             agent: &snapshot.agents[0],
             snapshot,
-        })
+        };
+        agent_status_word(&agent, agent.status())
     };
     assert_eq!(word(&snapshot).as_deref(), Some("working"));
     snapshot.agents[0].state_labels = vec![("working".into(), "deep in the mines".into())];

@@ -420,7 +420,7 @@ impl<R: FnMut(Update)> Session<R> {
         if !restart {
             (self.report)(Update::Harness(agent));
         }
-        self.report_activity();
+        self.report_standing();
         self.launch = Some(agent);
     }
 
