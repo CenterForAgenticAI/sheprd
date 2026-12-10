@@ -19,9 +19,9 @@ use std::{
     time::Duration,
 };
 
+mod config;
 // The private credential file exists only on POSIX; Windows refuses it.
 #[cfg(unix)]
-mod config;
 mod store;
 
 #[test]
@@ -699,4 +699,22 @@ fn server_error_messages_are_cleaned_and_capped_for_display() {
     assert!(!message.contains('\u{202e}'));
     assert!(!message.contains('\n'));
     assert!(message.chars().count() <= 241);
+}
+
+#[test]
+fn custom_server_without_an_authorization_server_never_falls_back_to_greptile() {
+    // Metadata that names no authorization server, then an empty list.
+    for prm in [
+        json!({ "resource": "x" }),
+        json!({ "authorization_servers": [] }),
+    ] {
+        let base = spawn_mock_server(move |_method, path, _body| {
+            assert_eq!(path, "/.well-known/oauth-protected-resource");
+            (200, "application/json", prm.to_string())
+        });
+        assert!(matches!(
+            crate::oauth::discover(&base, true),
+            Err(Error::OAuth(_))
+        ));
+    }
 }

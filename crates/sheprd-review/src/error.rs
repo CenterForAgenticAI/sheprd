@@ -37,6 +37,8 @@ pub enum Error {
     NotSignedIn,
     #[error("review service OAuth flow failed: {0}")]
     OAuth(String),
+    #[error("the token endpoint refused the sign-in (HTTP {0})")]
+    TokenRejected(u16),
     #[error("review service OAuth sign-in timed out")]
     OAuthTimeout,
     #[error("review service response could not be parsed as JSON: {0}")]

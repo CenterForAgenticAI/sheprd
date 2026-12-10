@@ -61,18 +61,27 @@ pub fn discover(api_url: &str, custom_server: bool) -> Result<OAuthMetadata> {
     let agent = build_agent(custom_server, HTTP_TIMEOUT);
     let base = validate_api_url(api_url)?;
     let prm_url = format!("{base}/.well-known/oauth-protected-resource");
-    let auth_server = match fetch_json(&agent, &prm_url) {
+    // Only Greptile's own API is known to use Greptile's sign-in; any other
+    // server that names no authorization server does not offer OAuth.
+    let greptile = base == crate::config::DEFAULT_API_URL;
+    let named = match fetch_json(&agent, &prm_url) {
         Ok(prm) => prm
             .get("authorization_servers")
             .and_then(Value::as_array)
             .and_then(|arr| arr.first())
             .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| GREPTILE_AUTH_SERVER.to_owned()),
-        // Only Greptile's own API is known to use Greptile's sign-in; any
-        // other server without the metadata does not offer OAuth.
-        Err(_) if base == crate::config::DEFAULT_API_URL => GREPTILE_AUTH_SERVER.to_owned(),
+            .map(str::to_owned),
+        Err(_) if greptile => None,
         Err(error) => return Err(error),
+    };
+    let auth_server = match named {
+        Some(server) => server,
+        None if greptile => GREPTILE_AUTH_SERVER.to_owned(),
+        None => {
+            return Err(Error::OAuth(
+                "protected resource metadata names no authorization server".into(),
+            ));
+        }
     };
     let auth_base = validate_api_url(&auth_server)?;
     let as_url = format!("{auth_base}/.well-known/oauth-authorization-server");
@@ -359,9 +368,7 @@ fn exchange_code(
         .send(form.as_bytes())?;
     let status = response.status().as_u16();
     if !(200..=299).contains(&status) {
-        return Err(Error::OAuth(format!(
-            "token exchange returned HTTP {status}"
-        )));
+        return Err(Error::TokenRejected(status));
     }
     let bytes = read_bounded(response)?;
     let reply: TokenReply = serde_json::from_slice(&bytes)?;

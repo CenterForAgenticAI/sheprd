@@ -289,3 +289,65 @@ fn chats_with_another_primary_pull_request_do_not_share_insights() {
     );
     assert_eq!(second.repository(), "acme/app");
 }
+
+#[test]
+fn reports_merge_only_within_one_pull_request_and_keep_every_name() {
+    let mut store = ReviewStore::default();
+    let mut other_pr = finding("g-db", Severity::P1, FindingKind::Review, Some(42));
+    other_pr.pr_number = Some(18);
+    store.seed(
+        ServiceConfig::default(),
+        key(),
+        insights(vec![other_pr], None),
+    );
+    let mut first = mine();
+    first.id = "mine-a".into();
+    let mut second = mine();
+    second.id = "mine-b".into();
+    for service in [first, second] {
+        let id = format!("{}-db", service.id);
+        store.seed(
+            service,
+            key(),
+            insights(
+                vec![finding(&id, Severity::P1, FindingKind::Review, Some(42))],
+                None,
+            ),
+        );
+    }
+    let chat = store.chat(&key());
+    // PR #18's report stays apart from PR #17's.
+    assert_eq!(chat.findings.len(), 2);
+    let shared = chat
+        .findings
+        .iter()
+        .find(|m| m.finding.pr_number == Some(17))
+        .map(|m| (m.tags.clone(), m.names.clone()));
+    // Both self-hosted services share the tag SR, and both still count.
+    assert_eq!(
+        shared,
+        Some((
+            vec!["SR".to_owned(), "SR".to_owned()],
+            vec!["Sheprd Reviewer", "Sheprd Reviewer"]
+        ))
+    );
+}
+
+#[test]
+fn a_service_whose_read_failed_keeps_the_review_unfinished() {
+    let mut store = ReviewStore::default();
+    store.seed(
+        ServiceConfig::default(),
+        key(),
+        insights(Vec::new(), Some(5)),
+    );
+    store.seed(mine(), key(), ChatInsights::default());
+    let failed = store.service_mut("mine").map(|state| {
+        state.forget(&key());
+        state.failed_at.insert(key(), Instant::now());
+    });
+    assert!(failed.is_some());
+    let chat = store.chat(&key());
+    assert!(chat.incomplete());
+    assert_eq!(plain(chat.summary_label()), "Findings unavailable");
+}

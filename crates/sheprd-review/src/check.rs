@@ -186,11 +186,21 @@ fn check_oauth(report: &mut Report, api_url: &str, custom: bool) -> Option<Saved
             "PKCE",
             Outcome::Fail("accepted a code_verifier that does not match the challenge".into()),
         ),
-        Err(_) => report.push(
+        // Only the token endpoint refusing the code proves PKCE; a failure
+        // before the verifier reached it tests nothing.
+        Err(Error::TokenRejected(status)) => report.push(
             "oauth",
             "PKCE",
-            Outcome::Pass("wrong verifier refused".into()),
+            Outcome::Pass(format!("wrong verifier refused (HTTP {status})")),
         ),
+        Err(error) => {
+            report.push(
+                "oauth",
+                "PKCE",
+                Outcome::Fail(format!("sign-in failed before the token exchange: {error}")),
+            );
+            return None;
+        }
     }
     match sign_in(false) {
         Ok(Headless::SignedIn(credential)) => {

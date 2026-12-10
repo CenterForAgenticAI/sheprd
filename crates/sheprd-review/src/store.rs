@@ -268,6 +268,21 @@ fn write_lock() -> MutexGuard<'static, ()> {
     WRITES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Holds the credential directory's lock file across processes (the app,
+/// `sheprd pr review`, `review-service`), so two read-change-write passes
+/// over the shared services entry never lose each other's change. Released
+/// when dropped.
+fn process_lock(directory: &Path) -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join("review-credentials.lock"))
+        .map_err(Error::Read)?;
+    file.lock().map_err(Error::Read)?;
+    Ok(file)
+}
+
 fn validate_services_record(secret: &SecretString) -> Result<()> {
     let raw = secret.expose_secret();
     if raw.len() > sheprd_credentials::LIMIT {
@@ -294,6 +309,7 @@ pub fn save(
     credential: Option<&SavedCredential>,
 ) -> Result<()> {
     let _writing = write_lock();
+    let _shared = process_lock(directory)?;
     save_unlocked(store, directory, service, credential)
 }
 
@@ -421,6 +437,7 @@ pub(crate) fn resolve_fresh_with_env(
         return Ok(Some(resolved));
     };
     let _writing = write_lock();
+    let _shared = process_lock(directory)?;
     let renewed = resolved.credential.bearer().expose_secret();
     match read_saved(store, directory, service)? {
         None => return Ok(None),

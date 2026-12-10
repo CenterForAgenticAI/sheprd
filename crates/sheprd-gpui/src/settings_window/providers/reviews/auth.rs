@@ -70,6 +70,7 @@ impl SettingsWindow {
         let (flow, cancel) = self.providers.reviews.begin_oauth();
         let store = select_store(self.config.reviews.allow_plaintext_credentials);
         let name = service.display_name().to_owned();
+        let id = service.id.clone();
         cx.spawn(async move |this, cx| {
             let fail = |error: String, this: &WeakEntity<Self>, cx: &mut AsyncApp| {
                 let _ = this.update(cx, |this, cx| {
@@ -107,7 +108,9 @@ impl SettingsWindow {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let current = this.providers.reviews.finish_oauth(flow);
+                // Another service picked meanwhile owns the page now.
+                let current =
+                    this.providers.reviews.finish_oauth(flow) && this.shows_review_service(&id);
                 match done {
                     // A replaced sign-in that still saved a credential only
                     // refreshes the windows; the page belongs to the new one.
@@ -163,6 +166,7 @@ impl SettingsWindow {
         };
         let store = select_store(self.config.reviews.allow_plaintext_credentials);
         let name = service.display_name().to_owned();
+        let id = service.id.clone();
         self.providers.reviews.saving = true;
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -181,8 +185,13 @@ impl SettingsWindow {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.providers.reviews.saving = false;
+                if !this.shows_review_service(&id) {
+                    // The credential is saved; the page shows another service.
+                    this.refresh_main_reviews(cx);
+                    return;
+                }
                 let provider = &mut this.providers.reviews;
-                provider.saving = false;
                 match result {
                     Ok((cred, orgs)) => {
                         provider.source = Some(Source::ApiKey);
@@ -216,6 +225,7 @@ impl SettingsWindow {
         };
         let store = select_store(self.config.reviews.allow_plaintext_credentials);
         let name = service.display_name().to_owned();
+        let id = service.id.clone();
         self.providers.reviews.checking = true;
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -232,8 +242,11 @@ impl SettingsWindow {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.providers.reviews.checking = false;
+                if !this.shows_review_service(&id) {
+                    return;
+                }
                 let provider = &mut this.providers.reviews;
-                provider.checking = false;
                 match result {
                     Ok((source, info)) => {
                         provider.source = Some(source);
@@ -263,6 +276,7 @@ impl SettingsWindow {
         };
         let store = select_store(self.config.reviews.allow_plaintext_credentials);
         let name = service.display_name().to_owned();
+        let id = service.id.clone();
         self.providers.reviews.saving = true;
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -273,8 +287,13 @@ impl SettingsWindow {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                this.providers.reviews.saving = false;
+                if !this.shows_review_service(&id) {
+                    // The credential is saved; the page shows another service.
+                    this.refresh_main_reviews(cx);
+                    return;
+                }
                 let provider = &mut this.providers.reviews;
-                provider.saving = false;
                 match result {
                     Ok(()) => {
                         provider.source = None;

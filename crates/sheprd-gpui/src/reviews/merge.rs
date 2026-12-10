@@ -14,6 +14,8 @@ pub(crate) struct ServiceView<'a> {
     pub(crate) insights: Option<&'a ChatInsights>,
     pub(crate) signed_in: bool,
     pub(crate) can_review: bool,
+    /// Its last read failed: its findings may be missing.
+    pub(crate) failed: bool,
 }
 
 /// A finding with every service that reported it.
@@ -25,6 +27,8 @@ pub(crate) struct MergedFinding<'a> {
     pub(crate) tags: Vec<String>,
     /// Names of every service reporting it, for the hover text.
     pub(crate) names: Vec<&'a str>,
+    /// Ids of every service reporting it, which tags and names follow.
+    services: Vec<&'a str>,
 }
 
 impl MergedFinding<'_> {
@@ -58,7 +62,7 @@ impl ChatReviews<'_> {
     pub(crate) fn incomplete(&self) -> bool {
         self.services
             .iter()
-            .any(|s| s.insights.is_some_and(|i| i.incomplete))
+            .any(|s| s.failed || s.insights.is_some_and(|i| i.incomplete))
     }
 
     /// Whether the Review button has a service to ask.
@@ -158,6 +162,7 @@ impl ReviewStore {
                 insights: state.get(key),
                 signed_in: state.is_signed_in(),
                 can_review: state.can_review(),
+                failed: state.read_failed(key),
             })
             .collect();
         let findings = merge(&services);
@@ -178,19 +183,21 @@ fn merge<'a>(services: &[ServiceView<'a>]) -> Vec<MergedFinding<'a>> {
             .iter()
             .chain(insights.review_findings.iter())
         {
+            // The same place in the same pull request, of the same kind.
             let same = merged.iter_mut().find(|m| {
-                m.service != service.id
+                !m.services.contains(&service.id)
                     && finding.file_path.is_some()
                     && m.finding.file_path == finding.file_path
                     && m.finding.line_start == finding.line_start
+                    && m.finding.repository == finding.repository
+                    && m.finding.pr_number == finding.pr_number
                     && m.finding.is_security() == finding.is_security()
             });
             match same {
                 Some(existing) => {
-                    if !existing.tags.contains(&service.tag) {
-                        existing.tags.push(service.tag.clone());
-                        existing.names.push(service.name);
-                    }
+                    existing.services.push(service.id);
+                    existing.tags.push(service.tag.clone());
+                    existing.names.push(service.name);
                     // The more severe report speaks for both.
                     if finding.severity < existing.finding.severity {
                         existing.finding = finding;
@@ -202,6 +209,7 @@ fn merge<'a>(services: &[ServiceView<'a>]) -> Vec<MergedFinding<'a>> {
                     service: service.id,
                     tags: vec![service.tag.clone()],
                     names: vec![service.name],
+                    services: vec![service.id],
                 }),
             }
         }

@@ -60,6 +60,11 @@ impl ServiceState {
         self.is_signed_in() && self.capabilities.as_ref().is_none_or(|c| c.reviews)
     }
 
+    /// Whether the last read of `key` failed and has not succeeded since.
+    pub(crate) fn read_failed(&self, key: &InsightsKey) -> bool {
+        self.failed_at.contains_key(key)
+    }
+
     pub(crate) fn get(&self, key: &InsightsKey) -> Option<&ChatInsights> {
         self.entries.get(key).map(|entry| &entry.insights)
     }

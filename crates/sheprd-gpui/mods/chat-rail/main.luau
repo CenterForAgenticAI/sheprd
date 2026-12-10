@@ -358,7 +358,11 @@ local function review_issue_row(index, item)
 	table.insert(top_props, ui.text({ text = item.title, truncate = true }))
 	-- Which services reported it, when several are in play.
 	if type(item.sources) == "table" and #item.sources > 0 then
-		table.insert(top_props, ui.text({ text = table.concat(item.sources, "+"), tone = "muted", size = "small" }))
+		local tags = ui.text({ text = table.concat(item.sources, "+"), tone = "muted", size = "small" })
+		if type(item.source_names) == "string" and item.source_names ~= "" then
+			tags = ui.tooltip({ text = item.source_names, tags })
+		end
+		table.insert(top_props, tags)
 	end
 	local top = ui.row(top_props)
 

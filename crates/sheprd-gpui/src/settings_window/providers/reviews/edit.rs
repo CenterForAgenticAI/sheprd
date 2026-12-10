@@ -181,7 +181,7 @@ impl SettingsWindow {
                 match forgotten {
                     Ok(()) => {
                         if select != this.providers.reviews.selected {
-                            this.providers.reviews.reset_status();
+                            this.providers.reviews.reset_status(cx);
                         }
                         this.save_review_services(reviews, select, message, cx);
                     }

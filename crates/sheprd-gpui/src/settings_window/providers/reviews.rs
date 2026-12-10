@@ -76,8 +76,12 @@ impl ReviewsProvider {
         current
     }
 
-    /// Forgets what the editor showed for the previous service.
-    fn reset_status(&mut self) {
+    /// Forgets what the editor showed for the previous service, including
+    /// a pasted key, which must never be saved to, or sent to, another one.
+    fn reset_status(&mut self, cx: &mut App) {
+        if let Some(input) = &self.api_key_input {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
         self.cancel_oauth();
         self.source = None;
         self.identity = None;
@@ -132,6 +136,12 @@ fn set_input(input: &Option<Entity<SearchInput>>, text: &str, cx: &mut App) {
 }
 
 impl SettingsWindow {
+    /// Whether the editor still shows service `id`, so a result that
+    /// arrives after another was picked does not land on it.
+    fn shows_review_service(&self, id: &str) -> bool {
+        self.providers.reviews.selected.as_deref() == Some(id)
+    }
+
     /// The service the editor shows.
     fn selected_review_service(&self) -> Option<&ServiceConfig> {
         let services = &self.config.reviews.services;
@@ -188,6 +198,9 @@ impl SettingsWindow {
             return;
         };
         let provider = &mut self.providers.reviews;
+        if provider.selected.as_deref() != Some(service.id.as_str()) {
+            provider.reset_status(cx);
+        }
         provider.selected = Some(service.id.clone());
         provider.security_findings = service.security_findings;
         set_input(&provider.name_input, service.name.trim(), cx);
@@ -218,7 +231,7 @@ impl SettingsWindow {
             return;
         }
         self.providers.reviews.selected = Some(id);
-        self.providers.reviews.reset_status();
+        self.providers.reviews.reset_status(cx);
         self.reviews_config_changed(cx);
         self.refresh_review_status(cx);
         cx.notify();
