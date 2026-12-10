@@ -70,6 +70,8 @@ mod unread;
 mod update;
 mod uploads;
 mod usage;
+#[cfg(unix)]
+mod vault;
 mod workspace;
 
 pub(crate) const ORIGIN: &str = "https://192.168.1.20:7443";
@@ -154,6 +156,8 @@ pub(crate) fn state_lending(
         updates: Mutex::default(),
         uploads: Uploads::new(dir),
         usage: Default::default(),
+        // Never this computer's own keychain.
+        vault: crate::vault::Vault::new(dir, sheprd_credentials::Store::File),
         agents: Default::default(),
     })
 }

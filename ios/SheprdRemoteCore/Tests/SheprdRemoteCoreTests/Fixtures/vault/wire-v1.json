@@ -1,0 +1,88 @@
+{
+  "comment": "Vault phone API, version 1 (docs/mobile-secret-vault-plan.md, Delivery > Wire). Example bodies the Rust daemon, iOS, and Android tests all decode and, for requests they send, encode to the same JSON. Test values only; nothing here is a real secret.",
+  "requests_response": {
+    "requests": [
+      {
+        "id": "rq-7d1c9e2a4b6f0835",
+        "pane": "p-12",
+        "workspace": "w3",
+        "computer": "Studio",
+        "worktree": "/home/user/code/app",
+        "repository": "https://github.com/org/app",
+        "key": "STRIPE_TEST_KEY",
+        "dest": "env-file:.env.test.local",
+        "title": "Provide STRIPE_TEST_KEY",
+        "reason": "Run webhook tests",
+        "source": "chat",
+        "created": 1765200000
+      },
+      {
+        "id": "rq-0a9b8c7d6e5f4321",
+        "pane": "p-3",
+        "computer": "do-fra1-agent",
+        "key": "OPENAI_API_KEY",
+        "dest": "env",
+        "title": "Provide OPENAI_API_KEY",
+        "reason": "",
+        "source": "command",
+        "created": 1765200100
+      }
+    ]
+  },
+  "deliver_request": {
+    "items": [
+      {
+        "name": "STRIPE_TEST_KEY",
+        "value": "not-a-real-secret",
+        "target": { "kind": "workspace", "workspace": "w3" },
+        "dest": "env-file:.env.test.local",
+        "request": "rq-7d1c9e2a4b6f0835"
+      },
+      {
+        "name": "DEPLOY_KEY",
+        "value": "-----BEGIN EXAMPLE-----\nnot real\n-----END EXAMPLE-----\n",
+        "target": { "kind": "workspace", "workspace": "w3" },
+        "dest": "file:.secrets/deploy_key",
+        "allow_tracked": true
+      },
+      {
+        "name": "OPENAI_API_KEY",
+        "value": "also-not-real",
+        "target": { "kind": "computer" },
+        "dest": "env"
+      }
+    ]
+  },
+  "deliver_response": {
+    "receipts": [
+      { "name": "STRIPE_TEST_KEY", "status": "written", "generation": 4, "summary": "Injected STRIPE_TEST_KEY (17 bytes) into .env.test.local (mode 0600; redacted from chat)" },
+      { "name": "DEPLOY_KEY", "status": "refused", "reason": "outside_root" },
+      { "name": "OPENAI_API_KEY", "status": "written", "generation": 1, "summary": "Saved OPENAI_API_KEY (13 bytes) for agents started on this computer" }
+    ]
+  },
+  "remove_request": {
+    "items": [
+      { "name": "STRIPE_TEST_KEY", "target": { "kind": "workspace", "workspace": "w3" }, "dest": "env-file:.env.test.local", "generation": 4 },
+      { "name": "OPENAI_API_KEY", "target": { "kind": "computer" }, "dest": "env", "generation": 1 }
+    ]
+  },
+  "remove_response": {
+    "receipts": [
+      { "name": "STRIPE_TEST_KEY", "status": "removed" },
+      { "name": "OPENAI_API_KEY", "status": "superseded" }
+    ]
+  },
+  "held_response": {
+    "held": [
+      { "name": "STRIPE_TEST_KEY", "target": { "kind": "workspace", "workspace": "w3" }, "worktree": "/home/user/code/app", "dest": "env-file:.env.test.local", "generation": 4, "written": 1765200200 },
+      { "name": "OPENAI_API_KEY", "target": { "kind": "computer" }, "dest": "env", "generation": 2, "written": 1765200300 }
+    ]
+  },
+  "enums": {
+    "source": ["chat", "command"],
+    "deliver_status": ["written", "refused"],
+    "refusal": ["unknown_request", "request_mismatch", "invalid_name", "invalid_destination", "too_large", "no_workspace", "outside_root", "not_ignored", "write_failed"],
+    "remove_status": ["removed", "superseded", "absent"],
+    "dest_prefixes": ["env-file:", "file:", "keychain:", "env"]
+  }
+}

@@ -704,6 +704,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         let replyAction = actions.sendChatReply
         let pictures = chatPictures
         let device = key.device
+        let pane = key
         let padBottom = bottomPadding ?? spacing
         cell.contentConfiguration = UIHostingConfiguration {
             content()
@@ -713,6 +714,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 .environment(\.chatEffects, effects)
                 .environment(\.interactionReplies, replies)
                 .environment(\.sendChatReply, replyAction)
+                .environment(\.chatPane, pane)
                 .environment(\.chatPictures, pictures)
                 .opensScreenLinks(on: device)
                 .browsesLinks(schemes: MarkdownView.webSchemes)

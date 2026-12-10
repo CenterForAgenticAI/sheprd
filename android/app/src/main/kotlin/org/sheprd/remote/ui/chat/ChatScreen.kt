@@ -540,9 +540,13 @@ fun ChatScreen(
 
                                     is ChatListItem.ButtonRow -> ActionButtonRow(row.buttons, openChatLink)
 
-                                    is ChatListItem.InteractionRow -> AgentInteractionCard(row.interaction) { reply ->
-                                        scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }
-                                    }
+                                    is ChatListItem.InteractionRow -> AgentInteractionCard(
+                                        interaction = row.interaction,
+                                        onQuickReply = { reply -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) } },
+                                        secretCard = { secret ->
+                                            SecretRequestCard(fleet, key, row.id, row.interaction, secret, activity, settings.requireBiometricLock)
+                                        },
+                                    )
 
                                     is ChatListItem.ReplayEffectRow -> {
                                         TextButton(onClick = { activeScreenEffect = row.effect }) {
