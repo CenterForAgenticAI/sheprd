@@ -118,6 +118,8 @@ pub(crate) struct ChatPane {
     pub(crate) list: ListState,
     list_history: super::session::HistoryState,
     list_keys: Vec<(EntryId, u64)>,
+    /// Where the pointer holds the scrollbar's thumb, from its top.
+    pub(crate) thumb_grab: f32,
     list_snapshots: u64,
     pub(crate) menu: Option<Menu>,
     /// The search field over a long menu while one is open, with the
@@ -297,6 +299,7 @@ impl ChatPane {
             error: None,
             expanded: HashSet::new(),
             failures: 0,
+            thumb_grab: 0.,
             generation: 0,
             glide,
             history: Default::default(),

@@ -35,6 +35,7 @@ pub(crate) mod rail;
 mod resume;
 mod rich;
 pub(crate) mod running;
+mod scrollbar;
 pub(crate) mod selection;
 mod sent;
 mod settings;
@@ -331,7 +332,7 @@ impl SheprdWindow {
             self.render_chat_empty(chat).into_any_element()
         } else {
             let pane_id = pane_id.clone();
-            list(
+            let entries = list(
                 chat.list.clone(),
                 cx.processor(move |this, index: usize, window, cx| {
                     let entry = this.render_chat_entry(&pane_id, index, cx);
@@ -341,10 +342,8 @@ impl SheprdWindow {
             )
             .flex_1()
             .min_h_0()
-            // Margins rather than padding: the list leaves its padding out
-            // of the end it reports, which would stop the glide short.
-            .my(px(8.))
-            .into_any_element()
+            .into_any_element();
+            self.chat_scroll_area(chat, entries, cx).into_any_element()
         };
         let focus_pane = pane_id.clone();
         let key_pane = pane_id.clone();
