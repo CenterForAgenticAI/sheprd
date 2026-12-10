@@ -36,6 +36,7 @@ impl OrchestratorView {
             .child(self.render_header(cx))
             .child(self.render_search_row(window, cx))
             .children(self.render_pills(cx))
+            .children(self.render_scope(cx))
             .children(self.render_chips(cx))
             .children(self.render_banners(cx))
             .child(

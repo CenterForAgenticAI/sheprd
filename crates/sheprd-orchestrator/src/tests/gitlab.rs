@@ -126,6 +126,20 @@ fn an_issue_without_optional_fields_still_decodes() {
 }
 
 #[test]
+fn an_issues_assignees_are_kept_by_username() {
+    let node: IssueNode = serde_json::from_value(serde_json::json!({
+        "iid": 7, "title": "Held", "description": null, "state": "opened",
+        "web_url": "https://gitlab.com/g/a/-/issues/7",
+        "created_at": "2026-10-08T23:23:37Z", "updated_at": "2026-10-08T23:23:37Z",
+        "author": null, "assignees": [{"username": "penso"}, {"username": "ada"}],
+    }))
+    .unwrap();
+    let item = node.into_item(&gitlab());
+    assert_eq!(item.assignee.as_deref(), Some("penso, ada"));
+    assert!(item.assigned_to("ada"));
+}
+
+#[test]
 fn the_project_path_is_one_escaped_segment() {
     let url = issues_url((&gitlab(), &own_api(&gitlab(), Scheme::Https)), None).unwrap();
     assert_eq!(url.host_str(), Some("gitlab.com"));

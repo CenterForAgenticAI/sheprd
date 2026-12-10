@@ -58,8 +58,9 @@ impl Sort {
             Self::Updated => right.updated_at.cmp(&left.updated_at),
             Self::Newest => right.created_at.cmp(&left.created_at),
             Self::Oldest => left.created_at.cmp(&right.created_at),
-            // Beads' P0 is the most urgent; items without one go last.
-            Self::Priority => match (left.priority, right.priority) {
+            // P0 is the most urgent, a bead's or a label's; items without
+            // one go last.
+            Self::Priority => match (left.urgency(), right.urgency()) {
                 (Some(left), Some(right)) => left.cmp(&right),
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
@@ -388,6 +389,46 @@ pub(crate) fn task_rows(
     )
 }
 
+/// Whether `item`, with a run or not, matches `query` and `filters`.
+fn matching(item: &Item, has_run: bool, query: &str, filters: Filters) -> bool {
+    matches(item, query)
+        && filters
+            .provider
+            .is_none_or(|provider| item.key.source.provider == provider)
+        && (!filters.has_run || has_run)
+        && (!filters.blocked || !item.blocked_by.is_empty() || item.state == "blocked")
+}
+
+/// Every open issue and bead that matches, each on its own line whatever
+/// its parent: what the Issues scopes narrow and count, so a match under a
+/// folded parent is still found.
+pub(crate) fn issue_matches(
+    items: &[Item],
+    runs: &Runs<'_>,
+    query: &str,
+    filters: Filters,
+    sort: Sort,
+) -> Vec<ItemRow> {
+    let latest = runs.latest();
+    let mut rows: Vec<ItemRow> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.pull_request.is_none() && !closed(item))
+        .filter_map(|(index, item)| {
+            let run = latest.get(item.key.canonical().as_str()).copied();
+            matching(item, run.is_some(), query, filters).then_some(ItemRow {
+                repo: 0,
+                item: index,
+                depth: 0,
+                children: None,
+                run,
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| sort.compare(&items[a.item], &items[b.item]));
+    rows
+}
+
 /// The `listed` items that match, children under their parents. Those
 /// `narrowed` turns down still show when a child of theirs matches.
 fn nested_rows(
@@ -428,13 +469,7 @@ fn nested_rows(
     let own_match = |index: usize| {
         let item = &items[index];
         let run = latest.get(keys[index].as_str());
-        matches(item, query)
-            && narrowed(item)
-            && filters
-                .provider
-                .is_none_or(|provider| item.key.source.provider == provider)
-            && (!filters.has_run || run.is_some())
-            && (!filters.blocked || !item.blocked_by.is_empty() || item.state == "blocked")
+        narrowed(item) && matching(item, run.is_some(), query, filters)
     };
     // Matches, plus every ancestor of one, so a matching child keeps its place.
     let mut shown: HashSet<usize> = HashSet::new();
@@ -763,7 +798,8 @@ pub(crate) fn pull_request_lines(rows: &[ItemRow], next: impl Fn(&ItemRow) -> Ne
     lines
 }
 
-/// Issues under their priority, hottest first and none last. A Beads child
+/// Issues under their priority, a bead's own or a label's such as `hp:P0`,
+/// hottest first and none last. A Beads child
 /// stays under its parent, in its parent's group.
 pub(crate) fn issue_lines<'a>(rows: &[ItemRow], item: impl Fn(&ItemRow) -> &'a Item) -> Vec<Line> {
     // Each top-level row with the children that follow it.
@@ -771,7 +807,7 @@ pub(crate) fn issue_lines<'a>(rows: &[ItemRow], item: impl Fn(&ItemRow) -> &'a I
     for row in rows {
         match blocks.last_mut() {
             Some((_, block)) if row.depth > 0 => block.push(*row),
-            _ => blocks.push((item(row).priority, vec![*row])),
+            _ => blocks.push((item(row).urgency(), vec![*row])),
         }
     }
     let mut priorities: Vec<Option<i64>> = blocks.iter().map(|(priority, _)| *priority).collect();
