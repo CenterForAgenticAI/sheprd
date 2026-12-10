@@ -149,4 +149,9 @@ public struct PullRequestFile: Hashable, Sendable, Identifiable {
     public var diff: FileDiff
 
     public var id: String { file.path }
+
+    public init(file: ChangedFile, diff: FileDiff) {
+        self.file = file
+        self.diff = diff
+    }
 }

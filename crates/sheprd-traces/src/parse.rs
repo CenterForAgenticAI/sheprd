@@ -9,6 +9,7 @@
 use crate::{
     model::{Event, EventKind},
     redact::Redactor,
+    usage::{MAX_MODEL, Speed, Tokens, Usage},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,6 +51,9 @@ pub(crate) struct Parser {
     /// Claude writes one record per content block of a message, each with
     /// the message's usage; usage counts once per message.
     last_message: Option<String>,
+    /// Codex reports cumulative totals; each reply's usage is the change.
+    #[serde(default)]
+    codex_total: Option<Tokens>,
 }
 
 impl Parser {
@@ -57,11 +61,12 @@ impl Parser {
         Self {
             meta: Meta::default(),
             last_message: None,
+            codex_total: None,
         }
     }
 
-    /// Reads the record that starts at byte `offset` of the file, appending
-    /// its events to `events`.
+    /// [`Self::read`] without the usage, for tests of events and metadata.
+    #[cfg(test)]
     pub(crate) fn record(
         &mut self,
         agent: AgentKind,
@@ -69,6 +74,20 @@ impl Parser {
         line: &str,
         redactor: &Redactor,
         events: &mut Vec<Event>,
+    ) {
+        self.read(agent, offset, line, redactor, events, &mut Vec::new());
+    }
+
+    /// Reads the record that starts at byte `offset` of the file, appending
+    /// its events to `events` and what its model reply used to `usage`.
+    pub(crate) fn read(
+        &mut self,
+        agent: AgentKind,
+        offset: u64,
+        line: &str,
+        redactor: &Redactor,
+        events: &mut Vec<Event>,
+        usage: &mut Vec<Usage>,
     ) {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             return;
@@ -79,6 +98,8 @@ impl Parser {
             redactor,
             events,
             count: 0,
+            usage,
+            used: 0,
         };
         if let Some(at) = out.at {
             self.meta.started_at = Some(self.meta.started_at.map_or(at, |s| s.min(at)));
@@ -111,6 +132,8 @@ struct Out<'a> {
     redactor: &'a Redactor,
     events: &'a mut Vec<Event>,
     count: i64,
+    usage: &'a mut Vec<Usage>,
+    used: i64,
 }
 
 impl Out<'_> {
@@ -126,6 +149,24 @@ impl Out<'_> {
             text: bounded(&self.redactor.redact(text), MAX_TEXT),
         });
         self.count += 1;
+    }
+
+    /// Keeps what one model reply used. A record without a time, or a reply
+    /// that used nothing, is not counted.
+    fn used(&mut self, model: Option<&str>, speed: Speed, tokens: Tokens) {
+        let tokens = tokens.clamped();
+        let Some(at) = self.at else { return };
+        if tokens.is_empty() || self.used >= BLOCKS {
+            return;
+        }
+        self.usage.push(Usage {
+            seq: self.base + self.used,
+            at,
+            model: bounded(model.unwrap_or("unknown"), MAX_MODEL),
+            speed,
+            tokens,
+        });
+        self.used += 1;
     }
 }
 

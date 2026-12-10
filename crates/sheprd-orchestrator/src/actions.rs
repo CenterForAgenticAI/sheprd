@@ -229,9 +229,10 @@ pub fn perform(site: &Site, action: &Action, cancelled: &AtomicBool) -> Result<D
             match &session.pane {
                 Pane::Pending => return Err(Error::NothingToOpen),
                 Pane::Herdr1 { pane_id, .. } => {
+                    let text = not_an_option(text);
                     herdr(
                         &host,
-                        &["agent", "prompt", pane_id, text],
+                        &["agent", "prompt", pane_id, &text],
                         "Sending the message",
                         cancelled,
                     )?;
@@ -949,14 +950,10 @@ fn launch(
         cancelled,
     )?;
     // The pane is the target: a name could match an agent started elsewhere.
+    let prompt = not_an_option(&request.prompt);
     herdr(
         host,
-        &[
-            "agent",
-            "prompt",
-            &created.root_pane.pane_id,
-            &request.prompt,
-        ],
+        &["agent", "prompt", &created.root_pane.pane_id, &prompt],
         "Sending the prompt",
         cancelled,
     )?;
@@ -991,4 +988,13 @@ fn name_tab(host: &Host, tab: &str, pane: &str, title: &str, cancelled: &AtomicB
         )?;
     }
     Ok(())
+}
+
+/// Guards text starting with `-` from being parsed as a `herdr` option.
+fn not_an_option(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.starts_with('-') {
+        format!(" {text}").into()
+    } else {
+        text.into()
+    }
 }

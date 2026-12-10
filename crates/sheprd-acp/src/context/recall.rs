@@ -51,6 +51,11 @@ impl Recall {
         }
     }
 
+    /// The checkout the chat is in.
+    pub(crate) fn checkout(&self) -> &Checkout {
+        &self.checkout
+    }
+
     /// Pinned entries, this branch's, and the most recently used, one line
     /// each, or `None` when the repository has none.
     pub(crate) fn index(&mut self) -> Option<String> {

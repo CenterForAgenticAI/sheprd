@@ -65,6 +65,28 @@ fn traces_commands_and_their_options() {
             json: true
         }))
     );
+    assert_eq!(
+        parse(args(&[
+            "traces", "usage", "--range", "7d", "--host", "box", "--json"
+        ])),
+        Ok(Parsed::Traces(Command::Usage {
+            range: sheprd_traces::usage::summary::Range::Week,
+            host: Some("box".into()),
+            json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "usage"])),
+        Ok(Parsed::Traces(Command::Usage {
+            range: sheprd_traces::usage::summary::Range::Month,
+            host: None,
+            json: false,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "usage", "--range", "1y"])),
+        Err(Error::MissingValue("--range"))
+    );
     assert_eq!(parse(args(&["traces", "--help"])), Ok(Parsed::Help));
 }
 

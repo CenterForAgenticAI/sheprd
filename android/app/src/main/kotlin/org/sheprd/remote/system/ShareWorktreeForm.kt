@@ -80,7 +80,7 @@ import org.sheprd.model.AgentChoice
 import org.sheprd.model.Home
 import org.sheprd.model.NewOptions
 import org.sheprd.remote.data.MachineState
-import org.sheprd.remote.ui.components.PullRequestPill
+import org.sheprd.remote.ui.design.PullRequestPill
 
 internal enum class AndroidWorktreeMode(val prefValue: String, val label: String) {
     CREATE_NEW("new", "Create New"),

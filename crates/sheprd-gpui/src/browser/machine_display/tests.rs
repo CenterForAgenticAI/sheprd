@@ -1,0 +1,269 @@
+#![allow(clippy::unwrap_used)]
+
+use super::{RfbInput, RfbSession, map_contained_point, map_keystroke, sync_modifiers};
+use crate::{
+    SheprdWindow,
+    browser::{Location, Scope, Store, Tab},
+    machine::Name,
+    sidebar::layout_tests::{fixture_window, full_draw},
+};
+use gpui::{
+    AppContext as _, Context, Entity, IntoElement, Keystroke, Modifiers, Render, TestAppContext,
+    Window,
+};
+use std::{
+    io::{Read as _, Write as _},
+    os::unix::net::UnixListener,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+#[test]
+fn letterboxed_pointer_mapping_hits_exact_center() {
+    let pt = map_contained_point(1000.0, 400.0, 2000.0, 800.0, 1280, 800);
+    assert_eq!(pt, Some((640, 400)));
+}
+
+#[test]
+fn maps_special_and_unicode_keysyms() {
+    let enter = Keystroke::parse("enter").ok();
+    assert_eq!(
+        enter.as_ref().and_then(map_keystroke),
+        Some((0xFF0D, Some(0x1C)))
+    );
+    let a = Keystroke::parse("a").ok();
+    assert_eq!(
+        a.as_ref().and_then(map_keystroke),
+        Some((b'a' as u32, Some(0x1E)))
+    );
+    let bang = Keystroke::parse("!").ok();
+    assert_eq!(
+        bang.as_ref().and_then(map_keystroke),
+        Some((b'!' as u32, Some(0x02)))
+    );
+}
+
+#[test]
+fn sync_modifiers_emits_press_and_release_transitions() {
+    let mut current = Modifiers::none();
+    let mut events = Vec::new();
+    let target = Modifiers {
+        control: true,
+        shift: true,
+        ..Modifiers::none()
+    };
+    sync_modifiers(&mut current, target, &mut |ev| events.push(ev));
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        events[0],
+        RfbInput::Key {
+            keysym: 0xFFE3,
+            xt_scancode: Some(0x1D),
+            down: true
+        }
+    ));
+    assert!(matches!(
+        events[1],
+        RfbInput::Key {
+            keysym: 0xFFE1,
+            xt_scancode: Some(0x2A),
+            down: true
+        }
+    ));
+
+    events.clear();
+    sync_modifiers(&mut current, Modifiers::none(), &mut |ev| events.push(ev));
+    assert_eq!(events.len(), 2);
+    assert!(matches!(
+        events[0],
+        RfbInput::Key {
+            keysym: 0xFFE3,
+            down: false,
+            ..
+        }
+    ));
+    assert!(matches!(
+        events[1],
+        RfbInput::Key {
+            keysym: 0xFFE1,
+            down: false,
+            ..
+        }
+    ));
+}
+
+struct DisplayHarness {
+    window: Entity<SheprdWindow>,
+    tab: Tab,
+    name: Name,
+    session: RfbSession,
+}
+
+impl Render for DisplayHarness {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tab = self.tab.clone();
+        let name = self.name.clone();
+        let session = self.session.clone();
+        self.window.update(cx, |view, cx| {
+            view.render_kvm_display(&tab, &name, session, cx)
+        })
+    }
+}
+
+/// End-to-end GPUI test exercising `render_kvm_display` against a live Unix-socket
+/// `RfbSession`: verifies the display starts in `"Connecting..."` even after QEMU's
+/// initial `ENC_QEMU_EXTENDED_KEY (-258)` pseudo-rectangle, then transitions to
+/// rendering the actual framebuffer (`kvm-display-frame`) once `ENC_RAW` arrives.
+#[gpui::test]
+fn render_kvm_display_transitions_from_connecting_to_frame_after_qemu_pseudo_rect(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("display-gpui.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+
+    let (second_req_tx, second_req_rx) = mpsc::channel::<bool>();
+    let (send_pixels_tx, send_pixels_rx) = mpsc::channel::<()>();
+
+    let server = thread::spawn(move || {
+        let Ok((mut s, _)) = listener.accept() else {
+            return;
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = s.write_all(b"RFB 003.008\n");
+        let mut client_ver = [0u8; 12];
+        if s.read_exact(&mut client_ver).is_err() {
+            return;
+        }
+        let _ = s.write_all(&[1, 1]);
+        let mut chosen = [0u8; 1];
+        if s.read_exact(&mut chosen).is_err() {
+            return;
+        }
+        let _ = s.write_all(&0u32.to_be_bytes());
+        let mut shared = [0u8; 1];
+        if s.read_exact(&mut shared).is_err() {
+            return;
+        }
+
+        // ServerInit: 4x4 screen, name "vm"
+        let mut init = vec![0u8; 26];
+        init[0..2].copy_from_slice(&4u16.to_be_bytes());
+        init[2..4].copy_from_slice(&4u16.to_be_bytes());
+        init[20..24].copy_from_slice(&2u32.to_be_bytes());
+        init[24..26].copy_from_slice(b"vm");
+        let _ = s.write_all(&init);
+        let _ = s.flush();
+
+        // SetPixelFormat (20) + SetEncodings (20) + 1st FramebufferUpdateRequest (10).
+        let mut setup = [0u8; 50];
+        if s.read_exact(&mut setup).is_err() {
+            return;
+        }
+        assert_eq!(setup[40], 3);
+        assert_eq!(setup[41], 0, "first request must be non-incremental");
+
+        // Reply with QEMU's ENC_QEMU_EXTENDED_KEY (-258) pseudo-rect only (0 pixels).
+        let mut pseudo = Vec::with_capacity(16);
+        pseudo.push(0);
+        pseudo.push(0);
+        pseudo.extend_from_slice(&1u16.to_be_bytes());
+        pseudo.extend_from_slice(&0u16.to_be_bytes());
+        pseudo.extend_from_slice(&0u16.to_be_bytes());
+        pseudo.extend_from_slice(&0u16.to_be_bytes());
+        pseudo.extend_from_slice(&0u16.to_be_bytes());
+        pseudo.extend_from_slice(&(-258i32).to_be_bytes());
+        if s.write_all(&pseudo).is_err() || s.flush().is_err() {
+            return;
+        }
+
+        // 2nd FramebufferUpdateRequest must still be non-incremental.
+        let mut req2 = [0u8; 10];
+        if s.read_exact(&mut req2).is_err() {
+            return;
+        }
+        let _ = second_req_tx.send(req2[0] == 3 && req2[1] == 0);
+
+        // Wait until the test verifies the connecting state, then send real pixels.
+        if send_pixels_rx.recv_timeout(Duration::from_secs(5)).is_err() {
+            return;
+        }
+        let mut raw = Vec::with_capacity(16 + 4 * 4 * 4);
+        raw.push(0);
+        raw.push(0);
+        raw.extend_from_slice(&1u16.to_be_bytes());
+        raw.extend_from_slice(&0u16.to_be_bytes());
+        raw.extend_from_slice(&0u16.to_be_bytes());
+        raw.extend_from_slice(&4u16.to_be_bytes());
+        raw.extend_from_slice(&4u16.to_be_bytes());
+        raw.extend_from_slice(&0i32.to_be_bytes()); // ENC_RAW
+        for _ in 0..16 {
+            raw.extend_from_slice(&[0x20, 0x80, 0xE0, 0x00]);
+        }
+        let _ = s.write_all(&raw);
+        let _ = s.flush();
+        thread::sleep(Duration::from_millis(50));
+    });
+
+    let notified = Arc::new(AtomicBool::new(false));
+    let notified_cb = notified.clone();
+    let session = RfbSession::start(sock, move || {
+        notified_cb.store(true, Ordering::Relaxed);
+    })
+    .unwrap();
+
+    let name = Name::try_from("rfb-e2e".to_owned()).unwrap();
+    let tab = cx.update(|cx| {
+        let id = Store::update(cx, |store| {
+            store.open(
+                Scope::local(std::path::Path::new("/tmp/sheprd-rfb-test.sock")),
+                "w0",
+                Some(Location::Machine { name: name.clone() }),
+                None,
+            )
+        })
+        .unwrap();
+        cx.global::<Store>().get(id).cloned().unwrap()
+    });
+    let session_for_view = session.clone();
+    let (_harness, visual) = cx.add_window_view(move |window, cx| DisplayHarness {
+        window: cx.new(|cx| fixture_window(window, cx)),
+        tab,
+        name,
+        session: session_for_view,
+    });
+
+    // First draw stamps `mark_drawn()` and renders the connecting placeholder.
+    visual.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(visual.debug_bounds("kvm-display").is_some());
+    assert!(visual.debug_bounds("kvm-display-connecting").is_some());
+    assert!(visual.debug_bounds("kvm-display-frame").is_none());
+
+    // Confirm server received the follow-up non-incremental request after `-258`,
+    // and that the UI is STILL cleanly in the connecting state (no blank frame).
+    assert_eq!(second_req_rx.recv_timeout(Duration::from_secs(3)), Ok(true));
+    assert!(!notified.load(Ordering::Relaxed));
+    assert!(session.frame().is_none());
+
+    // Now deliver real pixels and confirm GPUI transitions to the rendered image.
+    send_pixels_tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !notified.load(Ordering::Relaxed) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(notified.load(Ordering::Relaxed));
+    assert!(session.frame().is_some());
+
+    visual.update(|window, cx| full_draw(window, cx).clear(cx));
+    assert!(visual.debug_bounds("kvm-display").is_some());
+    assert!(visual.debug_bounds("kvm-display-frame").is_some());
+    assert!(visual.debug_bounds("kvm-display-connecting").is_none());
+
+    session.close();
+    let _ = server.join();
+}

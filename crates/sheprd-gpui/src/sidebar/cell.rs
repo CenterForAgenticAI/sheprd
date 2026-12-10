@@ -90,6 +90,9 @@ pub(super) struct WorkspaceRow<'a> {
     pub(super) lines: Vec<Vec<super::tokens::ResolvedToken>>,
     /// Progress an agent reported on the space with `sheprd progress`.
     pub(super) progress: Option<&'a crate::control::protocol::work::Progress>,
+    /// Monitors its chats run, which a pulse in its status slot counts; none
+    /// while the slot has something more pressing to show (`monitors::shown`).
+    pub(super) monitors: usize,
 }
 
 impl<'a> WorkspaceRow<'a> {

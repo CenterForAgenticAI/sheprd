@@ -355,18 +355,23 @@ impl SheprdWindow {
         id: VisualId,
         url: &WebUrl,
         alt: &str,
+        caption: Option<&str>,
         visuals: &Visuals,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if visuals.wants(id) {
-            return self
-                .render_chat_visual(
+            return div()
+                .flex()
+                .justify_center()
+                .min_w_0()
+                .child(self.render_chat_visual(
                     pane_id,
                     Picture::new(entry, index, id),
+                    caption,
                     visuals,
                     Frame::Image,
                     cx,
-                )
+                ))
                 .into_any_element();
         }
         let theme = &self.theme;
@@ -430,6 +435,7 @@ impl SheprdWindow {
         div()
             .flex()
             .items_center()
+            .justify_center()
             .gap(px(6.))
             .text_size(self.chat_small_text())
             .text_color(rgb(theme.muted))

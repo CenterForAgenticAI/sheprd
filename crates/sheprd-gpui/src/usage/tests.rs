@@ -6,6 +6,7 @@ use super::{
     registry,
 };
 
+mod activity;
 mod en_xa;
 mod example_config;
 mod footer_fit;
