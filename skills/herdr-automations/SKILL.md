@@ -112,6 +112,8 @@ opens a new tab in that space instead of a worktree. `fire.space` holds
 | Step | Does |
 | --- | --- |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if dirty or on another branch |
+| `rail_panel { id, title, cwd?, badge?, pinned?, below_header?, body }` | Add or update a structured panel (such as a progress bar or findings) in the worktree's ACP chat right sidebar; `cwd` defaults to the pass's worktree or repo. While running, automations also show an automatic progress bar in the worktree's right pane unless the script publishes its own `rail_panel` |
+| `rail_remove("id", { cwd? })` | Remove a panel from the worktree's ACP chat right sidebar |
 | `run("setup")`, `run("run")` | The `.herdr/worktree.toml` setup or run script |
 | `sh("command")` | A shell command in the repository |
 | `worktree { name, base }` | Create a worktree |

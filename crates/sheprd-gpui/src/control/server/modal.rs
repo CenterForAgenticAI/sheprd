@@ -1,8 +1,8 @@
 //! Control server handler for `sheprd modal ...` requests.
 
 use crate::agent_interactions::{
-    BlockDirective, EscalationLevel, InteractionStore, ParsedInteraction, Payload, SourceKey,
-    UpsertInteraction, sync_hud_deferred,
+    BlockDirective, Defaults as _, EscalationLevel, InteractionStore, ParsedInteraction, Payload,
+    SourceKey, UpsertInteraction, sync_hud_deferred,
 };
 use crate::control::protocol::{
     Call, ErrorCode, Response,

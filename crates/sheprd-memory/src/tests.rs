@@ -4,6 +4,7 @@ use super::*;
 
 mod checkout;
 mod recall;
+mod recent;
 mod safety;
 mod search;
 mod store;

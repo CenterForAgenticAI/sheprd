@@ -104,7 +104,10 @@ impl SheprdWindow {
                 .child(look.mono(command).flex_1().min_w_0().truncate())
                 .child(look.icon("icons/copy.svg", 12., theme.muted))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                    crate::window::clipboard::write::write_item(
+                        ClipboardItem::new_string(copied.clone()),
+                        cx,
+                    );
                     this.show_flash(Flash::success(fl!("security-copied")), cx);
                 }))
         });

@@ -32,6 +32,7 @@ mod glide;
 mod harnesses;
 mod link;
 mod list;
+pub(crate) mod main_ci;
 pub(crate) mod modes;
 #[cfg(feature = "mockup")]
 pub(crate) mod notes;
@@ -72,7 +73,7 @@ pub(crate) mod widgets;
 mod window;
 
 pub(crate) use auto_convert::Typed;
-pub(crate) use chats::{ChatInput, Chats, LauncherDeck, Toward};
+pub(crate) use chats::{ChatInput, Chats, LauncherDeck, RowPreview, Toward};
 pub(crate) use text::duration as format_duration;
 
 /// The wall clock in milliseconds since the Unix epoch, which the program

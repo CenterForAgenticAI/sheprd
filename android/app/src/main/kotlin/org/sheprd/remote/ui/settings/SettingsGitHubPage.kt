@@ -53,6 +53,14 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineState
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.SettingsBannerCard
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsFootnote
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsStatusPill
 import org.sheprd.remote.ui.github.GitHubDeviceSignInSheet
 import org.sheprd.remote.ui.theme.SheprdColors
 
@@ -102,7 +110,7 @@ internal fun GitHubSettingsPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(
+                        SettingsIconTile(
                             icon = if (!signedInOnPhone && lentComputerName != null) Icons.Rounded.Computer else Icons.Rounded.Code,
                             tint = when {
                                 signedInOnPhone -> SheprdColors.StatusIdle
@@ -110,7 +118,6 @@ internal fun GitHubSettingsPage(
                                 else -> SettingsAccents.GitHub
                             },
                             size = 44.dp,
-                            iconSize = 22.dp,
                         )
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             val title = when {

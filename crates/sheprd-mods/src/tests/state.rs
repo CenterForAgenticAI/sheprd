@@ -121,6 +121,7 @@ fn every_topic_reaches_the_view() {
                 tone: Some("accent".to_owned()),
             }],
             reviews: None,
+            main_ci: None,
             labels: ChatLabels::default(),
         }),
     };

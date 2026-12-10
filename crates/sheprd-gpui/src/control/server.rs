@@ -7,6 +7,7 @@ mod browser;
 mod chat;
 mod cloud;
 mod demo;
+mod display;
 mod events;
 mod fleet;
 mod hosts;
@@ -34,7 +35,7 @@ use crate::{
     SheprdWindow,
     browser::{Feedback, FeedbackKey, Scope},
 };
-use browser::{feedback, notes, open_browser, reload, serve_waiters};
+use browser::{feedback, notes, open, reload_everywhere, serve_waiters};
 use gpui::{App, Context, Window};
 use std::{
     path::Path,
@@ -305,6 +306,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Phone(call) => call.caller.window,
         Request::Demo(call) => call.caller.window,
         Request::Share(call) => call.caller.window,
+        Request::Display(call) => call.caller.window,
     }
 }
 
@@ -322,6 +324,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Fleet(_)
             | Request::Phone(_)
             | Request::Share(_)
+            | Request::Display(_)
             | Request::Chat(super::protocol::Call {
                 op: super::protocol::chat::ChatOp::New {
                     prompt: Some(_),
@@ -356,8 +359,8 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         return;
     }
     match incoming.request.clone() {
-        Request::Open(request) => incoming.respond(open_browser(&request, cx)),
-        Request::Reload(caller) => incoming.respond(reload(&caller, cx)),
+        Request::Open(request) => open(&request, incoming, cx),
+        Request::Reload(caller) => reload_everywhere(&caller, incoming, cx),
         Request::Feedback(request) => feedback(&request, incoming, &mut state.waiters, cx),
         Request::Notes(request) => incoming.respond(notes(&request, cx)),
         Request::Status(caller) => incoming.respond(app::status(&caller, cx)),
@@ -381,6 +384,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Mod(call) => incoming.respond(mods::serve(call, cx)),
         Request::Modal(call) => incoming.respond(modal::serve(call, cx)),
         Request::Demo(call) => incoming.respond(demo::serve(call)),
+        Request::Display(call) => display::serve(call, incoming, &mut state.watches, cx),
     }
 }
 

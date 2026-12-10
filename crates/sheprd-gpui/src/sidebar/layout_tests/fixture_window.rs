@@ -81,6 +81,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         #[cfg(feature = "reviews")]
         review_services: Default::default(),
         gui_config_diagnostic: Default::default(),
+        main_ci: Default::default(),
         icon_font_notice: Default::default(),
         // Keep the original geometry fixture explicit; density-switching tests
         // above exercise all three modes independently of the default.
@@ -89,10 +90,11 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
                 mode: crate::config::LayoutMode::from(crate::config::Density::Comfortable),
                 ..Default::default()
             },
-            // The plain sidebar, at the window's edge; the activity bar's
-            // tests turn the bar on.
+            // The plain sidebar, at the window's edge; the activity bar's and
+            // merged-host tests turn those flags on explicitly.
             sidebar_style: crate::config::SidebarStyle {
                 activity_bar: false,
+                merge_hosts: false,
                 ..Default::default()
             },
             // Disable window controls so the menu bar's movable handler doesn't
@@ -129,6 +131,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         network_quality_seen: 0,
         devices_overview: Default::default(),
         machines: Default::default(),
+        usage_activity: Default::default(),
         checkpoints: Default::default(),
         port_forwards: Default::default(),
         remote_browser: Vec::new(),
@@ -243,6 +246,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         kept_worktree_done: Vec::new(),
         install_warning_shown: false,
         version_notice_shown: false,
+        viewer: Default::default(),
         collapsed_repos: Default::default(),
         wheel: WheelAccumulator::default(),
         sidebar_width: None,
@@ -267,6 +271,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         input_probe: crate::smoke::InputProbe::default(),
         sidebar_scroll: Default::default(),
         sidebar_revealed: Default::default(),
+        sidebar_link: Default::default(),
         sidebar_pin_reveal: Default::default(),
         sidebar_nested_reveal: Default::default(),
         sidebar_nested_tab_reorder: Default::default(),

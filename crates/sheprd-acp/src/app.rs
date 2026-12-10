@@ -680,6 +680,9 @@ pub(crate) fn run_owned(
             if let Some(dir) = picks_dir {
                 session.keep_picks(dir);
             }
+            if let Some(dir) = sheprd_chat_protocol::worktree_rail::worktree_rail_dir() {
+                session.keep_worktree_rail(dir);
+            }
             for (level, text) in notices {
                 session.notice(level, text);
             }

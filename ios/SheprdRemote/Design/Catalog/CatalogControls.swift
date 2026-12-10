@@ -1,0 +1,140 @@
+#if DEBUG
+import SheprdRemoteCore
+import SwiftUI
+
+/// Buttons, search and filters, the composer's parts, and the next step.
+struct CatalogControls: View {
+    @State private var query = ""
+    @State private var filters: Set<String> = ["Unread"]
+    @State private var view = "Pull requests"
+    @State private var draft = ""
+    @State private var focused = false
+
+    var body: some View {
+        CatalogPageScroll {
+            CatalogSection(title: "Buttons", note: "One prominent action per view. Labels are verbs.") {
+                PillFlow(spacing: Tokens.Space.m) {
+                    Button("Pair") {}.buttonKind(.prominent)
+                    Button("Explore the demo") {}.buttonKind(.secondary)
+                    Button("Not now") {}.buttonKind(.quiet)
+                    Button("Allow once") {}.buttonKind(.destructive)
+                    Button("Disabled") {}.buttonKind(.prominent).disabled(true)
+                }
+                HStack(spacing: Tokens.Space.xs) {
+                    IconCircleButton(systemImage: "plus", label: "Attach") {}
+                    IconCircleButton(systemImage: "mic.fill", label: "Dictate") {}
+                    IconCircleButton(systemImage: "waveform", label: "Talk", prominent: true) {}
+                    IconCircleButton(systemImage: "arrow.up", label: "Send", prominent: true) {}
+                    IconCircleButton(systemImage: "stop.fill", label: "Stop", prominent: true, tint: Home.AgentStatus.blocked.color) {}
+                }
+            }
+            CatalogSection(title: "Filters", note: "Chips combine; a segmented control picks one of 2–4 views.") {
+                PillFlow {
+                    ForEach(["Unread", "studio", "air", "Favorites"], id: \.self) { name in
+                        Button {
+                            if filters.contains(name) { filters.remove(name) } else { filters.insert(name) }
+                        } label: {
+                            Pill(text: name, color: .accentColor, look: filters.contains(name) ? .filled : .neutral,
+                                 symbol: filters.contains(name) ? "checkmark" : nil)
+                                .frame(minHeight: Tokens.Size.tapTargetIOS)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Picker("View", selection: $view) {
+                    Text("Pull requests").tag("Pull requests")
+                    Text("Issues").tag("Issues")
+                }
+                .pickerStyle(.segmented)
+            }
+            CatalogSection(title: "Composer", note: "Attach, the field, then mic, send, or stop as the draft and the agent allow.") {
+                HStack(alignment: .bottom, spacing: Tokens.Space.s) {
+                    IconCircleButton(systemImage: "plus", label: "Attach") {}
+                    ComposerField(placeholder: "Message Claude", text: $draft, focused: $focused) { _ in }
+                        .padding(.horizontal, Tokens.Space.xl).padding(.vertical, 11)
+                        .glassEffect(.regular, in: .rect(cornerRadius: Tokens.Radius.lg))
+                    if draft.isEmpty {
+                        IconCircleButton(systemImage: "mic.fill", label: "Dictate") {}
+                    } else {
+                        IconCircleButton(systemImage: "arrow.up", label: "Send", prominent: true) { draft = "" }
+                    }
+                }
+            }
+            CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
+                NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+            }
+        }
+        .searchable(text: $query, prompt: "Workspaces, chats, terminals")
+    }
+}
+
+/// The needs-you card, banners, toasts, the empty state, and sheets.
+struct CatalogSurfaces: View {
+    @State private var fitted = false
+    @State private var large = false
+    @State private var forgetting = false
+
+    var body: some View {
+        CatalogPageScroll {
+            CatalogSection(title: "Needs you", note: "Answered in place. Allow once is red; Always asks for Face ID first.") {
+                if let asking = CatalogSamples.asking {
+                    AnswerCard(item: asking.item, question: asking.question, open: {})
+                } else {
+                    Text("The demo has no question.").foregroundStyle(.secondary)
+                }
+            }
+            CatalogSection(title: "Banners") {
+                BannerCard(symbol: "point.3.connected.trianglepath.dotted", tint: .indigo, title: "Join the studio fleet",
+                           message: "studio offers 2 more computers to this phone.",
+                           primary: SurfaceAction(label: "Join") {}, secondary: SurfaceAction(label: "Later") {}, dismiss: {})
+                BannerCard(symbol: "exclamationmark.triangle.fill", tint: .orange, title: "Relay token expires soon",
+                           message: "Renew it before Friday so this phone keeps its notifications.",
+                           primary: SurfaceAction(label: "Renew") {})
+                BannerCard(symbol: "checkmark.seal.fill", tint: Home.AgentStatus.idle.color, title: "You're on the latest Sheprd",
+                           message: "Every computer runs 1.4.2.", dismiss: {})
+            }
+            CatalogSection(title: "Toasts", note: "Shown at once; anything over a second says its step and how long it has run.") {
+                ToastCapsule(lead: .symbol("wifi.slash", .orange), title: "studio is offline") { Text("Showing chats as of 9:41") }
+                ToastCapsule(lead: .progress, title: "Creating relay-fix") { Text("Git is checking out files · 3 s").monospacedDigit() }
+                ToastCapsule(lead: .symbol("checkmark.circle.fill", Home.AgentStatus.idle.color), title: "relay-fix",
+                             action: SurfaceAction(label: "Open") {}) { Text("Ready") }
+                ToastCapsule(lead: .symbol("exclamationmark.triangle.fill", Home.PullRequest.Tone.held.color), title: "relay-fix",
+                             action: SurfaceAction(label: "Retry") {}) { Text("Not created: the branch exists") }
+                ToastCapsule(lead: .progress, title: "Connecting to studio")
+            }
+            CatalogSection(title: "Empty state") {
+                EmptyState(symbol: "bubble.left.and.text.bubble.right", title: "No chats yet",
+                           message: "Start an agent on a paired computer and it shows up here.",
+                           primary: SurfaceAction(label: "New chat") {}, secondary: SurfaceAction(label: "Explore the demo") {})
+                    .frame(minHeight: 280)
+                    .background(.background, in: .rect(cornerRadius: Tokens.Radius.sm))
+            }
+            CatalogSection(title: "Sheets and alerts", note: "Short choices fit their content; forms open large. A destructive alert's button names what it does.") {
+                PillFlow(spacing: Tokens.Space.m) {
+                    Button("Fitted sheet") { fitted = true }.buttonKind(.secondary)
+                    Button("Form sheet") { large = true }.buttonKind(.secondary)
+                    Button("Destructive alert") { forgetting = true }.buttonKind(.secondary)
+                }
+            }
+        }
+        .sheet(isPresented: $fitted) {
+            VStack(alignment: .leading, spacing: Tokens.Space.l) {
+                Text("Open in").font(.headline)
+                ForEach(["This phone", "studio", "MacBook Air"], id: \.self) { place in
+                    Button(place) { fitted = false }.buttonKind(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(Tokens.Space.xxl)
+            .presentationDetents([.height(260), .large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $large) { SpecimenSheet() }
+        .alert("Forget studio?", isPresented: $forgetting) {
+            Button("Forget studio", role: .destructive) {}
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its chats leave this phone. Pair again to see them.")
+        }
+    }
+}
+#endif

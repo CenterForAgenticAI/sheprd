@@ -42,6 +42,7 @@ mod typed;
 mod update;
 mod uploads;
 pub(crate) mod usage;
+mod usage_activity;
 mod workspace;
 
 pub(crate) use api::{NEW_CHAT_WAIT, check_new_workspace, parse_agent, valid_branch};
@@ -150,6 +151,10 @@ pub(crate) struct State {
     pub(crate) machines: tokio::sync::watch::Sender<Arc<crate::control::machines::MachineSessions>>,
     /// Phones' on-demand live VM frame asks, waiting for Sheprd.
     pub(crate) machine_frames: crate::native::machines::Mailbox,
+    /// Active remote host displays & Android devices, as Sheprd last sent them.
+    pub(crate) displays: tokio::sync::watch::Sender<Arc<crate::control::displays::DisplaySessions>>,
+    /// Phones' on-demand live display frame asks, waiting for Sheprd.
+    pub(crate) display_frames: crate::native::displays::Mailbox,
     pub(crate) push: Option<Sender>,
     /// How the last APNs push of each kind went.
     pub(crate) pushes: crate::apns::Ledger,
@@ -357,6 +362,10 @@ pub(crate) fn router(state: Shared) -> Router {
             get(crate::native::machines::frame),
         )
         .route(
+            "/api/v2/displays/{id}/frame",
+            get(crate::native::displays::frame),
+        )
+        .route(
             "/api/v2/browser/{tab}/page",
             any(crate::native::browser_page::page),
         )
@@ -401,6 +410,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/term/{pane}/convert", post(crate::native::convert))
         .route("/api/v2/update", get(update::status).post(update::request))
         .route("/api/v2/usage", get(usage::get))
+        .route("/api/v2/usage/activity", get(usage_activity::get))
         .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
@@ -670,6 +680,8 @@ pub(crate) enum ApiError {
     Update(#[from] update::Error),
     #[error(transparent)]
     Upload(#[from] uploads::Error),
+    #[error(transparent)]
+    UsageActivity(#[from] usage_activity::Error),
     // keep-sorted end
 }
 
@@ -684,6 +696,7 @@ impl IntoResponse for ApiError {
             Self::Project(error) => error.status(),
             Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
+            Self::UsageActivity(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Auth(auth::Error::RateLimited | auth::Error::NearbyBusy) => {

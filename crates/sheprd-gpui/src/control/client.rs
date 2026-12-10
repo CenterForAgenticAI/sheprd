@@ -4,6 +4,7 @@
 mod app;
 mod browser;
 mod chat;
+mod display;
 mod events;
 mod fleet;
 mod help;
@@ -637,6 +638,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Wait { what, timeout } => events::wait(what, timeout, context),
         ControlCommand::Logs { path, lines } => local::logs(path, lines),
         ControlCommand::Demo(command) => local::demo(command),
+        ControlCommand::Display(command) => display::display(command, context),
         ControlCommand::Update(command) => settings::update(command, context),
         ControlCommand::Diagnostics { output } => local::diagnostics(&output),
         ControlCommand::Integrations(command) => settings::integrations(command, context),

@@ -288,12 +288,13 @@ impl RemoteWorker {
                     self.sync();
                     last_sync = Instant::now();
                 }
-                Ok(Command::Act(_)) => push(
+                Ok(Command::Act(action)) => push(
                     &self.notices,
                     Notice {
                         outcome: Err(Arc::new(Error::Azure(azure::Error::NoCheckout {
                             repository: self.request.scope.source().repository,
                         }))),
+                        dispatch: matches!(action, super::Action::Dispatch(_)),
                     },
                 ),
                 // Nothing here has a GitHub pull request, agents, or actions.

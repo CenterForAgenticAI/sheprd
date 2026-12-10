@@ -250,3 +250,16 @@ fn legacy_herdr_chat_prompts_migrate_automatically_into_sheprd() {
     assert!(dir.join(INSTRUCTIONS).is_file());
     assert!(!legacy.exists());
 }
+
+#[test]
+fn the_built_in_templates_name_each_bubble_effect_as_its_own_fence_line() {
+    // `(loud for a warning)` once read as a modifier, and an agent wrote
+    // `:::slam loud … :::` on one line, which no client draws.
+    for kind in [Kind::Desktop, Kind::PhoneApp, Kind::Remote] {
+        let text = kind.builtin();
+        for fence in ["`:::slam`", "`:::loud`", "`:::gentle`", "`:::ink`", "`:::`"] {
+            assert!(text.contains(fence), "{kind:?} lacks {fence}");
+        }
+        assert!(text.contains("alone on its line"), "{kind:?}");
+    }
+}

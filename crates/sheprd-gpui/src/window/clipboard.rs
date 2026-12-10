@@ -2,6 +2,7 @@
 // i18n: migrated
 
 mod error;
+pub(crate) mod write;
 
 pub(crate) use error::Error;
 

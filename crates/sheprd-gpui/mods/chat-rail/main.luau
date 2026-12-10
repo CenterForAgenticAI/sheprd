@@ -1,5 +1,5 @@
 --!strict
--- The default ACP chat right pane: TODO progress, pull requests, sub-agents,
+-- The default ACP chat right pane: CI on the default branch, TODO progress, pull requests, sub-agents,
 -- background shells, monitors, tasks, and changed files. Copy this folder into
 -- <config>/sheprd/gpui-mods/<your-name>/ to customize it in Luau.
 local ui = require("@herdr/ui")
@@ -182,6 +182,62 @@ local function plan_section(state, chat)
 					tone = "muted",
 					size = "small",
 				})
+			)
+		end
+		table.insert(section, body)
+	end
+	return section
+end
+
+local CI_MARKS = { success = "✓", danger = "✕", accent = "◌", muted = "–" }
+
+-- CI on the default branch, when the chat's checkout has it out: the newest
+-- commit's run, its verdict, and each check that failed or still runs.
+local function main_ci_section(state, chat)
+	local ci = chat.main_ci
+	if not ci then
+		return nil
+	end
+	local folded = is_folded(state, "main_ci", false)
+	local section = ui.column({ gap = "small" })
+	table.insert(
+		section,
+		section_header("chat-rail-section-main-ci", "main_ci", ci.title, ci.summary, ci.tone, nil, folded)
+	)
+	if not folded then
+		local body = ui.column({ id = "chat-main-ci", gap = "small" })
+		table.insert(
+			body,
+			ui.row({
+				id = "chat-rail-main-ci-commit",
+				gap = "small",
+				align = "center",
+				open_url = ci.url,
+				ui.text({ text = CI_MARKS[ci.tone] or "–", tone = ci.tone }),
+				ui.text({ text = ci.headline, truncate = true }),
+				ui.spacer(),
+				ui.text({ text = ci.short_oid, tone = "muted", size = "small" }),
+			})
+		)
+		local total = #ci.checks
+		for i = 1, math.min(total, MAX_ROWS) do
+			local check = ci.checks[i]
+			local row = ui.row({
+				id = "chat-rail-main-ci-check-" .. tostring(i - 1),
+				gap = "small",
+				align = "center",
+				ui.text({ text = CI_MARKS[check.tone] or "–", tone = check.tone, size = "small" }),
+				ui.text({ text = check.name, truncate = true, size = "small" }),
+			})
+			if check.url then
+				row.open_url = check.url
+			end
+			table.insert(body, row)
+		end
+		if total > MAX_ROWS then
+			table.insert(
+				body,
+				ui.text({ text = "+" .. tostring(total - MAX_ROWS) .. " more", tone = "muted", size = "small" })
 			)
 		end
 		table.insert(section, body)
@@ -608,6 +664,7 @@ return herdr.mod({
 			end
 		end
 
+		add(main_ci_section(state, chat))
 		add(pull_requests_section(state, chat))
 		add(review_issues_section(state, chat))
 		add(plan_section(state, chat))
