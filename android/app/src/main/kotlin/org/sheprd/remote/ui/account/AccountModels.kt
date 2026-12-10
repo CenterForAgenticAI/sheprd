@@ -14,26 +14,30 @@ import org.sheprd.remote.ui.design.AccountLink
 import org.sheprd.remote.ui.design.AccountPerson
 import org.sheprd.remote.ui.settings.SettingsFormatting
 
-/** How the paired computers are doing together: one that needs a look outweighs the others. */
+/**
+ * How the paired computers are doing together: one that needs a look outweighs the
+ * others. One merely offline, asleep or carried away, needs no look; it grays the dot
+ * only when no computer is reachable.
+ */
 internal fun accountLink(machines: List<MachineState>): AccountLink {
     val links = machines.map { it.presentedStatus }
     return when {
-        links.any { it != MachineLinkState.ONLINE && it != MachineLinkState.CONNECTING } -> AccountLink.ATTENTION
+        links.any { it == MachineLinkState.REVOKED || it == MachineLinkState.OUTDATED } -> AccountLink.ATTENTION
         links.any { it == MachineLinkState.CONNECTING } -> AccountLink.CONNECTING
-        else -> AccountLink.CONNECTED
+        links.isEmpty() || links.any { it == MachineLinkState.ONLINE } -> AccountLink.CONNECTED
+        else -> AccountLink.OFFLINE
     }
 }
 
 /**
  * What the avatar's exclamation mark is about, counted by reason:
- * "3 offline · 1 needs an update". Null when no computer needs a look.
+ * "1 unpaired · 2 need an update". Null when no computer needs a look; one merely offline does not.
  */
 internal fun troubleLine(machines: List<MachineState>): String? {
     val counts = machines.groupingBy { it.presentedStatus }.eachCount()
     fun count(status: MachineLinkState) = counts[status] ?: 0
     val update = count(MachineLinkState.OUTDATED)
     val parts = listOfNotNull(
-        count(MachineLinkState.OFFLINE).takeIf { it > 0 }?.let { "$it offline" },
         count(MachineLinkState.REVOKED).takeIf { it > 0 }?.let { "$it unpaired" },
         update.takeIf { it > 0 }?.let { "$it ${if (it == 1) "needs" else "need"} an update" },
     )

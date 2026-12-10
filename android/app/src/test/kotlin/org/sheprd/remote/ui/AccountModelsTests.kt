@@ -32,16 +32,24 @@ class AccountModelsTests {
     fun `the avatar's dot shows the computer that needs a look over one connecting`() {
         assertEquals(AccountLink.CONNECTED, accountLink(machines(MachineLinkState.ONLINE)))
         assertEquals(AccountLink.CONNECTING, accountLink(machines(MachineLinkState.ONLINE, MachineLinkState.CONNECTING)))
-        for (trouble in listOf(MachineLinkState.OFFLINE, MachineLinkState.REVOKED, MachineLinkState.OUTDATED)) {
+        for (trouble in listOf(MachineLinkState.REVOKED, MachineLinkState.OUTDATED)) {
             assertEquals(AccountLink.ATTENTION, accountLink(machines(MachineLinkState.CONNECTING, trouble)))
         }
     }
 
     @Test
+    fun `a computer merely offline needs no look`() {
+        assertEquals(AccountLink.CONNECTED, accountLink(machines(MachineLinkState.ONLINE, MachineLinkState.OFFLINE, MachineLinkState.OFFLINE)))
+        assertEquals(AccountLink.CONNECTING, accountLink(machines(MachineLinkState.CONNECTING, MachineLinkState.OFFLINE)))
+        assertEquals(AccountLink.OFFLINE, accountLink(machines(MachineLinkState.OFFLINE, MachineLinkState.OFFLINE)))
+        assertEquals(AccountLink.ATTENTION, accountLink(machines(MachineLinkState.OFFLINE, MachineLinkState.REVOKED)))
+    }
+
+    @Test
     fun `the sheet says what the exclamation mark is about`() {
         assertNull(troubleLine(machines(MachineLinkState.ONLINE, MachineLinkState.CONNECTING)))
-        assertEquals("2 offline", troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OFFLINE, MachineLinkState.ONLINE)))
-        assertEquals("1 offline · 1 needs an update", troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OUTDATED)))
+        assertNull(troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OFFLINE, MachineLinkState.ONLINE)))
+        assertEquals("1 needs an update", troubleLine(machines(MachineLinkState.OFFLINE, MachineLinkState.OUTDATED)))
         assertEquals("1 unpaired · 2 need an update", troubleLine(machines(MachineLinkState.REVOKED, MachineLinkState.OUTDATED, MachineLinkState.OUTDATED)))
     }
 

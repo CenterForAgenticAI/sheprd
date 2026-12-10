@@ -72,7 +72,7 @@ private struct AccountHeader: View {
     }
 
     /// "12 paired · 9 online", or what needs a look in the dot's color:
-    /// "12 paired · 3 offline ›".
+    /// "12 paired · 1 unpaired ›".
     private func status(paired: Int, online: Int, trouble: String?) -> Text {
         guard let trouble else {
             return Text(AccountSummary.pairedLine(paired: paired, online: online)).foregroundStyle(.secondary)
@@ -137,7 +137,7 @@ private struct ComputerChip: View {
     private var color: Color {
         switch link {
         case .connected: Tokens.Status.idle
-        case .connecting: Tokens.Status.unknown
+        case .connecting, .offline: Tokens.Status.unknown
         case .attention: Tokens.Tone.held
         }
     }

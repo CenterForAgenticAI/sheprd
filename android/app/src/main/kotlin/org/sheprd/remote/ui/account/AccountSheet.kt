@@ -375,7 +375,7 @@ private fun TilePair(content: @Composable (Modifier) -> Unit) {
 private fun ComputerCard(machine: MachineState, onClick: () -> Unit) {
     val dot = when (machine.presentedStatus) {
         MachineLinkState.ONLINE -> Tokens.Status.idle
-        MachineLinkState.CONNECTING -> Tokens.Status.unknown
+        MachineLinkState.CONNECTING, MachineLinkState.OFFLINE -> Tokens.Status.unknown
         else -> Tokens.Tone.held
     }.current
     Surface(onClick = onClick, shape = RoundedCornerShape(Tokens.Radius.md), color = MaterialTheme.colorScheme.surfaceContainer) {

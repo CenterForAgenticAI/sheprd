@@ -39,7 +39,7 @@ final class AccountSheetTests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Exercises the iPhone tab bar.")
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-demo", "YES", "-demoOffline", "YES", "-hideDemoBar", "YES", "-AppleLanguages", "(en)"]
+        app.launchArguments = ["-demo", "YES", "-demoUnpaired", "YES", "-hideDemoBar", "YES", "-AppleLanguages", "(en)"]
         app.launch()
 
         let account = app.buttons["account"].firstMatch
@@ -47,9 +47,9 @@ final class AccountSheetTests: XCTestCase {
         account.tap()
         let header = app.buttons["accountHeader"].firstMatch
         XCTAssertTrue(header.waitForExistence(timeout: 5))
-        XCTAssertTrue(header.label.contains("1 offline"), header.label)
+        XCTAssertTrue(header.label.contains("1 unpaired"), header.label)
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "account-header-offline"
+        shot.name = "account-header-unpaired"
         shot.lifetime = .keepAlways
         add(shot)
         header.tap()

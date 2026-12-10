@@ -20,12 +20,12 @@ enum DemoFleet {
         }
     }
 
-    /// Online, or, with `-demoOffline YES`, offline for the last computer,
-    /// to show what the avatar's exclamation mark leads to.
+    /// Online, or, with `-demoUnpaired YES`, unpaired for the last
+    /// computer, to show what the avatar's exclamation mark leads to.
     private static func status(of computer: Computer) -> LinkStatus {
         #if DEBUG
-        if UserDefaults.standard.bool(forKey: "demoOffline"), computer.device == computers.last?.device {
-            return .offline(reason: "demo")
+        if UserDefaults.standard.bool(forKey: "demoUnpaired"), computer.device == computers.last?.device {
+            return .revoked
         }
         #endif
         return .online(origin: DemoData.origin)
