@@ -717,6 +717,30 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Notifications,
+        "notif-suggestions-enabled",
+        "settings-suggestions-enabled",
+        "settings-suggestions-enabled-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-suggestions-away",
+        "settings-suggestions-away",
+        "settings-suggestions-away-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-suggestions-usage",
+        "settings-suggestions-usage",
+        "settings-suggestions-usage-description",
+    ),
+    entry(
+        Section::Notifications,
+        "notif-suggestions-commands",
+        "settings-suggestions-commands",
+        "settings-suggestions-commands-description",
+    ),
+    entry(
+        Section::Notifications,
         "notif-delay",
         "settings-notif-delay",
         "settings-notif-delay-description",

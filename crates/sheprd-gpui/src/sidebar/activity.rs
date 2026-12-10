@@ -47,7 +47,7 @@ const TITLE_END: f32 = 4.;
 /// One breath of a busy icon's pulse.
 const BUSY_PULSE: std::time::Duration = std::time::Duration::from_millis(1600);
 
-pub(super) fn label(panel: ActivityPanel) -> SharedString {
+pub(crate) fn label(panel: ActivityPanel) -> SharedString {
     match panel {
         ActivityPanel::Overview => fl!("sidebar-activity-overview"),
         ActivityPanel::Workspaces => fl!("sidebar-activity-workspaces"),
@@ -64,7 +64,7 @@ pub(super) fn label(panel: ActivityPanel) -> SharedString {
     .into()
 }
 
-pub(super) fn icon(panel: ActivityPanel) -> &'static str {
+pub(crate) fn icon(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Overview => "icons/pulse.svg",
         ActivityPanel::Workspaces => "icons/terminal.svg",

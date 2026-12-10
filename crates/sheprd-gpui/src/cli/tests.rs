@@ -44,6 +44,7 @@ mod security;
 mod share;
 mod space_closed;
 mod space_create;
+mod suggest;
 mod tab_finished;
 mod ui_agent_group;
 mod ui_panel;

@@ -18,6 +18,7 @@ pub mod phone;
 pub mod remote;
 pub mod settings;
 pub mod share;
+pub mod suggest;
 pub mod tabs;
 pub mod work;
 
@@ -61,7 +62,8 @@ pub enum Placement {
 /// 30: `share` (`catalog` and `dispatch` for the macOS share sheet and CLI).
 /// 31: `share` existing-worktree catalog and dispatch targets.
 /// 32: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
-pub const PROTOCOL_VERSION: u32 = 32;
+/// 33: `suggest` (`list`, `add`, `dismiss`, `show`).
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -104,6 +106,7 @@ macro_rules! relay {
             Request::Demo(call) => $($borrow)+ call.caller.via,
             Request::Share(call) => $($borrow)+ call.caller.via,
             Request::Display(call) => $($borrow)+ call.caller.via,
+            Request::Suggest(call) => $($borrow)+ call.caller.via,
         }
     };
 }
@@ -163,6 +166,8 @@ pub enum Request {
     Share(Call<share::ShareOp>),
     #[serde(rename = "display")]
     Display(Call<display::DisplayOp>),
+    #[serde(rename = "suggest")]
+    Suggest(Call<suggest::SuggestOp>),
 }
 
 /// A `herdr-gpui://` link the shell started a second copy of the app with.
@@ -467,6 +472,9 @@ pub enum Response {
     },
     Display {
         reply: display::Reply,
+    },
+    Suggest {
+        reply: suggest::Reply,
     },
     Error {
         code: ErrorCode,

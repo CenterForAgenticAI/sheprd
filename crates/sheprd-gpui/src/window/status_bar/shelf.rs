@@ -260,6 +260,7 @@ impl SheprdWindow {
         }
         self.status_overflow.set_open(false);
         self.hosts_popover = false;
+        self.suggestions.popover = false;
         cx.notify();
         true
     }

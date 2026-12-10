@@ -29,6 +29,7 @@ pub(crate) struct Stores {
     #[cfg(feature = "moonframe")]
     project_groups: Groups,
     review_viewed: crate::review::Viewed,
+    suggestions: crate::suggestions::Store,
     taskbar: crate::taskbar::Taskbar,
     tour_offer: crate::tour::Offer,
     window_state: Option<crate::window_state::WindowState>,
@@ -78,6 +79,7 @@ impl Stores {
             #[cfg(feature = "moonframe")]
             project_groups: read(personal, Groups::load),
             review_viewed: read(personal, crate::review::Viewed::load),
+            suggestions: read(personal, crate::suggestions::Store::load),
             // Whether the launcher is installed is read once here, never
             // while a window opens.
             taskbar: crate::taskbar::Taskbar::load(),
@@ -118,6 +120,7 @@ impl Stores {
         self.app_rename.install(cx);
         self.keychain_grants.install(cx);
         self.taskbar.install(cx);
+        self.suggestions.install(cx);
         self.tour_offer.install(cx);
         #[cfg(windows)]
         if let Some(jump_list) = self.jump_list {

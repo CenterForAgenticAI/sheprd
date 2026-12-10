@@ -500,6 +500,8 @@ pub(crate) struct SheprdWindow {
     /// Whether the leftmost strip gave Back and Forward their full width
     /// when it was last laid out; see `SheprdWindow::strip_leading`.
     pub(crate) strip_navigation_fits: bool,
+    /// What the window shows of the app's suggestions.
+    pub(crate) suggestions: crate::suggestions::Shown,
     /// Notified in place of this view by a surface-only update, which redraws
     /// the window while the cached sidebar keeps its layout.
     pub(crate) surface_signal: Entity<SurfaceSignal>,
@@ -783,6 +785,7 @@ impl SheprdWindow {
         self.tick_tour(window, cx);
         self.offer_app_rename(window, cx);
         self.offer_browser_skill(window, cx);
+        self.tick_suggestions(window, cx);
         self.poll_sessions(cx);
         self.flush_scrollbar(cx);
         self.flush_split(cx);
