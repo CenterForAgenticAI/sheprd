@@ -628,6 +628,8 @@ workspace follows itself, and shows the button only while one holds, so
 **Merge PR** waits for green checks and **Fix this** appears on a conflict,
 even after the agent stopped.
 An app from before these buttons (chat protocol revision 12) leaves them out.
+Scripts and other programs add the same sections with `sheprd chat rail add`;
+see [Panels in a chat's right sidebar](cli.md#panels-in-a-chats-right-sidebar).
 
 Every rail section folds to one line. While anything runs, **Plan**,
 **Changed**, and **Pull requests** fold on their own to leave room, showing
