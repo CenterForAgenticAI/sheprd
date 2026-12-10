@@ -107,11 +107,15 @@ pub struct StatusBar {
     pub hosts: bool,
     /// The suggestions chip, while suggestions wait.
     pub suggestions: bool,
+    /// How device tags stand with paired phones ("Tags synced · 2 phones").
+    pub device_tags: bool,
     pub keep_awake: bool,
     pub keep_awake_scope: AwakeScope,
     /// Start an indefinite keep-awake hold when the personal app launches.
     pub keep_awake_on_launch: bool,
+    /// Hidden by default to keep the bar short; Settings > Status bar shows it.
     pub theme: Button,
+    /// Hidden by default to keep the bar short; Settings > Status bar shows it.
     pub shortcuts: Button,
     pub report_issue: Button,
     pub overflow: Overflow,
@@ -127,11 +131,12 @@ impl Default for StatusBar {
             disk_detail: Detail::default(),
             hosts: true,
             suggestions: true,
+            device_tags: true,
             keep_awake: true,
             keep_awake_scope: AwakeScope::default(),
             keep_awake_on_launch: false,
-            theme: Button::default(),
-            shortcuts: Button::default(),
+            theme: Button::Hidden,
+            shortcuts: Button::Hidden,
             report_issue: Button::default(),
             overflow: Overflow::default(),
         }
@@ -147,6 +152,7 @@ pub(crate) enum Edit {
     DiskDetail(Detail),
     Hosts(bool),
     Suggestions(bool),
+    DeviceTags(bool),
     KeepAwake(bool),
     KeepAwakeScope(AwakeScope),
     KeepAwakeOnLaunch(bool),
@@ -165,6 +171,7 @@ impl Edit {
             Self::DiskDetail(detail) => ("disk_detail", detail.name().into()),
             Self::Hosts(shown) => ("hosts", shown.into()),
             Self::Suggestions(shown) => ("suggestions", shown.into()),
+            Self::DeviceTags(shown) => ("device_tags", shown.into()),
             Self::KeepAwake(shown) => ("keep_awake", shown.into()),
             Self::KeepAwakeScope(scope) => ("keep_awake_scope", scope.name().into()),
             Self::KeepAwakeOnLaunch(enabled) => ("keep_awake_on_launch", enabled.into()),

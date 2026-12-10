@@ -22,7 +22,7 @@ mod follow;
 
 use super::{Fleet, Holder, removals::Backoff};
 use crate::control::fleet::{
-    FleetId, Log, MemberId, Op, OpId,
+    Body, FleetId, Kind, LEGACY_MAX_COMPUTERS, Log, MemberId, Op, OpId,
     exchange::{self, MAX_BATCHES, MAX_CHECKPOINT_FRAME, Message, PURPOSE_FOLLOW, PURPOSE_SYNC},
     removal::{CONCURRENT, SESSION},
     sync,
@@ -56,6 +56,12 @@ pub(crate) struct Peers {
     /// Bumped when a session opens or ends, so the anchor tells the
     /// members connected to it.
     roster: tokio::sync::watch::Sender<u64>,
+    /// Tunnels this computer dialed to sync, either kind: what a fleet's
+    /// cost is measured in.
+    dials: std::sync::atomic::AtomicU64,
+    /// Wakes the loop when a member reached this computer, so it stops
+    /// backing off from it.
+    woke: tokio::sync::Notify,
     shared: Mutex<Shared>,
 }
 
@@ -68,14 +74,28 @@ struct Shared {
     tunneled: BTreeMap<MemberId, Instant>,
     /// The anchor the loop chose last.
     anchor: Option<MemberId>,
+    /// The one this computer follows and those that follow it, as the
+    /// loop placed it last ([`exchange::parent`]).
+    family: BTreeSet<MemberId>,
+    /// The one this computer follows, as the loop placed it last.
+    parent: Option<MemberId>,
     /// Until when this computer passes changes on as an anchor does,
     /// since a member that ranks it as anchor handed it one.
     serving_until: Option<Instant>,
     /// The sessions open with other members, either way ([`follow`]).
     streams: BTreeMap<MemberId, follow::Stream>,
-    /// The members connected to the anchor this computer follows, as it
-    /// last said, by that anchor.
-    roster: Option<(MemberId, Vec<MemberId>)>,
+    /// Every member connected, as the one this computer follows last
+    /// said, by that one, with what each runs.
+    roster: Option<(MemberId, Vec<(MemberId, u8)>)>,
+    /// The members connected through each one that follows this computer,
+    /// as each last said.
+    below: BTreeMap<MemberId, Vec<(MemberId, u8)>>,
+    /// Members that reached this computer since the loop last looked:
+    /// they are up, whatever a failed dial said.
+    alive: BTreeSet<MemberId>,
+    /// What each member's build said it understands
+    /// ([`exchange::LEVEL`]), in its last `Hello`.
+    levels: BTreeMap<MemberId, u8>,
 }
 
 impl Default for Peers {
@@ -84,6 +104,8 @@ impl Default for Peers {
             inbound: Semaphore::new(CONCURRENT),
             followers: Semaphore::new(follow::MAX_FOLLOWERS),
             roster: tokio::sync::watch::Sender::new(0),
+            dials: std::sync::atomic::AtomicU64::new(0),
+            woke: tokio::sync::Notify::new(),
             shared: Mutex::default(),
         }
     }
@@ -106,26 +128,90 @@ impl Peers {
             .collect()
     }
 
-    /// This computer and the members it has a session open with.
-    fn connected(&self, me: MemberId) -> Vec<MemberId> {
-        let shared = self.shared();
-        let mut members: Vec<MemberId> = shared.streams.keys().copied().collect();
-        members.push(me);
-        members.sort_unstable();
-        members.dedup();
-        members
+    /// How many tunnels this computer dialed to sync.
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
+    pub(crate) fn dials(&self) -> u64 {
+        self.dials.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// The members online as this computer knows: itself, those it has a
-    /// session open with, and those its anchor says are connected to it.
+    /// How many members keep a session open to this one.
+    #[cfg(all(test, unix))]
+    pub(crate) fn followers(&self) -> usize {
+        self.shared()
+            .streams
+            .values()
+            .filter(|stream| !stream.outbound)
+            .count()
+    }
+
+    fn dialed(&self) {
+        self.dials
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// This computer and the members connected through it, below it in
+    /// the tree, with what each said it runs (0 when it has not said yet).
+    fn below_me(&self, me: MemberId) -> Vec<(MemberId, u8)> {
+        below(&self.shared(), me).into_iter().collect()
+    }
+
+    /// Every member this computer knows is connected: those below it, and
+    /// those the one it follows told it of.
+    fn everyone(&self, me: MemberId) -> Vec<(MemberId, u8)> {
+        everyone(&self.shared(), me).into_iter().collect()
+    }
+
+    /// The members online as this computer knows ([`Peers::everyone`]).
     pub(crate) fn online(&self, me: MemberId) -> Vec<MemberId> {
-        let mut members = self.connected(me);
-        if let Some((_, roster)) = &self.shared().roster {
-            members.extend(roster.iter().copied());
+        self.everyone(me)
+            .into_iter()
+            .map(|(member, _)| member)
+            .collect()
+    }
+
+    /// Keeps what `member` said it runs, and tells the tree when it
+    /// changes.
+    fn heard(&self, member: MemberId, level: u8) {
+        let before = self.shared().levels.insert(member, level);
+        if before != Some(level) {
+            self.bump_roster();
         }
-        members.sort_unstable();
-        members.dedup();
+    }
+
+    /// What the one this computer follows, `parent`, said: every member it
+    /// knows is connected, and what each runs.
+    fn take_roster(&self, parent: MemberId, members: Vec<(MemberId, u8)>) {
+        {
+            let mut shared = self.shared();
+            learn(&mut shared, &members);
+            shared.roster = Some((parent, members));
+        }
+        self.bump_roster();
+    }
+
+    /// What `child`, which follows this computer, said: the members
+    /// connected through it.
+    fn take_below(&self, child: MemberId, members: Vec<(MemberId, u8)>) {
+        {
+            let mut shared = self.shared();
+            learn(&mut shared, &members);
+            shared.below.insert(child, members);
+        }
+        self.bump_roster();
+    }
+
+    /// Of `members`, those not known to run a build at [`exchange::LEVEL`].
+    fn behind(&self, members: impl IntoIterator<Item = MemberId>) -> Vec<MemberId> {
+        let shared = self.shared();
         members
+            .into_iter()
+            .filter(|member| {
+                shared
+                    .levels
+                    .get(member)
+                    .is_none_or(|level| *level < exchange::LEVEL)
+            })
+            .collect()
     }
 
     fn bump_roster(&self) {
@@ -133,11 +219,92 @@ impl Peers {
             .send_modify(|count| *count = count.wrapping_add(1));
     }
 
+    /// Keeps that `member` reached this computer, and wakes the loop.
+    fn reached_by(&self, member: MemberId) {
+        self.shared().alive.insert(member);
+        self.woke.notify_one();
+    }
+
     fn synced(&self, member: MemberId, digest: [u8; 32]) {
         let mut shared = self.shared();
         shared.synced.insert(member, digest);
         shared.tunneled.insert(member, Instant::now());
     }
+}
+
+/// This computer and the members connected through it ([`Peers::below_me`]).
+fn below(shared: &Shared, me: MemberId) -> BTreeMap<MemberId, u8> {
+    let mut members: BTreeMap<MemberId, u8> = BTreeMap::from([(me, exchange::LEVEL)]);
+    for (member, stream) in &shared.streams {
+        if stream.outbound {
+            continue;
+        }
+        let level = shared.levels.get(member).copied().unwrap_or(0);
+        members.entry(*member).or_insert(level);
+        for (below, level) in shared.below.get(member).into_iter().flatten() {
+            members.entry(*below).or_insert(*level);
+        }
+    }
+    members
+}
+
+/// Every member this computer knows is connected ([`Peers::everyone`]).
+fn everyone(shared: &Shared, me: MemberId) -> BTreeMap<MemberId, u8> {
+    let mut members = below(shared, me);
+    if let Some((parent, roster)) = &shared.roster {
+        let level = shared.levels.get(parent).copied().unwrap_or(0);
+        members.entry(*parent).or_insert(level);
+        for (member, level) in roster {
+            members.entry(*member).or_insert(*level);
+        }
+    }
+    members
+}
+
+/// Keeps what others said each of `members` runs, never less than was
+/// heard: a member not heard from yet is said to run 0.
+fn learn(shared: &mut Shared, members: &[(MemberId, u8)]) {
+    for (member, level) in members {
+        let known = shared.levels.entry(*member).or_insert(*level);
+        *known = (*known).max(*level);
+    }
+}
+
+/// Whether `body`, signed by this computer onto `log`, leaves the fleet
+/// within what every computer in it takes: a computer is admitted past
+/// [`LEGACY_MAX_COMPUTERS`] only once every other live computer said it
+/// runs a build that takes more, and the joiner too (its `joiner` level,
+/// as it said when it handed its bundle), as an older one would refuse
+/// the admission and then everything signed after it.
+pub(crate) fn room_for(fleet: &Fleet, log: &Log, body: &Body, joiner: u8) -> super::Result<()> {
+    let Body::Admit(admit) = body else {
+        return Ok(());
+    };
+    if admit.bundle.kind != Kind::Computer {
+        return Ok(());
+    }
+    let computers: BTreeMap<MemberId, &str> = log
+        .state()
+        .members
+        .iter()
+        .filter(|(id, member)| member.bundle.kind == Kind::Computer && **id != fleet.me())
+        .map(|(id, member)| (*id, member.bundle.name.as_str()))
+        .collect();
+    if computers.len() + 1 < LEGACY_MAX_COMPUTERS {
+        return Ok(());
+    }
+    let behind = fleet.peers.behind(computers.keys().copied());
+    let mut names: Vec<&str> = behind
+        .iter()
+        .filter_map(|id| computers.get(id).copied())
+        .collect();
+    if joiner < exchange::LEVEL {
+        names.push(&admit.bundle.name);
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    Err(super::Error::Outdated(names.join(", ")))
 }
 
 /// What the loop reads of the fleet each time: the members it may sync
@@ -175,11 +342,24 @@ fn plan(fleet: &Fleet) -> Option<Plan> {
     })
 }
 
-/// Whom this computer syncs now, given `plan`, what it last synced, the
-/// peers it can `reach` (it is not backing off from them) and those `idle`
-/// (no session with them runs), and whether its anchor refresh is due; and
-/// its anchor. The anchor is chosen by reach alone: a healthy anchor in a
-/// slow session stays the anchor.
+/// Where this computer sits among the computers it can reach.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Place {
+    /// The first ranked: the tree's top.
+    anchor: Option<MemberId>,
+    /// The one this computer follows.
+    parent: Option<MemberId>,
+    /// Those that follow it.
+    children: Vec<MemberId>,
+}
+
+/// Where this computer sits, given `plan` and the peers it can `reach`,
+/// and whom it syncs now: those that follow it and the one it follows
+/// when no session with them is open and they lack what it holds (or its
+/// refresh with the one it follows is due), all it can reach while it
+/// passes on a change as an anchor would but for those connected to the
+/// tree, and only those `idle`. The tree is laid by reach alone: a
+/// healthy member in a slow session keeps its place.
 fn targets(
     me: MemberId,
     plan: &Plan,
@@ -188,35 +368,46 @@ fn targets(
     idle: impl Fn(&MemberId) -> bool,
     refresh: bool,
     now: Instant,
-) -> (Option<MemberId>, Vec<MemberId>) {
+) -> (Place, Vec<MemberId>) {
     let ranked = exchange::rank(plan.fleet, plan.peers.keys().copied().chain([me]));
-    let available = |member: &MemberId| reach(member) && idle(member);
-    let anchor = ranked
-        .iter()
-        .copied()
-        .find(|member| *member == me || reach(member));
-    // A member with a session open is kept current by it.
-    let owed = |member: &MemberId| {
-        !shared.streams.contains_key(member) && shared.synced.get(member) != Some(&plan.digest)
+    let reach = |member: &MemberId| *member == me || reach(member);
+    let place = Place {
+        anchor: ranked.iter().copied().find(|member| reach(member)),
+        parent: exchange::parent(&ranked, me, reach),
+        children: exchange::children(&ranked, me),
     };
-    let serving = anchor == Some(me) || shared.serving_until.is_some_and(|until| until > now);
-    let targets = if serving {
+    let streaming = |member: &MemberId| shared.streams.contains_key(member);
+    // A member with a session open is kept current by it.
+    let owed =
+        |member: &MemberId| !streaming(member) && shared.synced.get(member) != Some(&plan.digest);
+    let targets = if shared.serving_until.is_some_and(|until| until > now) {
+        // Members connected to the tree get the change through it once it
+        // holds it: only those outside it are dialed.
+        let connected = everyone(shared, me);
         ranked
             .into_iter()
-            .filter(|member| *member != me && owed(member) && available(member))
+            .filter(|member| {
+                *member != me
+                    && !connected.contains_key(member)
+                    && owed(member)
+                    && reach(member)
+                    && idle(member)
+            })
             .collect()
     } else {
-        anchor
-            .filter(|anchor| {
-                *anchor != me
-                    && !shared.streams.contains_key(anchor)
-                    && (refresh || owed(anchor))
-                    && available(anchor)
-            })
-            .into_iter()
+        let parent = place
+            .parent
+            .filter(|parent| !streaming(parent) && (refresh || owed(parent)));
+        place
+            .children
+            .iter()
+            .copied()
+            .filter(|child| owed(child) && reach(child))
+            .chain(parent)
+            .filter(|member| idle(member))
             .collect()
     };
-    (anchor, targets)
+    (place, targets)
 }
 
 /// Keeps every computer member's log current, for the life of the daemon.
@@ -252,11 +443,18 @@ pub(crate) async fn run(fleet: Arc<Fleet>) {
                     }
                 }
             }
+            () = fleet.peers.woke.notified() => {
+                let alive = std::mem::take(&mut fleet.peers.shared().alive);
+                for member in alive {
+                    backoff.done(&Holder::Member(member));
+                    follow_backoff.done(&Holder::Member(member));
+                }
+            }
             Some((peer, ok)) = done.recv() => {
                 busy.remove(&peer);
                 if ok {
                     backoff.done(&Holder::Member(peer));
-                    if fleet.peers.shared().anchor == Some(peer) {
+                    if fleet.peers.shared().parent == Some(peer) {
                         refreshed = Some(Instant::now());
                     }
                 } else {
@@ -272,34 +470,35 @@ pub(crate) async fn run(fleet: Arc<Fleet>) {
         let reach = |member: &MemberId| backoff.due(&Holder::Member(*member), now);
         let idle = |member: &MemberId| !busy.contains(member);
         let due = refreshed.is_none_or(|at| now.duration_since(at) >= refresh);
-        let (anchor, targets) = {
+        let (parent, targets) = {
             let mut shared = fleet.peers.shared();
-            let (anchor, targets) = targets(fleet.me(), &plan, &shared, reach, idle, due, now);
-            if shared.anchor != anchor {
-                tracing::debug!(anchor = ?anchor.map(|anchor| anchor.short()), "the fleet's anchor here changed");
-                shared.anchor = anchor;
+            let (place, targets) = targets(fleet.me(), &plan, &shared, reach, idle, due, now);
+            if shared.anchor != place.anchor {
+                tracing::debug!(anchor = ?place.anchor.map(|anchor| anchor.short()), "the fleet's anchor here changed");
+                shared.anchor = place.anchor;
             }
-            (anchor, targets)
+            shared.parent = place.parent;
+            shared.family = place.children.iter().copied().chain(place.parent).collect();
+            (place.parent, targets)
         };
-        // Follow the anchor, and only it.
-        let anchor = anchor.filter(|anchor| *anchor != fleet.me());
+        // Follow the one above in the tree, and only it.
         if let Some((followed, task)) = &following
-            && Some(*followed) != anchor
+            && Some(*followed) != parent
         {
             task.abort();
             following = None;
         }
         if following.is_none()
-            && let Some(anchor) = anchor
-            && follow_backoff.due(&Holder::Member(anchor), now)
-            && let Some(record) = plan.peers.get(&anchor).cloned()
+            && let Some(parent) = parent
+            && follow_backoff.due(&Holder::Member(parent), now)
+            && let Some(record) = plan.peers.get(&parent).cloned()
         {
             let (fleet, done, serving) = (fleet.clone(), followed_send.clone(), plan.fleet);
             let task = tokio::spawn(async move {
-                let outcome = open_follow(&fleet, serving, anchor, &record).await;
-                let _ = done.send((anchor, outcome)).await;
+                let outcome = open_follow(&fleet, serving, parent, &record).await;
+                let _ = done.send((parent, outcome)).await;
             });
-            following = Some((anchor, task));
+            following = Some((parent, task));
         }
         for peer in targets {
             let Some(record) = plan.peers.get(&peer).cloned() else {
@@ -339,6 +538,7 @@ async fn open_follow(
     peer: MemberId,
     record: &Record,
 ) -> Followed {
+    fleet.peers.dialed();
     let state_dir = fleet.state_dir().to_owned();
     let Ok(Ok(keys)) =
         tokio::task::spawn_blocking(move || crate::desktop::keys::Keys::load_or_create(&state_dir))
@@ -378,6 +578,7 @@ pub(crate) async fn follow(
     let Ok(_permit) = fleet.peers.followers.try_acquire() else {
         return;
     };
+    fleet.peers.reached_by(member);
     let Some(serving) = fleet.inner().log.as_ref().map(Log::fleet) else {
         return;
     };
@@ -393,6 +594,7 @@ fn random_byte() -> u8 {
 /// One sync with `peer`, dialed: whether it ended with both sides holding
 /// what the other had.
 async fn dial(fleet: &Arc<Fleet>, serving: FleetId, peer: MemberId, record: &Record) -> bool {
+    fleet.peers.dialed();
     let state_dir = fleet.state_dir().to_owned();
     let Ok(Ok(keys)) =
         tokio::task::spawn_blocking(move || crate::desktop::keys::Keys::load_or_create(&state_dir))
@@ -427,7 +629,12 @@ async fn dial(fleet: &Arc<Fleet>, serving: FleetId, peer: MemberId, record: &Rec
             drop(connection);
             return true;
         }
-        Ok(Message::Hello { locators, .. }) => locators,
+        Ok(Message::Hello {
+            locators, level, ..
+        }) => {
+            fleet.peers.heard(peer, level);
+            locators
+        }
         _ => return false,
     };
     if !take(fleet, serving, io).await {
@@ -465,6 +672,7 @@ pub(crate) async fn serve(
     let Ok(_permit) = fleet.peers.inbound.try_acquire() else {
         return;
     };
+    fleet.peers.reached_by(member);
     if tokio::time::timeout(SESSION, answer(&fleet, member, io))
         .await
         .is_err()
@@ -483,9 +691,15 @@ async fn answer(
     let Some(serving) = fleet.inner().log.as_ref().map(Log::fleet) else {
         return;
     };
-    let Ok(Message::Hello { digest, locators }) = read(io).await else {
+    let Ok(Message::Hello {
+        digest,
+        level,
+        locators,
+    }) = read(io).await
+    else {
         return;
     };
+    fleet.peers.heard(member, level);
     let Some((mine, hello)) = with_log(fleet, serving, |log| {
         (exchange::digest(log.heads()), exchange::hello(log))
     }) else {
@@ -524,9 +738,10 @@ async fn answer(
     }
     if now != mine {
         let mut shared = fleet.peers.shared();
-        // Handed a change by a member that ranks this one as anchor: pass
-        // it on as the anchor would.
-        if shared.anchor != Some(member) {
+        // Handed a change by a member that is neither the one this
+        // computer follows nor one that follows it: its view of the tree
+        // differs, so pass the change on as an anchor would.
+        if !shared.family.contains(&member) {
             shared.serving_until = Some(Instant::now() + REFRESH);
         }
     }

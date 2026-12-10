@@ -25,6 +25,11 @@ enum CatalogSamples {
 
     static let pullRequests: [Home.PullRequest] = [Home.PullRequest.Tone.attention, .held, .waiting, .queued, .ready, .merged, .other]
         .enumerated().map { Home.PullRequest(number: UInt64(400 + $0.offset), url: "https://github.com", tone: $0.element) }
+
+    /// The demo's Library, for its tiles, cards, and rows.
+    static func library(_ kind: LibraryKind) -> [LibraryEntry] {
+        DemoData.library(LibraryQuery(kind: kind)).items.map { LibraryEntry(item: $0, sources: [DemoData.studio.device]) }
+    }
 }
 
 /// Agent icons, status marks, pills, and tiles in every state.
@@ -103,6 +108,14 @@ struct CatalogLists: View {
     @State private var notifications = true
     @State private var appearance = "System"
 
+    private static let index = [
+        indexPart("Needs you", .blocked, 1), indexPart("Working", .working, 4), indexPart("Idle", .idle, 9),
+    ]
+
+    private static func indexPart(_ title: String, _ status: Home.AgentStatus, _ count: Int) -> EdgeIndex.Part {
+        EdgeIndex.Part(target: title, title: title, rows: (0..<count).map { (id: "\(title)/\($0)", status: status) })
+    }
+
     var body: some View {
         List {
             Section {
@@ -139,6 +152,35 @@ struct CatalogLists: View {
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: Tokens.Space.xs, bottom: 0, trailing: Tokens.Space.xs))
                 .listRowBackground(Color.clear)
+            }
+            Section {
+                HStack(spacing: Tokens.Space.l) {
+                    LibraryTile(kind: .media, count: 612) {}
+                    LibraryTile(kind: .link) {}
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                HStack(alignment: .top, spacing: Tokens.Space.l) {
+                    ForEach(CatalogSamples.library(.media).prefix(2)) { LibraryCard(entry: $0) }
+                }
+                ForEach(LibraryKind.allCases) { kind in
+                    ForEach(CatalogSamples.library(kind).suffix(1)) { LibraryRow(entry: $0) }
+                }
+            } header: {
+                Text("Library")
+            } footer: {
+                Text("Kind tiles, with a count when it is known; a card in grids and strips; a row in lists. A purged file keeps its preview.")
+            }
+            Section {
+                HStack {
+                    Spacer()
+                    EdgeIndexStrip(parts: Self.index) { _ in }
+                }
+                .frame(height: 200)
+            } header: {
+                Text("Edge index")
+            } footer: {
+                Text("Lists of 12 or more agents. A touch or a drag along it scrolls there.")
             }
             Section {
                 NavigationLink {} label: {

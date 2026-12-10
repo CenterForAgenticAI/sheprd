@@ -71,7 +71,7 @@ impl TaskFilters {
             .is_none_or(|status| status == item.state)
             && self
                 .priority
-                .is_none_or(|priority| item.priority == Some(priority))
+                .is_none_or(|priority| item.urgency() == Some(priority))
             && self.who.as_ref().is_none_or(|who| *who == Who::of(item))
     }
 
@@ -214,7 +214,7 @@ impl OrchestratorView {
             );
         }
 
-        let mut priorities = tally(offered().filter_map(|item| item.priority));
+        let mut priorities = tally(offered().filter_map(|item| item.urgency()));
         priorities.sort_by_key(|(priority, _)| *priority);
         if !priorities.is_empty() {
             facets.push(

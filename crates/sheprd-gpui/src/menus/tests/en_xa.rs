@@ -21,6 +21,7 @@ fn names(items: &[MenuItem], into: &mut Vec<String>) {
 fn every_menu_bar_name_is_a_message_under_en_xa() {
     under_en_xa("menu bar en-XA", |_, _| {
         let mut config = Config::default();
+        config.features.onboarding_tour = true;
         config.features.qa_menu = true;
         let mut shown = Vec::new();
         for menu in menus(&config) {

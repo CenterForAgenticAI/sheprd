@@ -46,6 +46,12 @@ orchestrator-facets-labels = LABELS
 orchestrator-facets-status = STATUS
 orchestrator-facets-priority = PRIORITY
 orchestrator-facets-assignee = ASSIGNEE
+# The Issues list's scope tabs, and what the first says when it holds nothing.
+orchestrator-scope-assigned = Assigned to me
+orchestrator-scope-opened = Opened by me
+orchestrator-scope-unassigned = Unassigned
+orchestrator-scope-everyone = Everyone
+orchestrator-scope-assigned-none = Nothing open is assigned to you
 orchestrator-sort-updated = Recently updated
 orchestrator-sort-newest = Newest
 orchestrator-sort-oldest = Oldest

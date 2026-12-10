@@ -111,6 +111,8 @@ pub(crate) struct MenuState {
     #[cfg(feature = "cloud")]
     pub(super) cloud_destroy:
         Option<crate::cloud::batch::Pending<Vec<crate::cloud::batch::Target>>>,
+    /// The question about purging old library copies.
+    pub(crate) library_purge: Option<crate::library::Purge>,
     /// The device the revoke question is about.
     pub(crate) remote_revoke: Option<crate::remote::Revoke>,
     /// A phone's request for another machine, waiting for the user.
@@ -181,6 +183,7 @@ pub(crate) struct MenuState {
     pub(crate) core: Option<crate::core_terminals::menu::CoreMenu>,
     pub(crate) tab: Option<crate::tab_menu::TabMenu>,
     pub(crate) group: Option<crate::group_menu::GroupMenu>,
+    pub(crate) history: Option<crate::window::history::HistoryMenu>,
     pub(crate) host: Option<super::devices::HostMenu>,
     pub(crate) pane: Option<crate::pane_menu::PaneMenu>,
     /// The new worktree dialog's tabs and the GitHub listing behind them.
@@ -424,6 +427,7 @@ impl MenuState {
             cloud_create: None,
             #[cfg(feature = "cloud")]
             cloud_destroy: None,
+            library_purge: None,
             remote_revoke: None,
             remote_host_ask: None,
             remote_share: None,
@@ -496,6 +500,7 @@ impl MenuState {
             tab: None,
             core: None,
             group: None,
+            history: None,
             host: None,
             pane: None,
             worktree: None,
@@ -528,6 +533,7 @@ impl MenuState {
             self.cloud_create = None;
             self.cloud_destroy = None;
         }
+        self.library_purge = None;
         self.remote_revoke = None;
         self.remote_host_ask = None;
         self.remote_share = None;
@@ -542,6 +548,7 @@ impl MenuState {
         self.tab = None;
         self.core = None;
         self.group = None;
+        self.history = None;
         self.host = None;
         self.pane = None;
         self.github_selected = None;

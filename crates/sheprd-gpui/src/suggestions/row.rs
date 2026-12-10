@@ -48,7 +48,7 @@ impl SheprdWindow {
             }
             Action::Open { panel } => fl!(
                 "suggestions-open",
-                panel = crate::sidebar::panel_label(*panel).to_string()
+                panel = crate::sidebar::activity_label(*panel).to_string()
             ),
         }
     }
@@ -57,9 +57,11 @@ impl SheprdWindow {
         let theme = &self.theme;
         let (icon, color) = match (&suggestion.action, suggestion.kind) {
             (Action::Open { panel }, Kind::UsageSpike) => {
-                (crate::sidebar::panel_icon(*panel), theme.palette[3])
+                (crate::sidebar::activity_icon(*panel), theme.palette[3])
             }
-            (Action::Open { panel }, _) => (crate::sidebar::panel_icon(*panel), theme.palette[4]),
+            (Action::Open { panel }, _) => {
+                (crate::sidebar::activity_icon(*panel), theme.palette[4])
+            }
             (Action::Chat { .. }, _) => ("icons/chat.svg", theme.palette[5]),
         };
         let ink = theme.ink(color);

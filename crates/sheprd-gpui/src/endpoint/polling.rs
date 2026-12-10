@@ -450,6 +450,7 @@ impl SheprdWindow {
         // so the order only needs a look then, not every frame.
         if changed == Redraw::Window {
             self.observe_recent_panes(cx);
+            self.observe_nav_history(None, cx);
         }
         self.sync_server_keymap(cx);
         match changed {

@@ -334,6 +334,7 @@ ios-test: ios-fleet-ffi
     PYTHONDONTWRITEBYTECODE=1 python3 ios/tools/test_next_build.py
     PYTHONDONTWRITEBYTECODE=1 python3 ios/tools/test_testflight_notes.py
     PYTHONDONTWRITEBYTECODE=1 python3 ios/tools/test_signing.py
+    PYTHONDONTWRITEBYTECODE=1 python3 ios/tools/test_ota.py
     cd ios/SheprdRemoteCore && swift test
 
 # Unsigned build of the app and its extensions for the simulator.
@@ -362,6 +363,61 @@ ios-testflight: ios-fleet-ffi
     fi
     echo "Credentials ready (key $ASC_KEY_ID, team $APPLE_TEAM_ID)."
     sh ios/tools/testflight.sh
+
+# Restore the headless iOS OTA signing credentials from `pass` into
+# IOS_OTA_SIGNING_DIR (default ~/.config/sheprd/ios-ota). Refuses to replace
+# different files there unless given `--force`.
+ios-ota-key *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dest="${IOS_OTA_SIGNING_DIR:-$HOME/.config/sheprd/ios-ota}"
+    p12_entry="${IOS_SIGNING_P12_PASS_ENTRY:-herdr-gpui/ios-ci-development-p12-base64}"
+    pass_entry="${IOS_SIGNING_PASSPHRASE_PASS_ENTRY:-herdr-gpui/ios-ci-development-p12-passphrase}"
+    key_id="${ASC_KEY_ID:-VACF2WK94S}"
+    issuer_entry="${ASC_ISSUER_ID_PASS_ENTRY:-apple/app-store-connect-issuer-id}"
+    key_entry="${ASC_KEY_PASS_ENTRY:-herdr-gpui/apple-api-key-$key_id}"
+    force=0
+    for flag in {{flags}}; do
+        case "$flag" in
+            --force) force=1 ;;
+            *) echo "unknown flag: $flag (expected --force)" >&2; exit 2 ;;
+        esac
+    done
+    command -v pass >/dev/null || { echo "pass is not installed" >&2; exit 1; }
+    mkdir -p "$dest"
+    chmod 700 "$dest"
+    tmp="$(mktemp -d "$dest/.tmp.XXXXXX")"
+    trap 'rm -rf "$tmp"' EXIT
+    echo "Reading iOS OTA signing credentials from pass: tap your YubiKey if it asks."
+    pass show "$p12_entry" | base64 -d > "$tmp/signing.p12"
+    [ -s "$tmp/signing.p12" ] || { echo "pass entry $p12_entry decoded to an empty file" >&2; exit 1; }
+    pass show "$pass_entry" | awk 'NR==1 { print }' > "$tmp/signing.passphrase"
+    [ -s "$tmp/signing.passphrase" ] || { echo "pass entry $pass_entry is empty" >&2; exit 1; }
+    printf '%s\n' "$key_id" > "$tmp/asc-key-id"
+    pass show "$issuer_entry" | awk 'NR==1 { print }' > "$tmp/asc-issuer-id"
+    [ -s "$tmp/asc-issuer-id" ] || { echo "pass entry $issuer_entry is empty" >&2; exit 1; }
+    pass show "$key_entry" > "$tmp/auth-key.p8"
+    [ -s "$tmp/auth-key.p8" ] || { echo "pass entry $key_entry is empty" >&2; exit 1; }
+    chmod 600 "$tmp"/*
+    files=(signing.p12 signing.passphrase asc-key-id asc-issuer-id auth-key.p8)
+    for name in "${files[@]}"; do
+        if [ -e "$dest/$name" ] && ! cmp -s "$tmp/$name" "$dest/$name" && [ "$force" -ne 1 ]; then
+            echo "$dest/$name holds different contents; rerun with --force to replace it" >&2
+            exit 1
+        fi
+    done
+    changed=0
+    for name in "${files[@]}"; do
+        if [ ! -e "$dest/$name" ] || ! cmp -s "$tmp/$name" "$dest/$name"; then
+            mv "$tmp/$name" "$dest/$name"
+            changed=1
+        fi
+    done
+    if [ "$changed" -eq 0 ]; then
+        echo "$dest already holds the headless iOS OTA signing credentials"
+    else
+        echo "Restored headless iOS OTA signing credentials to $dest"
+    fi
 
 # Build Sheprd for the team's devices and share it with paired phones, to
 # install over the air through a relay that serves install links.

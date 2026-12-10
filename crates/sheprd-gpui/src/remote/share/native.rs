@@ -83,6 +83,7 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
             let dialog = view.menu.remote_share.as_mut().context("no share dialog")?;
             // Stop the daemon probe from replacing the synthetic state.
             dialog._probe_task = None;
+            dialog._relay_info_task = None;
             dialog._list_task = None;
             dialog._preview_task = None;
             dialog.enabled = true;

@@ -2933,10 +2933,21 @@ without a GitHub remote has no GitHub source; the header says "no GitHub
 remote" when none of them has one.
 
 - **Issues** lists open GitHub or GitLab issues and beads together, grouped by
-  priority. A bead's children sit under it. The **Filters** button unfolds a
+  priority: a bead's own, else the most urgent priority label an issue
+  carries, such as `P0-critical`, `priority/p1`, or a team's `hp:P0` (`P`
+  and a number as the label's last part, after any `:` or `/`). A bead's
+  children sit under it. The **Filters** button unfolds a
   column narrowing to items with a run, blocked ones, one source, or one
-  label; folded, the filters in use show as chips that clear them. Five sorts
-  are offered. Search matches every word you type across title, id, author,
+  label; folded, the filters in use show as chips that clear them. Once an
+  account reads a repository, scope tabs above the list show **Assigned to
+  me**, **Opened by me**, **Unassigned**, and **Everyone**, each with its
+  count, matched to the account reading each repository: its GitHub login,
+  the username GitLab says its token signs in as, or on Azure DevOps the
+  reader's identity, which namesakes do not share. Each tab lists every
+  matching issue on its own line, including children of folded beads.
+  Until you pick one, the list opens on Assigned to me while anything is
+  assigned to you, else on Everyone. Issues listed before an update show
+  their assignees after the next full sync. Five sorts are offered. Search matches every word you type across title, id, author,
   labels, state, and body, case-insensitively unless a word has a capital, and
   keeps a match's parents in view. **Start agent** on a row opens the dispatch
   dialog.

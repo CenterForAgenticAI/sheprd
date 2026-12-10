@@ -154,7 +154,7 @@ struct WorkspaceScreen: View {
                     .contentTransition(.numericText(value: Double(count)))
             }
             .navigationLinkIndicatorVisibility(.hidden)
-            WorkspacePictures(pictures: pictures, chats: chats, open: show)
+            attachments(workspace, chats)
             launcher(workspace, online: isOnline(machine))
             endings(workspace, online: isOnline(machine))
         }
@@ -560,6 +560,11 @@ struct WorkspaceScreen: View {
     }
 
     /// A tab just started: beside the sidebar on an iPad, else pushed.
+    private func attachments(_ workspace: Home.Workspace, _ chats: [ChatItem]) -> some View {
+        let repository = workspace.worktree.flatMap { LibraryQuery.repository(gitDirectory: $0.key) }
+        return WorkspacePictures(pictures: pictures, chats: chats, repository: repository, open: show)
+    }
+
     private func show(_ route: Route) {
         // On the stack's path, so what it opens in turn stacks above it.
         if let opener { opener.open(route) } else if let stackPush { stackPush.push(route) } else { opened = route }

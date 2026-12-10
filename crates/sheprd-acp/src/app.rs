@@ -643,17 +643,17 @@ pub(crate) fn run_owned(
                     }
                     crate::resume::with(session_resumer.as_ref(), |resumer| resumer.opened(&id));
                 }
-                Update::Activity(activity) => {
-                    if activity == crate::session::Activity::Working {
+                Update::Standing(standing) => {
+                    if standing == sheprd_chat_protocol::Standing::Working {
                         had_working_turn = true;
-                    } else if had_working_turn && activity == crate::session::Activity::Idle {
+                    } else if had_working_turn && !standing.in_turn() {
                         had_working_turn = false;
                         if let Some(release) = &lock_release {
                             release.release_turn();
                         }
                     }
                     if let Some(report) = &report {
-                        report.report(activity);
+                        report.report(standing);
                     }
                 }
                 Update::Prompt(prompt) => {
@@ -680,6 +680,9 @@ pub(crate) fn run_owned(
             }
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);
+            }
+            if let Some(recorder) = crate::library::Recorder::start() {
+                session.keep_library(recorder);
             }
             if let Some(dir) = picks_dir {
                 session.keep_picks(dir);
@@ -719,7 +722,12 @@ pub(crate) fn run_owned(
                 };
                 match flow {
                     Flow::Continue => {}
-                    Flow::Exit => return (expected, current, stopping),
+                    Flow::Exit => {
+                        if let Some(recorder) = session.finish_library() {
+                            recorder.finish(crate::library::FINISH);
+                        }
+                        return (expected, current, stopping);
+                    }
                     Flow::Launch {
                         agent,
                         harness,

@@ -200,7 +200,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if !self.activity_panel_listed(panel) {
-            let name = crate::sidebar::panel_label(panel).to_string();
+            let name = crate::sidebar::activity_label(panel).to_string();
             self.show_flash(
                 Flash::hint(fl!("suggestions-panel-hidden", panel = name)),
                 cx,

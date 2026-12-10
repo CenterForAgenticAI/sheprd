@@ -184,14 +184,6 @@ pub(crate) struct Since {
 }
 
 impl Since {
-    /// Records the states of `endpoint`'s agents, keeping the time of those
-    /// that did not change.
-    pub(crate) fn observe(&mut self, endpoint: &str, agents: &[ClientShellAgent], now: SystemTime) {
-        for agent in agents {
-            self.observe_one(endpoint, &agent.pane_id, agent.agent_status, now);
-        }
-    }
-
     /// Records the state of one agent, keeping its time if it did not change.
     pub(crate) fn observe_one(
         &mut self,
@@ -291,6 +283,7 @@ pub(crate) fn agent_rows(
     live: &LiveState,
     since: &Since,
     pr: impl Fn(&str, &str) -> Option<Pr>,
+    shown: impl Fn(&ClientShellAgent) -> AgentStatus,
     mutes: Option<&Mutes>,
 ) -> Vec<Row> {
     if !endpoint.enabled || !live.status.is_connected() {
@@ -308,8 +301,14 @@ pub(crate) fn agent_rows(
         .map(|agent| {
             let name = crate::sidebar::agent_name(agent);
             let (checkout, workspace, branch) = checkout(snapshot, agent);
-            let status = crate::sidebar::status_text(agent.agent_status);
-            let label = crate::sidebar::state_label(agent, &status);
+            let shown = shown(agent);
+            let status = crate::sidebar::status_text(shown);
+            // The integration's own words name the status it reported.
+            let label = if shown == agent.agent_status {
+                crate::sidebar::state_label(agent, &status)
+            } else {
+                status.as_str().into()
+            };
             let doing = (label != status).then(|| label.clone().into_owned());
             let detail = match &doing {
                 Some(label) => format!("{name} · {label}"),
@@ -323,7 +322,7 @@ pub(crate) fn agent_rows(
                 .and_then(|(tree, branch)| pr(&tree.key, branch));
             Row {
                 key: keyed(&endpoint.id, checkout, name),
-                state: State::of(agent.agent_status),
+                state: State::of(shown),
                 title: title(agent, name),
                 detail,
                 identity: agent.agent.clone(),

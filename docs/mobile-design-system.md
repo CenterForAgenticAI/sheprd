@@ -113,6 +113,7 @@ the same change.
 | `Pill` | Tinted (tone at 15%), filled (selected filters), or neutral; PR, tag, and count pills are pills. |
 | `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's white initial on its solid. |
 | `SectionHeader` | Muted: fold chevron, optional status glyph, title, count. |
+| `EdgeIndexStrip` | A long list's trailing edge, from 12 rows: a letter per section and a dot per row in its status color. A touch or drag jumps there; Android adds a bubble naming the section and row. |
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |
 | `AnswerCard` | The needs-you card: answers a question or permission in place. |
@@ -120,19 +121,25 @@ the same change.
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
 | `TabHeader`, `SearchPill` | Android: the one 48 row heading every tab. The pill (40) holds the search and, inside it, the list's sort, filter, or fold buttons; voice and the account follow. |
 | `CompactSwitch` | Android: picks between a screen's lists (PRs, Issues) ahead of its filter chips, at their height (32). |
-| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar. |
-| `AccountButton` | Android phones: the person's GitHub picture (GitHub's mark until it loads, their initial if there is none, a default portrait with no GitHub connection) ending a tab's header, its dot green when every computer is connected, gray while connecting, and orange when one needs a look. Opens the account sheet. |
-| `QuickTile` | Android: one tap on something done often, in pairs in the account sheet. A toggle fills while on; its value line always says where it stands. |
+| `FloatingTabBar` | Android phones: the tabs as icons in a capsule over the list, and New Workspace as a round button under the thumb. iOS keeps the system tab bar, with `NewWorkspaceAccessory` above it. |
+| `NewWorkspaceAccessory` | iOS phones: New Workspace in the system bar above the tabs (`tabViewBottomAccessory`), its label across the bar; scrolling down minimizes the tabs and folds it into a + beside them. Hidden in the Search tab. Android draws it in `FloatingTabBar`. |
+| `AccountAvatar`, `AccountButton` | Phones: the person's GitHub picture (GitHub's mark while it loads, their initial when it fails or on GitHub Enterprise, a portrait with no GitHub) ending each tab's header or bar. Its dot is green when every computer is connected, gray while one connects, and orange when one needs a look (on iOS with an exclamation mark), and is spoken with the button. Opens the account sheet. |
+| `QuickTile` | One tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
+| `LibraryTile`, `LibraryCard`, `LibraryRow` | The Library: a kind with its count, a picture or page with its caption in grids and strips, and any item as a row with its chat, computer, and time. |
 | `NextStepPill`, `Composer` | The suggested next prompt and the message field with attach, mic, send, and stop. |
 
 ## Rules for new screens
 
-- Navigation has at most four tabs: Home, Workspaces, GitHub, and, on iOS and
-  in the wide split layouts, Settings. An Android phone shows the first three
-  in a `FloatingTabBar` and reaches Settings from the `AccountButton` each tab's
-  header ends with: its sheet opens half height on the quick section and scrolls
-  up into every setting. A full view opens as a pushed screen or a sheet.
+- Navigation has at most four tabs: Home, Workspaces, GitHub, and, in the
+  wide split layouts, Settings. A phone shows the first three (Android in a
+  `FloatingTabBar`, iOS in the system tab bar) and reaches Settings from the
+  `AccountButton` each tab's header or bar ends with: its sheet opens half
+  height on the quick section and scrolls up into every setting, and settings
+  pages open inside it. An iPhone also has a Search tab, apart at the bottom
+  right as iOS places it (`Tab(role: .search)`), instead of a search field
+  on each tab; it is not one of the four. A full view opens as a pushed
+  screen or a sheet.
 - A list under the `FloatingTabBar` adds `LocalTabChrome.current.bottomInset`
   to its bottom padding, so its last row scrolls clear of the bar.
 - Sheets fit short choices to their content and open forms large.
@@ -203,6 +210,10 @@ silent.
   discourages app-specific appearance settings; Sheprd keeps it because
   people run it beside terminals whose theme they pick separately. System is
   the default.
+- **A narrow `EdgeIndexStrip`.** Its touch area is 18 pt on iOS and 24 dp on
+  Android, under both minimums, so it does not take taps from the rows beside
+  it. It is a shortcut for scrolling, and VoiceOver and TalkBack skip it for
+  the section headers.
 - **Toasts on iOS.** Apple has no toast: it puts status in the interface,
   near what it describes, and avoids views that dismiss on a timer. Sheprd's
   `Toast` reports work in progress (connecting, creating) and stays until

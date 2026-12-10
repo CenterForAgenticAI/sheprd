@@ -42,6 +42,9 @@ pub(crate) struct Repo {
     pub(super) pull_request_rows: Vec<ItemRow>,
     /// Filled only while the Tasks list shows.
     pub(super) task_rows: Vec<ItemRow>,
+    /// Every matching issue on its own line, which the Issues scopes
+    /// narrow; filled only while the Issues list shows.
+    pub(super) issue_matches: Vec<ItemRow>,
     /// The signed-in GitHub login on its host, for "Mine".
     pub(super) login: Option<String>,
     /// What it reads from Azure DevOps when no checkout is behind it: an
@@ -75,6 +78,7 @@ impl Repo {
             issue_rows: Vec::new(),
             pull_request_rows: Vec::new(),
             task_rows: Vec::new(),
+            issue_matches: Vec::new(),
             login: None,
             remote: None,
             pending_dispatches: 0,
@@ -117,6 +121,7 @@ impl Repo {
             issue_rows: Vec::new(),
             pull_request_rows: Vec::new(),
             task_rows: Vec::new(),
+            issue_matches: Vec::new(),
             login: None,
             remote: Some(scope),
             pending_dispatches: 0,
@@ -138,17 +143,21 @@ impl Repo {
 
     /// The login GitHub is read as for this repository: the account that
     /// reads its owner, or the host's own before the remote is known. For
-    /// Azure DevOps, the reader's display name, which offers Mine; Mine
-    /// itself matches Azure DevOps by identity (`reads_azure`).
+    /// GitLab, the username its token signs in as. For Azure DevOps, the
+    /// reader's display name, which offers Mine; Mine itself matches Azure
+    /// DevOps by identity (`reads_azure`).
     pub(super) fn reading_login(&self) -> Option<&str> {
         let remote = self
             .snapshot
             .repo
             .as_ref()
             .and_then(|info| info.remote.as_ref());
-        if remote
-            .is_some_and(|remote| remote.source.provider == crate::orchestrator::Provider::Azure)
-        {
+        if remote.is_some_and(|remote| {
+            matches!(
+                remote.source.provider,
+                crate::orchestrator::Provider::Azure | crate::orchestrator::Provider::Gitlab
+            )
+        }) {
             return self.snapshot.viewer.as_deref();
         }
         if remote
@@ -179,10 +188,24 @@ impl Repo {
             .is_some_and(|remote| remote.source.provider == crate::orchestrator::Provider::Azure)
     }
 
-    /// Whether the reader opened `item`, where that is known by identity.
+    /// Whether the reader opened `item`, where that is known by identity:
+    /// an Azure DevOps item. Others, such as beads beside it, go by name.
     pub(super) fn opened_by_identity(&self, item: &Item) -> Option<bool> {
-        self.reads_azure()
+        self.by_identity(item)
             .then(|| self.snapshot.authored.contains(&item.key.canonical()))
+    }
+
+    /// Whether the reader is assigned `item`, where that is known by
+    /// identity, as [`Self::opened_by_identity`].
+    pub(super) fn assigned_by_identity(&self, item: &Item) -> Option<bool> {
+        self.by_identity(item)
+            .then(|| self.snapshot.assigned.contains(&item.key.canonical()))
+    }
+
+    /// Whether `item` is matched to the reader by identity: Azure DevOps's
+    /// own, which only its listing matched.
+    fn by_identity(&self, item: &Item) -> bool {
+        self.reads_azure() && item.key.source.provider == crate::orchestrator::Provider::Azure
     }
 
     /// Whether it has a Beads database.

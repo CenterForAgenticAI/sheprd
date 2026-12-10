@@ -257,11 +257,13 @@ fn trimming_keeps_the_first_prompt_and_records_what_went() {
         [
             Trimmed {
                 from: EntryId(1),
-                to: EntryId(1)
+                to: EntryId(1),
+                prompts: Some(0),
             },
             Trimmed {
                 from: EntryId(3),
-                to: EntryId(first_reply - 1)
+                to: EntryId(first_reply - 1),
+                prompts: Some(0),
             },
         ]
     );

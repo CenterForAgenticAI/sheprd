@@ -31,6 +31,7 @@ pub(crate) use commands::run_window_command;
 pub(crate) use flash::Flash;
 pub(crate) use zen::slide_start;
 mod function_keys;
+pub(crate) mod history;
 pub(crate) mod host_regions;
 pub(crate) mod image_source;
 mod images;
@@ -328,6 +329,8 @@ pub(crate) struct SheprdWindow {
     /// Herdr's panes. Pointer motion, wheels, clicks, and focus changes are
     /// not typing.
     pub(crate) last_typed: Option<crate::chat::Typed>,
+    /// What chats sent, for the Library section and the chats' rails.
+    pub(crate) library: crate::library::State,
     /// The status line text the last link this window failed to follow
     /// left, so following the next one can clear it without touching an
     /// unrelated error.
@@ -362,6 +365,9 @@ pub(crate) struct SheprdWindow {
     /// The mod panel's width; see `crate::mods::panel`.
     pub(crate) mod_panel_width: crate::panel_resize::PanelWidth,
     pub(crate) mods: crate::mods::Mods,
+    /// Unified window-level Back/Forward trail across tabs, panes, workspaces,
+    /// hosts, Activity Bar sections, and Mod apps.
+    pub(crate) nav_history: history::Trail,
     /// The focus changes asked of the daemon, for the native GUI harness.
     #[cfg(feature = "integration-test")]
     pub(crate) navigations: smoke::Navigations,
@@ -888,6 +894,7 @@ impl SheprdWindow {
         self.poll_security(cx);
         self.poll_traces(cx);
         self.poll_memory(cx);
+        self.poll_library(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
         if self.update_system_load() {

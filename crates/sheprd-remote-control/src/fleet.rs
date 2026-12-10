@@ -381,8 +381,24 @@ impl Fleet {
     /// Signs `body` as this computer, on everything the log holds, and
     /// keeps it. Blocking: it writes the log.
     pub(crate) fn sign(&self, body: Body, now_ms: u64) -> Result<Op> {
+        self.sign_for(body, 0, now_ms)
+    }
+
+    /// Signs `admit` as [`Self::sign`] does, for a joiner whose build said
+    /// it runs `level` ([`crate::control::fleet::exchange::LEVEL`]).
+    pub(crate) fn admit(
+        &self,
+        admit: crate::control::fleet::Admit,
+        level: u8,
+        now_ms: u64,
+    ) -> Result<Op> {
+        self.sign_for(Body::Admit(admit), level, now_ms)
+    }
+
+    fn sign_for(&self, body: Body, joiner: u8, now_ms: u64) -> Result<Op> {
         let mut inner = self.inner();
         let before = inner.log.as_ref().ok_or(Error::NoFleet)?.clone();
+        spread::room_for(self, &before, &body, joiner)?;
         let mut draft = before.clone();
         let mut last_seq = inner.last_seq;
         let pruned = checkpoint::ensure_room_before_sign(
@@ -441,6 +457,7 @@ impl Fleet {
         )?;
         let mut signed = Vec::with_capacity(bodies.len());
         for body in bodies {
+            spread::room_for(self, &draft, &body, 0)?;
             let op = checkpoint::draft_with_floor(&draft, self.me, now_ms, body, last_seq)
                 .sign(&self.key)?;
             match draft.insert(op.clone(), now_ms)? {

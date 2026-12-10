@@ -436,17 +436,7 @@ impl<'a> Builder<'a> {
 
     fn start_link(&mut self, destination: CowStr<'_>) {
         let previous = self.style.link.take();
-        self.style.link = crate::browser::WebUrl::try_from(destination.as_ref())
-            .ok()
-            .map(|url| url.as_str().to_owned())
-            .or_else(|| crate::terminal::file_target(&destination).map(|_| destination.to_string()))
-            .or_else(|| {
-                crate::chat::screen_link::target(&destination).map(|_| destination.to_string())
-            })
-            .or_else(|| {
-                sheprd_remote_control::app::shared_files::link_key(&destination)
-                    .map(|_| destination.to_string())
-            });
+        self.style.link = link_target(&destination);
         // Unsupported schemes remain visible, never actionable.
         let literal = self.style.link.is_none().then(|| destination.into_string());
         if literal.is_some() {
@@ -532,6 +522,21 @@ fn push_text(content: &mut Vec<Inline>, text: &str, style: &Style) {
     } else {
         content.push(Inline::Text(text, style.clone()));
     }
+}
+
+/// What a link to `destination` opens, as a click passes it to the pane's
+/// link policy: a web address, a file, a `sheprd://` screen, or a shared
+/// file. `None` for any other scheme, which stays visible but inert.
+pub(in crate::chat) fn link_target(destination: &str) -> Option<String> {
+    crate::browser::WebUrl::try_from(destination)
+        .ok()
+        .map(|url| url.as_str().to_owned())
+        .or_else(|| crate::terminal::file_target(destination).map(|_| destination.to_owned()))
+        .or_else(|| crate::chat::screen_link::target(destination).map(|_| destination.to_owned()))
+        .or_else(|| {
+            sheprd_remote_control::app::shared_files::link_key(destination)
+                .map(|_| destination.to_owned())
+        })
 }
 
 /// Preserve the plain renderer's bare web links without reinterpreting code

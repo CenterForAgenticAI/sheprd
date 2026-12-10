@@ -1,8 +1,6 @@
 package org.sheprd.remote.ui.chat
 
-import android.content.Context
 import android.content.Intent
-import android.webkit.MimeTypeMap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +42,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -56,7 +53,9 @@ import org.sheprd.model.formatByteSize
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.system.ApkInstallOutcome
 import org.sheprd.remote.system.ApkInstaller
+import org.sheprd.remote.ui.components.openLocalFile
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.components.shareLocalFile
 import java.io.File
 
 private enum class FileSheetPhase {
@@ -426,31 +425,4 @@ fun SharedFileSheet(
             Spacer(Modifier.height(4.dp))
         }
     }
-}
-
-private fun mimeFor(filename: String): String {
-    val ext = filename.substringAfterLast('.', "").lowercase()
-    return when (ext) {
-        "apk" -> "application/vnd.android.package-archive"
-        else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
-    }
-}
-
-private fun openLocalFile(context: Context, file: File, displayName: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(uri, mimeFor(displayName))
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    runCatching { context.startActivity(Intent.createChooser(intent, displayName)) }
-}
-
-private fun shareLocalFile(context: Context, file: File, displayName: String) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = mimeFor(displayName)
-        putExtra(Intent.EXTRA_STREAM, uri)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    runCatching { context.startActivity(Intent.createChooser(intent, displayName)) }
 }

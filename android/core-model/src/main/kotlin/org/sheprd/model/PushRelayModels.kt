@@ -189,6 +189,8 @@ data class SealedAlert(
     val pr: String? = null,
     /** The agent's suggested next message (`::next`), on a finished turn's alert only. */
     val next: String? = null,
+    /** The agent's other suggestions after [next], best first; older computers never send it. */
+    val more: List<String> = emptyList(),
 ) {
     @Serializable
     data class Permission(
@@ -210,10 +212,16 @@ data class SealedAlert(
     val pullRequest: AlertPullRequest?
         get() = if (parsedKind == Kind.TURN_ENDED) pr?.let { AlertPullRequest.parse(it) } else null
 
-    /** The suggestion a finished turn's notification offers to send, held to the `::next` limits. */
+    /**
+     * The suggestions a finished turn's notification offers to send, main first, held to the
+     * `::next` limits: valid, distinct, at most [NextStep.MAX_SUGGESTIONS].
+     */
+    val nextSteps: List<String>
+        get() = if (parsedKind == Kind.TURN_ENDED) NextStep.offered(listOfNotNull(next) + more) else emptyList()
+
+    /** The main suggestion a finished turn's notification offers to send. */
     val nextStep: String?
-        get() = next?.trim()
-            ?.takeIf { parsedKind == Kind.TURN_ENDED && it.isNotEmpty() && it.codePointCount(0, it.length) <= NextStep.MAX_CHARS }
+        get() = nextSteps.firstOrNull()
 
     enum class Kind {
         QUESTION,

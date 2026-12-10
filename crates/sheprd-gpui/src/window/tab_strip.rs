@@ -174,7 +174,9 @@ impl SheprdWindow {
                     .map(|t| {
                         let tab = Pick::Herdr(t.tab_id.clone());
                         let shape = TabShape {
-                            lead: herdr_mark(snapshot, t).lead(),
+                            lead: herdr_mark(snapshot, t)
+                                .with_status(self.herdr_tab_status(snapshot, t))
+                                .lead(),
                             zoomed: t.zoomed,
                             muted: silenced.tab(&t.tab_id),
                             locked: self.herdr_tab_has_locks(snapshot, &t.tab_id, cx),
@@ -276,7 +278,8 @@ impl SheprdWindow {
                 let lock = self.herdr_tab_lock_badge(snapshot, &id, label.as_ref(), cx);
                 let face = TabFace {
                     label,
-                    mark: herdr_mark(snapshot, tab),
+                    mark: herdr_mark(snapshot, tab)
+                        .with_status(self.herdr_tab_status(snapshot, tab)),
                     zoomed: tab.zoomed,
                     muted,
                     lock,

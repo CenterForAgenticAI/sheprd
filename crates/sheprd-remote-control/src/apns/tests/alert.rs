@@ -78,7 +78,7 @@ pub(super) fn question() -> Notification {
         clear: false,
         event: EventId::fixed(EVENT),
         kind: Kind::Question,
-        next: None,
+        next: Vec::new(),
         pane: "w1:p2".to_owned(),
         permission: Some(Permission {
             guest: None,

@@ -216,6 +216,7 @@ impl super::Chats {
             "Chat attaching without a transcript"
         );
         let mut pane = ChatPane::new(target);
+        pane.rail = !self.rail_starts_closed;
         if let Some(files) = self.parked.remove(&pane.target) {
             pane.attachments = files;
         }

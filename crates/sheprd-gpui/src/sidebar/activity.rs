@@ -60,6 +60,7 @@ pub(crate) fn label(panel: ActivityPanel) -> SharedString {
         ActivityPanel::Usage => fl!("sidebar-activity-usage"),
         ActivityPanel::Traces => fl!("sidebar-activity-traces"),
         ActivityPanel::Memory => fl!("sidebar-activity-memory"),
+        ActivityPanel::Library => fl!("sidebar-activity-library"),
     }
     .into()
 }
@@ -77,6 +78,7 @@ pub(crate) fn icon(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Usage => "icons/chart.svg",
         ActivityPanel::Traces => "icons/sessions.svg",
         ActivityPanel::Memory => "icons/brain.svg",
+        ActivityPanel::Library => "icons/library.svg",
     }
 }
 
@@ -301,6 +303,19 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.observe_nav_history(Some(window), cx);
+        self.show_activity_panel_without_recording(panel, window, cx);
+        self.observe_nav_history(Some(window), cx);
+    }
+
+    /// Shows `panel` without pushing an extra navigation history entry (used
+    /// when Back/Forward itself is traveling to a panel).
+    pub(crate) fn show_activity_panel_without_recording(
+        &mut self,
+        panel: ActivityPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.activity_panel_listed(panel) {
             return;
         }
@@ -322,7 +337,8 @@ impl SheprdWindow {
                 | ActivityPanel::Ports
                 | ActivityPanel::Usage
                 | ActivityPanel::Traces
-                | ActivityPanel::Memory,
+                | ActivityPanel::Memory
+                | ActivityPanel::Library,
             ) => {
                 let focus = self
                     .activity
@@ -355,6 +371,7 @@ impl SheprdWindow {
             ActivityPanel::Usage => self.render_usage_section(cx),
             ActivityPanel::Traces => self.render_traces_section(cx),
             ActivityPanel::Memory => self.render_memory_section(window, cx),
+            ActivityPanel::Library => self.render_library_section(window, cx),
             ActivityPanel::PullRequests | ActivityPanel::Issues | ActivityPanel::Tasks => {
                 return self.render_orchestrator_section();
             }
@@ -761,5 +778,6 @@ fn panel_selector(panel: ActivityPanel) -> &'static str {
         ActivityPanel::Usage => "activity-usage",
         ActivityPanel::Traces => "activity-traces",
         ActivityPanel::Memory => "activity-memory",
+        ActivityPanel::Library => "activity-library",
     }
 }

@@ -1,9 +1,11 @@
 package org.sheprd.remote.ui.design
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -13,10 +15,12 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +51,10 @@ fun Toast(
     lead: ToastLead,
     modifier: Modifier = Modifier,
     detail: String? = null,
+    /** Lines the detail may wrap to, such as a whole failure reason. */
+    detailMaxLines: Int = 1,
+    /** How far the work is, 0 to 1: a thin bar under the detail. */
+    progress: Float? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     onClick: (() -> Unit)? = null,
@@ -70,8 +78,16 @@ fun Toast(
                         detail,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = detailMaxLines,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (progress != null) {
+                    val shown by animateFloatAsState(progress.coerceIn(0f, 1f), label = "toast_progress")
+                    LinearProgressIndicator(
+                        progress = { shown },
+                        modifier = Modifier.fillMaxWidth().padding(top = Tokens.Space.xs).height(3.dp),
+                        drawStopIndicator = {},
                     )
                 }
             }
@@ -80,7 +96,8 @@ fun Toast(
             }
         }
     }
-    val shape = RoundedCornerShape(50)
+    // A capsule at one line; a wrapped detail keeps the same corners.
+    val shape = RoundedCornerShape(Tokens.Size.tapTargetAndroid / 2 + Tokens.Space.s)
     val surfaceModifier = modifier
         .fillMaxWidth()
         .semantics { liveRegion = LiveRegionMode.Polite }
@@ -97,7 +114,7 @@ private fun ToastPreview() {
     SheprdTheme {
         Column(Modifier.padding(Tokens.Space.xl), verticalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
             Toast("studio is offline", ToastLead.Glyph(Icons.Rounded.WifiOff, Tokens.Tone.held.current), detail = "Last seen 4 min ago")
-            Toast("Creating relay-fix", ToastLead.Progress, detail = "Cloning · 3 s")
+            Toast("Creating relay-fix", ToastLead.Progress, detail = "Git is checking out files · 3 s", progress = 0.4f)
             Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})
         }
     }

@@ -5,3 +5,5 @@ chat-pick-tight-resets = { $agent }已使用 { $percent }% 的额度，将在{ $
 chat-pick-running-out = { $agent }已使用 { $percent }% 的额度，按当前速度将在{ $time }后耗尽
 chat-pick-started-instead = 此次已使用{ $agent }启动：{ $why }
 chat-pick-suggest = { $why }。切换到{ $other }
+chat-pick-next-prompt = 下一条提示
+chat-pick-next-prompt-hint = 本轮结束后，从下一条提示开始使用{ $agent }

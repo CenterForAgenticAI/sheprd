@@ -4,7 +4,7 @@
 //!   in Sheprd's config) and `SHEPRD_BINARY` to child agent processes.
 //! - Runs a single background worker thread that invokes
 //!   `sheprd lock hook release-turn` whenever a chat transitions
-//!   `Activity::Working -> Activity::Idle` or exits, providing belt-and-suspenders
+//!   a working chat leaves its turn or exits, providing belt-and-suspenders
 //!   turn-end release alongside agent `Stop` hooks (covering interrupted or
 //!   crashed turns).
 
@@ -117,7 +117,7 @@ pub(crate) struct ReleaseHandle(Arc<(Mutex<Mailbox>, Condvar)>);
 impl ReleaseHandle {
     /// Triggers a turn-end hook-lock release and waits until the worker
     /// completes (or kills a hung release at [`RELEASE_TIMEOUT`]) before
-    /// returning. Because `Session` emits `Update::Activity(Activity::Idle)`
+    /// returning. Because `Session` emits the `Update::Standing` that ends a turn
     /// synchronously before dispatching any queued prompt, waiting here ensures
     /// an old turn's release never races with the next turn's hook locks.
     pub(crate) fn release_turn(&self) {

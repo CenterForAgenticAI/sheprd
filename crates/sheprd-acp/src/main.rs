@@ -17,6 +17,7 @@ mod harness;
 mod herdr;
 mod history;
 mod known;
+mod library;
 mod locks;
 mod mcp;
 mod mirror;
@@ -123,6 +124,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Ok(cli::Parsed::Library(command)) => match library::run(command) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Traces(command)) => match traces::run(command) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
