@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -37,6 +38,7 @@ import org.sheprd.github.PullRequestDetail
 import org.sheprd.github.PullRequestLists
 import org.sheprd.github.ReactionContent
 import org.sheprd.github.ReactionGroup
+import org.sheprd.model.AgentPicks
 import org.sheprd.model.ApiModels
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
@@ -64,6 +66,7 @@ import org.sheprd.model.PairingLink
 import org.sheprd.model.PaneKey
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.favoriteState
 import org.sheprd.model.withFavorite
 import org.sheprd.model.SheprdJson
@@ -103,11 +106,17 @@ class FleetController(
     val push = PushCoordinator(context)
     val relayManager = RelayManager(context)
 
+    /** What was sent in the chats of every paired computer; built when a screen first shows it. */
+    val library: LibraryController by lazy { LibraryController(this, scope) }
+
     val settings: StateFlow<UserSettings> = repository.settingsFlow
         .stateIn(scope, SharingStarted.Eagerly, UserSettings())
 
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
+
+    /** Each chat's agent picks, sent in order, and the agent it switches to next. */
+    val agentPicks = AgentPicks(scope) { key, command -> sendChatCommand(key, command) }
 
     /** Each computer's latest address attempts, for its page. */
     val attempts = LinkAttempts()
@@ -350,8 +359,10 @@ class FleetController(
         relayManager.removeComputer(computer.device)
         hostLinks.forget(computer)
         shortcutSync.offline(computer.device)
+        library.forget(computer.device)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
+        if (repository.recentWorkspace?.device == computer.device) repository.recentWorkspace = null
         _state.update { st ->
             st.copy(
                 machines = st.machines.filterNot { it.computer.device == computer.device },
@@ -493,9 +504,23 @@ class FleetController(
             val (client, bearer) = sessionFor(key.device)
             client.sendCommand(command, key.pane, bearer)
         }.getOrElse { it.message ?: "Command failed" }
-        if (error == null && command is ChatCommand.SetAgent) recordRecentAgent(command.agent)
+        if (error == null) {
+            when (command) {
+                is ChatCommand.SetAgent -> recordRecentAgent(command.agent)
+                is ChatCommand.SwitchAgentWhenIdle -> recordRecentAgent(command.agent)
+                else -> Unit
+            }
+        }
         return error
     }
+
+    /**
+     * Asks the agent to end one activity; returns why it could not, or null.
+     * Sent in the fleet's scope, so leaving the chat while its computer
+     * reconnects does not drop the request.
+     */
+    suspend fun stopActivity(key: PaneKey, callId: String): String? =
+        scope.async { sendChatCommand(key, ChatCommand.StopActivity(callId)) }.await()
 
     suspend fun uploadAndPrompt(key: PaneKey, text: String, images: List<ByteArray>): String? {
         if (DemoData.owns(key.device)) return "Demo mode — pair a real computer to send prompts."
@@ -623,9 +648,12 @@ class FleetController(
         }
     }
 
+    private val readRequests = OrderedRequests(scope)
+
+    /** Marks [panes] read or unread, after any earlier such request to [device] has finished. */
     fun setRead(device: String, panes: List<String>, read: Boolean) {
         if (DemoData.owns(device) || panes.isEmpty()) return
-        scope.launch {
+        readRequests.launch(device) {
             runCatching {
                 val (client, bearer) = sessionFor(device)
                 client.setRead(read, panes, bearer)
@@ -741,6 +769,34 @@ class FleetController(
             val created = client.createWorkspace(req, bearer)
             if (req.opens != "shell") recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
+        }
+    }
+
+    /** What the last workspace was made with, from this phone or another: the New Workspace form opens with it. */
+    fun recentWorkspace(): RecentWorkspace.Made? = RecentWorkspace.latest(
+        repository.recentWorkspace,
+        _state.value.machines.map { it.computer.device to it.home },
+    )
+
+    /**
+     * Keeps what the form was created with, and tells its computer, whose home tells the person's
+     * other phones. One too old to answers 404, and this phone alone remembers.
+     */
+    fun rememberWorkspace(made: RecentWorkspace.Made) {
+        repository.recentWorkspace = made
+        scope.launch {
+            try {
+                val (client, bearer) = sessionFor(made.device)
+                val kept = client.madeWorkspace(made.workspace, bearer)
+                // By the computer's clock, as the other phones read it.
+                if (repository.recentWorkspace == made) {
+                    repository.recentWorkspace = made.copy(workspace = made.workspace.copy(updatedMs = kept.updatedMs))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The workspace was made; only its choices stay on this phone.
+            }
         }
     }
 
@@ -1051,6 +1107,7 @@ class FleetController(
     }
     fun clearCache() {
         repository.clearCache()
+        library.clear()
         _state.update { it.copy(notice = "Cache cleared") }
     }
 

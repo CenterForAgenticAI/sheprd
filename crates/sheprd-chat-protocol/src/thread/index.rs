@@ -20,7 +20,10 @@ use super::{
     file::{MAX_FILE, MAX_LINE, Trimmed},
     page::{HistoryPage, MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_ENTRIES, MAX_HISTORY_PAGE_MEDIA},
 };
-use crate::{Entry, EntryId};
+use crate::{
+    Entry, EntryId, EntryKind,
+    outline::{self, MAX_OUTLINE_SUMMARIES, MAX_OUTLINE_TURNS, OutlineGap, OutlineTurn},
+};
 
 /// Read buffer used for one-time index scans of an existing transcript file.
 const SCAN_BUFFER: usize = 256 * 1024;
@@ -36,6 +39,28 @@ pub(crate) struct Span {
     pub(crate) len: u32,
     pub(crate) text_bytes: u32,
     pub(crate) media_bytes: u32,
+    pub(crate) role: Role,
+}
+
+/// What an entry is to the conversation's outline.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Role {
+    User,
+    Agent,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl Role {
+    pub(crate) fn of(entry: &Entry) -> Self {
+        match entry.kind {
+            EntryKind::User { .. } => Self::User,
+            EntryKind::Agent { .. } => Self::Agent,
+            _ => Self::Other,
+        }
+    }
 }
 
 /// Lightweight line header used during [`Index::scan`] so large tool outputs,
@@ -50,6 +75,13 @@ enum LineMeta {
 #[derive(Deserialize)]
 struct EntryMeta {
     id: EntryId,
+    kind: KindMeta,
+}
+
+#[derive(Deserialize)]
+struct KindMeta {
+    #[serde(rename = "type")]
+    role: Role,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +137,7 @@ impl Index {
                             len,
                             text_bytes: len,
                             media_bytes: 0,
+                            role: entry.kind.role,
                         },
                     );
                 }
@@ -199,6 +232,65 @@ impl Index {
         ))
     }
 
+    /// Every prompt strictly before `before` but those in `exclude`, each
+    /// with the start of its reply, reading only those entries.
+    pub(crate) fn outline_before(
+        &self,
+        path: &Path,
+        before: EntryId,
+        exclude: &BTreeSet<EntryId>,
+    ) -> Result<(Vec<OutlineTurn>, Option<OutlineGap>), Error> {
+        let mut turns: Vec<(Span, Option<Span>)> = Vec::new();
+        // Whether the next reply is the last turn's: the one that came
+        // before any other prompt, even past `before`.
+        let mut unanswered = false;
+        for (&id, &span) in &self.entries {
+            if id >= before && !unanswered {
+                break;
+            }
+            match span.role {
+                Role::User => {
+                    unanswered = id < before && !exclude.contains(&id);
+                    if unanswered {
+                        turns.push((span, None));
+                    }
+                }
+                Role::Agent if unanswered => {
+                    if let Some((_, reply)) = turns.last_mut() {
+                        *reply = Some(span);
+                    }
+                    unanswered = false;
+                }
+                Role::Agent | Role::Other => {}
+            }
+        }
+        // The first prompt stays, so the conversation's start does.
+        let unnamed = turns.len().saturating_sub(MAX_OUTLINE_TURNS);
+        if unnamed > 0 {
+            turns.drain(1..=unnamed);
+        }
+        let mut spans: Vec<Span> = turns
+            .into_iter()
+            .flat_map(|(prompt, reply)| std::iter::once(prompt).chain(reply))
+            .collect();
+        let (entries, _) = read_spans(path, &mut spans)?;
+        let mut turns = outline::turns(&entries);
+        outline::bound_summaries(&mut turns, MAX_OUTLINE_SUMMARIES);
+        let gap = turns
+            .first()
+            .map(|first| OutlineGap {
+                after: first.id,
+                deleted: self
+                    .trimmed
+                    .iter()
+                    .filter(|range| range.from > first.id && range.from < before)
+                    .try_fold(0usize, |sum, range| Some(sum + range.prompts()?)),
+                unnamed,
+            })
+            .filter(|gap| !gap.is_empty());
+        Ok((turns, gap))
+    }
+
     /// Reads only the specific entries named by `ids` via coalesced range reads.
     pub(crate) fn read_entries(&self, path: &Path, ids: &[EntryId]) -> Result<Vec<Entry>, Error> {
         let mut selected: Vec<Span> = ids
@@ -269,7 +361,7 @@ fn merge_trimmed(mut ranges: Vec<Trimmed>, entries: &BTreeMap<EntryId, Span>) ->
     for range in ranges {
         if let Some(last) = merged.last_mut() {
             if range.from <= last.to {
-                last.to = last.to.max(range.to);
+                last.join(range);
                 continue;
             }
             let between = entries
@@ -280,7 +372,7 @@ fn merge_trimmed(mut ranges: Vec<Trimmed>, entries: &BTreeMap<EntryId, Span>) ->
                 .next()
                 .is_some();
             if !between {
-                last.to = last.to.max(range.to);
+                last.join(range);
                 continue;
             }
         }

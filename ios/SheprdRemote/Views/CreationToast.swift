@@ -11,7 +11,7 @@ struct CreationToast: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ForEach(model.creations) { item in
+            ForEach(model.creations.filter { !$0.closed }) { item in
                 CreationCapsule(item: item)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -28,7 +28,7 @@ private struct CreationCapsule: View {
         // A tap closes one that ended; one still running keeps going
         // whether shown or not, so it stays.
         let tap = { if item.outcome != nil { model.dismissCreation(item.id) } }
-        let close = { model.dismissCreation(item.id) }
+        let close = { model.closeCreation(item.id) }
         Group {
             switch item.outcome {
             case nil:

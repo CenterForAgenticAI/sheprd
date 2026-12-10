@@ -8,7 +8,8 @@ use super::{
 };
 use crate::{
     config::{
-        Axis, FONT_SIZE_RANGE, FontFace, MAX_PADDING, Side, SoundConfig, preferences::Preference,
+        Axis, FONT_SIZE_RANGE, FontFace, MAX_PADDING, PiProgram, Side, SoundConfig,
+        preferences::Preference,
     },
     search_input::SearchInput,
 };
@@ -106,7 +107,9 @@ pub(in crate::settings_window) enum DropdownField {
     ToastPosition,
     QuietHours,
     SpeechVoice,
+    SpeechModel,
     RemoteBind,
+    PiProgram,
 }
 
 impl DropdownField {
@@ -118,8 +121,10 @@ impl DropdownField {
             Self::Language => "general-language-control",
             Self::ToastPosition => "notif-position-control",
             Self::SpeechVoice => "voice-choice",
+            Self::SpeechModel => "voice-model-choice",
             Self::QuietHours => "notif-quiet-hours-control",
             Self::RemoteBind => "remote-bind-control",
+            Self::PiProgram => "chat-pi-program-control",
         }
     }
 }
@@ -185,6 +190,10 @@ impl SettingsWindow {
                 self.pick_voice(index, cx);
                 return;
             }
+            DropdownField::SpeechModel => {
+                self.pick_model(index, cx);
+                return;
+            }
             DropdownField::RemoteBind => {
                 self.pick_remote_bind(index, cx);
                 cx.notify();
@@ -218,9 +227,68 @@ impl SettingsWindow {
             DropdownField::ToastPosition => Preference::NotificationPosition(
                 local.and_then(|i| TOAST_POSITIONS.get(i)).map(|(p, _)| *p),
             ),
+            DropdownField::PiProgram => {
+                let Some(program) = PiProgram::ALL.get(index) else {
+                    cx.notify();
+                    return;
+                };
+                // The row can turn off while its list is open — the Pi
+                // agent's switch does — and a disabled picker saves nothing.
+                if !self.chat_pi_program_on(cx) {
+                    cx.notify();
+                    return;
+                }
+                Preference::ChatPiProgram(*program)
+            }
         };
         self.save_preference(edit, cx);
         cx.notify();
+    }
+
+    /// A settings row whose control is a dropdown over `options`, with
+    /// `selected` marked: picking saves through the field's mapping. The
+    /// control needs `enabled` plus the window's ready state; a row with no
+    /// gate of its own passes `true`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn dropdown_row(
+        &self,
+        cx: &mut Context<Self>,
+        field: DropdownField,
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        description: impl Into<SharedString>,
+        options: Vec<SharedString>,
+        selected: usize,
+        enabled: bool,
+    ) -> ui::Row {
+        let current = options.get(selected).cloned().unwrap_or_default();
+        let view = cx.entity().downgrade();
+        let (opener, picker, dismisser) = (view.clone(), view.clone(), view);
+        ui::row(&self.theme, id, title)
+            .description(description)
+            .control(ui::dropdown(
+                &self.theme,
+                field.selector(),
+                current,
+                false,
+                enabled && !self.quitting && self.closing.is_none(),
+                self.dropdown.as_ref().filter(|open| open.field == field),
+                move |window, cx| {
+                    let options = options.clone();
+                    let _ = opener.update(cx, |this, cx| {
+                        this.open_dropdown(field, options, selected, window, cx)
+                    });
+                },
+                move |index, window, cx| {
+                    let _ = picker.update(cx, |this, cx| {
+                        this.pick_dropdown(field, index, cx);
+                        window.focus(&this.focus, cx);
+                    });
+                },
+                move |window, cx| {
+                    let _ = dismisser.update(cx, |this, cx| this.close_dropdown(window, cx));
+                },
+            ))
     }
 
     pub(super) fn begin_number_edit(

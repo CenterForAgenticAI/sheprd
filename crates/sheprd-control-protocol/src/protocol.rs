@@ -61,7 +61,8 @@ pub enum Placement {
 /// 30: `share` (`catalog` and `dispatch` for the macOS share sheet and CLI).
 /// 31: `share` existing-worktree catalog and dispatch targets.
 /// 32: `display` (`list`, `open`, `close`, `screenshot`) for remote host displays and ADB Android devices.
-pub const PROTOCOL_VERSION: u32 = 32;
+/// 33: `work` `space_list` and `space_close` (list and close other kept spaces).
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

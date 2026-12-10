@@ -20,6 +20,7 @@ mod app_icon;
 mod app_rename;
 mod auto_pull;
 mod automations;
+mod aux_window;
 mod avatars;
 mod backdrop;
 mod bell;
@@ -106,6 +107,7 @@ mod keymap;
 #[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod lenient;
+mod library;
 mod link;
 mod link_handlers;
 mod links;

@@ -1,0 +1,69 @@
+import Foundation
+import Testing
+@testable import SheprdRemoteCore
+
+/// The account sheet and the avatar's dot, as Android's
+/// `AccountModelsTests` checks them.
+struct AccountStatusTests {
+    private let online = LinkStatus.online(origin: "http://studio.local:7714")
+
+    @Test func theDotShowsAComputerThatNeedsALookOverOneConnecting() {
+        #expect(AccountLink([]) == nil)
+        #expect(AccountLink([.init(status: online)]) == .connected)
+        #expect(AccountLink([.init(status: online), .init(status: .connecting)]) == .connecting)
+        for trouble: LinkStatus in [.offline(reason: "timed out"), .revoked, .outdated] {
+            #expect(AccountLink([.init(status: .connecting), .init(status: trouble)]) == .attention)
+        }
+        #expect(AccountLink([.init(status: online, needsUpdate: true)]) == .attention)
+    }
+
+    @Test func theDotIsSpokenNotOnlyColored() {
+        #expect(AccountLink.attention.label == "A computer needs a look")
+        #expect(AccountLink.connecting.label == "Connecting to a computer")
+        #expect(AccountLink.connected.label == "All computers connected")
+    }
+
+    @Test func anUnreachableComputerSaysWhyInsteadOfCountingAgents() {
+        let home = Home(computer: "studio", fingerprint: "", connected: true, waiting: 1,
+                        load: Home.Load(cpu: 38, memory: 50), working: 2, workspaces: [])
+        #expect(AccountSummary.computerLine(status: .offline(reason: ""), needsUpdate: false, home: home) == "Offline")
+        #expect(AccountSummary.computerLine(status: .revoked, needsUpdate: false, home: home) == "Unpaired")
+        #expect(AccountSummary.computerLine(status: online, needsUpdate: true, home: home) == "Needs an update")
+        #expect(AccountSummary.computerLine(status: online, needsUpdate: false, home: home) == "1 waiting · 38% CPU")
+        var working = home
+        working.waiting = 0
+        #expect(AccountSummary.computerLine(status: online, needsUpdate: false, home: working) == "2 working · 38% CPU")
+        #expect(AccountSummary.computerLine(status: online, needsUpdate: false, home: nil) == "Idle")
+    }
+
+    @Test func usageListsTheAccountsNearestTheirLimitOneOnTwoComputersOnce() {
+        func reading(_ id: String, _ used: Double) -> ProviderReading {
+            ProviderReading(id: id, name: id, email: "\(id)@example.org",
+                            windows: [UsageWindow(kind: .weekly, label: "Weekly", usedPercent: used)])
+        }
+        let first = ProviderUsage(providers: [reading("codex", 20), reading("claude", 80), ProviderReading(id: "openrouter", name: "OpenRouter")])
+        let second = ProviderUsage(providers: [reading("claude", 80), reading("gemini", 50)])
+        let now = Date(timeIntervalSince1970: 0)
+        #expect(AccountSummary.tightest([first, second], at: now).map(\.reading.id) == ["claude", "gemini"])
+    }
+
+    @Test func twoAccountsOfOneProviderKeepTheirOwnRows() {
+        func reading(_ email: String, _ used: Double) -> ProviderReading {
+            ProviderReading(id: "claude", name: "Claude", email: email,
+                            windows: [UsageWindow(kind: .weekly, label: "Weekly", usedPercent: used)])
+        }
+        let limits = AccountSummary.tightest([ProviderUsage(providers: [reading("a@example.org", 80)]),
+                                              ProviderUsage(providers: [reading("b@example.org", 60)])],
+                                             at: Date(timeIntervalSince1970: 0))
+        #expect(limits.count == 2)
+        #expect(Set(limits.map(\.id)).count == 2)
+    }
+
+    @Test func aPlanLimitSaysWhenItResetsIfItDoes() {
+        let window = UsageWindow(kind: .weekly, label: "Weekly", usedPercent: 62, resetsAtMs: 2 * 3_600_000)
+        let start = Date(timeIntervalSince1970: 0)
+        #expect(AccountSummary.usageLine(window, at: start) == "62% used · resets in 2h 0m")
+        #expect(AccountSummary.usageLine(UsageWindow(kind: .weekly, label: "Weekly", usedPercent: 62), at: start) == "62% used")
+        #expect(AccountSummary.usageLine(window, at: start.addingTimeInterval(3 * 3600)) == "62% used")
+    }
+}

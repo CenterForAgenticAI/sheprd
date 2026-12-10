@@ -5,3 +5,5 @@ chat-pick-tight-resets = { $agent } 사용량 { $percent }%, { $time } 후 초�
 chat-pick-running-out = { $agent } 사용량 { $percent }%, 이 속도면 { $time } 후 소진됩니다
 chat-pick-started-instead = { $agent }(으)로 시작했습니다: { $why }
 chat-pick-suggest = { $why }. { $other }(으)로 바꾸기
+chat-pick-next-prompt = 다음 프롬프트
+chat-pick-next-prompt-hint = 이 턴이 끝나면 다음 프롬프트부터 { $agent }

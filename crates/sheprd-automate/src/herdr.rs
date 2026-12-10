@@ -407,15 +407,23 @@ impl Herdr {
         pane: &str,
         acp_program: &Path,
         harness: &str,
+        agent_args: &[String],
         endpoint: &sheprd_chat_protocol::EndpointId,
     ) -> Result<()> {
         let program = acp_program.to_string_lossy();
-        let line = format!(
+        let mut line = format!(
             " HERDR_ACP_ENDPOINT={} {} {}",
             sheprd_client::shell_quote(endpoint.as_str()),
             sheprd_client::shell_quote(&program),
             sheprd_client::shell_quote(harness),
         );
+        if !agent_args.is_empty() {
+            line.push_str(" --");
+            for arg in agent_args {
+                line.push(' ');
+                line.push_str(&sheprd_client::shell_quote(arg));
+            }
+        }
         self.run_in_pane(pane, &line)
     }
 

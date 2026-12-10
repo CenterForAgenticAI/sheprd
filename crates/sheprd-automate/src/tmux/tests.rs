@@ -10,6 +10,7 @@ fn a_chat_session_carries_its_run_endpoint_and_space_from_the_start() {
     let spawn = chat_spawn(
         Path::new("/w/repo-fix"),
         "claude",
+        &[],
         "nightly-7",
         Some("space-1"),
         Path::new("/bin/sheprd-acp"),
@@ -27,12 +28,18 @@ fn a_chat_session_carries_its_run_endpoint_and_space_from_the_start() {
     let bare = chat_spawn(
         Path::new("/w"),
         "codex",
+        &["-c".to_owned(), "sandbox_mode=\"read-only\"".to_owned()],
         "r",
         Some(""),
         Path::new("acp"),
         &id,
     );
     assert!(!bare.labels.contains_key(SPACE_LABEL));
+    // Agent arguments follow `--`, so `sheprd-acp` hands them to the agent.
+    assert_eq!(
+        bare.argv,
+        ["acp", "codex", "--", "-c", "sandbox_mode=\"read-only\""]
+    );
 }
 
 #[test]
@@ -84,6 +91,7 @@ fn live_session_is_listed_with_its_labels_then_ends() {
         .start_chat_in_dir(
             dir.path(),
             "30",
+            &[],
             "run-1",
             None,
             Path::new("/bin/sleep"),

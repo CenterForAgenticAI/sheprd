@@ -36,6 +36,19 @@ pub fn passes(
     repo: Option<&Path>,
     wanted: Option<&[ItemRef]>,
 ) -> Result<Spaces, Error> {
+    let mut spaces = all(drive, repo, wanted)?;
+    truncate_over_limit(&mut spaces);
+    Ok(spaces)
+}
+
+/// Every open space of `repo` (every open space at all for a personal
+/// script), with no [`MAX_PASSES`] limit: what `on_commit` watches. A run
+/// it starts still goes through one space.
+pub fn open_spaces(drive: &Drive, repo: Option<&Path>) -> Result<Vec<SpaceValues>, Error> {
+    Ok(all(drive, repo, None)?.passes)
+}
+
+fn all(drive: &Drive, repo: Option<&Path>, wanted: Option<&[ItemRef]>) -> Result<Spaces, Error> {
     match drive {
         Drive::Herdr(herdr) => {
             herdr.ensure_server()?;
@@ -80,7 +93,9 @@ fn choose(open: Vec<Workspace>, repo: Option<&Path>, wanted: Option<&[String]>) 
             })
             .collect::<Vec<_>>()
     });
-    choose_refs(open, repo, refs.as_deref())
+    let mut spaces = choose_refs(open, repo, refs.as_deref());
+    truncate_over_limit(&mut spaces);
+    spaces
 }
 
 fn choose_refs(open: Vec<Workspace>, repo: Option<&Path>, wanted: Option<&[ItemRef]>) -> Spaces {
@@ -141,7 +156,6 @@ fn choose_refs(open: Vec<Workspace>, repo: Option<&Path>, wanted: Option<&[ItemR
                 .collect();
         }
     }
-    truncate_over_limit(&mut spaces);
     spaces
 }
 
@@ -181,6 +195,7 @@ pub(crate) fn choose_core_refs(wanted: &[ItemRef]) -> Spaces {
                     branch,
                     repo,
                     keeper: "herdr-core".to_owned(),
+                    ..SpaceValues::default()
                 });
             }
             None => {
@@ -193,7 +208,6 @@ pub(crate) fn choose_core_refs(wanted: &[ItemRef]) -> Spaces {
             }
         }
     }
-    truncate_over_limit(&mut spaces);
     spaces
 }
 
@@ -274,6 +288,7 @@ fn values(workspace: &Workspace) -> SpaceValues {
         path,
         repo,
         keeper: "herdr1".to_owned(),
+        ..SpaceValues::default()
     }
 }
 

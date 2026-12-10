@@ -60,6 +60,7 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
             bundle,
             signature,
             method,
+            level,
         } => {
             let bundle = Bundle::from_bytes(&sync::bytes(&bundle)?)?;
             let joiner_signature = sync::bytes(&signature)?
@@ -84,12 +85,13 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
             // Auth, released, then joins: the two locks never nest.
             let paired = paired(state);
             fleet.joins().admissible(&member, &paired)?;
-            fleet.sign(
-                Body::Admit(Admit {
+            fleet.admit(
+                Admit {
                     bundle,
                     method,
                     joiner_signature,
-                }),
+                },
+                level,
                 now_ms,
             )?;
             fleet.joins().admitted(&member);
@@ -314,6 +316,7 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
         tracing::warn!(%error, "could not forget a fleet this computer left");
     }
     let tunneled = fleet.peers.tunneled(2 * super::spread::REFRESH);
+    let online = fleet.peers.online(fleet.me());
     inner.log.as_ref().map(|log| View {
         hosted: fleet
             .host()
@@ -332,6 +335,11 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
                     .ok()
             })
             .map(|host| host.to_string())
+            .collect(),
+        online: online
+            .iter()
+            .filter(|member| log.state().members.contains_key(member))
+            .map(ToString::to_string)
             .collect(),
         ..View::of(log, &fleet.me(), &suspended)
     })
@@ -352,5 +360,6 @@ fn sign_bundle(
     Ok(Answer::Bundle {
         bundle: sync::text(&bundle.to_bytes()?),
         signature: sync::text(&signature.to_bytes()),
+        level: crate::control::fleet::exchange::LEVEL,
     })
 }

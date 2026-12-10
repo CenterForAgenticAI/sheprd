@@ -227,13 +227,16 @@ async fn fleet_session(
     mut tunnel: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 ) -> Result<()> {
     use crate::control::fleet::removal::{
-        PROOF_LEN, PURPOSE_REMOVAL, PURPOSE_SSH, PURPOSE_SYNC, proves,
+        PROOF_LEN, PURPOSE_FOLLOW, PURPOSE_REMOVAL, PURPOSE_SSH, PURPOSE_SYNC, proves,
     };
     let mut first = [0];
     tokio::io::AsyncReadExt::read_exact(&mut tunnel, &mut first)
         .await
         .map_err(super::Error::Ssh)?;
-    if !matches!(first[0], PURPOSE_REMOVAL | PURPOSE_SSH | PURPOSE_SYNC) {
+    if !matches!(
+        first[0],
+        PURPOSE_REMOVAL | PURPOSE_SSH | PURPOSE_SYNC | PURPOSE_FOLLOW
+    ) {
         // No purpose byte, so no proof: the member's only if an earlier
         // session proved this key for it.
         let proven = fleet
@@ -280,6 +283,10 @@ async fn fleet_session(
         }
         PURPOSE_SYNC => {
             crate::fleet::spread::serve(fleet.clone(), peer.member, &mut tunnel).await;
+            Ok(())
+        }
+        PURPOSE_FOLLOW => {
+            crate::fleet::spread::follow(fleet.clone(), peer.member, &mut tunnel).await;
             Ok(())
         }
         _ if peer.ssh => {

@@ -38,6 +38,8 @@ final class ChatScreenObserver {
     private(set) var activeQuestion: Permission?
     private(set) var auth: AuthPrompt?
     private(set) var workspacePill: WorkspacePill?
+    /// The page of the pull request of the branch the workspace has out.
+    private(set) var branchPullRequest: String?
     private(set) var computer: Computer?
     private(set) var terminal: TerminalItem?
     private(set) var favoriteTarget: FavoriteTarget?
@@ -91,6 +93,7 @@ final class ChatScreenObserver {
 
     private struct Snapshot {
         var workspacePill: WorkspacePill?
+        var branchPullRequest: String?
         var computer: Computer?
         var terminal: TerminalItem?
         var favoriteTarget: FavoriteTarget?
@@ -147,6 +150,7 @@ final class ChatScreenObserver {
             }
             return Snapshot(
                 workspacePill: (item?.workspace ?? term?.workspace).map { WorkspacePill(id: $0.id, label: $0.label) },
+                branchPullRequest: (item?.workspace ?? term?.workspace)?.pullRequest?.url,
                 computer: item?.computer ?? term?.computer,
                 terminal: term,
                 favoriteTarget: favoriteTarget,
@@ -173,6 +177,7 @@ final class ChatScreenObserver {
         }
 
         if workspacePill != snap.workspacePill { workspacePill = snap.workspacePill }
+        if branchPullRequest != snap.branchPullRequest { branchPullRequest = snap.branchPullRequest }
         if computer?.device != snap.computer?.device || computer?.name != snap.computer?.name {
             computer = snap.computer
         }

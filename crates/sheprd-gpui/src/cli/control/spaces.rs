@@ -1,8 +1,8 @@
-//! `space create` and `space closed [list|forget]`.
+//! `space create`, `space list`, `space close`, and `space closed [list|forget]`.
 use super::{Args, CliError, unknown};
 use crate::{
     cli::args::utf8,
-    control::protocol::work::{ClosedFilter, ClosedForget},
+    control::protocol::work::{ClosedFilter, ClosedForget, MAX_CLOSE_SPACES},
 };
 use sheprd_backend::TerminalBackend;
 
@@ -21,6 +21,15 @@ pub enum SpaceCommand {
         backend: Option<TerminalBackend>,
         focus: bool,
     },
+    /// Every space the app keeps on the caller's host, Git or not.
+    List,
+    /// Close spaces the app keeps on the caller's host, ending their
+    /// terminals; never the caller's own, and a busy one only with `force`.
+    Close {
+        ids: Vec<String>,
+        force: bool,
+        dry_run: bool,
+    },
     /// The closed spaces the window's hosts keep.
     ClosedList(ClosedFilter),
     /// Forget closed spaces' reopen entries; never a folder.
@@ -30,13 +39,45 @@ pub enum SpaceCommand {
 pub(super) fn space(args: &mut Args) -> Result<SpaceCommand, CliError> {
     match args.verb() {
         Some(verb) if verb == "create" => create(args),
+        Some(verb) if verb == "list" => Ok(SpaceCommand::List),
+        Some(verb) if verb == "close" => close(args),
         Some(verb) if verb == "closed" => closed(args),
         Some(verb) => Err(unknown("space", verb)),
         None => Err(CliError::MissingArgument {
             command: "space",
-            what: "create|closed",
+            what: "create|list|close|closed",
         }),
     }
+}
+
+fn close(args: &mut Args) -> Result<SpaceCommand, CliError> {
+    // Flags first, so they are never taken for an ID.
+    let force = args.flag("--force");
+    let dry_run = args.flag("--dry-run");
+    let mut ids = Vec::new();
+    while let Some(id) = args.positional() {
+        if ids.len() == MAX_CLOSE_SPACES {
+            return Err(CliError::InvalidValue("ID: at most 128"));
+        }
+        let id = utf8(id)?;
+        if id.is_empty() || id.chars().any(char::is_control) {
+            return Err(CliError::InvalidValue("ID"));
+        }
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err(CliError::MissingArgument {
+            command: "space close",
+            what: "ID...",
+        });
+    }
+    Ok(SpaceCommand::Close {
+        ids,
+        force,
+        dry_run,
+    })
 }
 
 fn create(args: &mut Args) -> Result<SpaceCommand, CliError> {

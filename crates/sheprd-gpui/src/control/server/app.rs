@@ -364,6 +364,12 @@ pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
         }
         UiOp::Tour { chapter } => {
             let chapter = chapter.unwrap_or_default();
+            if !view.config.features.onboarding_tour {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "The welcome tour is turned off: [features] onboarding_tour = false",
+                );
+            }
             if view.hosted {
                 return Response::error(
                     ErrorCode::Unsupported,

@@ -158,9 +158,10 @@ enum Action {
         id: String,
     },
     /// An approved automation matching the active selection or focused item.
+    /// Boxed: the match, with its run input, is far larger than any other.
     Automation {
         machine: crate::automations::Machine,
-        matched: crate::automations::MatchedAutomation,
+        matched: Box<crate::automations::MatchedAutomation>,
     },
 }
 
@@ -261,7 +262,7 @@ impl SheprdWindow {
                     fl!("automations-title"),
                     Action::Automation {
                         machine: machine.clone(),
-                        matched,
+                        matched: Box::new(matched),
                     },
                     None,
                     &keywords,
@@ -365,6 +366,7 @@ pub(super) struct Palette {
     keymap: crate::keymap::Keymap,
     supports_clear: bool,
     supports_edit_scrollback: bool,
+    onboarding_tour: bool,
     /// What the Herdr 2 rows showed when the entries were prepared.
     core_rows: Vec<go_to::CoreRow>,
     /// The herdr-core pane that held the keyboard as the palette opened. It
@@ -653,6 +655,7 @@ impl SheprdWindow {
             keymap: self.keymap().clone(),
             supports_clear: self.live.supports_pane_clear,
             supports_edit_scrollback: self.live.supports_edit_scrollback,
+            onboarding_tour: self.config.features.onboarding_tour,
             core_rows: Vec::new(),
             core_view,
             notes_revision: None,

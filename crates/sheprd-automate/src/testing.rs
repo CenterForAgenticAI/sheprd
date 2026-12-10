@@ -29,6 +29,7 @@ echo "$*" >> '{calls}'
 case "$*" in
   *"--session hung status server"*) sleep 30 ;;
   *"status server"*) echo '{"status":"running","running":true}' ;;
+  *"workspace list"*) echo '{"id":"1","result":{"workspaces":[{"workspace_id":"w1","label":"repo","worktree":{"checkout_path":"{repo}","repo_key":"{repo}/.git"}}]}}' ;;
   *"worktree create"*)
     mkdir -p '{worktree}'
     echo '{"id":"1","result":{"type":"worktree_created","worktree":{"path":"{worktree}","branch":"b"},"root_pane":{"pane_id":"w1p1"}}}' ;;
@@ -54,7 +55,8 @@ impl Fixture {
         let fake = root.join("fake-herdr");
         let script = FAKE
             .replace("{calls}", &calls.to_string_lossy())
-            .replace("{worktree}", &root.join("worktree").to_string_lossy());
+            .replace("{worktree}", &root.join("worktree").to_string_lossy())
+            .replace("{repo}", &root.join("repo").to_string_lossy());
         executable::write(&fake, script, 0o755).unwrap();
         let herdr = Herdr::new(Some(fake), None);
         Self {

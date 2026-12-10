@@ -25,7 +25,7 @@ use std::{
 
 /// What the listed spaces of one answer may take, leaving room for the
 /// rest of the message.
-const REPLY_BUDGET: usize = MAX_MESSAGE - 4096;
+pub(super) const REPLY_BUDGET: usize = MAX_MESSAGE - 4096;
 
 pub(super) enum Ask {
     List(ClosedFilter),
@@ -174,10 +174,10 @@ fn answer(rows: &[Row], ask: Ask, cx: &mut App) -> Response {
 
 /// The leading spaces whose JSON fits `budget` bytes, and how many more were
 /// left out, so a long answer still fits one message.
-pub(super) fn fitting(
-    spaces: impl Iterator<Item = ClosedSpaceInfo>,
+pub(super) fn fitting<T: serde::Serialize>(
+    spaces: impl Iterator<Item = T>,
     budget: usize,
-) -> (Vec<ClosedSpaceInfo>, usize) {
+) -> (Vec<T>, usize) {
     let (mut kept, mut omitted, mut used) = (Vec::new(), 0, 0_usize);
     for space in spaces {
         let size = serde_json::to_vec(&space).map_or(usize::MAX, |json| json.len() + 1);

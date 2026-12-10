@@ -2,6 +2,7 @@
 //! `fan-out`.
 mod checkpoint;
 mod here;
+mod library;
 mod memory;
 mod scripts;
 #[cfg(test)]
@@ -19,6 +20,7 @@ use crate::{
     },
 };
 pub(super) use checkpoint::checkpoint;
+pub(super) use library::library;
 pub(super) use memory::memory;
 use std::fmt::Write as _;
 

@@ -4,6 +4,7 @@ use sheprd_remote_control::control::fleet::{HostView, MemberView};
 fn view() -> View {
     View {
         tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "ab".repeat(32),
         me: "a1".into(),
         members: vec![

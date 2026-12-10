@@ -135,6 +135,10 @@ class RowTextTests {
 
         val idleEmpty = chatItem(status = Home.AgentStatus.IDLE, summary = null)
         assertEquals(ChatDetail(ChatDetailKind.PLAIN, "No messages yet"), RowText.chatDetail(idleEmpty))
+
+        // An action button's preview shows its label, not the directive.
+        val button = chatItem(summary = Home.Summary(lastText = "Ready.\n::button[Install with OTA](https://x.test/ota)"))
+        assertEquals(ChatDetail(ChatDetailKind.PLAIN, "Ready. Install with OTA"), RowText.chatDetail(button))
     }
 
     @Test

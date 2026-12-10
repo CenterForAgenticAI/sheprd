@@ -38,6 +38,7 @@ pub(crate) mod modes;
 pub(crate) mod next_steps;
 #[cfg(feature = "mockup")]
 pub(crate) mod notes;
+mod outline;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;

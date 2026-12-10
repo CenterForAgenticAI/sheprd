@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -18,11 +22,16 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WifiOff
@@ -40,14 +49,25 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.DemoLibrary
+import kotlinx.coroutines.launch
+import org.sheprd.model.AgentSort
 import org.sheprd.model.Home
+import org.sheprd.model.LibraryKind
+import org.sheprd.model.HomeRow
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.chat.NextStepSuggestions
+import org.sheprd.remote.ui.design.AccountButton
+import org.sheprd.remote.ui.design.AccountLink
+import org.sheprd.remote.ui.design.AccountPerson
+import org.sheprd.remote.ui.design.QuickTile
 import org.sheprd.remote.ui.design.AgentIcon
 import org.sheprd.remote.ui.design.AgentIconSize
 import org.sheprd.remote.ui.design.AnswerCard
@@ -55,14 +75,23 @@ import org.sheprd.remote.ui.design.BannerCard
 import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.ComposerBar
+import org.sheprd.remote.ui.design.EdgeIndexStrip
 import org.sheprd.remote.ui.design.EmptyState
+import org.sheprd.remote.ui.design.CompactSwitch
+import org.sheprd.remote.ui.design.FloatingTab
+import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.IconCircleButton
 import org.sheprd.remote.ui.design.InlineUnreadDot
+import org.sheprd.remote.ui.design.LibraryCard
+import org.sheprd.remote.ui.design.LibraryRow
+import org.sheprd.remote.ui.design.LibraryTile
 import org.sheprd.remote.ui.design.Pill
 import org.sheprd.remote.ui.design.PillStyle
 import org.sheprd.remote.ui.design.PullRequestPill
 import org.sheprd.remote.ui.design.RepositoryAvatar
 import org.sheprd.remote.ui.design.SearchField
+import org.sheprd.remote.ui.design.SearchPill
+import org.sheprd.remote.ui.design.SearchPillButton
 import org.sheprd.remote.ui.design.SectionHeader
 import org.sheprd.remote.ui.design.SectionLead
 import org.sheprd.remote.ui.design.SettingsCardItem
@@ -85,6 +114,8 @@ import org.sheprd.remote.ui.design.WorkspaceMark
 import org.sheprd.remote.ui.design.current
 import org.sheprd.remote.ui.design.settingsItemShape
 import org.sheprd.remote.ui.design.settingsPositionFor
+import org.sheprd.remote.ui.home.HomeIndex
+import org.sheprd.remote.ui.home.sectionHeaderKey
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -174,6 +205,10 @@ internal fun ListsPage() {
         SectionHeader("Favorites", count = 3, lead = SectionLead.Glyph(Icons.Rounded.Star, Tokens.Tone.waiting.current), folded = true, onToggle = {})
         SectionHeader("Connection")
     }
+    CatalogSection("Edge index · one for the whole list") {
+        EdgeIndexExample()
+        CatalogCaption("One strip spans every group. Drag along it to jump; the bubble names where the list lands. Shown from 12 agents.")
+    }
     CatalogSection("Grouped rows") {
         var notify by remember { mutableStateOf(true) }
         var choice by remember { mutableIntStateOf(0) }
@@ -187,6 +222,67 @@ internal fun ListsPage() {
                 SettingsChoiceRow(label, selected = choice == i, position = settingsPositionFor(i, 3), onClick = { choice = i })
             }
         }
+    }
+    LibrarySection()
+}
+
+@Composable
+private fun LibrarySection() {
+    val items = remember { DemoLibrary.items() }
+    CatalogSection("Library · tiles, rows, cards") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            LibraryTile(LibraryKind.MEDIA, "612", onClick = {}, modifier = Modifier.weight(1f))
+            LibraryTile(LibraryKind.LINK, null, onClick = {}, modifier = Modifier.weight(1f))
+        }
+        val rows = listOf(LibraryKind.LINK, LibraryKind.FILE, LibraryKind.MOCKUP).map { kind -> items.first { it.kind == kind } } + items.first { it.purged }
+        SettingsExpressiveGroup {
+            rows.forEachIndexed { i, item -> LibraryRow(item, null, "21:58", settingsPositionFor(i, rows.size), onClick = {}) }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+            LibraryCard(items.first { it.kind == LibraryKind.MEDIA }, null, "22:04", onClick = {}, modifier = Modifier.weight(1f))
+            LibraryCard(items.first { it.kind == LibraryKind.MOCKUP }, null, "21:31", onClick = {}, modifier = Modifier.weight(1f))
+        }
+        LibraryCard(items.first(), null, "22:04", onClick = {}, strip = true)
+        CatalogCaption("Without a preview, a tile shows the file's type or the kind's glyph.")
+    }
+}
+
+/** Home's groups in one scrolling list under one strip, shown touched until it is used. */
+@Composable
+private fun EdgeIndexExample() {
+    val sections = remember { AgentSort.organize(AgentSort.PRIORITY, CatalogSamples.demoChats() + CatalogSamples.stateRows(), emptyList()) }
+    val index = remember(sections) { HomeIndex(sections, isFolded = { false }, leading = 0) }
+    var held by remember { mutableStateOf(sections.firstOrNull { it.id == "working" }?.items?.firstOrNull()?.id) }
+    val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxWidth().height(480.dp)) {
+        LazyColumn(state = list, contentPadding = PaddingValues(end = Tokens.Space.xl)) {
+            sections.forEach { section ->
+                item(key = sectionHeaderKey(section)) { SectionHeader(section.title, count = section.items.size) }
+                itemsIndexed(section.items, key = { _, row -> row.id }) { i, row ->
+                    if (row is HomeRow.Chat) {
+                        ChatAgentRow(
+                            item = row.item,
+                            titleLines = 1,
+                            detailLines = 1,
+                            onClick = {},
+                            modifier = Modifier.padding(bottom = Tokens.Space.xxs),
+                            shape = settingsItemShape(settingsPositionFor(i, section.items.size)),
+                        )
+                    }
+                }
+            }
+        }
+        EdgeIndexStrip(
+            parts = index.parts,
+            label = index::labelOf,
+            onJump = { target ->
+                held = null
+                index.itemOf(target)?.let { item -> scope.launch { list.scrollToItem(item) } }
+            },
+            modifier = Modifier.align(Alignment.CenterEnd),
+            held = held,
+        )
     }
 }
 
@@ -212,6 +308,9 @@ internal fun ControlsPage() {
     CatalogSection("Search, filters and segments") {
         var query by remember { mutableStateOf("") }
         SearchField(query, { query = it }, "Workspaces, chats, terminals")
+        SearchPill(query, { query = it }, placeholder = "Search workspaces") {
+            SearchPillButton(onClick = {}) { Icon(Icons.Rounded.SwapVert, contentDescription = "Sort") }
+        }
         var unread by remember { mutableStateOf(true) }
         var studio by remember { mutableStateOf(false) }
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s)) {
@@ -262,6 +361,38 @@ internal fun SurfacesPage() {
         Toast("Creating relay-fix", ToastLead.Progress, detail = "Cloning · 3 s")
         Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})
         Toast("Could not create relay-fix", ToastLead.Glyph(Icons.Rounded.Warning, Tokens.Status.blocked.current), detail = "The branch already exists", actionLabel = "Retry", onAction = {})
+    }
+    CatalogSection("Account button · connected, connecting, needs a look, loading, no GitHub") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
+            AccountLink.entries.forEach { AccountButton(AccountPerson("octocat"), it, onClick = {}) }
+            AccountButton(AccountPerson(login = null), AccountLink.CONNECTED, onClick = {})
+            AccountButton(null, AccountLink.CONNECTED, onClick = {})
+        }
+    }
+    CatalogSection("Quick tiles · toggle on, toggle off, action, unavailable") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            var alerts by remember { mutableStateOf(true) }
+            QuickTile(Icons.Rounded.Notifications, "Push alerts", if (alerts) "On" else "Off", { alerts = !alerts }, Modifier.weight(1f), checked = alerts)
+            QuickTile(Icons.Rounded.Sync, "Live sync", "Off", {}, Modifier.weight(1f), checked = false)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m)) {
+            QuickTile(Icons.Rounded.DoneAll, "Mark all read", "36 unread", {}, Modifier.weight(1f))
+            QuickTile(Icons.Rounded.DoneAll, "Mark all read", "Nothing unread", {}, Modifier.weight(1f), enabled = false)
+        }
+    }
+    CatalogSection("Compact switch") {
+        var list by remember { mutableIntStateOf(0) }
+        CompactSwitch(listOf("PRs", "Issues"), selected = list, onSelect = { list = it })
+    }
+    CatalogSection("Floating tab bar") {
+        var selected by remember { mutableIntStateOf(0) }
+        val icons = listOf("Home" to Icons.Rounded.Home, "Workspaces" to Icons.Rounded.Layers)
+        FloatingTabBar(
+            tabs = icons.mapIndexed { index, (label, icon) ->
+                FloatingTab(label, rememberVectorPainter(icon), selected == index, { selected = index }, count = if (index == 0) 3 else 0)
+            },
+            onAdd = {},
+        )
     }
     CatalogSection("Empty state") {
         EmptyState(Icons.Rounded.ChatBubbleOutline, "No chats yet", "Start an agent on a paired computer and it shows up here.", actionLabel = "New chat", onAction = {})

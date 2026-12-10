@@ -17,6 +17,7 @@ fn view(admitted: usize) -> View {
     members.extend((0..admitted).map(|index| member(format!("m{index:02}"), Some("bad"))));
     View {
         tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "me".into(),
         members,

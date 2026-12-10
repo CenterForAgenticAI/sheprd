@@ -217,6 +217,7 @@ async fn a_computer_in_no_fleet_joins_the_fleet_of_the_desktop_that_invites_it()
             bundle: joining.bundle,
             signature: joining.signature,
             method: Method::Bluetooth,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -446,9 +447,12 @@ async fn a_handover_naming_one_fleet_never_adopts_another() {
     let other = c.view().fleet;
     // a once signed a join for c's fleet, which c admitted, and a never
     // took that log.
-    let Answer::Bundle { bundle, signature } = a.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = a.ask(Ask::Bundle {
         fleet: other.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -456,6 +460,7 @@ async fn a_handover_naming_one_fleet_never_adopts_another() {
             bundle,
             signature,
             method: Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -471,15 +476,19 @@ async fn a_handover_naming_one_fleet_never_adopts_another() {
         "a took a fleet it did not name"
     );
     // The fleet it named, once that admits it, is taken.
-    let Answer::Bundle { bundle, signature } = a.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = a.ask(Ask::Bundle {
         fleet: fleet.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     b.ask(Ask::Admit {
         bundle,
         signature,
         method: Method::Bluetooth,
+        level: crate::control::fleet::exchange::LEVEL,
     });
     let handed = sync::Apply {
         fleet: Some(fleet.clone()),

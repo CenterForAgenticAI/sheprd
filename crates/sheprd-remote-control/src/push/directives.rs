@@ -4,9 +4,11 @@
 //! directive belongs in a notification's text.
 
 use sheprd_chat_protocol::{
+    action_button::{ActionButton, MAX_BUTTONS, button_line},
     directive::{self, Directive, Interaction},
     next_step::{self, next_line},
 };
+use std::borrow::Cow;
 
 /// Block directives that ask for urgent/time-sensitive attention on a phone.
 const URGENT_BLOCKS: &[Interaction] = &[
@@ -28,14 +30,79 @@ pub(crate) fn next_steps(text: &str) -> Vec<String> {
     )
 }
 
-/// `text` without its `::next` lines outside code, for a client that shows
+/// `text` without its `::next` lines outside code, and with each
+/// `::button[label](url)` line as an ordinary link, for a client that shows
 /// the rest as written: the phone web app, and a chat list row's excerpt.
 pub(crate) fn without_next_steps(text: &str) -> String {
     prose(text)
         .filter(|(line, prose)| !(*prose && next_line(line).is_some()))
-        .map(|(line, _)| line)
+        .map(|(line, prose)| match button_line(line).filter(|_| prose) {
+            Some(button) => Cow::Owned(button.markdown()),
+            None => Cow::Borrowed(line),
+        })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A stretch of an agent's reply as the phone web app draws it: Markdown,
+/// or one row of action buttons.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Segment<'a> {
+    Markdown(String),
+    Buttons(Vec<ActionButton<'a>>),
+}
+
+/// [`without_next_steps`], split at its rows of action buttons: consecutive
+/// `::button[label](url)` lines outside code, blank lines between them
+/// allowed, make one row; `openable` says which destinations may be a
+/// button. A button whose destination may not, or one beyond
+/// [`MAX_BUTTONS`], stays in the Markdown as a link.
+pub(crate) fn segments(text: &str, openable: impl Fn(&str) -> bool) -> Vec<Segment<'_>> {
+    let mut out = Vec::new();
+    let mut markdown: Vec<Cow<'_, str>> = Vec::new();
+    let mut row: Vec<ActionButton<'_>> = Vec::new();
+    // Blank lines seen since the row's last button, kept if the row ends.
+    let mut blanks = 0;
+    let mut drawn = 0;
+    for (line, prose) in prose(text) {
+        if prose && next_line(line).is_some() {
+            continue;
+        }
+        let button = button_line(line).filter(|_| prose);
+        if let Some(button) = button
+            && drawn < MAX_BUTTONS
+            && openable(button.url)
+        {
+            if row.is_empty() && !markdown.is_empty() {
+                out.push(Segment::Markdown(markdown.join("\n")));
+                markdown.clear();
+            }
+            drawn += 1;
+            blanks = 0;
+            row.push(button);
+            continue;
+        }
+        if !row.is_empty() && line.trim().is_empty() {
+            blanks += 1;
+            continue;
+        }
+        if !row.is_empty() {
+            out.push(Segment::Buttons(std::mem::take(&mut row)));
+            markdown.extend(std::iter::repeat_n(Cow::Borrowed(""), blanks));
+            blanks = 0;
+        }
+        markdown.push(match button {
+            Some(button) => Cow::Owned(button.markdown()),
+            None => Cow::Borrowed(line),
+        });
+    }
+    if !row.is_empty() {
+        out.push(Segment::Buttons(row));
+    }
+    if markdown.iter().any(|line| !line.trim().is_empty()) {
+        out.push(Segment::Markdown(markdown.join("\n")));
+    }
+    out
 }
 
 /// A code fence: its marker, and how long a run of it opened the fence.
@@ -112,13 +179,17 @@ pub(super) fn wizzes(text: &str) -> bool {
 }
 
 /// `text` without its directive lines, which only mean something drawn; an
-/// interaction block's opening title stays as readable text for push excerpts.
+/// interaction block's opening title and an action button's label stay as
+/// readable text for push excerpts.
 pub(super) fn without_directives(text: &str) -> String {
     let mut bubble = false;
     prose(text)
         .filter_map(|(line, prose)| {
             if !prose {
                 return Some(line);
+            }
+            if let Some(button) = button_line(line) {
+                return Some(button.label);
             }
             if bubble && let Some(end) = directive::bubble_end(line) {
                 bubble = false;

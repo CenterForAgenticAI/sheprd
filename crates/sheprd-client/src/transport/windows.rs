@@ -92,7 +92,8 @@ fn connect(path: &Path) -> io::Result<OwnedHandle> {
         // Keep native codes without recording the user's socket path. The
         // byte-mode connector opens the pipe overlapped, in its read mode.
         tracing::warn!(operation = "pipe_connect", kind = ?error.kind(), raw_os_error = ?error.raw_os_error(), "Windows local transport failed");
-    })?;
+    })
+    .map_err(crate::integrity::explain_denial)?;
     // Owning the handle also keeps `interprocess` from flushing a dropped
     // stream on a thread of its own, which would wait on the peer unbounded.
     Ok(pipe.into())

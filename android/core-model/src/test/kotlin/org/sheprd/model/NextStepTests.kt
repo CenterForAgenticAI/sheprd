@@ -15,6 +15,7 @@ class NextStepTests {
             is AgentMessage.Part.Bubble -> part.blocks.joinToString("\n") { it.toString() }
             is AgentMessage.Part.Interaction -> part.interaction.toString()
             is AgentMessage.Part.Cue -> part.cue.wire
+            is AgentMessage.Part.Buttons -> part.buttons.joinToString("\n") { it.markdown }
         }
     }
 
