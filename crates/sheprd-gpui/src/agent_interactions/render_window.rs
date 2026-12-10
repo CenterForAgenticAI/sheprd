@@ -114,7 +114,7 @@ impl SheprdWindow {
                 format!("Action ready · {}", parsed.title)
             }
             super::EntryModalState::None => {
-                format!("{} · {}", parsed.directive.kind_name(), parsed.title)
+                format!("{} · {}", parsed.directive.name(), parsed.title)
             }
         };
         let pane_owned = pane_id.to_owned();

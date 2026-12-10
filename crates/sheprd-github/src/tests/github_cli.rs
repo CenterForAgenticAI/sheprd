@@ -70,14 +70,73 @@ fn a_cli_failure_is_shown_and_leaves_nothing_to_sign_out() {
 #[test]
 fn a_host_account_never_uses_this_computers_cli() {
     let host = Account::host("0123456789abcdef0123456789abcdef").unwrap();
+    // Until the window names the device's SSH target, there is no CLI of
+    // the device's own to read, and this computer's is never a stand-in.
     let mut auth = Auth::for_account(host);
     auth.cli_available = Some((Instant::now(), true));
     assert!(!auth.github_cli_available());
+    assert!(!auth.github_cli_on_host());
     auth.use_github_cli_with(Store::Keyring, || panic!("must not read the GitHub CLI"));
     assert!(!auth.busy());
     auth.cli_available = None;
     auth.probe_github_cli_with(Instant::now(), || panic!("must not ask the GitHub CLI"));
     assert!(auth.cli_probe.is_none());
+}
+
+#[test]
+fn a_host_account_offers_and_uses_its_devices_cli() {
+    let host = Account::host("0123456789abcdef0123456789abcdef").unwrap();
+    let mut auth = Auth::for_account(host);
+    auth.set_github_cli_host(Some("studio"));
+    assert!(auth.github_cli_on_host());
+    let now = Instant::now();
+    auth.probe_github_cli_with(now, || true);
+    let available = auth
+        .cli_probe
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    auth.cli_available = Some((now, available));
+    assert!(auth.github_cli_available());
+    auth.use_github_cli_with(Store::Keyring, || Ok(Reply::GitHubCli(cli_profile(true))));
+    assert!(auth.busy());
+    finish(&mut auth);
+    auth.poll_with_store(|_| panic!("the worker already saved the marker"));
+    assert!(auth.connected());
+    assert!(auth.github_cli);
+    auth.sign_out();
+    assert!(auth.poll_with_store(|token| {
+        assert!(token.is_none());
+        Ok(())
+    }));
+    finish(&mut auth);
+    auth.poll_with_store(|_| panic!("removal already ran"));
+    let message = auth.message.as_deref().unwrap();
+    assert!(
+        message.starts_with("Stopped using this device's GitHub CLI."),
+        "{message}"
+    );
+}
+
+#[test]
+fn only_a_host_account_takes_a_devices_cli() {
+    for mut auth in [
+        Auth::default(),
+        Auth::for_account(Account::additional("0123456789abcdef0123456789abcdef").unwrap()),
+    ] {
+        auth.set_github_cli_host(Some("studio"));
+        assert!(!auth.github_cli_on_host());
+    }
+    // Another target's answer says nothing about the new one.
+    let host = Account::host("0123456789abcdef0123456789abcdef").unwrap();
+    let mut auth = Auth::for_account(host);
+    auth.set_github_cli_host(Some("studio"));
+    auth.cli_available = Some((Instant::now(), true));
+    auth.set_github_cli_host(Some("studio"));
+    assert!(auth.github_cli_available());
+    auth.set_github_cli_host(Some("other"));
+    assert!(!auth.github_cli_available());
 }
 
 #[test]

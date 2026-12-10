@@ -25,7 +25,7 @@ fn an_additional_account_never_reads_the_environment_or_the_github_cli() {
     let account = Account::additional("0123456789abcdef0123456789abcdef").unwrap();
     // No store and no session choice: nothing to restore, whatever GH_TOKEN says.
     assert!(
-        load_profile(Store::Environment, &account, true)
+        load_profile(Store::Environment, &account, true, None)
             .unwrap()
             .is_none()
     );

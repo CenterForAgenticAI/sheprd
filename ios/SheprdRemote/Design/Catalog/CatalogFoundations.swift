@@ -55,7 +55,7 @@ struct CatalogFoundations: View {
                     ForEach(Self.icons, id: \.0) { name, value in
                         VStack(spacing: Tokens.Space.xs) {
                             Image(systemName: "bell.badge.fill").font(.system(size: value, weight: .semibold))
-                                .frame(width: Tokens.Size.tapTarget, height: Tokens.Size.tapTarget)
+                                .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)
                                 .background(.fill.quaternary, in: .rect(cornerRadius: Tokens.Radius.xs))
                             Text("\(name) \(Int(value))").font(.caption2).foregroundStyle(.secondary)
                         }

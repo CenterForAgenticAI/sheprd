@@ -363,6 +363,13 @@ impl SheprdWindow {
                 self.poll_chat_ci_steps(&pane_id, cx);
             }
         }
+        {
+            let focused = self.focused_chat_pane_id(window, cx);
+            for pane_id in focused.into_iter().chain(self.on_screen_chat_panes(cx)) {
+                self.poll_chat_main_ci(&pane_id, cx);
+            }
+            self.poll_wanted_main_ci(cx);
+        }
         #[cfg(feature = "greptile")]
         if !self.chat_rail_uses_luau() {
             let focused = self.focused_chat_pane_id(window, cx);

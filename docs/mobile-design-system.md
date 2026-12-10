@@ -49,6 +49,15 @@ All values are points on iOS and dp on Android.
 - **Status:** blocked (needs you) red, working amber, done teal, idle green,
   unknown gray. A status is never shown by color alone: it comes with the
   rail, a glyph, or the working orbit.
+- **Fill, ink, and solid:** every status, tone, and repository color comes in
+  three forms. The fill (`Tokens.Status`, `Tokens.Tone`, `repoTint`) draws
+  rails, dots, glyphs, and pill backgrounds, at least 3:1 against every
+  surface. The ink (`Tokens.StatusInk`, `Tokens.ToneInk`, `repoInk`) is the
+  same hue for text, at least 4.5:1, also on its own 15% pill tint. The
+  solid (`Tokens.StatusSolid`, `Tokens.ToneSolid`, `repoSolid`) is the fill
+  under white text, as on a chosen filter or a `RepositoryAvatar` initial.
+  Text in a status or tone color always uses the ink;
+  `just check-mobile-tokens` fails when a color drops below these ratios.
 - **Tone** (pull requests, checks, diffs): attention red, held orange,
   waiting gold, queued brown, ready green, merged purple, other gray, each
   paired with its glyph.
@@ -66,7 +75,9 @@ All values are points on iOS and dp on Android.
 - **Icons:** no glyph is smaller than 13, except the glyph inside a status
   badge (11). Use 16 next to caption text, 20 in rows and buttons, 24 in
   toolbars and navigation. A glyph on a tile is about 0.62 of the tile.
-  Every tap target is at least 44.
+- **Touch targets:** at least 44 pt on iOS (`Tokens.Size.tapTargetIOS`) and
+  48 dp on Android (`Tokens.Size.tapTargetAndroid`), each platform's own
+  minimum, even when the visible control is smaller.
 - **Motion:** quick (0.25 s, chrome and toggles), arrive (0.35 s spring,
   toasts and banners), push (0.22 s), and the working orbit (one turn every
   0.9 s on a shared clock). All of them hold still under Reduce Motion.
@@ -100,7 +111,7 @@ the same change.
 | `AgentIcon` | An agent's tile, small 20, medium 28 (rows), large 40, with an optional `StatusBadge` for blocked, working, or done. |
 | `WorkingOrbit`, `StatusRail`, `WorkspaceMark` | Status: the turning arc, the 3.5 rail at a row's leading edge, the 10 mark beside a workspace. |
 | `Pill` | Tinted (tone at 15%), filled (selected filters), or neutral; PR, tag, and count pills are pills. |
-| `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's initial on its tint. |
+| `UncommittedMark`, `RepositoryAvatar` | The gold pencil tile and a repository's white initial on its solid. |
 | `SectionHeader` | Muted: fold chevron, optional status glyph, title, count. |
 | Settings rows | Navigation, toggle, choice (iOS trailing checkmark, Android leading radio), and info rows, with an icon tile. |
 | Buttons | Prominent (one per view), secondary, quiet, destructive, and `IconCircleButton` (36). Labels are verbs. |
@@ -117,7 +128,10 @@ the same change.
 - Sheets fit short choices to their content and open forms large.
   Destructive confirmations use the system alert, its button naming the act
   ("Forget studio").
-- Every row action reachable by swipe is also in the row's long-press menu.
+- Every row action reachable by swipe or long press is also reachable on
+  screen, such as in the opened chat's menu, and is offered to VoiceOver and
+  TalkBack as an accessibility action. Gestures are shortcuts, never the
+  only way.
 - Feedback follows the [UI feedback rules](engineering-guide.md#ui-feedback):
   something visible within 50 ms, and a step with elapsed time for anything
   longer than a second, usually a `Toast`.
@@ -125,3 +139,83 @@ the same change.
   tap, select, send, success, and stop.
 - A visible change ships with catalog screenshots on both platforms in the
   pull request.
+
+## Platform guidelines
+
+The system follows Apple's
+[Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines)
+on iOS and [Material 3](https://m3.material.io) with Android's
+[accessibility guidance](https://developer.android.com/guide/topics/ui/accessibility/apps)
+on Android. Where a token or rule above differs from a guide, it says so
+here, with the reason. A new screen follows the guides wherever this page is
+silent.
+
+### Followed on both
+
+- **Contrast:** text at least 4.5:1, and icons, rails, and other marks that
+  carry meaning at least 3:1, in light and dark (WCAG AA, which both guides
+  use); see fill, ink, and solid above.
+- **Not by color alone:** status and tone always pair color with a shape or
+  glyph, and keep it under Differentiate Without Color and Color Correction.
+- **Text size:** every role follows Dynamic Type on iOS and font scale on
+  Android, up to 200% and the accessibility sizes, wrapping rather than
+  truncating where it can. Nothing goes below Apple's 11 pt or Android's
+  12 sp for body text. Paddings never scale with the text setting.
+- **Spoken names:** every control has a VoiceOver or TalkBack label naming
+  its purpose ("Send", not "Send button"), unique within a list, and
+  decorative images have none.
+- **Motion:** Reduce Motion and Remove animations stop repeating animations
+  (the orbit holds still) and turn slides into fades.
+- **Haptics:** only the system's own patterns, for their meaning, paired
+  with something visible, and behind the haptics setting.
+- **Buttons:** labels are verbs; a destructive action is never the default
+  button, and its confirmation names the act next to Cancel.
+
+### Platform-specific
+
+| Topic | iOS | Android |
+|---|---|---|
+| Touch target | 44 pt | 48 dp |
+| Icons | SF Symbols, weight matching the text beside them | Material Symbols Rounded, 24 dp standard |
+| Lists | Inset grouped, disclosure chevron to drill in, checkmark for a choice | Grouped cards, radio for a choice |
+| Sheets | System sheet, grabber, Cancel leading and Done trailing | Bottom sheet with a drag handle; full-screen dialog with a close icon for long forms |
+| Wide windows | Sidebar at 600 pt | Navigation rail at 600 dp, never a bottom bar on large screens |
+
+### Deliberate differences
+
+- **Sheprd's own colors** (the tokens) instead of the system palette on iOS
+  and wallpaper colors on Android. Apple prefers system colors and Material
+  offers dynamic color, but both allow a brand palette, and Sheprd needs the
+  same status colors on every device and on the desktop. The contrast rules
+  above take the place of the system colors' built-in guarantees. Wallpaper
+  colors stay available on Android as an opt-in.
+- **An Appearance setting in the app** (System, Light, Dark). Apple
+  discourages app-specific appearance settings; Sheprd keeps it because
+  people run it beside terminals whose theme they pick separately. System is
+  the default.
+- **Toasts on iOS.** Apple has no toast: it puts status in the interface,
+  near what it describes, and avoids views that dismiss on a timer. Sheprd's
+  `Toast` reports work in progress (connecting, creating) and stays until
+  that work ends; anything that needs an action or reports a failure stays
+  until it is acted on or dismissed, never on a timer. On Android it is the
+  counterpart of Material's snackbar: one at a time, at most one action,
+  above the navigation.
+- **Our type scale on Android** is close to Material's but not equal (row
+  titles 16.5 sp against bodyLarge's 16), kept from the shipping app so the
+  two platforms read alike; every size still scales with the font setting.
+- **Our radius scale** (8, 12, 16, 22, 28) is shared by both apps instead of
+  Material's shape scale (4, 8, 12, 16, 28), so a card or pill has the same
+  shape on both.
+
+### Open questions
+
+These differ from a guide and wait for a decision:
+
+- iOS large titles: Apple recommends them; the app uses inline titles.
+- iOS tab bar on pushed screens: Apple says keep it visible except under a
+  modal; the app hides it.
+- Android disclosure chevrons in Settings: Material says lists do not use
+  them.
+- A prominent red button: Apple says a destructive action is never the
+  prominent one. "Allow once" on the needs-you card is prominent and red
+  because the card is red, not because it is destructive.

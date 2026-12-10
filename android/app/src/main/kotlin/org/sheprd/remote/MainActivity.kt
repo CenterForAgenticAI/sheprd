@@ -35,7 +35,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleIntent(intent)
+        // A recreated activity (rotation, appearance) already handled its launch intent.
+        if (savedInstanceState == null) handleIntent(intent)
 
         val app = SheprdApp.from(this)
         setContent {

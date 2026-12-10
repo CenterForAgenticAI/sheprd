@@ -462,7 +462,7 @@ private fun accountNotices(
 }
 
 @Composable
-private fun NoticeCard(text: String, isWarning: Boolean = false) {
+internal fun NoticeCard(text: String, isWarning: Boolean = false) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -572,12 +572,7 @@ private fun ProviderUsageCard(
 private fun UsageWindowBlock(window: UsageWindow, nowMs: Long) {
     val pace = window.pace(nowMs)
     val overusing = window.isOverusing(nowMs)
-    val primary = MaterialTheme.colorScheme.primary
-    val barColor = when (window.severity) {
-        UsageSeverity.CRITICAL -> CriticalRed
-        UsageSeverity.WARNING -> WarningOrange
-        UsageSeverity.NORMAL -> if (overusing) WarningOrange else primary
-    }
+    val barColor = windowBarColor(window, nowMs, MaterialTheme.colorScheme.primary)
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -642,7 +637,7 @@ private fun UsageBalanceBlock(balance: UsageBalance) {
 }
 
 @Composable
-private fun UsageMeterBar(
+internal fun UsageMeterBar(
     fillPercent: Double,
     paceMarkerPercent: Double?,
     fillColor: Color,
@@ -680,6 +675,13 @@ private fun UsageMeterBar(
             )
         }
     }
+}
+
+/** A limit window's meter color: red or orange as it fills, orange while overusing its pace. */
+internal fun windowBarColor(window: UsageWindow, nowMs: Long, normal: Color): Color = when (window.severity) {
+    UsageSeverity.CRITICAL -> CriticalRed
+    UsageSeverity.WARNING -> WarningOrange
+    UsageSeverity.NORMAL -> if (window.isOverusing(nowMs)) WarningOrange else normal
 }
 
 private fun severityColor(severity: UsageSeverity, normal: Color): Color = when (severity) {

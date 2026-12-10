@@ -214,6 +214,7 @@ fn the_shipped_chat_rail_works() {
                 tone: Some("accent".into()),
             }],
             greptile: None,
+            main_ci: None,
             labels: sheprd_mods::ChatLabels {
                 plan: "計画".into(),
                 pull_requests: "プルリクエスト".into(),
@@ -343,5 +344,56 @@ fn the_shipped_chat_rail_renders_greptile_and_security_sections() {
         Some(Node::Button(b))
             if b.id.as_deref() == Some("chat-rail-greptile-refresh")
                 && b.action == sheprd_mods::Action::ChatRefreshGreptile
+    ));
+}
+
+#[test]
+fn the_shipped_chat_rail_leads_with_default_branch_ci() {
+    use sheprd_github::pull_request::{Outcome, branch_fixture};
+    use sheprd_mods::Chat;
+    let sources = crate::mods::chat_rail::bundled_sources().unwrap();
+    let now = SystemTime::now();
+    let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
+    let checks = branch_fixture(
+        "main",
+        &[
+            ("build", Outcome::Passed),
+            ("test", Outcome::Pending),
+            ("lint", Outcome::Failed),
+        ],
+    );
+    let ci = crate::chat::main_ci::mod_view(&checks);
+    // Failures first, then what runs; passed checks stay in the summary.
+    let names: Vec<_> = ci.checks.iter().map(|check| check.name.as_str()).collect();
+    assert_eq!(names, ["lint", "test"]);
+    assert_eq!(ci.tone, "danger");
+    let state = State {
+        chat: Some(Chat {
+            pane: "w1:p2".into(),
+            main_ci: Some(ci),
+            ..Chat::default()
+        }),
+        ..State::default()
+    };
+    let Some(Node::Column(root)) = module.view(&state, now).unwrap() else {
+        panic!("expected root column");
+    };
+    let Node::Column(section) = &root.children[0] else {
+        panic!("expected the CI section first");
+    };
+    let Node::Row(header) = &section.children[0] else {
+        panic!("expected the CI header");
+    };
+    assert_eq!(header.id.as_deref(), Some("chat-rail-section-main-ci"));
+    let Node::Column(body) = &section.children[1] else {
+        panic!("expected the CI body");
+    };
+    // The commit row and the two checks that need a look.
+    assert_eq!(body.children.len(), 3);
+    assert!(matches!(
+        &body.children[0],
+        Node::Row(row) if row.action == Some(sheprd_mods::Action::OpenUrl(
+            "https://github.com/acme/app/actions?query=branch%3Amain".into()
+        ))
     ));
 }

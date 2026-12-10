@@ -344,6 +344,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
     /// The Usage section's Machines page, read while the section shows.
     pub(crate) machines: crate::usage::machines::Prepared,
+    /// Default-branch CI for local chats working on that branch.
+    pub(crate) main_ci: crate::chat::main_ci::MainCi,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -537,6 +539,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) update_preview: Option<updater::State>,
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
+    pub(crate) usage_activity: crate::usage::activity::Activity,
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
@@ -836,6 +839,9 @@ impl SheprdWindow {
             self.discard_composition(cx);
         }
         self.poll_github(window, cx);
+        if self.apply_reported_pull_requests(cx) {
+            cx.notify();
+        }
         if self.poll_gitlab_avatars() {
             cx.notify();
         }
@@ -867,6 +873,9 @@ impl SheprdWindow {
         self.publish_remote_usage(cx);
         if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
             self.poll_machines(false);
+            if self.usage_activity_shown() {
+                self.poll_usage_activity(cx);
+            }
         }
         self.poll_devices_overview(cx);
         self.poll_demo_journal(cx);
