@@ -8,11 +8,18 @@
 //! denies its panes without asking. A record of who started which daemon lets
 //! a later instance tell the user why, and that restarting the daemon fixes it.
 
-use std::{collections::HashMap, fs, io, path::Path};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// The file under the app's state directory.
 const FILE: &str = "daemon-starters";
+/// Held while a run reads, updates, and replaces `FILE`.
+const LOCK: &str = "daemon-starters.lock";
 /// Daemons remembered at once; more than one only with several sessions.
 const LIMIT: usize = 16;
 
@@ -37,23 +44,42 @@ pub(super) fn record(pid: u32) {
         return;
     };
     let me = std::process::id();
-    let mut records = read(&dir);
-    let mut pids: Vec<u32> = records
-        .iter()
-        .map(|record| record.daemon.pid)
-        .chain([pid, me])
-        .collect();
-    pids.sort_unstable();
-    pids.dedup();
-    let table = start_times(&pids);
-    let (Some(daemon), Some(starter)) = (process(&table, pid), process(&table, me)) else {
-        return;
-    };
-    records = recorded(records, Record { daemon, starter }, |process| {
-        alive(&table, process)
+    let result = update(&dir, |records| {
+        let mut pids: Vec<u32> = records
+            .iter()
+            .map(|record| record.daemon.pid)
+            .chain([pid, me])
+            .collect();
+        pids.sort_unstable();
+        pids.dedup();
+        let table = start_times(&pids);
+        let (Some(daemon), Some(starter)) = (process(&table, pid), process(&table, me)) else {
+            return None;
+        };
+        Some(recorded(records, Record { daemon, starter }, |process| {
+            alive(&table, process)
+        }))
     });
-    if let Err(error) = write(&dir, &records) {
+    if let Err(error) = result {
         tracing::debug!(%error, "Could not record which app started the daemon");
+    }
+}
+
+/// Replaces the records in `dir` with what `change` makes of them, if
+/// anything. Windows of this and other app runs can start daemons at once,
+/// so the whole step holds a lock, or one would drop the other's record.
+fn update(dir: &Path, change: impl FnOnce(Vec<Record>) -> Option<Vec<Record>>) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(LOCK))?;
+    // Released when `lock` closes, also if this run dies holding it.
+    lock.lock()?;
+    match change(read(dir)) {
+        Some(records) => write(dir, &records),
+        None => Ok(()),
     }
 }
 
@@ -145,11 +171,14 @@ fn read(dir: &Path) -> Vec<Record> {
 }
 
 fn write(dir: &Path, records: &[Record]) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let path = dir.join(FILE);
-    let temporary = dir.join(format!("{FILE}.{}", std::process::id()));
+    // Unique per write, so no two writers ever share a temporary file.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let write = WRITES.fetch_add(1, Ordering::Relaxed);
+    let temporary = dir.join(format!("{FILE}.{}.{write}.tmp", std::process::id()));
     fs::write(&temporary, format(records))?;
-    fs::rename(&temporary, &path)
+    fs::rename(&temporary, dir.join(FILE)).inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })
 }
 
 /// When each of `pids` that is running started.

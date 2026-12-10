@@ -29,7 +29,7 @@ fn every_warning_is_a_message_under_en_xa() {
 
 #[cfg(target_os = "macos")]
 fn privacy_access() -> Option<LocalPeerWarning> {
-    Some(LocalPeerWarning::privacy_access())
+    Some(LocalPeerWarning::privacy_access(Some("work")))
 }
 
 #[cfg(not(target_os = "macos"))]

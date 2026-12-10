@@ -73,7 +73,7 @@ pub fn connect(
     )?;
     let local = local_peer(&stream, target, &socket);
     #[cfg(target_os = "macos")]
-    let local = privacy_access(&stream, local, started);
+    let local = privacy_access(&stream, target, local, started);
     #[cfg(not(target_os = "macos"))]
     let _ = started;
     Ok((stream, local))
@@ -84,7 +84,12 @@ pub fn connect(
 /// responsible for every pane, and once it is gone denies them the privacy
 /// access granted to the app, without asking.
 #[cfg(target_os = "macos")]
-fn privacy_access(stream: &Stream, local: LocalPeer, started: bool) -> LocalPeer {
+fn privacy_access(
+    stream: &Stream,
+    target: &ConnectTarget,
+    local: LocalPeer,
+    started: bool,
+) -> LocalPeer {
     let Some(pid) = peer_pid(stream) else {
         return local;
     };
@@ -95,7 +100,11 @@ fn privacy_access(stream: &Stream, local: LocalPeer, started: bool) -> LocalPeer
     match local {
         LocalPeer::Trusted if starter::orphaned(pid) => {
             tracing::info!("Daemon was started by an app instance that has quit");
-            LocalPeer::Orphaned(LocalPeerWarning::privacy_access())
+            let session = match target {
+                ConnectTarget::Session { name, .. } => Some(name.as_str()),
+                _ => None,
+            };
+            LocalPeer::Orphaned(LocalPeerWarning::privacy_access(session))
         }
         local => local,
     }

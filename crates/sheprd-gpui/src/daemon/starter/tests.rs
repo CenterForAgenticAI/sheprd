@@ -78,6 +78,40 @@ fn record_and_check_against_the_state_directory() {
     assert!(read(&dir.path().join("missing")).is_empty());
 }
 
+/// Windows starting daemons at once each keep their record (Greptile, #2155).
+#[test]
+fn concurrent_records_are_all_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let starter = process(9_999, 1);
+    let writers: Vec<_> = (0..8u32)
+        .map(|n| {
+            let dir = dir.path().to_owned();
+            std::thread::spawn(move || {
+                let new = record(process(100 + n, 1), starter);
+                update(&dir, |records| {
+                    // Widen the window between reading and writing.
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    Some(recorded(records, new, |_| true))
+                })
+                .unwrap();
+            })
+        })
+        .collect();
+    for writer in writers {
+        writer.join().unwrap();
+    }
+    let mut pids: Vec<u32> = read(dir.path()).iter().map(|r| r.daemon.pid).collect();
+    pids.sort_unstable();
+    assert_eq!(pids, (100..108).collect::<Vec<_>>());
+    // No temporary file is left behind.
+    let leftovers = fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
 /// The running test process is found with its own start time, so a real
 /// table tells a live starter from a reused pid.
 #[test]

@@ -16,8 +16,9 @@ enum Kind {
     },
     /// The daemon's starter quit, so macOS no longer applies the app's
     /// privacy access to its panes (#1251).
+    /// `session` is the named local session, `None` for the default one.
     #[cfg(target_os = "macos")]
-    PrivacyAccess,
+    PrivacyAccess { session: Option<String> },
 }
 
 impl LocalPeerWarning {
@@ -25,10 +26,13 @@ impl LocalPeerWarning {
         Self(Kind::Endpoint { reason, socket })
     }
 
-    /// The local daemon was started by an instance of this app that has quit.
+    /// The local daemon of `session` (`None` for the default one) was
+    /// started by an instance of this app that has quit.
     #[cfg(target_os = "macos")]
-    pub(crate) fn privacy_access() -> Self {
-        Self(Kind::PrivacyAccess)
+    pub(crate) fn privacy_access(session: Option<&str>) -> Self {
+        Self(Kind::PrivacyAccess {
+            session: session.map(str::to_owned),
+        })
     }
 
     pub(crate) fn notice(&self, now: std::time::Instant) -> crate::notifications::Notice {
@@ -38,9 +42,9 @@ impl LocalPeerWarning {
                 (fl!("daemon-warning-title"), endpoint_body(*reason, socket))
             }
             #[cfg(target_os = "macos")]
-            Kind::PrivacyAccess => (
+            Kind::PrivacyAccess { session } => (
                 fl!("daemon-warning-privacy-title"),
-                fl!("daemon-warning-privacy-body"),
+                privacy_body(session.as_deref()),
             ),
         };
         crate::notifications::Notice::local_feedback_multiline(
@@ -68,7 +72,7 @@ impl LocalPeerWarning {
         match &self.0 {
             Kind::Endpoint { reason, socket } => endpoint_body(*reason, socket),
             #[cfg(target_os = "macos")]
-            Kind::PrivacyAccess => fl!("daemon-warning-privacy-body"),
+            Kind::PrivacyAccess { session } => privacy_body(session.as_deref()),
         }
     }
 }
@@ -80,11 +84,7 @@ fn endpoint_body(reason: UntrustedEndpoint, socket: &std::path::Path) -> String 
         _ => socket,
     };
     // Do not turn a lossy, sanitized, or truncated path into a command.
-    let quoted = path
-        .to_str()
-        .filter(|path| path.len() <= 200 && !path.chars().any(crate::notifications::unsafe_char))
-        .map(sheprd_client::shell_quote)
-        .filter(|quoted| quoted.len() <= 200);
+    let quoted = path.to_str().and_then(safe_quote);
     let command = if quoted.is_some() { "yes" } else { "no" };
     let advice = match reason {
         DirectoryPermissions => fl!("daemon-warning-directory-permissions", command = command),
@@ -103,6 +103,33 @@ fn endpoint_body(reason: UntrustedEndpoint, socket: &std::path::Path) -> String 
         (Some(mode), Some(path)) => format!("{advice}\nchmod -- {mode} {path}"),
         _ => advice,
     }
+}
+
+/// How to stop the server of `session` (`None` for the default one). The
+/// command always names its session: a bare `herdr server stop` stops the
+/// default session's server from an outside terminal, or the pane's own from
+/// a pane, either of which can end unrelated panes and leave this one running.
+#[cfg(target_os = "macos")]
+fn privacy_body(session: Option<&str>) -> String {
+    // Herdr's name for the session `--session` omitted.
+    let name = session.unwrap_or("default");
+    let command = safe_quote(name).map(|name| format!("herdr --session {name} server stop"));
+    let shown = if command.is_some() { "yes" } else { "no" };
+    let advice = fl!("daemon-warning-privacy-body", command = shown);
+    // The command is the shell's, the same in every language.
+    match command {
+        Some(command) => format!("{advice}\n{command}"),
+        None => advice,
+    }
+}
+
+/// `text` quoted for a shell, unless it is too long or holds characters a
+/// notice would sanitize, so a shown command always runs as displayed.
+fn safe_quote(text: &str) -> Option<String> {
+    Some(text)
+        .filter(|text| text.len() <= 200 && !text.chars().any(crate::notifications::unsafe_char))
+        .map(sheprd_client::shell_quote)
+        .filter(|quoted| quoted.len() <= 200)
 }
 
 #[cfg(test)]
