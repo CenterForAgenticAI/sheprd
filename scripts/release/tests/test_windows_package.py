@@ -165,6 +165,12 @@ class InstallerTests(unittest.TestCase):
         # A failed install puts the core back and reopens the app it closed.
         recover = body("procedure DeinitializeSetup(")
         self.assertIn("RenameFile(MovedCore, CorePath)", recover)
+        # and starts the helpers it stopped, which [Run] only does on success.
+        self.assertIn('if EndedRemoteControl then', recover)
+        self.assertIn('/Run /TN "{#RemoteControlTask}"', recover)
+        self.assertIn('if EndedNotify then', recover)
+        self.assertIn('/Run /TN "{#NotifyTask}"', recover)
+        self.assertIn("if StoppedAutomate and", recover)
         self.assertIn("RelaunchRequested()", recover)
         self.assertIn("Installed := True;", body("procedure CurStepChanged("))
 

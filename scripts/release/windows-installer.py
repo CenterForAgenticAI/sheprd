@@ -298,8 +298,13 @@ def smoke(installer, signed=False):
             legacy_launcher = app / "herdr-gpui-launcher.exe"
             enable_startup(legacy_launcher)
             cores = start_core(app, env)
+            check_terminal_answers(app, env, start_terminal(app, env, "before-update"))
             check_update_relaunches(installer, app, env)
             check_core_kept(app, cores)
+            # The terminal the core held through the update still runs, and
+            # the core moved aside still starts new ones.
+            check_terminal_answers(app, env, "before-update")
+            check_terminal_answers(app, env, start_terminal(app, env, "after-update"))
             check_automate_restarted(app, daemon)
             check_startup_preserved(legacy_launcher)
         finally:
@@ -307,6 +312,8 @@ def smoke(installer, signed=False):
             # without Herdr 1 installed. Setup and the uninstaller never stop
             # a core, whose terminals outlive the app; this scratch install's
             # cores are the test's own, so it ends them before uninstalling.
+            subprocess.run([str(app / "herdr-core.exe"), "server", "stop"], capture_output=True,
+                           timeout=120, env=env)
             stop_processes_at(app / "herdr-core.exe")
             for pid in cores:
                 subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=60)
@@ -421,6 +428,30 @@ def check_core_kept(app, before):
         raise ValueError(f"The update ended the running herdr-core: {before}, now {still}")
     if not (app / "herdr-core.exe").is_file() or not list(app.glob("herdr-core-*.old")):
         raise ValueError("Setup did not move the running herdr-core.exe aside and install a new one")
+
+
+def start_terminal(app, env, name):
+    """Start a cmd.exe terminal in the running core, and return its name."""
+    subprocess.run([str(app / "herdr-core.exe"), "run", "--bg", "--no-parent", "--name", name,
+                    "--json", "cmd.exe", "/Q", "/K"], capture_output=True, check=True,
+                   timeout=120, env=env)
+    return name
+
+
+def check_terminal_answers(app, env, name):
+    """Type a command into the terminal and require its output on screen.
+    The typed line holds the marker in two halves, so only the echo joins them."""
+    core = str(app / "herdr-core.exe")
+    head, tail = "answered", f"-{name}-{time.monotonic_ns()}"
+    marker = head + tail
+    subprocess.run([core, "send", name, f"set A={head}& set B={tail}& echo %A%%B%"], capture_output=True,
+                   check=True, timeout=120, env=env)
+    deadline = time.monotonic() + 60
+    while marker not in (screen := subprocess.run([core, "read", name], capture_output=True, text=True,
+                                                  timeout=120, env=env).stdout):
+        if time.monotonic() > deadline:
+            raise ValueError(f"herdr-core terminal {name} did not answer:\n{screen}")
+        time.sleep(1)
 
 
 def all_process_ids():

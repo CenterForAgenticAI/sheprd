@@ -507,7 +507,9 @@ begin
 end;
 
 { A failed or cancelled install rolls back its own files, but not the core
-  moved aside, so put that back. The in-app updater quit for this install:
+  moved aside or the helpers PrepareToInstall stopped, which [Run] only
+  starts after a successful install, so put the core back and start the
+  helpers again on the old copies. The in-app updater quit for this install:
   start the app again either way rather than leave it closed. }
 procedure DeinitializeSetup();
 var
@@ -520,6 +522,12 @@ begin
     CorePath := ExpandConstant('{app}\{#Core}');
     if (MovedCore <> '') and not FileExists(CorePath) and RenameFile(MovedCore, CorePath) then
       Log('Restored ' + CorePath);
+    if EndedRemoteControl then
+      Exec(ExpandConstant('{sys}\schtasks.exe'), '/Run /TN "{#RemoteControlTask}"', '', SW_HIDE, ewNoWait, Code);
+    if EndedNotify then
+      Exec(ExpandConstant('{sys}\schtasks.exe'), '/Run /TN "{#NotifyTask}"', '', SW_HIDE, ewNoWait, Code);
+    if StoppedAutomate and FileExists(ExpandConstant('{app}\{#Automate}')) then
+      Exec(ExpandConstant('{app}\{#Automate}'), 'start', ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code);
     if RelaunchRequested() and FileExists(ExpandConstant('{app}\{#Launcher}')) then
       Exec(ExpandConstant('{app}\{#Launcher}'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, Code);
   except
