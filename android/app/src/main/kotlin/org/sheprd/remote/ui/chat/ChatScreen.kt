@@ -702,6 +702,21 @@ fun ChatScreen(
                         action = composerAction(answering = transcript?.answering == true, empty = composerEmpty),
                         canSend = !sending && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        shortcuts = remember(settings.shortcuts) { settings.shortcuts.usable() },
+                        onUseShortcut = { shortcut ->
+                            scope.launch {
+                                fleet.repository.updateSettings { s ->
+                                    s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
+                                }
+                            }
+                            // Sent at once into an empty composer; otherwise added, so typed words and photos go with it.
+                            if (draft.isEmpty() && pickedImages.isEmpty()) {
+                                submit(shortcut.expansion, emptyList()) { draft = "" }
+                            } else {
+                                draft = shortcut.appendedTo(draft)
+                                composerFocus.requestFocus()
+                            }
+                        },
                         onClearImages = { pickedImages = emptyList() },
                         onSend = {
                             submit(draft.trim(), pickedImages) {
