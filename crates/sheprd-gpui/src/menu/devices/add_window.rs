@@ -31,6 +31,36 @@ pub(crate) fn key_bindings() -> [KeyBinding; 3] {
 /// The smallest the window can be made: the compact rail beside a form.
 const MIN_SIZE: (f32, f32) = (420., 360.);
 
+/// The main window whose forms the Add Device window shows, so another main
+/// window brings that one forward rather than opening a second with its own
+/// draft. Set while the window is open.
+#[derive(Default)]
+struct OpenAddDevice(Option<Owner>);
+impl Global for OpenAddDevice {}
+
+/// A main window's view and the window it draws in, to act there from
+/// another main window.
+#[derive(Clone)]
+pub(in crate::menu) struct Owner {
+    view: WeakEntity<SheprdWindow>,
+    window: AnyWindowHandle,
+}
+
+impl Owner {
+    /// Runs `act` in the owner's own window, once the current update is done.
+    pub(in crate::menu) fn defer(
+        self,
+        cx: &mut App,
+        act: impl FnOnce(&mut SheprdWindow, &mut Window, &mut Context<SheprdWindow>) + 'static,
+    ) {
+        cx.defer(move |cx| {
+            let _ = self.window.update(cx, |_, window, cx| {
+                self.view.update(cx, |view, cx| act(view, window, cx))
+            });
+        });
+    }
+}
+
 /// What Add Device holds while its window is open. Each source keeps its
 /// own form, so switching between them loses nothing; closing the window
 /// drops them all, which cancels their checks and scans.
@@ -111,6 +141,26 @@ impl SheprdWindow {
         self.menu.add.page
     }
 
+    /// Another main window's open Add Device, which this one brings forward
+    /// rather than starting a second.
+    pub(in crate::menu) fn add_device_elsewhere(&self, cx: &Context<Self>) -> Option<Owner> {
+        let owner = cx.try_global::<OpenAddDevice>()?.0.clone()?;
+        let view = owner.view.upgrade()?;
+        (view.entity_id() != cx.entity_id() && view.read(cx).menu.add.page.is_some())
+            .then_some(owner)
+    }
+
+    /// Forgets the app-wide record of this view's Add Device window.
+    fn forget_add_device_owner(&self, cx: &mut Context<Self>) {
+        let mine = cx
+            .try_global::<OpenAddDevice>()
+            .and_then(|open| open.0.as_ref())
+            .is_some_and(|owner| owner.view.entity_id() == cx.entity_id());
+        if mine {
+            cx.set_global(OpenAddDevice(None));
+        }
+    }
+
     /// Whether the Add Device window shows `page`.
     pub(in crate::menu) fn add_device_shows(&self, page: Page) -> bool {
         self.menu.add.page == Some(page)
@@ -130,6 +180,10 @@ impl SheprdWindow {
             if self.menu.page.is_some() {
                 self.dismiss_menu(window, cx);
             }
+            cx.set_global(OpenAddDevice(Some(Owner {
+                view: cx.entity().downgrade(),
+                window: window.window_handle(),
+            })));
             let owner = cx.entity().downgrade();
             // Opening a window while this one updates: once the update is done.
             cx.defer(move |cx| open(owner, cx));
@@ -144,6 +198,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(owner) = self.add_device_elsewhere(cx) {
+            if self.menu.page.is_some() {
+                self.dismiss_menu(window, cx);
+            }
+            owner.defer(cx, |view, window, cx| view.reopen_add_device(window, cx));
+            return;
+        }
         match self.menu.add.page {
             Some(page) => self.show_add_device(page, window, cx),
             None => self.open_add_device(window, cx),
@@ -200,6 +261,7 @@ impl SheprdWindow {
     pub(in crate::menu) fn close_add_device(&mut self, cx: &mut Context<Self>) {
         let handle = self.menu.add.window.take();
         self.menu.add.clear();
+        self.forget_add_device_owner(cx);
         if let Some(handle) = handle {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, _| window.remove_window());
@@ -218,6 +280,7 @@ impl SheprdWindow {
         {
             self.menu.add.window = None;
             self.menu.add.clear();
+            self.forget_add_device_owner(cx);
             cx.notify();
         }
     }
@@ -232,9 +295,18 @@ impl SheprdWindow {
         let Some(page) = self.menu.add.page else {
             return;
         };
-        if self.add_device_rail_key(event, window, cx) {
+        if self.add_device_rail_key(event, window, cx)
+            || self.add_device_confirm_key(event, window, cx)
+        {
             cx.stop_propagation();
             window.prevent_default();
+            return;
+        }
+        // The focused confirmation button owns activation, on release.
+        if self.menu.add.confirm_focus.is_focused(window)
+            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+        {
+            cx.stop_propagation();
             return;
         }
         match page {
@@ -257,6 +329,31 @@ impl SheprdWindow {
             }
             _ => {}
         }
+    }
+
+    /// The keys the main window's dialogs guard their confirmations with: a
+    /// held or modified Enter confirms nothing, as it may have been pressed
+    /// for the step before, and F6 moves to the confirmation button. Whether
+    /// the key was used.
+    fn add_device_confirm_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = event.keystroke.key.as_str();
+        let plain = event.keystroke.modifiers == Modifiers::default();
+        if key == "enter" && (event.is_held || !plain) {
+            return true;
+        }
+        let confirm = &self.menu.add.confirm_focus;
+        if key == "f6" && plain && self.menu.add.focus.contains(confirm, window) {
+            if !event.is_held {
+                window.focus(confirm, cx);
+            }
+            return true;
+        }
+        false
     }
 
     /// The source the window shows, filling it.
@@ -350,15 +447,18 @@ impl AddDeviceWindow {
     /// Focuses what the forms asked for, or the window itself when nothing
     /// in it has the keys.
     fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(focus) = self.owner.upgrade().map(|owner| {
-            owner.update(cx, |view, _| {
-                view.menu
-                    .add
-                    .pending_focus
-                    .take()
-                    .unwrap_or_else(|| view.menu.add.focus.clone())
-            })
-        }) else {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let (pending, root) = owner.update(cx, |view, _| {
+            (
+                view.menu.add.pending_focus.take(),
+                view.menu.add.focus.clone(),
+            )
+        });
+        // Brought forward with nothing asked for: the field being edited
+        // keeps the keys, and only a window holding none gets its own.
+        let Some(focus) = pending.or_else(|| window.focused(cx).is_none().then_some(root)) else {
             return;
         };
         if !focus.is_focused(window) {
@@ -453,6 +553,9 @@ pub(crate) fn test_window(
     window
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod keys_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;

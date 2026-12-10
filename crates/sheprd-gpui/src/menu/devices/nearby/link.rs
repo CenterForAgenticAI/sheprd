@@ -37,6 +37,17 @@ impl SheprdWindow {
         if self.device_setup_unavailable().is_some() {
             return false;
         }
+        // Another main window's Add Device takes the link: one draft.
+        if let Some(owner) = self.add_device_elsewhere(cx) {
+            if self.menu.page.is_some() {
+                self.dismiss_menu(window, cx);
+            }
+            let link = link.to_owned();
+            owner.defer(cx, move |view, window, cx| {
+                view.open_pairing_link(&link, window, cx);
+            });
+            return true;
+        }
         if self.menu.add.page.is_none() {
             self.open_device_setup(window, cx);
         }
