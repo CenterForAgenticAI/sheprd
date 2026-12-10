@@ -1,0 +1,122 @@
+package org.sheprd.remote.data
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.sheprd.model.CreationAccepted
+import org.sheprd.model.CreationStatus
+import org.sheprd.model.Created
+import org.sheprd.model.NewWorkspaceRequest
+import org.sheprd.remote.net.RemoteStatusException
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CreationTrackerTests {
+    private val request = NewWorkspaceRequest(cwd = "/Users/me/code/relay", branch = "fix/relay", agent = "claude")
+
+    private fun TestScope.tracker(
+        accept: () -> CreationAccepted = { CreationAccepted("c1", "checking_out") },
+        statuses: ArrayDeque<() -> CreationStatus>,
+    ) = CreationTracker(
+        scope = backgroundScope,
+        begin = { _, _ -> accept() },
+        poll = { _, _ -> statuses.removeFirst()() },
+        pollMs = 500L,
+        maxMisses = 2,
+        readyForMs = 1_000L,
+        now = { testScheduler.currentTime },
+    )
+
+    @Test
+    fun `accepted creation follows each step until ready`() = runTest {
+        val statuses = ArrayDeque<() -> CreationStatus>(
+            listOf(
+                { CreationStatus("starting_chat") },
+                { CreationStatus("done", created = Created(workspace = "w1", pane = "p1", prompted = true)) },
+            ),
+        )
+        val tracker = tracker(statuses = statuses)
+        assertTrue(tracker.start("mac", request, origin = "HOME:null"))
+        val first = tracker.items.value.single()
+        assertEquals("fix/relay", first.name)
+        assertEquals("checking_out", first.step)
+        assertEquals("Git is checking out files", CreationTracker.describe(first))
+
+        advanceTimeBy(501L)
+        assertEquals("starting_chat", tracker.items.value.single().step)
+        advanceTimeBy(500L)
+        val ready = tracker.items.value.single().outcome as CreationOutcome.Ready
+        assertEquals("p1", ready.created.pane)
+        assertFalse(tracker.items.value.single().offered)
+    }
+
+    @Test
+    fun `offered workspace leaves after a while`() = runTest {
+        val statuses = ArrayDeque<() -> CreationStatus>(
+            listOf({ CreationStatus("done", created = Created(pane = "p1")) }),
+        )
+        val tracker = tracker(statuses = statuses)
+        tracker.start("mac", request, origin = "x")
+        advanceTimeBy(501L)
+        val item = tracker.items.value.single()
+        tracker.offer(item.id, Created(pane = "p1"))
+        assertTrue(tracker.items.value.single().offered)
+        advanceTimeBy(1_001L)
+        assertTrue(tracker.items.value.isEmpty())
+    }
+
+    @Test
+    fun `failure reports the computer's reason`() = runTest {
+        val statuses = ArrayDeque<() -> CreationStatus>(
+            listOf({ CreationStatus("failed", error = "The branch already exists") }),
+        )
+        val tracker = tracker(statuses = statuses)
+        tracker.start("mac", request, origin = "x")
+        advanceTimeBy(501L)
+        assertEquals(
+            CreationOutcome.Failed("The branch already exists"),
+            tracker.items.value.single().outcome,
+        )
+    }
+
+    @Test
+    fun `unanswered checks wait, then give up`() = runTest {
+        val statuses = ArrayDeque<() -> CreationStatus>(
+            listOf({ error("offline") }, { error("offline") }),
+        )
+        val tracker = tracker(statuses = statuses)
+        tracker.start("mac", request, origin = "x")
+        advanceTimeBy(501L)
+        val waiting = tracker.items.value.single()
+        assertTrue(waiting.waiting)
+        assertEquals("Waiting for the computer", CreationTracker.describe(waiting))
+        advanceTimeBy(500L)
+        assertTrue(tracker.items.value.single().outcome is CreationOutcome.Failed)
+    }
+
+    @Test
+    fun `older computer without background creation falls back`() = runTest {
+        val tracker = tracker(accept = { throw RemoteStatusException(404, "not found") }, statuses = ArrayDeque())
+        assertFalse(tracker.start("mac", request, origin = "x"))
+        runCurrent()
+        assertTrue(tracker.items.value.isEmpty())
+    }
+
+    @Test
+    fun `progress grows with each step`() {
+        val base = PendingCreation(
+            id = 0, device = "mac", remote = "c1", request = request, name = "relay",
+            startedAtMs = 0, origin = "x", step = "checking_out",
+        )
+        val checkingOut = CreationTracker.fraction(base)
+        val startingChat = CreationTracker.fraction(base.copy(step = "starting_chat"))
+        assertTrue(checkingOut in 0f..1f)
+        assertTrue(startingChat > checkingOut)
+        assertTrue(startingChat < 1f)
+    }
+}

@@ -70,10 +70,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.AgentScreen
+import org.sheprd.model.Created
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
+import org.sheprd.remote.data.CreationOutcome
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.PendingCreation
 import org.sheprd.remote.system.AppLockSession
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.account.AccountSheet
@@ -92,9 +95,11 @@ import org.sheprd.remote.ui.deploy.ServerDeploySheet
 import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.FloatingTabBarInset
+import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
 import org.sheprd.remote.ui.voice.VoiceCommandSheet
+import org.sheprd.remote.ui.workspaces.CreationToasts
 import org.sheprd.remote.ui.workspaces.DeployingServerRow
 import org.sheprd.remote.ui.workspaces.NewProjectSheet
 import org.sheprd.remote.ui.workspaces.NewWorkspaceSheet
@@ -224,6 +229,36 @@ fun RootScreen(
     fun selectTab(target: RootTab) {
         if (nav.selectTab(target)) tabRetapTick++
     }
+
+    // Workspaces being made in the background: one opens by itself when the
+    // person is still where they asked for it, else its toast offers it.
+    val creations by fleet.creations.items.collectAsState()
+    fun place(): String = "${nav.tab}:${nav.entries.lastOrNull()?.id}:${nav.showAccount}"
+    fun openCreation(item: PendingCreation, created: Created) {
+        fleet.creations.dismiss(item.id)
+        val pane = created.pane ?: return
+        val key = PaneKey(item.device, pane)
+        nav.push(if (item.request.opens == "shell") DetailRoute.Term(key, item.name) else DetailRoute.Chat(key, item.name))
+    }
+    LaunchedEffect(creations) {
+        creations.forEach { item ->
+            val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
+            if (item.offered) return@forEach
+            if (item.origin == place() && nav.newWorkspaceTarget == null) {
+                openCreation(item, ready.created)
+            } else {
+                fleet.creations.offer(item.id, ready.created)
+            }
+        }
+    }
+    @Composable
+    fun Creations(modifier: Modifier) = CreationToasts(
+        items = creations,
+        onOpen = { item -> (item.outcome as? CreationOutcome.Ready)?.let { openCreation(item, it.created) } },
+        onRetry = { item -> fleet.creations.retry(item.id, place()) },
+        onDismiss = { item -> fleet.creations.dismiss(item.id) },
+        modifier = modifier,
+    )
 
     // What agents driving this app (`sheprd phone`) may know of, and the screens they open.
     val agentBanner by fleet.driver.banner.collectAsState()
@@ -418,6 +453,7 @@ fun RootScreen(
                     VerticalDivider()
                     Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
                         screenStates.SaveableStateProvider(StackLayer.Tab(nav.tab).stateKey) { TabRoot(nav.tab) }
+                        Creations(Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.l))
                     }
                     VerticalDivider()
                     PushStackHost(
@@ -492,6 +528,9 @@ fun RootScreen(
                                     onAdd = if (state.hasComputers) ({ nav.newWorkspaceTarget = null to null }) else null,
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )
+                                Creations(
+                                    Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottomInset + Tokens.Space.m),
+                                )
                             }
                         } else {
                             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) { TabRoot(layer.tab) }
@@ -565,6 +604,7 @@ fun RootScreen(
             fleet = fleet,
             initialDevice = dev,
             initialFolder = folder,
+            origin = place(),
             onDismiss = { nav.newWorkspaceTarget = null },
             onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
         )

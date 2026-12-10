@@ -147,6 +147,8 @@ fun NewWorkspaceSheet(
     fleet: FleetController,
     initialDevice: String? = null,
     initialFolder: String? = null,
+    /** Where the person stands, so the workspace opens by itself only if they stay. */
+    origin: String = "",
     onDismiss: () -> Unit,
     onCreated: (PaneKey?) -> Unit,
 ) {
@@ -206,16 +208,27 @@ fun NewWorkspaceSheet(
                 trimmed.isNotEmpty() -> trimmed
                 else -> proposedBranch
             }
-            fleet.createWorkspace(
-                selectedDevice,
-                NewWorkspaceRequest(
-                    cwd = folder.trim(),
-                    branch = branchName,
-                    agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
-                    prompt = prompt.trim(),
-                    title = trimmed.takeIf { !worktree && it.isNotEmpty() },
-                ),
-            ).onSuccess { pane ->
+            val request = NewWorkspaceRequest(
+                cwd = folder.trim(),
+                branch = branchName,
+                agent = selectedAgent.ifBlank { fleet.settings.value.recentAgent.ifBlank { "claude" } },
+                prompt = prompt.trim(),
+                title = trimmed.takeIf { !worktree && it.isNotEmpty() },
+            )
+            // The form closes once the computer accepts it; a toast follows
+            // each step and the workspace opens when it is made.
+            val background = fleet.startCreation(selectedDevice, request, origin)
+            if (background.getOrNull() == true) {
+                onDismiss()
+                return@launch
+            }
+            background.exceptionOrNull()?.let {
+                error = it.message ?: "Could not create workspace"
+                busy = false
+                return@launch
+            }
+            // An older computer: wait for it here, as before.
+            fleet.createWorkspace(selectedDevice, request).onSuccess { pane ->
                 onCreated(pane)
                 onDismiss()
             }.onFailure {
