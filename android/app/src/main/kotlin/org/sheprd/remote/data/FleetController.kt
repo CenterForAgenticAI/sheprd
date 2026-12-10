@@ -354,6 +354,7 @@ class FleetController(
         cachedSessions.remove(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
+        creations.forget(computer.device)
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
@@ -770,6 +771,37 @@ class FleetController(
             if (req.opens != "shell") recordRecentAgent(req.agent)
             created.pane?.let { PaneKey(device, it) }
         }
+    }
+
+    /** New workspaces being made in the background, for the creation toasts. */
+    val creations = CreationTracker(
+        scope = scope,
+        begin = { device, req ->
+            val (client, bearer) = sessionFor(device)
+            client.startCreation(req, bearer)
+        },
+        poll = { device, remote ->
+            val (client, bearer) = sessionFor(device)
+            client.creationStatus(remote, bearer)
+        },
+    )
+
+    /**
+     * Asks [device] to make [req] in the background and returns once it is
+     * accepted. False when the computer is too old for background creation.
+     */
+    suspend fun startCreation(
+        device: String,
+        req: NewWorkspaceRequest,
+        origin: String,
+        onMade: () -> Unit = {},
+    ): Result<Boolean> {
+        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
+        return runCatching {
+            creations.start(device, req, origin, onMade).also { started ->
+                if (started && req.opens != "shell") recordRecentAgent(req.agent)
+            }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     /** What the last workspace was made with, from this phone or another: the New Workspace form opens with it. */

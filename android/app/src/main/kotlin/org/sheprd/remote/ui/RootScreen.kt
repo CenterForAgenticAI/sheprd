@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -70,10 +71,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.sheprd.model.AgentRoute
 import org.sheprd.model.AgentScreen
+import org.sheprd.model.Created
 import org.sheprd.model.PaneKey
 import org.sheprd.remote.R
 import org.sheprd.remote.data.AgentDriver
+import org.sheprd.remote.data.CreationOutcome
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.PendingCreation
 import org.sheprd.remote.system.AppLockSession
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.account.AccountSheet
@@ -92,9 +96,11 @@ import org.sheprd.remote.ui.deploy.ServerDeploySheet
 import org.sheprd.remote.ui.design.FloatingTab
 import org.sheprd.remote.ui.design.FloatingTabBar
 import org.sheprd.remote.ui.design.FloatingTabBarInset
+import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
 import org.sheprd.remote.ui.voice.VoiceCommandSheet
+import org.sheprd.remote.ui.workspaces.CreationToasts
 import org.sheprd.remote.ui.workspaces.DeployingServerRow
 import org.sheprd.remote.ui.workspaces.NewProjectSheet
 import org.sheprd.remote.ui.workspaces.NewWorkspaceSheet
@@ -224,6 +230,39 @@ fun RootScreen(
     fun selectTab(target: RootTab) {
         if (nav.selectTab(target)) tabRetapTick++
     }
+
+    // Workspaces being made in the background: one opens by itself when the
+    // person is still where they asked for it, else its toast offers it.
+    val creations by fleet.creations.items.collectAsState()
+    fun place(): String = "${nav.tab}:${nav.entries.lastOrNull()?.id}"
+    // A sheet over the screen: a workspace opened now would land behind it.
+    fun sheetShown(): Boolean = nav.showPair || nav.showDeployServer || nav.showVoice || nav.showAccount ||
+        nav.newWorkspaceTarget != null || nav.newProjectDevice != null
+    fun openCreation(item: PendingCreation, created: Created) {
+        fleet.creations.dismiss(item.id)
+        val pane = created.pane ?: return
+        val key = PaneKey(item.device, pane)
+        nav.push(if (item.request.opens == "shell") DetailRoute.Term(key, item.name) else DetailRoute.Chat(key, item.name))
+    }
+    LaunchedEffect(creations) {
+        creations.forEach { item ->
+            val ready = item.outcome as? CreationOutcome.Ready ?: return@forEach
+            if (item.offered) return@forEach
+            if (item.origin == place() && !sheetShown()) {
+                openCreation(item, ready.created)
+            } else {
+                fleet.creations.offer(item.id, ready.created)
+            }
+        }
+    }
+    @Composable
+    fun Creations(modifier: Modifier) = CreationToasts(
+        items = creations,
+        onOpen = { item -> (item.outcome as? CreationOutcome.Ready)?.let { openCreation(item, it.created) } },
+        onRetry = { item -> fleet.creations.retry(item.id, place()) },
+        onDismiss = { item -> fleet.creations.dismiss(item.id) },
+        modifier = modifier,
+    )
 
     // What agents driving this app (`sheprd phone`) may know of, and the screens they open.
     val agentBanner by fleet.driver.banner.collectAsState()
@@ -426,6 +465,7 @@ fun RootScreen(
                     VerticalDivider()
                     Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
                         screenStates.SaveableStateProvider(StackLayer.Tab(nav.tab).stateKey) { TabRoot(nav.tab) }
+                        Creations(Modifier.align(Alignment.BottomCenter).padding(bottom = Tokens.Space.l))
                     }
                     VerticalDivider()
                     PushStackHost(
@@ -511,6 +551,16 @@ fun RootScreen(
                     }
                 }
             }
+            // Above the whole stack, so a creation stays in view on any screen:
+            // over the tab bar at a tab's root, else under the top bar, clear of
+            // a chat's composer.
+            Creations(
+                if (tabBarShown) {
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottomInset + Tokens.Space.m)
+                } else {
+                    Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = CreationToastTopOffset)
+                },
+            )
         }
         // A passing note shows unless a guide holds the top.
         agentBanner?.takeIf { agentGuide == null }?.let { banner ->
@@ -573,6 +623,7 @@ fun RootScreen(
             fleet = fleet,
             initialDevice = dev,
             initialFolder = folder,
+            origin = place(),
             onDismiss = { nav.newWorkspaceTarget = null },
             onCreated = { pane -> if (pane != null) nav.push(DetailRoute.Chat(pane, "New Chat")) },
         )
@@ -583,6 +634,9 @@ fun RootScreen(
         }
     }
 }
+
+/** Room left for a pushed screen's top bar above the creation toasts. */
+private val CreationToastTopOffset = 64.dp
 
 /** One layer of a push stack: a tab's root, a pushed screen, or the split layout's empty pane. */
 private sealed class StackLayer {
