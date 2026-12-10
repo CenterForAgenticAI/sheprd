@@ -444,8 +444,9 @@ def check_terminal_answers(app, env, name):
     core = str(app / "herdr-core.exe")
     head, tail = "answered", f"-{name}-{time.monotonic_ns()}"
     marker = head + tail
-    subprocess.run([core, "send", name, f"set A={head}& set B={tail}& echo %A%%B%"], capture_output=True,
-                   check=True, timeout=120, env=env)
+    # Two lines: cmd.exe expands %A% when it reads a line, before its sets run.
+    for line in (f"set A={head}& set B={tail}", "echo %A%%B%"):
+        subprocess.run([core, "send", name, line], capture_output=True, check=True, timeout=120, env=env)
     deadline = time.monotonic() + 60
     while marker not in (screen := subprocess.run([core, "read", name], capture_output=True, text=True,
                                                   timeout=120, env=env).stdout):
