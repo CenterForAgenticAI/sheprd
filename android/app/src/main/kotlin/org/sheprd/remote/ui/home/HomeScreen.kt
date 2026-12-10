@@ -690,7 +690,8 @@ fun HomeScreen(
                 val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
                 ExtendedFloatingActionButton(
                     text = { Text("New workspace") },
-                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                    // Collapsed, the icon alone must still say what the button does.
+                    icon = { Icon(Icons.Rounded.Add, contentDescription = if (atTop) null else "New workspace") },
                     expanded = atTop,
                     onClick = onNewWorkspace,
                 )
