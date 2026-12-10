@@ -14,6 +14,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
     let mut host = None;
     let mut range = sheprd_traces::usage::summary::Range::default();
     let mut span = sheprd_traces::habits::Range::default();
+    let mut card = None;
     while let Some(arg) = args.next() {
         match (action.as_str(), arg.to_str()) {
             (
@@ -33,6 +34,11 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
                 let name = utf8(args.next(), "--range")?;
                 range = sheprd_traces::usage::summary::Range::parse(&name)
                     .ok_or(Error::MissingValue("--range"))?;
+            }
+            ("habits", Some("--card")) => {
+                card = Some(PathBuf::from(
+                    args.next().ok_or(Error::MissingValue("--card"))?,
+                ));
             }
             ("habits", Some("--range")) => {
                 let name = utf8(args.next(), "--range")?;
@@ -62,6 +68,7 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
         "habits" => Command::Habits {
             range: span,
             host,
+            card,
             json,
         },
         _ => return Err(Error::UnknownOption(action.into())),

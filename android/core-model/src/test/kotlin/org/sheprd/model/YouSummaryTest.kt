@@ -122,6 +122,32 @@ class YouSummaryTest {
     }
 
     @Test
+    fun writesShareText() {
+        val hour = 3_600_000L
+        val you = YouSummary(
+            range = "30d",
+            totals = YouTotals(prompts = 2876, activeMs = 164 * hour, agentMs = 387 * hour),
+            streak = YouStreak(current = 30, longest = 30),
+        )
+        assertEquals(
+            "My last 30 days with Sheprd: 2,876 prompts, 2.4× leverage (387 agent hours to my 164), a 30-day streak. https://sheprd.org",
+            YouFormat.shareText(you, YouRange.MONTH),
+        )
+        val quiet = YouSummary(totals = YouTotals(prompts = 3, activeMs = 20 * 60_000L), streak = YouStreak(current = 1))
+        assertEquals("My week with Sheprd: 3 prompts. https://sheprd.org", YouFormat.shareText(quiet, YouRange.WEEK))
+        assertEquals(
+            "My year with Sheprd: 1,200 prompts, 0.5× leverage (1 agent hours to my 2), a 2-day streak. https://sheprd.org",
+            YouFormat.shareText(
+                YouSummary(totals = YouTotals(prompts = 1200, activeMs = 2 * hour, agentMs = hour), streak = YouStreak(current = 2)),
+                YouRange.YEAR,
+            ),
+        )
+        assertEquals(1L, YouFormat.wholeHours(1L))
+        assertEquals(0L, YouFormat.wholeHours(0L))
+        assertEquals(2L, YouFormat.wholeHours(2 * hour + hour / 2))
+    }
+
+    @Test
     fun decodesEmptySummary() {
         val you = SheprdJson.decodeFromString<YouSummary>("{}")
         assertTrue(you.isEmpty)

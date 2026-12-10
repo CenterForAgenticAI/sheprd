@@ -423,6 +423,14 @@ final class RemoteClient: Sendable {
         return try await send("GET", "/api/v2/usage/you?\(Self.query(items))", bearer: bearer, timeout: 30)
     }
 
+    /// The You page's share card for `range`, a 1200×675 PNG the computer
+    /// draws, so every platform shares the same one. An older computer
+    /// answers 404.
+    func youCard(_ range: YouSummary.Range, offsetMinutes: Int, bearer: String) async throws -> Data {
+        let items = ["range": range.rawValue, "tz": String(offsetMinutes)]
+        return try await fleetCall("GET", "/api/v2/usage/you/card?\(Self.query(items))", body: nil, bearer: bearer)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.

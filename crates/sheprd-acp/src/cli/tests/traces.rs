@@ -92,7 +92,17 @@ fn traces_commands_and_their_options() {
         Ok(Parsed::Traces(Command::Habits {
             range: sheprd_traces::habits::Range::Year,
             host: None,
+            card: None,
             json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--card", "/tmp/you.png"])),
+        Ok(Parsed::Traces(Command::Habits {
+            range: sheprd_traces::habits::Range::Month,
+            host: None,
+            card: Some("/tmp/you.png".into()),
+            json: false,
         }))
     );
     assert_eq!(

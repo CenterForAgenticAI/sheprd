@@ -80,6 +80,34 @@ public enum YouFormat {
         }
     }
 
+    /// The text shared with the card: `My last 30 days with Sheprd: 2,876
+    /// prompts, 2.4× leverage (387 agent hours to my 164), a 30-day streak.
+    /// https://sheprd.org`. The leverage clause is left out while leverage
+    /// is unknown, the streak's at a day or less.
+    public static func shareText(_ summary: YouSummary) -> String {
+        let totals = summary.totals
+        let period = switch summary.range {
+        case .week: "week"
+        case .month: "last 30 days"
+        case .quarter: "last 90 days"
+        case .year: "year"
+        }
+        var clauses = ["\(count(totals.prompts)) prompts"]
+        if let leverage = totals.leverage {
+            clauses.append(String(format: "%.1f× leverage", leverage)
+                + " (\(wholeHours(totals.agentMs)) agent hours to my \(wholeHours(totals.activeMs)))")
+        }
+        if summary.streak.current > 1 {
+            clauses.append("a \(summary.streak.current)-day streak")
+        }
+        return "My \(period) with Sheprd: \(clauses.joined(separator: ", ")). https://sheprd.org"
+    }
+
+    /// Whole hours, at least one for any time at all.
+    private static func wholeHours(_ milliseconds: Int64) -> Int64 {
+        milliseconds > 0 ? max(milliseconds / hour, 1) : 0
+    }
+
     /// The footnote under the In the app card.
     public static func appNote(_ app: YouApp) -> String {
         if let since = app.since, !since.isEmpty {

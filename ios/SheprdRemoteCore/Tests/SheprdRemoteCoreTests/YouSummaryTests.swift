@@ -116,6 +116,27 @@ struct YouSummaryTests {
         #expect(YouFormat.streak(41) == "41 days")
     }
 
+    @Test func writesShareText() {
+        let hour: Int64 = 3_600_000
+        var summary = YouSummary(
+            range: .month, since: 0, until: 1,
+            totals: YouTotals(prompts: 2876, activeMs: 164 * hour, agentMs: 387 * hour),
+            streak: YouStreak(current: 30, longest: 30)
+        )
+        #expect(YouFormat.shareText(summary)
+            == "My last 30 days with Sheprd: 2,876 prompts, 2.4× leverage (387 agent hours to my 164), a 30-day streak. https://sheprd.org")
+        summary.range = .week
+        summary.streak.current = 1
+        summary.totals.activeMs = 0
+        #expect(YouFormat.shareText(summary) == "My week with Sheprd: 2,876 prompts. https://sheprd.org")
+        summary.range = .year
+        summary.totals = YouTotals(prompts: 3, activeMs: 60_000, agentMs: 200_000)
+        #expect(YouFormat.shareText(summary)
+            == "My year with Sheprd: 3 prompts, 3.3× leverage (1 agent hours to my 1). https://sheprd.org")
+        summary.range = .quarter
+        #expect(YouFormat.shareText(summary).hasPrefix("My last 90 days with Sheprd: "))
+    }
+
     @Test func demoSummaryIsSteadyAndConsistent() throws {
         let now = Date(timeIntervalSince1970: 1_765_180_800)
         #expect(DemoData.youSummary(of: "other", range: .month, now: now) == nil)

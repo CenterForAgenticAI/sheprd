@@ -76,3 +76,14 @@ usage-you-commands-none = None counted yet
 usage-you-count = { $count }
 usage-you-note = Hours are estimates: each prompt counts the time since your previous one, at most 10 minutes; agents count the pauses between their steps, at most 10 minutes each. History goes back to { $day }.
 usage-you-note-empty = Hours are estimates: each prompt counts the time since your previous one, at most 10 minutes; agents count the pauses between their steps, at most 10 minutes each.
+# Share on X: the card is copied and saved, then X opens with the text filled in.
+usage-you-share = Share on X
+usage-you-sharing = Preparing card…
+usage-you-share-done-title = Card copied
+# $path is where the card was saved.
+usage-you-share-done = Paste it into your post on X. It's also saved as { $path }.
+usage-you-share-failed-title = Could not make the card
+# $error says why the card could not be drawn, as the renderer put it.
+usage-you-share-draw-failed = The card could not be drawn: { $error }
+# $path is where the card was to be saved; $error is the system's reason.
+usage-you-share-save-failed = Could not save { $path }: { $error }

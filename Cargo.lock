@@ -12326,6 +12326,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "notify 9.0.0",
+ "resvg 0.46.0",
  "rusqlite",
  "rustix",
  "serde",

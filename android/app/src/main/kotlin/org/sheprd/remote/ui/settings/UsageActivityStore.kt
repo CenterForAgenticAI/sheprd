@@ -15,6 +15,9 @@ import org.sheprd.remote.data.loadUsageYou
 import org.sheprd.remote.net.RemoteStatusException
 import java.util.TimeZone
 
+/** The phone's current offset from UTC in minutes, east positive, as the usage endpoints expect. */
+internal fun phoneUtcOffsetMinutes(): Int = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
+
 /** One computer's activity query: its range and optional fleet host filter. */
 data class UsageActivityKey(val device: String, val range: UsageRange, val host: String?)
 
@@ -48,8 +51,7 @@ open class UsageLoadStore<K, T>(private val fallbackError: String) {
         }
         if (!started) return
         try {
-            val tzMinutes = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
-            val result = fetch(tzMinutes)
+            val result = fetch(phoneUtcOffsetMinutes())
             val failure = result.exceptionOrNull()
             if (failure is CancellationException) throw failure
             _entries.update { current ->

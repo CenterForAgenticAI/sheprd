@@ -66,6 +66,8 @@ pub(crate) enum Command {
     Habits {
         range: sheprd_traces::habits::Range,
         host: Option<String>,
+        /// Where to write the share card, a PNG.
+        card: Option<std::path::PathBuf>,
         json: bool,
     },
 }
@@ -221,7 +223,12 @@ pub(crate) fn run(command: Command) -> Result<()> {
             }
             usage_text(&summary);
         }
-        Command::Habits { range, host, json } => {
+        Command::Habits {
+            range,
+            host,
+            card,
+            json,
+        } => {
             let offset = i64::from(chrono::Local::now().offset().local_minus_utc()) * 1000;
             let query = sheprd_traces::habits::Query::ending(range, now, offset, host);
             let mut summary = store.habits(&query)?;
@@ -229,11 +236,20 @@ pub(crate) fn run(command: Command) -> Result<()> {
                 let counts = sheprd_traces::habits::counts::Counts::load(&path)?;
                 summary.app = counts.totals(&query.date(query.since), &query.date(query.until));
             }
+            if let Some(path) = card {
+                let png = sheprd_traces::habits::card::png(&summary)?;
+                std::fs::write(&path, png)
+                    .with_context(|| format!("could not write {}", path.display()))?;
+            }
             if json {
                 println!("{}", serde_json::to_string(&summary)?);
                 return Ok(());
             }
             habits_text(&summary);
+            println!(
+                "share on X: {}",
+                sheprd_traces::habits::share::intent(&summary)
+            );
         }
     }
     Ok(())

@@ -249,3 +249,39 @@ fn a_damaged_counts_file_is_set_aside() {
     assert!(path.with_extension("json.bad").exists());
     assert_eq!(Counts::load(&path).unwrap().days.len(), 1);
 }
+
+#[test]
+fn the_post_and_persona_hold_only_totals() {
+    use super::{Summary, share};
+    let mut summary = Summary::empty(&Query::ending(Range::Month, NOW, 0, None));
+    assert_eq!(share::persona(&summary), "Just getting started");
+    summary.totals.prompts = 2876;
+    summary.totals.active_ms = 164 * 3_600_000;
+    summary.totals.agent_ms = 387 * 3_600_000;
+    summary.streak.current = 30;
+    summary.hours[23] = 10;
+    summary.hours[14] = 10;
+    summary.projects = vec![super::Share {
+        label: "secret-project".into(),
+        count: 1,
+    }];
+    assert_eq!(share::persona(&summary), "Night Owl");
+    let text = share::text(&summary);
+    assert_eq!(
+        text,
+        "My last 30 days with Sheprd: 2,876 prompts, 2.4× leverage (387 agent hours to my 164), a 30-day streak. https://sheprd.org"
+    );
+    let intent = share::intent(&summary);
+    assert!(intent.starts_with("https://x.com/intent/post?text=My%20last%2030%20days"));
+    assert!(intent.contains("%C3%97"));
+    summary.totals.agent_ms = 900 * 3_600_000;
+    assert_eq!(share::persona(&summary), "The Conductor");
+    #[cfg(feature = "card")]
+    {
+        let svg = super::card::svg(&summary);
+        assert!(!svg.contains("secret-project"));
+        assert!(svg.contains("5.5×"));
+        assert!(svg.contains("THE CONDUCTOR"));
+        assert!(svg.contains("sheprd.org"));
+    }
+}

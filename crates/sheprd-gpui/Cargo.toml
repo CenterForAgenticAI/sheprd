@@ -60,7 +60,7 @@ sheprd-relay-agent.workspace            = true
 sheprd-rex = { optional = true, workspace = true }
 sheprd-updater.workspace        = true
 sheprd-tmux = { optional = true, workspace = true }
-sheprd-traces.workspace         = true
+sheprd-traces                   = { features = ["card"], workspace = true }
 sheprd-usage.workspace          = true
 sheprd-vcs.workspace            = true
 if-addrs.workspace             = true

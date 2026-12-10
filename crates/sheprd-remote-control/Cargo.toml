@@ -133,7 +133,7 @@ sheprd-session = { optional = true, workspace = true }
 sheprd-terminal = { optional = true, workspace = true }
 sheprd-tmux = { optional = true, workspace = true }
 sheprd-tunnel  = { features = ["tokio"], optional = true, workspace = true }
-sheprd-traces  = { optional = true, workspace = true }
+sheprd-traces  = { features = ["card"], optional = true, workspace = true }
 sheprd-usage   = { optional = true, workspace = true }
 socket2        = { optional = true, workspace = true }
 # This computer's CPU and memory, shown above its workspaces on a phone.

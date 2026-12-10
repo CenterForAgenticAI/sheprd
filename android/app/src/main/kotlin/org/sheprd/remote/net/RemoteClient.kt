@@ -506,6 +506,23 @@ class RemoteClient(
     suspend fun usageYou(bearer: String, range: String, tzMinutes: Int): org.sheprd.model.YouSummary =
         send("GET", "/api/v2/usage/you?range=${q(range)}&tz=$tzMinutes", bearer = bearer, timeoutSec = 30)
 
+    /** The shareable You card for [range] as PNG bytes (`GET /api/v2/usage/you/card`); older computers answer 404. */
+    suspend fun usageYouCard(bearer: String, range: String, tzMinutes: Int): ByteArray = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$origin/api/v2/usage/you/card?range=${q(range)}&tz=$tzMinutes")
+            .get()
+            .header("Authorization", "Bearer $bearer")
+            .build()
+        val callClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
+        callClient.newCall(req).execute().use { resp ->
+            when (resp.code) {
+                200 -> resp.body?.bytes()?.takeIf { it.isNotEmpty() } ?: throw RemoteStatusException(502, "Empty card image")
+                401, 403 -> throw UnauthorizedDeviceException()
+                else -> throw RemoteStatusException(resp.code, extractRefusal(resp.code, resp.body?.string().orEmpty()))
+            }
+        }
+    }
+
     suspend fun registerWebPush(sub: ApiModels.WebPushSubscription, bearer: String) {
         sendUnit("POST", "/api/push", SheprdJson.encodeToString(ApiModels.WebPushSubscription.serializer(), sub), bearer)
     }

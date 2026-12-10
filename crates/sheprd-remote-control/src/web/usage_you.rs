@@ -1,5 +1,5 @@
 //! `GET /api/v2/usage/you`: the person's own use over a range, for the
-//! phones' You pages: prompts, estimated hours, streaks and devices from
+//! phones' You pages, and `/card`, the same span as the share card: prompts, estimated hours, streaks and devices from
 //! this computer's traces index, with the clicks, keys, and commands the
 //! desktop app counted on this computer. The index holds this computer's
 //! sessions and those replicated from the machines it connects to. Without
@@ -9,7 +9,8 @@ use super::{ApiError, Device, Shared};
 use axum::{
     Json,
     extract::{Query as Params, State},
-    http::StatusCode,
+    http::{StatusCode, header},
+    response::IntoResponse,
 };
 use serde::Deserialize;
 use sheprd_traces::{
@@ -32,13 +33,17 @@ pub(crate) enum Error {
     Read(#[from] sheprd_traces::Error),
     #[error("reading your history stopped")]
     Stopped,
+    #[error(transparent)]
+    Card(#[from] sheprd_traces::habits::card::Error),
 }
 
 impl Error {
     pub(super) fn status(&self) -> StatusCode {
         match self {
             Self::Range | Self::Offset => StatusCode::BAD_REQUEST,
-            Self::NoIndex | Self::Read(_) | Self::Stopped => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::NoIndex | Self::Read(_) | Self::Stopped | Self::Card(_) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         }
     }
 }
@@ -74,6 +79,28 @@ pub(super) async fn get(
         .await
         .map_err(|_| Error::Stopped)??;
     Ok(Json(summary))
+}
+
+/// `GET /api/v2/usage/you/card`: the same span drawn as the share card,
+/// a PNG the phones attach to a post, so every platform shares one card.
+pub(super) async fn card(
+    State(_state): State<Shared>,
+    _device: Device,
+    Params(request): Params<Request>,
+) -> Result<impl IntoResponse, ApiError> {
+    let query = request.query(super::now_ms() as i64)?;
+    let png = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, Error> {
+        Ok(sheprd_traces::habits::card::png(&read(&query)?)?)
+    })
+    .await
+    .map_err(|_| Error::Stopped)??;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        png,
+    ))
 }
 
 fn read(query: &Query) -> Result<Summary, Error> {

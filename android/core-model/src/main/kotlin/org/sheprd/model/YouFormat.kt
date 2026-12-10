@@ -80,6 +80,31 @@ object YouFormat {
         return "${day(day.at, zone)} · you ${duration(day.activeMs)} · agents ${duration(day.agentMs)} · $prompts"
     }
 
+    /** Whole hours for the share text: rounded down, but at least 1 when any time was measured. */
+    fun wholeHours(ms: Long): Long = if (ms <= 0L) 0L else maxOf(1L, ms / 3_600_000L)
+
+    /**
+     * The post text shared with the You card, e.g. `My last 30 days with Sheprd: 2,876 prompts,
+     * 2.4× leverage (387 agent hours to my 164), a 30-day streak. https://sheprd.org`. The
+     * leverage clause is left out until it is known, the streak clause for streaks of a day or less.
+     */
+    fun shareText(summary: YouSummary, range: YouRange): String {
+        val period = when (range) {
+            YouRange.WEEK -> "week"
+            YouRange.MONTH -> "last 30 days"
+            YouRange.QUARTER -> "last 90 days"
+            YouRange.YEAR -> "year"
+        }
+        val totals = summary.totals
+        val parts = mutableListOf("${count(totals.prompts)} prompts")
+        summary.leverage?.let { leverage ->
+            val value = String.format(Locale.ROOT, "%.1f", leverage)
+            parts += "$value× leverage (${count(wholeHours(totals.agentMs))} agent hours to my ${count(wholeHours(totals.activeMs))})"
+        }
+        if (summary.streak.current > 1L) parts += "a ${count(summary.streak.current)}-day streak"
+        return "My $period with Sheprd: ${parts.joinToString(", ")}. https://sheprd.org"
+    }
+
     /** `41 days`, `1 day`. */
     fun days(value: Long): String = if (value == 1L) "1 day" else "${count(value)} days"
 }

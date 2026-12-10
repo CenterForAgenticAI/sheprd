@@ -11,8 +11,11 @@
 //! the pauses between them as work, up to [`WORK_GAP`], but not the wait
 //! for the next prompt.
 
+#[cfg(feature = "card")]
+pub mod card;
 pub mod counts;
 mod prompt;
+pub mod share;
 
 pub use prompt::{Prompt, prompt};
 

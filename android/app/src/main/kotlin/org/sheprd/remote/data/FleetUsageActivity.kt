@@ -29,3 +29,9 @@ suspend fun FleetController.loadUsageYou(device: String, range: YouRange, tzMinu
     val (client, bearer) = sessionFor(device)
     client.usageYou(bearer, range.wire, tzMinutes)
 }
+
+/** Fetches the computer-drawn You card for [range] as PNG bytes; demo mode has no computer to ask. */
+suspend fun FleetController.loadUsageYouCard(device: String, range: YouRange, tzMinutes: Int): Result<ByteArray> = runCatching {
+    val (client, bearer) = sessionFor(device)
+    client.usageYouCard(bearer, range.wire, tzMinutes)
+}

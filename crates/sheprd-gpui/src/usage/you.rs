@@ -23,6 +23,7 @@ mod draw;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
 mod parts;
+mod share;
 
 /// How often a page left open reads again.
 const REFRESH: Duration = Duration::from_secs(60);
@@ -38,6 +39,8 @@ pub(crate) struct You {
     /// What the last read was for and when it ended, whether it succeeded
     /// or failed, so a failing read waits as long as a good one.
     attempted: Option<(Range, Instant)>,
+    /// Drawing the share card, while it lasts.
+    sharing: Option<Task<()>>,
 }
 
 impl You {

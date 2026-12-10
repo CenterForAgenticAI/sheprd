@@ -414,6 +414,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/usage/activity", get(usage_activity::get))
         .route("/api/v2/usage/refresh", post(usage::refresh))
         .route("/api/v2/usage/you", get(usage_you::get))
+        .route("/api/v2/usage/you/card", get(usage_you::card))
         .route("/api/v2/workspaces", post(crate::native::create_workspace))
         .route(
             "/api/v2/workspaces/{workspace}/changes",
