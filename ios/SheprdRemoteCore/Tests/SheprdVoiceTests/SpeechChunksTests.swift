@@ -59,6 +59,18 @@ struct SpeechChunksTests {
         #expect(SpeechChunks.speakable("```\n::button[A](https://e.x)\n```") == "")
     }
 
+    @Test func aButtonLineIsNeverCutAtItsLabelsSentenceEnd() {
+        let reply = "::button[Yes! Open it](https://x.test)"
+        var chunks = SpeechChunks()
+        #expect(chunks.next(in: reply) == [])
+        #expect(chunks.finish(reply) == ["Yes! Open it."])
+        let longer = "Done. ::not a cut\n::button[Yes! Open it](https://x.test)\nNext. More"
+        var more = SpeechChunks()
+        let pieces = more.next(in: longer) + more.finish(longer)
+        #expect(pieces.joined().components(separatedBy: "Open it").count == 2)
+        #expect(!pieces.joined().contains("]("))
+    }
+
     @Test func replacedTextStartsFromWhereItStands() {
         var chunks = SpeechChunks()
         #expect(chunks.next(in: "A long first sentence here. ") == ["A long first sentence here."])

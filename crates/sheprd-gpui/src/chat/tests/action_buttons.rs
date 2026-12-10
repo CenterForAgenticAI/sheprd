@@ -155,3 +155,33 @@ fn a_row_copies_as_its_links() {
         "[Install](https://a.example/)\n[PR](https://b.example/)"
     );
 }
+
+#[gpui::test]
+fn an_ssh_chats_file_button_reads_as_inert_text(cx: &mut gpui::TestAppContext) {
+    let (view, _peer, cx) = overlay::open(
+        cx,
+        sheprd_client::ConnectTarget::Ssh {
+            target: "synthetic-host".into(),
+            session: "default".into(),
+        },
+    );
+    let program = Program::new();
+    let _stream = overlay::attach_with(
+        &view,
+        &program,
+        snapshot(
+            cursor(1, 0),
+            vec![agent(
+                1,
+                "Ready.\n::button[Open log](/tmp/build.log)\n::button[Site](https://example.com)",
+            )],
+        ),
+        cx,
+    );
+    assert!(cx.debug_bounds("chat-button-inert-0").is_some());
+    assert!(cx.debug_bounds("chat-button-0").is_none());
+    let site = cx.debug_bounds("chat-button-1").unwrap();
+    cx.simulate_click(site.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/"));
+}

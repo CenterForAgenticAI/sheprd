@@ -23,6 +23,7 @@ impl SheprdWindow {
         let accent = theme.primary();
         let size = self.chat_small_text();
         let links = Links::new(self, pane_id, cx);
+        let first = row.iter().position(|button| links.opens(&button.url));
         div()
             .debug_selector(|| "chat-buttons".into())
             .flex()
@@ -30,7 +31,22 @@ impl SheprdWindow {
             .gap(px(8.))
             .py(px(2.))
             .children(row.iter().enumerate().map(|(index, button)| {
-                let primary = index == 0;
+                // A destination a click would not open, such as a file in an
+                // SSH chat, reads as inert text, as the same link in prose.
+                if !links.opens(&button.url) {
+                    return div()
+                        .debug_selector(move || format!("chat-button-inert-{index}"))
+                        .max_w_full()
+                        .py(px(5.))
+                        .text_size(size)
+                        .text_color(rgb(theme.ink(theme.foreground)))
+                        .child(SharedString::from(format!(
+                            "{} ({})",
+                            button.label, button.url
+                        )))
+                        .into_any_element();
+                }
+                let primary = first == Some(index);
                 let (fill, hover, pressed, ink, border) = if primary {
                     (
                         accent,
@@ -80,6 +96,7 @@ impl SheprdWindow {
                         links.open(&url, window, cx);
                     })
                     .child(SharedString::from(button.label.clone()))
+                    .into_any_element()
             }))
             .into_any_element()
     }

@@ -50,3 +50,16 @@ fn action_buttons_draw_as_buttons_only_for_safe_links() {
     assert!(!html.contains("javascript:"), "{html}");
     assert!(!html.contains("::button"), "{html}");
 }
+
+#[test]
+fn a_button_row_keeps_reference_links_across_it() {
+    let html = chat::agent_text(
+        "See [Review][pr].\n::button[Open](https://x.test)\n\n[pr]: https://github.com/o/r/pull/1",
+    )
+    .into_string();
+    assert!(
+        html.contains(r#"href="https://github.com/o/r/pull/1""#),
+        "{html}"
+    );
+    assert!(html.contains("action-btn"), "{html}");
+}
