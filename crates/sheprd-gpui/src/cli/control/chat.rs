@@ -124,6 +124,21 @@ pub enum ChatRailCommand {
         worktree: bool,
         cwd: Option<String>,
     },
+    /// Run a command, showing how it goes in a panel.
+    Run(ChatRailRun),
+}
+
+/// `chat rail run [--name NAME] [--id ID] [--title TITLE] [--worktree] -- COMMAND...`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatRailRun {
+    /// The check's row in the panel; the command itself when left out.
+    pub name: Option<String>,
+    /// The panel, which every run naming the same one shares.
+    pub id: String,
+    pub title: String,
+    pub worktree: bool,
+    /// The program and its arguments, exactly as given.
+    pub command: Vec<OsString>,
 }
 
 pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
@@ -282,6 +297,33 @@ fn rail_panels(args: &mut Args) -> Result<ChatRailCommand, CliError> {
                 return Err(CliError::InvalidValue("ID"));
             }
             Ok(ChatRailCommand::Remove { id, worktree, cwd })
+        }
+        Some("run") => {
+            // `--cwd` names another worktree's panels, but the command runs
+            // here: refused rather than taken for where to run.
+            if cwd.is_some() {
+                return Err(CliError::Conflicting("run", "--cwd"));
+            }
+            let command = args.trailing().unwrap_or_default();
+            if command.first().is_none_or(|program| program.is_empty()) {
+                return Err(CliError::MissingArgument {
+                    command: "chat rail run",
+                    what: "-- COMMAND",
+                });
+            }
+            let id = args.text_option("--id")?.unwrap_or_else(|| "tests".into());
+            if !sheprd_chat_protocol::rail::valid_id(&id) {
+                return Err(CliError::InvalidValue("--id"));
+            }
+            Ok(ChatRailCommand::Run(ChatRailRun {
+                name: args.text_option("--name")?,
+                id,
+                title: args
+                    .text_option("--title")?
+                    .unwrap_or_else(|| "Tests".into()),
+                worktree,
+                command,
+            }))
         }
         _ => Err(unknown("chat rail", verb)),
     }

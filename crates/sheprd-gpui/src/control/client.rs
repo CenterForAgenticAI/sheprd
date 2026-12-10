@@ -127,6 +127,12 @@ impl Output {
         self
     }
 
+    /// The status of a command this ran, which exits as it did.
+    pub(crate) fn exiting(mut self, status: u8) -> Self {
+        self.status = status;
+        self
+    }
+
     /// The text a person reads, the data a program reads, and whether it
     /// reports a failure (`failed`), for answers that are not printed.
     #[cfg(feature = "mcp")]

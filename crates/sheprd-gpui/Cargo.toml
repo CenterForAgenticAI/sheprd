@@ -253,7 +253,7 @@ fontdb.workspace       = true
 futures-lite.workspace = true
 gdk.workspace          = true
 gtk.workspace          = true
-nix.workspace          = true
+nix                    = { features = ["signal"], workspace = true }
 oo7.workspace          = true
 webkit2gtk.workspace   = true
 x11rb.workspace        = true
@@ -270,7 +270,7 @@ objc2-user-notifications.workspace = true
 cocoa                        = { optional = true, workspace = true }
 core-graphics                = { optional = true, workspace = true }
 foreign-types                = { optional = true, workspace = true }
-nix.workspace                = true
+nix                          = { features = ["signal"], workspace = true }
 objc                         = { optional = true, workspace = true }
 objc2.workspace              = true
 objc2-app-kit.workspace      = true

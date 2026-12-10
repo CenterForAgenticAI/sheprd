@@ -161,6 +161,8 @@ impl Options {
                 | "pull-requests"
                 | "pull-requests-before"
                 | "rail-panels"
+                | "rail-panels-checks"
+                | "rail-panels-checks-running"
                 | "rail-panels-customize"
                 | "rail-panels-empty"
                 | "rail-panels-worktree"

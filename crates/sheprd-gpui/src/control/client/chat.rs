@@ -2,7 +2,7 @@
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
-    cli::control::{ChatCommand, ChatPrCommand, ChatRailCommand},
+    cli::control::{ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun},
     control::protocol::{
         Request, Response,
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
@@ -81,7 +81,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
-        ChatCommand::Rail(command) => return chat_rail_panels(command),
+        ChatCommand::Rail(command) => return chat_rail_panels(command, context.json),
     };
     match context.call(Request::Chat, op)? {
         Response::Chat {
@@ -371,9 +371,26 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
     }
 }
 
+/// `chat rail run`: the command's own output is already printed, so this
+/// adds only what went wrong around it.
+fn chat_rail_run(run: &ChatRailRun, json: bool) -> crate::Result<Output> {
+    let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    let report = crate::chat::rail_run::run(run, env.as_deref(), json);
+    let mut notes = String::new();
+    if let Some(error) = &report.error {
+        let _ = writeln!(notes, "sheprd: cannot run the command: {error}");
+    }
+    if let Some(error) = &report.hidden {
+        let _ = writeln!(notes, "sheprd: not shown in the right sidebar: {error}");
+    }
+    Ok(Output::data("", &report.json())?
+        .with_stderr(notes)
+        .exiting(report.status))
+}
+
 /// `chat rail`, against the caller's chat (`SHEPRD_CHAT_ENDPOINT`) or its
 /// worktree (`--worktree` / `--cwd`).
-fn chat_rail_panels(command: ChatRailCommand) -> crate::Result<Output> {
+fn chat_rail_panels(command: ChatRailCommand, json: bool) -> crate::Result<Output> {
     use std::{io::Read, path::PathBuf};
     let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
     let resolve_cwd = |cwd: Option<String>| -> crate::Result<PathBuf> {
@@ -383,6 +400,7 @@ fn chat_rail_panels(command: ChatRailCommand) -> crate::Result<Output> {
         }
     };
     match command {
+        ChatRailCommand::Run(run) => chat_rail_run(&run, json),
         ChatRailCommand::List { worktree, cwd } => {
             if worktree {
                 let panels = if cwd.is_none()
