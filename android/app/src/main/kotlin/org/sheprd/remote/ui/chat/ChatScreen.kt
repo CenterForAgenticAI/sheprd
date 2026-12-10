@@ -163,7 +163,9 @@ fun ChatScreen(
             val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
             ChatScreenMeta(
                 foundItem, foundTerm, ws, machine, resolvedTitle,
-                link = computer?.presentedStatus.takeUnless { st.demoMode },
+                // The raw link, not presentedStatus: a stale "needs update" must
+                // never hide that the computer went offline or unpaired.
+                link = computer?.status.takeUnless { st.demoMode },
                 computerName = computer?.computer?.name.orEmpty(),
                 linkDiagnostic = computer?.diagnostic,
             )
