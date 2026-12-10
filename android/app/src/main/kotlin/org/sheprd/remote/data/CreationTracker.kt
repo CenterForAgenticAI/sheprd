@@ -128,6 +128,11 @@ class CreationTracker(
         }
     }
 
+    /** Stops following every creation on a forgotten computer. */
+    fun forget(device: String) {
+        _items.value.filter { it.device == device }.forEach { dismiss(it.id) }
+    }
+
     fun dismiss(id: Long) {
         whenMade.remove(id)
         _items.update { list -> list.filterNot { it.id == id } }
@@ -150,6 +155,8 @@ class CreationTracker(
             // The job keeps running on the computer while the link is down,
             // so it is followed until the computer answers again.
             delay(if (misses >= maxMisses) slowPollMs else pollMs)
+            // Dismissed or forgotten while it waited.
+            if (_items.value.none { it.id == id }) return
             val status = try {
                 poll(item.device, item.remote).also { misses = 0 }
             } catch (e: CancellationException) {

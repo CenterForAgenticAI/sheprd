@@ -73,6 +73,25 @@ class CreationTrackerTests {
     }
 
     @Test
+    fun `forgetting a computer stops following its creations`() = runTest {
+        var polls = 0
+        val tracker = CreationTracker(
+            scope = backgroundScope,
+            begin = { _, _ -> CreationAccepted("c1", "checking_out") },
+            poll = { _, _ -> polls += 1; error("Unknown computer") },
+            now = { testScheduler.currentTime },
+        )
+        tracker.start("mac", request, origin = "x")
+        tracker.start("other", request, origin = "x")
+        advanceTimeBy(501L)
+        tracker.forget("mac")
+        assertEquals(listOf("other"), tracker.items.value.map { it.device })
+        val before = polls
+        advanceTimeBy(501L)
+        assertEquals(before + 1, polls)
+    }
+
+    @Test
     fun `offered workspace leaves after a while`() = runTest {
         val statuses = ArrayDeque<() -> CreationStatus>(
             listOf({ CreationStatus("done", created = Created(pane = "p1")) }),

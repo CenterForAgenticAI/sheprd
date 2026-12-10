@@ -82,6 +82,10 @@ private fun CreationToast(
                 lead = ToastLead.Progress,
                 detail = "${CreationTracker.describe(item)} · $seconds s",
                 progress = CreationTracker.fraction(item),
+                // Kept while the computer answers; once it stops, the person may
+                // put it away, as it may not answer again.
+                actionLabel = if (item.waiting) "Hide" else null,
+                onAction = if (item.waiting) ({ onDismiss(item) }) else null,
             )
         }
         is CreationOutcome.Ready -> Toast(

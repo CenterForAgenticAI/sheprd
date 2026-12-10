@@ -354,6 +354,7 @@ class FleetController(
         cachedSessions.remove(computer.device)
         attempts.forget(computer.device)
         driver.forget(computer.device)
+        creations.forget(computer.device)
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
