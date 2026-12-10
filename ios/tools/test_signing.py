@@ -143,6 +143,42 @@ class SigningTests(unittest.TestCase):
         self.assertIn("without IOS_SIGNING_P12_PASSWORD", result.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_p12_path_imports_and_keeps_the_source_file(self):
+        p12 = self.work / "local.p12"
+        p12.write_bytes(b"not really a p12")
+        result = self.run_setup(
+            IOS_SIGNING_P12_BASE64=None,
+            IOS_SIGNING_P12_PATH=str(p12),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(p12.exists())
+        import_calls = [call for call in self.calls() if call[0] == "import"]
+        self.assertEqual(len(import_calls), 1)
+        self.assertEqual(import_calls[0][1], str(p12))
+        self.assertEqual(self.search(), ORIGINAL)
+        self.assertIn(["delete-keychain", self.keychain()], self.calls())
+
+    def test_missing_p12_path_is_refused(self):
+        result = self.run_setup(
+            IOS_SIGNING_P12_BASE64=None,
+            IOS_SIGNING_P12_PATH=str(self.work / "missing.p12"),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not exist", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_p12_path_without_password_is_refused(self):
+        p12 = self.work / "local.p12"
+        p12.write_bytes(b"not really a p12")
+        result = self.run_setup(
+            IOS_SIGNING_P12_BASE64=None,
+            IOS_SIGNING_P12_PATH=str(p12),
+            IOS_SIGNING_P12_PASSWORD=None,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("IOS_SIGNING_P12_PATH is set without IOS_SIGNING_P12_PASSWORD", result.stderr)
+        self.assertEqual(self.calls(), [])
+
 
 if __name__ == "__main__":
     os.chdir(HERE)
