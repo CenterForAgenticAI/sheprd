@@ -5,14 +5,16 @@
 //! preview empty between frames. Frames are decoded here before they are
 //! shown instead: the last one stays up, however late the next one is.
 
+use super::MAX_DISPLAY_SIDE;
 use crate::terminal_painter::{fit_bgra, texture};
 use gpui::{App, RenderImage};
 use image::{ImageFormat, ImageReader, ImageResult, Limits};
-use sheprd_chat_protocol::screen::MAX_STREAM_DIMENSION;
+use sheprd_control_protocol::protocol::lend::MAX_FRAME_WIDTH;
 use std::{io::Cursor, sync::Arc};
 
-/// The most memory a frame may decode to: a full-size one at four bytes a pixel.
-const MAX_DECODED_BYTES: u64 = MAX_STREAM_DIMENSION as u64 * MAX_STREAM_DIMENSION as u64 * 4;
+/// The most memory a frame may decode to. Frames are scaled by width alone, so
+/// the largest is the widest one asked for of the tallest screen there is.
+const MAX_DECODED_BYTES: u64 = MAX_FRAME_WIDTH as u64 * MAX_DISPLAY_SIDE as u64 * 4;
 
 /// Decodes a frame so it paints as soon as it is shown. Slow: run it on a
 /// worker, never on the UI thread. Frames come from other computers, so one
@@ -20,8 +22,8 @@ const MAX_DECODED_BYTES: u64 = MAX_STREAM_DIMENSION as u64 * MAX_STREAM_DIMENSIO
 /// are allocated.
 pub(crate) fn decode(bytes: &[u8], format: ImageFormat) -> ImageResult<Arc<RenderImage>> {
     let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_STREAM_DIMENSION);
-    limits.max_image_height = Some(MAX_STREAM_DIMENSION);
+    limits.max_image_width = Some(MAX_DISPLAY_SIDE.into());
+    limits.max_image_height = Some(MAX_DISPLAY_SIDE.into());
     limits.max_alloc = Some(MAX_DECODED_BYTES);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);

@@ -40,7 +40,12 @@ fn a_frame_claiming_a_huge_size_is_refused() {
         .windows(2)
         .position(|pair| pair == [0xff, 0xc0])
         .expect("SOF0 marker");
-    for (width, height) in [(60_000u16, 60_000u16), (4_097, 1), (1, 4_097)] {
+    for (width, height) in [
+        (60_000u16, 60_000u16),
+        (8_192, 8_192),
+        (8_193, 1),
+        (1, 8_193),
+    ] {
         claimed[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
         claimed[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
         assert!(matches!(
@@ -48,6 +53,17 @@ fn a_frame_claiming_a_huge_size_is_refused() {
             Err(image::ImageError::Limits(_))
         ));
     }
+}
+
+/// Frames are scaled by width alone, so a tall screen's stay tall.
+#[test]
+fn a_frame_of_the_tallest_screen_fits() {
+    let mut tall = Vec::new();
+    JpegEncoder::new_with_quality(&mut tall, 50)
+        .encode_image(&RgbImage::new(64, u32::from(MAX_DISPLAY_SIDE)))
+        .expect("encode a frame");
+    let shown = decode(&tall, ImageFormat::Jpeg).expect("decode a frame");
+    assert_eq!(shown.size(0).map(|side| side.0), gpui::size(32, 4_096));
 }
 
 /// Each frame is painted by the first draw that has it, with no empty draw
