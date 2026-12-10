@@ -61,6 +61,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.sheprd.model.ProviderAccount
+import org.sheprd.model.ProviderAccounts
 import org.sheprd.model.ProviderHealthStatus
 import org.sheprd.model.ProviderReading
 import org.sheprd.model.ProviderUsage
@@ -187,7 +189,6 @@ fun ProvidersUsagePage(
     val entries by ProviderUsageStore.entries.collectAsState()
     val refreshing by ProviderUsageStore.refreshing.collectAsState()
     val scope = rememberCoroutineScope()
-    var onlyOverusing by remember { mutableStateOf(false) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     // Minute clock so reset countdowns and overusing pace stay live while open.
@@ -205,8 +206,38 @@ fun ProvidersUsagePage(
         nowMs = System.currentTimeMillis()
     }
 
-    val snapshots = remember(entries, state.machines) {
-        state.machines.mapNotNull { entries[it.computer.device]?.usage }
+    ProvidersUsageContent(
+        machines = state.machines,
+        demoMode = state.demoMode,
+        entries = entries,
+        refreshing = refreshing,
+        nowMs = nowMs,
+        onRefresh = {
+            scope.launch {
+                ProviderUsageStore.loadAll(fleet, forceRefresh = true)
+                nowMs = System.currentTimeMillis()
+            }
+        },
+    )
+}
+
+/** The LLM Providers list for already-loaded [entries], without loading anything itself. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ProvidersUsageContent(
+    machines: List<MachineState>,
+    demoMode: Boolean,
+    entries: Map<String, ComputerUsageEntry>,
+    refreshing: Boolean,
+    nowMs: Long,
+    onRefresh: () -> Unit,
+) {
+    var onlyOverusing by remember { mutableStateOf(false) }
+    val snapshots = remember(entries, machines) {
+        machines.mapNotNull { entries[it.computer.device]?.usage }
+    }
+    val accounts = remember(entries, machines) {
+        ProviderAccounts.merge(machines.map { entries[it.computer.device]?.usage })
     }
     val summary = remember(snapshots, nowMs) {
         ProviderUsageSummary.of(snapshots, nowMs)
@@ -223,7 +254,7 @@ fun ProvidersUsagePage(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (state.machines.isEmpty()) {
+        if (machines.isEmpty()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -297,12 +328,7 @@ fun ProvidersUsagePage(
                 }
                 FilledTonalButton(
                     enabled = !refreshing,
-                    onClick = {
-                        scope.launch {
-                            ProviderUsageStore.loadAll(fleet, forceRefresh = true)
-                            nowMs = System.currentTimeMillis()
-                        }
-                    },
+                    onClick = onRefresh,
                 ) {
                     if (refreshing) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -317,18 +343,55 @@ fun ProvidersUsagePage(
             }
         }
 
-        state.machines.forEach { machine ->
-            val device = machine.computer.device
-            val entry = entries[device]
-            val online = state.demoMode || machine.status == MachineLinkState.ONLINE
-            item(key = "header-$device") {
-                ComputerUsageSection(
-                    machine = machine,
-                    showComputerHeader = state.machines.size > 1,
-                    online = online,
-                    entry = entry,
-                    onlyOverusing = onlyOverusing,
-                    nowMs = nowMs,
+        accountNotices(machines, entries, demoMode).forEach { notice ->
+            item { NoticeCard(notice.text, isWarning = notice.warning) }
+        }
+
+        val sorted = ProviderAccounts.sorted(accounts, nowMs)
+        val shown = if (onlyOverusing) sorted.filter { it.reading.isOverusing(nowMs) } else sorted
+        if (shown.isEmpty()) {
+            item {
+                if (entries.values.any { it.loading }) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.size(10.dp))
+                            Text("Reading providers…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                } else if (snapshots.isNotEmpty()) {
+                    NoticeCard(
+                        if (sorted.isEmpty()) "No connected LLM accounts found."
+                        else "No accounts are currently overusing.",
+                    )
+                }
+            }
+        } else {
+            shown.forEach { account ->
+                item {
+                    ProviderUsageCard(
+                        reading = account.reading,
+                        computerName = machines.getOrNull(account.computers.first())?.computer?.name.orEmpty(),
+                        nowMs = nowMs,
+                    )
+                }
+            }
+        }
+
+        if (snapshots.isNotEmpty()) {
+            item {
+                Text(
+                    updatedText(oldestShownUpdate(accounts, machines, entries), snapshots.any { it.busy }, nowMs),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
         }
@@ -359,88 +422,47 @@ private fun UsageSummaryTile(
     }
 }
 
-@Composable
-private fun ComputerUsageSection(
-    machine: MachineState,
-    showComputerHeader: Boolean,
-    online: Boolean,
-    entry: ComputerUsageEntry?,
-    onlyOverusing: Boolean,
-    nowMs: Long,
-) {
-    val computerName = machine.computer.name
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (showComputerHeader) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(computerName, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                if (!online) {
-                    Text("Offline", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else if (entry?.usage?.busy == true) {
-                    Text("Updating…", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
+/**
+ * When the oldest reading behind the listed accounts was taken, so a stale
+ * computer's accounts never look as fresh as another computer's.
+ */
+private fun oldestShownUpdate(
+    accounts: List<ProviderAccount>,
+    machines: List<MachineState>,
+    entries: Map<String, ComputerUsageEntry>,
+): Long? = accounts.mapNotNull { account ->
+    machines.getOrNull(account.computers.first())?.let { entries[it.computer.device]?.usage?.updatedMs }
+}.minOrNull()
 
-        when {
-            entry?.tooOld == true -> NoticeCard("Update Sheprd on $computerName to see its LLM provider usage.")
-            entry?.usage != null -> {
-                val usage = entry.usage
-                entry.error?.let { NoticeCard("Refresh failed: $it", isWarning = true) }
-                if (!usage.enabled) {
-                    NoticeCard("Plan usage is turned off on $computerName. Turn on Usage in Sheprd Settings there.")
-                } else {
-                    usage.error?.let { NoticeCard(it, isWarning = true) }
-                    val sorted = usage.sortedProviders(nowMs)
-                    val shown = if (onlyOverusing) sorted.filter { it.isOverusing(nowMs) } else sorted
-                    if (shown.isEmpty()) {
-                        NoticeCard(
-                            if (sorted.isEmpty()) "No connected LLM providers found on $computerName."
-                            else "No providers are currently overusing on $computerName.",
-                        )
-                    } else {
-                        shown.forEach { reading ->
-                            ProviderUsageCard(reading = reading, computerName = computerName, nowMs = nowMs)
-                        }
-                    }
-                    val updated = updatedText(usage.updatedMs, usage.busy, nowMs)
-                    val footer = if (showComputerHeader) updated else "$updated · $computerName"
-                    Text(
-                        footer,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-            }
-            entry?.loading == true -> {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.size(10.dp))
-                        Text("Reading providers…", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-            entry?.error != null -> NoticeCard(entry.error, isWarning = true)
-            !online -> NoticeCard("Offline — provider usage shows when $computerName is back online.")
-            else -> NoticeCard("Tap Refresh to read connected providers on $computerName.")
-        }
+private data class AccountNotice(val text: String, val warning: Boolean = false)
+
+/** Problems reading a computer's accounts; the accounts themselves list without their computer. */
+private fun accountNotices(
+    machines: List<MachineState>,
+    entries: Map<String, ComputerUsageEntry>,
+    demoMode: Boolean,
+): List<AccountNotice> = machines.flatMap { machine ->
+    val name = machine.computer.name
+    val entry = entries[machine.computer.device]
+    val usage = entry?.usage
+    val online = demoMode || machine.status == MachineLinkState.ONLINE
+    when {
+        entry?.tooOld == true -> listOf(AccountNotice("Update Sheprd on $name to see its LLM accounts."))
+        usage != null -> listOfNotNull(
+            entry.error?.let { AccountNotice("Refresh failed on $name: $it", warning = true) },
+            if (!usage.enabled) AccountNotice("Plan usage is turned off on $name. Turn on Usage in Sheprd Settings there.") else null,
+            usage.error?.takeIf { usage.enabled }?.let { AccountNotice("$name: $it", warning = true) },
+            if (!online) AccountNotice("$name is offline; its accounts show their last reading.") else null,
+        )
+        entry?.loading == true -> emptyList()
+        entry?.error != null -> listOf(AccountNotice("Could not read $name: ${entry.error}", warning = true))
+        !online -> listOf(AccountNotice("$name is offline; its accounts show when it is back."))
+        else -> emptyList()
     }
 }
 
 @Composable
-private fun NoticeCard(text: String, isWarning: Boolean = false) {
+internal fun NoticeCard(text: String, isWarning: Boolean = false) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -463,10 +485,8 @@ private fun ProviderUsageCard(
     val context = LocalContext.current
     val status = reading.status(nowMs)
     val statusTint = statusColor(status, MaterialTheme.colorScheme.onSurfaceVariant)
-    val subtitle = listOfNotNull(
-        reading.plan?.takeIf { it.isNotBlank() },
-        reading.email?.takeIf { it.isNotBlank() },
-    ).joinToString(" · ")
+    val plan = reading.plan?.takeIf { it.isNotBlank() }
+    val email = reading.email?.takeIf { it.isNotBlank() }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -483,8 +503,11 @@ private fun ProviderUsageCard(
                         Box(Modifier.size(8.dp).background(statusTint, CircleShape))
                         Text(reading.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     }
-                    if (subtitle.isNotEmpty()) {
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    email?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    plan?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Box(
@@ -549,12 +572,7 @@ private fun ProviderUsageCard(
 private fun UsageWindowBlock(window: UsageWindow, nowMs: Long) {
     val pace = window.pace(nowMs)
     val overusing = window.isOverusing(nowMs)
-    val primary = MaterialTheme.colorScheme.primary
-    val barColor = when (window.severity) {
-        UsageSeverity.CRITICAL -> CriticalRed
-        UsageSeverity.WARNING -> WarningOrange
-        UsageSeverity.NORMAL -> if (overusing) WarningOrange else primary
-    }
+    val barColor = windowBarColor(window, nowMs, MaterialTheme.colorScheme.primary)
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -619,7 +637,7 @@ private fun UsageBalanceBlock(balance: UsageBalance) {
 }
 
 @Composable
-private fun UsageMeterBar(
+internal fun UsageMeterBar(
     fillPercent: Double,
     paceMarkerPercent: Double?,
     fillColor: Color,
@@ -657,6 +675,13 @@ private fun UsageMeterBar(
             )
         }
     }
+}
+
+/** A limit window's meter color: red or orange as it fills, orange while overusing its pace. */
+internal fun windowBarColor(window: UsageWindow, nowMs: Long, normal: Color): Color = when (window.severity) {
+    UsageSeverity.CRITICAL -> CriticalRed
+    UsageSeverity.WARNING -> WarningOrange
+    UsageSeverity.NORMAL -> if (window.isOverusing(nowMs)) WarningOrange else normal
 }
 
 private fun severityColor(severity: UsageSeverity, normal: Color): Color = when (severity) {

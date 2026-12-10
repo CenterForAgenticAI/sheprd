@@ -447,7 +447,14 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
         Menu {
             name: fl!("menus-help").into(),
             disabled: false,
-            items: crate::demo::ui::menu_items(),
+            items: std::iter::once(MenuItem::action(
+                fl!("menus-take-the-tour"),
+                RunCommand {
+                    command: Command::TakeTour,
+                },
+            ))
+            .chain(crate::demo::ui::menu_items())
+            .collect(),
         },
     ];
     // Below About and its separator: the demo's own items in the demo,

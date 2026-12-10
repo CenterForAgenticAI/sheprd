@@ -15,6 +15,7 @@ use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Attachment, Command, MAX_PROMPT_SIZE, Status};
 use std::time::Instant;
 
+mod attach;
 mod attachments;
 mod menu_keys;
 pub(super) mod space_title;
@@ -26,6 +27,7 @@ impl SheprdWindow {
     /// styled and holding the keyboard while its pane is focused.
     pub(crate) fn poll_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let program = self.chats.program.clone();
+        self.prewarm_chat_multiplexers();
         self.poll_chats_with(
             &mut |target, since, resend| chats::connect(target, &program, since, resend),
             window,
@@ -128,6 +130,7 @@ impl SheprdWindow {
             .unwrap_or_default();
         let core = enabled.then(|| self.core_chat_targets());
         let known = super::core_pane::with_core(targets, core.unwrap_or_default());
+        let resting_known = self.resting_known_chat_targets(enabled, &known);
         let targets = discovery::bounded(known.clone(), rank);
         if enabled {
             self.locate_chat_program(cx);
@@ -138,7 +141,16 @@ impl SheprdWindow {
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
         let monitors = self.running_monitor_counts();
-        let mut changed = self.chats.reconcile_within(targets, &known, now, connect) || discovered;
+        self.chats
+            .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
+        let mut changed = self.chats.reconcile_prioritized(
+            targets,
+            &resting_known,
+            |pane| on_screen.iter().any(|shown| shown == pane),
+            now,
+            connect,
+        ) || discovered;
+        self.dispatch_chat_cache_loads(cx);
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
         // The reading width, and whether the column leaves a ruler's gutter.
@@ -161,6 +173,7 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        self.flush_chat_cache_writes(now, cx);
         let flushed_uses = self.chats.take_flushed_shortcut_uses();
         if !flushed_uses.is_empty() {
             crate::text_shortcuts::Store::record_uses(cx, &flushed_uses);

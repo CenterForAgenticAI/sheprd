@@ -39,8 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
-import org.sheprd.remote.ui.settings.SettingsCardItem
-import org.sheprd.remote.ui.settings.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsItemPosition
 import org.sheprd.vault.SecretValue
 
 /** How long a shown value stays on screen. */

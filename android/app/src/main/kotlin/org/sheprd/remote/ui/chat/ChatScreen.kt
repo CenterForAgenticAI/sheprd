@@ -118,12 +118,12 @@ import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
-import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
-import org.sheprd.remote.ui.components.WorkingOrbit
 import org.sheprd.remote.ui.components.openWebLink
+import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.WorkingOrbit
 import org.sheprd.remote.ui.theme.SheprdColors
 
 private data class ChatScreenMeta(
@@ -195,8 +195,11 @@ fun ChatScreen(
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     var openedPicture by remember(key) { mutableStateOf<Long?>(null) }
-    var draft by remember { mutableStateOf("") }
-    var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    // Kept per pane outside this screen, so leaving the chat or rotating keeps the message.
+    val draftText = remember(key) { ChatDrafts.text(key) }
+    val draftImages = remember(key) { ChatDrafts.images(key) }
+    var draft by draftText
+    var pickedImages by draftImages
     var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
     val composerFocus = remember { FocusRequester() }

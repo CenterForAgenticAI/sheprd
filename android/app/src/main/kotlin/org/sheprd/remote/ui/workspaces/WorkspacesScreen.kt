@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,15 +94,15 @@ import org.sheprd.remote.ui.components.FleetOfferCard
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.LoadGauge
 import org.sheprd.remote.ui.components.MachineStatusBadge
-import org.sheprd.remote.ui.components.PullRequestPill
-import org.sheprd.remote.ui.components.RepositoryAvatar
 import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
-import org.sheprd.remote.ui.components.TagPill
-import org.sheprd.remote.ui.components.UncommittedMark
-import org.sheprd.remote.ui.components.UnopenedPrPill
-import org.sheprd.remote.ui.components.WorkspaceStatusMark
 import org.sheprd.remote.ui.components.shouldShowOfferCard
+import org.sheprd.remote.ui.design.PullRequestPill
+import org.sheprd.remote.ui.design.RepositoryAvatar
+import org.sheprd.remote.ui.design.TagPill
+import org.sheprd.remote.ui.design.UncommittedMark
+import org.sheprd.remote.ui.design.UnopenedPrPill
+import org.sheprd.remote.ui.design.WorkspaceMark
 
 private val CardTopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
 private val CardBottomShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
@@ -200,8 +201,9 @@ internal fun WorkspacesScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     ScrollToTopEffect(trigger = scrollToTopTrigger, listState = listState)
-    var query by remember { mutableStateOf("") }
-    var selectedTag by remember { mutableStateOf<String?>(null) }
+    // Saved, so the search and tag filter come back after a pushed screen or a rotation.
+    var query by rememberSaveable { mutableStateOf("") }
+    var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
     val settings by fleet.settings.collectAsState()
     // Local copy so a tap folds at once; persisted so folds survive leaving the tab or app.
     // Each tap saves only its own change onto the latest stored set, and saved values are
@@ -882,7 +884,7 @@ private fun WorkspaceRowItem(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        WorkspaceStatusMark(ws)
+        WorkspaceMark(ws)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = if (showBranch) ws.branch!! else ws.label,

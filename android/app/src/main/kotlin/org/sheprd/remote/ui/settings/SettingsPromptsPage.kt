@@ -35,6 +35,9 @@ import org.sheprd.github.IssueWorktrees
 import org.sheprd.model.TextShortcut
 import org.sheprd.model.TextShortcuts
 import org.sheprd.remote.data.UserSettings
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSectionHeader
 
 /**
  * Prompts Sheprd fills in for the person, such as the first prompt of an agent started from a

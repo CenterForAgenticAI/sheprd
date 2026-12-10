@@ -49,6 +49,16 @@ import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.push.PushUiState
 import org.sheprd.remote.system.LiveSyncService
 import org.sheprd.remote.system.SheprdNotifications
+import org.sheprd.remote.ui.design.SettingsBannerCard
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsChoiceRow
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsStatusPill
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.settingsPositionFor
 import org.sheprd.remote.ui.components.AgentHighlightScroll
 import org.sheprd.remote.ui.components.AgentHighlighted
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -187,11 +197,9 @@ internal fun NotificationsSettingsPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            SettingsIconBadge(
+                            SettingsIconTile(
                                 icon = Icons.Rounded.Computer,
                                 tint = if (online) SheprdColors.StatusIdle else MaterialTheme.colorScheme.onSurfaceVariant,
-                                size = 36.dp,
-                                iconSize = 18.dp,
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(

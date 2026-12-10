@@ -3,7 +3,10 @@
 //! since each was work the agent did. System messages (the prompt and tool
 //! loadout) are not events.
 use super::{Out, Parser, field, int, string, text_of};
-use crate::model::EventKind;
+use crate::{
+    model::EventKind,
+    usage::{Speed, Tokens},
+};
 use serde_json::Value;
 
 impl Parser {
@@ -27,7 +30,9 @@ impl Parser {
                 }
             }
             // Model work outside assistant messages still counts.
-            Some("usage" | "compaction" | "branch_summary") => self.pi_usage(&record["usage"]),
+            Some("usage" | "compaction" | "branch_summary") => {
+                self.pi_usage(&record["usage"], None, out);
+            }
             Some("message") => self.pi_message(&record["message"], out),
             _ => {}
         }
@@ -44,7 +49,7 @@ impl Parser {
                 if let Some(model) = field(message, "model") {
                     self.meta.model = Some(model);
                 }
-                self.pi_usage(&message["usage"]);
+                self.pi_usage(&message["usage"], string(message, "model"), out);
                 for block in message["content"].as_array().into_iter().flatten() {
                     match string(block, "type") {
                         Some("text") => out.push(
@@ -71,7 +76,7 @@ impl Parser {
                 }
             }
             Some("toolResult") => {
-                self.pi_usage(&message["usage"]);
+                self.pi_usage(&message["usage"], None, out);
                 let kind = if message["isError"] == true {
                     EventKind::Error
                 } else {
@@ -87,12 +92,21 @@ impl Parser {
         }
     }
 
-    fn pi_usage(&mut self, usage: &Value) {
+    fn pi_usage(&mut self, usage: &Value, model: Option<&str>, out: &mut Out<'_>) {
         if !usage.is_object() {
             return;
         }
-        self.meta.tokens_in +=
-            int(usage, "input") + int(usage, "cacheRead") + int(usage, "cacheWrite");
-        self.meta.tokens_out += int(usage, "output");
+        let tokens = Tokens {
+            input: int(usage, "input"),
+            cache_write_5m: int(usage, "cacheWrite"),
+            cache_write_1h: 0,
+            cache_read: int(usage, "cacheRead"),
+            output: int(usage, "output"),
+            reasoning: 0,
+        };
+        self.meta.tokens_in += tokens.input + tokens.cache_write_5m + tokens.cache_read;
+        self.meta.tokens_out += tokens.output;
+        let model = model.map(str::to_owned).or_else(|| self.meta.model.clone());
+        out.used(model.as_deref(), Speed::Standard, tokens);
     }
 }

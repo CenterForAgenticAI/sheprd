@@ -128,6 +128,14 @@ fn auto_workspace_groups_can_be_turned_off() -> anyhow::Result<()> {
 }
 
 #[test]
+fn merge_hosts_defaults_on_and_can_be_turned_off() -> anyhow::Result<()> {
+    assert!(Config::default().sidebar_style.merge_hosts);
+    let config = Config::parse("[sidebar]\nmerge_hosts = false")?;
+    assert!(!config.sidebar_style.merge_hosts);
+    Ok(())
+}
+
+#[test]
 fn saving_a_layout_keeps_sidebar_style_keys() -> anyhow::Result<()> {
     let directory = TempDirectory::new()?;
     let path = directory.0.join("config-gpui.toml");

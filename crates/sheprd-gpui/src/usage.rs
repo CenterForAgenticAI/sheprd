@@ -4,6 +4,7 @@
 // i18n: migrated
 
 mod access;
+pub(crate) mod activity;
 mod details;
 mod hosted;
 mod icons;

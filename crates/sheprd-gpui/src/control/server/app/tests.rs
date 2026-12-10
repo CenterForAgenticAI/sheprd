@@ -124,3 +124,4 @@ mod menu_bar;
 mod open;
 mod ui_agent_group;
 mod ui_panel;
+mod ui_tour;

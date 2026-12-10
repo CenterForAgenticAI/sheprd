@@ -2,7 +2,7 @@
 //! opaque, and how far it shakes sideways. Like a pane effect's scene, it
 //! is a function of the time since the effect began alone.
 
-use super::Bubble;
+use super::{Bubble, Look as _};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Pose {
@@ -35,10 +35,15 @@ fn tween(k: f32, start: f32, end: f32, from: f32, to: f32) -> f32 {
     from + (to - from) * (1. - (1. - k).powi(2))
 }
 
-impl Bubble {
+/// How a bubble effect holds its Markdown.
+pub(crate) trait Poses {
     /// The pose `t` seconds in, or at rest once the effect is over or
     /// never played.
-    pub(crate) fn pose(self, t: Option<f32>) -> Pose {
+    fn pose(self, t: Option<f32>) -> Pose;
+}
+
+impl Poses for Bubble {
+    fn pose(self, t: Option<f32>) -> Pose {
         let length = self.length().as_secs_f32();
         let Some(t) = t.filter(|t| (0. ..length).contains(t)) else {
             return Pose::REST;

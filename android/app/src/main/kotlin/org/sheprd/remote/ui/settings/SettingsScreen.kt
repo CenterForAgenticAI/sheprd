@@ -1,16 +1,9 @@
 package org.sheprd.remote.ui.settings
 
+import android.content.Intent
 import android.os.Build
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -67,6 +60,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,13 +79,25 @@ import org.sheprd.model.AppAppearance
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.ProviderUsageSummary
 import org.sheprd.remote.BuildConfig
+import org.sheprd.remote.MainActivity
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.SheprdApp
 import org.sheprd.remote.push.PushUiState
+import org.sheprd.remote.ui.navigation.PushStackHost
 import org.sheprd.remote.ui.components.ScrollToTopEffect
+import org.sheprd.remote.ui.design.SettingsBannerCard
+import org.sheprd.remote.ui.design.SettingsCardItem
+import org.sheprd.remote.ui.design.SettingsExpressiveGroup
+import org.sheprd.remote.ui.design.SettingsIconTile
+import org.sheprd.remote.ui.design.SettingsItemPosition
+import org.sheprd.remote.ui.design.SettingsNavRow
+import org.sheprd.remote.ui.design.SettingsSectionHeader
+import org.sheprd.remote.ui.design.SettingsStatusPill
+import org.sheprd.remote.ui.design.SettingsSwitchRow
+import org.sheprd.remote.ui.design.catalog.CatalogIcon
 import org.sheprd.remote.ui.settings.vault.VaultSettingsPage
 import org.sheprd.remote.vault.VaultPhase
 import org.sheprd.remote.ui.theme.SheprdColors
@@ -102,7 +108,7 @@ enum class SettingsPage(val title: String) {
     FLEET("Fleet"),
     RELAYS("Relays"),
     GITHUB("GitHub"),
-    PROVIDERS("LLM Providers"),
+    PROVIDERS("Usage"),
     NOTIFICATIONS("Notifications"),
     CHATS("Chats & Shortcuts"),
     PROMPTS("Prompts"),
@@ -171,6 +177,7 @@ fun SettingsScreen(
     val vaultState by vault.state.collectAsState()
     LaunchedEffect(vault) { vault.load() }
     var page by remember(initialPage) { mutableStateOf(initialPage) }
+    val pageStates = rememberSaveableStateHolder()
     // The root view follows the page, for agents asking which is in front.
     LaunchedEffect(page) { onPageChange(page) }
     val providerEntries by ProviderUsageStore.entries.collectAsState()
@@ -212,10 +219,6 @@ fun SettingsScreen(
 
     val notifPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
-    BackHandler(enabled = page != SettingsPage.HUB) {
-        page = SettingsPage.HUB
-    }
-
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Column(
@@ -244,16 +247,13 @@ fun SettingsScreen(
             )
         }
 
-        AnimatedContent(
-            targetState = page,
-            transitionSpec = {
-                val forward = targetState != SettingsPage.HUB && initialState == SettingsPage.HUB
-                val enter = slideInHorizontally(animationSpec = tween(220)) { if (forward) it / 8 else -it / 8 } +
-                    fadeIn(animationSpec = tween(160, delayMillis = 60))
-                val exit = slideOutHorizontally(animationSpec = tween(120)) { if (forward) -it / 12 else it / 12 } +
-                    fadeOut(animationSpec = tween(90))
-                enter togetherWith exit
-            },
+        // A page pushes over the hub like any stacked screen, and Back (or its
+        // predictive gesture) returns to the hub.
+        PushStackHost(
+            stack = if (page == SettingsPage.HUB) listOf(SettingsPage.HUB) else listOf(SettingsPage.HUB, page),
+            onPop = { page = SettingsPage.HUB },
+            stateHolder = pageStates,
+            stateKey = { it.name },
             label = "settings_page",
             modifier = Modifier
                 .fillMaxSize()
@@ -310,7 +310,7 @@ fun SettingsScreen(
                     onUpdate = ::update,
                 )
 
-                SettingsPage.PROVIDERS -> ProvidersUsagePage(
+                SettingsPage.PROVIDERS -> UsagePage(
                     fleet = fleet,
                 )
 
@@ -488,12 +488,12 @@ private fun SettingsHubPage(
                 val providersSubtitle = when {
                     providersSummary.connected == 1 -> "1 connected"
                     providersSummary.connected > 1 -> "${providersSummary.connected} connected"
-                    else -> "Connected plan limits"
+                    else -> "Cost, tokens, and plan limits"
                 }
                 SettingsNavRow(
                     icon = Icons.Rounded.DataUsage,
                     tint = SettingsAccents.GitHub,
-                    title = "LLM Providers",
+                    title = "Usage",
                     subtitle = providersSubtitle,
                     badgeText = if (providersSummary.overusing > 0) "${providersSummary.overusing} overusing" else null,
                     badgeColor = SettingsAccents.Warning,
@@ -573,7 +573,7 @@ private fun SettingsHubPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(
+                            SettingsIconTile(
                                 icon = Icons.Rounded.Palette,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -627,8 +627,8 @@ private fun SettingsHubPage(
                     SettingsSwitchRow(
                         icon = Icons.Rounded.AutoAwesome,
                         tint = MaterialTheme.colorScheme.tertiary,
-                        title = "Material You Dynamic Color",
-                        subtitle = "Adapts app colors to your Android wallpaper.",
+                        title = "Use Wallpaper Colors",
+                        subtitle = "Replaces Sheprd's colors with ones from your wallpaper.",
                         checked = settings.dynamicColor,
                         position = SettingsItemPosition.MIDDLE,
                         onCheckedChange = { on -> onUpdate { it.copy(dynamicColor = on) } },
@@ -657,7 +657,7 @@ private fun SettingsHubPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            SettingsIconBadge(
+                            SettingsIconTile(
                                 icon = Icons.Rounded.OpenInBrowser,
                                 tint = SettingsAccents.Links,
                             )
@@ -694,6 +694,29 @@ private fun SettingsHubPage(
             }
         }
 
+        if (BuildConfig.DEBUG) {
+            item(key = "sec_debug_catalog") {
+                val context = LocalContext.current
+                SettingsSectionHeader(title = "Debug")
+                SettingsExpressiveGroup {
+                    SettingsNavRow(
+                        icon = CatalogIcon,
+                        tint = MaterialTheme.colorScheme.primary,
+                        title = "Design Catalog",
+                        subtitle = "Every design component and specimen screen",
+                        position = SettingsItemPosition.SINGLE,
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, MainActivity::class.java)
+                                    .putExtra(MainActivity.EXTRA_CATALOG, true)
+                                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
         item(key = "sec_privacy_about") {
             SettingsSectionHeader(title = "Security & About")
             SettingsExpressiveGroup {
@@ -723,7 +746,7 @@ private fun SettingsHubPage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        SettingsIconBadge(
+                        SettingsIconTile(
                             icon = Icons.Rounded.Info,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

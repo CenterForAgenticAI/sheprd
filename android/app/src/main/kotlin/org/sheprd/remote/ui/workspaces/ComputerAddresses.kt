@@ -30,6 +30,7 @@ import org.sheprd.model.OriginKind
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.MachineState
+import org.sheprd.remote.ui.design.Tokens
 import org.sheprd.remote.ui.theme.SheprdColors
 
 /**
@@ -98,11 +99,11 @@ private fun AttemptLine(attempt: AddressAttempt) {
                 Text("Trying…", style = MaterialTheme.typography.labelSmall, color = muted)
             }
             AddressAttempt.Answered -> {
-                Icon(Icons.Default.Check, contentDescription = null, tint = muted, modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.Check, contentDescription = null, tint = muted, modifier = Modifier.size(Tokens.Icon.xs))
                 Text("Answered", style = MaterialTheme.typography.labelSmall, color = muted)
             }
             is AddressAttempt.Failed -> {
-                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = SheprdColors.PrHeld, modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = SheprdColors.PrHeld, modifier = Modifier.size(Tokens.Icon.xs))
                 Text(attempt.reason, style = MaterialTheme.typography.labelSmall, color = SheprdColors.PrHeld)
             }
         }
