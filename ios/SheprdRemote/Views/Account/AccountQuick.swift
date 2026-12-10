@@ -46,14 +46,10 @@ private struct AccountHeader: View {
             .accessibilityElement(children: .combine)
             .accessibilityValue(link?.label ?? "")
             Spacer(minLength: 0)
-            GlassEffectContainer {
-                HStack(spacing: Tokens.Space.m) {
-                    Button("Pair a Computer", systemImage: "qrcode.viewfinder") { window?.pairing = true }
-                        .glassCircle()
-                    Button("Close", systemImage: "xmark") { window?.account = false }
-                        .glassCircle()
-                }
-            }
+            Button("Pair a Computer", systemImage: "qrcode.viewfinder") { window?.pairing = true }
+                .glassCircle()
+            Button("Close", systemImage: "xmark") { window?.account = false }
+                .glassCircle()
         }
         .padding(.top, Tokens.Space.xl)
     }
@@ -205,15 +201,13 @@ private struct TightestLimits: View {
     var body: some View {
         let snapshots = model.shownComputers.compactMap { cache.entries[$0.device]?.usage }
         let now = Date.now
-        let readings = AccountSummary.tightest(snapshots, at: now)
+        let limits = AccountSummary.tightest(snapshots, at: now)
         Group {
-            if !readings.isEmpty {
+            if !limits.isEmpty {
                 Section {
-                    ForEach(readings) { reading in
-                        if let window = reading.tightestWindow {
-                            NavigationLink(value: AgentSettingsPage.providers) {
-                                LimitRow(reading: reading, window: window, now: now)
-                            }
+                    ForEach(limits) { limit in
+                        NavigationLink(value: AgentSettingsPage.providers) {
+                            LimitRow(reading: limit.reading, window: limit.window, now: now)
                         }
                     }
                 }
@@ -254,8 +248,11 @@ private struct LimitRow: View {
 
 private extension View {
     /// A header button: its symbol on a glass circle, at the tap target.
+    /// Its own button style, as in a list row every plain button would
+    /// fire at a tap on any of them.
     func glassCircle() -> some View {
-        labelStyle(.iconOnly)
+        buttonStyle(.borderless)
+            .labelStyle(.iconOnly)
             .font(.body.weight(.semibold))
             .foregroundStyle(.primary)
             .frame(width: Tokens.Size.tapTargetIOS, height: Tokens.Size.tapTargetIOS)

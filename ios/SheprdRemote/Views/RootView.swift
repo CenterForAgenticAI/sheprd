@@ -24,6 +24,13 @@ struct RootView: View {
     @State private var account = AccountState()
 
     /// Where the window stands, for `countsMoves`.
+    /// What the avatar follows: the links, and the GitHub accounts the
+    /// computers offer, which change apart from them.
+    private struct AccountKey: Equatable {
+        var connections: [FleetSignals.MachineConnection]
+        var gitHub: [[Home.GitHubAccount]]
+    }
+
     private struct Place: Equatable {
         var tab: RootTab
         var home: [Route]
@@ -159,8 +166,11 @@ struct RootView: View {
         .overlay { PullRequestDemoRoot() }
         #endif
         .task { await account.follow() }
-        // A computer may offer its GitHub account once it connects.
-        .task(id: model.fleet.signals.connections) { await account.update(from: model.fleet) }
+        // A computer may offer its GitHub account once it connects, or
+        // start or stop offering one while connected.
+        .task(id: AccountKey(connections: model.fleet.signals.connections, gitHub: model.fleet.signals.gitHubAccounts)) {
+            await account.update(from: model.fleet)
+        }
         // Along the top edge on every screen; sheets carry their own.
         .overlay(alignment: .top) { SyncBar().ignoresSafeArea(edges: .top) }
         // The split view reports its own.

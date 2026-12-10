@@ -44,7 +44,19 @@ struct AccountStatusTests {
         let first = ProviderUsage(providers: [reading("codex", 20), reading("claude", 80), ProviderReading(id: "openrouter", name: "OpenRouter")])
         let second = ProviderUsage(providers: [reading("claude", 80), reading("gemini", 50)])
         let now = Date(timeIntervalSince1970: 0)
-        #expect(AccountSummary.tightest([first, second], at: now).map(\.id) == ["claude", "gemini"])
+        #expect(AccountSummary.tightest([first, second], at: now).map(\.reading.id) == ["claude", "gemini"])
+    }
+
+    @Test func twoAccountsOfOneProviderKeepTheirOwnRows() {
+        func reading(_ email: String, _ used: Double) -> ProviderReading {
+            ProviderReading(id: "claude", name: "Claude", email: email,
+                            windows: [UsageWindow(kind: .weekly, label: "Weekly", usedPercent: used)])
+        }
+        let limits = AccountSummary.tightest([ProviderUsage(providers: [reading("a@example.org", 80)]),
+                                              ProviderUsage(providers: [reading("b@example.org", 60)])],
+                                             at: Date(timeIntervalSince1970: 0))
+        #expect(limits.count == 2)
+        #expect(Set(limits.map(\.id)).count == 2)
     }
 
     @Test func aPlanLimitSaysWhenItResetsIfItDoes() {
