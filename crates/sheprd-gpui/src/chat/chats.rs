@@ -84,6 +84,8 @@ pub(crate) struct ChatPane {
     pub(crate) code: super::code_choices::CodeChoices,
     /// Which slash-command completion is selected.
     pub(crate) completion: usize,
+    /// The agent message whose `::next` suggestions the person put away.
+    pub(crate) next_dismissed: Option<EntryId>,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// When the current connection was started, and the snapshots applied
     /// by then, until it is live: what the log times attaching by.
@@ -290,6 +292,7 @@ impl ChatPane {
             cache_saved_change: (0, 0),
             code: Default::default(),
             completion: 0,
+            next_dismissed: None,
             composer: None,
             composer_typed: None,
             dialed: None,

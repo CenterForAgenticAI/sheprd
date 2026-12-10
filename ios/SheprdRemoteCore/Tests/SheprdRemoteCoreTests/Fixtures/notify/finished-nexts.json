@@ -1,0 +1,33 @@
+{
+  "apns": {
+    "aps": {
+      "alert": {
+        "body": "New activity",
+        "title": "Sheprd"
+      },
+      "interruption-level": "active",
+      "mutable-content": 1,
+      "sound": "default",
+      "thread-id": "da3e621ffd4d063c/w1:p2"
+    },
+    "sealed": "BHE1-k_ZOgnc6Yu_aBtL_PUOfA1jVOYq-wv_KjQpYXhl7UwfAt25Aj7lalV-UV1qncZsEfIglg3llDNN9Yh3ZyQBAQEBAQEBAQEBAQFrMxOYQgmgCh1XkUmKZaf5eFivRZ3b13C97RO50BpxV5iCGigSZOme-02yzM5eVJKQhfwxCL4nj6kB0kbvjgpTFPSq2-NeIXcH1Oxtgta07faKhSD31qiTuMRhwB8RayGaCy4gcBVzI7_gLiRfa0ao8CmfNvyTlY6F4FnJdXcNoScFBmcVCU6D3efz2_9QJsqts7pYNiEXgiXLpek9EBWHJovTtJtW8XTxONFExKJZAiNJ2tYXzXIoEM6JokCJJF30bTXZRbObWKrSpB7doRFiKl3OzY035RIqTyHf11iIBgm_TFX7MWKzPrczQU8n-aWeojrSrzSFTQxgOyOl1jErS2z50H5aAhGOrxb5EBrZmmffCj6XCnXZygzO7GlcPaYqAtCiUlVMU2PXpE7GpsV-0Q54qxjjUZl9dcc-Bbuycgg6FvfoOb-0F8a1z3PKSmFUQLVrzEBVZVLc2RWlDmgRaQQqfBxl5rOtSjDyuRo_p1qVm_3zypcVHFBQ6jFsI2jCNK1mPtRJGvmfOU1egRVNzYhMOHHeXIEt0ESBN8gc2A-ndhNMR7nFnQDv"
+  },
+  "device_private_key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "plaintext": {
+    "badge": 1,
+    "body": "Added next-step suggestions to finished pushes.",
+    "clear": false,
+    "computer": "9E92A0DF1CE0967EC34C0C0146005FBC51654330E7D26EC9B5805055755E24F6",
+    "event": "5d0c3e1f9a7b4c2d8e6f1a0b9c8d7e6f",
+    "kind": "turn_ended",
+    "more": [
+      "Run it 50 times to confirm",
+      "Apply the fix to iOS too"
+    ],
+    "next": "Commit and open a PR",
+    "pane": "w1:p2",
+    "subtitle": "herdr-gpui · Fix mise discovery",
+    "title": "Claude finished",
+    "v": 1
+  }
+}

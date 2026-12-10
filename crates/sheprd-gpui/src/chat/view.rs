@@ -25,6 +25,7 @@ mod layout;
 mod loading;
 mod luau;
 mod machine;
+mod next_steps;
 #[cfg(feature = "integration-test")]
 pub(super) use machine::seed_preview as seed_machine_preview;
 mod pane_menu;

@@ -6,9 +6,14 @@ import Testing
 /// above the composer only once the turn is over.
 @Suite struct NextStepTests {
     private func next(_ text: String) -> String? {
-        let parsed = AgentMessage.parse(text).next
+        nexts(text).first
+    }
+
+    private func nexts(_ text: String) -> [String] {
+        let parsed = AgentMessage.parse(text).nextSteps
         // The quick scan the composer uses agrees with the full parse.
-        #expect(AgentMessage.nextStep(in: text) == parsed, "\(text)")
+        #expect(AgentMessage.nextSteps(in: text) == parsed, "\(text)")
+        #expect(AgentMessage.parse(text).next == parsed.first)
         return parsed
     }
 
@@ -32,11 +37,28 @@ import Testing
         #expect(next("Done.\n   ::next\tRun it  ") == "Run it")
     }
 
-    @Test func theLastOneWins() {
-        #expect(next("::next First\nText\n::next Second") == "Second")
-        // One with no text, or too long, suggests nothing and leaves the last that did.
-        #expect(next("::next First\n::next") == "First")
-        #expect(next("::next First\n::next " + String(repeating: "x", count: 201)) == "First")
+    @Test func upToThreeAreOfferedInTheOrderWritten() {
+        let text = "Tests pass.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too"
+        #expect(nexts(text) == ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"])
+        #expect(!shown(text).contains("Run it 50"))
+        #expect(nexts("::next First\nText\n::next Second") == ["First", "Second"])
+        // One with no text, or too long, suggests nothing and is skipped.
+        #expect(nexts("::next First\n::next\n::next Second") == ["First", "Second"])
+        #expect(nexts("::next First\n::next " + String(repeating: "x", count: 201)) == ["First"])
+    }
+
+    @Test func moreThanThreeKeepsTheFirstThree() {
+        #expect(nexts("::next A\n::next B\n::next C\n::next D\n::next E") == ["A", "B", "C"])
+    }
+
+    @Test func exactDuplicatesAreDroppedBeforeCounting() {
+        #expect(nexts("::next A\n::next A\n::next B\n::next  A \n::next C\n::next D") == ["A", "B", "C"])
+        // Only exact ones: case differs, so both stay.
+        #expect(nexts("::next Run it\n::next run it") == ["Run it", "run it"])
+    }
+
+    @Test func oneInCodeAmongOthersIsNoSuggestion() {
+        #expect(nexts("::next A\n```\n::next B\n```\n::next C") == ["A", "C"])
     }
 
     @Test func aBareOrTooLongOneIsHiddenButSuggestsNothing() {
@@ -91,7 +113,14 @@ import Testing
 
     @Test func theLastAnswersSuggestionIsOfferedOnceTheTurnIsOver() {
         let transcript = finished([asked, answered, Entry(id: 3, kind: .thought(text: "…"))])
-        #expect(NextStep.offer(in: transcript) == NextStep.Offer(entry: 2, text: "Commit and open a PR"))
+        #expect(NextStep.offer(in: transcript) == NextStep.Offer(entry: 2, texts: ["Commit and open a PR"]))
+    }
+
+    @Test func allOfTheLastAnswersSuggestionsAreOfferedBestFirst() {
+        let three = Entry(id: 2, kind: .agent(text: "Fixed.\n::next Commit\n::next Run it again\n::next Port it"))
+        let offer = NextStep.offer(in: finished([asked, three]))
+        #expect(offer == NextStep.Offer(entry: 2, texts: ["Commit", "Run it again", "Port it"]))
+        #expect(offer?.text == "Commit")
     }
 
     @Test func nothingIsOfferedOnceThePersonSpokeAgain() {
@@ -132,6 +161,6 @@ import Testing
             asked, answered, Entry(id: 3, kind: .user(text: "Do it", files: 0)),
             Entry(id: 4, kind: .agent(text: "Committed.\n::next Merge the PR")),
         ])
-        #expect(NextStep.offer(in: again, dismissed: 2) == NextStep.Offer(entry: 4, text: "Merge the PR"))
+        #expect(NextStep.offer(in: again, dismissed: 2) == NextStep.Offer(entry: 4, texts: ["Merge the PR"]))
     }
 }

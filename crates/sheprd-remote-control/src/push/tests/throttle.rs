@@ -7,7 +7,7 @@ fn notification(pane: &str, kind: Kind, body: &str) -> Notification {
         clear: false,
         event: EventId::new(),
         kind,
-        next: None,
+        next: Vec::new(),
         pane: pane.to_owned(),
         permission: None,
         subtitle: String::new(),
