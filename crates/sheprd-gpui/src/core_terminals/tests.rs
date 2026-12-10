@@ -5,7 +5,7 @@ mod agent_row_rescroll;
 mod chats;
 mod clear;
 mod close;
-mod commands;
+pub(crate) mod commands;
 mod context;
 mod control_holder;
 mod copy_mode;

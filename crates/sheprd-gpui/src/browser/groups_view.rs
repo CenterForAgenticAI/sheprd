@@ -59,13 +59,13 @@ impl SheprdWindow {
             .then_some(tab)
     }
 
-    fn layout(&self) -> Option<&Layout> {
+    pub(crate) fn layout(&self) -> Option<&Layout> {
         self.browser.layouts.get(&self.browser_key()?)
     }
 
     /// `key`'s groups, made on first use from the layout saved for it, if
     /// any, or else as one group following the terminal.
-    fn layout_for(&mut self, key: (Scope, String)) -> &mut Layout {
+    pub(crate) fn layout_for(&mut self, key: (Scope, String)) -> &mut Layout {
         let browser = &mut self.browser;
         match browser.layouts.entry(key) {
             Entry::Occupied(entry) => entry.into_mut(),
@@ -584,6 +584,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.observe_nav_history(Some(window), cx);
         let Some(layout) = self.ensure_layout() else {
             return;
         };
@@ -591,6 +592,7 @@ impl SheprdWindow {
             return;
         }
         self.bring_group_tab(group, window, cx);
+        self.observe_nav_history(Some(window), cx);
         cx.notify();
     }
 
@@ -602,11 +604,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.observe_nav_history(Some(window), cx);
         let Some(layout) = self.ensure_layout() else {
             return;
         };
         layout.choose(group, Pick::Herdr(tab.to_owned()));
         self.bring_group_tab(group, window, cx);
+        self.observe_nav_history(Some(window), cx);
         cx.notify();
     }
 
@@ -772,6 +776,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.observe_nav_history(Some(window), cx);
         let Some(tab) = store(cx).and_then(|store| store.get(id)).cloned() else {
             return;
         };
@@ -800,6 +805,7 @@ impl SheprdWindow {
                 self.focus_core_terminal(id, window, cx);
             }
         }
+        self.observe_nav_history(Some(window), cx);
         cx.notify();
     }
 
