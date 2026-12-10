@@ -1,6 +1,7 @@
 use super::*;
 
 mod chrome;
+mod feature_flag;
 mod offer;
 mod stage;
 mod window;

@@ -370,6 +370,7 @@ pub(in super::super) const CATALOG: &[Entry] = &[
     feature(Feature::MoonframeLayouts),
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
+    feature(Feature::OnboardingTour),
     feature(Feature::QaMenu),
     #[cfg(feature = "rex")]
     feature(Feature::Rex),
