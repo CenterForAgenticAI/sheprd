@@ -257,16 +257,17 @@ local review = sheprd.action({ name = "local-review", title = "Local review", ac
   -- The script, not the reviewer, reads Git: the reviewer starts read-only,
   -- so nothing a commit says can make it run a command or change a file.
   -- It also exports the changed files as they are in the reviewed commit,
-  -- through a private index, so newer edits in the checkout never leak in.
+  -- through a private index, so newer edits in the checkout never leak in;
+  -- submodules have no files to export and stay in the diff.
   sh([[cd {space_path} || exit 1
 d="$(git rev-parse --path-format=absolute --git-path sheprd-review)" || exit 1
 rm -rf "$d/snapshot" && mkdir -p "$d/snapshot" || exit 1
 if [ -n {space_since} ]; then
   git diff {space_since} {space_head} > "$d/changes.diff" &&
-    git diff -z --name-only --diff-filter=d {space_since} {space_head} > "$d/names"
+    git diff -z --name-only --diff-filter=d --ignore-submodules=all {space_since} {space_head} > "$d/names"
 else
   git show {space_head} > "$d/changes.diff" &&
-    git diff-tree -z -r --root --name-only --no-commit-id --diff-filter=d {space_head} > "$d/names"
+    git diff-tree -z -r --root --name-only --no-commit-id --diff-filter=d --ignore-submodules=all {space_head} > "$d/names"
 fi || exit 1
 GIT_INDEX_FILE="$d/index" git read-tree {space_head} || exit 1
 GIT_INDEX_FILE="$d/index" git checkout-index -z --stdin --prefix="$d/snapshot/" < "$d/names" || exit 1

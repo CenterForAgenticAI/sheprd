@@ -156,6 +156,23 @@ fn the_local_review_sample_snapshots_the_reviewed_commit() {
     git(&["add", "-A"]);
     git(&["commit", "-q", "-m", "one"]);
     std::fs::write(repo.join("a b.txt"), "two").unwrap();
+    // A submodule the commit adds has no files to export, and must not stop
+    // the step: its change stays in the diff.
+    let sub = dir.path().canonicalize().unwrap().join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    crate::testing::git(&sub, &["init", "-q", "-b", "main"]);
+    std::fs::write(sub.join("s"), "s").unwrap();
+    crate::testing::git(&sub, &["add", "s"]);
+    crate::testing::git(&sub, &["commit", "-q", "-m", "s"]);
+    git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        &sub.to_string_lossy(),
+        "sm",
+    ]);
     git(&["commit", "-q", "-am", "two"]);
     std::fs::write(repo.join("a b.txt"), "uncommitted").unwrap();
     let (since, head) = (
@@ -200,9 +217,10 @@ fn the_local_review_sample_snapshots_the_reviewed_commit() {
     );
     // Unchanged in the range: not exported.
     assert!(!snapshot.join("d$(x)/f").exists());
+    let diff = std::fs::read_to_string(review.join("changes.diff")).unwrap();
     assert!(
-        std::fs::read_to_string(review.join("changes.diff"))
-            .unwrap()
-            .contains("+two")
+        diff.contains("+two") && diff.contains("Subproject commit"),
+        "{diff}"
     );
+    assert!(!snapshot.join("sm").exists());
 }
