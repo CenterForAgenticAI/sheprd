@@ -24,6 +24,8 @@ pub(super) enum Prints {
     Nothing,
     /// Its address in what the server said, as `git push` passes it on.
     Remote,
+    /// What a person wrote, or a part the command picks, on lines of its own.
+    Text,
 }
 
 /// Every pull request `texts` mention, for a call whose commands print
@@ -45,24 +47,42 @@ pub(super) fn any(unnamed: &[&Work], texts: &[&str]) -> Vec<PullRequest> {
 }
 
 /// The pull requests `command`, which changed one its arguments do not
-/// name, printed itself, told from what the reads beside it printed.
-pub(super) fn own(command: &Work, texts: &[&str]) -> Vec<PullRequest> {
+/// name, printed itself, told from what the reads beside it printed. With
+/// `loose`, any line may be what a person wrote.
+///
+/// Such text names whatever its author likes, and a pull request changed is
+/// the agent's own to automations, so it is taken for nothing but the pull
+/// request of the command's own number and repository.
+pub(super) fn own(
+    command: &Work,
+    texts: &[&str],
+    loose: bool,
+    repo_in: &mut dyn FnMut(&Path) -> Option<String>,
+) -> Vec<PullRequest> {
+    let expected = command.number.and_then(|number| {
+        let repo = repo_in(command.dir.as_deref()?)?;
+        PullRequest::new(&repo, number, Vec::new())
+    });
     let mut found = Vec::new();
+    // Once a person's text began, nothing after says surely that it ended.
+    let mut written = loose;
     for line in texts.iter().flat_map(|text| lines(text)) {
-        match command.prints {
-            Prints::Remote if line.text.starts_with("remote:") => {
-                found.extend(addresses(line.text));
-            }
-            Prints::Message => {
-                // Without a number to match, a pull request's own text and
-                // sentences without `gh`'s mark are not taken for it.
-                let numbered = command.number.is_some();
-                if numbered || !line.body {
-                    found.extend(PullRequest::parse(line.text));
-                }
-                if numbered || line.text.starts_with(['✓', '!']) {
+        written |= line.body;
+        match (&command.prints, &expected) {
+            (Prints::Message, Some(expected)) => found.extend(
+                PullRequest::parse(line.text)
+                    .into_iter()
+                    .chain(messages(line.text))
+                    .filter(|pull| pull.is(expected)),
+            ),
+            (Prints::Message, None) if !written => {
+                found.extend(PullRequest::parse(line.text));
+                if line.text.starts_with(['✓', '!']) {
                     found.extend(messages(line.text));
                 }
+            }
+            (Prints::Remote, _) if !written && line.text.starts_with("remote:") => {
+                found.extend(addresses(line.text));
             }
             _ => {}
         }
@@ -85,7 +105,10 @@ pub(super) fn read(
             continue;
         }
         let mut here = |number: u64| {
-            let repo = repo_in(command.dir.as_deref()?)?;
+            let repo = match &command.repo {
+                Some(repo) => repo.clone(),
+                None => repo_in(command.dir.as_deref()?)?,
+            };
             PullRequest::new(&repo, number, Vec::new())
         };
         let mut shown: Vec<PullRequest> = Vec::new();
@@ -98,7 +121,11 @@ pub(super) fn read(
         // theirs cannot be told.
         let alike = reads
             .iter()
-            .filter(|other| other.named.is_none() && other.prints == command.prints)
+            .filter(|other| {
+                other.named.is_none()
+                    && other.prints == command.prints
+                    && other.number == command.number
+            })
             .count();
         if shown.is_empty() {
             found.extend(
@@ -146,7 +173,7 @@ fn printed(
                 None => here(object.get("number")?.as_u64()?),
             })
             .collect(),
-        Prints::Message | Prints::Nothing | Prints::Remote => Vec::new(),
+        Prints::Message | Prints::Nothing | Prints::Remote | Prints::Text => Vec::new(),
     }
 }
 
@@ -168,6 +195,9 @@ fn lines(text: &str) -> impl Iterator<Item = Line<'_>> {
     text.lines().map(move |line| {
         if line.starts_with("title:\t") {
             (header, body) = (true, false);
+        } else if !body && line.starts_with("author:\t") {
+            // A comment, as `--comments` prints them.
+            header = true;
         } else if header && line == "--" {
             (header, body) = (false, true);
         }

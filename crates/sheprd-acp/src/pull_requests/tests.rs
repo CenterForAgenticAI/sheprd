@@ -220,17 +220,31 @@ fn quotes_and_separators_split_words_as_a_shell_would() {
             text("b c"),
             text("d \" e"),
             text("f g"),
-            Word::Break,
+            Word::Break(Then::Always),
             text("h"),
-            Word::Break,
+            Word::Break(Then::And),
             text("i"),
-            Word::Break,
+            Word::Break(Then::Pipe),
             text("j"),
         ]
     );
     assert_eq!(
-        super::words("a;(b)\n".to_owned()),
-        [text("a"), Word::Break, Word::Group, text("b"), Word::Group]
+        super::words("a 2>&1;(b) || c |& d &> e &\n".to_owned()),
+        [
+            text("a"),
+            text("2>&1"),
+            Word::Break(Then::Always),
+            Word::Group,
+            text("b"),
+            Word::Group,
+            Word::Break(Then::Or),
+            text("c"),
+            Word::Break(Then::Pipe),
+            text("d"),
+            text("&>"),
+            text("e"),
+            Word::Break(Then::Background),
+        ]
     );
     assert_eq!(command_text("`echo \\`date\\``"), "echo `date`");
     assert!(runs("/opt/homebrew/bin/gh", "gh"));

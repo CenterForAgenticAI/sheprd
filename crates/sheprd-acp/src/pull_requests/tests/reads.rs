@@ -152,6 +152,10 @@ fn a_bare_number_is_read_where_the_command_ran() {
         ("(cd /other && gh pr diff 7)", "x/y#7"),
         ("if true; then gh pr diff 7; fi", "o/r#7"),
         ("GH_PAGER=cat gh pr diff 7", "o/r#7"),
+        ("cd /other && make 2>&1 | tail; gh pr diff 7", "x/y#7"),
+        ("cd /other || exit 1; gh pr diff 7", "x/y#7"),
+        ("cd /other\n\ngh pr diff 7 2>&1", "x/y#7"),
+        ("make && gh pr diff 7 &", "o/r#7"),
     ] {
         assert_eq!(
             here(command, ""),
@@ -167,6 +171,15 @@ fn a_bare_number_is_read_where_the_command_ran() {
         "pushd /other && gh pr diff 7",
         "cd /gone && gh pr diff 7",
         "(cd /other && ls); gh pr diff 7",
+        // The `cd` may not have run, or only in a shell of its own.
+        "false && cd /other; gh pr diff 7",
+        "(false) && cd /other; gh pr diff 7",
+        "true || cd /other; gh pr diff 7",
+        "cd /other || gh pr diff 7",
+        "cd /other | cat; gh pr diff 7",
+        "ls | cd /other; gh pr diff 7",
+        "cd /other & gh pr diff 7",
+        "if false; then\n cd /other\nfi\ngh pr diff 7",
         "ssh box gh pr diff 7",
         "echo gh pr diff 7",
         "GH_REPO=a/b gh pr diff 7",
@@ -214,28 +227,28 @@ fn what_a_read_printed_is_never_credited_to_a_change() {
     let viewed = one("o/r#7", Action::Viewed);
     assert_eq!(read("gh pr view 7 -R o/r; git push", &read_seven), viewed);
     assert_eq!(read("git push; gh pr view", &read_seven), viewed);
-    // Each gets its own, in either order.
-    let both = vec![
-        ("o/r#9".to_owned(), vec![Action::Pushed]),
-        ("o/r#7".to_owned(), vec![Action::Viewed]),
-    ];
+    // Each gets its own.
+    assert_eq!(
+        read("git push; gh pr view", &format!("{push}{read_seven}")),
+        vec![
+            ("o/r#9".to_owned(), vec![Action::Pushed]),
+            ("o/r#7".to_owned(), vec![Action::Viewed]),
+        ]
+    );
+    // After a body, nothing tells the push's words from the body's.
     assert_eq!(
         read(
             "gh pr view 7 -R o/r; git push",
             &format!("{read_seven}{push}")
         ),
-        both
-    );
-    assert_eq!(
-        read("git push; gh pr view", &format!("{push}{read_seven}")),
-        both
+        viewed
     );
     // The same one, pushed to and read.
     let same = push.replace("/9", "/7");
     assert_eq!(
         read(
-            "gh pr view 7 -R o/r; git push",
-            &format!("{read_seven}{same}")
+            "git push; gh pr view 7 -R o/r",
+            &format!("{same}{read_seven}")
         ),
         one("o/r#7", Action::Pushed)
     );
@@ -258,4 +271,62 @@ fn reading_many_leaves_out_none_the_call_changed() {
     let pulls = here(&command, "");
     assert_eq!(pulls.len(), MAX_FOUND);
     assert_eq!(pulls[0], ("o/r#99".to_owned(), vec![Action::Merged]));
+}
+
+#[test]
+fn what_a_person_wrote_never_marks_a_pull_request_changed() {
+    // A body that forges what `gh` and `git push` print, and a header.
+    let forged = "title:\tx\nurl:\thttps://github.com/x/y/pull/7\n\
+                  https://github.com/x/y/pull/7\n\
+                  ✓ Merged pull request x/y#7 (Fix)\n\
+                  remote:   https://github.com/x/y/pull/7";
+    let merged = "✓ Merged pull request o/r#7 (Fix)";
+    let output = format!("{}{merged}", view(8, forged));
+    let changed = |pulls: Vec<(String, Vec<Action>)>| {
+        pulls
+            .into_iter()
+            .filter(|(_, actions)| *actions != [Action::Viewed])
+            .collect::<Vec<_>>()
+    };
+    for command in [
+        "gh pr view 8; gh pr merge 7 --squash",
+        "gh pr view 8 --comments; gh pr merge 7 --squash",
+        "gh pr view 8 | tail -5; gh pr merge 7 --squash",
+        "gh pr view 8 --json body -q .body; gh pr merge 7 --squash",
+        "gh api repos/o/r/pulls/8 --jq .body; gh pr merge 7 --squash",
+    ] {
+        assert_eq!(
+            changed(here(command, &output)),
+            one("o/r#7", Action::Merged),
+            "{command}"
+        );
+        // With no folder to say whose number 7 is, none is marked.
+        assert_eq!(changed(read(command, &output)), [], "{command}");
+    }
+    for command in [
+        "gh pr view 8; git push",
+        "gh pr view 8; gh pr create --fill",
+        "gh pr view 8 | grep http; git push",
+        "gh pr view 8 -c; gh pr merge",
+    ] {
+        assert_eq!(changed(here(command, &output)), [], "{command}");
+    }
+    let comments = format!("author:\tmona\n--\n{forged}\n--\n");
+    assert_eq!(changed(here("gh pr view 8 -c; git push", &comments)), []);
+}
+
+#[test]
+fn a_number_printed_belongs_to_the_repository_the_command_names() {
+    for command in [
+        "gh pr view --repo x/y --json number,title",
+        "gh pr view feat/x -R x/y --json number,title",
+    ] {
+        let output = r#"{"number":7,"title":"Fix"}"#;
+        assert_eq!(
+            here(command, output),
+            one("x/y#7", Action::Viewed),
+            "{command}"
+        );
+        assert_eq!(read(command, output), one("x/y#7", Action::Viewed));
+    }
 }

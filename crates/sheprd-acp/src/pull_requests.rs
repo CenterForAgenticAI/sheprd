@@ -46,7 +46,12 @@ struct Work {
     named: Option<PullRequest>,
     /// The number its arguments give without saying whose.
     number: Option<u64>,
+    /// Its output went into another program, so what shows may be any part
+    /// of it, such as a line of what a person wrote.
+    piped: bool,
     prints: Prints,
+    /// The repository `--repo` names.
+    repo: Option<String>,
 }
 
 impl Work {
@@ -104,7 +109,7 @@ pub(crate) fn found(
         .filter_map(|command| {
             gh_pr(&command)
                 .or_else(|| gh_api(&command))
-                .or_else(|| git_push(&command.words))
+                .or_else(|| git_push(&command))
         })
         .collect();
     let printed: Vec<&str> = tool
@@ -153,8 +158,11 @@ pub(crate) fn found(
     }
     // A read prints text that may mention any pull request, so beside one
     // each change is given only what it prints itself.
+    let loose = reads
+        .iter()
+        .any(|command| command.piped || command.prints == Prints::Text);
     for command in &unnamed {
-        for pull in printed::own(command, &printed) {
+        for pull in printed::own(command, &printed, loose, repo_in) {
             if !named(&pull) {
                 found.changed(pull, &[command.action]);
             }
@@ -288,9 +296,24 @@ fn head(text: &str, limit: usize) -> &str {
 #[derive(Debug, PartialEq, Eq)]
 enum Word {
     Text(String),
-    Break,
+    Break(Then),
     /// A parenthesis, where a subshell may begin or end.
     Group,
+}
+
+/// When the command after a separator runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    /// `;` or a newline.
+    Always,
+    /// `&&`.
+    And,
+    /// `&`, which puts what came before in a shell of its own.
+    Background,
+    /// `||`.
+    Or,
+    /// `|`, between two commands that may each be in a shell of its own.
+    Pipe,
 }
 
 /// `command` in words, with quotes taken off and separators (`;`, `&`, `|`,
@@ -299,7 +322,7 @@ fn words(command: String) -> Vec<Word> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut started = false;
-    let mut chars = command.chars();
+    let mut chars = command.chars().peekable();
     let end_word = |words: &mut Vec<Word>, word: &mut String, started: &mut bool| {
         if *started {
             words.push(Word::Text(std::mem::take(word)));
@@ -330,13 +353,28 @@ fn words(command: String) -> Vec<Word> {
                 end_word(&mut words, &mut word, &mut started);
                 words.push(Word::Group);
             }
+            // A redirection, as in `2>&1` or `&>file`.
+            '&' if word.ends_with(['>', '<']) || chars.peek() == Some(&'>') => {
+                started = true;
+                word.push(ch);
+            }
             ';' | '&' | '|' | '\n' => {
                 end_word(&mut words, &mut word, &mut started);
+                let then = match ch {
+                    '&' if chars.next_if_eq(&'&').is_some() => Then::And,
+                    '&' => Then::Background,
+                    '|' if chars.next_if_eq(&'|').is_some() => Then::Or,
+                    '|' => {
+                        chars.next_if_eq(&'&');
+                        Then::Pipe
+                    }
+                    _ => Then::Always,
+                };
                 if words
                     .last()
-                    .is_some_and(|last| matches!(last, Word::Text(_)))
+                    .is_some_and(|last| !matches!(last, Word::Break(_)))
                 {
-                    words.push(Word::Break);
+                    words.push(Word::Break(then));
                 }
             }
             ch if ch.is_whitespace() => end_word(&mut words, &mut word, &mut started),
@@ -354,6 +392,7 @@ fn words(command: String) -> Vec<Word> {
 struct Run<'a> {
     /// The folder it ran in, from the call's own, when that can be told.
     dir: Option<PathBuf>,
+    piped: bool,
     words: Vec<&'a str>,
 }
 
@@ -364,33 +403,111 @@ fn commands(words: &[Word]) -> Vec<Run<'_>> {
         matches!(word, Word::Text(text)
             if ["GH_REPO=", "GH_HOST=", "GIT_DIR="].iter().any(|name| text.starts_with(name)))
     });
-    let mut dir = (!pointed).then(PathBuf::new);
-    let mut moved = false;
+    let mut folder = Folder {
+        dir: (!pointed).then(PathBuf::new),
+        ..Folder::default()
+    };
     let mut runs = Vec::new();
     let mut current = Vec::new();
-    for word in words.iter().chain([&Word::Break]) {
-        if let Word::Text(text) = word {
-            current.push(text.as_str());
-            continue;
-        }
+    let mut before = None;
+    for word in words.iter().chain([&Word::Break(Then::Always)]) {
+        let then = match word {
+            Word::Text(text) => {
+                current.push(text.as_str());
+                continue;
+            }
+            Word::Break(then) => Some(*then),
+            Word::Group => None,
+        };
         let command = std::mem::take(&mut current);
-        let next = changes_folder(&command).then(|| {
-            moved = true;
-            Some(dir.as_ref()?.join(cd_target(&command)?))
-        });
+        let dir = folder.dir.clone();
+        folder.step(&command, before, then);
         runs.push(Run {
-            dir: dir.clone(),
+            dir,
+            piped: then == Some(Then::Pipe),
             words: command,
         });
-        if let Some(next) = next {
-            dir = next;
-        }
-        // Whether the `cd` was inside the subshell is not followed.
-        if *word == Word::Group && moved {
-            dir = None;
-        }
+        before = then;
     }
     runs
+}
+
+/// Where the commands of a call run, followed only as far as each `cd`
+/// surely ran, and in the shell the next command runs in.
+#[derive(Default)]
+struct Folder {
+    /// The folder once this list of commands ends, when a `cd` of it left
+    /// one; `None` when that cannot be told.
+    after: Option<PathBuf>,
+    /// An `if`, a loop, or a function began, so a `cd` may not run.
+    compound: bool,
+    /// The next command runs only as the ones before it in the list ended.
+    conditional: bool,
+    /// The folder the next command runs in.
+    dir: Option<PathBuf>,
+    /// A `cd` ran anywhere before.
+    moved: bool,
+    /// A `cd` ran in this list, the commands joined by `&&`, `||`, or `|`.
+    moved_in_list: bool,
+}
+
+impl Folder {
+    /// Steps past `command`, between the separators `before` and `then`;
+    /// a parenthesis is none.
+    fn step(&mut self, command: &[&str], before: Option<Then>, then: Option<Then>) {
+        self.compound |= command.first().is_some_and(|word| {
+            matches!(
+                *word,
+                "case" | "for" | "function" | "if" | "select" | "until" | "while" | "{"
+            )
+        });
+        if changes_folder(command) {
+            let own_shell = before == Some(Then::Pipe) || then == Some(Then::Pipe);
+            self.dir = self
+                .dir
+                .take()
+                .filter(|_| !own_shell && !self.compound)
+                .and_then(|dir| Some(dir.join(cd_target(command)?)));
+            self.after = self.dir.clone().filter(|_| !self.conditional);
+            self.moved = true;
+            self.moved_in_list = true;
+        }
+        match then {
+            Some(Then::And) => self.conditional = true,
+            Some(Then::Or) => {
+                self.conditional = true;
+                // What follows runs when the `cd` failed, or not.
+                if self.moved_in_list {
+                    self.dir = None;
+                }
+            }
+            Some(Then::Pipe) => {}
+            Some(Then::Always) => {
+                if self.moved_in_list {
+                    self.dir = self.after.take();
+                }
+                self.end_list();
+            }
+            Some(Then::Background) => {
+                if self.moved_in_list {
+                    self.dir = None;
+                }
+                self.end_list();
+            }
+            // Whether the `cd` was inside the subshell is not followed.
+            None => {
+                if self.moved {
+                    self.dir = None;
+                    self.after = None;
+                }
+            }
+        }
+    }
+
+    fn end_list(&mut self) {
+        self.conditional = false;
+        self.moved_in_list = false;
+    }
 }
 
 fn changes_folder(command: &[&str]) -> bool {
@@ -585,7 +702,7 @@ fn gh_pr(command: &Run<'_>) -> Option<Work> {
     });
     let prints = match (*verb, json, jq) {
         (_, _, _) if action != Action::Viewed => Prints::Message,
-        ("view", None, None) if !template => Prints::Header,
+        ("view", None, None) if !template && !flag("--comments") && !flag("-c") => Prints::Header,
         ("view", Some(fields), None) if !template => Prints::Json(
             fields
                 .split(',')
@@ -593,6 +710,7 @@ fn gh_pr(command: &Run<'_>) -> Option<Work> {
                 .collect(),
         ),
         ("view", Some(_), Some(".url")) => Prints::Address,
+        ("view", _, _) => Prints::Text,
         _ => Prints::Nothing,
     };
     Some(Work {
@@ -603,7 +721,11 @@ fn gh_pr(command: &Run<'_>) -> Option<Work> {
             .filter(|_| repo.is_none() && runs_here(&command.words)),
         named,
         number,
+        piped: command.piped,
         prints,
+        repo: repo
+            .filter(|repo| PullRequest::new(repo, 1, Vec::new()).is_some())
+            .map(str::to_owned),
     })
 }
 
@@ -635,6 +757,7 @@ fn gh_api(command: &Run<'_>) -> Option<Work> {
     let args = gh(&command.words, "api")?;
     let mut path = None;
     let mut method = None;
+    let mut prints = Prints::Nothing;
     let mut fields = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -652,6 +775,7 @@ fn gh_api(command: &Run<'_>) -> Option<Work> {
         match name {
             "--hostname" if !value.is_some_and(is_github) => return None,
             "-X" | "--method" => method = value,
+            "-q" | "--jq" | "-t" | "--template" => prints = Prints::Text,
             "-f" | "-F" | "--field" | "--raw-field" => fields.extend(value),
             "--input" => fields.push(""),
             _ => {}
@@ -683,7 +807,9 @@ fn gh_api(command: &Run<'_>) -> Option<Work> {
             dir: command.dir.clone().filter(|_| here),
             named,
             number: Some(number),
-            prints: Prints::Nothing,
+            piped: command.piped,
+            prints,
+            repo: None,
         });
     }
     let named = Some(named?);
@@ -702,15 +828,17 @@ fn gh_api(command: &Run<'_>) -> Option<Work> {
         dir: None,
         named,
         number: None,
+        piped: command.piped,
         prints: Prints::Nothing,
+        repo: None,
     })
 }
 
 /// `git push`, past `git`'s own options; what it printed may name the pull
 /// request the branch belongs to.
-fn git_push(command: &[&str]) -> Option<Work> {
-    let at = command.iter().position(|word| runs(word, "git"))?;
-    let mut args = command[at + 1..].iter();
+fn git_push(command: &Run<'_>) -> Option<Work> {
+    let at = command.words.iter().position(|word| runs(word, "git"))?;
+    let mut args = command.words[at + 1..].iter();
     while let Some(arg) = args.next() {
         match *arg {
             "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" => {
@@ -723,7 +851,9 @@ fn git_push(command: &[&str]) -> Option<Work> {
                     dir: None,
                     named: None,
                     number: None,
+                    piped: command.piped,
                     prints: Prints::Remote,
+                    repo: None,
                 });
             }
             _ => return None,
