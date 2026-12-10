@@ -8,10 +8,7 @@
 //! fired on, or the one it saw when it first looked at a space, never fires.
 
 use crate::store::Store;
-use sheprd_automation::{
-    CommitEvent, SpaceValues,
-    report::{CommitRange, ItemRef, RunInput},
-};
+use sheprd_automation::{CommitEvent, SpaceValues, report::CommitRange};
 use std::{collections::HashMap, path::Path};
 
 /// How often the daemon asks each open space for its head.
@@ -109,21 +106,33 @@ pub fn tip(dir: &Path, on: CommitEvent) -> Option<(String, String)> {
         .then(|| (top.to_owned(), sha.to_owned()))
 }
 
-/// After an `on_commit` run completed: its commit is where the next review
-/// of that space starts. A run that failed leaves the start where it was, so
-/// the next review still covers that commit.
-pub fn record_reviewed(store: &Store, script: &str, trigger: usize, input: &RunInput, now: i64) {
-    let Some(range) = input.commit.as_ref().filter(|range| is_sha(&range.head)) else {
-        return;
-    };
-    for item in &input.items {
-        if let ItemRef::Space {
-            path: Some(path), ..
-        } = item
-        {
-            let _ = store.record_reviewed_commit(script, trigger, path, &range.head, now);
+/// Stamps a pass of `on_commit` trigger `trigger` of `script`: from the
+/// commit the daemon saw settle when it started the run, else (started by
+/// hand) from the checkout's commit now, with `since` the last commit a run
+/// completed on there. Answers the checkout the review is kept under, `None`
+/// when the space has no commit to review.
+pub fn stamp_pass(
+    store: &Store,
+    script: &str,
+    trigger: usize,
+    on: CommitEvent,
+    commit: Option<&CommitRange>,
+    space: &mut SpaceValues,
+) -> Option<String> {
+    let (checkout, _) = tip(Path::new(&space.path), on)?;
+    match commit {
+        Some(range) => stamp(space, range),
+        None => {
+            fill(space, on);
+            if let Ok(Some(reviewed)) = store.reviewed_commit(script, trigger, &checkout)
+                && is_sha(&reviewed)
+                && reviewed != space.head
+            {
+                space.since = reviewed;
+            }
         }
     }
+    (!space.head.is_empty()).then_some(checkout)
 }
 
 /// A full or abbreviated hexadecimal commit id.

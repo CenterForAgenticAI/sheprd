@@ -105,3 +105,37 @@ fn stamp_uses_the_settled_commit_and_refuses_anything_but_an_id() {
     assert_eq!(space.head, "");
     assert!(is_sha(A) && !is_sha("HEAD") && !is_sha("abc"));
 }
+
+#[test]
+fn a_run_started_by_hand_reviews_from_the_last_completed_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| crate::testing::git(&repo, args);
+    git(&["init", "-q", "-b", "main"]);
+    for text in ["a", "b", "c"] {
+        std::fs::write(repo.join("f"), text).unwrap();
+        git(&["add", "f"]);
+        git(&["commit", "-q", "-m", text]);
+    }
+    let at = |rev: &str| at(&repo, rev).unwrap().sha;
+    let (first, last) = (at("HEAD~2"), at("HEAD"));
+    let store = Store::open(&dir.path().join("a.db")).unwrap();
+    let checkout = repo.to_string_lossy().into_owned();
+    store
+        .record_reviewed_commit("s", 0, &checkout, &first, 1)
+        .unwrap();
+
+    let mut space = SpaceValues {
+        path: checkout.clone(),
+        ..SpaceValues::default()
+    };
+    let kept = stamp_pass(&store, "s", 0, CommitEvent::Commit, None, &mut space);
+    assert_eq!(kept.as_deref(), Some(checkout.as_str()));
+    // B's changes are in range, not only C's.
+    assert_eq!(
+        (space.since.as_str(), space.head.as_str()),
+        (first.as_str(), last.as_str())
+    );
+    assert_eq!(space.subject, "c");
+}

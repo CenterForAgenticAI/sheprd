@@ -145,3 +145,44 @@ sheprd.on_commit { action = all }
         }
     ));
 }
+
+#[test]
+fn read_only_agents_are_chats_in_an_existing_checkout() {
+    let (calls, _) = record(
+        r#"sheprd.on_commit(function(fire)
+  agent { harness = "claude", mode = "chat", cwd = fire.space.path, read_only = true, prompt = "p" }
+end)"#,
+        0,
+    );
+    assert!(matches!(
+        calls[0].step,
+        Step::Agent {
+            read_only: true,
+            ..
+        }
+    ));
+    assert!(
+        calls[0]
+            .to_string()
+            .starts_with("agent read-only chat claude")
+    );
+    for body in [
+        r#"sheprd.manual(function() agent { harness = "claude", cwd = "/w", read_only = true, prompt = "p" } end)"#,
+        r#"sheprd.manual(function() agent { harness = "claude", mode = "chat", read_only = true, prompt = "p" } end)"#,
+    ] {
+        let script = load(body).unwrap();
+        let error = script
+            .run::<Infallible>(0, |_| Verdict::Succeeded)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.refusal(),
+                Some(Refusal::Invalid {
+                    function: "agent",
+                    ..
+                })
+            ),
+            "{body}: {error}"
+        );
+    }
+}

@@ -53,6 +53,8 @@ pub enum Error {
     Tmux(#[from] crate::tmux::Error),
     #[error("worktree scripts need a Unix shell")]
     NeedsUnixShell,
+    #[error("{harness} cannot be started read-only; read_only works for claude and codex chats")]
+    ReadOnlyHarness { harness: String },
     #[error("{} has no {name} script", path.display())]
     NoWorktreeScript { path: PathBuf, name: String },
     #[error("a personal script has no repository; move it to a repository's .herdr/automations")]
@@ -187,6 +189,7 @@ pub fn execute(
             cwd,
             wait,
             reuse,
+            read_only,
         } => agents::execute_agent(
             context,
             &log,
@@ -202,6 +205,7 @@ pub fn execute(
                 cwd: cwd.as_deref(),
                 wait: wait.then_some(timeout),
                 reuse: *reuse,
+                read_only: *read_only,
             },
             until,
         ),

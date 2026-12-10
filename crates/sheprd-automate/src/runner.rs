@@ -154,17 +154,28 @@ pub fn execute(
     };
     // Every space pass knows its commit; an `on_commit` pass reviews the one
     // the daemon saw settle, from the last commit a run completed on there.
-    let commit = job.input.as_ref().and_then(|input| input.commit.as_ref());
+    let commit = job.input.as_ref().and_then(|input| input.commit.as_deref());
+    // The checkout and commit each `on_commit` pass reviews, recorded as the
+    // next review's start once the run completes.
+    let mut reviews = Vec::new();
     let passes = passes
         .into_iter()
         .map(|pass| match pass {
             Pass::Space(mut space) => {
-                match (&trigger.schedule, commit) {
-                    (Schedule::Commit { .. }, Some(range)) => {
-                        crate::commits::stamp(&mut space, range);
+                if let Schedule::Commit { on, .. } = trigger.schedule {
+                    let checkout = crate::commits::stamp_pass(
+                        &store,
+                        &job.path,
+                        job.trigger,
+                        on,
+                        commit,
+                        &mut space,
+                    );
+                    if let Some(checkout) = checkout {
+                        reviews.push((checkout, space.head.clone()));
                     }
-                    (Schedule::Commit { on, .. }, None) => crate::commits::fill(&mut space, *on),
-                    _ => crate::commits::fill(&mut space, CommitEvent::Commit),
+                } else {
+                    crate::commits::fill(&mut space, CommitEvent::Commit);
                 }
                 Pass::Space(space)
             }
@@ -400,11 +411,10 @@ pub fn execute(
     } else {
         RunState::Stopped
     };
-    if state == RunState::Completed
-        && matches!(trigger.schedule, Schedule::Commit { .. })
-        && let Some(input) = &job.input
-    {
-        crate::commits::record_reviewed(&store, &job.path, job.trigger, input, now());
+    if state == RunState::Completed {
+        for (checkout, head) in &reviews {
+            let _ = store.record_reviewed_commit(&job.path, job.trigger, checkout, head, now());
+        }
     }
     notes.extend(stopped);
     Ok(Ended {

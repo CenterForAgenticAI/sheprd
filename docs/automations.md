@@ -100,7 +100,8 @@ The handler gets `fire.space` like a `space` trigger, with the commit:
 `head`, `head_short`, `subject` (untrusted) and `since`, the last commit a
 run of the trigger completed on in that space (else `head`'s parent), so
 `git diff {space_since} {space_head}` covers everything since the last
-review, including commits whose run failed. `head` is the commit that
+review, including commits whose run failed; a run started by hand starts
+there too. `head` is the commit that
 settled, even when the checkout moved on while the run waited. A
 `batch = true` action cannot be bound to it. It watches every open space,
 past the 16 a `space` run goes through. Every `space` pass carries `head`, `head_short` and `subject`.
@@ -110,8 +111,19 @@ prompts the agent the script started in that space before, while it is still
 open, instead of opening another tab: one reviewer per space keeps its context
 across commits, and a chat that is busy queues the prompt.
 
+A reviewer reads what others wrote, so a commit can try to steer it. Start it
+with `read_only = true` (a `chat` in an existing `space` or `cwd`, Claude or
+Codex): the restriction is on the agent's command line, not in its prompt.
+Claude gets only `Read`, `Grep` and `Glob` plus the `sheprd-rail` tools, no
+shell, edits, or web, and may also read the checkout's
+`git rev-parse --git-path sheprd-review` folder; Codex runs in its read-only
+sandbox with approvals off. Have the script, not the reviewer, run Git: write
+the diff into that folder with `sh`, as the sample does. Other agents refuse
+`read_only`. Changing the chat's mode by hand afterwards is the user's call.
+
 The built-in `local-review` sample (`sheprd-automate install-sample
-local-review --repo PATH`) reviews each commit with a chat agent and has it
+local-review --repo PATH`) writes each commit's diff with `sh`, reviews it
+with a read-only chat agent, and has it
 publish a **Review** panel to every chat of the worktree with `rail_upsert`
 and `scope: "worktree"`: findings by severity with a **Fix** button that
 drafts the fix into the chat you click from, **Fix all P0/P1**, or a green
@@ -120,10 +132,11 @@ it reviews each commit or each push.
 
 ```lua
 local review = sheprd.action({ name = "local-review", accepts = "space" }, function(fire)
+  sh([[cd {space_path} && d="$(git rev-parse --path-format=absolute --git-path sheprd-review)" && git diff {space_since} {space_head} > "$d/changes.diff" && printf '%s' "$d"]])
   agent {
     harness = "codex", mode = "chat", space = fire.space.id, cwd = fire.space.path,
-    reuse = true, wait = true, check = false,
-    prompt = "Review `git diff {space_since} {space_head}` and publish findings ...",
+    reuse = true, read_only = true, wait = true,
+    prompt = "Review {log_tail:1}/changes.diff and publish findings ...",
   }
 end)
 
@@ -183,7 +196,7 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 
 | Step | Does |
 | --- | --- |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in an existing space/directory with `space`/`cwd`, and send its prompt(s); with `reuse = true`, prompt the agent the script started there before while it is still open |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in an existing space/directory with `space`/`cwd`, and send its prompt(s); with `reuse = true`, prompt the agent the script started there before while it is still open; with `read_only = true`, start a Claude or Codex chat that cannot run commands, edit, or reach the network |
 | `issue_agents { harness, mode?, prompt\|prompts, follow_ups?, base?, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open GitHub issues, sort them (default `importance`), skip already-handled issues, and start new workspaces/worktrees with native chats or terminal agents |
 | `notify("text")` | Post a notification |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open GitHub PRs that have an opened agent tab and prompt matching idle agents (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, or `any`) |

@@ -105,6 +105,10 @@ pub enum Step {
         /// directory, when it is still open, instead of starting another.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reuse: bool,
+        /// Start the chat so it can read but not change anything: no shell,
+        /// no edits, no network (Claude and Codex chats only).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        read_only: bool,
     },
     IssueAgents {
         harness: String,
@@ -478,12 +482,21 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             "cwd",
             "wait",
             "reuse",
+            "read_only",
             "check",
             "timeout",
         ],
     )?;
     let (prompt, follow_ups) = read_prompts(site, table)?;
     let reuse = site.optional_bool(table, "reuse")?.unwrap_or(false);
+    let read_only = site.optional_bool(table, "read_only")?.unwrap_or(false);
+    let mode = read_mode(site, table, AgentMode::Terminal)?;
+    if read_only && mode != AgentMode::Chat {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "read_only",
+            rule: "given with `mode = \"chat\"`: only a chat can be started read-only",
+        }));
+    }
     let space = site.optional_text(table, Text::name("space"))?;
     let cwd = site.optional_text(table, Text::body("cwd", 4_096))?;
     let worktree = site.optional_text(table, Text::reference("worktree"))?;
@@ -500,6 +513,12 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             rule: "given without `worktree` and `base`: the agent opens in that existing directory",
         }));
     }
+    if read_only && space.is_none() && cwd.is_none() {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "read_only",
+            rule: "given with `space` or `cwd`: a read-only agent reads a checkout that exists",
+        }));
+    }
     if reuse && space.is_none() && cwd.is_none() {
         return Err(site.refuse(crate::Problem::Shape {
             field: "reuse",
@@ -508,7 +527,7 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
     }
     Ok(Step::Agent {
         harness: site.required_text(table, Text::identifier("harness"))?,
-        mode: read_mode(site, table, AgentMode::Terminal)?,
+        mode,
         prompt,
         follow_ups,
         worktree,
@@ -517,6 +536,7 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
         cwd,
         wait: site.optional_bool(table, "wait")?.unwrap_or(false),
         reuse,
+        read_only,
     })
 }
 
@@ -674,8 +694,11 @@ impl fmt::Display for Call {
                 cwd,
                 wait,
                 reuse,
+                read_only,
             } => {
-                if *mode == AgentMode::Chat {
+                if *read_only {
+                    write!(f, "agent read-only chat {harness}")?;
+                } else if *mode == AgentMode::Chat {
                     write!(f, "agent chat {harness}")?;
                 } else {
                     write!(f, "agent {harness}")?;
