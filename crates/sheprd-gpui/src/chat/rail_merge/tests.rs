@@ -88,3 +88,23 @@ fn a_first_click_arms_only_that_button_for_that_pull_request_and_head() {
     assert!(merge.take_confirmed(armed, &head, now));
     assert!(!merge.take_confirmed(armed, &head, now));
 }
+
+#[test]
+fn a_send_button_shows_its_prompt_until_sent_or_cancelled() {
+    let mut confirm = RailMerge::default();
+    assert_eq!(confirm.send_armed("w1:p1"), None);
+    confirm.toggle_send("w1:p1", "rail-btn-ship-0-2");
+    assert_eq!(confirm.send_armed("w1:p1"), Some("rail-btn-ship-0-2"));
+    assert_eq!(confirm.send_armed("w1:p2"), None, "only in its own chat");
+    confirm.toggle_send("w1:p1", "rail-btn-ship-0-3");
+    assert_eq!(
+        confirm.send_armed("w1:p1"),
+        Some("rail-btn-ship-0-3"),
+        "one at a time"
+    );
+    confirm.toggle_send("w1:p1", "rail-btn-ship-0-3");
+    assert_eq!(confirm.send_armed("w1:p1"), None, "a second click hides it");
+    confirm.toggle_send("w1:p1", "rail-btn-ship-0-3");
+    confirm.clear_send();
+    assert_eq!(confirm.send_armed("w1:p1"), None);
+}

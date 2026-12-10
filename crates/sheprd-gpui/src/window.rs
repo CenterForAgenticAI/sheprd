@@ -408,6 +408,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) project_activity: crate::project_activity::ProjectActivity,
     /// Merges agent rail buttons ask for, and their confirmations.
     pub(crate) rail_merge: crate::chat::rail_merge::RailMerge,
+    /// Pull requests chat rails name that no checkout's lookup follows.
+    pub(crate) rail_pulls: crate::chat::rail_pulls::RailPulls,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.
     pub(crate) recent_panes: recent_panes::RecentPanes,
     /// The terminal grid's cached regions; see `host_regions`.

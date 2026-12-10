@@ -305,7 +305,23 @@ impl SheprdWindow {
         let theme = &self.theme;
         let small = self.chat_small_text();
         let hues = Hues::of(theme);
-        div().flex().flex_wrap().gap(px(6.)).children(
+        let pane_id = chat.target.pane_id.clone();
+        // A send button's prompt shows in full under its row before it goes.
+        let confirm = self.rail_merge.send_armed(&pane_id).and_then(|armed| {
+            buttons.iter().enumerate().find_map(|(i, button)| {
+                let id = format!("rail-btn-{panel_id}-{comp_idx}-{i}");
+                match &button.action {
+                    RailAction::Send { prompt }
+                        if id == armed && self.rail_button_shown(chat, button) =>
+                    {
+                        Some(self.render_rail_send_confirm(&pane_id, &id, prompt, cx))
+                    }
+                    _ => None,
+                }
+            })
+        });
+        let armed_send = self.rail_merge.send_armed(&pane_id).map(str::to_owned);
+        let row = div().flex().flex_wrap().gap(px(6.)).children(
             buttons
                 .iter()
                 .enumerate()
@@ -331,6 +347,7 @@ impl SheprdWindow {
                     };
                     let tone = match state {
                         Some(MergeButton::Confirm) => RailTone::Warning,
+                        _ if armed_send.as_deref() == Some(btn_id.as_str()) => RailTone::Warning,
                         _ => button.tone,
                     };
                     let dimmed = matches!(state, Some(MergeButton::Blocked | MergeButton::Merging));
@@ -359,15 +376,6 @@ impl SheprdWindow {
                     let pane = chat.target.pane_id.clone();
                     let action = button.action.clone();
                     let click_id = btn_id.clone();
-                    // A send button's prompt goes to the agent on click, so its
-                    // text shows first, on hover.
-                    let hint = match &button.action {
-                        RailAction::Send { prompt } => {
-                            Some(SharedString::from(safe_text(prompt, 600)))
-                        }
-                        _ => None,
-                    };
-                    let (foreground, surface) = (theme.foreground, theme.surface);
                     div()
                         .id(SharedString::from(btn_id.clone()))
                         .debug_selector(move || btn_id.clone())
@@ -388,16 +396,6 @@ impl SheprdWindow {
                         .cursor_pointer()
                         .when(dimmed, |button| button.opacity(0.55))
                         .child(div().truncate().child(label))
-                        .when_some(hint, |button, hint| {
-                            button.tooltip(move |_, cx| {
-                                cx.new(|_| crate::menu::SettingsHint {
-                                    text: hint.clone(),
-                                    foreground,
-                                    surface,
-                                })
-                                .into()
-                            })
-                        })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
@@ -405,13 +403,20 @@ impl SheprdWindow {
                                 RailAction::MergePullRequest { url } => {
                                     this.click_rail_merge(&pane, &click_id, url, window, cx);
                                 }
-                                RailAction::Send { prompt } => {
-                                    this.send_rail_prompt(&pane, prompt, cx);
+                                RailAction::Send { .. } => {
+                                    this.rail_merge.toggle_send(&pane, &click_id);
+                                    cx.notify();
                                 }
                                 action => this.run_rail_action(&pane, action, window, cx),
                             }
                         }))
                 }),
-        )
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(row)
+            .children(confirm)
     }
 }

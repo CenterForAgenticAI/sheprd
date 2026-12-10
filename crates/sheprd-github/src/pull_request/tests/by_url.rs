@@ -143,8 +143,10 @@ fn a_dropped_pull_request_still_answers_by_address_until_a_new_answer_or_sign_ou
     first.title = "first".into();
     cache.seed(input.clone(), first, now);
 
+    assert!(cache.has_live(url));
     // Evicted, as a full cache does: the rail keeps the last answer.
     cache.retain(|_| false);
+    assert!(!cache.has_live(url), "only remembered now");
     assert!(cache.store.borrow().pull_requests.is_empty());
     assert_eq!(
         cache.by_url(url).map(|pr| pr.title.clone()),

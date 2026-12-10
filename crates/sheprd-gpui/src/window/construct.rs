@@ -323,6 +323,7 @@ impl SheprdWindow {
             pressed_terminal_link: None,
             project_activity: Default::default(),
             rail_merge: Default::default(),
+            rail_pulls: Default::default(),
             recent_panes: Default::default(),
             regions: Vec::new(),
             remote_browser: Vec::new(),

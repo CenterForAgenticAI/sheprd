@@ -27,6 +27,11 @@ pub(crate) struct RailMerge {
     confirm: Option<Confirm>,
     /// The pull request the running or last merge is for.
     url: Option<String>,
+    /// The pull request being read afresh before its confirmed merge.
+    checking: Option<String>,
+    /// The send button whose prompt shows for the user to confirm: its chat
+    /// and its place in its panel.
+    send: Option<(String, String)>,
 }
 
 /// A merge button's first click, waiting for its second. It holds what the
@@ -100,7 +105,8 @@ impl RailMerge {
         pr: Option<&PullRequest>,
         now: Instant,
     ) -> MergeButton {
-        if self.actions.running().is_some() && self.url.as_deref() == Some(armed.url) {
+        let merging = self.actions.running().is_some() && self.url.as_deref() == Some(armed.url);
+        if merging || self.checking.as_deref() == Some(armed.url) {
             return MergeButton::Merging;
         }
         let Some(pr) = pr.filter(|pr| ready(pr)) else {
@@ -110,6 +116,29 @@ impl RailMerge {
             Some(confirm) if confirm.holds(armed, &pr.head_ref_oid, now) => MergeButton::Confirm,
             _ => MergeButton::Ready,
         }
+    }
+
+    /// The send button of chat `pane` whose prompt waits for confirmation.
+    pub(crate) fn send_armed(&self, pane: &str) -> Option<&str> {
+        self.send
+            .as_ref()
+            .filter(|(armed, _)| armed == pane)
+            .map(|(_, button)| button.as_str())
+    }
+
+    /// Shows send button `button`'s prompt for confirmation, or hides it
+    /// when it already shows.
+    pub(crate) fn toggle_send(&mut self, pane: &str, button: &str) {
+        if self.send_armed(pane) == Some(button) {
+            self.send = None;
+        } else {
+            self.send = Some((pane.to_owned(), button.to_owned()));
+        }
+    }
+
+    /// Hides the prompt waiting for confirmation.
+    pub(crate) fn clear_send(&mut self) {
+        self.send = None;
     }
 
     /// Arms the `armed` button for `head` until [`CONFIRM_FOR`] from `now`.
@@ -147,7 +176,7 @@ impl SheprdWindow {
         let now = Instant::now();
         let armed = Armed { pane, button, url };
         let (shown, head) = {
-            let pr = self.menu.pr_cache.by_url(url);
+            let pr = self.rail_pull_request(url);
             (
                 self.rail_merge.button(armed, pr.as_deref(), now),
                 pr.map(|pr| pr.head_ref_oid.clone()).unwrap_or_default(),
@@ -176,23 +205,62 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Merges the pull request at `url`, checked once more to be ready at
-    /// the confirmed `head`, which the merge names so GitHub refuses it if
-    /// the branch moved since.
+    /// Reads the pull request at `url` afresh, then merges it if it is still
+    /// ready at the confirmed `head`: what the app showed may be minutes old,
+    /// and a check that failed since, on the same commit, would not stop
+    /// GitHub, which only refuses a moved head.
     fn start_rail_merge(&mut self, url: &str, head: &str, cx: &mut Context<Self>) {
+        let token =
+            crate::chat::rail_pulls::parts(url).and_then(|(owner, ..)| self.rail_token(&owner));
+        let Some(token) = token else {
+            let error = sheprd_github::Error::Authentication.to_string();
+            self.show_flash(
+                Flash::warning(fl!("chat-rail-merge-failed", error = error)),
+                cx,
+            );
+            return;
+        };
+        self.rail_merge.checking = Some(url.to_owned());
+        self.show_flash(
+            Flash::hint(fl!("chat-rail-merge-checking", url = safe(url))),
+            cx,
+        );
+        let (url, head) = (url.to_owned(), head.to_owned());
+        cx.spawn(async move |this, cx| {
+            let asked = url.clone();
+            let read = cx
+                .background_executor()
+                .spawn(async move { crate::chat::rail_pulls::read(&asked, &token) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.rail_merge.checking = None;
+                this.merge_checked(&url, &head, read, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Merges the pull request `read` found at `url`, if it is ready at the
+    /// confirmed `head`.
+    fn merge_checked(
+        &mut self,
+        url: &str,
+        head: &str,
+        read: crate::Result<Option<PullRequest>>,
+        cx: &mut Context<Self>,
+    ) {
         let result = (|| -> crate::Result<()> {
-            let pr = self
-                .menu
-                .pr_cache
-                .by_url(url)
-                .filter(|pr| ready(pr) && !head.is_empty() && pr.head_ref_oid == head)
-                .map(|pr| pr.clone())
-                .ok_or(pr_actions::Error::MergeChanged)?;
+            let pr = read?.ok_or(pr_actions::Error::MergeChanged)?;
+            self.rail_pulls
+                .finish(url, Some(pr.clone()), Instant::now());
+            if !(ready(&pr) && !head.is_empty() && pr.head_ref_oid == head) {
+                return Err(pr_actions::Error::MergeChanged.into());
+            }
             let action = merge_action(&pr).ok_or(pr_actions::Error::MergeMethod)?;
             let target = Target::try_from(&pr)?;
             let token = self
-                .pr_tokens()
-                .and_then(|tokens| tokens.for_owner(&target.server, &target.owner).cloned())
+                .rail_token(&target.owner)
                 .ok_or(sheprd_github::Error::Authentication)?;
             self.rail_merge.actions.track(Some(target));
             self.rail_merge.url = Some(pr.url.clone());

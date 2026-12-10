@@ -38,7 +38,7 @@ impl SheprdWindow {
     /// What the app's pull request lookups, or else the Pull requests
     /// section, know of `pull`.
     pub(crate) fn chat_pull_request_known(&self, pull: &PullRequest, cx: &App) -> Known {
-        if let Some(pr) = self.menu.pr_cache.by_url(&pull.url) {
+        if let Some(pr) = self.rail_pull_request(&pull.url) {
             return Known {
                 title: Some(pr.title.clone()),
                 tone: Some(pr.tone()),
@@ -75,7 +75,7 @@ impl SheprdWindow {
             .take(ROWS)
             .enumerate()
             .map(|(index, pull)| {
-                let cached = self.menu.pr_cache.by_url(&pull.url);
+                let cached = self.rail_pull_request(&pull.url);
                 let known = self.chat_pull_request_known(pull, cx);
                 let color = known
                     .tone
@@ -150,7 +150,12 @@ impl SheprdWindow {
                                 })),
                         );
                     }
-                    col.children(self.render_chat_rail_checks(chat, pr, index, cx))
+                    // CI shows for the pull requests whose steps are read.
+                    col.children(
+                        (index < crate::chat::rail_pulls::CI_PULL_REQUESTS)
+                            .then(|| self.render_chat_rail_checks(chat, pr, index, cx))
+                            .flatten(),
+                    )
                 });
 
                 div()

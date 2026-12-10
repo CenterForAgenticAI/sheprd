@@ -145,6 +145,12 @@ impl Store {
             .map(|stored| &stored.value)
     }
 
+    /// Whether a checkout's lookup holds the pull request at `url` now,
+    /// rather than only [`Self::recent`] remembering it.
+    pub(super) fn live_by_url(&self, url: &str) -> bool {
+        canonical_url(url).is_some_and(|key| freshest(&self.pull_requests, &key).is_some())
+    }
+
     /// Whether a branch ending at `head` has work no pull request carries.
     /// Only a settled answer says so: no entry yet, or a failed lookup (which
     /// is every checkout not on GitHub), must not suggest opening one. A

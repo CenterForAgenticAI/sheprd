@@ -144,10 +144,33 @@ fn buttons_follow_the_pull_requests_and_act_on_click(cx: &mut TestAppContext) {
     );
     assert!(cx.debug_bounds("rail-btn-ship-0-3").is_none());
 
-    // A send button's prompt goes to the agent.
+    // A send button first shows its whole prompt; only Send sends it.
     let fix = cx.debug_bounds("rail-btn-ship-0-2").unwrap();
     cx.simulate_click(fix.center(), Modifiers::default());
     poll(&view, &program, cx);
+    assert!(
+        cx.debug_bounds("rail-send-confirm-rail-btn-ship-0-2")
+            .is_some(),
+        "the prompt shows before it goes"
+    );
+    let cancel = cx
+        .debug_bounds("rail-send-cancel-rail-btn-ship-0-2")
+        .unwrap();
+    cx.simulate_click(cancel.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(
+        cx.debug_bounds("rail-send-confirm-rail-btn-ship-0-2")
+            .is_none()
+    );
+    cx.simulate_click(fix.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    let send = cx.debug_bounds("rail-send-go-rail-btn-ship-0-2").unwrap();
+    cx.simulate_click(send.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(
+        cx.debug_bounds("rail-send-confirm-rail-btn-ship-0-2")
+            .is_none()
+    );
     let prompt = std::iter::from_fn(|| read(&mut stream)).find_map(|message| match message {
         ClientMessage::Command {
             command: Command::Prompt { text, .. },
@@ -186,7 +209,8 @@ fn buttons_follow_the_pull_requests_and_act_on_click(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     assert_eq!(state(cx), MergeButton::Confirm);
 
-    // The second merges; signed out of GitHub here, it says why it cannot.
+    // The second reads it afresh to merge; signed out of GitHub here, it
+    // says why it cannot.
     cx.simulate_click(merge.center(), Modifiers::default());
     poll(&view, &program, cx);
     assert_eq!(state(cx), MergeButton::Ready, "the confirmation is used");

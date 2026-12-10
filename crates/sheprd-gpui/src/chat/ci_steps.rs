@@ -32,8 +32,6 @@ const MAX_JOBS: usize = 256;
 const MAX_IN_FLIGHT: usize = 4;
 /// Failed and running checks a pull request lists; the rest are counted.
 pub(crate) const SHOWN_CHECKS: usize = 8;
-/// Pull requests of a chat whose checks are read, newest first.
-const PULL_REQUESTS: usize = 4;
 
 /// What is known of the jobs' steps.
 #[derive(Default)]
@@ -213,7 +211,7 @@ impl SheprdWindow {
             .pull_requests
             .iter()
             .rev()
-            .take(PULL_REQUESTS)
+            .take(crate::chat::rail_pulls::CI_PULL_REQUESTS)
             .map(|pull| pull.url.clone())
             .collect();
         if urls.is_empty() {
@@ -223,9 +221,13 @@ impl SheprdWindow {
             return;
         };
         let now = Instant::now();
-        let mut reads = Vec::new();
+        let mut wanted = Vec::new();
         for url in urls {
-            let Some(pr) = self.menu.pr_cache.by_url(&url) else {
+            // The rail shows no CI for a merged or closed pull request.
+            let Some(pr) = self
+                .rail_pull_request(&url)
+                .filter(|pr| pr.state == crate::pull_request::State::Open)
+            else {
                 continue;
             };
             let Ok(target) = Target::for_reading(&pr) else {
@@ -235,20 +237,22 @@ impl SheprdWindow {
                 continue;
             };
             for check in shown_checks(&pr) {
-                let Some(job) = check.job else {
-                    continue;
-                };
-                if !self.ci_steps.due(job, check.outcome, now) {
-                    continue;
+                if let Some(job) = check.job {
+                    wanted.push((
+                        job,
+                        check.outcome,
+                        token.clone(),
+                        target.owner.clone(),
+                        target.repo.clone(),
+                    ));
                 }
-                self.ci_steps.start(job);
-                reads.push((
-                    job,
-                    check.outcome,
-                    token.clone(),
-                    target.owner.clone(),
-                    target.repo.clone(),
-                ));
+            }
+        }
+        let mut reads = Vec::new();
+        for read in wanted {
+            if self.ci_steps.due(read.0, read.1, now) {
+                self.ci_steps.start(read.0);
+                reads.push(read);
             }
         }
         for (job, outcome, token, owner, repo) in reads {

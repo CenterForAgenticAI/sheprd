@@ -98,8 +98,9 @@ impl Handler for RailHandler {
                      `type` (see `$defs.component` in the input schema). Example: \
                      `{{\"scope\":\"worktree\",\"id\":\"security\",\"title\":\"Security Findings\",\"body\":[\
                      {{\"type\":\"list\",\"items\":[{{\"title\":\"SQL injection in auth.rs:42\",\"dot\":\"danger\",\"action\":{{\"kind\":\"draft\",\"prompt\":\"Fix SQL injection in auth.rs:42\"}}}}]}}]}}`. \
-                     A button's `send` action sends its prompt to you when the user clicks it; \
-                     `merge_pull_request` merges a pull request after the user confirms. Give a \
+                     A button's `send` action shows its whole prompt and sends it to you once \
+                     the user confirms; `merge_pull_request` merges a pull request after the \
+                     user confirms and the app re-reads it as ready. Give a \
                      button `when` conditions (`pr_ready`, `pr_conflicts`, `checks_failed`, \
                      `greptile_below`) and the app shows it only while one holds, so a Merge \
                      button can wait for green checks and a Fix button for a conflict."

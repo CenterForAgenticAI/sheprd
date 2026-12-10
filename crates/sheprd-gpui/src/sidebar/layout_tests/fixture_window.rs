@@ -230,6 +230,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         device_themes: Default::default(),
         project_activity: Default::default(),
         rail_merge: Default::default(),
+        rail_pulls: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),
         status_overflow: Default::default(),
