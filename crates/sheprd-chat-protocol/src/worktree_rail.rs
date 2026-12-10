@@ -58,6 +58,10 @@ struct EntryStamp {
     modified: Option<SystemTime>,
     #[cfg(unix)]
     ino: u64,
+    /// Of the file's bytes: two writes of one length can share a tick of
+    /// the clock elsewhere, and no stable file id tells them apart.
+    #[cfg(not(unix))]
+    hash: u64,
 }
 
 /// The private directory holding per-worktree rail panels on this host.
@@ -130,12 +134,24 @@ pub fn fingerprint_in(base: &Path, worktree_root: &Path) -> Fingerprint {
             use std::os::unix::fs::MetadataExt as _;
             meta.ino()
         };
+        #[cfg(not(unix))]
+        let hash = {
+            use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+            let mut hasher = DefaultHasher::new();
+            // One being replaced has another hash by the next check.
+            crate::private::read_up_to(&entry.path(), MAX_STORED_BYTES)
+                .unwrap_or_default()
+                .hash(&mut hasher);
+            hasher.finish()
+        };
         entries.push(EntryStamp {
             name,
             len: meta.len(),
             modified: meta.modified().ok(),
             #[cfg(unix)]
             ino,
+            #[cfg(not(unix))]
+            hash,
         });
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
