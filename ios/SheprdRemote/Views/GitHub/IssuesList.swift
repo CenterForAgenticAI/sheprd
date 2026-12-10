@@ -58,6 +58,7 @@ struct IssuesList: View {
                     IssueFilterMenu()
                 }
             }
+            AccountToolbarItem()
         }
         .gitHubIssueRefresh()
         .navigationDestination(for: IssueRoute.self) { route in

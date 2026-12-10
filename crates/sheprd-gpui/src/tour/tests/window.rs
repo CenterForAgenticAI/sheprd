@@ -8,7 +8,11 @@ fn window(
     width: f32,
     cx: &mut gpui::TestAppContext,
 ) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.features.onboarding_tour = true;
+        view
+    });
     cx.simulate_resize(size(px(width), px(700.)));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     (view, cx)
@@ -137,18 +141,28 @@ fn the_first_run_offers_the_tour_once_and_saves_it(cx: &mut gpui::TestAppContext
 }
 
 #[test]
-fn help_offers_the_tour() {
-    let menus = crate::menus(&crate::config::Config::default());
-    let help = menus
-        .iter()
-        .find(|menu| menu.name.as_ref() == "Help")
-        .unwrap();
-    assert!(help.items.iter().any(|item| matches!(
-        item,
-        gpui::MenuItem::Action { action, .. } if action.partial_eq(&RunCommand {
-            command: Command::TakeTour,
+fn help_offers_the_tour_only_when_enabled_in_labs() {
+    let has_tour = |config: &crate::config::Config| {
+        let menus = crate::menus(config);
+        let help = menus
+            .iter()
+            .find(|menu| menu.name.as_ref() == "Help")
+            .unwrap();
+        help.items.iter().any(|item| {
+            matches!(
+                item,
+                gpui::MenuItem::Action { action, .. } if action.partial_eq(&RunCommand {
+                    command: Command::TakeTour,
+                })
+            )
         })
-    )));
+    };
+    let off = crate::config::Config::default();
+    assert!(!has_tour(&off));
+    let mut on = off.clone();
+    on.features.onboarding_tour = true;
+    assert!(has_tour(&on));
+    assert!(crate::menus::changed(&off, &on));
 }
 
 #[gpui::test]
@@ -212,6 +226,7 @@ fn the_tour_is_drawn_until_its_fade_ends_and_waits_behind_menus(cx: &mut gpui::T
 fn large_interface_text_scrolls_the_page_and_keeps_every_button(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
+        view.config.features.onboarding_tour = true;
         view.config.ui.size = 32.;
         view
     });
@@ -252,6 +267,7 @@ fn large_interface_text_scrolls_the_page_and_keeps_every_button(cx: &mut gpui::T
 fn the_spotlight_bubble_fits_the_window_at_large_text(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
+        view.config.features.onboarding_tour = true;
         view.config.ui.size = 48.;
         view
     });

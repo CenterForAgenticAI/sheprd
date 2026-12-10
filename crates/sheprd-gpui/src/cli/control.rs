@@ -11,6 +11,7 @@ mod display;
 mod exec;
 mod fleet;
 mod hosts;
+mod library;
 mod locks;
 mod machine_agent;
 #[cfg(feature = "mcp")]
@@ -45,6 +46,7 @@ pub use fleet::FleetCommand;
 pub use hosts::{
     AutomationCommand, CloudCommand, HostCommand, PortsCommand, PrCommand, SecurityCommand,
 };
+pub use library::LibraryCommand;
 pub use locks::{LockCommand, LockHookCommand, LockHooksCommand};
 #[cfg(feature = "mcp")]
 pub use mcp::{McpClient, McpCommand};
@@ -104,6 +106,7 @@ pub enum ControlCommand {
     /// Path-scoped tab file locks and managed agent lock hooks.
     Lock(LockCommand),
     Notes(NotesCommand),
+    Library(LibraryCommand),
     Memory(MemoryCommand),
     Demo(DemoCommand),
     /// `sheprd notifications [status]`: the daemon that posts while Sheprd
@@ -256,6 +259,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     ("notes", "Notes kept on worktrees"),
     (
+        "library",
+        "Pictures, pages, files, and links sent in every chat",
+    ),
+    (
         "memory",
         "What agents learned about a repository, shared by its worktrees",
     ),
@@ -274,7 +281,7 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ),
     (
         "space",
-        "Create a space on your last- or most-used backend, or manage closed spaces",
+        "Create a space on your last- or most-used backend, list or close other spaces, or manage closed ones",
     ),
     (
         "progress",
@@ -488,6 +495,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         ),
         "lock" => ControlCommand::Lock(locks::command(args)?),
         "notes" => ControlCommand::Notes(work::notes(args)?),
+        "library" => ControlCommand::Library(library::library(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
         "demo" => ControlCommand::Demo(demo::demo(args)?),
         "display" => ControlCommand::Display(display::display(args)?),

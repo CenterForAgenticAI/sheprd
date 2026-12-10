@@ -25,6 +25,11 @@ enum CatalogSamples {
 
     static let pullRequests: [Home.PullRequest] = [Home.PullRequest.Tone.attention, .held, .waiting, .queued, .ready, .merged, .other]
         .enumerated().map { Home.PullRequest(number: UInt64(400 + $0.offset), url: "https://github.com", tone: $0.element) }
+
+    /// The demo's Library, for its tiles, cards, and rows.
+    static func library(_ kind: LibraryKind) -> [LibraryEntry] {
+        DemoData.library(LibraryQuery(kind: kind)).items.map { LibraryEntry(item: $0, sources: [DemoData.studio.device]) }
+    }
 }
 
 /// Agent icons, status marks, pills, and tiles in every state.
@@ -147,6 +152,24 @@ struct CatalogLists: View {
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: Tokens.Space.xs, bottom: 0, trailing: Tokens.Space.xs))
                 .listRowBackground(Color.clear)
+            }
+            Section {
+                HStack(spacing: Tokens.Space.l) {
+                    LibraryTile(kind: .media, count: 612) {}
+                    LibraryTile(kind: .link) {}
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                HStack(alignment: .top, spacing: Tokens.Space.l) {
+                    ForEach(CatalogSamples.library(.media).prefix(2)) { LibraryCard(entry: $0) }
+                }
+                ForEach(LibraryKind.allCases) { kind in
+                    ForEach(CatalogSamples.library(kind).suffix(1)) { LibraryRow(entry: $0) }
+                }
+            } header: {
+                Text("Library")
+            } footer: {
+                Text("Kind tiles, with a count when it is known; a card in grids and strips; a row in lists. A purged file keeps its preview.")
             }
             Section {
                 HStack {

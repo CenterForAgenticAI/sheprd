@@ -191,6 +191,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         if !demo {
             crate::habits::install(cx);
         }
+        crate::library::service::Service::install(cx);
         crate::text_shortcuts::Store::install(cx);
         #[cfg(feature = "cloud")]
         if !demo {

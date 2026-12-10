@@ -61,6 +61,7 @@ struct PullRequestsList: View {
                     PullRequestFilterMenu()
                 }
             }
+            AccountToolbarItem()
         }
         .gitHubRefresh(showsLists: true)
         .navigationDestination(for: PullRequestRoute.self) { route in

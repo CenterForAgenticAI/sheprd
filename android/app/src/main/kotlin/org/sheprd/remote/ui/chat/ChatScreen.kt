@@ -185,6 +185,8 @@ fun ChatScreen(
     var promptsOnly by remember { mutableStateOf(false) }
     var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
+    // The agent picked while this chat's agent answered, switched to once that turn ends.
+    val nextAgents by fleet.agentPicks.next.collectAsState()
     var showActivityPanel by remember { mutableStateOf(false) }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
@@ -725,6 +727,8 @@ fun ChatScreen(
             onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
+            nextAgent = nextAgents[key]?.waiting(transcript),
+            onPickAgent = { agent -> fleet.agentPicks.pick(key, agent, transcript) },
         )
     }
 
@@ -734,6 +738,7 @@ fun ChatScreen(
         }.collectAsState(initial = fleet.state.value.pullRequests)
         AgentActivitySheet(
             transcript = transcript,
+            branchPullRequest = workspace?.pullRequest?.url,
             pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
             onOpenPullRequest = { pull ->

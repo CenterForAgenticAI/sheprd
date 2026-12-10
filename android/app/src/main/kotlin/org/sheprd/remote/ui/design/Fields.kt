@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import org.sheprd.remote.ui.theme.SheprdTheme
 
@@ -44,6 +46,8 @@ fun FilledField(
     shape: Shape = RoundedCornerShape(Tokens.Radius.lg),
     singleLine: Boolean = false,
     maxLines: Int = if (singleLine) 1 else 5,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
 ) {
     val fill = MaterialTheme.colorScheme.surfaceContainerHigh
     TextField(
@@ -56,6 +60,8 @@ fun FilledField(
         },
         singleLine = singleLine,
         maxLines = maxLines,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
         shape = shape,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = fill,

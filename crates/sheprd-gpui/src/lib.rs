@@ -108,6 +108,7 @@ mod keymap;
 #[cfg(any(windows, target_os = "linux"))]
 mod launch_at_login;
 mod lenient;
+mod library;
 mod link;
 mod link_handlers;
 mod links;

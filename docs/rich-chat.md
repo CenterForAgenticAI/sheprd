@@ -617,9 +617,10 @@ the **Plan** section; an assistant's Markdown checklist does not. Child tasks
 remain separate from the parent's plan. Sheprd does not enable agent tools
 or change OpenCode configuration automatically.
 
-**Pull requests** lists each pull request the agent created, pushed to,
-commented on, reviewed, merged, or closed in this chat, newest first; a click
-opens it in Sheprd's Pull requests section when that lists it, else on GitHub.
+**Pull requests** shows the pull request of the branch the chat's workspace has
+out and, muted under **Mentioned**, every other one the agent worked on or read
+in this chat, newest first; a click opens it in Sheprd's Pull requests section
+when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
@@ -795,7 +796,8 @@ of them. A host without the program is skipped.
 Automations can run on a chat too. When the chat's host has an approved
 automation whose trigger runs `for_each = "pr"` (see
 [Automations](automations.md)), an automations button shows beside the
-shortcuts button. Its popover names the chat's pull request, switches between
+shortcuts button. Its popover names the chat's pull request, the last the
+agent worked on rather than only read, switches between
 **This chat's PR** and **All open PRs**, and lists those automations, each
 with **Run**. **This chat's PR** runs the trigger once, for the pull request of
 the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane

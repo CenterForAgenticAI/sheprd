@@ -4,10 +4,11 @@ import SheprdRemoteCore
 /// What a new workspace starts from, as the desktop's new worktree dialog
 /// offers it in its tabs.
 enum WorkspaceStart {
+    /// Named as `RecentWorkspace.start` is on the wire.
     enum Kind: String, CaseIterable, Hashable {
         /// The folder itself, no worktree.
         case folder
-        case newBranch
+        case newBranch = "new_branch"
         /// A local branch no checkout has, as it is.
         case branch
         case pull

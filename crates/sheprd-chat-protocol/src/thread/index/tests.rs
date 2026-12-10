@@ -121,3 +121,159 @@ fn overlapping_and_repeated_trim_markers_merge_without_panicking() {
     assert!(!page.has_more);
     assert!(page.trimmed);
 }
+
+#[test]
+fn an_outline_names_prompts_alike_from_a_written_and_a_scanned_index() {
+    let user = |id: u64, text: &str| Entry {
+        id: EntryId(id),
+        kind: EntryKind::User {
+            files: 0,
+            guest: None,
+            note: None,
+            text: text.into(),
+        },
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let thread = ThreadId::random();
+    let mut writer = Writer::open(dir.path(), &thread).unwrap();
+    let entries = [
+        user(1, "one"),
+        edit_entry(2, 64),
+        entry(3, "reply one"),
+        entry(4, "more"),
+        user(5, "shown live"),
+        entry(6, "its reply"),
+        user(7, "seven"),
+        entry(9, "reply seven"),
+        user(10, "ten"),
+    ];
+    writer.append(&entries.iter().collect::<Vec<_>>()).unwrap();
+    writer.append(&[&entry(3, "reply one, whole")]).unwrap();
+
+    let exclude = BTreeSet::from([EntryId(5)]);
+    let (written, gap) = writer.outline_before(EntryId(8), &exclude).unwrap();
+    assert_eq!(gap, None);
+    let named: Vec<_> = written
+        .iter()
+        .map(|turn| (turn.id.0, turn.label.as_str(), turn.summary.as_str()))
+        .collect();
+    // The last prompt's reply came after the boundary.
+    assert_eq!(
+        named,
+        [(1, "one", "reply one, whole"), (7, "seven", "reply seven")]
+    );
+    let mut reopened = Writer::open(dir.path(), &thread).unwrap();
+    assert_eq!(
+        reopened.outline_before(EntryId(8), &exclude).unwrap(),
+        (written, None)
+    );
+}
+
+#[test]
+fn an_outline_counts_the_prompts_trimming_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let thread = ThreadId::random();
+    let mut writer = Writer::open(dir.path(), &thread).unwrap();
+    let mut entries = Vec::new();
+    for turn in 0..20u64 {
+        entries.push(Entry {
+            id: EntryId(turn * 2 + 1),
+            kind: EntryKind::User {
+                files: 0,
+                guest: None,
+                note: None,
+                text: format!("prompt {turn}"),
+            },
+        });
+        entries.push(entry(turn * 2 + 2, "x".repeat(100)));
+    }
+    writer.append(&entries.iter().collect::<Vec<_>>()).unwrap();
+    // Twice: the second trim adds to the count of the first.
+    for budget in [3000, 1500] {
+        writer.trim_to(budget).unwrap();
+        let outline = writer
+            .outline_before(EntryId(100), &BTreeSet::new())
+            .unwrap();
+        let (turns, gap) = &outline;
+        let gap = gap.unwrap();
+        assert_eq!((gap.after, gap.unnamed), (EntryId(1), 0));
+        assert_eq!(turns[0].label, "prompt 0");
+        assert_eq!(
+            turns.len() + gap.deleted.unwrap(),
+            20,
+            "every prompt counts once"
+        );
+        let mut reopened = Writer::open(dir.path(), &thread).unwrap();
+        assert_eq!(
+            reopened
+                .outline_before(EntryId(100), &BTreeSet::new())
+                .unwrap(),
+            outline
+        );
+    }
+}
+
+#[test]
+fn a_run_an_older_program_trimmed_leaves_an_uncounted_gap() {
+    let dir = tempfile::tempdir().unwrap();
+    let thread = ThreadId::random();
+    let path = crate::thread::transcript_path(dir.path(), &thread);
+    let prompt = |id: u64| {
+        format!(
+            r#"{{"line":"entry","entry":{{"id":{id},"kind":{{"type":"user","text":"p{id}"}}}}}}"#
+        )
+    };
+    let gap = |trimmed: &str| {
+        std::fs::write(&path, format!("{trimmed}\n{}\n{}\n", prompt(1), prompt(9))).unwrap();
+        Writer::open(dir.path(), &thread)
+            .unwrap()
+            .outline_before(EntryId(100), &BTreeSet::new())
+            .unwrap()
+            .1
+    };
+    assert_eq!(
+        gap(r#"{"line":"trimmed","from":2,"to":8}"#),
+        Some(OutlineGap {
+            after: EntryId(1),
+            deleted: None,
+            unnamed: 0,
+        })
+    );
+    // An output too large to keep is no missing prompt, nor is a long reply.
+    assert_eq!(gap(r#"{"line":"trimmed","from":2,"to":2}"#), None);
+    assert_eq!(
+        gap(r#"{"line":"trimmed","from":2,"to":8,"prompts":0}"#),
+        None
+    );
+}
+
+#[test]
+fn an_outline_past_its_cap_counts_the_prompts_it_does_not_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut writer = Writer::open(dir.path(), &ThreadId::random()).unwrap();
+    let entries: Vec<Entry> = (1..=MAX_OUTLINE_TURNS as u64 + 3)
+        .map(|id| Entry {
+            id: EntryId(id),
+            kind: EntryKind::User {
+                files: 0,
+                guest: None,
+                note: None,
+                text: "q".into(),
+            },
+        })
+        .collect();
+    writer.append(&entries.iter().collect::<Vec<_>>()).unwrap();
+    let (turns, gap) = writer
+        .outline_before(EntryId(u64::MAX), &BTreeSet::new())
+        .unwrap();
+    assert_eq!(turns.len(), MAX_OUTLINE_TURNS);
+    assert_eq!((turns[0].id, turns[1].id), (EntryId(1), EntryId(5)));
+    assert_eq!(
+        gap,
+        Some(OutlineGap {
+            after: EntryId(1),
+            deleted: Some(0),
+            unnamed: 3
+        })
+    );
+}

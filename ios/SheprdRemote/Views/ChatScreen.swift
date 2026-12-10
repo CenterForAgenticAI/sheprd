@@ -177,7 +177,7 @@ struct ChatScreen: View {
         }
         .sheet(isPresented: $showingPanel) {
             if let store {
-                AgentPanel(key: key, store: store)
+                AgentPanel(key: key, store: store, branchPullRequest: observer.branchPullRequest)
                     .environment(model)
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))

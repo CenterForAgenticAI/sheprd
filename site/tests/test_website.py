@@ -264,6 +264,17 @@ class WebsiteTests(unittest.TestCase):
                 self.assertIn(command, script)
                 self.assertIn(command, html)
 
+    def test_window_screenshots_open_large(self):
+        page = (WEBSITE / "index.html").read_text()
+        links = re.findall(r'<a class="zoom" href="([^"]+)" aria-label="([^"]+)"><img src="([^"]+)"', page)
+        shown = re.findall(r'<img src="([^"]+)" width="1800"', page)
+        self.assertEqual([small for _, _, small in links], shown)
+        self.assertEqual(len({label for _, label, _ in links}), len(links))
+        for large, _, small in links:
+            with self.subTest(small):
+                self.assertGreater((WEBSITE / large).stat().st_size, (WEBSITE / small).stat().st_size)
+        self.assertIn('querySelectorAll("a.zoom")', (WEBSITE / "assets/site.js").read_text())
+
     def test_hero_platform_bar_links_to_the_ios_share_page(self):
         html = (WEBSITE / "index.html").read_text()
         bar = re.search(r'<div class="ins-os"[^>]*>(.*?)</div>', html, re.S)

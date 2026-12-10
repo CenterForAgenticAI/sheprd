@@ -186,7 +186,7 @@ internal fun AccountSheet(
 
 /** The sheet's window has system bars of its own, which follow the system's appearance, not the app's, unless told. */
 @Composable
-private fun SheetSystemBars() {
+internal fun SheetSystemBars() {
     val dark = LocalIsDarkTheme.current
     val view = LocalView.current
     LaunchedEffect(view, dark) {

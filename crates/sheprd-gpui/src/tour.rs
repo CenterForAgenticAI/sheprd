@@ -206,6 +206,14 @@ impl Tour {
         self.motion.set(false, motion::now(), false);
     }
 
+    /// Drops the tour at once without fading, when another surface already
+    /// hides it and holds the window's focus.
+    pub(crate) fn drop_hidden(&mut self) {
+        self.stage = None;
+        self.motion = motion::Toggle::default();
+        self.return_focus = None;
+    }
+
     /// How much of it shows, from 0 to 1, and drops a tour done fading.
     pub(crate) fn shown(&mut self) -> f32 {
         let shown = if cfg!(test) {

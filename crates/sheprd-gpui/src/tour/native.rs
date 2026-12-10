@@ -86,6 +86,7 @@ const SHOTS: &[Shot] = &[
 async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()> {
     for shot in SHOTS {
         handle.update(cx, |view, window, cx| -> Result<()> {
+            view.config.features.onboarding_tour = true;
             view.config.theme = shot.theme.into();
             view.theme = view.config.theme(shot.light)?;
             view.config.sidebar_style.activity_bar = true;
