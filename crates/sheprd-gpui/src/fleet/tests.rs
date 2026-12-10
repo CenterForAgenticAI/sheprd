@@ -151,6 +151,7 @@ fn an_approval_at_pairing_is_used_once_and_expires() {
 fn fleet_view(heads: &[&str]) -> View {
     View {
         tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "a".into(),
         members: Vec::new(),

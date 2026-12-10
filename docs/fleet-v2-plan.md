@@ -1,6 +1,6 @@
 # Plan: Fleet v2, a fleet of any size
 
-**Phase 1 is built; the rest is design.** The fleet's signed log and its
+**Phases 1 and 2 are built; the rest is design.** The fleet's signed log and its
 rules stay as `docs/relay-plan.md` (Fleet) describes them. What changes is
 how operations travel, who sees whom, how the log is kept private from
 relays, and the bounds.
@@ -86,14 +86,32 @@ the dialer backs off and Sheprd's SSH worker keeps them current. Sheprd's
 worker leaves a member alone for an hour after its daemon synced it over the
 tunnel (`View::tunneled`).
 
-## Phase 2: one tunnel to the anchor, and presence
+## Phase 2: a session kept open to the anchor, and presence (built)
 
-Each member keeps its tunnel to the anchor open, and a warm one to standby
-1. The anchor holds a lease (30 s) its keepalives renew; when it lapses,
-standby 1 claims the next term, and members follow the highest term they
-reach. The anchor hands every member the roster of who is connected, their
-relays and addresses: unsigned, never in the log, shown as online in
-Devices and Settings > Fleet.
+`fleet::spread::follow`. A member keeps one session open to its anchor,
+with the purpose byte `follow` (`PURPOSE_FOLLOW`). Either side sends
+`Hello` when it opens, whenever its log moves (after the operations the
+other lacks), and every 10 minutes; a `Hello` naming less than this side
+holds is answered with what it lacks. `Ping` every 20 seconds keeps it
+open, and 60 seconds of silence ends it. While it is open, the member is
+never dialed for a change, and dials nothing either.
+
+- **Tree, not consensus.** Every change crosses each open session once.
+  Members whose views of the anchor differ (one cannot reach it) follow
+  the next ranked instead, which follows the anchor in turn, so the
+  sessions form a tree a change floods.
+- **Standbys** are the next ranked computers. A member whose anchor goes
+  finds its session ended, fails to dial it, and follows the next ranked
+  within seconds; a peer that refuses the session (an older build) is
+  only synced by dialing, and not taken for gone.
+- **Presence.** The side dialed in to sends `Roster`, the members
+  connected to it, whenever one comes or goes. `View::online` is this
+  computer, the members it has a session with, and its anchor's roster.
+- **Bounds.** 1,024 sessions in, frames as in phase 1, a roster of 1,024.
+
+Not built: a warm second session to standby 1 and a lease with terms.
+Ranking and redialing take over within seconds without them; they wait
+for MLS, whose commits need one orderer at a time.
 
 ## Phase 3: MLS, preference list, and bounds
 

@@ -6,9 +6,14 @@ import SheprdRemoteCore
 /// without a prompt, and the actions that need the vault key, each behind
 /// exactly one biometric prompt. Values are opened only for the action that
 /// needs them and never kept here.
+/// One store for the app: every Vault window on iPad shows and changes
+/// this one, so their changes run in order against the same list and none
+/// writes an older copy of the file over another's.
 @MainActor
 @Observable
 final class VaultStore {
+    static let shared = VaultStore()
+
     enum Phase: Equatable {
         case loading
         case ready
@@ -26,6 +31,8 @@ final class VaultStore {
     /// one at a time from reading `vault` to writing the file: two deletes
     /// confirmed together cannot each write a list the other still holds.
     private var lastChange: Task<Void, Never>?
+
+    private init() {}
 
     var entries: [VaultEntry] {
         vault.entries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

@@ -12,11 +12,18 @@
 //! passes it on as an anchor would for a while, so views that differ never
 //! strand a change. Removals do not wait for any of this: they travel on
 //! their own (`removals`).
+//!
+//! A member also keeps a session open to its anchor ([`follow`]), which
+//! carries each change as it happens both ways; while it is open, nothing
+//! is dialed for that member. The anchor tells the members connected to it
+//! who else is ([`Peers::online`]).
+
+mod follow;
 
 use super::{Fleet, Holder, removals::Backoff};
 use crate::control::fleet::{
     FleetId, Log, MemberId, Op, OpId,
-    exchange::{self, MAX_BATCHES, MAX_CHECKPOINT_FRAME, Message, PURPOSE_SYNC},
+    exchange::{self, MAX_BATCHES, MAX_CHECKPOINT_FRAME, Message, PURPOSE_FOLLOW, PURPOSE_SYNC},
     removal::{CONCURRENT, SESSION},
     sync,
 };
@@ -44,6 +51,11 @@ const TICK: Duration = Duration::from_secs(15);
 pub(crate) struct Peers {
     /// Sessions other members dialed in for, at most [`CONCURRENT`].
     inbound: Semaphore,
+    /// Sessions other members keep open to this one.
+    followers: Semaphore,
+    /// Bumped when a session opens or ends, so the anchor tells the
+    /// members connected to it.
+    roster: tokio::sync::watch::Sender<u64>,
     shared: Mutex<Shared>,
 }
 
@@ -59,12 +71,19 @@ struct Shared {
     /// Until when this computer passes changes on as an anchor does,
     /// since a member that ranks it as anchor handed it one.
     serving_until: Option<Instant>,
+    /// The sessions open with other members, either way ([`follow`]).
+    streams: BTreeMap<MemberId, follow::Stream>,
+    /// The members connected to the anchor this computer follows, as it
+    /// last said, by that anchor.
+    roster: Option<(MemberId, Vec<MemberId>)>,
 }
 
 impl Default for Peers {
     fn default() -> Self {
         Self {
             inbound: Semaphore::new(CONCURRENT),
+            followers: Semaphore::new(follow::MAX_FOLLOWERS),
+            roster: tokio::sync::watch::Sender::new(0),
             shared: Mutex::default(),
         }
     }
@@ -85,6 +104,33 @@ impl Peers {
             .filter(|(_, at)| now.duration_since(**at) < within)
             .map(|(member, _)| *member)
             .collect()
+    }
+
+    /// This computer and the members it has a session open with.
+    fn connected(&self, me: MemberId) -> Vec<MemberId> {
+        let shared = self.shared();
+        let mut members: Vec<MemberId> = shared.streams.keys().copied().collect();
+        members.push(me);
+        members.sort_unstable();
+        members.dedup();
+        members
+    }
+
+    /// The members online as this computer knows: itself, those it has a
+    /// session open with, and those its anchor says are connected to it.
+    pub(crate) fn online(&self, me: MemberId) -> Vec<MemberId> {
+        let mut members = self.connected(me);
+        if let Some((_, roster)) = &self.shared().roster {
+            members.extend(roster.iter().copied());
+        }
+        members.sort_unstable();
+        members.dedup();
+        members
+    }
+
+    fn bump_roster(&self) {
+        self.roster
+            .send_modify(|count| *count = count.wrapping_add(1));
     }
 
     fn synced(&self, member: MemberId, digest: [u8; 32]) {
@@ -149,7 +195,10 @@ fn targets(
         .iter()
         .copied()
         .find(|member| *member == me || reach(member));
-    let owed = |member: &MemberId| shared.synced.get(member) != Some(&plan.digest);
+    // A member with a session open is kept current by it.
+    let owed = |member: &MemberId| {
+        !shared.streams.contains_key(member) && shared.synced.get(member) != Some(&plan.digest)
+    };
     let serving = anchor == Some(me) || shared.serving_until.is_some_and(|until| until > now);
     let targets = if serving {
         ranked
@@ -158,7 +207,12 @@ fn targets(
             .collect()
     } else {
         anchor
-            .filter(|anchor| *anchor != me && (refresh || owed(anchor)) && available(anchor))
+            .filter(|anchor| {
+                *anchor != me
+                    && !shared.streams.contains_key(anchor)
+                    && (refresh || owed(anchor))
+                    && available(anchor)
+            })
             .into_iter()
             .collect()
     };
@@ -175,10 +229,29 @@ pub(crate) async fn run(fleet: Arc<Fleet>) {
     let mut tick = tokio::time::interval(TICK);
     let refresh = REFRESH.mul_f64(1.0 + f64::from(random_byte()) / 1020.0);
     let mut refreshed: Option<Instant> = None;
+    // The session kept open to the anchor, and its own backoff: a peer on
+    // an older build refuses it but still syncs when dialed.
+    let mut following: Option<(MemberId, tokio::task::JoinHandle<()>)> = None;
+    let mut follow_backoff = Backoff::default();
+    let (followed_send, mut followed) = tokio::sync::mpsc::channel::<(MemberId, Followed)>(8);
     loop {
         tokio::select! {
             result = changed.changed() => if result.is_err() { return },
             _ = tick.tick() => {}
+            Some((peer, outcome)) = followed.recv() => {
+                if following.as_ref().is_some_and(|(followed, _)| *followed == peer) {
+                    following = None;
+                }
+                let now = Instant::now();
+                match outcome {
+                    Followed::Ended => follow_backoff.done(&Holder::Member(peer)),
+                    Followed::Refused => follow_backoff.failed(Holder::Member(peer), now),
+                    Followed::Unreachable => {
+                        follow_backoff.failed(Holder::Member(peer), now);
+                        backoff.failed(Holder::Member(peer), now);
+                    }
+                }
+            }
             Some((peer, ok)) = done.recv() => {
                 busy.remove(&peer);
                 if ok {
@@ -199,15 +272,35 @@ pub(crate) async fn run(fleet: Arc<Fleet>) {
         let reach = |member: &MemberId| backoff.due(&Holder::Member(*member), now);
         let idle = |member: &MemberId| !busy.contains(member);
         let due = refreshed.is_none_or(|at| now.duration_since(at) >= refresh);
-        let targets = {
+        let (anchor, targets) = {
             let mut shared = fleet.peers.shared();
             let (anchor, targets) = targets(fleet.me(), &plan, &shared, reach, idle, due, now);
             if shared.anchor != anchor {
                 tracing::debug!(anchor = ?anchor.map(|anchor| anchor.short()), "the fleet's anchor here changed");
                 shared.anchor = anchor;
             }
-            targets
+            (anchor, targets)
         };
+        // Follow the anchor, and only it.
+        let anchor = anchor.filter(|anchor| *anchor != fleet.me());
+        if let Some((followed, task)) = &following
+            && Some(*followed) != anchor
+        {
+            task.abort();
+            following = None;
+        }
+        if following.is_none()
+            && let Some(anchor) = anchor
+            && follow_backoff.due(&Holder::Member(anchor), now)
+            && let Some(record) = plan.peers.get(&anchor).cloned()
+        {
+            let (fleet, done, serving) = (fleet.clone(), followed_send.clone(), plan.fleet);
+            let task = tokio::spawn(async move {
+                let outcome = open_follow(&fleet, serving, anchor, &record).await;
+                let _ = done.send((anchor, outcome)).await;
+            });
+            following = Some((anchor, task));
+        }
         for peer in targets {
             let Some(record) = plan.peers.get(&peer).cloned() else {
                 continue;
@@ -226,6 +319,69 @@ pub(crate) async fn run(fleet: Arc<Fleet>) {
             });
         }
     }
+}
+
+/// How a session kept open to the anchor went.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Followed {
+    /// The anchor was not reached: it may have gone.
+    Unreachable,
+    /// Reached, but it ended the session at once: an older build.
+    Refused,
+    /// It ran, then ended.
+    Ended,
+}
+
+/// Dials `peer` and keeps a session open with it until either side ends it.
+async fn open_follow(
+    fleet: &Arc<Fleet>,
+    serving: FleetId,
+    peer: MemberId,
+    record: &Record,
+) -> Followed {
+    let state_dir = fleet.state_dir().to_owned();
+    let Ok(Ok(keys)) =
+        tokio::task::spawn_blocking(move || crate::desktop::keys::Keys::load_or_create(&state_dir))
+            .await
+    else {
+        return Followed::Unreachable;
+    };
+    let Ok(Ok((connection, mut tunnel))) =
+        tokio::time::timeout(SESSION, crate::desktop::connect::open_record(record, &keys)).await
+    else {
+        return Followed::Unreachable;
+    };
+    let mut opening = vec![PURPOSE_FOLLOW];
+    opening.extend_from_slice(&crate::control::fleet::removal::prove(
+        fleet.key(),
+        &tunnel.hash,
+    ));
+    if tunnel.io.write_all(&opening).await.is_err() {
+        return Followed::Refused;
+    }
+    let ran = follow::run(fleet, serving, peer, true, &mut tunnel.io).await;
+    drop(connection);
+    if ran {
+        Followed::Ended
+    } else {
+        Followed::Refused
+    }
+}
+
+/// Keeps the session `member` dialed in to follow this computer open, after
+/// its proof, until either side ends it.
+pub(crate) async fn follow(
+    fleet: Arc<Fleet>,
+    member: MemberId,
+    io: &mut (impl AsyncRead + AsyncWrite + Unpin),
+) {
+    let Ok(_permit) = fleet.peers.followers.try_acquire() else {
+        return;
+    };
+    let Some(serving) = fleet.inner().log.as_ref().map(Log::fleet) else {
+        return;
+    };
+    follow::run(&fleet, serving, member, false, io).await;
 }
 
 fn random_byte() -> u8 {
@@ -382,18 +538,22 @@ async fn answer(
 fn frames_for(fleet: &Fleet, serving: FleetId, locators: &[OpId]) -> Option<Vec<Message>> {
     let inner = fleet.inner();
     let log = inner.log.as_ref().filter(|log| log.fleet() == serving)?;
-    let mut frames = Vec::new();
-    if log.needs_checkpoint_for(locators)
-        && let Ok(Some((checkpoint, _))) = sync::Checkpoint::encode_from_log(log)
-    {
-        let checkpoint =
-            checkpoint.with_admissions(super::checkpoint::encoded_admissions(&inner, log));
-        if let Ok(json) = serde_json::to_vec(&checkpoint) {
-            frames.push(Message::Checkpoint(json));
-        }
-    }
+    let mut frames: Vec<Message> = checkpoint_for(&inner, log, locators).into_iter().collect();
     frames.extend(exchange::batches(log, locators));
     Some(frames)
+}
+
+/// The `Checkpoint` frame a side whose locators are `locators` needs
+/// before any `Ops`: none while they reach this log's root.
+fn checkpoint_for(inner: &super::Inner, log: &Log, locators: &[OpId]) -> Option<Message> {
+    if !log.needs_checkpoint_for(locators) {
+        return None;
+    }
+    let (checkpoint, _) = sync::Checkpoint::encode_from_log(log).ok()??;
+    let checkpoint = checkpoint.with_admissions(super::checkpoint::encoded_admissions(inner, log));
+    serde_json::to_vec(&checkpoint)
+        .ok()
+        .map(Message::Checkpoint)
 }
 
 /// Reads a `Checkpoint`, when one comes, and `Ops` frames up to the last
@@ -406,10 +566,7 @@ async fn take(fleet: &Arc<Fleet>, serving: FleetId, io: &mut (impl AsyncRead + U
         let (batch, last) = match read(io).await {
             Ok(Message::Ops { ops, last }) => (ops, last),
             Ok(Message::Checkpoint(json)) if round == 0 => {
-                let Ok(decoded) = serde_json::from_slice::<sync::Checkpoint>(&json)
-                    .map_err(|_| crate::control::fleet::Error::Encoding)
-                    .and_then(|checkpoint| checkpoint.decode_full())
-                else {
+                let Some(decoded) = decode_checkpoint(&json) else {
                     return false;
                 };
                 checkpoint = Some(decoded);
@@ -447,6 +604,14 @@ async fn take(fleet: &Arc<Fleet>, serving: FleetId, io: &mut (impl AsyncRead + U
         }
     }
     false
+}
+
+/// A `Checkpoint` frame's snapshot with its proofs, when it reads.
+fn decode_checkpoint(json: &[u8]) -> Option<sync::DecodedCheckpoint> {
+    serde_json::from_slice::<sync::Checkpoint>(json)
+        .ok()?
+        .decode_full()
+        .ok()
 }
 
 /// `read` of the log, while it is still the fleet `serving`'s.

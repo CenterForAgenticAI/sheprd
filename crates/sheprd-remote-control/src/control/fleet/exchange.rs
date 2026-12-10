@@ -12,12 +12,18 @@
 //! 3. The dialer takes them and sends what the listener lacks the same way.
 //! 4. The listener takes them and answers `Done` with its digest.
 //!
+//! A session whose purpose byte is [`PURPOSE_FOLLOW`] stays open instead
+//! (`docs/fleet-v2-plan.md`, Phase 2): each side sends `Hello` when it
+//! opens, on every change, and now and then; `Ops` with what the other
+//! lacks; [`Message::Ping`] and [`Message::Pong`] to keep it open; and the
+//! anchor sends [`Message::Roster`], the members connected to it.
+//!
 //! Each message is one frame: its length as a big-endian `u32`, then its
 //! bytes. Sans-I/O: `fleet::spread` drives it.
 
 use super::{DOMAIN, FleetId, Log, MAX_OP, MemberId, OpId, sha256, sync::MAX_LOCATORS};
 
-pub use super::removal::PURPOSE_SYNC;
+pub use super::removal::{PURPOSE_FOLLOW, PURPOSE_SYNC};
 
 /// Operations one `Ops` frame carries.
 pub const MAX_BATCH: usize = 64;
@@ -27,6 +33,8 @@ pub const MAX_BATCH: usize = 64;
 pub const MAX_BATCHES: usize = super::saved::MAX_HELD.div_ceil(MAX_BATCH) + 1;
 // The largest log a daemon holds fits in one exchange.
 const _: () = assert!(MAX_BATCHES * MAX_BATCH >= super::saved::MAX_HELD);
+/// Members one `Roster` names.
+pub const MAX_ROSTER: usize = 1024;
 /// The largest frame: a full `Ops` batch with its lengths.
 pub const MAX_FRAME: usize = 4 + MAX_BATCH * (4 + MAX_OP);
 /// The largest `Checkpoint` frame: a snapshot as `fleet apply` carries one.
@@ -35,6 +43,9 @@ pub const MAX_CHECKPOINT_FRAME: usize = 1 + super::sync::MAX_REQUEST_BYTES;
 const HELLO: u8 = 1;
 const OPS: u8 = 2;
 const DONE: u8 = 3;
+const PING: u8 = 4;
+const PONG: u8 = 5;
+const ROSTER: u8 = 6;
 const CHECKPOINT: u8 = 8;
 const ID_LEN: usize = 32;
 const DIGEST: &[u8] = b"sync-digest";
@@ -53,6 +64,12 @@ pub enum Message {
     Ops { ops: Vec<Vec<u8>>, last: bool },
     /// The listener's heads, digested, once it took what came.
     Done { digest: [u8; 32] },
+    /// Is the session still open?
+    Ping,
+    /// It is.
+    Pong,
+    /// The members connected to the anchor that sends it, itself included.
+    Roster(Vec<MemberId>),
     /// The snapshot this side's log was pruned to, with its proofs, as
     /// `fleet apply` carries it ([`super::sync::Checkpoint`], JSON), ahead
     /// of `Ops` for a side behind it.
@@ -91,6 +108,19 @@ impl Message {
             Self::Done { digest } => {
                 bytes.push(DONE);
                 bytes.extend_from_slice(digest);
+            }
+            Self::Ping => bytes.push(PING),
+            Self::Pong => bytes.push(PONG),
+            Self::Roster(members) => {
+                if members.len() > MAX_ROSTER {
+                    return Err(super::Error::Bounds);
+                }
+                bytes.push(ROSTER);
+                let count = u16::try_from(members.len()).map_err(|_| super::Error::Bounds)?;
+                bytes.extend_from_slice(&count.to_be_bytes());
+                for member in members {
+                    bytes.extend_from_slice(&member.0);
+                }
             }
             Self::Checkpoint(json) => {
                 if json.len() + 1 > MAX_CHECKPOINT_FRAME {
@@ -170,6 +200,27 @@ impl Message {
                 // Bytes past the digest are fields a later build added.
                 let (digest, _) = take_id(rest)?;
                 Self::Done { digest }
+            }
+            PING | PONG => {
+                finish(rest)?;
+                if kind == PING { Self::Ping } else { Self::Pong }
+            }
+            ROSTER => {
+                let (count, mut rest) = rest.split_at_checked(2).ok_or(super::Error::Encoding)?;
+                let count = usize::from(u16::from_be_bytes(
+                    count.try_into().map_err(|_| super::Error::Encoding)?,
+                ));
+                if count > MAX_ROSTER {
+                    return Err(super::Error::Bounds);
+                }
+                let mut members = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let (id, tail) = take_id(rest)?;
+                    members.push(MemberId(id));
+                    rest = tail;
+                }
+                finish(rest)?;
+                Self::Roster(members)
             }
             CHECKPOINT => Self::Checkpoint(rest.to_vec()),
             _ => return Err(super::Error::Encoding),

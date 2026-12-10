@@ -55,6 +55,7 @@ fn view() -> View {
     };
     View {
         tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "a".into(),
         members: vec![

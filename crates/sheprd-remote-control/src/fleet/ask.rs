@@ -314,6 +314,7 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
         tracing::warn!(%error, "could not forget a fleet this computer left");
     }
     let tunneled = fleet.peers.tunneled(2 * super::spread::REFRESH);
+    let online = fleet.peers.online(fleet.me());
     inner.log.as_ref().map(|log| View {
         hosted: fleet
             .host()
@@ -332,6 +333,11 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
                     .ok()
             })
             .map(|host| host.to_string())
+            .collect(),
+        online: online
+            .iter()
+            .filter(|member| log.state().members.contains_key(member))
+            .map(ToString::to_string)
             .collect(),
         ..View::of(log, &fleet.me(), &suspended)
     })
