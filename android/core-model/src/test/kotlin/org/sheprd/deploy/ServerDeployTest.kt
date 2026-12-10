@@ -166,4 +166,23 @@ class ServerDeployTest {
         assertEquals("Verifying private relay...", step.title)
         assertTrue(step.progress > 0.65f && step.progress < 0.70f)
     }
+
+    @Test
+    fun sizeSearchMatchesPresetNamesSlugsAndAmounts() {
+        val sizes = ServerPreset.entries.map { it.fallbackSize() }
+        assertEquals(sizes, DropletSizing.search(sizes, "  "))
+        assertEquals(listOf("c-8"), DropletSizing.search(sizes, "Fast").map { it.slug })
+        assertEquals(listOf("c-60"), DropletSizing.search(sizes, "120 GB").map { it.slug })
+        assertEquals(listOf("s-4vcpu-8gb"), DropletSizing.search(sizes, "basic").map { it.slug })
+        assertEquals(emptyList<DropletSize>(), DropletSizing.search(sizes, "nothing"))
+    }
+
+    @Test
+    fun sizeNamesItsPresetSpecsAndMonthlyPrice() {
+        val ultra = ServerPreset.ULTRA.fallbackSize()
+        assertEquals(ServerPreset.ULTRA, ultra.preset)
+        assertEquals("48 vCPU · 96 GB · 600 GB NVMe", ultra.specs)
+        assertEquals("$1,008/mo", ultra.monthlyPrice)
+        assertEquals(null, ultra.copy(slug = "c-60-intel").preset)
+    }
 }

@@ -114,6 +114,15 @@ one agent stays on. A chat started by name, as `sheprd chat new codex` does,
 still starts. The phone's agent menu comes from the chat's own program and is
 not narrowed.
 
+A Pi chat starts the pi-family program picked in **Settings > Chat > Pi
+program** (`chat.pi_program`, default `pi`): pi itself, Pi-Bolt, or pig,
+builds of pi under their own names that speak its protocol. A chat falls back
+to the other installed programs when the picked one is missing:
+
+```sh
+sheprd config set chat.pi_program pi-bolt
+```
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher
@@ -608,9 +617,10 @@ the **Plan** section; an assistant's Markdown checklist does not. Child tasks
 remain separate from the parent's plan. Sheprd does not enable agent tools
 or change OpenCode configuration automatically.
 
-**Pull requests** lists each pull request the agent created, pushed to,
-commented on, reviewed, merged, or closed in this chat, newest first; a click
-opens it in Sheprd's Pull requests section when that lists it, else on GitHub.
+**Pull requests** shows the pull request of the branch the chat's workspace has
+out and, muted under **Mentioned**, every other one the agent worked on or read
+in this chat, newest first; a click opens it in Sheprd's Pull requests section
+when that lists it, else on GitHub.
 See [Pull requests in a chat's rail](cli.md#pull-requests-in-a-chats-rail)
 for what is picked up and `sheprd chat pr add` for the rest.
 
@@ -786,7 +796,8 @@ of them. A host without the program is skipped.
 Automations can run on a chat too. When the chat's host has an approved
 automation whose trigger runs `for_each = "pr"` (see
 [Automations](automations.md)), an automations button shows beside the
-shortcuts button. Its popover names the chat's pull request, switches between
+shortcuts button. Its popover names the chat's pull request, the last the
+agent worked on rather than only read, switches between
 **This chat's PR** and **All open PRs**, and lists those automations, each
 with **Run**. **This chat's PR** runs the trigger once, for the pull request of
 the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
@@ -1025,6 +1036,39 @@ told](#what-the-agent-is-told)). A finished turn's push carries this turn's
 suggestion as `next`, under excerpt privacy only, which the phone offers as a
 notification action ([iOS app plan](ios-app-plan.md#notifications-exactly)).
 The desktop chat does not offer the button yet.
+
+### Action buttons
+
+When a reply hands the person something to open, such as an over-the-air
+install, a pull request, or a preview, the agent may offer it as a button,
+one per line:
+
+```markdown
+The Android build is ready.
+::button[Install with OTA](https://example.com/ota/abc)
+::button[Open the PR](https://github.com/o/r/pull/1)
+```
+
+The desktop chat, the iPhone and iPad app, the Android app, and the phone
+web app draw these as pill buttons. Consecutive button lines, blank lines between them allowed,
+make one wrapping row whose first button is the primary one. A tap opens the
+link exactly as the same link in prose would, under the same rules for
+`sheprd://` links, shared files, and install links. The rule for a line
+(`sheprd_chat_protocol::action_button`) is shared by every Rust reader, and
+the apps mirror it:
+
+- It sits outside a code fence, indented by three spaces at most and no
+  tab, and is `::button[label](url)` with nothing after it but spaces.
+- The label is 1 to 40 characters without brackets; the destination has no
+  spaces or parentheses and is at most 2,048 bytes. Any other line shows as
+  written.
+- A reply draws at most 8 buttons; later button lines show as links.
+- A destination the client would not open from prose shows as a link, not a
+  button: the web app opens only `http(s)` and `mailto:`.
+
+Where buttons cannot be drawn, a line still reads well: the terminal chat
+view shows `▸` and a link, and a push or a list row's excerpt and voice
+reading use its label.
 
 ## Voice mode
 

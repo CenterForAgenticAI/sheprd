@@ -51,7 +51,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn toggle_host_key_choice(&mut self, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.device_setup else {
+        let Some(setup) = &mut self.menu.add.device_setup else {
             return;
         };
         if !matches!(setup.step, Step::Form) {

@@ -77,7 +77,9 @@ impl Accounts {
             })
         } else {
             Ok(Answer {
-                account,
+                // A phone has no app for a service at an address the user
+                // typed, so its account stays on this computer.
+                account: account.filter(|account| account.provider.pairable()),
                 wants_account: false,
             })
         }

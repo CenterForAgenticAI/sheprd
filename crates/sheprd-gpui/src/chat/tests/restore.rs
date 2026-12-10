@@ -13,7 +13,7 @@ use crate::chat::restore::{
 };
 use crate::teleport::ProcessInfo;
 use serde_json::json;
-use sheprd_chat_protocol::{Agent, EndpointId, restore::Record};
+use sheprd_chat_protocol::{Agent, EndpointId, PiProgram, restore::Record};
 use sheprd_client::protocol::{ClientShellPane, ClientShellSnapshot};
 use std::collections::HashSet;
 use std::path::Path;
@@ -42,6 +42,7 @@ fn record(endpoint: &str, pane: &str) -> Record {
         session: "0c6f0c39-3c1e-4b7e-9a51-6d1b8e2d7f10".to_owned(),
         socket: abs(SOCKET),
         thread: None,
+        pi_program: None,
     }
 }
 
@@ -469,6 +470,17 @@ fn the_typed_line_resumes_the_exact_session_and_quotes_each_word() {
     // Nothing that could break out of its quotes is typed.
     assert_eq!(plan::line(Path::new("/odd'path/herdr-acp"), &chat), None);
     assert_eq!(plan::line(Path::new("/odd\npath/herdr-acp"), &chat), None);
+    // A Pi chat's record carries its program into the restored shell, so
+    // the resume starts the program its session belongs to.
+    chat.agent = Agent::Pi;
+    chat.pi_program = Some(PiProgram::PiBolt);
+    let line = plan::line(program, &chat).unwrap();
+    assert!(
+        line.contains(
+            "'env' 'SHEPRD_PI_PROGRAM=pi-bolt' '/Applications/Herdr.app/Contents/MacOS/herdr-acp'"
+        ),
+        "{line}"
+    );
     for session in ["x'; rm -rf ~; '", "-x", "", "a b"] {
         chat.session = session.to_owned();
         assert_eq!(plan::line(program, &chat), None, "{session:?}");

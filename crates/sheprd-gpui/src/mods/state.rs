@@ -191,7 +191,18 @@ impl SheprdWindow {
         let (tasks, tasks_summary, tasks_ended, tasks_more) = convert_group(RailSection::Tasks);
         let changed_count = chat.prepared.changed().len();
         let plan_count = transcript.plan.len();
-        let pr_count = transcript.pull_requests.len();
+        // The checkout's own shows beside what the agent lists, but is not
+        // alone a reason to open the rail.
+        let own = self
+            .chat_own_pull_request(chat)
+            .filter(|_| chat.rail_state.pinned_open || self.chat_rail_has_content(chat));
+        let mentioned = transcript.mentioned_pull_requests(own.as_ref());
+        let pulls: Vec<_> = own
+            .iter()
+            .map(|pull| (pull, false))
+            .chain(mentioned.map(|pull| (pull, true)))
+            .collect();
+        let pr_count = pulls.len();
         Chat {
             pane: chat.target.pane_id.clone(),
             busy: transcript.running().total() > 0,
@@ -225,12 +236,10 @@ impl SheprdWindow {
                     removed: diff.lines.map(|lines| lines.removed),
                 })
                 .collect(),
-            pull_requests: transcript
-                .pull_requests
-                .iter()
-                .rev()
+            pull_requests: pulls
+                .into_iter()
                 .take(MAX_CHAT_ITEMS)
-                .map(|pull| {
+                .map(|(pull, mentioned)| {
                     let known = self.chat_pull_request_known(pull, cx);
                     let title = known.title.unwrap_or_else(|| pull.repo.clone());
                     ChatPullRequest {
@@ -238,7 +247,12 @@ impl SheprdWindow {
                         title: safe_text(&title, 200),
                         repo: safe_text(&pull.repo, 200),
                         url: pull.url.clone(),
-                        tone: known.tone.map(pr_tone_name),
+                        mentioned,
+                        tone: if mentioned {
+                            Some("muted".to_owned()) // i18n: data
+                        } else {
+                            known.tone.map(pr_tone_name)
+                        },
                     }
                 })
                 .collect(),
@@ -247,6 +261,7 @@ impl SheprdWindow {
             labels: ChatLabels {
                 plan: fl!("chat-rail-plan"),
                 pull_requests: fl!("chat-rail-pull-requests"),
+                mentioned: fl!("chat-rail-mentioned"),
                 subagents: fl!("chat-rail-subagents"),
                 shells: fl!("chat-rail-shells"),
                 monitors: fl!("chat-rail-monitors"),
@@ -286,7 +301,11 @@ impl SheprdWindow {
 
     #[cfg(feature = "greptile")]
     fn chat_greptile_open_label(&self, chat: &ChatPane) -> String {
-        let Some(insights) = self.chat_greptile_insights(chat) else {
+        let insights = self.chat_greptile_insights(chat);
+        if self.greptile.needs_sign_in() && insights.is_none_or(|i| i.total_open() == 0) {
+            return fl!("greptile-rail-sign-in-again");
+        }
+        let Some(insights) = insights else {
             return String::new();
         };
         let total = insights.total_open();

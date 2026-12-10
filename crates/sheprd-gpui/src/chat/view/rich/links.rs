@@ -63,11 +63,18 @@ impl Links {
         }
     }
 
+    /// Whether a click on `destination` would open anything: in a chat from
+    /// another host only a web link does, as its files, shared files, and
+    /// `sheprd://` ids are that host's.
+    pub(in crate::chat::view) fn opens(&self, destination: &str) -> bool {
+        self.local || crate::browser::WebUrl::try_from(destination).is_ok()
+    }
+
     pub(in crate::chat::view) fn open_attachment(&self, destination: &str, cx: &mut App) {
         self.open_with(destination, true, cx);
     }
 
-    pub(super) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
+    pub(in crate::chat::view) fn open(&self, destination: &str, window: &mut Window, cx: &mut App) {
         use sheprd_remote_control::app::shared_files;
         if let Some(key) = shared_files::link_key(destination) {
             if self.local

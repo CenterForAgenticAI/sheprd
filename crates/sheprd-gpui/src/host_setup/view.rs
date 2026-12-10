@@ -74,13 +74,7 @@ pub(super) fn open(
     }
     let bounds = Bounds::centered(None, size(px(760.), px(640.)), cx);
     let opened = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(480.), px(360.))),
-            titlebar: Some(crate::titlebar::options(&fl!("host-setup-title"))),
-            app_owns_titlebar_drag: cfg!(target_os = "macos"),
-            ..Default::default()
-        },
+        crate::aux_window::options(bounds, size(px(480.), px(360.)), &fl!("host-setup-title")),
         |window, cx| {
             crate::taskbar::mark(window, cx);
             cx.new(|cx| {

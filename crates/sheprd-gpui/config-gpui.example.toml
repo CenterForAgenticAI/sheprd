@@ -992,6 +992,10 @@ message_effects = true
 # holding Option as Sheprd starts opens the other window once.
 # moonframe_window = false
 #
+# Show the guided welcome tour on first run and add Take the Tour to the Help
+# menu and command palette. Off by default in beta; also under Settings > Labs.
+# onboarding_tour = false
+#
 # Open a space's menu when the pointer rests on its sidebar row, without a
 # right click. Moving the pointer anywhere but into that menu closes it again.
 # sidebar_hover_menu = false

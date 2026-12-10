@@ -76,7 +76,7 @@ fn windows_finds_the_muse_installer_shim_outside_path() {
     std::fs::write(&shim, "@echo off\r\n").unwrap();
     let path = search_path_with(None, None, Some(local.path()));
     assert_eq!(
-        launch(Agent::Muse, Some(&path), false),
+        launch(Agent::Muse, Some(&path), false, None),
         Launch::Acp(shim.into_os_string(), vec!["acp".into()])
     );
 }

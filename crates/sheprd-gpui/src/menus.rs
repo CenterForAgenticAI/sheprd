@@ -106,6 +106,7 @@ pub(crate) fn changed(old: &Config, new: &Config) -> bool {
     old.layout.mode != new.layout.mode
         || old.tab_layout != new.tab_layout
         || old.chat.layout != new.chat.layout
+        || old.features.onboarding_tour != new.features.onboarding_tour
         || old.features.qa_menu != new.features.qa_menu
 }
 
@@ -447,7 +448,20 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
         Menu {
             name: fl!("menus-help").into(),
             disabled: false,
-            items: crate::demo::ui::menu_items(),
+            items: config
+                .features
+                .onboarding_tour
+                .then(|| {
+                    MenuItem::action(
+                        fl!("menus-take-the-tour"),
+                        RunCommand {
+                            command: Command::TakeTour,
+                        },
+                    )
+                })
+                .into_iter()
+                .chain(crate::demo::ui::menu_items())
+                .collect(),
         },
     ];
     // Below About and its separator: the demo's own items in the demo,

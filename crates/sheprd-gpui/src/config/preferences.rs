@@ -28,6 +28,8 @@ pub(crate) enum Preference {
     ChatGlobalModals(bool),
     /// Whether desktop chats show message effects.
     ChatMessageEffects(bool),
+    /// `[chat] pi_program`: which pi-family program Pi chats start.
+    ChatPiProgram(PiProgram),
     /// `[chat] progress_pill`: whether long agent runs show the floating progress pill.
     ChatProgressPill(bool),
     /// `[chat] launcher`: where tab strips offer one-click chats.
@@ -267,6 +269,9 @@ impl Config {
                     (Some("chat"), "launcher", Some(launcher.name().into()))
                 }
                 Preference::ChatLayout(mode) => (Some("chat"), "layout", Some(mode.name().into())),
+                Preference::ChatPiProgram(program) => {
+                    (Some("chat"), "pi_program", Some(program.name().into()))
+                }
                 Preference::ChatLongPaste(value) => {
                     (Some("chat"), "long_paste_as_file", Some(value.into()))
                 }

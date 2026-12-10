@@ -36,6 +36,7 @@ mod me;
 mod plain;
 pub(crate) mod removals;
 pub(crate) mod scrub;
+pub(crate) mod spread;
 mod store;
 mod store_retained;
 pub(crate) mod suspensions;
@@ -136,6 +137,8 @@ pub(crate) struct Fleet {
     /// Removal exchanges other members dialed in for, at most
     /// `removals::CONCURRENT` at once.
     pub(crate) inbound: tokio::sync::Semaphore,
+    /// The log synced with other members over the tunnel (`spread`).
+    pub(crate) peers: spread::Peers,
     /// Concurrent HTTP `/api/v2/fleet/sync` requests allowed to buffer/decode.
     sync_in_flight: std::sync::Arc<tokio::sync::Semaphore>,
     /// Per-device rate limit on checkpoint-sized or checkpoint-carrying syncs.
@@ -312,6 +315,7 @@ impl Fleet {
             writing: Mutex::new(()),
             scrubbed: Mutex::new(None),
             inbound: tokio::sync::Semaphore::new(removals::CONCURRENT),
+            peers: spread::Peers::default(),
             sync_in_flight: std::sync::Arc::new(tokio::sync::Semaphore::new(
                 checkpoint::MAX_CONCURRENT_HTTP_SYNCS,
             )),
@@ -377,8 +381,24 @@ impl Fleet {
     /// Signs `body` as this computer, on everything the log holds, and
     /// keeps it. Blocking: it writes the log.
     pub(crate) fn sign(&self, body: Body, now_ms: u64) -> Result<Op> {
+        self.sign_for(body, 0, now_ms)
+    }
+
+    /// Signs `admit` as [`Self::sign`] does, for a joiner whose build said
+    /// it runs `level` ([`crate::control::fleet::exchange::LEVEL`]).
+    pub(crate) fn admit(
+        &self,
+        admit: crate::control::fleet::Admit,
+        level: u8,
+        now_ms: u64,
+    ) -> Result<Op> {
+        self.sign_for(Body::Admit(admit), level, now_ms)
+    }
+
+    fn sign_for(&self, body: Body, joiner: u8, now_ms: u64) -> Result<Op> {
         let mut inner = self.inner();
         let before = inner.log.as_ref().ok_or(Error::NoFleet)?.clone();
+        spread::room_for(self, &before, &body, joiner)?;
         let mut draft = before.clone();
         let mut last_seq = inner.last_seq;
         let pruned = checkpoint::ensure_room_before_sign(
@@ -437,6 +457,7 @@ impl Fleet {
         )?;
         let mut signed = Vec::with_capacity(bodies.len());
         for body in bodies {
+            spread::room_for(self, &draft, &body, 0)?;
             let op = checkpoint::draft_with_floor(&draft, self.me, now_ms, body, last_seq)
                 .sign(&self.key)?;
             match draft.insert(op.clone(), now_ms)? {
@@ -561,13 +582,21 @@ impl Fleet {
     /// After a scrub, or in another fleet, it is refused: an exchange
     /// never joins this computer to a fleet, so access a scrub took away
     /// cannot return through one still open. Blocking.
-    pub(crate) fn receive_in(&self, fleet: FleetId, ops: Vec<Op>, now_ms: u64) -> Result<usize> {
+    /// A `checkpoint` comes with what a peer synced inside the tunnel when
+    /// this log is behind the one it was pruned to (`spread`).
+    pub(crate) fn receive_in(
+        &self,
+        fleet: FleetId,
+        checkpoint: Option<sync::DecodedCheckpoint>,
+        ops: Vec<Op>,
+        now_ms: u64,
+    ) -> Result<usize> {
         // Held across the check and the insert: a scrub waits for both.
         let _writing = self.writing();
         if self.inner().log.as_ref().map(Log::fleet) != Some(fleet) {
             return Err(Error::NoFleet);
         }
-        self.receive_from(None, ops, &[], None, now_ms)
+        self.receive_from(checkpoint, ops, &[], None, now_ms)
             .map(|(refused, _, _)| refused)
     }
 

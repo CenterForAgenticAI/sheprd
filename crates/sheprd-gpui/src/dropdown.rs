@@ -308,6 +308,93 @@ pub(crate) fn dropdown(
         }))
 }
 
+/// An editable combobox: a free-form input `face` plus a chevron that opens the
+/// same floating list [`dropdown`] uses. Typing stays free-form; picking a
+/// choice fills the face. The chevron — not the face — is the open/close
+/// trigger, so the input remains clickable for editing. The face keeps its own
+/// frame; the chevron sits inside its trailing edge, tinted to hide text that
+/// runs under it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn combobox(
+    theme: &Theme,
+    id: &'static str,
+    face: impl IntoElement,
+    enabled: bool,
+    open: Option<&Dropdown>,
+    on_open: impl Fn(&mut Window, &mut App) + 'static,
+    on_pick: impl Fn(usize, &mut Window, &mut App) + 'static,
+    on_dismiss: impl Fn(&mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let open = open.filter(|_| enabled);
+    let was_open = open.is_some();
+    let on_dismiss = Rc::new(on_dismiss);
+    let dismiss_chevron = on_dismiss.clone();
+    let dismiss_list = on_dismiss;
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .relative()
+        .w_full()
+        .when(!enabled, |field| field.opacity(0.5))
+        // The framed input fills the field; clicking it types, it does not open.
+        .child(face)
+        // The chevron sits inset inside the frame so its tint never paints over
+        // the input's 1px outline. It toggles the list with the same down-then-click
+        // guard the plain dropdown uses so closing never immediately reopens.
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-chevron")))
+                .debug_selector(move || format!("{id}-chevron"))
+                .absolute()
+                .right(px(3.))
+                .top(px(3.))
+                .bottom(px(3.))
+                .w(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.))
+                .bg(rgb(theme.background))
+                .when(enabled, |chevron| {
+                    chevron
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme.surface)))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            if was_open {
+                                CLOSING.with(|closing| closing.borrow_mut().insert(id));
+                                dismiss_chevron(window, cx);
+                            } else {
+                                CLOSING.with(|closing| closing.borrow_mut().remove(id));
+                            }
+                        })
+                        .on_click(move |_, window, cx| {
+                            if !CLOSING.with(|closing| closing.borrow_mut().remove(id)) {
+                                on_open(window, cx);
+                            }
+                        })
+                })
+                .child(
+                    svg()
+                        .path("icons/chevron-down.svg")
+                        .size(px(12.))
+                        .text_color(rgb(theme.subtext())),
+                ),
+        )
+        .children(open.map(|open| {
+            deferred(
+                anchored()
+                    .snap_to_window_with_margin(px(8.))
+                    .child(crate::motion::pop_in(
+                        popover_list(theme, open, on_pick, move |window, cx| {
+                            dismiss_list(window, cx)
+                        }),
+                        SharedString::from(format!("{}-list", open.id)),
+                    )),
+            )
+            .with_priority(1)
+        }))
+}
+
 /// The floating list; also usable on its own where the view wants it elsewhere.
 pub(crate) fn popover_list(
     theme: &Theme,

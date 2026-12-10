@@ -822,7 +822,6 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
         }
         .await;
         cx.update(|cx| {
-            let mut retry = false;
             match outcome {
                 Ok((standing, heads, synced)) => {
                     if matches!(
@@ -837,15 +836,13 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     }
                     Fleet::set_link(cx, &id, |link| {
                         link.settle(standing, heads, synced, proven_as);
-                        retry = link.standing == Standing::Unknown;
                     });
                 }
                 Err(error) => {
                     tracing::debug!(%error, "Could not sync the fleet with a machine");
                     Fleet::set_link(cx, &id, |link| {
-                        link.running = false;
+                        link.fail();
                         link.retry_merge = false;
-                        link.standing = Standing::Failed;
                         if pull_done || matches!(error, Error::Unexpected) {
                             link.pull_resume = None;
                         } else if let Some(resume_state) = next_resume {
@@ -855,9 +852,9 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 }
             }
             Fleet::refresh(cx);
-            if retry {
-                Fleet::tick(cx);
-            }
+            // A slot freed (`pace::MAX_RUNNING`), or a machine whose merge
+            // was retried is due again.
+            Fleet::tick(cx);
         });
     })
     .detach();

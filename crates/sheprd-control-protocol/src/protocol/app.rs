@@ -1,7 +1,9 @@
 //! The app, its windows, and their chrome.
 use serde::{Deserialize, Serialize};
 
+mod tour;
 mod traces;
+pub use tour::TourChapter;
 pub use traces::{TaggedHost, TraceFilter, TracePeer, TraceSyncState};
 
 /// What the window shows, picked on the bar. The bar lists them in
@@ -183,6 +185,11 @@ pub enum UiOp {
     AgentGroup {
         #[serde(default)]
         name: Option<String>,
+    },
+    /// Opens the welcome tour, at its first chapter or at `chapter`.
+    Tour {
+        #[serde(default)]
+        chapter: Option<TourChapter>,
     },
 }
 

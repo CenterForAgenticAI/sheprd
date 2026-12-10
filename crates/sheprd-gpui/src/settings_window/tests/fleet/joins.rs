@@ -25,6 +25,7 @@ fn admit(member: &str) -> Ask {
         bundle: format!("bundle-{member}"),
         signature: format!("signature-{member}"),
         method: Method::Qr,
+        level: 0,
     }
 }
 

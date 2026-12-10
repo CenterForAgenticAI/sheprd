@@ -217,6 +217,10 @@
   .prose ol { @apply list-decimal pl-5 my-2; }
   .prose a { @apply text-accent underline; }
   .prose h1, .prose h2, .prose h3 { @apply font-bold mt-3 mb-1; }
+  /* An agent's `::button[label](url)` lines (docs/rich-chat.md, Action buttons). */
+  .action-row { @apply flex flex-wrap gap-2 my-2.5; }
+  .prose .action-btn { @apply inline-flex items-center min-h-11 px-4 rounded-full bg-raised text-accent font-semibold text-[15px] no-underline active:opacity-60; }
+  .prose .action-btn-primary { @apply bg-accent text-white; }
   .prose table { @apply block overflow-x-auto text-sm my-2; }
   .prose td, .prose th { @apply border border-line px-2 py-1; }
   /* Terminal tabs. The page fills the visual viewport, which app.js keeps
