@@ -119,8 +119,10 @@ fn every_topic_reaches_the_view() {
                 repo: "sheprd".to_owned(),
                 url: "https://github.com/sheprd-labs/sheprd/pull/42".to_owned(),
                 tone: Some("accent".to_owned()),
+                mentioned: false,
             }],
             greptile: None,
+            main_ci: None,
             labels: ChatLabels::default(),
         }),
     };

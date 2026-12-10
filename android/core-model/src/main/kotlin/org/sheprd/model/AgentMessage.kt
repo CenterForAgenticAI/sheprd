@@ -590,19 +590,25 @@ sealed class MarkdownBlock {
 }
 
 /**
- * Parsed agent reply with effects, interactions, cues, and Markdown blocks. [next] is the
- * agent's suggested next message from its hidden `::next` line ([NextStep]).
+ * Parsed agent reply with effects, interactions, cues, and Markdown blocks. [nextSteps] are
+ * the agent's suggested next messages from its hidden `::next` lines ([NextStep]), best first.
  */
 data class AgentMessage(
     val parts: List<Part>,
     val screen: ScreenEffect? = null,
-    val next: String? = null,
+    val nextSteps: List<String> = emptyList(),
 ) {
+    /** The main suggested next message: the first `::next` line's. */
+    val next: String? get() = nextSteps.firstOrNull()
+
     sealed class Part {
         data class Markdown(val blocks: List<MarkdownBlock>) : Part()
         data class Bubble(val effect: BubbleEffect, val blocks: List<MarkdownBlock>) : Part()
         data class Interaction(val interaction: AgentInteraction) : Part()
         data class Cue(val cue: InteractionCue) : Part()
+
+        /** One row of action buttons ([ActionButton]); the first is the primary one. */
+        data class Buttons(val buttons: List<ActionButton>) : Part()
     }
 
     val interactions: List<AgentInteraction> get() = parts.mapNotNull { (it as? Part.Interaction)?.interaction }
@@ -625,10 +631,13 @@ data class AgentMessage(
         /**
          * A list row's one-line excerpt of [line], without directives. A `::next` line is
          * dropped whole; in text already flattened to one line, everything from its `::next`.
+         * An action button shows as its label.
          */
         fun rowLine(line: String): String {
-            val kept = line.split("\n").filter { NextStep.fromLine(it.removeSuffix("\r")) == null }
-            val tokens = kept.joinToString(" ").split(Regex("\\s+"))
+            val kept = line.split("\n").map { it.removeSuffix("\r") }
+                .filter { NextStep.fromLine(it) == null }
+                .map { ActionButton.fromLine(it)?.label ?: it }
+            val tokens = ActionButton.labelsIn(kept.joinToString(" ")).split(Regex("\\s+"))
             val flattenedNext = tokens.indexOf(NextStep.DIRECTIVE)
             val words = (if (flattenedNext >= 0) tokens.take(flattenedNext) else tokens).filter { token ->
                 token.isNotEmpty() &&
@@ -645,16 +654,17 @@ data class AgentMessage(
             val lines = text.split("\n").map { it.removeSuffix("\r") }
             val parts = mutableListOf<Part>()
             var screen: ScreenEffect? = null
-            var next: String? = null
+            val next = mutableListOf<String>()
             val md = mutableListOf<String>()
             var fence: Pair<Char, Int>? = null
             var bubbles = 0
+            var buttons = 0
             var i = 0
 
-            // A `::next` line is never shown; the last one with a suggestion wins.
+            // A `::next` line is never shown; the first few distinct suggestions are offered.
             fun hidesNext(line: String): Boolean {
                 val suggestion = NextStep.fromLine(line) ?: return false
-                if (suggestion.isNotEmpty()) next = suggestion
+                NextStep.offer(next, suggestion)
                 return true
             }
 
@@ -680,6 +690,25 @@ data class AgentMessage(
                     continue
                 }
                 if (hidesNext(line)) continue
+                val button = ActionButton.fromLine(line)
+                if (button != null) {
+                    // A button draws only for a link the chat opens; else, and past the cap, it is prose.
+                    if (buttons >= ActionButton.MAX_BUTTONS || !ReplyLink.opens(button.url)) {
+                        md.add(button.markdown)
+                        continue
+                    }
+                    buttons++
+                    // Only blank lines since the previous button keep it in the same row.
+                    val row = parts.lastOrNull() as? Part.Buttons
+                    if (row != null && md.all { it.isBlank() }) {
+                        md.clear()
+                        parts[parts.lastIndex] = Part.Buttons(row.buttons + button)
+                    } else {
+                        flush()
+                        parts.add(Part.Buttons(listOf(button)))
+                    }
+                    continue
+                }
                 val screenHit = ScreenEffect.fromLine(line)
                 if (screenHit != null) {
                     if (screen == null) screen = screenHit
@@ -734,6 +763,12 @@ data class AgentMessage(
                             val nestedScreen = ScreenEffect.fromLine(l)
                             if (nestedScreen != null) {
                                 if (screen == null) screen = nestedScreen
+                                continue
+                            }
+                            // A bubble draws Markdown only, so its buttons show as links.
+                            val nestedButton = ActionButton.fromLine(l)
+                            if (nestedButton != null) {
+                                inner.add(nestedButton.markdown)
                                 continue
                             }
                             MarkdownBlock.parseFence(l)?.let { innerFence = it.first to it.second }

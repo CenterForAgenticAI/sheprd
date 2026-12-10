@@ -46,9 +46,7 @@ struct DeveloperSettingsSection: View {
             .pickerStyle(.menu)
             #if DEBUG
             NavigationLink {
-                CatalogIndex().navigationDestination(for: CatalogPage.self) { page in
-                    page.screen.navigationTitle(page.title).navigationBarTitleDisplayMode(.inline)
-                }
+                CatalogIndex()
             } label: {
                 Label { Text("Design Catalog") } icon: { SettingsIcon(symbol: "paintpalette.fill", color: .pink) }
             }

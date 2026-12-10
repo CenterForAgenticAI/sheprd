@@ -6,9 +6,12 @@ import Testing
 /// A finished turn's suggested next message (`next`): shown under the
 /// text, offered as Send next step beside Reply, and sent as a prompt.
 @Suite struct AlertNextStepTests {
-    static func finished(next: String?, pr: String? = nil, kind: String = "turn_ended", body: String = "Fixed it.") throws -> SealedAlert {
+    static func finished(
+        next: String?, more: [String]? = nil, pr: String? = nil, kind: String = "turn_ended", body: String = "Fixed it."
+    ) throws -> SealedAlert {
         var json: [String: Any] = ["kind": kind, "computer": "AB", "pane": "p", "title": "Claude finished", "body": body]
         json["next"] = next
+        json["more"] = more
         json["pr"] = pr
         return try JSONDecoder().decode(SealedAlert.self, from: JSONSerialization.data(withJSONObject: json))
     }
@@ -59,6 +62,55 @@ import Testing
         #expect(AlertPresentation.command(action: "reply", permission: nil, text: "No", next: "Commit") == .prompt(text: "No"))
     }
 
+    @Test func moreSuggestionsFollowTheMainOneCheckedAndDeduplicated() throws {
+        let alert = try Self.finished(next: "Commit", more: [" Run it again ", "", "Commit", String(repeating: "x", count: 201), "Port it", "Too many"])
+        #expect(alert.nextSteps == ["Commit", "Run it again", "Port it"])
+        #expect(alert.nextStep == "Commit")
+        // Without a main one, the others are not offered.
+        #expect(try Self.finished(next: nil, more: ["Run it"]).nextSteps.isEmpty)
+        #expect(try Self.finished(next: "Run it", more: ["Commit"], kind: "question").nextSteps.isEmpty)
+    }
+
+    @Test func severalSuggestionsAreActionsTitledByTheirText() throws {
+        let alert = try Self.finished(next: "Commit", more: ["Run it again", "Port it"])
+        let presentation = alert.presentation
+        #expect(presentation.actions.map(\.id) == [AlertPresentation.sendNextAction, "send-next:0", "send-next:1", "reply"])
+        #expect(presentation.actions.map(\.title) == ["Commit", "Run it again", "Port it", "Reply"])
+        #expect(presentation.actions.prefix(3).allSatisfy { $0.style == .authenticated })
+        let category = try #require(presentation.category)
+        #expect(category.hasPrefix(AlertPresentation.nextStepsCategoryPrefix))
+        // Each set of suggestions, and pull request, has its own category.
+        #expect(try Self.finished(next: "Commit", more: ["Port it"]).presentation.category != category)
+        let withPull = try Self.finished(next: "Commit", more: ["Run it again", "Port it"], pr: "https://github.com/o/r/pull/7").presentation
+        #expect(withPull.category != category)
+        // iOS shows four actions at most: the last suggestion gives way to Open PR.
+        #expect(withPull.actions.map(\.id) == [
+            AlertPresentation.sendNextAction, "send-next:0", "reply", AlertPresentation.openPullRequestAction,
+        ])
+        #expect(withPull.actions.count <= AlertPresentation.maxAnswers)
+        #expect(alert.shownBody == "Fixed it.\nNext: Commit\nNext: Run it again\nNext: Port it")
+    }
+
+    @Test func aSingleSuggestionLooksAsBefore() throws {
+        let alert = try Self.finished(next: "Commit", more: [])
+        #expect(alert.presentation.category == AlertPresentation.nextStepCategory)
+        #expect(alert.presentation.actions.map(\.title) == ["Send next step", "Reply"])
+        // A duplicate of the main one leaves just it.
+        #expect(try Self.finished(next: "Commit", more: ["Commit"]).presentation == alert.presentation)
+    }
+
+    @Test func eachSendSendsItsOwnSuggestion() {
+        let more = ["Run it again", "Port it"]
+        func sent(_ action: String) -> ChatCommand? {
+            AlertPresentation.command(action: action, permission: nil, text: nil, next: "Commit", more: more)
+        }
+        #expect(sent(AlertPresentation.sendNextAction) == .prompt(text: "Commit"))
+        #expect(sent("send-next:0") == .prompt(text: "Run it again"))
+        #expect(sent("send-next:1") == .prompt(text: "Port it"))
+        #expect(sent("send-next:2") == nil)
+        #expect(sent("send-next:x") == nil)
+    }
+
     /// `Fixtures/notify/finished-next.json`, written by the computer's
     /// `apns` tests, opens to its suggestion.
     @Test func theDaemonsFinishedNextStepOpens() throws {
@@ -75,5 +127,21 @@ import Testing
         #expect(alert.presentation.actions.first?.title == "Send next step")
         #expect(!alert.body.contains("::next"))
         #expect(alert.shownBody.hasSuffix("\nNext: Commit and open a PR"))
+    }
+
+    /// `Fixtures/notify/finished-nexts.json`, written by the computer's
+    /// `apns` tests, opens to its three suggestions, the main one first.
+    @Test func theDaemonsFinishedNextStepsOpen() throws {
+        let url = try #require(Bundle.module.url(forResource: "Fixtures/notify/finished-nexts", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        let fixture = try JSONDecoder().decode(SealedAlertFixtureTests.Fixture.self, from: data)
+        let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: #require(Base64URL.decode(fixture.device_private_key)))
+        let alert = try SealedAlert.open(fixture.apns.sealed, device: key.publicKey) { try key.sharedSecretFromKeyAgreement(with: $0) }
+        let raw = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let plaintext = try #require(raw["plaintext"] as? [String: Any])
+        #expect(alert.more == plaintext["more"] as? [String])
+        #expect(alert.nextSteps == ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"])
+        #expect(alert.presentation.actions.map(\.title) == alert.nextSteps + ["Reply"])
+        #expect(alert.shownBody.hasSuffix("\nNext: Commit and open a PR\nNext: Run it 50 times to confirm\nNext: Apply the fix to iOS too"))
     }
 }

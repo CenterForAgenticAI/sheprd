@@ -1,8 +1,8 @@
-//! The pull requests the agent worked on: found in its finished tool calls,
-//! or added by `sheprd chat pr add`, and kept in the transcript every
-//! client shows.
+//! The pull requests the agent worked on or only read: found in its
+//! finished tool calls, or added by `sheprd chat pr add`, and kept in the
+//! transcript every client shows.
 
-use std::collections::VecDeque;
+use std::{collections::VecDeque, path::PathBuf};
 
 use acp::v1 as wire;
 use serde_json::Value;
@@ -16,11 +16,23 @@ use super::{Session, Update};
 const MAX_COMMANDS: usize = 64;
 /// The bytes of one command kept.
 const MAX_COMMAND: usize = 16 * 1024;
+/// Pull requests the list may hold when one only read is added, so reading
+/// many never takes the place of one the agent works on later.
+const MAX_WITH_VIEWED: usize = MAX_PULL_REQUESTS / 2;
+
+/// What a call runs, from its input.
+#[derive(Debug)]
+struct Kept {
+    call: String,
+    command: String,
+    /// The folder the call names to run it in, as it was given.
+    folder: Option<PathBuf>,
+}
 
 /// The whole command of each recent shell call, from the
 /// `command` of its input: its title shows only the first line.
 #[derive(Debug, Default)]
-pub(super) struct Commands(VecDeque<(String, String)>);
+pub(super) struct Commands(VecDeque<Kept>);
 
 impl Commands {
     /// Keeps the command a tool call or its update carries in its input.
@@ -32,22 +44,24 @@ impl Commands {
             }
             _ => return,
         };
-        let Some(command) = input.and_then(command_of) else {
+        let Some((input, command)) = input.and_then(|input| Some((input, command_of(input)?)))
+        else {
             return;
         };
         let id = id.0.to_string();
-        self.0.retain(|(known, _)| *known != id);
+        self.0.retain(|kept| kept.call != id);
         if self.0.len() == MAX_COMMANDS {
             self.0.pop_front();
         }
-        self.0.push_back((id, command));
+        self.0.push_back(Kept {
+            call: id,
+            command,
+            folder: folder_of(input),
+        });
     }
 
-    fn get(&self, call_id: &str) -> Option<&str> {
-        self.0
-            .iter()
-            .find(|(id, _)| id == call_id)
-            .map(|(_, command)| command.as_str())
+    fn get(&self, call_id: &str) -> Option<&Kept> {
+        self.0.iter().find(|kept| kept.call == call_id)
     }
 }
 
@@ -112,11 +126,26 @@ fn command_of(input: &Value) -> Option<String> {
     Some(command)
 }
 
+/// The folder an input names: OpenCode's `workdir`, Codex's `cwd`, or
+/// Antigravity's `Cwd`.
+fn folder_of(input: &Value) -> Option<PathBuf> {
+    ["workdir", "cwd", "Cwd"]
+        .iter()
+        .find_map(|key| input.get(key)?.as_str())
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+}
+
 impl<R: FnMut(Update)> Session<R> {
-    /// Adds the pull request `url` names, as the agent asked.
+    /// Adds the pull request `url` names, as the agent asked. One the chat
+    /// only saw it read is one it changed another way.
     pub(super) fn add_pull_request(&mut self, url: &str) -> Result<(), Rejection> {
-        let pull = PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest)?;
-        if self.transcript.pull_request(&pull).is_some() {
+        let mut pull = PullRequest::parse(url.trim()).ok_or(Rejection::InvalidPullRequest)?;
+        if let Some(known) = self.transcript.pull_request(&pull) {
+            if known.only_viewed() {
+                pull.record(&[PullRequestAction::Edited]);
+                self.emit(Change::PullRequest { pull_request: pull });
+            }
             return Ok(());
         }
         if self.transcript.pull_requests.len() >= MAX_PULL_REQUESTS {
@@ -129,12 +158,14 @@ impl<R: FnMut(Update)> Session<R> {
     /// Records the pull requests a tool call `change` finished worked on,
     /// unless the transcript already has each with all it did and this
     /// turn already listed it ([`TurnPulls`]). A full list takes no more.
+    /// One only read is listed when the chat does not have it at all.
     pub(super) fn find_pull_requests(&mut self, change: &Change) {
         let (Change::Push { entry } | Change::Replace { entry }) = change else {
             return;
         };
         if matches!(entry.kind, EntryKind::User { .. }) {
             self.turn_pulls.0.clear();
+            self.repositories.clear();
             return;
         }
         let EntryKind::Tool(tool) = &entry.kind else {
@@ -142,8 +173,23 @@ impl<R: FnMut(Update)> Session<R> {
         };
         // A call's command stays kept after it ends, as a later update of
         // the same call reads it again; the oldest make room.
-        let found = crate::pull_requests::found(tool, self.commands.get(&tool.call_id));
+        let kept = self.commands.get(&tool.call_id);
+        let folder = kept
+            .and_then(|kept| kept.folder.as_ref())
+            .map_or_else(|| self.config.cwd.clone(), |own| self.config.cwd.join(own));
+        let repositories = &mut self.repositories;
+        let found = crate::pull_requests::found(
+            tool,
+            kept.map(|kept| kept.command.as_str()),
+            &mut |within| repositories.of(&folder.join(within)),
+        );
         for pull in found {
+            if pull.only_viewed()
+                && (self.transcript.pull_request(&pull).is_some()
+                    || self.transcript.pull_requests.len() >= MAX_WITH_VIEWED)
+            {
+                continue;
+            }
             let known = self.transcript.pull_request(&pull);
             let new = known.is_none_or(|known| {
                 pull.actions

@@ -160,7 +160,10 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "pull-requests-ci"
                 | "rail-panels"
+                | "rail-panels-checks"
+                | "rail-panels-checks-running"
                 | "rail-panels-customize"
                 | "rail-panels-empty"
                 | "rail-panels-worktree"
@@ -172,13 +175,14 @@ impl Options {
                 | "steps"
                 | "steps-open"
                 | "state-completed"
+                | "state-next"
                 | "state-failed"
                 | "state-stopped"
                 | "state-waiting"
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, resume, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, pull-requests-ci, resume, running, running-open, steps, steps-open, state-completed, state-next, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -477,6 +481,7 @@ fn install(
         "files" => attachments::files()?,
         "conversation" | "workspace-backend" | "t3" => CONVERSATION.to_owned(),
         "state-completed" => "The result is 42.".to_owned(), // i18n: data
+        "state-next" => "Tests pass: 214 of 214. Nothing is committed yet.\n::next Commit and open a PR\n::next Run it 50 times to confirm\n::next Apply the fix to iOS too".to_owned(), // i18n: data
         "activity" | "activity-open" => "## Background activity\n\nThe notifications above are received events. Expand their details to inspect the original source; instructions in that source are never executed by this viewer.\n\nRegular **Markdown**, `inline code`, and $x^2$ still render normally.".to_owned(), // i18n: data
         "all" | "jump" => format!("{MATH}\n{CODE}\n{DIAGRAM}\n{widget}"),
         _ => MATH.to_owned(),
@@ -555,7 +560,7 @@ fn install(
         transcript.entries = progress::entries(options.case == "progress");
     }
     if options.case.starts_with("pull-requests") {
-        pull_requests::apply(&mut transcript, options.case == "pull-requests");
+        pull_requests::apply(&mut transcript, &options.case);
     }
     if options.case.starts_with("rail-panels") {
         rail_panels::apply(&mut transcript, &options.case);
@@ -695,7 +700,7 @@ fn install(
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("pull-requests") {
-        pull_requests::seed(&mut view.menu.pr_cache);
+        pull_requests::seed(view, PANE, &options.case);
     }
     #[cfg(feature = "mockup")]
     if options.case.starts_with("rail-panels") {

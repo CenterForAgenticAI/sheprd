@@ -9,6 +9,7 @@ use std::{
 use crate::{agents::Agent, mirror::transcript::TranscriptAgent};
 
 mod display;
+mod library;
 mod session_helpers;
 mod traces;
 
@@ -95,6 +96,8 @@ pub(crate) enum Parsed {
         json: bool,
     },
     Session(crate::session_helpers::Command),
+    /// What this host's chats sent, for the computers that read it.
+    Library(crate::library::Command),
     /// This host's index of agent sessions.
     Traces(crate::traces::Command),
     /// Serve a thread's transcript file to its agent over MCP on stdio.
@@ -134,6 +137,9 @@ pub(crate) struct Options {
     pub mcp_servers: Vec<crate::mcp::Server>,
     /// The display name for a custom command.
     pub name: Option<String>,
+    /// The pi-family program a Pi chat starts, overriding its environment
+    /// when set; a restore sets it from the record of the chat it continues.
+    pub pi_program: Option<sheprd_chat_protocol::PiProgram>,
     /// Stop rather than start a new session when the agent cannot continue
     /// `load`, as `--resume` asks.
     pub require_load: bool,
@@ -156,6 +162,7 @@ impl Options {
             load: None,
             mcp_servers: Vec::new(),
             name: None,
+            pi_program: None,
             require_load: false,
             thread: None,
         }
@@ -264,6 +271,14 @@ Usage:
   sheprd-acp traces exchange
                         One bounded replication request on stdin and reply on stdout;
                         used by connected Sheprd hosts over authenticated transport.
+  sheprd-acp library export [--after N] [--replica ID]
+                        One page of what this host's chats sent, as JSON; used by
+                        connected Sheprd hosts over authenticated transport.
+  sheprd-acp library fetch ITEM
+                        Write an item's kept copy to stdout.
+  sheprd-acp library purge --before UNIX_MS [--dry-run]
+                        Remove the kept copies of what was sent before a time,
+                        or count them; their captions and thumbnails stay.
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
@@ -299,7 +314,10 @@ Agents:
   kimi       kimi acp
   muse       muse acp
   opencode   opencode acp
-  pi         pi --mode rpc, or with --acp pi-acp (or npx pi-acp)
+  pi         pi-family --mode rpc: the one SHEPRD_PI_PROGRAM names
+             (Sheprd's Settings > Chat > Pi program picks it, default
+             pi), else the first of pi, pi-bolt, pig installed; with
+             --acp pi-acp (or npx pi-acp)
 
 Options:
   --acp          Use the agent's ACP adapter, not the agent itself
@@ -416,6 +434,10 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some("mirror") => {
             args.next();
             return mirror(args);
+        }
+        Some("library") => {
+            args.next();
+            return library::parse(args);
         }
         Some("traces") => {
             args.next();

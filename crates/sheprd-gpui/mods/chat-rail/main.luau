@@ -1,5 +1,5 @@
 --!strict
--- The default ACP chat right pane: TODO progress, pull requests, sub-agents,
+-- The default ACP chat right pane: CI on the default branch, TODO progress, pull requests, sub-agents,
 -- background shells, monitors, tasks, and changed files. Copy this folder into
 -- <config>/sheprd/gpui-mods/<your-name>/ to customize it in Luau.
 local ui = require("@herdr/ui")
@@ -189,6 +189,62 @@ local function plan_section(state, chat)
 	return section
 end
 
+local CI_MARKS = { success = "✓", danger = "✕", accent = "◌", muted = "–" }
+
+-- CI on the default branch, when the chat's checkout has it out: the newest
+-- commit's run, its verdict, and each check that failed or still runs.
+local function main_ci_section(state, chat)
+	local ci = chat.main_ci
+	if not ci then
+		return nil
+	end
+	local folded = is_folded(state, "main_ci", false)
+	local section = ui.column({ gap = "small" })
+	table.insert(
+		section,
+		section_header("chat-rail-section-main-ci", "main_ci", ci.title, ci.summary, ci.tone, nil, folded)
+	)
+	if not folded then
+		local body = ui.column({ id = "chat-main-ci", gap = "small" })
+		table.insert(
+			body,
+			ui.row({
+				id = "chat-rail-main-ci-commit",
+				gap = "small",
+				align = "center",
+				open_url = ci.url,
+				ui.text({ text = CI_MARKS[ci.tone] or "–", tone = ci.tone }),
+				ui.text({ text = ci.headline, truncate = true }),
+				ui.spacer(),
+				ui.text({ text = ci.short_oid, tone = "muted", size = "small" }),
+			})
+		)
+		local total = #ci.checks
+		for i = 1, math.min(total, MAX_ROWS) do
+			local check = ci.checks[i]
+			local row = ui.row({
+				id = "chat-rail-main-ci-check-" .. tostring(i - 1),
+				gap = "small",
+				align = "center",
+				ui.text({ text = CI_MARKS[check.tone] or "–", tone = check.tone, size = "small" }),
+				ui.text({ text = check.name, truncate = true, size = "small" }),
+			})
+			if check.url then
+				row.open_url = check.url
+			end
+			table.insert(body, row)
+		end
+		if total > MAX_ROWS then
+			table.insert(
+				body,
+				ui.text({ text = "+" .. tostring(total - MAX_ROWS) .. " more", tone = "muted", size = "small" })
+			)
+		end
+		table.insert(section, body)
+	end
+	return section
+end
+
 local function pull_requests_section(state, chat)
 	local total = #chat.pull_requests
 	if total == 0 then
@@ -215,6 +271,16 @@ local function pull_requests_section(state, chat)
 		for i = 1, shown do
 			local pr = chat.pull_requests[i]
 			local tone = pr.tone or "accent"
+			local text_tone = nil
+			if pr.mentioned then
+				text_tone = "muted"
+				if i == 1 or not chat.pull_requests[i - 1].mentioned then
+					table.insert(
+						body,
+						ui.text({ text = label_or(labels.mentioned, "Mentioned"), tone = "muted", size = "small" })
+					)
+				end
+			end
 			table.insert(
 				body,
 				ui.row({
@@ -223,7 +289,7 @@ local function pull_requests_section(state, chat)
 					align = "center",
 					open_url = pr.url,
 					ui.icon({ name = "pull-request", tone = tone }),
-					ui.text({ text = pr.title, truncate = true }),
+					ui.text({ text = pr.title, truncate = true, tone = text_tone }),
 					ui.spacer(),
 					ui.badge({ text = "#" .. tostring(pr.number), tone = tone }),
 				})
@@ -599,6 +665,7 @@ return herdr.mod({
 			end
 		end
 
+		add(main_ci_section(state, chat))
 		add(pull_requests_section(state, chat))
 		add(greptile_issues_section(state, chat))
 		add(plan_section(state, chat))

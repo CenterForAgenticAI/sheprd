@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Own the downloaded copy for exactly as long as the viewer needs it.
-private final class PreviewFile: Sendable {
+final class PreviewFile: Sendable {
     let url: URL
 
     init(temporary: URL, filename: String) throws {
@@ -41,7 +41,7 @@ struct SharedFileViewer: View {
                 } else if let download {
                     if UTType(filenameExtension: download.url.pathExtension)?.conforms(to: .movie) == true {
                         MoviePreview(url: download.url)
-                    } else if QLPreviewController.canPreview(download.url as NSURL) {
+                    } else if FilePreview.canShow(download) {
                         FilePreview(file: download)
                     } else {
                         ContentUnavailableView("Preview Unavailable", systemImage: "doc",
@@ -87,7 +87,7 @@ struct SharedFileViewer: View {
     }
 }
 
-private struct MoviePreview: UIViewControllerRepresentable {
+struct MoviePreview: UIViewControllerRepresentable {
     let url: URL
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
@@ -105,8 +105,10 @@ private struct MoviePreview: UIViewControllerRepresentable {
     }
 }
 
-private struct FilePreview: UIViewControllerRepresentable {
+struct FilePreview: UIViewControllerRepresentable {
     let file: PreviewFile
+
+    static func canShow(_ file: PreviewFile) -> Bool { QLPreviewController.canPreview(file.url as NSURL) }
 
     func makeCoordinator() -> Source { Source(file: file) }
     func makeUIViewController(context: Context) -> QLPreviewController {

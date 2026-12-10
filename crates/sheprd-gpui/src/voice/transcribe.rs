@@ -1,7 +1,7 @@
 //! Turning what was said in voice mode into text with a cloud provider, as
 //! the phone does. The desktop has no speech recognition of its own.
 
-use super::{Account, Error, http_agent};
+use super::{Account, ERROR_BODY_LIMIT, Error, error_detail, http_agent_lenient};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 pub(crate) use sheprd_remote_control::control::voice::{
@@ -306,16 +306,22 @@ pub(crate) fn transcribe(
             .collect::<String>()
     );
     let request = request(account, audio, language, &boundary)?;
-    let mut post = http_agent(30).post(&request.url);
+    let mut post = http_agent_lenient(30).post(&request.url);
     for (name, value) in &request.headers {
         post = post.header(*name, value);
     }
-    let mut response = post
-        .send(request.body.as_slice())
-        .map_err(|error| match error {
-            ureq::Error::StatusCode(status) => Error::TranscriptionStatus(status),
-            error => Error::Http(error),
-        })?;
+    let mut response = post.send(request.body.as_slice())?;
+    let status = response.status();
+    if !status.is_success() {
+        let detail = response
+            .body_mut()
+            .with_config()
+            .limit(ERROR_BODY_LIMIT)
+            .read_to_vec()
+            .map(|bytes| error_detail(&bytes))
+            .unwrap_or_else(|_| "it gave no reason".to_owned());
+        return Err(Error::TranscriptionStatus(status.as_u16(), detail));
+    }
     let bytes = response
         .body_mut()
         .with_config()

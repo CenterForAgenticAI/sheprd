@@ -15,7 +15,7 @@ mod detail;
 mod host_filter;
 pub(crate) mod model;
 mod overlap;
-mod replication;
+pub(crate) mod replication;
 pub(crate) mod service;
 mod view;
 

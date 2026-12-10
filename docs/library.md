@@ -1,0 +1,67 @@
+# Library
+
+Open **Library** in the activity bar, or run `sheprd ui panel library`, to find
+anything you and your agents sent each other in chats: pictures and videos,
+live HTML pages, files, and links, newest first, from this computer and every
+computer it is connected to. On a phone, the same Library opens from Home's
+search.
+
+Each item keeps the agent's caption, the chat it was sent in, the agent, the
+computer, and the repository. Search looks in all of them. **All**, **Media**,
+**Mockups**, **Files**, and **Links** narrow the list, as do the computer,
+repository, and sender menus. **Show in Chat** goes back to the chat while it
+is still open. A chat's side rail lists its own latest items under **Shared
+here**.
+
+## What is kept
+
+- Pictures you or an agent sent, with the caption an agent gave them.
+- Files you attached to a prompt, and files an agent linked in a paragraph of
+  their own, which chats draw as a card.
+- `html` blocks in an agent's message, which chats run as a live page.
+- `http` and `https` links in an agent's messages. Links in your prompts, in
+  tool output, and in code blocks are left out, and so is any link that holds a
+  password or what looks like a secret. A link sent several times is listed
+  once, with a count.
+
+Only Sheprd chats are recorded (`sheprd-acp`). An agent running in a plain
+terminal is not. The first time the library opens it also takes in the chat
+threads Sheprd already kept; a file they linked that has since been deleted is
+left out.
+
+## Where it lives
+
+One private SQLite file per computer and user, `library/library.sqlite3` in
+Sheprd's state directory, with the copies beside it in `library/copies`. A file
+up to 25 MB is copied, so it can still be opened after the original is
+deleted. A larger one is only referred to, and opens while the original is
+unchanged. Copies take 2 GB at most: past that, the oldest go first. Opening one hands
+the other program a second copy, so editing it leaves the library's alone;
+those take 256 MB at most. The newest
+50,000 items are listed.
+
+Sheprd reads each connected computer's items and thumbnails over the connection
+it already has (`sheprd-acp library export`), every 30 seconds, along with what
+that computer read from others. They stay listed while it is offline. The
+files themselves stay where they were sent and are fetched when you open one,
+so that needs their computer to be connected. A computer needs a `sheprd-acp`
+with the `library` command; an older one is named on the page.
+
+## Purging old files
+
+**Purge…** shows how much the copies older than 30, 90, or 180 days or a year
+take on this computer and each connected one, and removes them once you
+confirm. Captions, thumbnails, and links stay listed, marked as purged. The
+original files are never touched. A computer that does not answer is named, and
+keeps its copies.
+
+## Command line
+
+```sh
+sheprd library [list] [--kind media|mockup|file|link] [--from me|agents] [--repo NAME] [--limit N]
+sheprd library search glass pill
+sheprd library path ITEM
+```
+
+These run on this computer's library without the app; `--json` prints every
+field.

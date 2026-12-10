@@ -148,14 +148,22 @@ fn add_device_form_keeps_input_local_and_validates_before_launch(cx: &mut gpui::
     cx.simulate_click(picker, Modifiers::default());
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     cx.simulate_keystrokes("down down enter");
-    cx.update(|window, cx| {
-        assert_eq!(view.read(cx).menu.page, Some(crate::menu::Page::AddDevice));
-        full_draw(window, cx).clear(cx);
+    // Add Device opens in a window of its own; the picker that opened it closes.
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).add_device_page(),
+            Some(crate::menu::Page::AddDevice)
+        );
+        assert!(crate::menu::devices::add_device_window_open(&view, cx));
+        assert!(view.read(cx).menu.page.is_none());
     });
+    let main = cx;
+    let cx = crate::menu::devices::add_device_test_window(&view, main);
     for (width, height) in [(320., 300.), (800., 600.)] {
         cx.simulate_resize(size(px(width), px(height)));
         cx.update(|window, cx| full_draw(window, cx).clear(cx));
-        let panel = cx.debug_bounds("menu-panel").unwrap();
+        let panel = cx.debug_bounds("add-device-window").unwrap();
         let header = cx.debug_bounds("device-setup-header").unwrap();
         let close = cx.debug_bounds("device-setup-close").unwrap();
         let body = cx.debug_bounds("device-setup-body").unwrap();
@@ -173,13 +181,22 @@ fn add_device_form_keeps_input_local_and_validates_before_launch(cx: &mut gpui::
     cx.simulate_keystrokes("tab");
     cx.simulate_input("Test device");
     cx.simulate_keystrokes("tab enter");
-    cx.update(|_, cx| assert_eq!(view.read(cx).menu.page, Some(crate::menu::Page::AddDevice)));
-    // Native shortcuts cannot escape a device form into the underlying terminal.
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).add_device_page(),
+            Some(crate::menu::Page::AddDevice)
+        )
+    });
+    // Still the form, refused before anything was launched.
+    assert!(cx.debug_bounds("device-setup-submit").is_some());
+    // The main window's shortcuts stay with it; typing here stays here.
     cx.simulate_keystrokes("cmd-b");
     cx.update(|_, cx| assert!(view.read(cx).sidebar_visible));
     cx.simulate_keystrokes("escape");
-    cx.update(|window, cx| {
-        assert!(view.read(cx).menu.page.is_none());
+    main.run_until_parked();
+    main.update(|window, cx| {
+        assert_eq!(view.read(cx).add_device_page(), None);
+        assert!(!crate::menu::devices::add_device_window_open(&view, cx));
         assert!(view.read(cx).focus.is_focused(window));
     });
 }

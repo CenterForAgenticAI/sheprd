@@ -1,4 +1,5 @@
 #if DEBUG
+import SheprdGitHub
 import SheprdRemoteCore
 import SwiftUI
 
@@ -36,7 +37,7 @@ struct CatalogControls: View {
                         } label: {
                             Pill(text: name, color: .accentColor, look: filters.contains(name) ? .filled : .neutral,
                                  symbol: filters.contains(name) ? "checkmark" : nil)
-                                .frame(minHeight: Tokens.Size.tapTarget)
+                                .frame(minHeight: Tokens.Size.tapTargetIOS)
                         }
                         .buttonStyle(.plain)
                     }
@@ -62,9 +63,44 @@ struct CatalogControls: View {
             }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepCard(
+                    texts: ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"],
+                    send: { _ in }, edit: { _ in }, dismiss: {}
+                )
             }
+            CatalogAccount()
         }
         .searchable(text: $query, prompt: "Workspaces, chats, terminals")
+    }
+}
+
+/// The avatar's states and dots, quick tiles, and New Workspace.
+private struct CatalogAccount: View {
+    @State private var speaks = true
+
+    var body: some View {
+        CatalogSection(title: "Account", note: "New Workspace sits in the bar above a phone's tabs. The avatar ends each phone tab's bar: GitHub's mark while loading, the picture, the initial when it fails, a portrait with no GitHub. Its dot: connected, connecting, needs a look.") {
+            HStack(spacing: Tokens.Space.xl) {
+                AccountAvatar(face: .unnamed, link: .connected, size: 36)
+                AccountAvatar(face: .of(own: .signedIn(login: "octocat", access: .unknown), leases: [], lendings: []), link: .connected, size: 36)
+                AccountAvatar(face: .person(login: "octocat", picture: nil), link: .connecting, size: 36)
+                AccountAvatar(face: .nobody, link: .attention, size: 36)
+            }
+            Grid(horizontalSpacing: Tokens.Space.m, verticalSpacing: Tokens.Space.m) {
+                GridRow {
+                    QuickTile(title: "Mark All Read", value: "3 unread", symbol: "envelope.open") {}
+                    QuickTile(title: "Reconnect", value: "2 of 2 online", symbol: "arrow.clockwise") {}
+                }
+                GridRow {
+                    QuickTile(title: "Speak Results", value: speaks ? "On" : "Off", symbol: "speaker.wave.2.fill", on: speaks) { speaks.toggle() }
+                    QuickTile(title: "Reconnect", value: "2 of 2 online", symbol: "arrow.clockwise", busy: true) {}
+                }
+            }
+            // The tab bar's accessory, as it draws over the tabs.
+            NewWorkspaceAccessory()
+                .frame(height: Tokens.Size.tapTargetIOS)
+                .glassEffect(.regular, in: .capsule)
+        }
     }
 }
 

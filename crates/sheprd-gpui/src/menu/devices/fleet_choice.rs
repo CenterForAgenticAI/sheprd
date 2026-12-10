@@ -57,7 +57,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn toggle_fleet_choice(&mut self, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.device_setup else {
+        let Some(setup) = &mut self.menu.add.device_setup else {
             return;
         };
         if !matches!(setup.step, Step::Form) || setup.host_keys == HostKeys::Skip {

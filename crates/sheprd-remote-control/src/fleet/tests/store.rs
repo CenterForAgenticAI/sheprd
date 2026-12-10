@@ -24,15 +24,19 @@ async fn fleet_apply_with_no_daemon_running_keeps_the_log() {
     let (a, b) = (Node::new(http, 1).await, Node::new(http, 2).await);
     assert_eq!(a.ask(Ask::Found), Answer::Done);
     let fleet = a.view().fleet;
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     a.ask(Ask::Admit {
         bundle,
         signature,
         method: crate::control::fleet::Method::Ssh,
+        level: crate::control::fleet::exchange::LEVEL,
     });
     // No daemon answers on b's control socket: the command writes the log
     // itself, which b's daemon reads when it starts.

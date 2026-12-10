@@ -102,7 +102,7 @@ final class HomeCardCell: UITableViewCell {
         title.font = style.cardTitle
         title.text = item.chat.title
         status.font = style.captionSemibold
-        status.textColor = UIColor(Home.AgentStatus.blocked.color)
+        status.textColor = UIColor(Home.AgentStatus.blocked.ink)
         subtitle.attributedText = HomeCardLayout.subtitleText(item, style: style)
         question.font = style.title
         question.text = asked.title
@@ -291,7 +291,7 @@ struct HomeCardLayout {
         let base: [NSAttributedString.Key: Any] = [.font: style.caption, .foregroundColor: UIColor.secondaryLabel]
         let out = NSMutableAttributedString()
         var wsAttrs = base
-        if item.workspace.merged { wsAttrs[.foregroundColor] = UIColor(Home.PullRequest.Tone.merged.color) }
+        if item.workspace.merged { wsAttrs[.foregroundColor] = UIColor(Home.PullRequest.Tone.merged.ink) }
         out.append(NSAttributedString(string: item.workspace.label, attributes: wsAttrs))
         out.append(NSAttributedString(string: " · \(item.computer.name)", attributes: base))
         return out

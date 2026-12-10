@@ -6,7 +6,10 @@ use super::{
     Step,
     tasks::{TASKS, Task},
 };
-use sheprd_chat_protocol::{PlanStatus, ToolContent, ToolKind};
+use sheprd_chat_protocol::{
+    ActivityKind, Change, PlanStatus, PullRequest, PullRequestAction, RailBadge, RailComponent,
+    RailListItem, RailPanel, RailProgress, RailTone, ToolContent, ToolKind,
+};
 
 /// One chat's conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -182,6 +185,18 @@ fn rate_limits() -> Vec<Step> {
         Step::Think(
             "Two keys: the client IP and the account email. A sliding window in the existing Redis keeps it working across the three API replicas, and the middleware stack already has a place for it before the handler.",
         ),
+        Step::Spawn {
+            call: "demo-callers",
+            kind: ActivityKind::Subagent,
+            label: "Find every caller of login()",
+            detail: Some("Reading src/routes/mobile.rs"),
+        },
+        Step::Spawn {
+            call: "demo-redis",
+            kind: ActivityKind::Subagent,
+            label: "Check the Redis key format",
+            detail: Some("Searching for incr_window"),
+        },
         Step::Tool {
             kind: ToolKind::Read,
             title: "Read src/auth/session.rs",
@@ -207,11 +222,36 @@ fn rate_limits() -> Vec<Step> {
                 "pub async fn login(form: Form<Login>, db: Db, ip: ClientIp) -> Result<Session> {\n    limits::check(&db.redis, [&ip.to_string(), &form.email]).await?;\n    let user = users::by_email(&db, &form.email).await?;\n",
             )],
         },
+        Step::Plan(vec![
+            ("Find where login is handled", PlanStatus::Completed),
+            (
+                "Add a limiter keyed by IP and by account",
+                PlanStatus::Completed,
+            ),
+            ("Return 429 with Retry-After", PlanStatus::InProgress),
+            ("Cover it with tests", PlanStatus::Pending),
+        ]),
+        Step::Spawn {
+            call: "demo-watch",
+            kind: ActivityKind::Shell,
+            label: "cargo watch -x 'test auth'",
+            detail: None,
+        },
+        Step::Show(Box::new(pull_request())),
+        Step::Show(Box::new(tests_panel(false))),
+        Step::Say(
+            "The limiter is in, and `login()` checks it before it looks at the password:\n\n| Key | Limit | On the sixth try |\n| --- | --- | --- |\n| Client IP | 5 a minute | `429` with `Retry-After` |\n| Account email | 5 a minute | `429` with `Retry-After` |\n\nTwo sub-agents are checking the other callers and the Redis keys while the tests run.",
+        ),
+        Step::Finish {
+            call: "demo-callers",
+        },
         Step::Tool {
             kind: ToolKind::Execute,
             title: "cargo test auth",
             content: text("running 9 tests\n.........\ntest result: ok. 9 passed; 0 failed"),
         },
+        Step::Finish { call: "demo-redis" },
+        Step::Show(Box::new(tests_panel(true))),
         Step::Plan(vec![
             ("Find where login is handled", PlanStatus::Completed),
             (
@@ -225,6 +265,74 @@ fn rate_limits() -> Vec<Step> {
             "Login is now limited to **5 tries a minute** per IP and per account:\n\n- `src/auth/limits.rs` counts tries in a sliding window in Redis, so every replica shares it.\n- `login()` checks both keys first and answers `429 Too Many Requests` with `Retry-After`.\n- Three new tests cover allowing, blocking, and the window resetting.\n\nAll 9 auth tests pass.",
         ),
     ]
+}
+
+/// The branch's pull request, the same one the Pull requests board lists.
+fn pull_request() -> Change {
+    Change::PullRequest {
+        pull_request: PullRequest {
+            actions: vec![PullRequestAction::Created, PullRequestAction::Pushed],
+            number: 142,
+            repo: "acme/acme-api".to_owned(),
+            url: PullRequest::url_of("acme/acme-api", 142),
+        },
+    }
+}
+
+/// The test suites as the agent reports them beside the chat, all of them
+/// green once `done`.
+fn tests_panel(done: bool) -> Change {
+    let suite = |title: &str, passed: u64, total: u64| RailListItem {
+        title: title.to_owned(),
+        subtitle: None,
+        dot: if passed == total {
+            RailTone::Success
+        } else {
+            RailTone::Warning
+        },
+        value: Some(format!("{passed}/{total}")),
+        spark: None,
+        badge: None,
+        action: None,
+        mono: true,
+    };
+    let limits = if done { 3 } else { 1 };
+    let passed = 6 + limits;
+    let tone = if done {
+        RailTone::Success
+    } else {
+        RailTone::Accent
+    };
+    Change::RailPanelUpsert {
+        panel: Box::new(RailPanel {
+            id: "tests".to_owned(),
+            title: "Tests".to_owned(),
+            icon: None,
+            badge: Some(RailBadge {
+                text: format!("{passed}/9"),
+                tone,
+            }),
+            pinned: false,
+            below_header: Some(RailProgress {
+                id: None,
+                label: None,
+                value: Some(passed),
+                max: 9,
+                caption: None,
+                tone,
+                segments: Vec::new(),
+                indeterminate: false,
+            }),
+            body: vec![RailComponent::List {
+                id: None,
+                items: vec![
+                    suite("auth::login", 4, 4),
+                    suite("auth::session", 2, 2),
+                    suite("auth::limits", limits, 3),
+                ],
+            }],
+        }),
+    }
 }
 
 fn billing() -> Vec<Step> {

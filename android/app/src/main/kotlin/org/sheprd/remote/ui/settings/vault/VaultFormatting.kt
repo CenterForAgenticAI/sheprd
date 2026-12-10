@@ -12,6 +12,16 @@ import java.util.Locale
 internal object VaultFormatting {
     private val dateFormat = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault())
 
+    /**
+     * [scope] with the repository URL still typed in its field, so Save keeps
+     * what the person entered even when they did not press Add first.
+     */
+    fun withPendingRepository(scope: VaultScope, input: String): VaultScope {
+        val url = input.trim()
+        if (url.isEmpty() || url in scope.repositories) return scope
+        return scope.copy(repositories = scope.repositories + url)
+    }
+
     /** "Any computer", "Ask every time", or the computers and repositories it is limited to. */
     fun scopeSummary(scope: VaultScope, computerNames: Map<String, String>): String {
         val repos = when (val count = scope.repositories.size) {

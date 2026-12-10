@@ -157,6 +157,7 @@ fn the_pull_request_line_goes_with_the_memory_guide_when_the_chat_listens() {
     let note = context.before(None).unwrap();
     assert!(note.contains("side rail"), "{note}");
     assert!(note.contains(&format!("`{SHEPRD} chat pr add URL`")));
+    assert!(note.contains(&format!("`{SHEPRD} chat rail run --name NAME --`")));
     let (_, after_memory) = note.split_once("</memory>\n").unwrap();
     assert!(
         after_memory.contains("chat pr add"),

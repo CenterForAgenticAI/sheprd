@@ -22,6 +22,7 @@ coil = "3.1.0"
 firebaseMessaging = "24.1.1"
 googleServices = "4.4.2"
 profileinstaller = "1.4.1"
+playReview = "2.0.2"
 junit = "4.13.2"
 material3Adaptive = "1.1.0"
 
@@ -66,9 +67,12 @@ androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", versi
 androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
+coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebaseMessaging" }
 androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
+
+play-review-ktx = { module = "com.google.android.play:review-ktx", version.ref = "playReview" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
 

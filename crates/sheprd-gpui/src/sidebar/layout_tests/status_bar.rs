@@ -5,6 +5,7 @@ fn healthy_connection_status_is_quiet_but_diagnostics_remain(cx: &mut gpui::Test
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.live.status = crate::state::ConnectionStatus::Connected;
+        view.config.status_bar.theme = crate::config::status_bar::Button::Label;
         view
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));

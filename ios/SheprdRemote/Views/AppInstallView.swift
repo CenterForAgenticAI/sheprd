@@ -12,9 +12,14 @@ struct AppInstallView: View {
     @State private var link: InstallLink?
     @State private var problem: String?
     @State private var attempt = 0
+    private enum Action {
+        case install
+        case safari
+    }
+
     @State private var opened = false
     /// Asking the computer again for the link before opening it.
-    @State private var opening = false
+    @State private var opening: Action?
 
     var body: some View {
         Group {
@@ -24,22 +29,48 @@ struct AppInstallView: View {
                 } description: {
                     Text(opened
                         ? "Version \(link.version). Confirm Install in the alert; the app downloads on the Home Screen."
-                        : "Version \(link.version). It replaces the copy installed now.")
+                        : "Version \(link.version). Replaces an OTA copy in place. From TestFlight, open the install page in Safari, delete Sheprd (pairings stay in Keychain), then install.")
                 } actions: {
-                    Button {
-                        Task { await install() }
-                    } label: {
-                        if opening {
-                            ProgressView()
-                        } else {
-                            Text(opened ? "Install Again" : "Install")
+                    VStack(spacing: Tokens.Space.l) {
+                        Button {
+                            Task { await openLink(.install) }
+                        } label: {
+                            Group {
+                                if opening == .install {
+                                    ProgressView()
+                                } else {
+                                    Label(opened ? "Install Again" : "Install", systemImage: "arrow.down.app")
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonKind(.prominent)
+                        .disabled(opening != nil)
+                        if let page = URL(string: link.page) {
+                            Button {
+                                Task { await openLink(.safari) }
+                            } label: {
+                                Group {
+                                    if opening == .safari {
+                                        ProgressView()
+                                    } else {
+                                        Label("Open in Safari", systemImage: "safari")
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonKind(.secondary)
+                            .disabled(opening != nil)
+                            ShareLink(item: page) {
+                                Label("Share Install Page", systemImage: "square.and.arrow.up")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonKind(.secondary)
+                            .disabled(opening != nil)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(opening)
-                    if let page = URL(string: link.page) {
-                        ShareLink("Share Install Page", item: page)
-                    }
+                    .controlSize(.large)
+                    .frame(maxWidth: 300)
                 }
             } else if let problem {
                 ContentUnavailableView {
@@ -47,7 +78,14 @@ struct AppInstallView: View {
                 } description: {
                     Text(problem)
                 } actions: {
-                    Button("Try Again") { attempt += 1 }
+                    Button {
+                        attempt += 1
+                    } label: {
+                        Text("Try Again").frame(maxWidth: .infinity)
+                    }
+                    .buttonKind(.prominent)
+                    .controlSize(.large)
+                    .frame(maxWidth: 300)
                 }
             } else {
                 ProgressView("Opening install link…")
@@ -68,19 +106,19 @@ struct AppInstallView: View {
     }
 
     /// Asks the computer for the link again, which keeps it open another
-    /// hour however long this screen stayed up, then opens it with the
-    /// system, not an in-app browser: only iOS itself handles
-    /// `itms-services`.
-    private func install() async {
-        opening = true
-        defer { opening = false }
+    /// hour however long this screen stayed up, then opens either the
+    /// `itms-services` install link or the relay install page in Safari.
+    private func openLink(_ action: Action) async {
+        opening = action
+        defer { opening = nil }
         do {
             let fresh = try await model.fleet.call(device) { [file] client, token in
                 try await client.installLink(file, bearer: token)
             }
             link = fresh
-            guard let url = URL(string: fresh.install) else { return }
-            opened = true
+            let target = action == .install ? fresh.install : fresh.page
+            guard let url = URL(string: target) else { return }
+            if action == .install { opened = true }
             await UIApplication.shared.open(url)
         } catch {
             problem = error.localizedDescription

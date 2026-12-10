@@ -13,13 +13,14 @@ extension PaneKey {
 
 extension Transcript {
     /// An earlier turn, then a prompt longer than three lines and an answer
-    /// long enough to scroll it away, which suggests a next message.
+    /// long enough to scroll it away, which suggests three next messages.
     static var sample: Transcript {
         var transcript = Transcript(agent: "Claude Code")
         transcript.status = .idle
         // Other installed agents, so its session sheet offers a switch.
         transcript.harnesses = try? JSONDecoder().decode(
             Harnesses.self, from: Data(#"{"available":["claude","codex","gemini"],"current":"claude"}"#.utf8))
+        sampleSettings(&transcript)
         transcript.entries = [
             Entry(id: 1, kind: .user(text: "Add a dark mode toggle to the settings screen.", files: 0)),
             Entry(id: 2, kind: .agent(text: "Done: Settings has an Appearance row with System, Light, and Dark.")),
@@ -62,6 +63,8 @@ extension Transcript {
             against a budget of 40 to 70.
 
             ::next Commit and open a PR
+            ::next Run the widget tests 50 times to confirm they are stable
+            ::next Apply the same fix to the Android widget
             """)),
         ]
         // Ended three minutes ago, so the turn shows when it was sent and ended.
@@ -190,4 +193,34 @@ extension Transcript {
         return transcript
     }
     #endif
+}
+
+extension Transcript {
+    /// A mode setting beside the older list of modes, as some agents send
+    /// both, a thinking level, and a model. `-sampleModes long` has more
+    /// modes, with longer names, than a segmented control holds.
+    private static func sampleSettings(_ transcript: inout Transcript) {
+        var modes = #"""
+        {"id":"default","name":"Default","description":"Ask before edits and commands."},
+        {"id":"edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},
+        {"id":"plan","name":"Plan","description":"Read and plan, without changing anything."}
+        """#
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "sampleModes") == "long" {
+            modes += #"""
+            ,{"id":"dont-ask","name":"Don't Ask","description":"Decline whatever is not already allowed."},
+            {"id":"bypass","name":"Bypass Permissions","description":"Run every tool without asking."}
+            """#
+        }
+        #endif
+        transcript.modes = try? JSONDecoder().decode(
+            Modes.self, from: Data(#"{"available":[\#(modes)],"current":"edits"}"#.utf8))
+        transcript.options = (try? JSONDecoder().decode([ConfigOption].self, from: Data(#"""
+        [{"id":"model","name":"Model","category":"model","kind":{"type":"select","current":"opus",
+          "choices":[{"id":"opus","name":"Opus 5.5"},{"id":"sonnet","name":"Sonnet 5.5"}]}},
+         {"id":"mode","name":"Mode","category":"mode","kind":{"type":"select","current":"edits","choices":[\#(modes)]}},
+         {"id":"effort","name":"Thinking","category":"thought_level","kind":{"type":"select","current":"high",
+          "choices":[{"id":"low","name":"Low"},{"id":"medium","name":"Medium"},{"id":"high","name":"High"},{"id":"max","name":"Extra"}]}}]
+        """#.utf8))) ?? []
+    }
 }
