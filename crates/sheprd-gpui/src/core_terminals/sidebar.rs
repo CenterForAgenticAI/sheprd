@@ -92,13 +92,30 @@ impl SheprdWindow {
         let Some(index) = self.core_host() else {
             return false;
         };
+        self.show_core_terminal_on(index, terminal, window, cx)
+    }
+
+    /// [`Self::show_local_core_terminal`] for the endpoint at `index`.
+    pub(crate) fn show_core_terminal_on(
+        &mut self,
+        index: usize,
+        terminal: &TerminalId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let local = self.core_host() == Some(index);
+        let scope = crate::browser::scope(&self.endpoints[index]);
         // The tab it types in before a read-only mirror of it.
         let holder = |mirror: bool| {
             cx.try_global::<Store>().and_then(|store| {
                 store.tabs().find_map(|tab| match &tab.location {
                     Some(Location::CoreTerminal { panes, observe, .. })
                         if *observe == mirror
-                            && tab.scope.is_local()
+                            && if local {
+                                tab.scope.is_local()
+                            } else {
+                                tab.scope == scope
+                            }
                             && panes.terminals().contains(&terminal) =>
                     {
                         Some((tab.id, tab.workspace_id.clone()))
@@ -109,7 +126,7 @@ impl SheprdWindow {
         };
         let Some((tab, workspace)) = holder(false).or_else(|| holder(true)) else {
             // The shell shown in place of a missing Herdr 1 is in no tab.
-            if self.core_terminals.fallback_terminal() != Some(terminal) {
+            if !local || self.core_terminals.fallback_terminal() != Some(terminal) {
                 return false;
             }
             let Some(view) = self.core_fallback_view() else {

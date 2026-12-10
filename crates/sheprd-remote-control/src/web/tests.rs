@@ -36,6 +36,7 @@ mod hosts;
 mod indicators;
 mod layout;
 mod lend;
+mod library;
 mod load_history;
 mod machines;
 mod nearby;
@@ -113,6 +114,7 @@ pub(crate) fn state_lending(
         demo: false,
         drivers: Default::default(),
         labels: labels::Labels::load(dir),
+        library: Some(dir.join("library").join("library.sqlite3")),
         favorites: Favorites::load(crate::app::favorites::file(dir)),
         fingerprint: authority.fingerprint().to_owned(),
         fleet: None,

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import org.sheprd.github.GitHubIssueSummary
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.AgentScreen
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.AgentDriver
@@ -21,6 +22,7 @@ import org.sheprd.remote.ui.github.GitHubScreen
 import org.sheprd.remote.ui.github.IssueDetailView
 import org.sheprd.remote.ui.github.PullRequestDetailView
 import org.sheprd.remote.ui.home.HomeScreen
+import org.sheprd.remote.ui.library.LibraryScreen
 import org.sheprd.remote.ui.settings.SettingsPage
 import org.sheprd.remote.ui.settings.SettingsScreen
 import org.sheprd.remote.ui.terminal.TerminalScreen
@@ -63,6 +65,8 @@ internal fun agentFront(
         // A diff is part of Changes, and a pull request or issue part of the GitHub tab, as before they were pushed.
         is DetailRoute.Diff -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
         is DetailRoute.PullRequest, is DetailRoute.Issue -> AgentDriver.Front(AgentScreen.PullRequests.toJson())
+        // No `control::phone::Screen` names the Library.
+        is DetailRoute.Library -> null
     }
 }
 
@@ -74,6 +78,7 @@ internal class TabRootActions(
     val onOpenComputer: (String) -> Unit,
     val onOpenPullRequest: (GitHubPullSummary) -> Unit,
     val onOpenIssue: (GitHubIssueSummary) -> Unit,
+    val onOpenLibrary: (LibraryQuery) -> Unit,
     val onOpenPair: () -> Unit,
     val onOpenDeployServer: () -> Unit,
     val onDismissFailedDeploy: () -> Unit,
@@ -102,6 +107,7 @@ internal fun TabRootContent(
             onOpenChat = actions.onOpenChat,
             onOpenTerm = actions.onOpenTerm,
             onOpenWorkspace = actions.onOpenWorkspace,
+            onOpenLibrary = actions.onOpenLibrary,
             onOpenPair = actions.onOpenPair,
             onOpenDeployServer = actions.onOpenDeployServer,
             onOpenVoice = actions.onOpenVoice,
@@ -234,5 +240,13 @@ internal fun DetailContent(
                 onOpenBrowser = { url -> openWebLink(context, url, settings.linkOpening) },
             )
         }
+
+        is DetailRoute.Library -> LibraryScreen(
+            fleet = fleet,
+            initial = route.query,
+            onBack = onBack,
+            onOpenChat = { k, t -> onPush(DetailRoute.Chat(k, t)) },
+            onOpenTerm = { k, t -> onPush(DetailRoute.Term(k, t)) },
+        )
     }
 }

@@ -328,6 +328,8 @@ pub(crate) struct SheprdWindow {
     /// Herdr's panes. Pointer motion, wheels, clicks, and focus changes are
     /// not typing.
     pub(crate) last_typed: Option<crate::chat::Typed>,
+    /// What chats sent, for the Library section and the chats' rails.
+    pub(crate) library: crate::library::State,
     /// The status line text the last link this window failed to follow
     /// left, so following the next one can clear it without touching an
     /// unrelated error.
@@ -885,6 +887,7 @@ impl SheprdWindow {
         self.poll_security(cx);
         self.poll_traces(cx);
         self.poll_memory(cx);
+        self.poll_library(cx);
         self.poll_automations(cx);
         self.poll_remote_updates(window, cx);
         if self.update_system_load() {

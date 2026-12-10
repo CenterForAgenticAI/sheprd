@@ -49,3 +49,6 @@ chat-rail-main-ci-partial = { $verdict ->
     [running] Running
    *[passed] Passed
 }
+
+# What was sent in this chat: pictures, files, pages, and links.
+chat-rail-shared = Shared here

@@ -114,6 +114,8 @@ pub(crate) struct MenuState {
         Option<crate::cloud::batch::Pending<Vec<crate::cloud::batch::Target>>>,
     #[cfg(feature = "coder")]
     pub(super) coder: Option<super::devices::coder::Wizard>,
+    /// The question about purging old library copies.
+    pub(crate) library_purge: Option<crate::library::Purge>,
     /// The device the revoke question is about.
     pub(crate) remote_revoke: Option<crate::remote::Revoke>,
     /// A phone's request for another machine, waiting for the user.
@@ -431,6 +433,7 @@ impl MenuState {
             cloud_destroy: None,
             #[cfg(feature = "coder")]
             coder: None,
+            library_purge: None,
             remote_revoke: None,
             remote_host_ask: None,
             remote_share: None,
@@ -542,6 +545,7 @@ impl MenuState {
         {
             self.coder = None;
         }
+        self.library_purge = None;
         self.remote_revoke = None;
         self.remote_host_ask = None;
         self.remote_share = None;

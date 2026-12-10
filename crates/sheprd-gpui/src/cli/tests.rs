@@ -21,6 +21,7 @@ mod display;
 mod fleet;
 mod host_pause_tag;
 mod language;
+mod library;
 mod links;
 mod local_ports;
 mod machine;

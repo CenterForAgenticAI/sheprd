@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import org.sheprd.github.GitHubIssueSummary
 import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.ChangeScope
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.ui.settings.SettingsPage
@@ -43,6 +44,10 @@ sealed class DetailRoute {
 
     @Serializable @SerialName("issue")
     data class Issue(val issue: GitHubIssueSummary) : DetailRoute()
+
+    /** What was sent in every computer's chats, opened on [query]. */
+    @Serializable @SerialName("library")
+    data class Library(val query: LibraryQuery) : DetailRoute()
 }
 
 /** One screen in the detail stack; [id] tells two pushes of the same route apart. */

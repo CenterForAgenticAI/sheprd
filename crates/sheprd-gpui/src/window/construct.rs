@@ -277,6 +277,7 @@ impl SheprdWindow {
             last_pointer: None,
             last_queued_options: None,
             last_typed: None,
+            library: Default::default(),
             link_complaint: None,
             links: Default::default(),
             listening_ports: Default::default(),

@@ -110,6 +110,8 @@ pub(crate) enum Page {
     PrQueue,
     /// The open pull request's checks and review conversation.
     PrReview,
+    /// Confirming old library copies should be removed.
+    PurgeLibrary,
     /// The title bar's list of paired phones, to disconnect one or pair
     /// another.
     RemoteDevices,

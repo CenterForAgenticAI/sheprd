@@ -494,6 +494,9 @@ impl SheprdWindow {
             {
                 self.dismiss_menu(window, cx)
             }
+            "enter" if self.menu.page == Some(Page::PurgeLibrary) => {
+                self.confirm_library_purge(window, cx);
+            }
             "enter"
                 if self.menu.page == Some(Page::RevokeDevice)
                     && !self.menu.opened_without_user_gesture =>

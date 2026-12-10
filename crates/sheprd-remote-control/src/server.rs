@@ -240,6 +240,7 @@ pub async fn run(options: Options) -> Result<()> {
         demo: options.demo,
         drivers: Default::default(),
         labels: web::labels::Labels::load(&options.state_dir),
+        library: sheprd_library::path(),
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,

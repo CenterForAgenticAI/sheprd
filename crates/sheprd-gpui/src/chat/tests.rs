@@ -77,6 +77,7 @@ mod questions;
 mod rail;
 mod rail_pull_requests;
 mod rail_resize;
+mod rail_shared;
 mod recall;
 mod relocale;
 mod restore;

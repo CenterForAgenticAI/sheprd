@@ -21,6 +21,8 @@ enum Route: Codable, Hashable {
     case changes(WorkspaceKey)
     /// A browser tab the computer serves (`ServedBrowserScreen`).
     case browser(BrowserKey, title: String)
+    /// What the chats sent and received, on every computer (`LibraryScreen`).
+    case library(LibraryQuery)
 
     /// Whether this opens the same tab as `other`, whatever either's title:
     /// a renamed chat, or a tab opened before its name arrived, is still it.
@@ -30,6 +32,7 @@ enum Route: Codable, Hashable {
         case let (.workspace(one), .workspace(two)), let (.worktrees(one), .worktrees(two)),
              let (.changes(one), .changes(two)): one == two
         case let (.browser(one, _), .browser(two, _)): one == two
+        case let (.library(one), .library(two)): one == two
         default: false
         }
     }

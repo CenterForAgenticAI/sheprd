@@ -253,13 +253,18 @@ impl<R: FnMut(Update)> Session<R> {
             blocks.push(block);
         }
         let mut images = Vec::new();
+        let mut by_path = Vec::new();
         for (path, item) in prepared {
+            if item.image.is_none() {
+                by_path.push(std::path::PathBuf::from(path));
+            }
             images.extend(item.image);
             if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {
                 hook_parts.push(part);
             }
             blocks.push(item.block);
         }
+        self.share_files(by_path, text);
         Some(Outgoing {
             blocks,
             files: attachments.len(),

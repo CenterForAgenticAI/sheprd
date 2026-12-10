@@ -322,6 +322,7 @@ fun RootScreen(
             onOpenComputer = { d -> open(DetailRoute.Computer(d)) },
             onOpenPullRequest = { pr -> open(DetailRoute.PullRequest(pr)) },
             onOpenIssue = { issue -> open(DetailRoute.Issue(issue)) },
+            onOpenLibrary = { query -> open(DetailRoute.Library(query)) },
             onOpenPair = { nav.showPair = true },
             onOpenDeployServer = { nav.showDeployServer = true },
             onDismissFailedDeploy = deployController::dismissFailedDeploy,

@@ -677,6 +677,9 @@ pub(crate) fn run_owned(
             if let Some(dir) = crate::briefs::dir() {
                 session.keep_briefs(dir);
             }
+            if let Some(recorder) = crate::library::Recorder::start() {
+                session.keep_library(recorder);
+            }
             if let Some(dir) = picks_dir {
                 session.keep_picks(dir);
             }
