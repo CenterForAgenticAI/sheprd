@@ -158,34 +158,59 @@ pub(crate) async fn upload(
     Ok((card_id, link))
 }
 
-/// Attempts to delete a previously published static snapshot from its relay.
-/// Failures (e.g. relay offline) are logged without leaking secrets.
+/// Resolved trusted relay endpoint, certificate pin, and listen token for
+/// deleting a previously published static snapshot.
+pub(crate) struct DeleteTarget {
+    pub(crate) endpoint: Endpoint,
+    pub(crate) pin: Option<[u8; 32]>,
+    pub(crate) token: Option<crate::control::relays::ListenToken>,
+}
+
+/// Validated relay target for deleting a previously published static snapshot.
+/// Uses the saved canonical HTTPS relay address even if the owner later removed
+/// that relay from Settings, preserving any configured or saved QUIC pin and
+/// saved listen token.
+pub(crate) fn delete_target(
+    relays: Option<&crate::relay::Relays>,
+    record: &StaticRecord,
+) -> Option<DeleteTarget> {
+    let endpoint = Endpoint::parse(&record.relay).ok()?;
+    if !endpoint.is_secure() || endpoint.to_string() != record.relay {
+        return None;
+    }
+    let pin = relays.and_then(|r| r.pin(&endpoint)).or(record.pin);
+    let token = relays.and_then(|r| r.token_for(&endpoint));
+    Some(DeleteTarget {
+        endpoint,
+        pin,
+        token,
+    })
+}
+
+/// Attempts to delete a previously published static snapshot from its saved
+/// relay, even if that relay was later removed from the daemon's configured
+/// relay list.
 pub(crate) async fn delete_from_relay(
     relays: Option<&crate::relay::Relays>,
     record: &StaticRecord,
-) -> bool {
-    let Some(relays) = relays else {
-        return false;
+) -> std::result::Result<bool, sheprd_relay::client::Error> {
+    let Some(target) = delete_target(relays, record) else {
+        return Err(sheprd_relay::client::Error::Refused(
+            sheprd_relay::wire::Status::Refused,
+        ));
     };
-    let Some(relay) = relays.share_relay(Some(&record.relay)) else {
-        return false;
-    };
-    let token = relays.token_for(&relay);
-    let token_bytes = token
+    let token_bytes = target
+        .token
         .as_ref()
         .map_or(&[][..], |token| token.expose().as_bytes());
-    let Ok((connection, _)) = sheprd_relay::client::reach_share(&relay, relays.pin(&relay)).await
-    else {
-        return false;
-    };
+    let (connection, _) = sheprd_relay::client::reach_share(&target.endpoint, target.pin).await?;
     let deleted = sheprd_relay::client::delete_static(
         &connection,
         token_bytes,
         record.id,
         &record.delete_token,
     )
-    .await
-    .is_ok();
+    .await;
     connection.close(0u32.into(), b"done");
     deleted
 }
@@ -201,6 +226,10 @@ pub(crate) struct StaticRecord {
     pub(crate) created_ms: u64,
     pub(crate) expires_ms: u64,
     pub(crate) relay: String,
+    /// Optional QUIC certificate pin saved at publish time so early deletion
+    /// keeps pin verification even if the relay is later removed from settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pin: Option<[u8; 32]>,
     pub(crate) card: ShareCard,
     pub(crate) id: InvitationId,
     pub(crate) delete_token: DeleteToken,
@@ -353,6 +382,8 @@ fn load(path: &Path, now_ms: u64) -> BTreeMap<ShareId, StaticRecord> {
             record.expires_ms > now_ms
                 && !record.share.0.is_nil()
                 && record.id.len() == INVITATION_ID_LEN
+                && Endpoint::parse(&record.relay)
+                    .is_ok_and(|ep| ep.is_secure() && ep.to_string() == record.relay)
         })
         .take(MAX_STATIC_RECORDS)
         .map(|record| (record.share, record))

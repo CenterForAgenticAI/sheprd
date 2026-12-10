@@ -558,6 +558,7 @@ fn static_store_refuses_new_records_at_limit_without_evicting_active_keys() {
         created_ms: 1_000 + idx as u64,
         expires_ms,
         relay: "https://relay.example.test".into(),
+        pin: None,
         card: ShareCard::None,
         id: [idx as u8; 16],
         delete_token: [idx as u8; 32],
@@ -720,4 +721,36 @@ fn static_preview_card_uses_bounded_snapshot_not_omitted_messages() {
     let (preview, _) = project_preview(&transcript, static_policy, None).unwrap();
     assert!(preview.truncated);
     assert_eq!(preview.total_entries, MAX_STATIC_ENTRIES);
+}
+
+#[test]
+fn static_delete_target_works_after_relay_removal_and_enforces_https() {
+    use crate::sharing::static_share::{StaticRecord, delete_target};
+    let dir = tempfile::tempdir().unwrap();
+    // Empty relay manager: simulates the owner removing the relay from Settings.
+    let empty_relays = Relays::load(dir.path(), Vec::new()).unwrap();
+    let pin = [0xAB; 32];
+    let saved = StaticRecord {
+        share: ShareId(uuid::Uuid::from_u128(42)),
+        pane: "w1:p1".into(),
+        include_tools: false,
+        created_ms: 1_000,
+        expires_ms: 100_000,
+        relay: "https://removed.relay.test".into(),
+        pin: Some(pin),
+        card: ShareCard::None,
+        id: [1; 16],
+        delete_token: [2; 32],
+    };
+    let target = delete_target(Some(&empty_relays), &saved).unwrap();
+    assert_eq!(target.endpoint.to_string(), "https://removed.relay.test");
+    assert_eq!(target.pin, Some(pin));
+
+    // Plain HTTP or non-canonical relay URLs are refused even if saved.
+    let mut insecure = saved.clone();
+    insecure.relay = "http://127.0.0.1:8080".into();
+    assert!(delete_target(Some(&empty_relays), &insecure).is_none());
+    let mut non_canonical = saved;
+    non_canonical.relay = "https://REMOVED.relay.test/".into();
+    assert!(delete_target(Some(&empty_relays), &non_canonical).is_none());
 }

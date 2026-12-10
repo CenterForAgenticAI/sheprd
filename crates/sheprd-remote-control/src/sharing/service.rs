@@ -350,6 +350,7 @@ impl Service {
                     request.pane,
                     &transcript,
                     &relay,
+                    relays.pin(&relay),
                     connection,
                     support,
                     token_bytes,
@@ -419,6 +420,7 @@ impl Service {
             pane,
             transcript,
             relay,
+            None,
             connection,
             support,
             token,
@@ -436,6 +438,7 @@ impl Service {
         pane: &str,
         transcript: &Transcript,
         relay: &Endpoint,
+        pin: Option<[u8; 32]>,
         connection: quinn::Connection,
         support: Support,
         token: &[u8],
@@ -492,6 +495,7 @@ impl Service {
             created_ms,
             expires_ms,
             relay: relay.to_string(),
+            pin,
             card: if card_id.is_some() {
                 card
             } else {
@@ -745,22 +749,7 @@ impl Service {
                     .remove(share);
                 return Ok(());
             }
-            let Some(relays) = relays else {
-                return Err(ServiceError::NoRelays);
-            };
-            let Some(relay) = relays.share_relay(Some(&record.relay)) else {
-                return Err(ServiceError::NoRelays);
-            };
-            let token = relays.token_for(&relay);
-            let token_bytes = token
-                .as_ref()
-                .map_or(&[][..], |token| token.expose().as_bytes());
-            let (connection, _) = client::reach_share(&relay, relays.pin(&relay)).await?;
-            let deleted =
-                client::delete_static(&connection, token_bytes, record.id, &record.delete_token)
-                    .await;
-            connection.close(0u32.into(), b"done");
-            deleted?;
+            static_share::delete_from_relay(relays, &record).await?;
             self.static_shares
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -824,7 +813,11 @@ impl Service {
         let now = now_ms();
         let mut remaining = 0usize;
         for record in records {
-            if record.expires_ms <= now || static_share::delete_from_relay(relays, &record).await {
+            if record.expires_ms <= now
+                || static_share::delete_from_relay(relays, &record)
+                    .await
+                    .is_ok()
+            {
                 self.static_shares
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)

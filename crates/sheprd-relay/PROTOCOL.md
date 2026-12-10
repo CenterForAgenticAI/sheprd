@@ -255,7 +255,7 @@ so they cannot be replayed on another connection:
 | --- | --- |
 | Listen | `0x01`, key (33), signature (64), token length (1), token (0–255) |
 | Dial | `0x02`, route (32), key (33), signature (64) |
-| Publish static snapshot | `0x03`, id (16), delete hash (32), lifetime in seconds (4, big-endian), body length (4, big-endian), card flag (1; if `1`: card id (16), card length (4, big-endian)), token length (1), token (0–255); after `ok`, raw sealed snapshot bytes then optional PNG card bytes, then final status byte |
+| Publish static snapshot | `0x03`, id (16), lifetime in seconds (4, big-endian), delete hash (32), body length (4, big-endian), card id (16; all zeros when card length is `0`), card length (4, big-endian; `0` when no card), token length (1), token (0–255); after `ok`, raw sealed snapshot bytes then optional PNG card bytes, then final status byte |
 | Delete static snapshot | `0x04`, id (16), delete token (32), token length (1), token (0–255) |
 
 **Listening.** After `ok`, the listen stream stays open for as long as the
