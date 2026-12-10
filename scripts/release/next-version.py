@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Derive the next calendar release version from the tags already published.
+"""Derive a release's calendar version from its workflow run.
 
-Versions are `YYYYMMDD.COUNTER`: the UTC release date and a counter above that
-day's tags, and at least MINIMUM. The release workflow passes its run number, so
-two runs side by side never derive the same version. Existing tag names arrive on stdin, one per line, as either
-`v20260920.1` or `refs/tags/v20260920.1`; anything else is ignored so unrelated
-tags cannot influence publication. The result is always strictly greater than
-every published version, so the updater's ordering stays monotonic.
+Versions are `YYYYMMDD.COUNTER`: the UTC release date and the release workflow's
+run number. GitHub gives each run its own number and a rerun keeps it, so two
+runs side by side never derive the same version, whichever publishes first.
+Existing tag names arrive on stdin, one per line, as either `v20260920.1` or
+`refs/tags/v20260920.1`; anything else is ignored so unrelated tags cannot
+influence publication. A version already published, or a date older than a
+published one, is refused.
 """
 
 import re
@@ -14,6 +15,7 @@ import sys
 
 TAG = re.compile(r"(?:refs/tags/)?v([1-9][0-9]{7})\.([1-9][0-9]*)$")
 DATE = re.compile(r"[1-9][0-9]{7}$")
+COUNTER = re.compile(r"[1-9][0-9]*$")
 
 
 def published(lines):
@@ -23,27 +25,26 @@ def published(lines):
             yield int(match[1]), int(match[2])
 
 
-def next_version(today, lines, minimum=1):
+def next_version(today, run, lines):
     if not DATE.fullmatch(today):
         raise ValueError("today must be an eight-digit YYYYMMDD date")
-    date = int(today)
-    versions = sorted(published(lines))
-    if versions and versions[-1][0] > date:
-        raise ValueError(f"v{versions[-1][0]}.{versions[-1][1]} is newer than {today}")
-    if minimum < 1:
-        raise ValueError("minimum must be at least 1")
-    counter = max((version[1] for version in versions if version[0] == date), default=0) + 1
-    counter = max(counter, minimum)
-    if counter > 2**64 - 1:
-        raise ValueError("same-day counter must fit an unsigned 64-bit integer")
-    return f"{date}.{counter}"
+    if not COUNTER.fullmatch(run) or int(run) > 2**64 - 1:
+        raise ValueError("the run number must be a positive unsigned 64-bit integer")
+    version = int(today), int(run)
+    versions = set(published(lines))
+    if version in versions:
+        raise ValueError(f"v{today}.{run} is already published; start a new run")
+    newest = max(versions, default=version)
+    if newest[0] > version[0]:
+        raise ValueError(f"v{newest[0]}.{newest[1]} is newer than {today}")
+    return f"{today}.{run}"
 
 
 def main(argv):
-    if len(argv) not in (2, 3):
-        raise SystemExit("Usage: python3 scripts/release/next-version.py YYYYMMDD [MINIMUM] < tags")
+    if len(argv) != 3:
+        raise SystemExit("Usage: python3 scripts/release/next-version.py YYYYMMDD RUN_NUMBER < tags")
     try:
-        print(next_version(argv[1], sys.stdin, *map(int, argv[2:])))
+        print(next_version(argv[1], argv[2], sys.stdin))
     except ValueError as error:
         raise SystemExit(str(error)) from error
 

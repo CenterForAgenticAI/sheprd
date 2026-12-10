@@ -3,9 +3,9 @@
 Run with Bash; packaging scripts never build or execute the GUI, bundle a daemon,
 or publish artifacts. Output directories must already exist. Existing
 artifacts are refused. Versions are calendar versions `YYYYMMDD.COUNTER`: an
-eight-digit UTC date and a counter that only grows within a day, without `v`,
-prerelease/build suffixes, or leading zeros. The release workflow uses its run
-number as the counter, so two runs side by side never pick the same version.
+eight-digit UTC date and a counter, without `v`,
+prerelease/build suffixes, or leading zeros. The counter is the release
+workflow's run number, which a rerun keeps, so no two runs pick the same version.
 
 ## Build Identity
 

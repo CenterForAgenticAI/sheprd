@@ -131,9 +131,9 @@ jobs:
           fi
           [[ "$(gh api "repos/sheprd-labs/sheprd/compare/$EXPECTED_SHA...main" --jq .status)" =~ ^(identical|ahead)$ ]]
           # The calendar version is derived here, never dispatched: today's UTC
-          # date and a counter above the tags GitHub already has. The counter
-          # is at least this run's number, so a dispatched release and a
-          # merge's beta running side by side never pick the same version.
+          # date and this run's number, which no other run has and a rerun
+          # keeps. A dispatched release and a merge's beta running side by
+          # side therefore never pick the same version.
           version=$(gh api --paginate repos/sheprd-labs/sheprd/git/matching-refs/tags/v --jq '.[].ref' |
             python3 scripts/release/next-version.py "$(date -u +%Y%m%d)" "$GITHUB_RUN_NUMBER")
           [[ "$version" =~ ^[1-9][0-9]{7}\.[1-9][0-9]*$ ]]

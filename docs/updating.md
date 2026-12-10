@@ -117,9 +117,9 @@ here only for readability:
 ```
 
 - Versions are calendar versions `YYYYMMDD.COUNTER`: an eight-digit UTC date and a
-  same-day counter starting at 1, without `v`, leading zeros, prerelease or build
-  suffixes. Both components compare numerically, so publication order is version
-  order. GitHub release tags are `vYYYYMMDD.COUNTER`.
+  counter, the release workflow's run number, without `v`, leading zeros,
+  prerelease or build suffixes. Both components compare numerically, so a newer run
+  has a higher version, whichever publishes first. GitHub release tags are `vYYYYMMDD.COUNTER`.
 - JSON has exactly these fields, schema 1, at most 65536 bytes, and one to three
   unique supported targets. The release generator always requires the current
   version's macOS archive and includes either Linux archive when present. Release
@@ -570,11 +570,12 @@ update each other normally.
 
 ### Publication Security
 
-Versions increase by construction: the workflow derives `YYYYMMDD.COUNTER` from
-the run's UTC date and the highest same-day counter already tagged, and refuses to
-publish when a tag is dated after that run. The manual-only workflow is restricted
-to `penso` dispatching/rerunning from main, serializes all releases and never
-cancels an active signer. It refuses existing tags/releases and verifies all
+The workflow derives `YYYYMMDD.COUNTER` from the run's UTC date and its run number,
+which a rerun keeps, so runs side by side never share a version. It refuses a
+version already tagged, and to publish when a tag is dated after that run. Rerunning
+an older run publishes its older version, which no newer installation is offered.
+The workflow is restricted to `penso`: merges to main, which publish betas and cancel
+the previous one, and dispatches, which are serialized and never cancelled. It refuses existing tags/releases and verifies all
 draft assets before immutable publication. Coordinate dispatches: concurrency
 alone does not enforce numeric release ordering, and a valid old signature does
 not prove freshness. HTTPS and GitHub account security remain important.
