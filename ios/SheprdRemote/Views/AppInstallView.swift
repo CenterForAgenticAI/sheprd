@@ -24,22 +24,40 @@ struct AppInstallView: View {
                 } description: {
                     Text(opened
                         ? "Version \(link.version). Confirm Install in the alert; the app downloads on the Home Screen."
-                        : "Version \(link.version). It replaces the copy installed now.")
+                        : "Version \(link.version). Replaces an OTA copy in place. From TestFlight, open the install page in Safari, delete Sheprd (pairings stay in Keychain), then install.")
                 } actions: {
-                    Button {
-                        Task { await install() }
-                    } label: {
-                        if opening {
-                            ProgressView()
-                        } else {
-                            Text(opened ? "Install Again" : "Install")
+                    VStack(spacing: Tokens.Space.l) {
+                        Button {
+                            Task { await install() }
+                        } label: {
+                            Group {
+                                if opening {
+                                    ProgressView()
+                                } else {
+                                    Label(opened ? "Install Again" : "Install", systemImage: "arrow.down.app")
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .buttonKind(.prominent)
+                        .disabled(opening)
+                        if let page = URL(string: link.page) {
+                            Button {
+                                Task { await UIApplication.shared.open(page) }
+                            } label: {
+                                Label("Open in Safari", systemImage: "safari")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonKind(.secondary)
+                            ShareLink(item: page) {
+                                Label("Share Install Page", systemImage: "square.and.arrow.up")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonKind(.secondary)
                         }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(opening)
-                    if let page = URL(string: link.page) {
-                        ShareLink("Share Install Page", item: page)
-                    }
+                    .controlSize(.large)
+                    .frame(maxWidth: 300)
                 }
             } else if let problem {
                 ContentUnavailableView {
@@ -47,7 +65,14 @@ struct AppInstallView: View {
                 } description: {
                     Text(problem)
                 } actions: {
-                    Button("Try Again") { attempt += 1 }
+                    Button {
+                        attempt += 1
+                    } label: {
+                        Text("Try Again").frame(maxWidth: .infinity)
+                    }
+                    .buttonKind(.prominent)
+                    .controlSize(.large)
+                    .frame(maxWidth: 300)
                 }
             } else {
                 ProgressView("Opening install link…")
