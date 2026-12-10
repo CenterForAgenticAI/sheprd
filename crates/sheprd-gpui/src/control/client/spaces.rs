@@ -1,10 +1,10 @@
-//! `space create` and `space closed [list|forget]`.
+//! `space create`, `space close`, and `space closed [list|forget]`.
 use super::{Context, Output, unexpected};
 use crate::{
     cli::control::SpaceCommand,
     control::protocol::{
         Request, Response,
-        work::{ClosedSpaceInfo, Reply, SpaceInfo, WorkOp},
+        work::{ClosedSpaceInfo, Reply, SpaceCloseInfo, SpaceInfo, WorkOp},
     },
 };
 
@@ -20,6 +20,15 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             label,
             backend,
             focus,
+        },
+        SpaceCommand::Close {
+            ids,
+            force,
+            dry_run,
+        } => WorkOp::SpaceClose {
+            ids,
+            force,
+            dry_run,
         },
         SpaceCommand::ClosedList(filter) => WorkOp::ClosedList { filter },
         SpaceCommand::ClosedForget(forget) => WorkOp::ClosedForget(forget),
@@ -50,8 +59,45 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
                 output
             })
         }
+        Response::Work {
+            reply: Reply::SpacesClosed { spaces, dry_run },
+        } => {
+            let json = serde_json::json!({ "spaces": spaces, "dry_run": dry_run });
+            let output = Output::data(close_lines(&spaces), &json)?;
+            // A script learns from the status that a space it named is still open.
+            Ok(if spaces.iter().all(|space| space.outcome.closes()) {
+                output
+            } else {
+                output.failed()
+            })
+        }
         response => Err(unexpected(response)),
     }
+}
+
+/// One line per space named, tab-separated: ID, what happened, label, and
+/// the busy terminals that kept it open.
+pub(super) fn close_lines(spaces: &[SpaceCloseInfo]) -> String {
+    let clean = |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
+    spaces
+        .iter()
+        .map(|space| {
+            let mut line = format!(
+                "{}\t{}\t{}",
+                clean(&space.workspace),
+                space.outcome.name(),
+                space.label.as_deref().map_or_else(|| "-".to_owned(), clean),
+            );
+            if !space.busy.is_empty() {
+                line.push_str(&format!(
+                    "\tagents working or waiting in {}; --force closes it",
+                    clean(&space.busy.join(","))
+                ));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub(super) fn created_line(space: &SpaceInfo) -> String {
