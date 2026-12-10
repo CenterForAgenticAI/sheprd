@@ -42,7 +42,8 @@ split_commits = false
 protect_breaking_commits = true
 sort_commits = "oldest"
 
-tag_pattern = "v[0-9]{8}\\.[0-9]+"
+# Anchored: `android-v...` tags are the Android app's releases.
+tag_pattern = "^v[0-9]{8}\\.[0-9]+$"
 
 # First match wins. Every commit in this repository is conventional (AGENTS.md
 # requires it), so these match types rather than guessing at prose. The order

@@ -156,10 +156,12 @@ family's client requires its own schema, so no manifest can answer for another.
 The client discovers the latest stable release through
 `https://api.github.com/repos/sheprd-labs/sheprd/releases/latest`, which GitHub
 never resolves to a prerelease. With `[updates] channel = "beta"` (Settings >
-General > Install beta releases) it instead reads the ten newest releases from
-`https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10` and picks the
+General > Install beta releases) it instead reads the newest releases, ten at a time, from
+`https://api.github.com/repos/sheprd-labs/sheprd/releases?per_page=10` until a page
+lists a desktop release (at most ten pages: the Android app's releases share this
+listing and can fill several), and on that page picks the
 highest calendar version among published releases of either kind, ignoring drafts
-and non-calendar tags; that listing is bounded at 8 MiB. A beta carries the same
+and non-calendar tags; each page is bounded at 8 MiB. A beta carries the same
 signed manifest as any release, so the channel changes which release is offered,
 never how it is authenticated. The tap only receives stable releases, so a
 Homebrew-managed installation upgrades through Homebrew on the stable channel
@@ -197,7 +199,8 @@ The updater permits exactly `penso/herdr-gpui` and `sheprd-labs/sheprd`, not
 arbitrary repositories on GitHub. For both identities it understands:
 
 - `https://api.github.com/repos/OWNER/REPO/releases/latest` (stable),
-  `/releases?per_page=10` (beta), and `/releases?per_page=20` (display-only history).
+  `/releases?per_page=10` (beta), and `/releases?per_page=20` (display-only history),
+  and later pages of those two listings (`&page=N`, up to 10).
 - `https://github.com/OWNER/REPO/releases/download/vVERSION/FILENAME` for
   manifests, raw signatures, archives, packages, installers and remote host builds.
 
@@ -499,7 +502,7 @@ size, and hash checks and never changes the legacy manifest.
    then test and build both macOS and Linux architectures without private keys.
    Every shipped binary embeds the same version and public key. Linux builders
    package both the unchanged manual tree and a single-binary updater USTAR.
-2. After protected environment approval, assemble the universal app including all
+2. In the protected `release` environment, assemble the universal app including all
    notices, then sign its temporary copy with Developer ID and hardened runtime.
    Notarize a temporary ZIP, staple and validate the app, and check Gatekeeper.
 3. Build the manual DMG from that final app, sign/notarize/staple the DMG, and
@@ -528,8 +531,10 @@ size, and hash checks and never changes the legacy manifest.
 
 ### Beta Releases And Promotion
 
-`just release-beta` dispatches the same workflow with `channel=beta`. Every
-step above runs unchanged, so a beta is a complete signed, notarized, attested
+Every merge to `main` that changes the desktop app runs the same workflow as a
+beta, without a dispatch or an approval, and cancels the previous merge's beta if
+it is still running. `just release-beta` dispatches one by hand with
+`channel=beta`. Every step above runs unchanged, so a beta is a complete signed, notarized, attested
 release; the draft is created as a GitHub prerelease, titled `(beta)`, not marked
 latest, and the Homebrew job is skipped. Betas take the next calendar version
 like any release. Release notes fold every unpromoted beta into the release after

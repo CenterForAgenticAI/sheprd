@@ -220,6 +220,8 @@ what was deferred to CI.
   run every platform over the whole workspace, except that such a pull
   request runs Windows only for what a Windows build reads: not for macOS
   files, `cfg` gates naming only macOS or Apple, or the `macos` label. The
+  A merge outside CI's `paths` (documentation, the phone apps, the websites)
+  runs no CI on `main`; every other merge also publishes a desktop beta. The
   Nix flake builds on pull requests only when the flake or the toolchain pin
   changes, and on `main` and every release otherwise.
 - macOS jobs, and the ARM64 Linux legs, run on our own machines when the

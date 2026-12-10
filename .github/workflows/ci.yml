@@ -3,6 +3,33 @@ name: CI
 on:
   push:
     branches: [main]
+    paths:
+      # What ci-changes.sh calls code. release.yml's push list is
+      # this exact list: a beta needs this run, so a merge that starts no beta
+      # must not cancel it either (tests/test_auto_beta.py).
+      - 'crates/**'
+      - 'assets/**'
+      - '.cargo/**'
+      - 'scripts/**'
+      - '.github/workflows/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'rustfmt.toml'
+      - '.rustfmt.toml'
+      - 'clippy.toml'
+      - '.clippy.toml'
+      - 'justfile'
+      - 'mise.toml'
+      - 'cliff.toml'
+      - '!**/*.md'
+      - '!assets/social-preview-*'
+      - '!assets/icons/sheprd-icon-badge.*'
+      - '!.github/workflows/site.yml'
+      # Embedded in or tested by the crates, Markdown and all.
+      - 'skills/**'
+      - 'website/site/relays.json'
+      - 'website/site/relays.json.asc'
   # `labeled` reruns a pull request when a label asks for every platform
   # (scripts/ci-scope.py); any other label reruns the same Linux checks.
   # ready_for_review starts the run a draft skipped.

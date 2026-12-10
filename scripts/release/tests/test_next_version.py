@@ -22,6 +22,18 @@ class NextVersionTests(unittest.TestCase):
         self.assertEqual(self.next("20260920", ["v20260919.7", "v20250101.4"]), "20260920.1")
         self.assertEqual(self.next("20260920", [" v20260920.1\n"]), "20260920.2")
 
+    def test_a_minimum_keeps_overlapping_runs_apart(self):
+        tags = ["v20260920.2", "v20260919.119"]
+        self.assertEqual(NEXT.next_version("20260920", tags, 120), "20260920.120")
+        self.assertEqual(NEXT.next_version("20260920", tags, 121), "20260920.121")
+        # Never at or below a published tag, whatever the minimum.
+        self.assertEqual(NEXT.next_version("20260920", ["v20260920.130"], 121), "20260920.131")
+        with self.assertRaises(ValueError):
+            NEXT.next_version("20260920", [], 0)
+        result = subprocess.run(["python3", str(SCRIPT), "20260920", "7"], input="v20260920.1\n",
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual((result.returncode, result.stdout), (0, "20260920.7\n"))
+
     def test_unrelated_tags_cannot_influence_publication(self):
         unrelated = ["v1.2.3", "20260920.1", "V20260920.1", "v020260920.1", "v20260920.01",
                      "v20260920.0", "v2026092.1", "v20260920.1-rc.1", "refs/heads/v20260920.1",
