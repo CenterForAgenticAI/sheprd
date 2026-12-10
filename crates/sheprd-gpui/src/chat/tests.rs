@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod action_buttons;
 mod activity;
 mod agent_advice;
 mod agent_picker;
@@ -67,6 +68,7 @@ mod observed_status;
 mod observer_program;
 mod opencode;
 mod origin;
+mod origin_pull;
 mod overlay;
 mod pane_menu;
 mod pane_name;
@@ -307,6 +309,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
         drafts: false,
         auth: false,
+        viewed: false,
     }
 }
 

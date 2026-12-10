@@ -51,7 +51,11 @@ fn admitting_over_ssh_refuses_a_phone_before_asking_the_daemon() {
     let dir = tempfile::tempdir().unwrap();
     let phone = crate::web::tests::fleet::Phone::new(7);
     let (bundle, signature) = phone.join(&FleetId([1; 32]));
-    let admission = sync::Admission { bundle, signature };
+    let admission = sync::Admission {
+        bundle,
+        signature,
+        level: crate::control::fleet::exchange::LEVEL,
+    };
     // No daemon runs in `dir`: refused before one is asked.
     assert!(matches!(
         run_admit(dir.path(), admission),

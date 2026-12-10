@@ -135,13 +135,14 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     let since = match serde_json::from_value::<ClientMessage>(first) {
         Ok(ClientMessage::Hello {
             auth,
+            viewed,
             drafts,
             revision,
             since,
             version,
             ..
         }) if version == VERSION => {
-            downgrade = Downgrade::new(revision, drafts, auth);
+            downgrade = Downgrade::new(revision, drafts, auth, viewed);
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
             since.filter(|_| downgrade.current())

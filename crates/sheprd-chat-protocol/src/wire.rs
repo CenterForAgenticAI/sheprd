@@ -25,10 +25,11 @@ pub const VERSION: u32 = 1;
 /// `Command::RemoveRailPanel`, 11 is worktree-scoped right-sidebar panels:
 /// `Transcript::worktree_rail_panels`, `Change::WorktreeRailPanels`,
 /// `Command::UpsertWorktreeRailPanel`, and `Command::RemoveWorktreeRailPanel`,
-/// 12 is entry-level delta snapshots: `ServerMessage::DeltaSnapshot`. A program
-/// sends a client of an earlier revision only what that client can decode; it
-/// names a guest's words in their text.
-pub const REVISION: u32 = 12;
+/// 12 is `PullRequestAction::Viewed`: pull requests the agent only read, 13 is
+/// entry-level delta snapshots: `ServerMessage::DeltaSnapshot`.
+/// A program sends a client of an earlier revision
+/// only what that client can decode; it names a guest's words in their text.
+pub const REVISION: u32 = 13;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -101,6 +102,10 @@ pub enum ClientMessage {
         /// the remote control daemon reads them for phones that ask.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         auth: bool,
+        /// Pull requests the agent only read are sent to this client whatever
+        /// its revision: the remote control daemon shows them on phones.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        viewed: bool,
     },
     Command {
         command: Command,
@@ -254,7 +259,7 @@ pub enum ServerMessage {
         transcript: Box<Transcript>,
     },
     /// Entries created or modified since `base_seq` plus current transcript
-    /// metadata, bringing a revision 12+ client up to `cursor` in one frame.
+    /// metadata, bringing a revision 13+ client up to `cursor` in one frame.
     DeltaSnapshot(Box<crate::DeltaSnapshot>),
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },

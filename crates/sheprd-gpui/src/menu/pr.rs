@@ -805,7 +805,11 @@ impl SheprdWindow {
 
     /// Records `value` as the prefetch would: signed in, under the selected
     /// device's view, which on this machine needs a verified local daemon.
-    #[cfg(any(test, all(feature = "integration-test", target_os = "macos")))]
+    #[cfg(any(
+        test,
+        feature = "mockup",
+        all(feature = "integration-test", target_os = "macos")
+    ))]
     pub(crate) fn seed_pr(
         &mut self,
         input: Input,

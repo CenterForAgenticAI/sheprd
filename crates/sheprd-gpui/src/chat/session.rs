@@ -216,6 +216,14 @@ impl Session {
         self.acks.remove(index).map(|(_, rejected)| rejected)
     }
 
+    /// Whether the program refused the command `id`, leaving its answer
+    /// for [`Self::take_ack`].
+    pub(crate) fn refused(&self, id: CommandId) -> bool {
+        self.acks
+            .iter()
+            .any(|(acked, rejected)| *acked == id && rejected.is_some())
+    }
+
     fn record_ack(&mut self, id: CommandId, rejected: Option<Rejection>) {
         if self.acks.len() >= MAX_ACKS {
             self.acks.pop_front();

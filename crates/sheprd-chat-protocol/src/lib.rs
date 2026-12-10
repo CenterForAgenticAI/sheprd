@@ -1,6 +1,7 @@
 //! The attach wire between the `herdr-acp` chat program and its clients.
 #![doc = include_str!("../README.md")]
 
+pub mod action_button;
 pub mod agent_manage;
 mod agents;
 pub mod assist;
@@ -40,7 +41,7 @@ pub use agent_manage::{
     AgentInstallStage, AgentInstallStatus, MAX_AGENT_DETAIL_BYTES, MAX_AUTH_CODE_BYTES,
     ManagedAgent, ManagedAgentsStatus, StartAgentAuthRequest, SubmitAgentAuthRequest,
 };
-pub use agents::{Agent, UnknownAgent};
+pub use agents::{Agent, PI_PROGRAM_ENV, PiProgram, UnknownAgent};
 pub use auth::{AuthMethodKind, AuthOption, AuthPrompt, AuthState};
 pub use brief::{Brief, MAX_BRIEFS};
 pub use change::Change;

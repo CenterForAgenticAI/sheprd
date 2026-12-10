@@ -19,6 +19,7 @@ mod known;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod repositories;
 mod reset;
 mod sign_in;
 mod steer;
@@ -124,7 +125,7 @@ pub(crate) struct SteerLease {
 #[derive(Debug)]
 pub(crate) struct Attach {
     pub conn: ConnId,
-    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 11+).
+    /// Whether this client decodes `ServerMessage::DeltaSnapshot` (revision 13+).
     pub delta: bool,
     /// The program's own view, which does not count as an attached client.
     pub local: bool,
@@ -319,6 +320,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// for their words that comes next takes.
     replayed_note: Option<String>,
     report: R,
+    /// The repositories of the folders this turn's commands ran in.
+    repositories: repositories::Repositories,
     seq: u64,
     /// Prompts steered into the running turn, as sent, until the agent
     /// takes them or they go as the next prompt.
@@ -457,6 +460,7 @@ impl<R: FnMut(Update)> Session<R> {
             ready: false,
             replayed_note: None,
             report,
+            repositories: repositories::Repositories::default(),
             seq: 0,
             steering: HashMap::new(),
             subscribers: Vec::new(),

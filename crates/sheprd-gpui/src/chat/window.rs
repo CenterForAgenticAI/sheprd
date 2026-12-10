@@ -18,6 +18,7 @@ use std::time::Instant;
 mod attach;
 mod attachments;
 mod menu_keys;
+mod origin_pulls;
 pub(super) mod space_title;
 pub(super) mod visuals;
 
@@ -193,6 +194,7 @@ impl SheprdWindow {
         );
         self.settle_chat_modes(cx);
         changed |= self.chats.auto_accept(self.config.chat.auto_accept);
+        changed |= self.list_chat_origin_pulls();
         // Observed panes, whether a discovered agent or a `[chat.mirrors]`
         // entry, take their status from the daemon; live chats ignore it.
         for pane in self.chats.panes_mut() {

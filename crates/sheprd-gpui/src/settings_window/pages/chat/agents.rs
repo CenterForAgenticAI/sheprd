@@ -3,8 +3,9 @@
 // i18n: migrated
 
 use super::super::{SettingsWindow, on_value, ui};
+use crate::settings_window::inputs::DropdownField;
 use crate::{
-    config::{ChatAgents, chat::host_key, preferences::Preference},
+    config::{ChatAgents, PiProgram, chat::host_key, preferences::Preference},
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -364,6 +365,8 @@ impl SettingsWindow {
                 let installed: Vec<Agent> = inventory.agent_list();
                 let count = inventory.agents.len();
                 for (index, info) in inventory.agents.iter().enumerate() {
+                    let last = index + 1 == count;
+                    let pi = info.agent == Agent::Pi;
                     let row = self.chat_agent_row(
                         info.agent,
                         Some(agent_summary(info)),
@@ -373,10 +376,18 @@ impl SettingsWindow {
                         selected.label.clone(),
                         selected.endpoint_id.clone(),
                         enabled,
-                        index + 1 == count,
+                        last && !pi,
                         cx,
                     );
                     card = card.child(row);
+                    if pi {
+                        card = card.child(self.chat_pi_program_row(
+                            enabled,
+                            allowed.allows(Agent::Pi),
+                            last,
+                            cx,
+                        ));
+                    }
                 }
                 installed_for_missing = Some(installed);
             }
@@ -423,6 +434,7 @@ impl SettingsWindow {
             None => {
                 let count = Agent::ALL.len();
                 for (index, &agent) in Agent::ALL.iter().enumerate() {
+                    let last = index + 1 == count;
                     let row = self.chat_agent_row(
                         agent,
                         None,
@@ -432,10 +444,18 @@ impl SettingsWindow {
                         selected.label.clone(),
                         selected.endpoint_id.clone(),
                         enabled,
-                        index + 1 == count,
+                        last && agent != Agent::Pi,
                         cx,
                     );
                     card = card.child(row);
+                    if agent == Agent::Pi {
+                        card = card.child(self.chat_pi_program_row(
+                            enabled,
+                            allowed.allows(Agent::Pi),
+                            last,
+                            cx,
+                        ));
+                    }
                 }
             }
         }
@@ -545,5 +565,58 @@ impl SettingsWindow {
             );
         }
         row.switch(switch)
+    }
+
+    /// Whether the Pi program picker's row is on: the Pi agent must be
+    /// allowed for the host the Agents section shows. A pick re-checks this
+    /// before saving, because an open list can outlive the row a toggle
+    /// disables or removes.
+    pub(in crate::settings_window) fn chat_pi_program_on(&self, cx: &App) -> bool {
+        let (hosts, selected_index) = self.chat_agent_hosts(cx);
+        hosts.get(selected_index).is_some_and(|host| {
+            self.config
+                .chat
+                .agents_for_host(host.key.as_deref())
+                .allows(Agent::Pi)
+        })
+    }
+
+    /// Which pi-family program Pi chats start, directly under the Pi
+    /// agent's switch: every chat this window starts carries the choice
+    /// in its environment, and the row dims while Pi itself is off.
+    fn chat_pi_program_row(
+        &self,
+        enabled: bool,
+        pi_on: bool,
+        last: bool,
+        cx: &mut Context<Self>,
+    ) -> ui::Row {
+        const FIELD: DropdownField = DropdownField::PiProgram;
+        let choices = PiProgram::ALL;
+        let selected = choices
+            .iter()
+            .position(|choice| *choice == self.config.chat.pi_program)
+            .unwrap_or(0);
+        let options: Vec<SharedString> = choices
+            .iter()
+            .map(|choice| SharedString::from(choice.label()))
+            .collect();
+        let mut row = self.dropdown_row(
+            cx,
+            FIELD,
+            "chat-pi-program",
+            fl!("settings-chat-pi-program"),
+            fl!("settings-chat-pi-program-description"),
+            options,
+            selected,
+            enabled && pi_on,
+        );
+        if !pi_on {
+            row = row.disabled(fl!("settings-chat-pi-program-off"));
+        }
+        if last {
+            row = row.last();
+        }
+        row
     }
 }
