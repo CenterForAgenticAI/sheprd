@@ -19,6 +19,8 @@ final class FleetSignals {
         let computer: Computer
         let presentedStatus: LinkStatus
         let isOnline: Bool
+        /// A fresh `home` says the computer's Sheprd is too old for this app.
+        let needsUpdate: Bool
         /// Set only when offline, so online heartbeat timestamps never invalidate.
         let offlineSince: Date?
 
@@ -27,6 +29,7 @@ final class FleetSignals {
                 && lhs.computer.name == rhs.computer.name
                 && lhs.presentedStatus == rhs.presentedStatus
                 && lhs.isOnline == rhs.isOnline
+                && lhs.needsUpdate == rhs.needsUpdate
                 && lhs.offlineSince == rhs.offlineSince
         }
     }
@@ -58,6 +61,7 @@ final class FleetSignals {
                 computer: machine.computer,
                 presentedStatus: presented,
                 isOnline: isOnline,
+                needsUpdate: machine.needsUpdate,
                 offlineSince: offlineSince
             )
         }

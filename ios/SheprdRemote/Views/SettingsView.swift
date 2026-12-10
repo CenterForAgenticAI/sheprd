@@ -7,6 +7,8 @@ import UIKit
 /// computer's page, and a problem shows once, on top.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    /// In a phone's account sheet, headed by its quick section.
+    var account = false
     @AppStorage(PushRelaySetting.key, store: PushRelaySetting.store) private var pushRelay = true
     @AppStorage(AppAppearance.key) private var appearance = AppAppearance.system
     @AppStorage(AppFont.key) private var appFont = AppFont.system
@@ -21,6 +23,7 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            if account { AccountQuickSections() }
             // The relay's error comes first and opens its controls. A
             // registration copies it into `tokens.lastError`, so the last
             // problem shows only when it says something else.
@@ -62,7 +65,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.menu)
                 NavigationLink {
-                    FontSettingsView().makesRoomForConnectionToast()
+                    FontSettingsView().makesRoomForConnectionToast().raisesSheet()
                 } label: {
                     LabeledContent {
                         Text(appFont.title)
@@ -79,7 +82,7 @@ struct SettingsView: View {
                 SettingsLink("Privacy & Storage", symbol: "hand.raised.fill", color: .blue, page: .privacy)
                 // Not an `AgentSettingsPage`: agents do not open the vault.
                 NavigationLink {
-                    VaultView().makesRoomForConnectionToast()
+                    VaultView().makesRoomForConnectionToast().raisesSheet()
                 } label: {
                     Label { Text("Vault") } icon: { SettingsIcon(symbol: "lock.rectangle.stack.fill", color: .gray) }
                 }
@@ -94,7 +97,7 @@ struct SettingsView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: AgentSettingsPage.self) { page in
-            AgentSettingsDestination(page: page).makesRoomForConnectionToast()
+            AgentSettingsDestination(page: page).makesRoomForConnectionToast().raisesSheet()
         }
         #if DEBUG
         .navigationDestination(isPresented: $showingComputers) { ComputersSettingsView().makesRoomForConnectionToast() }

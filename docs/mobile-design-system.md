@@ -118,13 +118,20 @@ the same change.
 | `AnswerCard` | The needs-you card: answers a question or permission in place. |
 | `BannerCard` | Offers, notices, and tips: tinted card, icon tile, title, body, up to two actions. |
 | `Toast` | A capsule above the navigation: state glyph or spinner, title, detail, at most one action. |
+| `AccountAvatar`, `AccountButton` | iOS phones: the person's GitHub picture (GitHub's mark while it loads, their initial when it fails or on GitHub Enterprise, a portrait with no GitHub) ending each tab's bar. Its dot is green when every computer is connected, gray while one connects, and orange with an exclamation mark when one needs a look, and is spoken with the button. Opens the account sheet. |
+| `QuickTile` | iOS: one tap on something done often, two to a row in the account sheet. A toggle fills while on; its value line always says where it stands. |
+| `NewWorkspaceButton` | iOS phones: New Workspace as a round glass button under the thumb, above the tab bar's trailing end; lists make room for it. |
 | `EmptyState` | Plain, no card: symbol, title, one sentence, up to two actions. |
 | `NextStepPill`, `Composer` | The suggested next prompt and the message field with attach, mic, send, and stop. |
 
 ## Rules for new screens
 
-- Navigation stays native: four tabs (Home, Workspaces, GitHub, Settings),
-  never a fifth. A full view opens as a pushed screen or a sheet.
+- Navigation stays native, with at most four tabs: Home, Workspaces, GitHub,
+  and, in the wide split layouts, Settings. An iPhone shows the first three
+  and reaches Settings from the `AccountButton` each tab's bar ends with: its
+  sheet opens half height on the quick section and scrolls up into every
+  setting, and settings pages push inside it. A full view opens as a pushed
+  screen or a sheet.
 - Sheets fit short choices to their content and open forms large.
   Destructive confirmations use the system alert, its button naming the act
   ("Forget studio").

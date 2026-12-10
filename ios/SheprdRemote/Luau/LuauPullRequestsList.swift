@@ -54,6 +54,7 @@ struct LuauPullRequestsList: View {
                         PullRequestFilterMenu()
                     }
                 }
+                AccountToolbarItem()
             }
             .gitHubRefresh(showsLists: true)
             .navigationDestination(for: LuauValue.self) { route in

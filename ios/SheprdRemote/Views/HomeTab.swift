@@ -64,10 +64,8 @@ struct HomeTab: View {
             Button("Talk to Sheprd", systemImage: "waveform") { model.talk() }
                 .disabled(!summary.hasMachines)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-                .disabled(!summary.hasMachines)
-        }
+        // New Workspace comes from `RootView`.
+        AccountToolbarItem()
     }
 
     /// Home's sections in `sort`'s order, with the unread agents' panes
