@@ -1,8 +1,9 @@
-import init, { Guest, invitationId } from "./guest.js";
+import init, { Guest, invitationId, openStatic, staticId } from "./guest.js";
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const report = (state, extra) => postMessage(extra ? { state, ...extra } : { state });
 const MAX_RESPONSE = 256 * 1024;
+const MAX_STATIC = 1024 * 1024;
 
 // TCP chunks arriving as WebSocket messages can split or combine Noise frames.
 class Socket {
@@ -137,6 +138,22 @@ async function fetchInvitation(landing, id) {
   return sealed;
 }
 
+// A static snapshot, sealed under the secret in the fragment, is held by this
+// relay until it expires or is deleted; only its derived id is sent.
+async function fetchStatic(landing, id) {
+  const base = landing.slice(0, landing.length - "share/".length);
+  const response = await fetch(`${base}v1/snapshot/${id}`, {
+    cache: "no-store",
+    credentials: "omit",
+    referrerPolicy: "no-referrer"
+  });
+  if (response.status === 404) throw Error("gone");
+  if (!response.ok) throw Error("offline");
+  const sealed = new Uint8Array(await response.arrayBuffer());
+  if (!sealed.length || sealed.length > MAX_STATIC) throw Error("invalid");
+  return sealed;
+}
+
 // The main thread acknowledges each transcript and asks for older pages.
 let rendered = null;
 let wantOlder = false;
@@ -168,6 +185,35 @@ self.onmessage = async ({ data: { landing, fragment } }) => {
   let sealed;
   try {
     await init();
+    const sid = staticId(fragment);
+    if (sid) {
+      while (failures < 3) {
+        try {
+          const blob = await fetchStatic(landing, sid);
+          const snapshot = JSON.parse(openStatic(landing, fragment, blob));
+          const expiry = Number(snapshot.expires_ms);
+          if (Date.now() >= expiry) {
+            report("expired");
+            return;
+          }
+          postMessage({
+            expiry,
+            created: Number(snapshot.created_ms),
+            staticSnapshot: true
+          });
+          await present(snapshot.transcript, "snapshot", "static");
+          return;
+        } catch (err) {
+          if (err.message === "invalid" || err.message === "version") throw err;
+          if (err.message === "gone" || ++failures >= 3) {
+            report("snapshot_gone");
+            return;
+          }
+          await pause(500 * failures);
+        }
+      }
+      return;
+    }
     const id = invitationId(fragment);
     while (failures < 3) {
       if (id && !sealed) {

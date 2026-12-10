@@ -1,4 +1,5 @@
 import Observation
+import SheprdGitHub
 import SheprdRemoteCore
 import SwiftUI
 import UIKit
@@ -13,10 +14,17 @@ private final class TitledSearchDataSource: UITableViewDiffableDataSource<String
 
 /// UIKit table controller for `SearchResults`: shows matching workspaces,
 /// chats, message hits, and terminals across every computer without SwiftUI
-/// list overhead or live-churn jank.
+/// list overhead or live-churn jank, then, with `includesGitHub`, the pull
+/// requests and issues the GitHub tab has read, in its own rows.
 @MainActor
 final class SearchResultsController: UIViewController, UITableViewDelegate {
+    struct GitHubActions {
+        var openPullRequest: (PullRequestRoute) -> Void = { _ in }
+        var openIssue: (IssueRoute) -> Void = { _ in }
+    }
+
     struct Actions {
+        var gitHub = GitHubActions()
         var openWorkspace: (WorkspaceKey) -> Void = { _ in }
         var openRoute: (Route) -> Void = { _ in }
         var openLibrary: (LibraryOpening) -> Void = { _ in }
@@ -27,10 +35,15 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         case chat(HomeRowContent)
         case message(MessageHit, query: String)
         case terminal(title: String, route: Route)
+        case pullRequest(PullRequestRowData)
+        case issue(IssueRowData)
         case library(LibraryEntry)
         /// Everything the Library finds for the query.
         case wholeLibrary(query: String)
     }
+
+    /// The most pull requests, and issues, a search lists.
+    static let gitHubLimit = 25
 
     private struct SectionModel: Equatable {
         let id: String
@@ -39,6 +52,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
     }
 
     var actions = Actions()
+    var includesGitHub = false
     let model: AppModel
     var onEmptyChanged: ((Bool) -> Void)?
 
@@ -59,6 +73,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
     private var unseparated: Set<String> = []
     private var wsStyle: WorkspacesStyle?
     private var homeStyle: HomeRowStyle?
+    private var gitStyle: GitHubRowStyle?
     private var lastEmpty: Bool?
 
     private static let messageCellID = "SearchMessage"
@@ -90,6 +105,8 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         table.register(HomeRowCell.self, forCellReuseIdentifier: HomeRowCell.reuseID)
         table.register(UITableViewCell.self, forCellReuseIdentifier: Self.messageCellID)
         table.register(UITableViewCell.self, forCellReuseIdentifier: Self.terminalCellID)
+        table.register(PullRequestRowCell.self, forCellReuseIdentifier: PullRequestRowCell.reuseID)
+        table.register(IssueRowCell.self, forCellReuseIdentifier: IssueRowCell.reuseID)
         table.register(UITableViewCell.self, forCellReuseIdentifier: Self.libraryCellID)
 
         let source = TitledSearchDataSource(tableView: table) { [unowned self] table, indexPath, id in
@@ -110,6 +127,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         ]) { (controller: SearchResultsController, _) in
             controller.wsStyle = nil
             controller.homeStyle = nil
+            controller.gitStyle = nil
             controller.reloadAll()
         }
         NotificationCenter.default.addObserver(
@@ -219,6 +237,17 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         )
         homeStyle = s
         return s
+    }
+
+    private var gitHubStyle: GitHubRowStyle {
+        if let gitStyle { return gitStyle }
+        let s = GitHubRowStyle(traits: table.traitCollection)
+        gitStyle = s
+        return s
+    }
+
+    private var rowWidth: CGFloat {
+        max(table.bounds.width - table.layoutMargins.left - table.layoutMargins.right, 280)
     }
 
     private func readModel() {
@@ -334,6 +363,10 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             nextSections.append(SectionModel(id: "library", title: "Library", rows: ids))
         }
 
+        if includesGitHub, !needle.isEmpty {
+            appendGitHub(to: &nextSections, rows: &nextRows, unseparated: &nextUnseparated, now: now)
+        }
+
         sections = nextSections
         rowsByID = nextRows
         unseparated = nextUnseparated
@@ -352,6 +385,41 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         }
         snapshot.reconfigureItems(snapshot.itemIdentifiers)
         dataSource.apply(snapshot, animatingDifferences: false)
+    }
+
+    /// The pull requests, then the issues, matching the query among those
+    /// the GitHub tab has read, as its own search finds them.
+    private func appendGitHub(to sections: inout [SectionModel], rows: inout [String: RowKind], unseparated: inout Set<String>, now: Date) {
+        let direct = GitHubDirect.shared
+        let computers = model.fleet.computerWorkspaces
+        if let lists = direct.lists.lists?.matching(query) {
+            var seen = Set<String>()
+            let pulls = (lists.reviewRequested + lists.mine).filter { seen.insert($0.id).inserted }.prefix(Self.gitHubLimit)
+            let ids = pulls.map { "s/pull/\($0.id)" }
+            for (pull, id) in zip(pulls, ids) {
+                let places = ComputerWorkspaces.places(of: pull, in: computers)
+                rows[id] = .pullRequest(PullRequestRowData.make(id: id, pull: pull, showsAuthor: true, places: places, now: now))
+            }
+            if let last = ids.last {
+                unseparated.insert(last)
+                sections.append(SectionModel(id: "pulls", title: "Pull Requests", rows: ids))
+            }
+        }
+        if let lists = direct.issueLists.lists?.matching(query) {
+            let issues = lists.items.prefix(Self.gitHubLimit)
+            let ids = issues.map { "s/issue/\($0.id)" }
+            for (issue, id) in zip(issues, ids) {
+                let worktrees = IssueWorktrees(issue)
+                rows[id] = .issue(IssueRowData.make(
+                    id: id, issue: issue, places: worktrees.workspacePlaces(in: computers),
+                    repoComputers: worktrees.repoComputers(in: computers), now: now
+                ))
+            }
+            if let last = ids.last {
+                unseparated.insert(last)
+                sections.append(SectionModel(id: "issues", title: "Issues", rows: ids))
+            }
+        }
     }
 
     private func reloadAll() {
@@ -380,6 +448,14 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
                 MessageHitRow(hit: hit, query: query)
             }
             cell.accessoryType = .disclosureIndicator
+            return cell
+        case let .pullRequest(data):
+            let cell = table.dequeueReusableCell(withIdentifier: PullRequestRowCell.reuseID, for: indexPath)
+            (cell as? PullRequestRowCell)?.show(data, style: gitHubStyle, last: unseparated.contains(id))
+            return cell
+        case let .issue(data):
+            let cell = table.dequeueReusableCell(withIdentifier: IssueRowCell.reuseID, for: indexPath)
+            (cell as? IssueRowCell)?.show(data, style: gitHubStyle, last: unseparated.contains(id))
             return cell
         case let .terminal(title, _):
             let cell = table.dequeueReusableCell(withIdentifier: Self.terminalCellID, for: indexPath)
@@ -424,6 +500,10 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             return content.layout(chatStyle, width: w, leading: RowGeometry.inset, trailing: RowGeometry.inset).height
         case .terminal, .wholeLibrary:
             return 44
+        case let .pullRequest(data):
+            return PullRequestRowCell.height(for: data, width: rowWidth, style: gitHubStyle)
+        case let .issue(data):
+            return IssueRowCell.height(for: data, width: rowWidth, style: gitHubStyle)
         case .message, .library:
             return UITableView.automaticDimension
         }
@@ -450,6 +530,10 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             actions.openRoute(.chat(hit.item.key, title: hit.item.chat.title))
         case let .terminal(_, route):
             actions.openRoute(route)
+        case let .pullRequest(data):
+            actions.gitHub.openPullRequest(PullRequestRoute(data.pull))
+        case let .issue(data):
+            actions.gitHub.openIssue(IssueRoute(data.issue))
         case let .library(entry):
             actions.openLibrary(LibraryOpening(entry: entry, among: library))
         case let .wholeLibrary(query):

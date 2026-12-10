@@ -11,6 +11,8 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod status_bar;
+
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_mini_preview(&self) -> Div {
         let theme = &self.theme;
@@ -48,7 +50,6 @@ impl SettingsWindow {
         let pad_bottom =
             (self.config.terminal_padding.axis(Axis::Y).side(Side::End) * 0.6).clamp(4., 16.);
         let sidebar_bg = mix(theme.surface, theme.background, 25);
-        let bar_bg = mix(theme.surface, theme.background, 40);
         let mini_indent = (indent * 0.5).clamp(6., 22.);
         let mini_row_py = (row_pad * 0.35).clamp(1.5, 4.);
         let mini_gap = (row_gap * 0.3).clamp(1.5, 4.);
@@ -218,45 +219,7 @@ impl SettingsWindow {
                     .child(fl!("settings-preview-terminal")),
             );
 
-        let status_bar = div()
-            .h(px(20.))
-            .flex_none()
-            .row()
-            .items_center()
-            .justify_between()
-            .px(px(8.))
-            .bg(rgb(bar_bg))
-            .border_t_1()
-            .border_color(rgb(theme.active))
-            .text_size(px(9.5))
-            .text_color(rgb(theme.subtext()))
-            .child(if self.config.show_system_load {
-                fl!("settings-preview-status-load")
-            } else {
-                fl!("settings-preview-status-ready")
-            })
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .gap(px(6.))
-                    .when(self.config.status_bar.keep_awake, |icons| {
-                        icons.child(
-                            svg()
-                                .path("icons/coffee.svg")
-                                .size(px(10.))
-                                .text_color(rgb(theme.subtext())),
-                        )
-                    })
-                    .when(self.config.status_bar.theme.shown(), |icons| {
-                        icons.child(
-                            svg()
-                                .path("icons/theme.svg")
-                                .size(px(10.))
-                                .text_color(rgb(theme.subtext())),
-                        )
-                    }),
-            );
+        let status_bar = self.render_preview_status_bar();
 
         div()
             .debug_selector(|| "settings-mini-preview".into())
@@ -292,7 +255,7 @@ impl SettingsWindow {
                     .border_color(rgb(theme.active))
                     .overflow_hidden()
                     .child(div().min_h(px(80.)).row().child(sidebar).child(terminal))
-                    .child(status_bar),
+                    .children(status_bar),
             )
     }
 }

@@ -13,6 +13,7 @@
 mod card;
 mod expiry;
 pub(crate) mod host;
+mod mode;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
 mod render;
@@ -20,11 +21,7 @@ mod render;
 pub(crate) use host::pane_key;
 
 use super::supervisor::{Client, Health, Lease, Supervisor};
-use crate::{
-    SheprdWindow,
-    chat::{self, Route, Surface},
-    menu::Page,
-};
+use crate::{SheprdWindow, chat, menu::Page};
 use gpui::{ClipboardItem, Context, KeyDownEvent, Modifiers, ScrollHandle, Task, Window};
 use host::{Delegation, RemoteTarget};
 use sheprd_chat_protocol::EndpointId;
@@ -32,7 +29,7 @@ use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{
     Request, Response,
     sharing::{
-        HostRequest, HostResponse, ShareCard, ShareCreated, ShareHistory, SharePreview,
+        HostRequest, HostResponse, ShareCard, ShareCreated, ShareHistory, ShareMode, SharePreview,
         ShareSource, ShareSummary, listening_relays as status_relays,
     },
 };
@@ -98,6 +95,7 @@ pub(crate) struct ShareDialog {
     pub(super) agent: String,
     pub(super) backend: ShareBackend,
     pub(super) enabled: bool,
+    pub(super) mode: ShareMode,
     pub(super) history: ShareHistory,
     pub(super) include_tools: bool,
     /// The link-preview card the owner picked; none by default.
@@ -111,6 +109,8 @@ pub(crate) struct ShareDialog {
     pub(super) custom_lifetime: bool,
     pub(super) relays: Vec<String>,
     pub(super) selected_relay: usize,
+    /// Advertised static snapshot max duration (seconds) per relay URL.
+    pub(super) relay_static_max: BTreeMap<String, Option<u32>>,
     pub(super) preview: PreviewState,
     pub(super) active: Vec<ShareSummary>,
     active_owners: BTreeMap<Uuid, ShareOwner>,
@@ -124,6 +124,7 @@ pub(crate) struct ShareDialog {
     cancelled: Arc<AtomicBool>,
     _lease: Option<Lease>,
     _probe_task: Option<Task<()>>,
+    _relay_info_task: Option<Task<()>>,
     _list_task: Option<Task<()>>,
     _preview_task: Option<Task<()>>,
     _action_task: Option<Task<()>>,
@@ -131,8 +132,12 @@ pub(crate) struct ShareDialog {
 
 impl ShareDialog {
     fn can_create(&self) -> bool {
+        let non_empty_snapshot = self.mode != ShareMode::Static
+            || !matches!(&self.preview, PreviewState::Ready(preview) if preview.entries.is_empty());
         self.enabled
             && self.busy == BusyState::Idle
+            && self.mode_ready()
+            && non_empty_snapshot
             && self.card_ready()
             && !self.relays.is_empty()
             && !matches!(
@@ -149,6 +154,7 @@ impl ShareDialog {
         self.cancelled.store(true, Ordering::Release);
         self._lease = None;
         self._probe_task = None;
+        self._relay_info_task = None;
         self._list_task = None;
         self._preview_task = None;
         self._action_task = None;
@@ -194,61 +200,6 @@ impl SheprdWindow {
         self.open_share_session_with(target.pane_id.clone(), agent, remote, host::run, window, cx)
     }
 
-    fn remote_share_target(&self, target: &chat::Target) -> Option<RemoteTarget> {
-        if target.is_local() {
-            return None;
-        }
-        let endpoint = match &target.surface {
-            Surface::RemoteCore {
-                host: crate::core_terminals::Host::Remote(scope),
-                ..
-            } => self
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.id == scope.as_str()),
-            _ => match &target.route {
-                Route::Remote(connect) => self
-                    .endpoints
-                    .iter()
-                    .find(|endpoint| endpoint.connection.target == *connect),
-                Route::Ssh(ssh_target) => self
-                    .endpoints
-                    .get(self.selected_endpoint)
-                    .filter(|endpoint| {
-                        matches!(
-                            &endpoint.connection.target,
-                            ConnectTarget::Ssh { target, .. } if target == ssh_target
-                        )
-                    })
-                    .or_else(|| {
-                        self.endpoints.iter().find(|endpoint| {
-                            matches!(
-                                &endpoint.connection.target,
-                                ConnectTarget::Ssh { target, .. } if target == ssh_target
-                            )
-                        })
-                    }),
-                Route::Local => return None,
-            },
-        };
-        let host_name = endpoint
-            .map(|endpoint| endpoint.label.clone())
-            .or_else(|| target.route.remote_name().map(str::to_owned))
-            .unwrap_or_else(|| "remote".to_owned());
-        let connect = match &target.route {
-            Route::Remote(connect) => connect.clone(),
-            Route::Ssh(ssh_target) => endpoint
-                .map(|endpoint| endpoint.connection.target.clone())
-                .filter(|connect| matches!(connect, ConnectTarget::Ssh { .. }))
-                .unwrap_or_else(|| ConnectTarget::Ssh {
-                    target: ssh_target.clone(),
-                    session: String::new(),
-                }),
-            Route::Local => return None,
-        };
-        Some(RemoteTarget::from_chat(target, host_name, connect))
-    }
-
     pub(super) fn open_share_session_with(
         &mut self,
         pane_id: String,
@@ -263,7 +214,8 @@ impl SheprdWindow {
         }
         let client = Supervisor::client(cx);
         let cancelled = Arc::new(AtomicBool::new(false));
-        let (share_key, backend, enabled, relays) = match &remote {
+        let health = Supervisor::health(cx);
+        let (share_key, backend, enabled, relays, relay_static_max) = match &remote {
             Some(remote) => (
                 remote.share_key.clone(),
                 ShareBackend::Probing {
@@ -271,12 +223,14 @@ impl SheprdWindow {
                 },
                 true,
                 Vec::new(),
+                BTreeMap::new(),
             ),
             None => (
                 pane_id.clone(),
                 ShareBackend::Local,
                 self.config.remote.enabled,
-                listening_relays(&Supervisor::health(cx)),
+                listening_relays(&health),
+                mode::seed_static_max(&health),
             ),
         };
         self.menu.remote_share = Some(ShareDialog {
@@ -284,6 +238,7 @@ impl SheprdWindow {
             agent,
             backend,
             enabled,
+            mode: ShareMode::Live,
             // D5 deliberate defaults: FromNow, tool text excluded, 1 hour.
             history: ShareHistory::FromNow,
             include_tools: false,
@@ -294,6 +249,7 @@ impl SheprdWindow {
             custom_lifetime: false,
             relays,
             selected_relay: 0,
+            relay_static_max,
             preview: PreviewState::Loading,
             active: Vec::new(),
             active_owners: BTreeMap::new(),
@@ -307,6 +263,7 @@ impl SheprdWindow {
             cancelled,
             _lease: Supervisor::lease(cx),
             _probe_task: None,
+            _relay_info_task: None,
             _list_task: None,
             _preview_task: None,
             _action_task: None,
@@ -317,6 +274,7 @@ impl SheprdWindow {
         } else if enabled {
             self.refresh_share_list(cx);
             self.refresh_share_preview(cx);
+            self.probe_selected_relay_static_max(cx);
         }
         cx.notify();
         true
@@ -357,7 +315,8 @@ impl SheprdWindow {
             let decision = host::decide(answer);
             let _ = this.update(cx, |view, cx| {
                 let fallback_enabled = view.config.remote.enabled;
-                let fallback_relays = listening_relays(&Supervisor::health(cx));
+                let fallback_health = Supervisor::health(cx);
+                let fallback_relays = listening_relays(&fallback_health);
                 let Some(dialog) = view.menu.remote_share.as_mut() else {
                     return;
                 };
@@ -367,6 +326,7 @@ impl SheprdWindow {
                 match decision {
                     Delegation::UseHost {
                         relays,
+                        relay_static_max,
                         active,
                         preview,
                     } => {
@@ -377,8 +337,11 @@ impl SheprdWindow {
                             endpoint: remote.endpoint,
                         };
                         dialog.enabled = true;
+                        dialog.relay_static_max =
+                            mode::delegated_static_max(&relays, relay_static_max);
                         dialog.relays = relays;
                         dialog.selected_relay = 0;
+                        dialog.clamp_lifetime();
                         dialog.active.clear();
                         dialog.active_owners.clear();
                         for share in active {
@@ -406,10 +369,12 @@ impl SheprdWindow {
                             };
                             dialog.enabled = fallback_enabled;
                             dialog.relays = fallback_relays;
+                            dialog.relay_static_max = mode::seed_static_max(&fallback_health);
                             dialog.selected_relay = 0;
                             if fallback_enabled {
                                 view.refresh_share_list(cx);
                                 view.refresh_share_preview(cx);
+                                view.probe_selected_relay_static_max(cx);
                             }
                         }
                         None => {
@@ -492,6 +457,11 @@ impl SheprdWindow {
         };
         if dialog.relays.len() > 1 {
             dialog.selected_relay = (dialog.selected_relay + 1) % dialog.relays.len();
+            let redraw_card = dialog.clamp_lifetime() && dialog.card != ShareCard::None;
+            self.probe_selected_relay_static_max(cx);
+            if redraw_card {
+                self.refresh_share_preview(cx);
+            }
             cx.notify();
         }
     }
@@ -533,10 +503,20 @@ impl SheprdWindow {
                         }
                     }
                     let active = !dialog.active.is_empty();
-                    if dialog.relays.is_empty() {
-                        dialog.relays = listening_relays(&Supervisor::health(cx));
-                    }
+                    let need_probe = if dialog.relays.is_empty() {
+                        let health = Supervisor::health(cx);
+                        dialog.relays = listening_relays(&health);
+                        dialog
+                            .relay_static_max
+                            .extend(mode::seed_static_max(&health));
+                        !dialog.relays.is_empty()
+                    } else {
+                        false
+                    };
                     Supervisor::set_pane_shared(cx, &share_key, active);
+                    if need_probe {
+                        view.probe_selected_relay_static_max(cx);
+                    }
                     cx.notify();
                 }
             });
@@ -548,6 +528,7 @@ impl SheprdWindow {
             return;
         };
         let share_key = dialog.share_key.clone();
+        let mode = dialog.mode;
         let history = dialog.history;
         let include_tools = dialog.include_tools;
         let card = dialog.card;
@@ -569,6 +550,7 @@ impl SheprdWindow {
                 let request = HostRequest::Preview {
                     pane: remote_pane.clone(),
                     endpoint: Some(endpoint.clone()),
+                    mode,
                     history,
                     include_tools,
                     card,
@@ -592,6 +574,7 @@ impl SheprdWindow {
                             return;
                         };
                         if dialog.share_key != share_key
+                            || dialog.mode != mode
                             || dialog.history != history
                             || dialog.include_tools != include_tools
                             || dialog.card != card
@@ -637,6 +620,7 @@ impl SheprdWindow {
             let result = client
                 .request(Request::SharePreview {
                     pane: share_key.clone(),
+                    mode,
                     history,
                     include_tools,
                     card,
@@ -659,6 +643,7 @@ impl SheprdWindow {
                     return;
                 };
                 if dialog.share_key != share_key
+                    || dialog.mode != mode
                     || dialog.history != history
                     || dialog.include_tools != include_tools
                     || dialog.card != card
@@ -685,6 +670,7 @@ impl SheprdWindow {
             return;
         }
         let share_key = dialog.share_key.clone();
+        let mode = dialog.mode;
         let history = dialog.history;
         let include_tools = dialog.include_tools;
         let card = dialog.card;
@@ -719,6 +705,7 @@ impl SheprdWindow {
                 let request = HostRequest::Create {
                     pane: remote_pane.clone(),
                     endpoint: Some(endpoint.clone()),
+                    mode,
                     history,
                     include_tools,
                     card,
@@ -789,6 +776,7 @@ impl SheprdWindow {
             let result = client
                 .request(Request::ShareCreate {
                     pane: share_key.clone(),
+                    mode,
                     history,
                     include_tools,
                     card,
@@ -955,6 +943,9 @@ fn finish_stop(dialog: &mut ShareDialog, share: Uuid, cx: &mut Context<SheprdWin
     Supervisor::set_pane_shared(cx, &share_key, still_active);
 }
 
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod static_tests;
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;

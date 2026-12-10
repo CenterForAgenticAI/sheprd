@@ -128,6 +128,15 @@ extension View {
         }
     }
 
+    /// A search field under `prompt` only while `shown`.
+    @ViewBuilder func searchable(_ query: Binding<String>, prompt: String, when shown: Bool) -> some View {
+        if shown {
+            searchable(text: query, placement: .navigationBarDrawer(displayMode: .always), prompt: prompt)
+        } else {
+            self
+        }
+    }
+
     /// The empty list's pairing and demo offer, and the demo's bar.
     func demoOffer(pairing: Binding<Bool>) -> some View {
         modifier(DemoOffer(pairing: pairing))

@@ -76,7 +76,8 @@ struct IPadRoot: View {
                 model.pendingTabRoot = false
             }
             tab = switch wanted {
-            case .home: .chats
+            // The sidebar's Chats tab holds the iPad's search.
+            case .home, .search: .chats
             case .workspaces: .workspaces
             case .pullRequests: .pullRequests
             case .settings: .settings

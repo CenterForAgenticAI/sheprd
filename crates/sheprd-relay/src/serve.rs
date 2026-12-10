@@ -42,9 +42,14 @@ const MIN_TOKEN: usize = 16;
 /// The relay's HTTP routes and, with a token, the dashboard. `quic` is
 /// what `/v1/info` says about QUIC.
 pub fn app(options: &Options, quic: Option<QuicInfo>) -> Result<(Router, Arc<Hub>)> {
-    let hub = Arc::new(Hub::new(options.limits, access(options)?));
+    let share_viewer = options.share_viewer && options.public_host.is_some() && quic.is_some();
+    let access = access(options)?;
+    let mut limits = options.limits;
+    limits.max_static_share_duration =
+        options.resolved_static_share_duration(share_viewer, access.requires_token());
+    let hub = Arc::new(Hub::new(limits, access));
     let shared = Shared {
-        share_viewer: options.share_viewer && options.public_host.is_some() && quic.is_some(),
+        share_viewer,
         hub: Arc::clone(&hub),
         install_links: options.install_links && options.public_host.is_some(),
         public_host: options.public_host.as_deref().map(Arc::from),
@@ -265,6 +270,17 @@ pub async fn serve(options: Options) -> Result<()> {
     }
     if let Some(file) = options.listen_token_file.clone() {
         tokio::spawn(watch_token_file(Arc::clone(&hub), file));
+    }
+    if hub.static_share_max_secs() > 0 {
+        let sweep_hub = Arc::clone(&hub);
+        tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticks.tick().await;
+            loop {
+                ticks.tick().await;
+                sweep_hub.sweep_expired_snapshots();
+            }
+        });
     }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),

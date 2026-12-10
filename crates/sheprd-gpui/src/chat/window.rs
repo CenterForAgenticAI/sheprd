@@ -152,6 +152,8 @@ impl SheprdWindow {
         self.chats.set_selected_route(route.clone());
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
+        self.chats
+            .set_rail_starts_closed(!self.config.chat.rail_starts_open);
         let painted = self.chat_turns.panes();
         let shown_target = |target: &super::Target| {
             super::background::is_shown_target(target, route.as_ref(), &on_screen, &painted)

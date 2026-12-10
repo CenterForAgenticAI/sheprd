@@ -168,6 +168,10 @@ body[data-state="live"] #badge {
   background: var(--green-soft);
   color: var(--green);
 }
+body[data-state="snapshot"] #badge {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
 body[data-state="connecting"] #badge,
 body[data-state="reconnecting"] #badge {
   background: var(--yellow-soft);
@@ -180,6 +184,7 @@ body[data-state="ended"] #badge {
 body[data-state="expired"] #badge,
 body[data-state="withdrawn"] #badge,
 body[data-state="offline"] #badge,
+body[data-state="snapshot_gone"] #badge,
 body[data-state="invalid"] #badge,
 body[data-state="version"] #badge {
   background: var(--red-soft);

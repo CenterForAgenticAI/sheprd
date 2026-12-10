@@ -62,6 +62,13 @@ import org.sheprd.model.SheprdJson
 import org.sheprd.model.TermAction
 import org.sheprd.model.TermPrompt
 import org.sheprd.model.TextShortcuts
+import org.sheprd.vault.VaultDeliverRequest
+import org.sheprd.vault.VaultDeliverResponse
+import org.sheprd.vault.VaultHeldResponse
+import org.sheprd.vault.VaultRemoveRequest
+import org.sheprd.vault.VaultRemoveResponse
+import org.sheprd.vault.VaultRequestsResponse
+import org.sheprd.vault.VaultWire
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -592,6 +599,26 @@ class RemoteClient(
         val text = executeRaw("POST", "/api/v2/hosts/${seg(host)}/pair", body, bearer, 20)
         val obj = SheprdJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
         HostState.fromJson(obj)
+    }
+
+    /** Pending secret requests on this computer (`GET /api/v2/vault/requests`); a 404 means the daemon predates the vault. */
+    suspend fun vaultRequests(bearer: String): VaultRequestsResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeRequests(executeRaw("GET", "/api/v2/vault/requests", null, bearer, 15))
+    }
+
+    /** Writes up to 16 values (`POST /api/v2/vault/deliver`); one receipt per item, in order. The body is never logged. */
+    suspend fun vaultDeliver(body: VaultDeliverRequest, bearer: String): VaultDeliverResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeDeliver(executeRaw("POST", "/api/v2/vault/deliver", VaultWire.encodeDeliver(body), bearer, 30))
+    }
+
+    /** Removes what earlier deliveries wrote, while each is still the latest (`POST /api/v2/vault/remove`). */
+    suspend fun vaultRemove(body: VaultRemoveRequest, bearer: String): VaultRemoveResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeRemove(executeRaw("POST", "/api/v2/vault/remove", VaultWire.encodeRemove(body), bearer, 30))
+    }
+
+    /** What this computer holds from this phone (`GET /api/v2/vault/held`). */
+    suspend fun vaultHeld(bearer: String): VaultHeldResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeHeld(executeRaw("GET", "/api/v2/vault/held", null, bearer, 15))
     }
 
     private suspend inline fun <reified T> send(

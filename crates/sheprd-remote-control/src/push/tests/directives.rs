@@ -1,5 +1,10 @@
 use super::*;
-use crate::push::directives::{next_step, without_directives, without_next_steps, wizzes};
+use crate::push::directives::{next_steps, without_directives, without_next_steps, wizzes};
+
+/// The main suggestion `text` offers.
+fn next_step(text: &str) -> Option<String> {
+    next_steps(text).into_iter().next()
+}
 use sheprd_chat_protocol::next_step::MAX_NEXT_CHARS;
 use sheprd_chat_protocol::{Change, Entry, EntryId, EntryKind, Transcript, TurnEnd, TurnSummary};
 
@@ -178,10 +183,14 @@ fn a_next_line_suggests_the_persons_next_message() {
         Some("Commit and open a PR")
     );
     assert_eq!(next_step("   ::next\t Run it  ").as_deref(), Some("Run it"));
-    // The last one wins; one with no text suggests nothing.
+    // Up to three, in the order written; one with no text suggests nothing.
     assert_eq!(
-        next_step("::next First\nText\n::next Second\n::next").as_deref(),
-        Some("Second")
+        next_steps("::next First\nText\n::next Second\n::next\n::next First"),
+        ["First", "Second"]
+    );
+    assert_eq!(
+        next_steps("::next A\n::next B\n::next C\n::next D"),
+        ["A", "B", "C"]
     );
     assert_eq!(next_step("::next"), None);
     assert_eq!(next_step("::next   "), None);
@@ -225,12 +234,14 @@ fn a_next_line_never_reaches_a_notifications_text() {
 #[test]
 fn a_finished_turn_carries_its_own_next_step_under_excerpt_privacy() {
     let ended_with = |privacy| ended("All done.\n::next Commit and open a PR", privacy);
-    assert_eq!(
-        ended_with(Privacy::Excerpt).next.as_deref(),
-        Some("Commit and open a PR")
+    assert_eq!(ended_with(Privacy::Excerpt).next, ["Commit and open a PR"]);
+    assert!(ended_with(Privacy::Generic).next.is_empty());
+    assert!(ended("All done.", Privacy::Excerpt).next.is_empty());
+    let three = ended(
+        "Done.\n::next Commit\n::next Run it\n::next Port it",
+        Privacy::Excerpt,
     );
-    assert_eq!(ended_with(Privacy::Generic).next, None);
-    assert_eq!(ended("All done.", Privacy::Excerpt).next, None);
+    assert_eq!(three.next, ["Commit", "Run it", "Port it"]);
     // An earlier turn's suggestion was already offered.
     let later = ended_after(
         vec![
@@ -246,12 +257,11 @@ fn a_finished_turn_carries_its_own_next_step_under_excerpt_privacy() {
         ],
         Privacy::Excerpt,
     );
-    assert_eq!(later.next, None);
+    assert!(later.next.is_empty());
 }
 
 #[test]
 fn a_client_showing_text_as_written_loses_only_next_lines() {
-    use crate::push::directives::without_next_steps;
     assert_eq!(
         without_next_steps("Done.\n::next Commit\n::wizz\n::next"),
         "Done.\n::wizz"
