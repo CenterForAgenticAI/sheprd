@@ -13,9 +13,12 @@
 use super::discovery::{build_remote_command, locate_local_acp, route_key};
 use crate::{
     chat::Route,
-    machine::stream::{StreamFrame, StreamSnapshot, StreamStatus},
+    machine::{
+        picture,
+        stream::{StreamFrame, StreamSnapshot, StreamStatus},
+    },
 };
-use gpui::{App, AsyncApp, Global, Image, ImageFormat};
+use gpui::{App, AsyncApp, Global};
 use sheprd_chat_protocol::screen::{
     DisplayTargetSpec, FLAG_HEARTBEAT, FrameHeader, HEADER_LEN, RateVerdict, StreamRateLimiter,
     StreamSpec, decode_header, encode_config, read_handshake, validate_jpeg_dimensions,
@@ -839,8 +842,12 @@ fn publish_frame(
         );
         return false;
     };
+    // Decoded here, off the UI thread, so it replaces the last one at once. One
+    // that does not decode is skipped and the last one stays.
+    let Ok(image) = picture::decode(&jpeg, image::ImageFormat::Jpeg) else {
+        return true;
+    };
     *seq = seq.wrapping_add(1);
-    let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
     let frame = Arc::new(StreamFrame {
         hash: format!("{:016x}", header.hash),
         width: header.screen_w,
@@ -861,3 +868,7 @@ fn set_status(shared: &Arc<SharedStream>, status: StreamStatus, wake: &mpsc::Syn
     *shared.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
     let _ = wake.try_send(());
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests;

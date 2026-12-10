@@ -5,7 +5,10 @@ use super::{Location, Store, Tab, TabId};
 use crate::{
     SheprdWindow,
     i18n::fl,
-    machine::remote::watch::{self, Watch},
+    machine::{
+        picture,
+        remote::watch::{self, Watch},
+    },
     teleport::Host,
 };
 use gpui::{prelude::*, *};
@@ -67,7 +70,7 @@ impl SheprdWindow {
             .or_insert_with(|| Watch::new(focus));
         watch.drawn = Instant::now();
         let start = !std::mem::replace(&mut watch.running, true);
-        let frame = watch.frame.clone();
+        let frame = watch.picture.current();
         let problem = watch.problem.clone();
         let slow = watch
             .took
@@ -177,9 +180,12 @@ impl SheprdWindow {
                         .is_some();
                     let watches = cx.default_global::<Watches>();
                     if !exists {
-                        watches.watches.remove(&id);
+                        let gone = watches.watches.remove(&id);
                         watches.areas.remove(&id);
                         watches.inputs.remove(&id);
+                        if let Some(watch) = gone {
+                            picture::release(watch.picture.into_textures(), cx);
+                        }
                         return Step::Stop;
                     }
                     let Some(watch) = watches.watches.get(&id) else {
@@ -219,7 +225,8 @@ impl SheprdWindow {
                         let _ = this.update(cx, |_, cx| {
                             if let Some(watch) = cx.default_global::<Watches>().watches.get_mut(&id)
                             {
-                                watch.update(fetched, took);
+                                let retired = watch.update(fetched, took);
+                                picture::release(retired, cx);
                             }
                             cx.notify();
                         });

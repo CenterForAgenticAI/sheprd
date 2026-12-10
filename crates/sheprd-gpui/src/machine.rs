@@ -28,6 +28,7 @@ pub(crate) mod known;
 pub(crate) mod lend;
 pub(crate) mod live;
 pub(crate) mod metadata;
+pub(crate) mod picture;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod quit;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

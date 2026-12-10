@@ -22,6 +22,7 @@ use crate::{
     i18n::fl,
     machine::{
         live::{ActionKind, StreamMode},
+        picture::{self, LivePicture},
         stream::{StreamSpec, StreamStatus},
     },
     notifications::safe_text,
@@ -50,7 +51,7 @@ struct DisplayWatch {
     mode: StreamMode,
     resume_mode: StreamMode,
     lease_task_running: bool,
-    frame: Option<Arc<Image>>,
+    picture: LivePicture,
     frame_size: (u32, u32),
     frame_bytes: usize,
     backend: Option<String>,
@@ -71,7 +72,7 @@ impl DisplayWatch {
             mode: StreamMode::Live,
             resume_mode: StreamMode::Live,
             lease_task_running: false,
-            frame: None,
+            picture: LivePicture::default(),
             frame_size: (0, 0),
             frame_bytes: 0,
             backend: None,
@@ -81,18 +82,27 @@ impl DisplayWatch {
         }
     }
 
-    fn switch_target(&mut self, route: Route, target_id: String, explicit: bool) {
+    /// Returns the texture no longer drawn, for [`picture::release`].
+    #[must_use = "pass it to `picture::release`, or its texture is never freed"]
+    fn switch_target(
+        &mut self,
+        route: Route,
+        target_id: String,
+        explicit: bool,
+    ) -> Option<Arc<RenderImage>> {
+        let mut retired = None;
         if self.route != route || self.target_id != target_id {
             self.route = route;
             self.target_id = target_id;
             self.dismissed = false;
-            self.frame = None;
+            retired = self.picture.clear();
             self.frame_size = (0, 0);
             self.frame_bytes = 0;
             self.backend = None;
             self.problem = None;
         }
         self.explicit = explicit;
+        retired
     }
 }
 
@@ -158,12 +168,13 @@ impl SheprdWindow {
             .0
             .entry(pane_id.to_owned())
             .or_insert_with(|| DisplayWatch::new(route.clone(), target_id.clone(), explicit));
-        watch.switch_target(route, target_id, explicit);
+        let retired = watch.switch_target(route, target_id, explicit);
         watch.open = true;
         watch.dismissed = false;
         if watch.mode == StreamMode::Paused {
             watch.mode = watch.resume_mode;
         }
+        picture::release(retired, cx);
         self.ensure_display_lease_timer(pane_id, cx);
         cx.notify();
     }
@@ -295,7 +306,9 @@ impl SheprdWindow {
                         .0
                         .get_mut(&chat.target.pane_id)
                     {
-                        w.switch_target(effective_route.clone(), picked.id.clone(), false);
+                        let retired =
+                            w.switch_target(effective_route.clone(), picked.id.clone(), false);
+                        picture::release(retired, cx);
                     }
                 }
                 picked
@@ -464,7 +477,7 @@ impl SheprdWindow {
                 watch.open,
                 watch.tall,
                 watch.mode,
-                watch.frame.clone(),
+                watch.picture.current(),
                 watch.frame_size,
                 watch.frame_bytes,
                 watch.backend.clone(),
@@ -512,11 +525,12 @@ impl SheprdWindow {
                             .0
                             .get_mut(&pane_id)
                         {
-                            watch.frame = frame.clone();
+                            let retired = watch.picture.show(streamed.image.clone());
                             watch.frame_size = frame_size;
                             watch.frame_bytes = frame_bytes;
                             watch.backend = backend.clone();
                             watch.problem = None;
+                            picture::release(retired, cx);
                         }
                     }
                 }
