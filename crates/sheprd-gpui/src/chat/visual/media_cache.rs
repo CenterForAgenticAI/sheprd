@@ -172,6 +172,7 @@ pub(crate) fn lookup_cached(
         return decode_bytes(bytes, image_format(kind), true).map(Output::Image);
     }
     Ok(Output::LazyMediaMiss {
+        kind,
         media_id: media_id.to_owned(),
     })
 }

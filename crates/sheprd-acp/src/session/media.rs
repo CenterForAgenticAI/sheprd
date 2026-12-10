@@ -19,9 +19,14 @@ use super::{ConnId, MAX_ENTRIES, Session, Update};
 const MAX_INDEX_BYTES: usize = 32 * 1024 * 1024;
 /// Most distinct images kept in the in-memory media lookup cache.
 const MAX_INDEX_ITEMS: usize = 256;
-/// Most live or disk `media_id -> EntryId` hints remembered so evicted images
-/// can still be fetched by exact entry ID without scanning the transcript.
-const MAX_ENTRY_LOCATIONS: usize = 1024;
+/// Most live `media_id -> EntryId` hints remembered so evicted images in the
+/// live transcript can always be fetched by exact entry ID without scanning.
+/// Exceeds `MAX_ENTRIES` (2,000) so even an all-image transcript never evicts
+/// a still-live image location.
+const MAX_LIVE_LOCATIONS: usize = 8192;
+/// Most disk-sourced `media_id -> EntryId` hints remembered so evicted
+/// historical images can still be fetched directly by byte offset.
+const MAX_DISK_LOCATIONS: usize = 4096;
 /// Sliding window for per-connection `Command::LoadMedia` rate limiting.
 const LOAD_MEDIA_WINDOW: Duration = Duration::from_secs(1);
 /// Most `Command::LoadMedia` requests answered per connection per window.
@@ -70,23 +75,47 @@ pub(crate) struct MediaIndex {
     disk_order: VecDeque<String>,
     entries: HashMap<String, Image>,
     live_entries: HashMap<String, EntryId>,
-    live_order: VecDeque<String>,
     order: VecDeque<String>,
 }
 
 impl MediaIndex {
+    /// Whether `media_id` is already tracked in `live_entries` or there is
+    /// room to record a new live location without evicting any existing live ID.
+    fn can_track_live(&self, media_id: &str) -> bool {
+        self.live_entries.contains_key(media_id) || self.live_entries.len() < MAX_LIVE_LOCATIONS
+    }
+
     /// Indexes `image` (when it carries valid inline base64) and returns its
-    /// lightweight lazy reference. Returns `None` if the image cannot be
-    /// decoded cleanly as base64 (callers then leave it inline).
-    pub(crate) fn insert_and_strip(&mut self, image: &Image) -> Option<Image> {
+    /// lightweight lazy reference. For live entries (`disk_id.is_none()`),
+    /// leaves the image inline if `live_entries` is already at capacity with
+    /// distinct live IDs so no stripped live image can ever become unreachable.
+    fn index_and_strip(
+        &mut self,
+        image: &Image,
+        entry_id: EntryId,
+        disk_id: Option<EntryId>,
+    ) -> Option<Image> {
         if image.is_lazy() {
+            if let Some(media_id) = image.id.clone() {
+                match disk_id {
+                    Some(disk_id) => self.record_disk(media_id, disk_id),
+                    None => self.record_live(media_id, entry_id),
+                }
+            }
             return Some(image.clone());
         }
         let (id, byte_len) = image.content_meta()?;
+        if disk_id.is_none() && !self.can_track_live(&id) {
+            return None;
+        }
         let mut stored = image.clone();
         stored.id = Some(id.clone());
         stored.byte_len = Some(byte_len);
         self.insert_full(id.clone(), stored);
+        match disk_id {
+            Some(disk_id) => self.record_disk(id.clone(), disk_id),
+            None => self.record_live(id.clone(), entry_id),
+        }
         Image::lazy_ref(image.kind, id, Some(byte_len))
     }
 
@@ -125,6 +154,8 @@ impl MediaIndex {
 
     /// Remembers which live in-memory entry holds `media_id` so it can be
     /// fetched by exact entry ID if evicted from RAM without scanning.
+    /// Never evicts an existing live entry; callers check `can_track_live`
+    /// before stripping new images.
     pub(crate) fn record_live(&mut self, media_id: String, entry_id: EntryId) {
         if !valid_media_id(&media_id) {
             return;
@@ -133,13 +164,40 @@ impl MediaIndex {
             *existing = entry_id;
             return;
         }
-        if self.live_entries.len() >= MAX_ENTRY_LOCATIONS
-            && let Some(oldest) = self.live_order.pop_front()
-        {
-            self.live_entries.remove(&oldest);
+        if self.live_entries.len() < MAX_LIVE_LOCATIONS {
+            self.live_entries.insert(media_id, entry_id);
         }
-        self.live_order.push_back(media_id.clone());
-        self.live_entries.insert(media_id, entry_id);
+    }
+
+    /// Drops live location hints for entries strictly older than `before`
+    /// (called on `Change::Truncate`), promoting them to `disk_entries` when
+    /// `disk_id` returns their saved thread ID so recently truncated images
+    /// remain fetchable from disk.
+    pub(crate) fn prune_live_before(
+        &mut self,
+        before: EntryId,
+        mut disk_id: impl FnMut(EntryId) -> Option<EntryId>,
+    ) {
+        let mut truncated = Vec::new();
+        self.live_entries.retain(|media_id, entry_id| {
+            if *entry_id < before {
+                truncated.push((media_id.clone(), *entry_id));
+                false
+            } else {
+                true
+            }
+        });
+        for (media_id, entry_id) in truncated {
+            if let Some(saved) = disk_id(entry_id) {
+                self.record_disk(media_id, saved);
+            }
+        }
+    }
+
+    /// Clears all live entry hints after a mirror epoch rewrite replaces the
+    /// live transcript with a new entry set.
+    pub(crate) fn clear_live(&mut self) {
+        self.live_entries.clear();
     }
 
     pub(crate) fn live_entry(&self, media_id: &str) -> Option<EntryId> {
@@ -155,7 +213,7 @@ impl MediaIndex {
         if !valid_media_id(&media_id) || self.disk_entries.contains_key(&media_id) {
             return;
         }
-        if self.disk_entries.len() >= MAX_ENTRY_LOCATIONS
+        if self.disk_entries.len() >= MAX_DISK_LOCATIONS
             && let Some(oldest) = self.disk_order.pop_front()
         {
             self.disk_entries.remove(&oldest);
@@ -177,27 +235,15 @@ impl MediaIndex {
         let entry_id = entry.id;
         match &mut entry.kind {
             EntryKind::Image { image, .. } => {
-                if let Some(lazy) = self.insert_and_strip(image) {
-                    if let Some(media_id) = lazy.id.clone() {
-                        match disk_id {
-                            Some(disk_id) => self.record_disk(media_id, disk_id),
-                            None => self.record_live(media_id, entry_id),
-                        }
-                    }
+                if let Some(lazy) = self.index_and_strip(image, entry_id, disk_id) {
                     *image = lazy;
                 }
             }
             EntryKind::Tool(tool) => {
                 for content in &mut tool.content {
                     if let ToolContent::Image { image } = content
-                        && let Some(lazy) = self.insert_and_strip(image)
+                        && let Some(lazy) = self.index_and_strip(image, entry_id, disk_id)
                     {
-                        if let Some(media_id) = lazy.id.clone() {
-                            match disk_id {
-                                Some(disk_id) => self.record_disk(media_id, disk_id),
-                                None => self.record_live(media_id, entry_id),
-                            }
-                        }
                         *image = lazy;
                     }
                 }
@@ -541,5 +587,52 @@ impl<R: FnMut(Update)> Session<R> {
         } else if let (Some(floor), Some(oldest)) = (&mut subscriber.floor, oldest_sent) {
             *floor = (*floor).min(oldest);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine as _;
+    use sheprd_chat_protocol::Author;
+
+    #[test]
+    fn live_location_map_keeps_over_1100_distinct_images_reachable_after_ram_eviction() {
+        let mut transcript = Transcript::new("Claude");
+        let mut expected_ids = Vec::with_capacity(1100);
+        for i in 1u64..=1100 {
+            let bytes = format!("img-{i:04}-payload").into_bytes();
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            let image = Image::new("image/png", b64).expect("valid base64");
+            let (media_id, _) = image.content_meta().expect("content meta");
+            expected_ids.push((EntryId(i), media_id, image.data.clone()));
+            transcript.entries.push(Entry {
+                id: EntryId(i),
+                kind: EntryKind::Image {
+                    author: Author::Agent,
+                    image,
+                    caption: None,
+                },
+            });
+        }
+
+        let mut index = MediaIndex::default();
+        let mut stripped = transcript.clone();
+        index.strip_transcript(&mut stripped);
+
+        // The first image was evicted from the 256-item RAM cache, yet its
+        // live entry location remains tracked and resolves in O(log N).
+        let (first_entry, first_id, first_data) = &expected_ids[0];
+        assert!(index.get(first_id).is_none());
+        assert_eq!(index.live_entry(first_id), Some(*first_entry));
+        let resolved = find_in_entries_by_id(&transcript.entries, *first_entry, first_id)
+            .expect("evicted live image must still resolve via live_entries");
+        assert_eq!(resolved.data, *first_data);
+
+        // Truncating older entries frees their live slots and promotes them to disk hints.
+        index.prune_live_before(EntryId(500), Some);
+        assert!(index.live_entry(first_id).is_none());
+        assert_eq!(index.disk_entry(first_id), Some(*first_entry));
+        assert_eq!(index.live_entry(&expected_ids[600].1), Some(EntryId(601)));
     }
 }

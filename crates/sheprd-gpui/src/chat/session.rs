@@ -8,7 +8,10 @@ use sheprd_chat_protocol::{
     Change, ClientMessage, Command, CommandId, Cursor, EntryId, Image, Rejection, ServerMessage,
     Transcript, VERSION, valid_media_id,
 };
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::{Duration, Instant},
+};
 
 /// Connections a command reaches before it is given up: a program that
 /// drops the connection on a command it cannot read would otherwise get it
@@ -23,6 +26,9 @@ const MAX_ACKS: usize = 64;
 const MAX_IN_FLIGHT_MEDIA: usize = 4;
 /// Bounded queue of received `ServerMessage::Media` replies awaiting view handoff.
 const MAX_RECEIVED_MEDIA: usize = 64;
+/// Backoff before retrying `Command::LoadMedia` after a temporary server
+/// refusal (such as hitting the server's per-second `MediaBudget`).
+const MEDIA_RETRY_BACKOFF: Duration = Duration::from_millis(250);
 
 /// A command sent and not yet acknowledged, resent on a new connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +72,9 @@ pub(crate) struct Session {
     /// Wall-clock timestamp of the most recent live turn update while the
     /// session is working; `None` when idle or not yet synced.
     last_activity_ms: Option<u64>,
+    /// Earliest instant the next `Command::LoadMedia` may be sent after a
+    /// temporary server refusal (e.g. per-second media rate limit).
+    media_backoff_until: Option<Instant>,
     pending: Vec<Pending>,
     /// Received `ServerMessage::Media` replies waiting to be handed to visuals.
     received_media: VecDeque<(String, Option<Image>)>,
@@ -132,6 +141,7 @@ impl Session {
     pub(crate) fn lost(&mut self, error: &Error) {
         self.welcomed = false;
         self.in_flight_media.clear();
+        self.media_backoff_until = None;
         if matches!(self.history_state, HistoryState::Loading(_)) {
             self.history_state = HistoryState::Available;
         }
@@ -191,8 +201,20 @@ impl Session {
     }
 
     /// Starts a deduplicated `Command::LoadMedia` request for `media_id` when
-    /// connected and within the in-flight cap, returning the wire message.
+    /// connected, not in retry backoff, and within the in-flight cap.
     pub(crate) fn request_media(&mut self, media_id: &str) -> Option<ClientMessage> {
+        self.request_media_at(media_id, Instant::now())
+    }
+
+    pub(crate) fn request_media_at(
+        &mut self,
+        media_id: &str,
+        now: Instant,
+    ) -> Option<ClientMessage> {
+        if self.media_backoff_until.is_some_and(|until| now < until) {
+            return None;
+        }
+        self.media_backoff_until = None;
         if !self.welcomed
             || !valid_media_id(media_id)
             || self.in_flight_media.contains_key(media_id)
@@ -521,6 +543,7 @@ impl Session {
             } => {
                 self.in_flight_media
                     .retain(|key, cmd_id| *cmd_id != id && key != &media_id);
+                self.media_backoff_until = None;
                 if self.received_media.len() >= MAX_RECEIVED_MEDIA {
                     self.received_media.pop_front();
                 }
@@ -542,14 +565,23 @@ impl Session {
                     .find_map(|(media_id, cmd_id)| (*cmd_id == id).then(|| media_id.clone()))
                 {
                     self.in_flight_media.remove(&media_id);
-                    if rejected.is_some() {
-                        if self.received_media.len() >= MAX_RECEIVED_MEDIA {
-                            self.received_media.pop_front();
+                    match rejected {
+                        None => return Ok(false),
+                        Some(Rejection::Unsupported | Rejection::GuestOnly) => {
+                            if self.received_media.len() >= MAX_RECEIVED_MEDIA {
+                                self.received_media.pop_front();
+                            }
+                            self.received_media.push_back((media_id, None));
+                            return Ok(true);
                         }
-                        self.received_media.push_back((media_id, None));
-                        return Ok(true);
+                        Some(_) => {
+                            // Temporary refusal (such as the server's per-second
+                            // media rate limit): keep the visual queued and retry
+                            // after a short backoff instead of failing it forever.
+                            self.media_backoff_until = Some(Instant::now() + MEDIA_RETRY_BACKOFF);
+                            return Ok(false);
+                        }
                     }
-                    return Ok(false);
                 }
                 self.pending.retain(|pending| pending.id != id);
                 self.record_ack(id, rejected);

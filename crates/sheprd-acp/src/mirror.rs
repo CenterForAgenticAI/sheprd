@@ -271,6 +271,9 @@ impl Mirror {
     }
 
     fn broadcast_change(&mut self, change: Change) {
+        if let Change::Truncate { before } = &change {
+            self.media.prune_live_before(*before, |_| None);
+        }
         let cursor = self.cursor;
         let has_lazy = self.clients.values().any(|c| c.caps.lazy_media);
         let stripped = (has_lazy && change_has_image(&change)).then(|| {
@@ -316,6 +319,7 @@ impl Mirror {
             // makes every client replace it instead of merging two histories.
             self.cursor = Cursor::new_epoch();
             self.transcript = next;
+            self.media.clear_live();
             self.broadcast_snapshot();
             return;
         };

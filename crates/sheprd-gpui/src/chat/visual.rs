@@ -42,7 +42,7 @@ pub(crate) const MAX_RICH_VISUALS: usize = 128;
 /// Retained formula textures per pane; images keep their own limits.
 pub(crate) const MAX_MATH_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
 /// Most distinct lazy remote media IDs queued for fetch per pane.
-const MAX_PENDING_REMOTE_MEDIA: usize = 256;
+pub(crate) const MAX_PENDING_REMOTE_MEDIA: usize = 256;
 
 pub(crate) type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -194,6 +194,7 @@ pub(crate) enum Output {
     /// Local blob cache missed; the pane must request `media_id` from the chat
     /// program via `Command::LoadMedia`.
     LazyMediaMiss {
+        kind: ImageType,
         media_id: String,
     },
     Thumbnail(thumbnail::Preview),
@@ -424,8 +425,8 @@ pub(crate) struct Visuals {
     /// lookup, remote `LoadMedia` fetches, and decoding.
     visible_images: RefCell<HashSet<VisualId>>,
     /// Lazy media IDs whose local blob cache missed and still need a remote
-    /// `Command::LoadMedia` reply, mapped to the `VisualId`s waiting on them.
-    needs_remote: HashMap<String, Vec<VisualId>>,
+    /// `Command::LoadMedia` reply, mapped to the `(VisualId, ImageType)` waiters.
+    needs_remote: HashMap<String, Vec<(VisualId, ImageType)>>,
 }
 
 impl Visuals {
@@ -485,7 +486,7 @@ impl Visuals {
         let mut on_screen = Vec::new();
         let mut off_screen = Vec::new();
         for (media_id, waiters) in &self.needs_remote {
-            if waiters.iter().any(|id| visible.contains(id)) {
+            if waiters.iter().any(|(id, _)| visible.contains(id)) {
                 on_screen.push(media_id.clone());
             } else {
                 off_screen.push(media_id.clone());
@@ -505,7 +506,7 @@ impl Visuals {
             return false;
         };
         let mut queued = false;
-        for id in waiters {
+        for (id, _) in waiters {
             if let Some(item) = self.items.get_mut(&id) {
                 item.phase = Phase::Queued;
                 item.source = Some(Source::LazyImageData {
@@ -525,7 +526,7 @@ impl Visuals {
             return Vec::new();
         };
         let mut changed = Vec::new();
-        for id in waiters {
+        for (id, _) in waiters {
             if let Some(item) = self.items.get_mut(&id) {
                 item.phase = Phase::Done;
                 item.source = None;
@@ -651,7 +652,7 @@ impl Visuals {
         self.visible.get_mut().retain(|id, _| live.contains(id));
         self.visible_images.get_mut().retain(|id| live.contains(id));
         self.needs_remote.retain(|_, waiters| {
-            waiters.retain(|id| live.contains(id));
+            waiters.retain(|(id, _)| live.contains(id));
             !waiters.is_empty()
         });
         let released = &mut self.released;
@@ -764,6 +765,12 @@ impl Visuals {
         };
         let capacity = capacity.min(MAX_RUNNING.saturating_sub(self.running.len()));
         let visible_images = self.visible_images.borrow();
+        let remote_full = self.needs_remote.len() >= MAX_PENDING_REMOTE_MEDIA;
+        let can_displace_offscreen = remote_full
+            && self
+                .needs_remote
+                .values()
+                .any(|waiters| waiters.iter().all(|(wid, _)| !visible_images.contains(wid)));
         let mut jobs = Vec::new();
         for on_screen in [true, false] {
             for (id, item) in &mut self.items {
@@ -772,6 +779,13 @@ impl Visuals {
                 }
                 let is_on_screen = visible.contains_key(id) || visible_images.contains(id);
                 if is_on_screen != on_screen || !matches!(item.phase, Phase::Queued) {
+                    continue;
+                }
+                if remote_full
+                    && let Some(Source::LazyImage { ref media_id, .. }) = item.source
+                    && !self.needs_remote.contains_key(media_id)
+                    && !(is_on_screen && can_displace_offscreen)
+                {
                     continue;
                 }
                 let work = match item.source.take() {
@@ -863,18 +877,46 @@ impl Visuals {
             }
         }
         item.phase = Phase::Done;
-        if let Ok(Output::LazyMediaMiss { media_id, .. }) = drawn {
+        if let Ok(Output::LazyMediaMiss { kind, media_id }) = drawn {
             if self.needs_remote.contains_key(&media_id)
                 || self.needs_remote.len() < MAX_PENDING_REMOTE_MEDIA
             {
                 let waiters = self.needs_remote.entry(media_id).or_default();
-                if !waiters.contains(&id) {
-                    waiters.push(id);
+                if !waiters.iter().any(|(wid, _)| *wid == id) {
+                    waiters.push((id, kind));
                 }
-            } else {
-                item.shown = Some(Err(Error::MediaUnavailable));
-                return true;
+                return false;
             }
+            let victim = self.visible_images.borrow().contains(&id).then(|| {
+                let visible = self.visible_images.borrow();
+                self.needs_remote
+                    .iter()
+                    .find(|(_, waiters)| waiters.iter().all(|(wid, _)| !visible.contains(wid)))
+                    .map(|(key, _)| key.clone())
+            });
+            if let Some(Some(victim)) = victim {
+                // Release `item` before touching other entries in `self.items`.
+                if let Some(evicted) = self.needs_remote.remove(&victim) {
+                    for (evicted_id, evicted_kind) in evicted {
+                        if let Some(evicted_item) = self.items.get_mut(&evicted_id) {
+                            evicted_item.phase = Phase::Queued;
+                            evicted_item.source = Some(Source::LazyImage {
+                                kind: evicted_kind,
+                                media_id: victim.clone(),
+                            });
+                        }
+                    }
+                }
+                self.needs_remote
+                    .entry(media_id)
+                    .or_default()
+                    .push((id, kind));
+                return false;
+            }
+            // Remote fetch queue is full: re-queue for retry once space opens
+            // instead of permanently marking an available picture unavailable.
+            item.phase = Phase::Queued;
+            item.source = Some(Source::LazyImage { kind, media_id });
             return false;
         }
         if item.kind == Kind::Thumbnail {

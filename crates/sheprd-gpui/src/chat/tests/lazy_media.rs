@@ -334,3 +334,156 @@ fn session_ignores_out_of_window_replace_on_slim_tail_snapshot() {
     assert!(!changed);
     assert_eq!(session.since(), Some(cursor(1, 11)));
 }
+
+#[test]
+fn temporary_load_media_refusal_backs_off_and_retries_while_unsupported_fails() {
+    use sheprd_chat_protocol::Rejection;
+    use std::time::{Duration, Instant};
+
+    let mut session = Session::default();
+    session.begin();
+    session.receive(welcome()).unwrap();
+    let media_id = "a".repeat(64);
+    let now = Instant::now();
+
+    let ClientMessage::Command {
+        id: cmd1,
+        command: Command::LoadMedia { .. },
+    } = session.request_media_at(&media_id, now).unwrap()
+    else {
+        panic!("expected LoadMedia");
+    };
+
+    // Temporary refusal (e.g. server per-second MediaBudget): must NOT emit a
+    // permanent `(media_id, None)` failure, and must back off briefly before retry.
+    assert!(
+        !session
+            .receive(ServerMessage::Ack {
+                id: cmd1,
+                rejected: Some(Rejection::Other),
+            })
+            .unwrap()
+    );
+    assert!(session.take_received_media().is_empty());
+    assert!(
+        session
+            .request_media_at(&media_id, Instant::now())
+            .is_none()
+    );
+
+    // After backoff elapses, the same media_id can be retried cleanly.
+    let later = Instant::now() + Duration::from_millis(400);
+    let ClientMessage::Command {
+        id: cmd2,
+        command: Command::LoadMedia { .. },
+    } = session.request_media_at(&media_id, later).unwrap()
+    else {
+        panic!("expected retried LoadMedia");
+    };
+
+    // Permanent refusal (Unsupported) emits `(media_id, None)` so the visual fails cleanly.
+    assert!(
+        session
+            .receive(ServerMessage::Ack {
+                id: cmd2,
+                rejected: Some(Rejection::Unsupported),
+            })
+            .unwrap()
+    );
+    assert_eq!(session.take_received_media(), vec![(media_id, None)]);
+}
+
+#[test]
+fn busy_remote_media_queue_defers_excess_pictures_instead_of_failing_them() {
+    use crate::chat::visual::{MAX_PENDING_REMOTE_MEDIA, Output, Visuals};
+    use sheprd_chat_protocol::ImageType;
+
+    let style = MathStyle::of(&Theme::default(), &Config::default().terminal);
+    let mut visuals = Visuals::default();
+    let mut ids = Vec::with_capacity(MAX_PENDING_REMOTE_MEDIA + 2);
+    for i in 0..MAX_PENDING_REMOTE_MEDIA + 2 {
+        let media_id = format!("{i:064x}");
+        let lazy = Image::lazy_ref(ImageType::Png, media_id.clone(), Some(64)).unwrap();
+        let vis = visuals.want_image(&lazy);
+        ids.push((media_id, vis));
+    }
+
+    // Fill `needs_remote` to capacity by completing cache misses. Any extra
+    // in-flight lookups finishing once capacity is reached must re-queue instead
+    // of failing with `Error::MediaUnavailable`.
+    while visuals.pending_remote_media().len() < MAX_PENDING_REMOTE_MEDIA {
+        let jobs = visuals.jobs(&style);
+        assert!(!jobs.is_empty());
+        for job in jobs {
+            let (media_id, _) = ids
+                .iter()
+                .find(|(_, vis)| *vis == job.id)
+                .expect("known visual")
+                .clone();
+            let changed = visuals.finish(
+                job.id,
+                job.ticket,
+                Ok(Output::LazyMediaMiss {
+                    kind: ImageType::Png,
+                    media_id,
+                }),
+            );
+            assert!(!changed);
+        }
+    }
+    assert_eq!(
+        visuals.pending_remote_media().len(),
+        MAX_PENDING_REMOTE_MEDIA
+    );
+
+    // Every remaining off-screen visual stays Pending (never MediaUnavailable)
+    // and `jobs()` does not busy-spin while `needs_remote` is full.
+    for (_, vis) in &ids {
+        assert!(matches!(visuals.shown(*vis), Shown::Pending));
+    }
+    assert!(
+        visuals.jobs(&style).is_empty(),
+        "off-screen lookups must wait while remote queue is full"
+    );
+
+    // Pick a deferred visual (not yet in `needs_remote`), mark it on-screen,
+    // and verify it runs and displaces an off-screen entry.
+    let pending_set: std::collections::HashSet<String> =
+        visuals.pending_remote_media().into_iter().collect();
+    let (visible_media, visible_vis) = ids
+        .iter()
+        .find(|(media_id, _)| !pending_set.contains(media_id))
+        .expect("at least one deferred visual")
+        .clone();
+    visuals.mark_image_visible(visible_vis);
+    let visible_jobs = visuals.jobs(&style);
+    assert_eq!(visible_jobs.len(), 1);
+    assert_eq!(visible_jobs[0].id, visible_vis);
+    assert!(!visuals.finish(
+        visible_jobs[0].id,
+        visible_jobs[0].ticket,
+        Ok(Output::LazyMediaMiss {
+            kind: ImageType::Png,
+            media_id: visible_media.clone(),
+        }),
+    ));
+    let pending = visuals.pending_remote_media();
+    assert_eq!(pending.len(), MAX_PENDING_REMOTE_MEDIA);
+    assert_eq!(pending[0], visible_media);
+
+    // Delivering one remote image frees a slot and lets the deferred visuals run.
+    let (png, _, _) = png_image(2, 2, [9, 8, 7, 255]);
+    assert!(visuals.deliver_remote_media(&visible_media, png));
+    assert_eq!(
+        visuals.pending_remote_media().len(),
+        MAX_PENDING_REMOTE_MEDIA - 1
+    );
+    let resumed_jobs = visuals.jobs(&style);
+    assert!(
+        resumed_jobs.len() >= 2,
+        "delivering one image must wake both its decode job and deferred lookups"
+    );
+    for (_, vis) in &ids {
+        assert!(!matches!(visuals.shown(*vis), Shown::Failed(_)));
+    }
+}

@@ -685,6 +685,9 @@ impl<R: FnMut(Update)> Session<R> {
         }
         if let Change::Truncate { before } = &change {
             self.projector.forget_before(*before);
+            let keep = self.keep.as_ref();
+            self.media
+                .prune_live_before(*before, |entry_id| keep.map(|k| k.saved_id(entry_id)));
         }
         if let Some(checkpoint) = &mut self.checkpoint {
             checkpoint.changed(&change);
