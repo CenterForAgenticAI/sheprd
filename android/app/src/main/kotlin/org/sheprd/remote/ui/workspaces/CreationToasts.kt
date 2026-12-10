@@ -96,8 +96,9 @@ private fun CreationToast(
             title = item.name,
             lead = ToastLead.Glyph(Icons.Rounded.Warning, Tokens.Status.blocked.current),
             detail = "Not created: ${outcome.message}",
-            actionLabel = "Retry",
-            onAction = { onRetry(item) },
+            detailMaxLines = 4,
+            actionLabel = if (outcome.retryable) "Retry" else null,
+            onAction = if (outcome.retryable) ({ onRetry(item) }) else null,
             onClick = { onDismiss(item) },
         )
     }

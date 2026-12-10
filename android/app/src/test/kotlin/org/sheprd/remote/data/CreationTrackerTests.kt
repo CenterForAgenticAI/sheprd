@@ -85,9 +85,13 @@ class CreationTrackerTests {
     }
 
     @Test
-    fun `unanswered checks wait, then give up`() = runTest {
+    fun `unanswered checks keep following the same job`() = runTest {
         val statuses = ArrayDeque<() -> CreationStatus>(
-            listOf({ error("offline") }, { error("offline") }),
+            listOf(
+                { error("offline") },
+                { error("offline") },
+                { CreationStatus("done", created = Created(pane = "p1")) },
+            ),
         )
         val tracker = tracker(statuses = statuses)
         tracker.start("mac", request, origin = "x")
@@ -95,8 +99,45 @@ class CreationTrackerTests {
         val waiting = tracker.items.value.single()
         assertTrue(waiting.waiting)
         assertEquals("Waiting for the computer", CreationTracker.describe(waiting))
-        advanceTimeBy(500L)
-        assertTrue(tracker.items.value.single().outcome is CreationOutcome.Failed)
+        // Past maxMisses it checks less often, but never gives the job up.
+        advanceTimeBy(1_000L)
+        assertEquals(null, tracker.items.value.single().outcome)
+        advanceTimeBy(5_001L)
+        val item = tracker.items.value.single()
+        assertFalse(item.waiting)
+        assertTrue(item.outcome is CreationOutcome.Ready)
+    }
+
+    @Test
+    fun `a job the computer lost cannot be retried`() = runTest {
+        var starts = 0
+        val statuses = ArrayDeque<() -> CreationStatus>(
+            listOf({ throw RemoteStatusException(404, "gone") }),
+        )
+        val tracker = tracker(accept = { starts += 1; CreationAccepted("c1", "checking_out") }, statuses = statuses)
+        tracker.start("mac", request, origin = "x")
+        advanceTimeBy(501L)
+        val item = tracker.items.value.single()
+        assertFalse((item.outcome as CreationOutcome.Failed).retryable)
+        tracker.retry(item.id, "x")
+        runCurrent()
+        assertEquals(1, starts)
+        assertEquals(item, tracker.items.value.single())
+    }
+
+    @Test
+    fun `retry asks again after a confirmed failure`() = runTest {
+        var starts = 0
+        val statuses = ArrayDeque<() -> CreationStatus>(
+            listOf({ CreationStatus("failed", error = "busy") }),
+        )
+        val tracker = tracker(accept = { starts += 1; CreationAccepted("c$starts", "checking_out") }, statuses = statuses)
+        tracker.start("mac", request, origin = "x")
+        advanceTimeBy(501L)
+        tracker.retry(tracker.items.value.single().id, "x")
+        runCurrent()
+        assertEquals(2, starts)
+        assertEquals(null, tracker.items.value.single().outcome)
     }
 
     @Test

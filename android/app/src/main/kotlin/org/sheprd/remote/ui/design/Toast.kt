@@ -51,6 +51,8 @@ fun Toast(
     lead: ToastLead,
     modifier: Modifier = Modifier,
     detail: String? = null,
+    /** Lines the detail may wrap to, such as a whole failure reason. */
+    detailMaxLines: Int = 1,
     /** How far the work is, 0 to 1: a thin bar under the detail. */
     progress: Float? = null,
     actionLabel: String? = null,
@@ -76,7 +78,7 @@ fun Toast(
                         detail,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = detailMaxLines,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -94,7 +96,8 @@ fun Toast(
             }
         }
     }
-    val shape = RoundedCornerShape(50)
+    // A capsule at one line; a wrapped detail keeps the same corners.
+    val shape = RoundedCornerShape(Tokens.Size.tapTargetAndroid / 2 + Tokens.Space.s)
     val surfaceModifier = modifier
         .fillMaxWidth()
         .semantics { liveRegion = LiveRegionMode.Polite }

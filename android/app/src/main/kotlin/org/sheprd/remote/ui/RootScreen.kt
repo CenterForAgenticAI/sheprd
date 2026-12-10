@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -528,9 +529,6 @@ fun RootScreen(
                                     onAdd = if (state.hasComputers) ({ nav.newWorkspaceTarget = null to null }) else null,
                                     modifier = Modifier.align(Alignment.BottomCenter),
                                 )
-                                Creations(
-                                    Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottomInset + Tokens.Space.m),
-                                )
                             }
                         } else {
                             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) { TabRoot(layer.tab) }
@@ -542,6 +540,16 @@ fun RootScreen(
                     }
                 }
             }
+            // Above the whole stack, so a creation stays in view on any screen:
+            // over the tab bar at a tab's root, else under the top bar, clear of
+            // a chat's composer.
+            Creations(
+                if (tabBarShown) {
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = chrome.bottomInset + Tokens.Space.m)
+                } else {
+                    Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = CreationToastTopOffset)
+                },
+            )
         }
         // A passing note shows unless a guide holds the top.
         agentBanner?.takeIf { agentGuide == null }?.let { banner ->
@@ -615,6 +623,9 @@ fun RootScreen(
         }
     }
 }
+
+/** Room left for a pushed screen's top bar above the creation toasts. */
+private val CreationToastTopOffset = 64.dp
 
 /** One layer of a push stack: a tab's root, a pushed screen, or the split layout's empty pane. */
 private sealed class StackLayer {

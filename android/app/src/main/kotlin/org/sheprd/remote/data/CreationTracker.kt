@@ -42,7 +42,12 @@ sealed interface CreationOutcome {
     /** Made, but the person moved on meanwhile: it waits for a tap. */
     data class Ready(val created: Created) : CreationOutcome
 
-    data class Failed(val message: String) : CreationOutcome
+    /**
+     * Not made. [retryable] only when the computer said it failed: when it
+     * lost track of the job, the workspace may exist, and asking again
+     * would collide with it.
+     */
+    data class Failed(val message: String, val retryable: Boolean = true) : CreationOutcome
 }
 
 /** Starts background creations and follows each until it is made or fails. */
@@ -51,7 +56,10 @@ class CreationTracker(
     private val begin: suspend (device: String, request: NewWorkspaceRequest) -> CreationAccepted,
     private val poll: suspend (device: String, remote: String) -> CreationStatus,
     private val pollMs: Long = 500L,
+    /** Unanswered checks in a row before checking less often. */
     private val maxMisses: Int = 120,
+    /** How often a job is checked once the computer stopped answering. */
+    private val slowPollMs: Long = 5_000L,
     private val readyForMs: Long = 30_000L,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
@@ -87,9 +95,10 @@ class CreationTracker(
         return true
     }
 
-    /** Tries a failed one again, from [origin]. */
+    /** Tries a failed one again, from [origin], when the computer confirmed it failed. */
     fun retry(id: Long, origin: String) {
         val item = _items.value.firstOrNull { it.id == id } ?: return
+        if ((item.outcome as? CreationOutcome.Failed)?.retryable != true) return
         dismiss(id)
         scope.launch {
             val failure = try {
@@ -127,14 +136,20 @@ class CreationTracker(
         while (true) {
             val item = _items.value.firstOrNull { it.id == id } ?: return
             if (item.outcome != null) return
-            delay(pollMs)
+            // The job keeps running on the computer while the link is down,
+            // so it is followed until the computer answers again.
+            delay(if (misses >= maxMisses) slowPollMs else pollMs)
             val status = try {
                 poll(item.device, item.remote).also { misses = 0 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RemoteStatusException) {
                 if (e.statusCode == 404) {
-                    fail(id, "The computer lost track of this workspace, perhaps by restarting. Look for it in Workspaces.")
+                    fail(
+                        id,
+                        "The computer lost track of this workspace, perhaps by restarting. Look for it in Workspaces.",
+                        retryable = false,
+                    )
                     return
                 }
                 null
@@ -143,12 +158,7 @@ class CreationTracker(
             }
             if (status == null) {
                 misses += 1
-                val lost = misses >= maxMisses
                 update(id) { it.copy(waiting = true) }
-                if (lost) {
-                    fail(id, "The computer stopped answering. Look for the workspace in Workspaces once it is back.")
-                    return
-                }
                 continue
             }
             val created = status.created
@@ -167,7 +177,8 @@ class CreationTracker(
         }
     }
 
-    private fun fail(id: Long, message: String) = update(id) { it.copy(outcome = CreationOutcome.Failed(message)) }
+    private fun fail(id: Long, message: String, retryable: Boolean = true) =
+        update(id) { it.copy(outcome = CreationOutcome.Failed(message, retryable)) }
 
     private fun update(id: Long, change: (PendingCreation) -> PendingCreation) {
         _items.update { list -> list.map { if (it.id == id) change(it) else it } }
