@@ -107,7 +107,7 @@ fn the_ghost_only_extends_a_typed_prefix() {
 
 fn type_target(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, text: &str) {
     cx.update(|_, cx| {
-        let target = view.read(cx).menu.device_setup.as_ref().unwrap().fields[0].clone();
+        let target = view.read(cx).menu.add.device_setup.as_ref().unwrap().fields[0].clone();
         target.update(cx, |field, cx| field.set_text_selected(text, cx));
     });
     cx.run_until_parked();
@@ -116,7 +116,7 @@ fn type_target(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, text: &s
 fn rows(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> (Vec<String>, Option<usize>) {
     cx.update(|_, cx| {
         let view = view.read(cx);
-        let setup = view.menu.device_setup.as_ref().unwrap();
+        let setup = view.menu.add.device_setup.as_ref().unwrap();
         let text = setup.fields[0].read(cx).text().to_owned();
         let completion = view.device_completion(setup, &text);
         (completion.fills, completion.highlight)
@@ -125,7 +125,7 @@ fn rows(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> (Vec<String>
 
 fn focused_field(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Option<usize> {
     cx.update(|window, cx| {
-        let setup = view.read(cx).menu.device_setup.as_ref().unwrap();
+        let setup = view.read(cx).menu.add.device_setup.as_ref().unwrap();
         setup
             .fields
             .iter()
@@ -189,7 +189,7 @@ fn arrows_choose_a_row_and_enter_fills_it(cx: &mut gpui::TestAppContext) {
         )
     );
     cx.update(|_, cx| {
-        let setup = view.read(cx).menu.device_setup.as_ref().unwrap();
+        let setup = view.read(cx).menu.add.device_setup.as_ref().unwrap();
         assert!(matches!(
             setup.step,
             crate::menu::devices::add_device::Step::Form
@@ -292,6 +292,7 @@ fn an_arrow_choice_follows_its_device_as_rows_arrive(cx: &mut gpui::TestAppConte
         view.update(cx, |view, _| {
             let discovery = view
                 .menu
+                .add
                 .device_setup
                 .as_mut()
                 .and_then(|setup| setup.discovery.as_mut())
@@ -327,6 +328,7 @@ fn an_arrow_choice_survives_another_source_changing_its_target(cx: &mut gpui::Te
         view.update(cx, |view, _| {
             let discovery = view
                 .menu
+                .add
                 .device_setup
                 .as_mut()
                 .and_then(|setup| setup.discovery.as_mut())

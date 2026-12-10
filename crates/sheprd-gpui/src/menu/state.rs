@@ -60,7 +60,9 @@ pub(crate) struct MenuState {
     /// Written by the menu's layout, read when presenting Windows/Linux pages.
     #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
     pub(crate) cover: std::rc::Rc<std::cell::Cell<Cover>>,
-    pub(super) device_setup: Option<super::devices::Setup>,
+    /// Add Device, drawn in its own window. Other menus leave it alone, so
+    /// the main window stays usable while a device is being added.
+    pub(super) add: super::devices::AddDevice,
     /// The provider whose Settings tab Add Device last asked for. Unit tests
     /// record it rather than open a Settings window, which reads the disk.
     #[cfg(all(test, feature = "cloud"))]
@@ -68,9 +70,6 @@ pub(crate) struct MenuState {
     /// Whether Add provider asked for Settings > Cloud devices itself.
     #[cfg(all(test, feature = "cloud"))]
     pub(super) cloud_settings_opened: bool,
-    pub(super) wsl_setup: Option<super::devices::WslSetup>,
-    /// Add Device's Nearby Sheprd, scanning while it lives.
-    pub(super) nearby_setup: Option<super::devices::NearbySetup>,
     /// The saved distribution the removal confirmation names.
     pub(super) wsl_remove: Option<String>,
     pub(super) session_edit: Option<super::sessions::Edit>,
@@ -112,8 +111,6 @@ pub(crate) struct MenuState {
     #[cfg(feature = "cloud")]
     pub(super) cloud_destroy:
         Option<crate::cloud::batch::Pending<Vec<crate::cloud::batch::Target>>>,
-    #[cfg(feature = "coder")]
-    pub(super) coder: Option<super::devices::coder::Wizard>,
     /// The device the revoke question is about.
     pub(crate) remote_revoke: Option<crate::remote::Revoke>,
     /// A phone's request for another machine, waiting for the user.
@@ -404,13 +401,11 @@ impl MenuState {
             appear: Default::default(),
             #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
             cover: Default::default(),
-            device_setup: None,
+            add: super::devices::AddDevice::new(cx),
             #[cfg(all(test, feature = "cloud"))]
             settings_opened: None,
             #[cfg(all(test, feature = "cloud"))]
             cloud_settings_opened: false,
-            wsl_setup: None,
-            nearby_setup: None,
             wsl_remove: None,
             session_edit: None,
             hosted_picker: false,
@@ -429,8 +424,6 @@ impl MenuState {
             cloud_create: None,
             #[cfg(feature = "cloud")]
             cloud_destroy: None,
-            #[cfg(feature = "coder")]
-            coder: None,
             remote_revoke: None,
             remote_host_ask: None,
             remote_share: None,
@@ -520,9 +513,6 @@ impl MenuState {
         self.application = None;
         #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         self.cover.set(Cover::Unknown);
-        self.device_setup = None;
-        self.wsl_setup = None;
-        self.nearby_setup = None;
         self.wsl_remove = None;
         self.session_edit = None;
         self.hosted_picker = false;
@@ -537,10 +527,6 @@ impl MenuState {
         {
             self.cloud_create = None;
             self.cloud_destroy = None;
-        }
-        #[cfg(feature = "coder")]
-        {
-            self.coder = None;
         }
         self.remote_revoke = None;
         self.remote_host_ask = None;
