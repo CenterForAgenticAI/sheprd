@@ -159,6 +159,17 @@ sheprd lock hooks install claude|codex|opencode
     sets its name. --focus switches the window to the new space. Waits until
     the first terminal starts and prints host, workspace ID, backend, label,
     folder, and pane ID (pass that pane to `sheprd chat new --pane ID`).
+sheprd space list
+    Every space Sheprd keeps on the caller's host, Git checkout or not:
+    one line each with ID, label, and folder, `own` after the caller's.
+sheprd space close ID... [--force] [--dry-run]
+    Close other spaces Sheprd keeps on the caller's host (Herdr 2, tmux,
+    and worktree spaces; IDs from `sheprd space list`), as each one's
+    menu Close does: their tabs close and their terminals end. Never the
+    caller's own space; one with an agent working or waiting on you only
+    with --force. --dry-run prints what would close. One line per ID: ID,
+    outcome, label. Exits 1 when any stays open. Herdr 1 workspaces close
+    with `herdr workspace close`.
 sheprd space closed [list] [--repo PATH] [--gone] [--merged]
     The closed spaces the window's hosts keep: the dotted Spaces rows of
     folders whose last tab closed, kept so they can reopen. One line each:
