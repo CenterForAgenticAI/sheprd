@@ -58,13 +58,12 @@ internal fun computerLine(machine: MachineState): String {
     }
 }
 
-/** The [limit] accounts closest to their plan's limit, an account on several computers counted once. */
-internal fun tightestAccounts(snapshots: List<ProviderUsage>, nowMs: Long, limit: Int = 2): List<ProviderReading> =
+/** Every account with a plan limit, the closest to running out first, an account on several computers counted once. */
+internal fun tightestAccounts(snapshots: List<ProviderUsage>, nowMs: Long): List<ProviderReading> =
     ProviderAccounts.merge(snapshots)
         .map { it.reading }
         .filter { it.tightestWindow != null }
         .sortedByDescending { it.urgency(nowMs) }
-        .take(limit)
 
 /** GitHub's login rules, with the suffix of a managed account. */
 private val gitHubLogin = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:_[A-Za-z0-9]+)?")
