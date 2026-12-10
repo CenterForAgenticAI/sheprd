@@ -12,8 +12,10 @@ use image::{ImageFormat, ImageReader, ImageResult, Limits};
 use sheprd_control_protocol::protocol::lend::MAX_FRAME_WIDTH;
 use std::{io::Cursor, sync::Arc};
 
-/// The most memory a frame may decode to. Frames are scaled by width alone, so
-/// the largest is the widest one asked for of the tallest screen there is.
+/// The most memory a frame may take at four bytes a pixel. Frames are scaled by
+/// width alone, so the largest is the widest one asked for of the tallest
+/// screen there is. The limits on its sides keep any frame within this, also
+/// one that is smaller before its pixels are expanded, such as a gray one.
 const MAX_DECODED_BYTES: u64 = MAX_FRAME_WIDTH as u64 * MAX_DISPLAY_SIDE as u64 * 4;
 
 /// Decodes a frame so it paints as soon as it is shown. Slow: run it on a
@@ -22,7 +24,7 @@ const MAX_DECODED_BYTES: u64 = MAX_FRAME_WIDTH as u64 * MAX_DISPLAY_SIDE as u64 
 /// are allocated.
 pub(crate) fn decode(bytes: &[u8], format: ImageFormat) -> ImageResult<Arc<RenderImage>> {
     let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_DISPLAY_SIDE.into());
+    limits.max_image_width = Some(MAX_FRAME_WIDTH);
     limits.max_image_height = Some(MAX_DISPLAY_SIDE.into());
     limits.max_alloc = Some(MAX_DECODED_BYTES);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);

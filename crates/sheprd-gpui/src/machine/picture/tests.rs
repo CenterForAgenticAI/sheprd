@@ -35,23 +35,29 @@ fn decodes_to_the_byte_order_gpui_uploads() {
 /// A few bytes can claim any size, so the claim is checked before decoding.
 #[test]
 fn a_frame_claiming_a_huge_size_is_refused() {
-    let mut claimed = jpeg(200);
-    let sof = claimed
-        .windows(2)
-        .position(|pair| pair == [0xff, 0xc0])
-        .expect("SOF0 marker");
-    for (width, height) in [
-        (60_000u16, 60_000u16),
-        (8_192, 8_192),
-        (8_193, 1),
-        (1, 8_193),
-    ] {
-        claimed[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
-        claimed[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
-        assert!(matches!(
-            decode(&claimed, ImageFormat::Jpeg),
-            Err(image::ImageError::Limits(_))
-        ));
+    // A gray one takes a quarter of the memory until its pixels are expanded.
+    let mut gray = Vec::new();
+    JpegEncoder::new_with_quality(&mut gray, 90)
+        .encode_image(&image::GrayImage::new(16, 32))
+        .expect("encode a frame");
+    for mut claimed in [jpeg(200), gray] {
+        let sof = claimed
+            .windows(2)
+            .position(|pair| pair == [0xff, 0xc0])
+            .expect("SOF0 marker");
+        for (width, height) in [
+            (60_000u16, 60_000u16),
+            (8_192, 8_192),
+            (3_841, 1),
+            (1, 8_193),
+        ] {
+            claimed[sof + 5..sof + 7].copy_from_slice(&height.to_be_bytes());
+            claimed[sof + 7..sof + 9].copy_from_slice(&width.to_be_bytes());
+            assert!(matches!(
+                decode(&claimed, ImageFormat::Jpeg),
+                Err(image::ImageError::Limits(_))
+            ));
+        }
     }
 }
 
