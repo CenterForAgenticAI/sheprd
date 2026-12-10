@@ -92,6 +92,7 @@ import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
 import org.sheprd.remote.ui.components.shouldShowOfferCard
 import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.design.EdgeIndexStrip
 
 @Serializable
 private sealed class AgentFilterScope {
@@ -426,6 +427,15 @@ fun HomeScreen(
             return
         }
 
+        // The list's items above its sections, which the edge index counts past.
+        val showFilterChips = state.demoMode || unreadCount > 0 || hasActiveFilter || state.machines.size > 1
+        val showFleetOffer = query.isEmpty() && state.fleetStatus.shouldShowOfferCard(state.demoMode)
+        val showNearby = nearbyComputers.any { it.pairing }
+        val leadingItems = listOf(showFilterChips, showFleetOffer, showNearby).count { it }
+        val index = remember(sections, collapsedSections, leadingItems) {
+            HomeIndex(sections, { "${settings.agentSort.name}/${it.id}" in collapsedSections }, leadingItems)
+        }
+
         val pullState = rememberPullToRefreshState()
 
         PullToRefreshBox(
@@ -452,7 +462,6 @@ fun HomeScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
             ) {
                 // Scrollable filter bar (Demo / Unread / Active scope / Hosts)
-                val showFilterChips = state.demoMode || unreadCount > 0 || hasActiveFilter || state.machines.size > 1
                 if (showFilterChips) {
                     item(key = "home-filters", contentType = "filter_bar") {
                         LazyRow(
@@ -515,7 +524,7 @@ fun HomeScreen(
                     }
                 }
 
-                if (query.isEmpty() && state.fleetStatus.shouldShowOfferCard(state.demoMode)) {
+                if (showFleetOffer) {
                     item(key = "home-fleet-offer", contentType = "fleet_offer") {
                         FleetOfferCard(
                             status = state.fleetStatus,
@@ -528,7 +537,7 @@ fun HomeScreen(
                     }
                 }
 
-                if (nearbyComputers.any { it.pairing }) {
+                if (showNearby) {
                     item(key = "nearby-banner", contentType = "banner") {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -585,7 +594,7 @@ fun HomeScreen(
                     sections.forEachIndexed { sectionIndex, section ->
                         val sectionKey = "${settings.agentSort.name}/${section.id}"
                         val isFolded = sectionKey in collapsedSections
-                        item(key = "header:${section.id}", contentType = "section_header") {
+                        item(key = sectionHeaderKey(section), contentType = "section_header") {
                             AgentSectionHeader(
                                 section = section,
                                 folded = isFolded,
@@ -696,6 +705,16 @@ fun HomeScreen(
                     }
                 }
                 item(key = "home-spacer", contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
+            }
+            if (index.isUseful) {
+                EdgeIndexStrip(
+                    parts = index.parts,
+                    label = index::labelOf,
+                    onJump = { target -> index.itemOf(target)?.let { item -> scope.launch { listState.scrollToItem(item) } } },
+                    haptics = settings.haptics,
+                    // Ends above the scroll-to-top button.
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(top = 8.dp, bottom = 76.dp),
+                )
             }
             ScrollToTopFab(
                 listState = listState,

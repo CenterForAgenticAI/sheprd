@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import org.sheprd.model.EdgeIndex
 import org.sheprd.model.Home
 import org.sheprd.remote.ui.chat.NextStepPill
 import org.sheprd.remote.ui.design.AgentIcon
@@ -54,6 +55,8 @@ import org.sheprd.remote.ui.design.BannerCard
 import org.sheprd.remote.ui.design.ButtonRole
 import org.sheprd.remote.ui.design.ChatAgentRow
 import org.sheprd.remote.ui.design.ComposerBar
+import org.sheprd.remote.ui.design.EdgeIndexLabel
+import org.sheprd.remote.ui.design.EdgeIndexStrip
 import org.sheprd.remote.ui.design.EmptyState
 import org.sheprd.remote.ui.design.IconCircleButton
 import org.sheprd.remote.ui.design.InlineUnreadDot
@@ -172,6 +175,26 @@ internal fun ListsPage() {
         SectionHeader("Working", count = 5, lead = SectionLead.Status(Home.AgentStatus.WORKING), folded = false, onToggle = {})
         SectionHeader("Favorites", count = 3, lead = SectionLead.Glyph(Icons.Rounded.Star, Tokens.Tone.waiting.current), folded = true, onToggle = {})
         SectionHeader("Connection")
+    }
+    CatalogSection("Edge index · at rest, then touched") {
+        val index = remember {
+            listOf(Home.AgentStatus.BLOCKED to 1, Home.AgentStatus.WORKING to 4, Home.AgentStatus.IDLE to 9).map { (status, count) ->
+                EdgeIndex.Part(status.name, status.label, List(count) { EdgeIndex.Row("${status.name}/$it", status) })
+            }
+        }
+        listOf(null, "${Home.AgentStatus.WORKING.name}/2").forEach { held ->
+            Surface(shape = RoundedCornerShape(Tokens.Radius.lg), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth().height(200.dp)) {
+                Box(contentAlignment = Alignment.CenterEnd) {
+                    EdgeIndexStrip(
+                        parts = index,
+                        label = { target -> index.firstOrNull { target.startsWith(it.target) }?.let { EdgeIndexLabel(it.title, "Fix relay retry", it.rows.first().status) } },
+                        onJump = {},
+                        held = held,
+                    )
+                }
+            }
+        }
+        CatalogCaption("Lists of 12 or more agents. Drag along it to jump; the bubble names where the list lands.")
     }
     CatalogSection("Grouped rows") {
         var notify by remember { mutableStateOf(true) }
