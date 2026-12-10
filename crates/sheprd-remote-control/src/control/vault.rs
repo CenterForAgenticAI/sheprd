@@ -93,8 +93,8 @@ pub enum Refusal {
     // keep-sorted start
     InvalidDestination,
     InvalidName,
-    NoWorkspace,
     NotIgnored,
+    NoWorkspace,
     OutsideRoot,
     RequestMismatch,
     TooLarge,
