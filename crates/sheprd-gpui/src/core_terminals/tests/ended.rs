@@ -72,10 +72,19 @@ fn a_split_pane_that_ends_leaves_its_tab_open(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_view_left_over_from_a_replaced_pane_never_closes_the_live_one(cx: &mut gpui::TestAppContext) {
+    // Another window replaced pane "gone" with "live"; this window still
+    // holds the old pane's view for a tick, and its program ended.
+    let (view, cx, tab) = window_with_split(cx, &["live"]);
+    end(&view, cx, tab, "gone");
+    assert!(is_open(&view, cx, tab), "the live pane's tab must stay");
+}
+
+#[gpui::test]
 fn an_ended_archive_script_stays_on_its_output(cx: &mut gpui::TestAppContext) {
     let (view, cx, tab) = window_with_split(cx, &["archive"]);
-    cx.update(|_, cx| {
-        view.update(cx, |view, _| {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
             view.core_terminals.infos.insert(TerminalInfo {
                 agent: AgentStatus::Unknown,
                 cwd: None,
@@ -91,6 +100,10 @@ fn an_ended_archive_script_stays_on_its_output(cx: &mut gpui::TestAppContext) {
                 state: RunState::Running,
                 title: None,
             });
+            // Seen while it runs; herdr-core then stops listing the
+            // finished terminal, its labels with it.
+            view.poll_core_panes(window, cx);
+            view.core_terminals.infos = Default::default();
         })
     });
     end(&view, cx, tab, "archive");

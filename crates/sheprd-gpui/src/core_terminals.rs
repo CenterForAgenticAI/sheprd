@@ -163,6 +163,10 @@ struct TabPanes {
     /// A mirror tab only watches: it neither types nor splits.
     observe: bool,
     panes: Panes,
+    /// Panes whose output stays shown once their program ends, as an
+    /// archive script's: herdr-core stops listing a finished terminal, and
+    /// the labels that marked it with it.
+    keeps_output: std::collections::BTreeSet<TerminalId>,
     /// The name the user gave the tab, which its program's title does not
     /// replace.
     name: Option<String>,
@@ -197,6 +201,7 @@ impl TabPanes {
     fn new(host: Host, panes: Panes, observe: bool) -> Self {
         Self {
             active: panes.first().clone(),
+            keeps_output: Default::default(),
             name: None,
             names: Default::default(),
             host,
@@ -269,6 +274,8 @@ impl TabPanes {
         let Some(mut fresh) = Self::restore(self.host.clone(), location) else {
             return Refreshed::default();
         };
+        // Not saved: what this window learned of its panes stays.
+        fresh.keeps_output = std::mem::take(&mut self.keeps_output);
         let Some(Location::CoreTerminal {
             panes: base,
             name: base_name,

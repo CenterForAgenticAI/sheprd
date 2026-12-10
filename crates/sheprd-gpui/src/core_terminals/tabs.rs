@@ -93,6 +93,12 @@ pub(super) fn should_retry_kill(error: &super::Error) -> bool {
     true
 }
 
+/// Whether a terminal labelled so keeps its output shown once its program
+/// ends: an archive script's does, so a failure can be read.
+pub(super) fn keeps_output(labels: &std::collections::BTreeMap<String, String>) -> bool {
+    labels.contains_key(crate::worktree_scripts::ARCHIVE_LABEL)
+}
+
 impl SheprdWindow {
     /// Gives every pane of the focused workspace's herdr-core tabs a view,
     /// once the hub is connected, and drops the views of closed tabs and
@@ -385,6 +391,7 @@ impl SheprdWindow {
         let mut ended = Vec::new();
         let mut finished = Vec::new();
         for ((tab, terminal), view) in views {
+            self.mark_kept_output(tab, &terminal);
             if !view.read(cx).ended() {
                 continue;
             }
@@ -441,17 +448,28 @@ impl SheprdWindow {
         }
     }
 
-    /// Whether `tab`, whose only pane's program ended, closes. Herdr's own
-    /// tabs are its to close, and an archive script's stays on its output,
-    /// so a failure can be read.
+    /// Remembers that `terminal` runs an archive script while herdr-core
+    /// still lists it with its labels; a finished one is listed no more.
+    pub(super) fn mark_kept_output(&mut self, tab: TabId, terminal: &TerminalId) {
+        if !(self.core_terminals.info(tab, terminal)).is_some_and(|info| keeps_output(&info.labels))
+        {
+            return;
+        }
+        if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
+            shown.keeps_output.insert(terminal.clone());
+        }
+    }
+
+    /// Whether `tab` closes now that `terminal`'s program ended: only when
+    /// that is the tab's one pane, not a view left over from a pane another
+    /// window replaced. Herdr's own tabs are its to close, and an archive
+    /// script's stays on its output, so a failure can be read.
     fn closes_when_ended(&self, tab: TabId, terminal: &TerminalId, cx: &App) -> bool {
-        let archive = self.core_terminals.info(tab, terminal).is_some_and(|info| {
-            info.labels
-                .contains_key(crate::worktree_scripts::ARCHIVE_LABEL)
-        });
-        self.core_terminals.tabs.contains_key(&tab)
-            && !archive
-            && !super::herdr_app::is_herdr_app_tab(tab, cx)
+        self.core_terminals.tabs.get(&tab).is_some_and(|shown| {
+            shown.panes.count() == 1
+                && shown.panes.contains(terminal)
+                && !shown.keeps_output.contains(terminal)
+        }) && !super::herdr_app::is_herdr_app_tab(tab, cx)
     }
 
     /// What `tab`'s strip shows: the name the user gave the tab, else that
