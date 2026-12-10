@@ -97,3 +97,19 @@ fn a_message_is_not_recorded_while_it_streams_or_when_it_is_the_persons() {
     assert_eq!(items.len(), 2);
     assert_eq!(items[0].label(), "https://example.com/last");
 }
+
+#[test]
+fn what_a_chat_sent_last_is_written_before_it_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = ready();
+    let path = recorded(&mut harness, dir.path());
+    let _id = prompt(&mut harness, 0, "Go");
+    // The program is stopped while the agent still writes.
+    harness.agent_says("Up at https://example.com/last");
+    let recorder = harness.session.finish_library().unwrap();
+    recorder.finish(Duration::from_secs(20));
+    let library = Library::open_read_only(&path).unwrap().unwrap();
+    let items = library.list(&Filter::default(), 5).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].label(), "https://example.com/last");
+}

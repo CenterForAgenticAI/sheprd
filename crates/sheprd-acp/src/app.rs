@@ -722,7 +722,12 @@ pub(crate) fn run_owned(
                 };
                 match flow {
                     Flow::Continue => {}
-                    Flow::Exit => return (expected, current, stopping),
+                    Flow::Exit => {
+                        if let Some(recorder) = session.finish_library() {
+                            recorder.finish(crate::library::FINISH);
+                        }
+                        return (expected, current, stopping);
+                    }
                     Flow::Launch {
                         agent,
                         harness,

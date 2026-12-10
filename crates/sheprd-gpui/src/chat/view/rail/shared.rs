@@ -26,6 +26,9 @@ impl SheprdWindow {
         let look = self.library_look();
         let theme = &self.theme;
         let (pictures, lines) = library::split(&loaded.listing.items);
+        let fetching = |item: &sheprd_library::Item| {
+            self.library.fetching.is_some_and(|(id, _)| id == item.id)
+        };
         let rows = pictures.chunks(ACROSS);
         let full = rows.len() as f32 * (PICTURE + 4.) + (lines.len() as f32 * 2. + 2.) * LINE;
         let active = theme.active;
@@ -53,6 +56,7 @@ impl SheprdWindow {
                             .border_1()
                             .border_color(rgb(active))
                             .cursor_pointer()
+                            .when(fetching(item), |picture| picture.opacity(0.5))
                             .children(loaded.thumbs.get(&item.id).map(|image| {
                                 img(image.clone()).size_full().object_fit(ObjectFit::Cover)
                             }))
@@ -75,6 +79,7 @@ impl SheprdWindow {
                     .p(px(3.))
                     .rounded(px(corners::SMALL))
                     .cursor_pointer()
+                    .when(fetching(item), |line| line.opacity(0.5))
                     .hover(move |line| line.bg(rgb(active)))
                     .child(library::tile(&look, item, 26.))
                     .child(library::line(&look, item))

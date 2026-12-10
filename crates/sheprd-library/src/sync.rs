@@ -25,7 +25,20 @@ pub struct Page {
     /// The last sequence this page covers.
     pub through: i64,
     pub more: bool,
+    #[serde(deserialize_with = "readable")]
     pub items: Vec<Sent>,
+}
+
+/// The items this build can read: one of a kind a newer Sheprd added is left
+/// out, rather than stopping every item after it.
+fn readable<'de, D: serde::Deserializer<'de>>(
+    items: D,
+) -> std::result::Result<Vec<Sent>, D::Error> {
+    let items = Vec::<serde_json::Value>::deserialize(items)?;
+    Ok(items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -40,17 +53,20 @@ pub fn encode(page: &Page) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(page)?)
 }
 
+/// Reads a page. An item outside this computer's bounds is left out; the page
+/// is refused only when it is not one.
 pub fn decode(bytes: &[u8]) -> Result<Page> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::TooLarge { max: MAX_BYTES });
     }
-    let page: Page = serde_json::from_slice(bytes)?;
+    let mut page: Page = serde_json::from_slice(bytes)?;
     let host = page.host.as_ref().is_none_or(|host| {
         host.id.len() <= model::MAX_FIELD && host.label.len() <= model::MAX_FIELD
     });
-    if !host || page.items.len() > MAX_PAGE || !page.items.iter().all(|sent| valid(&sent.item)) {
+    if !host || page.items.len() > MAX_PAGE {
         return Err(Error::InvalidItem);
     }
+    page.items.retain(|sent| valid(&sent.item));
     Ok(page)
 }
 

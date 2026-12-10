@@ -16,7 +16,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use crossbeam_channel::{Sender, bounded};
+use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded};
 use sheprd_chat_protocol::{Author as Who, Image};
 use sheprd_library::{
     Author, Host, Library, New,
@@ -31,6 +31,11 @@ const WAITING: usize = 256;
 /// How long an `export` spends importing old threads before it answers: well
 /// within what a reader waits. The next one goes on from there.
 const IMPORT: Duration = Duration::from_secs(10);
+/// How long a chat imports old threads before it looks for something new to
+/// record.
+const SLICE: Duration = Duration::from_secs(1);
+/// How long a chat that ends waits for what it sent to be written.
+pub(crate) const FINISH: Duration = Duration::from_secs(5);
 
 /// Something sent, as the session saw it.
 pub(crate) enum Sent {
@@ -57,7 +62,11 @@ pub(crate) struct Record {
 
 /// The thread that writes to the library.
 #[derive(Clone, Debug)]
-pub(crate) struct Recorder(Sender<Record>);
+pub(crate) struct Recorder {
+    /// Closes when the thread has written everything and ended.
+    done: Receiver<()>,
+    sender: Sender<Record>,
+}
 
 impl Recorder {
     /// Starts recording to this host's library; `None` without one.
@@ -70,44 +79,97 @@ impl Recorder {
         )
     }
 
-    /// Records to the library at `path`, after taking in the threads kept
-    /// in `threads`.
+    /// Records to the library at `path`, and between records takes in the
+    /// threads kept in `threads`.
     pub(crate) fn start_at(
         path: PathBuf,
         threads: Option<PathBuf>,
         host: impl FnOnce() -> Option<Host> + Send + 'static,
     ) -> Option<Self> {
         let (sender, receiver) = bounded::<Record>(WAITING);
+        let (ended, done) = bounded::<()>(0);
         thread::Builder::new()
             .name("acp-library".to_owned())
             .spawn(move || {
+                let _ended = ended;
                 let Some(host) = host() else { return };
-                let Ok(mut library) = Library::open(&path) else {
+                let Ok(library) = Library::open(&path) else {
                     return;
                 };
-                let _ = local::import(&mut library, &host, threads.as_deref(), None);
-                let secrets = Secrets::default();
-                let mut repository: Option<(PathBuf, Option<String>)> = None;
-                for mut record in receiver {
-                    if repository
-                        .as_ref()
-                        .is_none_or(|(cwd, _)| *cwd != record.chat.cwd)
-                    {
-                        repository =
-                            Some((record.chat.cwd.clone(), local::repository(&record.chat.cwd)));
-                    }
-                    record.chat.repository = repository.as_ref().and_then(|(_, name)| name.clone());
-                    for new in items(record, &secrets) {
-                        let _ = library.record(&host, new);
-                    }
+                Writer {
+                    host,
+                    library,
+                    repository: None,
+                    secrets: Secrets::default(),
                 }
+                .run(&receiver, threads);
             })
             .ok()?;
-        Some(Self(sender))
+        Some(Self { done, sender })
     }
 
     pub(crate) fn record(&self, record: Record) {
-        let _ = self.0.try_send(record);
+        let _ = self.sender.try_send(record);
+    }
+
+    /// Waits until what was recorded is written, at most `limit`: a headless
+    /// chat's program ends as soon as its agent does.
+    pub(crate) fn finish(self, limit: Duration) {
+        let Self { done, sender } = self;
+        drop(sender);
+        // Nothing is ever sent: it closes, or the time passes.
+        let _ = done.recv_timeout(limit);
+    }
+}
+
+struct Writer {
+    host: Host,
+    library: Library,
+    /// The folder last recorded from, with its repository's name.
+    repository: Option<(PathBuf, Option<String>)>,
+    secrets: Secrets,
+}
+
+impl Writer {
+    fn run(mut self, receiver: &Receiver<Record>, threads: Option<PathBuf>) {
+        let mut importing = threads.filter(|_| self.library.importing().unwrap_or(false));
+        loop {
+            let record = match &importing {
+                // What is sent now goes ahead of old chats.
+                Some(dir) => match receiver.try_recv() {
+                    Ok(record) => record,
+                    Err(TryRecvError::Disconnected) => return,
+                    Err(TryRecvError::Empty) => {
+                        let read =
+                            local::import(&mut self.library, &self.host, Some(dir), Some(SLICE));
+                        if read.is_err() || !self.library.importing().unwrap_or(false) {
+                            importing = None;
+                        }
+                        continue;
+                    }
+                },
+                None => match receiver.recv() {
+                    Ok(record) => record,
+                    Err(_) => return,
+                },
+            };
+            self.write(record);
+        }
+    }
+
+    fn write(&mut self, mut record: Record) {
+        let cwd = &record.chat.cwd;
+        if self
+            .repository
+            .as_ref()
+            .is_none_or(|(known, _)| known != cwd)
+        {
+            self.repository = Some((cwd.clone(), local::repository(cwd)));
+        }
+        record.chat.repository = self.repository.as_ref().and_then(|(_, name)| name.clone());
+        for new in items(record, &self.secrets) {
+            let _ = self.library.record(&self.host, new);
+        }
     }
 }
 

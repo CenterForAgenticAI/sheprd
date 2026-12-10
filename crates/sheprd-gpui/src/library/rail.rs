@@ -83,6 +83,7 @@ impl SheprdWindow {
                 this.library.rail.load = None;
                 match loaded {
                     Ok(loaded) => this.library.rail.by_thread = loaded,
+                    // Tried again when the library changes.
                     Err(error) => tracing::debug!(%error, "a chat's library was not read"),
                 }
                 cx.notify();

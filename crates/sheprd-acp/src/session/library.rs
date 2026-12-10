@@ -26,6 +26,28 @@ impl<R: FnMut(Update)> Session<R> {
         self.shared.recorder = Some(recorder);
     }
 
+    /// Records what is left when the chat ends, and hands back the recorder
+    /// for the caller to wait on.
+    pub(crate) fn finish_library(&mut self) -> Option<Recorder> {
+        self.share_open(None);
+        self.shared.recorder.take()
+    }
+
+    /// Records the agent's message that streamed until now, unless `still`
+    /// is that one.
+    fn share_open(&mut self, still: Option<EntryId>) {
+        let Some(open) = self.shared.open.take().filter(|open| Some(*open) != still) else {
+            return;
+        };
+        let text = self
+            .transcript
+            .entry(open)
+            .and_then(|entry| entry.kind.text().map(str::to_owned));
+        if let Some(text) = text {
+            self.record(open, Sent::Message(text));
+        }
+    }
+
     /// After `change` landed: records what it sent, or the message it ended.
     pub(super) fn share(&mut self, change: &Change) {
         if self.shared.recorder.is_none() || self.compacting {
@@ -38,15 +60,7 @@ impl<R: FnMut(Update)> Session<R> {
             self.shared.open = None;
             return;
         }
-        if let Some(open) = self.shared.open.take().filter(|open| *open != entry.id) {
-            let text = self
-                .transcript
-                .entry(open)
-                .and_then(|entry| entry.kind.text().map(str::to_owned));
-            if let Some(text) = text {
-                self.record(open, Sent::Message(text));
-            }
-        }
+        self.share_open(Some(entry.id));
         match &entry.kind {
             EntryKind::Agent { .. } => self.shared.open = Some(entry.id),
             EntryKind::Image {

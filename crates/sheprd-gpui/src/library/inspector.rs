@@ -96,7 +96,7 @@ impl SheprdWindow {
                         )
                     }),
             )
-            .child(self.library_actions(look, page, item, cx))
+            .child(self.library_actions(look, item, cx))
             .children((!item.kept && item.kind != Kind::Link).then(|| {
                 look.muted(fl!("library-purged"))
                     .debug_selector(|| "library-purged".into())
@@ -105,17 +105,11 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    fn library_actions(
-        &self,
-        look: &Look,
-        page: &Page,
-        item: &Item,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn library_actions(&self, look: &Look, item: &Item, cx: &mut Context<Self>) -> Div {
         let shown = item.clone();
         let button = |id: &'static str, text: String, act: Act| {
             let target = item.clone();
-            let busy = page.fetching == Some((item.id, act));
+            let busy = self.library.fetching == Some((item.id, act));
             let text = if busy { fl!("library-fetching") } else { text };
             look.button(id, text, false)
                 .debug_selector(move || id.into())

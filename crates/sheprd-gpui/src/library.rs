@@ -82,8 +82,6 @@ pub(crate) struct Page {
     pub(crate) selected: Option<Uuid>,
     /// The selected item was picked, which shows it in a narrow window.
     pub(crate) inspecting: bool,
-    /// The item a file is being fetched for.
-    pub(crate) fetching: Option<(Uuid, Act)>,
     load: Option<Task<()>>,
     /// Something asked for a read while one was running.
     stale: bool,
@@ -115,6 +113,8 @@ impl Page {
 pub(crate) struct State {
     pub(crate) page: Option<Page>,
     pub(crate) rail: rail::Rail,
+    /// The item a file is being fetched for, here or from a chat's rail.
+    pub(crate) fetching: Option<(Uuid, Act)>,
     /// The library as the page last read it.
     seen: Option<(i64, u64)>,
 }
@@ -160,7 +160,6 @@ impl SheprdWindow {
             rows: Vec::new(),
             selected: None,
             inspecting: false,
-            fetching: None,
             load: None,
             stale: false,
             visible: HashSet::new(),
@@ -256,12 +255,18 @@ impl SheprdWindow {
                         Err(error) => page.failed = Some(error.to_string()),
                     }
                 }
-                let again =
-                    this.library.page.as_mut().is_some_and(|page| {
-                        std::mem::take(&mut page.stale) || page.filter != wanted
-                    });
-                if again {
-                    this.load_library(PAGE, cx);
+                // The same list read again keeps its length, or a change
+                // would take what was scrolled to away.
+                let again = this.library.page.as_mut().and_then(|page| {
+                    let stale = std::mem::take(&mut page.stale);
+                    if page.filter != wanted {
+                        Some(PAGE)
+                    } else {
+                        stale.then(|| page.items().len().max(PAGE))
+                    }
+                });
+                if let Some(count) = again {
+                    this.load_library(count, cx);
                 }
                 cx.notify();
             });
@@ -380,12 +385,10 @@ impl SheprdWindow {
         else {
             return;
         };
-        if let Some(page) = &mut self.library.page {
-            if page.fetching.is_some() {
-                return;
-            }
-            page.fetching = Some((item.id, act));
+        if self.library.fetching.is_some() {
+            return;
         }
+        self.library.fetching = Some((item.id, act));
         cx.notify();
         let wanted = item.clone();
         let found = cx
@@ -394,9 +397,7 @@ impl SheprdWindow {
         cx.spawn_in(window, async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(page) = &mut this.library.page {
-                    page.fetching = None;
-                }
+                this.library.fetching = None;
                 match found {
                     Ok(file) => this.use_library_file(file, act, cx),
                     Err(error) => this.show_flash(Flash::warning(error.to_string()), cx),
@@ -449,6 +450,17 @@ impl SheprdWindow {
                     ),
                 }
         })?;
+        // A pane's name is used again: what runs in it now may be another
+        // chat.
+        let other = index == self.selected_endpoint
+            && self
+                .chats
+                .pane(&pane)
+                .and_then(thread)
+                .is_some_and(|thread| thread != item.source.session);
+        if other {
+            return None;
+        }
         if crate::chat::core_pane::terminal_of(&pane).is_some() {
             return Some((index, pane));
         }

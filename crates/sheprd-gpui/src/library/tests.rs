@@ -206,13 +206,12 @@ fn the_section_lays_out_selects_and_asks_before_purging(cx: &mut TestAppContext)
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.act_on_library_item(&second, Act::Copy, window, cx);
-            let page = view.library.page.as_ref().unwrap();
-            assert_eq!(page.fetching, Some((second.id, Act::Copy)));
+            assert_eq!(view.library.fetching, Some((second.id, Act::Copy)));
         });
     });
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
-        assert!(view.library.page.as_ref().unwrap().fetching.is_none());
+        assert!(view.library.fetching.is_none());
     });
 
     cx.update(|window, cx| {

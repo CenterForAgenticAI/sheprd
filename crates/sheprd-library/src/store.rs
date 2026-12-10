@@ -39,8 +39,8 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// `imported` is how far back the threads kept before the library were read:
 /// null before the first, then the last one's time, and 0 when done.
 ///
-/// `seq` orders every change here, which readers page by. `version` is the
-/// item's own host's `seq` when it last changed there. `own` marks items
+/// `seq` orders every change here, which readers page by. `version` grows
+/// each time the item's own host changes it, by that host's clock. `own` marks items
 /// recorded here; `copied`, a copy in this library; `kept`, one on the
 /// item's host. Thumbnails are apart, so listing never reads them.
 const SCHEMA_V1: &str = "
@@ -173,6 +173,11 @@ impl Library {
             .query_row("SELECT seq FROM clock", [], |row| row.get(0))?)
     }
 
+    /// Whether threads kept before the library wait to be imported.
+    pub fn importing(&self) -> Result<bool> {
+        Ok(self.import_from()?.is_some())
+    }
+
     /// Threads last written before this are still to import; `None` when
     /// all were.
     pub(crate) fn import_from(&self) -> Result<Option<i64>> {
@@ -204,23 +209,25 @@ impl Library {
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let known: Option<i64> = transaction
+        let known: Option<(i64, i64)> = transaction
             .query_row(
-                "SELECT at FROM items WHERE id = ?1",
+                "SELECT at, version FROM items WHERE id = ?1",
                 [id.to_string()],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if known.is_some_and(|at| at >= new.at) {
+        if known.is_some_and(|(at, _)| at >= new.at) {
             return Ok(id);
         }
+        // By the clock, so a library made again still counts as newer.
+        let version = now_ms().max(known.map_or(0, |(_, version)| version.saturating_add(1)));
         let seq = next(&transaction)?;
         let field = |text: &str| cut(text, MAX_FIELD).to_owned();
         transaction.execute(
             "INSERT INTO items (id, seq, version, own, kind, author, at, title, detail, url, \
              name, mime, size, path, modified, sha, copied, kept, has_thumb, host, host_label, agent, \
              chat, session, entry, pane, repository) \
-             VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1, \
+             VALUES (?1, ?2, ?25, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 1, \
              ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24) \
              ON CONFLICT(id) DO UPDATE SET seq = excluded.seq, version = excluded.version, \
              own = 1, at = excluded.at, title = ifnull(excluded.title, title), \
@@ -237,7 +244,7 @@ impl Library {
                 new.title.as_deref().and_then(line),
                 new.detail.as_deref().and_then(line),
                 new.url,
-                new.name.as_deref().map(field),
+                new.name.as_deref().map(|name| field(&plain_name(name))),
                 new.mime,
                 content.size.map(|size| i64::try_from(size).unwrap_or(i64::MAX)),
                 content.path.as_deref().filter(|path| path.len() <= MAX_FIELD),
@@ -253,6 +260,7 @@ impl Library {
                 i64::try_from(new.source.entry).unwrap_or(i64::MAX),
                 new.source.pane.as_deref().map(field),
                 new.source.repository.as_deref().map(field),
+                version,
             ],
         )?;
         keep_thumb(&transaction, id, content.thumb.as_deref())?;
@@ -497,6 +505,12 @@ fn keep_thumb(transaction: &Transaction<'_>, id: Uuid, jpeg: Option<&[u8]>) -> R
         )?;
     }
     Ok(())
+}
+
+/// `name` without the separators of any system, as a backslash is an
+/// ordinary character in a Linux file's name and a folder in a Windows one's.
+fn plain_name(name: &str) -> String {
+    name.replace(['/', '\\', '\0'], "-")
 }
 
 /// The next place in the order of changes.

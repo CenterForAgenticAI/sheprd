@@ -69,6 +69,12 @@ impl Library {
     pub(super) fn write_copy(&self, sha: &str, bytes: &[u8]) -> Result<()> {
         let path = self.copy_path(sha);
         if fs::metadata(&path).is_ok_and(|meta| meta.len() == bytes.len() as u64) {
+            // Written anew as far as a sweep can tell, as the item that uses
+            // it again is not recorded yet.
+            let _ = fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|file| file.set_modified(std::time::SystemTime::now()));
             return Ok(());
         }
         let failed = |source| Error::Io {
@@ -255,8 +261,9 @@ impl Library {
             let seq = next(&transaction)?;
             if own {
                 transaction.execute(
-                    "UPDATE items SET copied = 0, kept = 0, seq = ?2, version = ?2 WHERE id = ?1",
-                    params![id, seq],
+                    "UPDATE items SET copied = 0, kept = 0, seq = ?2, \
+                     version = max(version + 1, ?3) WHERE id = ?1",
+                    params![id, seq, super::now_ms()],
                 )?;
             } else {
                 // Its own computer may still keep it.
