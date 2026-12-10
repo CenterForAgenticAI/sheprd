@@ -81,6 +81,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         #[cfg(feature = "greptile")]
         greptile: Default::default(),
         gui_config_diagnostic: Default::default(),
+        main_ci: Default::default(),
         icon_font_notice: Default::default(),
         // Keep the original geometry fixture explicit; density-switching tests
         // above exercise all three modes independently of the default.
