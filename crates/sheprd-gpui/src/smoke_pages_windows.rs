@@ -17,10 +17,11 @@ use super::page_fixture::{open_page, page_url, serve};
 use super::*;
 use crate::browser::{Store, TabId};
 use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongW, PostMessageW, WM_KEYDOWN, WS_EX_NOREDIRECTIONBITMAP,
+    Foundation::{DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED, HWND, LPARAM, WPARAM},
+    Graphics::DirectComposition::{
+        DCompositionCreateDevice2, IDCompositionDesktopDevice, IDCompositionTarget,
     },
+    UI::WindowsAndMessaging::{PostMessageW, WM_KEYDOWN},
 };
 use wry::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -137,15 +138,33 @@ fn hwnd(window: &Window) -> Result<HWND> {
     Ok(HWND(handle.hwnd.get() as _))
 }
 
-/// Fails if GPUI draws through DirectComposition, whose topmost target hides
-/// a loaded page: loading alone says nothing of what reaches the screen.
+/// Fails if the window holds a topmost DirectComposition target, which would
+/// draw GPUI's paint above a loaded page (#826): loading alone says nothing
+/// of what reaches the screen. A window takes one topmost target at most, so
+/// asking for one is refused exactly when GPUI made its own topmost. GPUI's
+/// target below its children, or no target at all, leaves pages visible.
 fn pages_can_show(window: &Window) -> Result<()> {
-    // SAFETY: reading a style of the window, which is open for this update.
-    let style = unsafe { GetWindowLongW(hwnd(window)?, GWL_EXSTYLE) } as u32;
-    if style & WS_EX_NOREDIRECTIONBITMAP.0 != 0 {
-        bail!("GPUI's composition target would cover the page");
+    let hwnd = hwnd(window)?;
+    // SAFETY: a device of our own, with no rendering device, whose target is
+    // never committed and is released when the probe returns; the window is
+    // open for this update.
+    let probe = unsafe {
+        DCompositionCreateDevice2::<_, IDCompositionDesktopDevice>(None)
+            .and_then(|device| device.CreateTargetForHwnd(hwnd, true))
+    };
+    topmost_target_free(probe)
+}
+
+/// Reads a request for a topmost target: refused as already composed means
+/// another topmost target covers the window's children.
+fn topmost_target_free(probe: windows::core::Result<IDCompositionTarget>) -> Result<()> {
+    match probe {
+        Ok(_) => Ok(()),
+        Err(error) if error.code() == DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED => {
+            bail!("GPUI's composition target would cover the page")
+        }
+        Err(error) => Err(anyhow!(error).context("probe the window's composition targets")),
     }
-    Ok(())
 }
 
 /// Posts Enter after the address field has drawn, to be handled once this
@@ -180,4 +199,24 @@ fn loaded(
         .and_then(|store| store.get(id))
         .is_some_and(|tab| tab.title == TITLE);
     view.has_page(id) && titled
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topmost_target_held_by_gpui_covers_pages() {
+        let refused =
+            windows::core::Error::from_hresult(DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED);
+        let error = topmost_target_free(Err(refused)).unwrap_err();
+        assert!(error.to_string().contains("cover the page"), "{error:#}");
+    }
+
+    #[test]
+    fn other_probe_failures_are_reported_as_probe_errors() {
+        let failed = windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL);
+        let error = topmost_target_free(Err(failed)).unwrap_err();
+        assert!(error.to_string().contains("probe"), "{error:#}");
+    }
 }
