@@ -55,8 +55,10 @@ impl SheprdWindow {
         if !self.is_kept_workspace(id) {
             return false;
         }
+        self.observe_nav_history(None, cx);
         self.core_terminals.in_front = Some((scope_of(self), id.to_owned()));
         self.core_terminals.reveal = true;
+        self.observe_nav_history(None, cx);
         cx.notify();
         true
     }

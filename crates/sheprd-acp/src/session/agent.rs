@@ -691,6 +691,11 @@ impl<R: FnMut(Update)> Session<R> {
                         wire::StopReason::Refusal => TurnEnd::Refused,
                         _ => TurnEnd::Other,
                     };
+                    // The agent answered, so it is signed in: elsewhere, if
+                    // the prompt to do so is still open here.
+                    if end == TurnEnd::Done && self.auth_runner.is_none() {
+                        self.set_auth_prompt(None);
+                    }
                     (end, tokens, None, false)
                 }
                 Ok(Err(_)) => (TurnEnd::Other, None, None, false),

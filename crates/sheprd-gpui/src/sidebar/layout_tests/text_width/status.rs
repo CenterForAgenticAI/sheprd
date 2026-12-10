@@ -11,6 +11,8 @@ pub(super) fn check_status_bar(
         view.local_error = Some("long connection error ".repeat(100));
         // Labels shrinking in place; the shelf has its own tests.
         view.config.status_bar.overflow = crate::config::status_bar::Overflow::Shrink;
+        view.config.status_bar.theme = crate::config::status_bar::Button::Label;
+        view.config.status_bar.shortcuts = crate::config::status_bar::Button::Label;
         cx.notify();
     });
     for width in [480., 800.] {

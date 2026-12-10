@@ -45,6 +45,12 @@ impl Parts {
     }
 
     /// Fails when a panel flag was given with `other`, which takes none.
+    /// The `--title` given, taken out, for a command that titles something
+    /// other than a built panel.
+    pub(super) fn take_title(&mut self) -> Option<String> {
+        self.title.take()
+    }
+
     pub(super) fn refuse(&self, other: &'static str) -> Result<(), CliError> {
         let flag = if self.title.is_some() {
             Some("--title")

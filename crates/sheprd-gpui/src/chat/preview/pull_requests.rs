@@ -76,7 +76,7 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
         Entry {
             id: EntryId(7),
             kind: EntryKind::Agent {
-                text: "Opened #1455, merged #1452, and answered the review on #1440. The rail lists every pull request I touched in this chat.".into(), // i18n: data
+                text: "Opened #1455, merged #1452, and answered the review on #1440. The rail shows this branch's pull request, then the others this chat mentions.".into(), // i18n: data
             },
         },
     ];
@@ -87,6 +87,7 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
         |number, actions: &[PullRequestAction]| PullRequest::new(REPO, number, actions.to_vec());
     transcript.pull_requests = [
         PullRequest::new(FORK, 1436, vec![PullRequestAction::Reviewed]),
+        pull(1431, &[PullRequestAction::Viewed]),
         pull(1440, &[PullRequestAction::Commented]),
         pull(1452, &[PullRequestAction::Merged]),
         pull(
@@ -99,17 +100,16 @@ pub(super) fn apply(transcript: &mut Transcript, case: &str) {
     .collect();
 }
 
-/// What the app's lookups know of three of them: one open whose CI failed,
-/// with its jobs' steps, one merged, one a draft; and for `pull-requests-ci`,
-/// the default branch's CI.
+/// What the app's lookups know of three of them: the branch's own, open
+/// with failed CI and its jobs' steps, one merged, and one a draft; and for
+/// `pull-requests-ci`, the default branch's CI.
 #[cfg(feature = "mockup")]
-pub(super) fn seed(view: &mut crate::SheprdWindow, case: &str) {
+pub(super) fn seed(view: &mut crate::SheprdWindow, pane: &str, case: &str) {
     if case == "pull-requests-ci" {
         seed_main_ci(&mut view.main_ci);
     }
     use crate::pull_request::{Input, State, ci_fixture, fixture};
     crate::chat::ci_steps::seed_fixture(&mut view.ci_steps);
-    let cache = &mut view.menu.pr_cache;
     const OPEN: &str = "Chat rail: list the pull requests an agent works on"; // i18n: data
     const MERGED: &str = "Keep the composer's draft across reconnects"; // i18n: data
     const DRAFT: &str = "Document the Pull requests section"; // i18n: data
@@ -133,12 +133,16 @@ pub(super) fn seed(view: &mut crate::SheprdWindow, case: &str) {
         pr.title = title.into();
         pr.state = state;
         pr.is_draft = draft;
+        if number == 1455 {
+            view.seed_chat_own_pull_request(pane, pr);
+            continue;
+        }
         let input = Input {
             checkout: None,
             repo_key: Some("/preview/.git".into()),
             branch: format!("preview-{number}"),
         };
-        cache.seed(input, pr, now);
+        view.menu.pr_cache.seed(input, pr, now);
     }
 }
 

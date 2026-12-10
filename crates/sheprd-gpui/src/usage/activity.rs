@@ -19,7 +19,7 @@ mod draw;
 pub(crate) mod format;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
-mod parts;
+pub(super) mod parts;
 
 /// How often a page left open reads the index again.
 const REFRESH: Duration = Duration::from_secs(60);

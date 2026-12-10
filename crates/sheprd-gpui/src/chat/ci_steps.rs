@@ -1,5 +1,6 @@
-//! The steps of the failed and running GitHub Actions jobs a chat rail's
-//! pull requests show, so a check says which step it stopped on. Read in the
+//! The steps of the failed and running GitHub Actions jobs of the pull
+//! request a chat rail leads with, its branch's own, so a check says which
+//! step it stopped on. Read in the
 //! background from a window tick, never from render, for on-screen chats
 //! only: a finished job once, a running one at most every
 //! [`RUNNING_EVERY`], with few reads in flight and a bounded cache.
@@ -205,14 +206,11 @@ impl SheprdWindow {
         if !chat.rail {
             return;
         }
-        let urls: Vec<String> = chat
-            .session
-            .transcript()
-            .pull_requests
-            .iter()
-            .rev()
-            .take(crate::chat::rail_pulls::CI_PULL_REQUESTS)
-            .map(|pull| pull.url.clone())
+        // CI shows for the chat's own branch's pull request alone.
+        let urls: Vec<String> = self
+            .chat_own_pull_request(chat)
+            .map(|pull| pull.url)
+            .into_iter()
             .collect();
         if urls.is_empty() {
             return;

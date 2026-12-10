@@ -102,14 +102,19 @@ public struct AgentMessage: Hashable, Sendable {
         case bubble(BubbleEffect, [MarkdownBlock])
         case interaction(AgentInteraction)
         case cue(InteractionCue)
+        /// A row of action buttons (`ActionButton`), the first the primary.
+        case buttons([ActionButton])
     }
 
     public var parts: [Part]
     /// The first screen effect the message asks for; later ones are dropped.
     public var screen: ScreenEffect?
-    /// The message the agent suggests the person send next: the last
-    /// `::next` line's with text (`NextDirective`).
-    public var next: String?
+    /// The messages the agent suggests the person send next, best first:
+    /// the first `NextDirective.maxOffered` distinct `::next` lines' with text.
+    public var nextSteps: [String]
+
+    /// The main suggestion, the first.
+    public var next: String? { nextSteps.first }
 
     /// All persistent interactions parsed from this message, in order.
     public var interactions: [AgentInteraction] {
@@ -133,18 +138,23 @@ public struct AgentMessage: Hashable, Sendable {
             switch part {
             case let .cue(item): item
             case let .interaction(interaction): interaction.cue
-            case .markdown, .bubble: nil
+            case .markdown, .bubble, .buttons: nil
             }
         }
+    }
+
+    /// The action buttons the message draws, in order, across its rows.
+    public var buttons: [ActionButton] {
+        parts.flatMap { part -> [ActionButton] in if case let .buttons(row) = part { row } else { [] } }
     }
 
     /// Bubbles per message; later ones show their Markdown without effect.
     public static let maxBubbles = 8
 
-    public init(parts: [Part], screen: ScreenEffect? = nil, next: String? = nil) {
+    public init(parts: [Part], screen: ScreenEffect? = nil, nextSteps: [String] = []) {
         self.parts = parts
         self.screen = screen
-        self.next = next
+        self.nextSteps = nextSteps
     }
 
     /// How many bubbles play in the message.
@@ -163,7 +173,7 @@ public struct AgentMessage: Hashable, Sendable {
         let paragraph = parts.lazy.flatMap { part -> [MarkdownBlock] in
             switch part {
             case let .markdown(blocks), let .bubble(_, blocks): blocks
-            case .interaction, .cue: []
+            case .interaction, .cue, .buttons: []
             }
         }
         .compactMap { block -> String? in if case let .paragraph(text) = block { text } else { nil } }
@@ -177,10 +187,11 @@ public struct AgentMessage: Hashable, Sendable {
 
     /// A reply flattened to one line, as a list row shows the computer's
     /// excerpt of it, without the directives the chat plays: effect names
-    /// and `:::` are dropped, size spans keep only their words, and a
-    /// suggested next message, which ends a reply, goes with its `::next`.
+    /// and `:::` are dropped, size spans keep only their words, action
+    /// buttons keep only their labels, and a suggested next message, which
+    /// ends a reply, goes with its `::next`.
     public static func rowLine(_ line: String) -> String {
-        let words = line.split(separator: " ", omittingEmptySubsequences: true)
+        let words = ActionButton.labels(in: line).split(separator: " ", omittingEmptySubsequences: true)
             .prefix { $0 != "::next" }
             .filter { word in
                 let token = String(word)
@@ -193,9 +204,24 @@ public struct AgentMessage: Hashable, Sendable {
         return String(InlineMarkdown.plainSized(words.joined(separator: " ")).characters)
     }
 
+    /// Adds `button` to the row the message ends with, else a row of its
+    /// own: blank lines since the last button leave no Markdown, so the
+    /// button joins that button's row.
+    private mutating func add(_ button: ActionButton) {
+        if case var .buttons(row) = parts.last {
+            row.append(button)
+            parts[parts.count - 1] = .buttons(row)
+        } else {
+            parts.append(.buttons([button]))
+        }
+    }
+
     /// Splits an agent's `text` at its effects. A `:::` inside a code fence
     /// does not close a bubble, and a directive inside one is code; a
-    /// bubble still streaming reaches the end of the message.
+    /// bubble still streaming reaches the end of the message. Button lines
+    /// with only blank lines between them make one row; past
+    /// `ActionButton.maxButtons`, inside a bubble, or to a link prose would
+    /// not open, they show as Markdown links, which keep prose's rule.
     public static func parse(_ text: String) -> AgentMessage {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map {
             $0.hasSuffix("\r") ? String($0.dropLast()) : String($0)
@@ -204,6 +230,7 @@ public struct AgentMessage: Hashable, Sendable {
         var markdown: [String] = []
         var fence: OpenFence?
         var bubbles = 0
+        var buttons = 0
         var index = 0
         func flush() {
             let blocks = MarkdownBlock.parse(markdown.joined(separator: "\n"))
@@ -220,7 +247,7 @@ public struct AgentMessage: Hashable, Sendable {
                 fence = open
                 markdown.append(line)
             } else if let next = NextDirective(line: line) {
-                message.next = next.text ?? message.next
+                NextDirective.offer(next.text, to: &message.nextSteps)
             } else if case let .screen(effect) = ChatDirective(line: line) {
                 message.screen = message.screen ?? effect
             } else if let cue = InteractionCue(line: line) {
@@ -238,7 +265,7 @@ public struct AgentMessage: Hashable, Sendable {
                     } else if ChatDirective.closes(line) {
                         break
                     } else if let next = NextDirective(line: line) {
-                        message.next = next.text ?? message.next
+                        NextDirective.offer(next.text, to: &message.nextSteps)
                         continue
                     } else {
                         code = OpenFence(opening: line)
@@ -268,7 +295,10 @@ public struct AgentMessage: Hashable, Sendable {
                         message.screen = message.screen ?? screen
                         continue
                     } else if let next = NextDirective(line: line) {
-                        message.next = next.text ?? message.next
+                        NextDirective.offer(next.text, to: &message.nextSteps)
+                        continue
+                    } else if let button = ActionButton(line: line) {
+                        inner.append(button.markdown)
                         continue
                     } else {
                         code = OpenFence(opening: line)
@@ -283,6 +313,16 @@ public struct AgentMessage: Hashable, Sendable {
                 } else {
                     message.parts.append(.markdown(blocks))
                 }
+            } else if let button = ActionButton(line: line) {
+                // Past the cap, or to a link prose would not open (as
+                // `javascript:` or `file:`), it shows as prose shows the link.
+                guard buttons < ActionButton.maxButtons, button.link != nil else {
+                    markdown.append(button.markdown)
+                    continue
+                }
+                buttons += 1
+                flush()
+                message.add(button)
             } else {
                 markdown.append(line)
             }

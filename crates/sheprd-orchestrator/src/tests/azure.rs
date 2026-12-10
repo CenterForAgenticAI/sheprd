@@ -3,7 +3,7 @@ use crate::azure::{self, Call, Repository, token};
 use crate::repo::parse_remote_url;
 use secrecy::ExposeSecret;
 use serde_json::{Value, json};
-use std::ffi::OsString;
+use std::{collections::HashSet, ffi::OsString};
 
 fn source() -> SourceKey {
     SourceKey {
@@ -396,4 +396,30 @@ fn a_custom_display_name_names_the_reader_first() {
     ]);
     let listing = azure::list(&source(), None, &mut fetch).unwrap();
     assert_eq!(listing.viewer.as_deref(), Some("Dev One"));
+}
+
+#[test]
+fn work_items_name_their_assignee_and_match_the_reader_by_identity() {
+    let person = |id: &str, name: &str| json!({ "id": id, "displayName": name });
+    let mut mine = work_item(4, "Active");
+    mine["fields"]["System.AssignedTo"] = person("me-id", "Dev One");
+    mine["fields"]["System.CreatedBy"] = person("other-id", "Dev Two");
+    let mut theirs = work_item(9, "New");
+    // A namesake is someone else: identity decides, not the display name.
+    theirs["fields"]["System.AssignedTo"] = person("namesake-id", "Dev One");
+    theirs["fields"]["System.CreatedBy"] = person("me-id", "Dev One");
+    let (mut fetch, asked) = replies(vec![
+        json!({ "workItems": [{ "id": 4 }, { "id": 9 }] }),
+        json!({ "value": [mine, theirs] }),
+        json!({ "value": [] }),
+        json!({ "value": [] }),
+        json!({ "value": [] }),
+        json!({ "authenticatedUser": { "id": "me-id", "providerDisplayName": "Dev One" } }),
+    ]);
+    let listing = azure::list(&source(), None, &mut fetch).unwrap();
+    assert!(asked.borrow()[1].contains("System.AssignedTo"));
+    let (four, nine) = (&listing.items[0], &listing.items[1]);
+    assert_eq!(four.assignee.as_deref(), Some("Dev One"));
+    assert_eq!(listing.assigned, HashSet::from([four.key.canonical()]));
+    assert_eq!(listing.authored, HashSet::from([nine.key.canonical()]));
 }

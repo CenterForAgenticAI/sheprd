@@ -93,6 +93,7 @@ fn add(address: &Path, url: &str) -> std::io::Result<()> {
         version: VERSION,
         drafts: false,
         auth: false,
+        viewed: false,
     };
     let id = CommandId::random();
     let command = ClientMessage::Command {

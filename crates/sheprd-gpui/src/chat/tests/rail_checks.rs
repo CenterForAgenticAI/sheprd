@@ -15,18 +15,12 @@ const URL: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1446";
 #[gpui::test]
 fn failed_checks_show_their_steps_and_draft_a_fix(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
-    cx.update(|_, cx| {
-        view.update(cx, |window, _| {
-            let mut pr = crate::pull_request::ci_fixture().unwrap();
-            pr.url = URL.into();
-            let input = crate::pull_request::Input {
-                checkout: None,
-                repo_key: Some("/work/.git".into()),
-                branch: "topic".into(),
-            };
-            window.menu.pr_cache.seed(input, pr, Instant::now());
-            ci_steps::seed_fixture(&mut window.ci_steps);
-        });
+    // A repository the chat's workspace is a checkout of, so its branch's
+    // pull request can be known.
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let tree = snapshot.workspaces[0].worktree.as_mut().unwrap();
+        tree.key = crate::sidebar::layout_tests::REPO_KEY.into();
     });
     let program = Program::new();
     let mut transcript = Transcript::new("Claude");
@@ -44,6 +38,14 @@ fn failed_checks_show_their_steps_and_draft_a_fix(cx: &mut TestAppContext) {
         },
         cx,
     );
+    // The chat's branch's own pull request is the one whose CI shows.
+    view.update(cx, |window, cx| {
+        let mut pr = crate::pull_request::ci_fixture().unwrap();
+        pr.url = URL.into();
+        window.seed_chat_own_pull_request("w1:p1", pr);
+        ci_steps::seed_fixture(&mut window.ci_steps);
+        cx.notify();
+    });
     wait_until(|| {
         poll(&view, &program, cx);
         cx.debug_bounds("chat-rail-checks-0").is_some()

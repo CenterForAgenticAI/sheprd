@@ -6,6 +6,7 @@ mod build;
 use super::unknown;
 use crate::cli::{CliError, args::Args};
 use sheprd_chat_protocol::RailPanel;
+use std::ffi::OsString;
 
 /// Whose right sidebar a `chat rail` command is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -32,6 +33,21 @@ pub enum ChatRailCommand {
         id: String,
         target: RailTarget,
     },
+    /// Run a command, showing how it goes in a panel.
+    Run(ChatRailRun),
+}
+
+/// `chat rail run [--name NAME] [--id ID] [--title TITLE] [--worktree] -- COMMAND...`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatRailRun {
+    /// The check's row in the panel; the command itself when left out.
+    pub name: Option<String>,
+    /// The panel, which every run naming the same one shares.
+    pub id: String,
+    pub title: String,
+    pub worktree: bool,
+    /// The program and its arguments, exactly as given.
+    pub command: Vec<OsString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +61,7 @@ pub enum PanelSource {
 pub(super) fn rail(args: &mut Args) -> Result<ChatRailCommand, CliError> {
     // Flags first, as they may come before the verb.
     let target = target(args)?;
-    let parts = build::Parts::take(args)?;
+    let mut parts = build::Parts::take(args)?;
     let verb = args.verb();
     let command = match verb.as_ref().map(|verb| verb.to_str()) {
         None | Some(Some("list")) => ChatRailCommand::List { target },
@@ -66,6 +82,36 @@ pub(super) fn rail(args: &mut Args) -> Result<ChatRailCommand, CliError> {
                 return Err(CliError::InvalidValue("ID"));
             }
             ChatRailCommand::Remove { id, target }
+        }
+        Some(Some("run")) => {
+            // `--cwd` and `--pane` name another chat's panels, but the
+            // command runs here: refused rather than taken for where to run.
+            if target.cwd.is_some() {
+                return Err(CliError::Conflicting("run", "--cwd"));
+            }
+            if target.pane.is_some() {
+                return Err(CliError::Conflicting("run", "--pane"));
+            }
+            let title = parts.take_title();
+            parts.refuse("chat rail run")?;
+            let command = args.trailing().unwrap_or_default();
+            if command.first().is_none_or(|program| program.is_empty()) {
+                return Err(CliError::MissingArgument {
+                    command: "chat rail run",
+                    what: "-- COMMAND",
+                });
+            }
+            let id = args.text_option("--id")?.unwrap_or_else(|| "tests".into());
+            if !sheprd_chat_protocol::rail::valid_id(&id) {
+                return Err(CliError::InvalidValue("--id"));
+            }
+            return Ok(ChatRailCommand::Run(ChatRailRun {
+                name: args.text_option("--name")?,
+                id,
+                title: title.unwrap_or_else(|| "Tests".into()),
+                worktree: target.worktree,
+                command,
+            }));
         }
         Some(_) => return Err(unknown("chat rail", verb.unwrap_or_default())),
     };

@@ -16,7 +16,7 @@ use std::{cell::RefCell, fmt, rc::Rc};
 mod declare;
 
 pub use declare::Trigger;
-pub(crate) use declare::input_label;
+pub(crate) use declare::trigger_input_label;
 
 /// The registry slot holding the current run's step dispatcher.
 const DISPATCH: &str = "sheprd.dispatch";

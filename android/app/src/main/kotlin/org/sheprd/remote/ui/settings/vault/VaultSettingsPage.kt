@@ -99,7 +99,7 @@ internal fun VaultSettingsPage(
 
 /** Sets FLAG_SECURE while shown; clears it on leaving unless the app lock keeps it on. */
 @Composable
-private fun SecureWindowEffect(activity: FragmentActivity?, appLockOn: Boolean) {
+internal fun SecureWindowEffect(activity: FragmentActivity?, appLockOn: Boolean) {
     val keepSecure by rememberUpdatedState(appLockOn)
     DisposableEffect(activity) {
         val window = activity?.window

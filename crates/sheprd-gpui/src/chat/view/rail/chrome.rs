@@ -96,6 +96,7 @@ impl SheprdWindow {
             ("monitors", fl!("chat-rail-monitors")),
             ("tasks", fl!("chat-rail-tasks")),
             ("changed", fl!("chat-rail-changed")),
+            ("shared", fl!("chat-rail-shared")),
         ];
         let pane_reset = chat.target.pane_id.clone();
 

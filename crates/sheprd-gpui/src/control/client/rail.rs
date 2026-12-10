@@ -50,8 +50,9 @@ impl Place {
     }
 }
 
-pub(super) fn rail(command: ChatRailCommand) -> crate::Result<Output> {
+pub(super) fn rail(command: ChatRailCommand, json: bool) -> crate::Result<Output> {
     match command {
+        ChatRailCommand::Run(run) => super::chat::chat_rail_run(&run, json),
         ChatRailCommand::List { target } => list(&Place::of(target)?),
         ChatRailCommand::Upsert { panel, target } => {
             // Read before the chat is looked for, so bad JSON says so.

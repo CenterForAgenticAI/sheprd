@@ -2,7 +2,7 @@
 use super::{Context, Output, unexpected};
 use crate::{
     chat::pull_requests,
-    cli::control::{ChatCommand, ChatPrCommand},
+    cli::control::{ChatCommand, ChatPrCommand, ChatRailRun},
     control::protocol::{
         Request, Response,
         chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
@@ -81,7 +81,7 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         ChatCommand::Voice { switch, pane } => ChatOp::Voice { switch, pane },
         // Answered by the caller's own chat, not the app.
         ChatCommand::PullRequests(command) => return chat_pull_requests(command),
-        ChatCommand::Rail(command) => return super::rail::rail(command),
+        ChatCommand::Rail(command) => return super::rail::rail(command, context.json),
     };
     match context.call(Request::Chat, op)? {
         Response::Chat {
@@ -369,6 +369,23 @@ fn chat_pull_requests(command: ChatPrCommand) -> crate::Result<Output> {
             )
         }
     }
+}
+
+/// `chat rail run`: the command's own output is already printed, so this
+/// adds only what went wrong around it.
+pub(super) fn chat_rail_run(run: &ChatRailRun, json: bool) -> crate::Result<Output> {
+    let env = std::env::var_os(sheprd_chat_protocol::AGENT_CHAT_ENV);
+    let report = crate::chat::rail_run::run(run, env.as_deref(), json);
+    let mut notes = String::new();
+    if let Some(error) = &report.error {
+        let _ = writeln!(notes, "sheprd: cannot run the command: {error}");
+    }
+    if let Some(error) = &report.hidden {
+        let _ = writeln!(notes, "sheprd: not shown in the right sidebar: {error}");
+    }
+    Ok(Output::data("", &report.json())?
+        .with_stderr(notes)
+        .exiting(report.status))
 }
 
 /// One pull request a line: its number, repository, address, and what the

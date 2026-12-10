@@ -11,6 +11,7 @@ fn record(dir: &Path, pane: &str, socket: &Path) -> EndpointId {
         cwd: dir.to_owned(),
         endpoint: endpoint.clone(),
         pane: pane.into(),
+        pi_program: None,
         session: "s1".into(),
         socket: socket.to_owned(),
         thread: None,

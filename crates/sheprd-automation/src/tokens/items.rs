@@ -28,6 +28,10 @@ pub const SPACE_FIELDS: &[(&str, &str)] = &[
     ("branch", "{space_branch}"),
     ("repo", "{space_repo}"),
     ("keeper", "{space_keeper}"),
+    ("head", "{space_head}"),
+    ("head_short", "{space_head_short}"),
+    ("subject", "{space_subject}"),
+    ("since", "{space_since}"),
 ];
 
 /// The `fire.pane` fields of a `pane` action/trigger and their tokens.
@@ -121,6 +125,19 @@ pub struct SpaceValues {
     pub repo: String,
     /// `"herdr1"` or `"herdr-core"`.
     pub keeper: String,
+    /// The commit its checkout is on (the upstream's for `on = "push"`);
+    /// empty outside Git or on an unborn branch.
+    pub head: String,
+    /// The first line of `head`'s message (untrusted).
+    pub subject: String,
+    /// Where a review of `head` starts: the commit an `on_commit` trigger last
+    /// fired on in this space, else `head`'s first parent; empty for a root.
+    pub since: String,
+}
+
+/// The first 7 characters of a commit id, as Git abbreviates it by default.
+pub fn short_sha(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
 }
 
 impl SpaceValues {
@@ -132,6 +149,10 @@ impl SpaceValues {
             "{space_branch}" => self.branch.clone(),
             "{space_repo}" => self.repo.clone(),
             "{space_keeper}" => self.keeper.clone(),
+            "{space_head}" => self.head.clone(),
+            "{space_head_short}" => short_sha(&self.head).to_owned(),
+            "{space_subject}" => self.subject.clone(),
+            "{space_since}" => self.since.clone(),
             _ => return None,
         })
     }

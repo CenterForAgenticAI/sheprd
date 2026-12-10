@@ -42,6 +42,10 @@ import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.InstallLink
+import org.sheprd.model.LibraryCursor
+import org.sheprd.model.LibraryListing
+import org.sheprd.model.LibraryPurged
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.MachineFrameResult
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.NewOptions
@@ -51,12 +55,20 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.PushApiPayloads
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.SearchAnswer
 import org.sheprd.model.SessionMessage
 import org.sheprd.model.SheprdJson
 import org.sheprd.model.TermAction
 import org.sheprd.model.TermPrompt
 import org.sheprd.model.TextShortcuts
+import org.sheprd.vault.VaultDeliverRequest
+import org.sheprd.vault.VaultDeliverResponse
+import org.sheprd.vault.VaultHeldResponse
+import org.sheprd.vault.VaultRemoveRequest
+import org.sheprd.vault.VaultRemoveResponse
+import org.sheprd.vault.VaultRequestsResponse
+import org.sheprd.vault.VaultWire
 import java.io.File
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -216,12 +228,57 @@ class RemoteClient(
         destFile: File,
         bearer: String,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): File = download("/api/v2/files/${seg(fileId)}", destFile, bearer, onProgress)
+
+    /** A page of this computer's Library (`GET /api/v2/library`), after [before]. */
+    suspend fun library(query: LibraryQuery, before: LibraryCursor?, limit: Int, bearer: String): LibraryListing =
+        withContext(Dispatchers.IO) {
+            LibraryListing.decode(executeRaw("GET", "/api/v2/library?${query.parameters(before, limit)}", null, bearer, 20))
+        }
+
+    /** A Library item's JPEG preview, or null when the computer has none. */
+    suspend fun libraryThumb(id: String, bearer: String): ByteArray? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$origin/api/v2/library/${seg(id)}/thumb")
+            .header("Authorization", "Bearer $bearer")
+            .build()
+        client.newBuilder().readTimeout(20, TimeUnit.SECONDS).build().newCall(req).execute().use { res ->
+            when {
+                res.code == 404 -> null
+                !res.isSuccessful -> throw RemoteStatusException(res.code, "Could not load the preview (HTTP ${res.code})")
+                else -> res.body?.source()?.let { source ->
+                    // A preview is at most 48 KiB; anything far larger is not one.
+                    if (source.request(MAX_THUMB + 1)) null else source.readByteArray()
+                }
+            }
+        }
+    }
+
+    /** The copy of a Library item kept on this computer: 410 once purged, 409 when another computer has it. */
+    suspend fun downloadLibraryFile(
+        id: String,
+        destFile: File,
+        bearer: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): File = download("/api/v2/library/${seg(id)}/file", destFile, bearer, onProgress)
+
+    /** Removes the copies this computer keeps of what was sent before [before], or with [dryRun] only sizes them. */
+    suspend fun purgeLibrary(before: Long, dryRun: Boolean, bearer: String): LibraryPurged {
+        val body = buildJsonObject { put("before", before); put("dry_run", dryRun) }.toString()
+        return send("POST", "/api/v2/library/purge", bodyJson = body, bearer = bearer, timeoutSec = 60)
+    }
+
+    private suspend fun download(
+        path: String,
+        destFile: File,
+        bearer: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File =
         withContext(Dispatchers.IO) {
             destFile.parentFile?.mkdirs()
             val partFile = File(destFile.parentFile, "${destFile.name}.part")
             val req = Request.Builder()
-                .url("$origin/api/v2/files/${seg(fileId)}")
+                .url(origin + path)
                 .header("Authorization", "Bearer $bearer")
                 .build()
             try {
@@ -436,6 +493,10 @@ class RemoteClient(
     suspend fun offerTags(tags: Home.Tags, bearer: String): Home.Tags =
         send("PUT", "/api/v2/tags", bodyJson = SheprdJson.encodeToString(Home.Tags.serializer(), tags), bearer = bearer)
 
+    /** Tells the computer what a workspace was just made with; an older computer answers 404. */
+    suspend fun madeWorkspace(made: RecentWorkspace, bearer: String): RecentWorkspace =
+        send("PUT", "/api/v2/new/recent", bodyJson = SheprdJson.encodeToString(RecentWorkspace.serializer(), made), bearer = bearer)
+
     suspend fun getShortcuts(bearer: String): TextShortcuts = send("GET", "/api/v2/shortcuts", bearer = bearer)
 
     suspend fun offerShortcuts(shortcuts: TextShortcuts, bearer: String): TextShortcuts =
@@ -502,6 +563,27 @@ class RemoteClient(
         return send("GET", "/api/v2/usage/activity?range=${q(range)}&tz=$tzMinutes$hostQuery", bearer = bearer, timeoutSec = 30)
     }
 
+    /** Your prompting habits over [range] (`GET /api/v2/usage/you`); older computers answer 404. */
+    suspend fun usageYou(bearer: String, range: String, tzMinutes: Int): org.sheprd.model.YouSummary =
+        send("GET", "/api/v2/usage/you?range=${q(range)}&tz=$tzMinutes", bearer = bearer, timeoutSec = 30)
+
+    /** The shareable You card for [range] as PNG bytes (`GET /api/v2/usage/you/card`); older computers answer 404. */
+    suspend fun usageYouCard(bearer: String, range: String, tzMinutes: Int): ByteArray = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$origin/api/v2/usage/you/card?range=${q(range)}&tz=$tzMinutes")
+            .get()
+            .header("Authorization", "Bearer $bearer")
+            .build()
+        val callClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
+        callClient.newCall(req).execute().use { resp ->
+            when (resp.code) {
+                200 -> resp.body?.bytes()?.takeIf { it.isNotEmpty() } ?: throw RemoteStatusException(502, "Empty card image")
+                401, 403 -> throw UnauthorizedDeviceException()
+                else -> throw RemoteStatusException(resp.code, extractRefusal(resp.code, resp.body?.string().orEmpty()))
+            }
+        }
+    }
+
     suspend fun registerWebPush(sub: ApiModels.WebPushSubscription, bearer: String) {
         sendUnit("POST", "/api/push", SheprdJson.encodeToString(ApiModels.WebPushSubscription.serializer(), sub), bearer)
     }
@@ -538,6 +620,26 @@ class RemoteClient(
         val text = executeRaw("POST", "/api/v2/hosts/${seg(host)}/pair", body, bearer, 20)
         val obj = SheprdJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
         HostState.fromJson(obj)
+    }
+
+    /** Pending secret requests on this computer (`GET /api/v2/vault/requests`); a 404 means the daemon predates the vault. */
+    suspend fun vaultRequests(bearer: String): VaultRequestsResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeRequests(executeRaw("GET", "/api/v2/vault/requests", null, bearer, 15))
+    }
+
+    /** Writes up to 16 values (`POST /api/v2/vault/deliver`); one receipt per item, in order. The body is never logged. */
+    suspend fun vaultDeliver(body: VaultDeliverRequest, bearer: String): VaultDeliverResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeDeliver(executeRaw("POST", "/api/v2/vault/deliver", VaultWire.encodeDeliver(body), bearer, 30))
+    }
+
+    /** Removes what earlier deliveries wrote, while each is still the latest (`POST /api/v2/vault/remove`). */
+    suspend fun vaultRemove(body: VaultRemoveRequest, bearer: String): VaultRemoveResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeRemove(executeRaw("POST", "/api/v2/vault/remove", VaultWire.encodeRemove(body), bearer, 30))
+    }
+
+    /** What this computer holds from this phone (`GET /api/v2/vault/held`). */
+    suspend fun vaultHeld(bearer: String): VaultHeldResponse = withContext(Dispatchers.IO) {
+        VaultWire.decodeHeld(executeRaw("GET", "/api/v2/vault/held", null, bearer, 15))
     }
 
     private suspend inline fun <reified T> send(
@@ -655,4 +757,8 @@ class RemoteClient(
 
     private fun seg(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
     private fun q(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+    private companion object {
+        const val MAX_THUMB = 1024L * 1024
+    }
 }

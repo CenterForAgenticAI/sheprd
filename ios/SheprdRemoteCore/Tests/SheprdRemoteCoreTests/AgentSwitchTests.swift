@@ -28,3 +28,33 @@ struct AgentSwitchTests {
         #expect(Expected.agent("codex").slot == Expected.agent("claude").slot)
     }
 }
+
+/// Picking another agent while one answers switches for the next prompt.
+struct NextAgentTests {
+    private func transcript(_ json: String) throws -> Transcript {
+        try JSONDecoder().decode(Transcript.self, from: Data(json.utf8))
+    }
+
+    @Test func aScheduledSwitchEncodesWhenIdle() throws {
+        let data = try JSONEncoder().encode(ChatCommand.switchAgentWhenIdle("codex"))
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["command"] as? String == "switch_agent")
+        #expect(json["agent"] as? String == "codex")
+        #expect(json["when_idle"] as? Bool == true)
+        // It is done once the computer takes it, not when the chat shows it.
+        #expect(Expected(.switchAgentWhenIdle("codex")) == nil)
+    }
+
+    @Test func theNextAgentWaitsForTheTurnItWasPickedIn() throws {
+        let working = try transcript(#"{"agent":"Claude","status":{"state":"working"},"turn":{"started_ms":7},"harnesses":{"available":["claude","codex"],"current":"claude"}}"#)
+        let idle = try transcript(#"{"agent":"Claude","status":{"state":"idle"},"harnesses":{"available":["claude","codex"],"current":"claude"}}"#)
+        #expect(NextAgent(picking: "codex", in: idle) == nil)
+        let next = try #require(NextAgent(picking: "codex", in: working))
+        #expect(next.waiting(in: working) == "codex")
+        #expect(next.waiting(in: idle) == nil)
+        let switched = try transcript(#"{"agent":"Codex","status":{"state":"working"},"turn":{"started_ms":7},"harnesses":{"available":["claude","codex"],"current":"codex"}}"#)
+        #expect(next.waiting(in: switched) == nil)
+        let later = try transcript(#"{"agent":"Claude","status":{"state":"working"},"turn":{"started_ms":9},"harnesses":{"available":["claude","codex"],"current":"claude"}}"#)
+        #expect(next.waiting(in: later) == nil)
+    }
+}

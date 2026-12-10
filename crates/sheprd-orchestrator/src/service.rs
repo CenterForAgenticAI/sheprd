@@ -234,11 +234,15 @@ pub struct Snapshot {
     /// as the last sync of its source read them. Never stored.
     pub pr_status: Arc<HashMap<(String, u64), PrStatus>>,
     /// The name a forge other than GitHub shows for the reader, as it names
-    /// authors, once a sync has read it: Azure DevOps's display name.
+    /// authors, once a sync has read it: Azure DevOps's display name, or
+    /// the GitLab username its token signs in as.
     pub viewer: Option<String>,
-    /// The canonical keys of the Azure DevOps pull requests the reader
-    /// created, matched by identity id for Mine. Never stored.
+    /// The canonical keys of the Azure DevOps pull requests and work items
+    /// the reader created, matched by identity id for Mine. Never stored.
     pub authored: Arc<HashSet<String>>,
+    /// The canonical keys of the Azure DevOps work items assigned to the
+    /// reader, matched by identity id. Never stored.
+    pub assigned: Arc<HashSet<String>>,
     /// An Azure DevOps organization's projects and repositories, which a
     /// remote worker of its reader's pull requests reads to browse.
     pub catalog: Option<Arc<azure::organization::Catalog>>,
@@ -295,6 +299,7 @@ impl Service {
             resume: HashMap::new(),
             azure_token: None,
             gitlab_token: None,
+            gitlab_viewer_read: false,
             cooldown: None,
             visible: visible.clone(),
             checks: HashMap::new(),
@@ -401,6 +406,9 @@ struct Worker {
     /// and a refusal look again, so a new `glab auth login` or a renewed
     /// connected account is picked up without reopening the view.
     gitlab_token: Option<(String, Option<gitlab::account::Found>)>,
+    /// Whether GitLab was asked whom that token signs in as, the reader
+    /// the Issues scopes match: once per token looked up.
+    gitlab_viewer_read: bool,
     /// The Azure DevOps token, once looked up, and the organization it is
     /// for; Refresh and a refusal look again, so a new `az login` or a token
     /// saved in the account menu is picked up without reopening the view.

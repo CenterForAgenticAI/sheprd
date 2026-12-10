@@ -105,11 +105,15 @@ pub struct StatusBar {
     /// Every other device's link as a dot, with how many are connected,
     /// while the window lists two or more.
     pub hosts: bool,
+    /// How device tags stand with paired phones ("Tags synced · 2 phones").
+    pub device_tags: bool,
     pub keep_awake: bool,
     pub keep_awake_scope: AwakeScope,
     /// Start an indefinite keep-awake hold when the personal app launches.
     pub keep_awake_on_launch: bool,
+    /// Hidden by default to keep the bar short; Settings > Status bar shows it.
     pub theme: Button,
+    /// Hidden by default to keep the bar short; Settings > Status bar shows it.
     pub shortcuts: Button,
     pub report_issue: Button,
     pub overflow: Overflow,
@@ -124,11 +128,12 @@ impl Default for StatusBar {
             gpu_detail: Detail::default(),
             disk_detail: Detail::default(),
             hosts: true,
+            device_tags: true,
             keep_awake: true,
             keep_awake_scope: AwakeScope::default(),
             keep_awake_on_launch: false,
-            theme: Button::default(),
-            shortcuts: Button::default(),
+            theme: Button::Hidden,
+            shortcuts: Button::Hidden,
             report_issue: Button::default(),
             overflow: Overflow::default(),
         }
@@ -143,6 +148,7 @@ pub(crate) enum Edit {
     GpuDetail(Detail),
     DiskDetail(Detail),
     Hosts(bool),
+    DeviceTags(bool),
     KeepAwake(bool),
     KeepAwakeScope(AwakeScope),
     KeepAwakeOnLaunch(bool),
@@ -160,6 +166,7 @@ impl Edit {
             Self::GpuDetail(detail) => ("gpu_detail", detail.name().into()),
             Self::DiskDetail(detail) => ("disk_detail", detail.name().into()),
             Self::Hosts(shown) => ("hosts", shown.into()),
+            Self::DeviceTags(shown) => ("device_tags", shown.into()),
             Self::KeepAwake(shown) => ("keep_awake", shown.into()),
             Self::KeepAwakeScope(scope) => ("keep_awake_scope", scope.name().into()),
             Self::KeepAwakeOnLaunch(enabled) => ("keep_awake_on_launch", enabled.into()),

@@ -54,7 +54,7 @@ fn inputs() -> io::Result<Receiver<ClientMessage>> {
 
 pub(crate) fn run(options: ObserveOptions) -> anyhow::Result<()> {
     let receiver = inputs()?;
-    let mut downgrade = Downgrade::new(handshake(&receiver)?, false, false);
+    let mut downgrade = Downgrade::new(handshake(&receiver)?, false, false, false);
     let mut observer = Observer::open(options)?;
     let (outbox, outgoing) = bounded(OUTBOX);
     observer.mirror.input(Input::Attach(Attach {

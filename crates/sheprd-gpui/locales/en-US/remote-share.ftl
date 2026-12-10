@@ -16,6 +16,14 @@ remote-share-permissions-label = Access
 remote-share-view-only = View only
 remote-share-view-only-detail = Guests can read permitted messages. No prompts, approvals, files, or terminals.
 
+remote-share-mode-label = Sharing mode
+remote-share-mode-live = Live
+remote-share-mode-static = Snapshot
+remote-share-mode-live-note = Streams live while this computer stays online.
+remote-share-mode-static-note = Uploads an encrypted copy to the relay. Stays viewable until it expires, even when this computer is off.
+remote-share-mode-static-probing = Checking how long this relay keeps snapshots…
+remote-share-mode-static-unsupported = This relay does not keep static snapshots. Pick another relay or share live.
+
 remote-share-history-label = Conversation history
 remote-share-history-from-now = From this point
 remote-share-history-all = Entire conversation
@@ -48,7 +56,12 @@ remote-share-expiry-hours = { $hours ->
    *[other] { $hours } hours
 }
 remote-share-expiry-hours-minutes = { $hours } h { $minutes } min
+remote-share-expiry-days = { $days ->
+    [one] 1 day
+   *[other] { $days } days
+}
 remote-share-expiry-hint = You can stop sharing earlier at any time.
+remote-share-expiry-static-hint = This relay keeps snapshots for up to { $max }. You can delete it earlier while online.
 
 remote-share-relay-label = Relay
 remote-share-relay-none = No relay listening. Configure a relay in Settings > Remote control to create a link.
@@ -68,15 +81,21 @@ remote-share-preview-role-tool = Tool
 
 remote-share-create = Create invitation link
 remote-share-creating = Creating link…
+remote-share-create-static = Create snapshot link
+remote-share-creating-static = Uploading snapshot…
 remote-share-created-label = One-time invitation link
+remote-share-created-static-label = Static snapshot link
 remote-share-created-note = Anyone with this link can view this session until it expires.
+remote-share-created-static-note = Anyone with this link can view this snapshot until it expires, even when this computer is off.
 remote-share-copy = Copy link
 remote-share-copied = Copied
 
 remote-share-active-title = Active shares for this chat
 remote-share-active-row = { $history } · { $tools } · { $relay }
 remote-share-active-row-card = { $history } · { $tools } · { $card } · { $relay }
+remote-share-active-snapshot = Snapshot
 remote-share-stop = Stop sharing
+remote-share-delete = Delete
 remote-share-stopping = Stopping…
 remote-share-close = Close
 remote-share-retry = Retry

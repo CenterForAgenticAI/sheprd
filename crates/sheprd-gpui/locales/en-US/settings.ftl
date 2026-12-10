@@ -90,8 +90,6 @@ settings-preview-workspace = Workspace
 settings-preview-worktree = feature-branch
 settings-preview-agent = Agent · working
 settings-preview-terminal = Terminal ready
-settings-preview-status-ready = Ready
-settings-preview-status-load = CPU 18% · RAM 14G
 
 ## Pages, and the line under each page's title.
 
@@ -209,6 +207,8 @@ settings-status-disk = Disk space
 settings-status-disk-description = The selected host's home volume usage and free space, turning yellow at 80% and red at 90% full. Off by default.
 settings-status-network-quality = Network latency and loss
 settings-status-network-quality-description = Times one TCP connect to 1.1.1.1:443 every 15 seconds from this machine, about a megabyte a day.
+settings-status-device-tags = Device tags
+settings-status-device-tags-description = Whether paired phones have your device tags, once something is tagged and a phone is paired.
 settings-status-keep-awake = Keep awake
 settings-status-keep-awake-description = The cup keeps the machine from sleeping. System only lets the display sleep and lock, like caffeinate -i. A cup already on keeps its scope until it is turned off and on again.
 settings-status-hosts = Devices
@@ -313,6 +313,9 @@ settings-chat-agent-auth-done = Signed in to {$agent} on {$host}.
 settings-chat-agent-auth-waiting = Waiting for sign-in link…
 settings-chat-launcher = Chat launcher
 settings-chat-launcher-description = Where tab strips offer a one-click chat with each installed agent. "+" keeps opening a terminal tab in every placement.
+settings-chat-pi-program = Pi program
+settings-chat-pi-program-description = Which pi-family program agent chats start: pi itself, Pi-Bolt, or pig. A chat falls back to the other programs when one is not installed.
+settings-chat-pi-program-off = Turn on the Pi agent above first.
 settings-chat-auto-convert = Open new agents as chats
 settings-chat-auto-convert-description = Move each Claude, Codex, Copilot, or OpenCode agent started in a terminal, by you or another tool, into a chat once it has been idle for a few seconds. Agents already running, those you type into, and chats moved back stay in their terminals.
 settings-chat-auto-rename-spaces = Automatically rename spaces

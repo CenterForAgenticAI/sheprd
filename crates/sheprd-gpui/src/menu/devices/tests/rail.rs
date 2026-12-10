@@ -19,23 +19,39 @@ fn open(cx: &mut gpui::TestAppContext) -> (Entity<SheprdWindow>, &mut VisualTest
             view.open_add_device(window, cx);
         });
     });
-    draw(cx);
-    (view, cx)
+    let add = crate::menu::devices::add_device_test_window(&view, cx);
+    add.simulate_resize(size(px(900.), px(700.)));
+    draw(add);
+    (view, add)
 }
 
+/// Draws the Add Device window.
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    let target = cx.debug_bounds(selector).unwrap().center();
-    cx.simulate_click(target, Modifiers::default());
+    click_closing(cx, selector);
     draw(cx);
 }
 
+/// A click that closes the Add Device window, which leaves nothing to draw.
+fn click_closing(cx: &mut VisualTestContext, selector: &'static str) {
+    let target = cx.debug_bounds(selector).unwrap().center();
+    cx.simulate_click(target, Modifiers::default());
+    cx.run_until_parked();
+}
+
+/// The source Add Device shows; read from the app, as its window may be gone.
 fn page(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Option<Page> {
-    cx.update(|_, cx| view.read(cx).menu.page)
+    cx.cx.read(|cx| view.read(cx).menu.add.page)
+}
+
+/// Whether the Add Device window is still open.
+fn window_open(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> bool {
+    cx.cx
+        .update(|cx| crate::menu::devices::add_device_window_open(view, cx))
 }
 
 fn configured_elsewhere() -> bool {
@@ -120,7 +136,7 @@ fn switching_sources_keeps_what_the_ssh_form_holds(cx: &mut gpui::TestAppContext
         return;
     }
     cx.update(|_, cx| {
-        let target = view.read(cx).menu.device_setup.as_ref().unwrap().fields[0].clone();
+        let target = view.read(cx).menu.add.device_setup.as_ref().unwrap().fields[0].clone();
         target.update(cx, |field, cx| field.set_text_selected("me@build-box", cx));
     });
     let provider = CloudProvider::ALL[CloudProvider::ALL.len() - 1];
@@ -134,7 +150,7 @@ fn switching_sources_keeps_what_the_ssh_form_holds(cx: &mut gpui::TestAppContext
     click(cx, "add-device-source-host");
     assert_eq!(page(&view, cx), Some(Page::AddDevice));
     cx.update(|window, cx| {
-        let setup = view.read(cx).menu.device_setup.as_ref().unwrap();
+        let setup = view.read(cx).menu.add.device_setup.as_ref().unwrap();
         assert_eq!(setup.fields[0].read(cx).text(), "me@build-box");
         assert!(setup.fields[0].read(cx).focus.is_focused(window));
     });
@@ -181,7 +197,7 @@ fn settings_opened(
     view: &Entity<SheprdWindow>,
     cx: &mut VisualTestContext,
 ) -> Option<CloudProvider> {
-    cx.update(|_, cx| view.read(cx).menu.settings_opened)
+    cx.cx.read(|cx| view.read(cx).menu.settings_opened)
 }
 
 #[gpui::test]
@@ -193,9 +209,10 @@ fn the_settings_button_opens_that_providers_settings(cx: &mut gpui::TestAppConte
         }
         show(&view, cx, provider);
         assert_eq!(page(&view, cx), Some(Page::AddCloud(provider)));
-        click(cx, "cloud-setup-settings");
+        click_closing(cx, "cloud-setup-settings");
         assert_eq!(settings_opened(&view, cx), Some(provider));
         assert_eq!(page(&view, cx), None, "the dialog closes for Settings");
+        assert!(!window_open(&view, cx));
     }
 }
 
@@ -208,8 +225,10 @@ fn enter_opens_that_providers_settings(cx: &mut gpui::TestAppContext) {
         }
         show(&view, cx, provider);
         cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         assert_eq!(settings_opened(&view, cx), Some(provider));
         assert_eq!(page(&view, cx), None);
+        assert!(!window_open(&view, cx));
     }
 }
 
@@ -222,7 +241,9 @@ fn escape_closes_a_settings_pane_without_opening_settings(cx: &mut gpui::TestApp
         }
         show(&view, cx, provider);
         cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
         assert_eq!(page(&view, cx), None);
+        assert!(!window_open(&view, cx));
         assert_eq!(settings_opened(&view, cx), None);
     }
 }
@@ -237,16 +258,19 @@ fn an_ssh_save_finishing_elsewhere_keeps_the_shown_source(cx: &mut gpui::TestApp
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.open_source(frame::Source::Cloud(provider), window, cx);
-            let shown = view.menu.page;
-            view.menu.device_setup.as_mut().unwrap().step = Step::Saved;
+            let shown = view.menu.add.page;
+            view.menu.add.device_setup.as_mut().unwrap().step = Step::Saved;
             view.poll_device_setup(window, cx);
-            assert_eq!(view.menu.page, shown, "the cloud form stays open");
-            assert!(view.menu.device_setup.is_none(), "only the SSH form went");
+            assert_eq!(view.menu.add.page, shown, "the cloud form stays open");
+            assert!(
+                view.menu.add.device_setup.is_none(),
+                "only the SSH form went"
+            );
             // SSH starts afresh on the next visit.
             view.open_source(frame::Source::Host, window, cx);
-            assert_eq!(view.menu.page, Some(Page::AddDevice));
+            assert_eq!(view.menu.add.page, Some(Page::AddDevice));
             assert!(matches!(
-                view.menu.device_setup.as_ref().unwrap().step,
+                view.menu.add.device_setup.as_ref().unwrap().step,
                 Step::Form
             ));
         })
@@ -278,7 +302,7 @@ fn each_source_keeps_its_own_error(cx: &mut gpui::TestAppContext) {
     );
     click(cx, "add-device-source-host");
     cx.update(|_, cx| {
-        let setup = view.read(cx).menu.device_setup.as_ref().unwrap();
+        let setup = view.read(cx).menu.add.device_setup.as_ref().unwrap();
         assert_eq!(setup.error(), Some("SSH to box: refused"), "kept for SSH");
     });
 }
@@ -290,8 +314,9 @@ fn the_keyboard_reaches_every_source(cx: &mut gpui::TestAppContext) {
         crate::bind_keys(cx);
         fixture_window(window, cx)
     });
-    cx.simulate_resize(size(px(900.), px(700.)));
     cx.update(|window, cx| view.update(cx, |view, cx| view.open_add_device(window, cx)));
+    let cx = crate::menu::devices::add_device_test_window(&view, cx);
+    cx.simulate_resize(size(px(900.), px(700.)));
     draw(cx);
     if crate::cloud::unavailable().is_some() {
         return;
@@ -330,25 +355,42 @@ fn the_picker_names_cloud_machines_only_when_offered() {
     assert!(!frame::add_device_offer(false).contains("cloud"));
 }
 
+/// The frame of the source Add Device shows: each source names its own.
+fn frame_bounds(cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    [
+        "device-setup-dialog",
+        "cloud-setup-dialog",
+        "coder-setup-dialog",
+        "add-provider-dialog",
+        "nearby-setup-dialog",
+        "wsl-setup-dialog",
+    ]
+    .into_iter()
+    .find_map(|selector| cx.debug_bounds(selector))
+    .unwrap()
+}
+
 #[gpui::test]
 fn switching_sources_never_resizes_the_dialog(cx: &mut gpui::TestAppContext) {
     let (view, cx) = open(cx);
     if crate::cloud::unavailable().is_some() {
         return;
     }
-    let ssh = cx.debug_bounds("menu-panel").unwrap();
+    let window = cx.debug_bounds("add-device-window").unwrap();
+    let ssh = frame_bounds(cx);
     for &provider in CloudProvider::ALL {
         show(&view, cx, provider);
-        assert_eq!(cx.debug_bounds("menu-panel").unwrap(), ssh, "{provider:?}");
+        assert_eq!(frame_bounds(cx), ssh, "{provider:?}");
     }
     click(cx, "add-device-source-catalog");
-    assert_eq!(cx.debug_bounds("menu-panel").unwrap(), ssh, "Add provider");
+    assert_eq!(frame_bounds(cx), ssh, "Add provider");
     click(cx, "add-device-source-host");
-    assert_eq!(cx.debug_bounds("menu-panel").unwrap(), ssh);
-    // The fixed height still leaves the dialog inside a short window.
+    assert_eq!(frame_bounds(cx), ssh);
+    assert_eq!(cx.debug_bounds("add-device-window").unwrap(), window);
+    // A short window still holds the whole dialog.
     cx.simulate_resize(size(px(900.), px(400.)));
     draw(cx);
-    assert!(cx.debug_bounds("menu-panel").unwrap().bottom() <= px(400.));
+    assert!(frame_bounds(cx).bottom() <= px(400.));
 }
 
 /// Windows offers its WSL distributions as a second source after SSH hosts,

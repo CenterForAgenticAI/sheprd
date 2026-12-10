@@ -49,3 +49,4 @@ pub enum Update {
 }
 
 pub mod admission;
+pub mod snapshot;

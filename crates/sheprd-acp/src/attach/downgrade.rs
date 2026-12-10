@@ -9,8 +9,12 @@
 //! An entry kind the client cannot decode is sent as the notice it stands
 //! for, in snapshots and in the changes that carry entries.
 
-use sheprd_chat_protocol::{Change, Entry, EntryKind, REVISION, ServerMessage, Transcript};
+use sheprd_chat_protocol::{
+    Change, Entry, EntryKind, PullRequest, PullRequestAction, REVISION, ServerMessage, Transcript,
+};
 
+/// The revision that added `Change::PullRequest`.
+const PULL_REQUESTS: u32 = 3;
 /// The revision that added threads: `Change::Thread`, `Transcript::thread`,
 /// and `EntryKind::Handoff`.
 const THREADS: u32 = 5;
@@ -30,10 +34,17 @@ const AUTH: u32 = 9;
 const RAIL_PANELS: u32 = 10;
 /// The revision that added worktree-scoped right-sidebar panels.
 const WORKTREE_RAIL_PANELS: u32 = 11;
+/// The revision that added `PullRequestAction::Viewed`. A client before it
+/// reads that as an action it does not know, and so a pull request the
+/// agent only read as one it works on, which an automation may then run for.
+const VIEWED: u32 = 12;
+/// The revision that added the conversation's outline: `Command::LoadOutline`
+/// and `ServerMessage::Outline`.
+const OUTLINE: u32 = 13;
 /// The revision that added live rail buttons: `RailButton::when` and
 /// `RailAction::MergePullRequest`, which an earlier client's panel would not
 /// decode, so they are left out of its panels.
-const LIVE_BUTTONS: u32 = 12;
+const LIVE_BUTTONS: u32 = 14;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -44,15 +55,18 @@ pub(crate) struct Downgrade {
     /// The client asked for drafts whatever its revision.
     drafts: bool,
     revision: u32,
+    /// The client asked for pull requests only read whatever its revision.
+    viewed: bool,
 }
 
 impl Downgrade {
-    pub(crate) fn new(revision: u32, drafts: bool, auth: bool) -> Self {
+    pub(crate) fn new(revision: u32, drafts: bool, auth: bool, viewed: bool) -> Self {
         Self {
             auth: auth || revision >= AUTH,
             clients: None,
             drafts: drafts || revision >= DRAFTS,
             revision,
+            viewed: viewed || revision >= VIEWED,
         }
     }
 
@@ -100,10 +114,24 @@ impl Downgrade {
                         shared.panel.without_live_buttons();
                     }
                 }
+                if !self.viewed {
+                    transcript.pull_requests.retain_mut(without_viewed);
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
                 let change = match change {
+                    Change::PullRequest { mut pull_request }
+                        if !self.viewed && self.revision >= PULL_REQUESTS =>
+                    {
+                        if without_viewed(&mut pull_request) {
+                            Change::PullRequest { pull_request }
+                        } else {
+                            Change::Clients {
+                                count: self.clients?,
+                            }
+                        }
+                    }
                     Change::Clients { count } => {
                         self.clients = Some(count);
                         Change::Clients { count }
@@ -139,6 +167,7 @@ impl Downgrade {
                 Some(ServerMessage::Change { change, cursor })
             }
             ServerMessage::History { .. } if self.revision < HISTORY => None,
+            ServerMessage::Outline { .. } if self.revision < OUTLINE => None,
             message => Some(message),
         }
     }
@@ -149,7 +178,7 @@ fn since(change: &Change) -> u32 {
     match change {
         Change::Activity { .. } => 1,
         Change::Harnesses { .. } => 2,
-        Change::PullRequest { .. } => 3,
+        Change::PullRequest { .. } => PULL_REQUESTS,
         Change::Brief { .. } => 4,
         Change::Thread { .. } => THREADS,
         Change::Draft { .. } => DRAFTS,
@@ -158,6 +187,15 @@ fn since(change: &Change) -> u32 {
         Change::WorktreeRailPanels { .. } => WORKTREE_RAIL_PANELS,
         _ => 0,
     }
+}
+
+/// Takes the reading of `pull` out of what was done to it; whether the
+/// agent did anything else, or it was only named.
+fn without_viewed(pull: &mut PullRequest) -> bool {
+    let listed = !pull.only_viewed();
+    pull.actions
+        .retain(|action| *action != PullRequestAction::Viewed);
+    listed
 }
 
 /// `transcript` as a client before threads reads it.

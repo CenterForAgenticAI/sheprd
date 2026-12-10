@@ -67,7 +67,9 @@ impl Handler for RailHandler {
              metadata, score bar, table, or log tail in place without spamming the transcript. \
              Pass `\"scope\": \"worktree\"` to share panels (such as security findings or review \
              checklists) across every chat tab in the same worktree; omit `scope` (or pass \
-             `\"tab\"`) for this chat tab only. Use `rail_remove` when finished."
+             `\"tab\"`) for this chat tab only. Use `rail_remove` when finished. \
+             To show tests live while they run, which a tool call between commands \
+             cannot, run them with `sheprd chat rail run --name NAME -- COMMAND` instead."
                 .to_owned(),
         )
     }
@@ -281,6 +283,7 @@ fn connect(address: &Path) -> Result<(impl Read, impl Write), String> {
     let mut writer = BufWriter::new(writer);
     let hello = ClientMessage::Hello {
         auth: false,
+        viewed: false,
         client: ClientKind::Cli,
         drafts: false,
         revision: REVISION,

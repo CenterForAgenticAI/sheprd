@@ -4,6 +4,8 @@ use super::*;
 
 mod claims;
 mod naming;
+#[cfg(unix)]
+mod retries;
 mod titles;
 
 #[test]
@@ -47,7 +49,7 @@ fn reports_announce_the_agent_and_token_then_withdraw_them() {
         Some("0123456789abcdef0123456789abcdef".to_owned()),
     )
     .unwrap();
-    reporter.handle().report(Activity::Working);
+    reporter.handle().report(Standing::Working);
     let report = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(report["method"], "pane.report_agent");
     assert_eq!(report["params"]["state"], "working");
@@ -146,7 +148,7 @@ fn a_failed_announcement_is_sent_again() {
         Some("0123456789abcdef0123456789abcdef".to_owned()),
     )
     .unwrap();
-    reporter.handle().report(Activity::Working);
+    reporter.handle().report(Standing::Working);
     let wait = Duration::from_secs(10);
     let methods: Vec<_> = (0..4)
         .map(|_| receiver.recv_timeout(wait).unwrap()["method"].clone())

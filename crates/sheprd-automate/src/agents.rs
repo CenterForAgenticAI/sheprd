@@ -2,6 +2,9 @@
 //! prompting, and the `prompt_agent`, `pr_agents`, and `issue_agents` steps.
 
 mod discovery;
+mod read_only;
+mod reuse;
+mod space;
 
 pub use discovery::{discover_open_agents, expand_issue_prompt, expand_pr_prompt};
 pub(crate) use discovery::{find_agent_for_pr, git_branch, git_common_dir, git_default_branch};
@@ -55,6 +58,10 @@ pub struct LaunchAgent<'a> {
     /// An existing directory to start the agent in instead of a new worktree.
     pub cwd: Option<&'a str>,
     pub wait: Option<Duration>,
+    /// Prompt the agent this script started there before, if still open.
+    pub reuse: bool,
+    /// Start the chat unable to change anything; see [`read_only`].
+    pub read_only: bool,
 }
 
 /// Parameters for `pr_agents`.
@@ -93,14 +100,25 @@ pub fn execute_agent(
     step: &LaunchAgent<'_>,
     until: Until<'_>,
 ) -> Outcome {
+    if step.reuse
+        && let Some(reused) = reuse::prompt_reused(context, log, step, until)
+    {
+        return reused;
+    }
     let space = step.space.filter(|space| !space.is_empty());
     let cwd = step.cwd.filter(|cwd| !cwd.is_empty());
+    let agent_args = if step.read_only {
+        read_only::chat_args(step.harness, cwd.map(Path::new))?
+    } else {
+        Vec::new()
+    };
     let launched = match (space, cwd) {
-        (Some(_), _) | (None, Some(_)) => launch_in_space(
+        (Some(_), _) | (None, Some(_)) => space::launch_in_space(
             context,
             space,
             cwd,
             step.harness,
+            &agent_args,
             step.mode,
             step.position,
             until,
@@ -145,6 +163,14 @@ pub fn execute_agent(
             run_id: Some(launched.pane),
             ..StepResult::default()
         });
+    }
+    if step.read_only {
+        read_only::remember(
+            context.store,
+            context.script_path,
+            &launched.pane,
+            (context.now)(),
+        );
     }
     let kind_word = match step.mode {
         AgentMode::Chat => "chat",
@@ -694,133 +720,6 @@ fn record_existing_agent(
     Ok(())
 }
 
-/// Opens a tab in an existing space (Herdr 1 workspace) or starts an agent
-/// directly in an existing checkout directory (`cwd`, including Herdr 2 spaces).
-#[allow(clippy::too_many_arguments)]
-fn launch_in_space(
-    context: &StepContext<'_>,
-    space: Option<&str>,
-    cwd: Option<&str>,
-    harness: &str,
-    mode: AgentMode,
-    agent_position: u32,
-    until: Until<'_>,
-) -> Result<Launched, Error> {
-    let acp = match mode {
-        AgentMode::Chat => {
-            Some(chat::find_program().ok_or(Error::Chat(chat::Error::ProgramMissing))?)
-        }
-        AgentMode::Terminal => None,
-    };
-    let label = format!("{}-{}", context.script_name, context.run);
-    match context.drive {
-        Drive::Herdr(herdr) => {
-            herdr.ensure_server()?;
-            let open = herdr.list_workspaces().unwrap_or_default();
-            let resolved_space = space
-                .map(str::to_owned)
-                .or_else(|| {
-                    let target = cwd?;
-                    let target_canon =
-                        std::fs::canonicalize(target).unwrap_or_else(|_| PathBuf::from(target));
-                    open.iter()
-                        .find(|ws| {
-                            ws.path.as_deref().is_some_and(|p| {
-                                std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p))
-                                    == target_canon
-                            })
-                        })
-                        .map(|ws| ws.id.clone())
-                })
-                .ok_or(Error::SpacesNeedHerdr)?;
-            let pane = herdr.create_tab(&resolved_space, &label)?;
-            let chat_endpoint = match acp {
-                None => {
-                    herdr.start_agent(&label, harness, &pane)?;
-                    None
-                }
-                Some(acp) => {
-                    let endpoint = EndpointId::random();
-                    herdr.start_chat_in_pane(&pane, &acp, harness, &endpoint)?;
-                    Some(endpoint)
-                }
-            };
-            let resolved_cwd = cwd
-                .map(str::to_owned)
-                .or_else(|| {
-                    open.into_iter()
-                        .find(|workspace| workspace.id == resolved_space)
-                        .and_then(|workspace| workspace.path)
-                })
-                .unwrap_or_default();
-            record_tracked_agent(context, agent_position, harness, &pane, &resolved_cwd)?;
-            Ok(Launched {
-                pane,
-                cwd: resolved_cwd,
-                chat_endpoint,
-            })
-        }
-        Drive::HerdrCore(core) => {
-            let dir = cwd
-                .map(PathBuf::from)
-                .or_else(|| space.map(PathBuf::from).filter(|p| p.is_dir()))
-                .ok_or(Error::SpacesNeedHerdr)?;
-            let dir_name = dir
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned());
-            let (started, chat_endpoint) = match acp {
-                None => (
-                    core.start_agent_in_dir(&dir, harness, &label, space, until)?,
-                    None,
-                ),
-                Some(acp) => {
-                    let endpoint = EndpointId::random();
-                    let started = core.start_chat_in_dir(
-                        &dir,
-                        harness,
-                        &label,
-                        space,
-                        dir_name.as_deref(),
-                        &acp,
-                        &endpoint,
-                        until,
-                    )?;
-                    (started, Some(endpoint))
-                }
-            };
-            let cwd_text = started.checkout.to_string_lossy().into_owned();
-            record_tracked_agent(
-                context,
-                agent_position,
-                harness,
-                &started.terminal,
-                &cwd_text,
-            )?;
-            Ok(Launched {
-                pane: started.terminal,
-                cwd: cwd_text,
-                chat_endpoint,
-            })
-        }
-        Drive::Tmux(tmux) => {
-            let acp = acp.ok_or(crate::tmux::Error::TerminalAgent)?;
-            let dir = cwd
-                .map(PathBuf::from)
-                .or_else(|| space.map(PathBuf::from).filter(|p| p.is_dir()))
-                .ok_or(Error::SpacesNeedHerdr)?;
-            let endpoint = EndpointId::random();
-            let pane = tmux.start_chat_in_dir(&dir, harness, &label, space, &acp, &endpoint)?;
-            let cwd_text = dir.to_string_lossy().into_owned();
-            record_tracked_agent(context, agent_position, harness, &pane, &cwd_text)?;
-            Ok(Launched {
-                pane,
-                cwd: cwd_text,
-                chat_endpoint: Some(endpoint),
-            })
-        }
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn launch_one(
     context: &StepContext<'_>,
@@ -869,7 +768,7 @@ fn launch_one(
                 Drive::Herdr(herdr) => {
                     herdr.ensure_server()?;
                     let created = herdr.create_worktree(repo, branch, base)?;
-                    herdr.start_chat_in_pane(&created.pane, &acp, harness, &endpoint)?;
+                    herdr.start_chat_in_pane(&created.pane, &acp, harness, &[], &endpoint)?;
                     (created.pane, created.path, Some(endpoint))
                 }
                 Drive::HerdrCore(core) => {
@@ -893,8 +792,15 @@ fn launch_one(
                 }
                 Drive::Tmux(tmux) => {
                     let checkout = HerdrCore::create_worktree(repo, branch, base, until)?;
-                    let terminal =
-                        tmux.start_chat_in_dir(&checkout, harness, &label, None, &acp, &endpoint)?;
+                    let terminal = tmux.start_chat_in_dir(
+                        &checkout,
+                        harness,
+                        &[],
+                        &label,
+                        None,
+                        &acp,
+                        &endpoint,
+                    )?;
                     (
                         terminal,
                         checkout.to_string_lossy().into_owned(),

@@ -69,7 +69,7 @@ fn a_client_before_live_buttons_gets_panels_without_them() {
         cursor: epoch,
         transcript: Box::new(transcript),
     };
-    let mut older = Downgrade::new(LIVE_BUTTONS - 1, false, false);
+    let mut older = Downgrade::new(LIVE_BUTTONS - 1, false, false, false);
     let Some(ServerMessage::Snapshot { transcript, .. }) = older.message(snapshot.clone()) else {
         panic!("a snapshot");
     };
@@ -102,7 +102,7 @@ fn a_client_before_live_buttons_gets_panels_without_them() {
     };
     assert!(!panels[0].panel.has_live_buttons());
 
-    let mut current = Downgrade::new(REVISION, false, false);
+    let mut current = Downgrade::new(REVISION, false, false, false);
     assert_eq!(current.message(snapshot.clone()), Some(snapshot));
     let unchanged = change(upsert, 1, epoch);
     assert_eq!(current.message(unchanged.clone()), Some(unchanged));

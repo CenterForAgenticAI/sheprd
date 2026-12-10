@@ -176,7 +176,7 @@ object ProviderUsageStore {
     }
 }
 
-private val WarningOrange = Color(0xFFE68A00)
+internal val WarningOrange = Color(0xFFE68A00)
 private val CriticalRed = Color(0xFFD93025)
 private val HealthyGreen = Color(0xFF1E8E3E)
 

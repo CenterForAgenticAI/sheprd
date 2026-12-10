@@ -418,14 +418,17 @@ impl SheprdWindow {
                 .filter_map(|pane_id| {
                     let chat = self.chats.pane(&pane_id).filter(|chat| chat.available())?;
                     let transcript = chat.session.transcript();
-                    let needs_second_tick =
-                        transcript.running().total() > 0 || !transcript.pull_requests.is_empty();
+                    let own_pull = self.chat_own_pull_request(chat).map(|pull| pull.url);
+                    let needs_second_tick = transcript.running().total() > 0
+                        || !transcript.pull_requests.is_empty()
+                        || own_pull.is_some();
                     let stamp = chat_rail::PaneStamp {
                         changes: chat.session.changes(),
                         changed_len: chat.prepared.changed().len(),
                         tick_sec: if needs_second_tick { now_ms / 1000 } else { 0 },
                         locale: locale.clone(),
                         greptile_rev,
+                        own_pull,
                     };
                     Some((pane_id, stamp))
                 })

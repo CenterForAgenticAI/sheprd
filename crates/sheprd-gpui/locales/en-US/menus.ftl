@@ -72,6 +72,7 @@ menus-close-window = Close Window
 menus-logs = Logs
 
 menus-help = Help
+menus-take-the-tour = Take the Tour
 
 ## QA, shown when the qa_menu feature is on: previews for checking by hand.
 

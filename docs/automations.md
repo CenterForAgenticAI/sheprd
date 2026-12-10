@@ -73,6 +73,7 @@ and 2 for a usage error.
 | `sheprd.at("03:00", { days = "mon-fri", tz = "Europe/Paris", action? }, fn?)` | At a time of day; `days` is `daily` (default), `weekdays`, `weekends`, a range or a list |
 | `sheprd.every("6h", { action? }, fn?)` | Every interval, from 1m to 30d |
 | `sheprd.cron("*/15 9-17 * * mon-fri", { tz?, action? }, fn?)` | On a five-field cron expression |
+| `sheprd.on_commit({ on?, debounce?, name?, title?, action? }, fn?)` | Once per open space whose new commit settled (below) |
 | `sheprd.manual(fn)` | Only when someone starts it |
 
 Every trigger and action can also be started by hand. Each takes an optional
@@ -83,12 +84,76 @@ the action's handler without duplicating it in the plan.
 
 The handler gets `fire`, whose `date` and `time` are tokens (see below).
 
+## Reviewing every commit (`sheprd.on_commit`)
+
+`sheprd.on_commit` fires for one space at a time: the open space of the
+repository whose `HEAD` moved to a new commit (`on = "commit"`, the default)
+or whose upstream moved (`on = "push"`), once it stayed put for `debounce`
+(`90s` by default, `10s` to `1h`). Agents often commit in bursts, so a commit
+during the wait restarts it and the trigger fires once, on the newest. It
+never fires twice on the same commit in a space, and turning it on does not
+fire on the commits spaces are already on. The daemon polls each open space
+every 10 seconds with `git rev-parse`; it installs no Git hook. While the
+script's previous run is still going, the newest commit waits for it.
+
+The handler gets `fire.space` like a `space` trigger, with the commit:
+`head`, `head_short`, `subject` (untrusted) and `since`, the last commit a
+run of the trigger completed on in that space (else `head`'s parent), so
+`git diff {space_since} {space_head}` covers everything since the last
+review, including commits whose run failed; a run started by hand starts
+there too. `head` is the commit that
+settled, even when the checkout moved on while the run waited. A
+`batch = true` action cannot be bound to it. It watches every open space,
+past the 16 a `space` run goes through. Every `space` pass carries `head`, `head_short` and `subject`.
+
+`agent { ..., space = fire.space.id, cwd = fire.space.path, reuse = true }`
+prompts the agent the script started in that space before, while it is still
+open, instead of opening another tab: one reviewer per space keeps its context
+across commits, and a chat that is busy queues the prompt.
+
+A reviewer reads what others wrote, so a commit can try to steer it. Start it
+with `read_only = true` (a Claude `chat` in an existing `space` or `cwd`): the
+restriction is on Claude's command line, not in its prompt. `--restricted`
+ignores every settings file, so a hook a commit adds never runs, removes the
+tools that run commands or code and the web, and refuses the bypass mode;
+`--strict-mcp-config` keeps project MCP servers out; and only `Read`, `Grep`,
+`Glob` and the `sheprd-rail` tools remain, confined to the checkout and its
+`git rev-parse --git-path sheprd-review` folder. Have the script, not the
+reviewer, run Git: write the diff into that folder with `sh`, as the sample
+does, along with the changed files as they are in `{space_head}` (the sample
+exports them through a private index), since the checkout may already hold
+newer work. Other agents, Codex among them, read project configuration that can
+add commands, so they refuse `read_only`. `reuse` hands a read-only step
+only a chat that was started read-only.
+
+The built-in `local-review` sample (`sheprd-automate install-sample
+local-review --repo PATH`) writes each commit's diff with `sh`, reviews it
+with a read-only chat agent, and has it
+publish a **Review** panel to every chat of the worktree with `rail_upsert`
+and `scope: "worktree"`: findings by severity with a **Fix** button that
+drafts the fix into the chat you click from, **Fix all P0/P1**, or a green
+**Clean** result. `REVIEWER` and `WHEN` at its top pick the agent and whether
+it reviews each commit or each push.
+
+```lua
+local review = sheprd.action({ name = "local-review", accepts = "space" }, function(fire)
+  sh([[cd {space_path} && d="$(git rev-parse --path-format=absolute --git-path sheprd-review)" && mkdir -p "$d" && git diff {space_since} {space_head} > "$d/changes.diff" && printf '%s' "$d"]])
+  agent {
+    harness = "claude", mode = "chat", space = fire.space.id, cwd = fire.space.path,
+    reuse = true, read_only = true, wait = true,
+    prompt = "Review {log_tail:1}/changes.diff and publish findings ...",
+  }
+end)
+
+sheprd.on_commit { action = review, on = "commit", debounce = "2m" }
+```
+
 ## Reusable inputs (`accepts` / `for_each`) and `batch = true`
 
 An action or trigger declared with `accepts = "space" | "pane" | "pr" | "issue" | "repo" | "file"` (or the `for_each` alias) runs its handler once per item (up to 16), or once as a single batch when `batch = true`:
 
 - **`pr`**: `fire.pr` (`number`, `title`, `url`, `branch`, `base`, `head_sha`, `repo`, `agent`, `failed_checks`, `greptile_score`). Started from a chat (`--pane PANE`), it runs for that chat's PR; with `--pr [REPO#]N`, it runs on those PRs with or without an open agent; unattended, it runs for open PRs with an opened agent. Fork pull requests are never matched to an agent.
-- **`space`**: `fire.space` (`id`, `name`, `path`, `branch`, `repo`, `keeper`). Works on both Herdr 1 workspaces (`--space ID`) and Herdr 2 checkouts (`--space /path/to/checkout`). Pass `space = fire.space.id, cwd = fire.space.path` to `agent` so it works on both backends.
+- **`space`**: `fire.space` (`id`, `name`, `path`, `branch`, `repo`, `keeper`, `head`, `head_short`, `subject`, `since`). Works on both Herdr 1 workspaces (`--space ID`) and Herdr 2 checkouts (`--space /path/to/checkout`). Pass `space = fire.space.id, cwd = fire.space.path` to `agent` so it works on both backends.
 - **`pane`**: `fire.pane` (`id`, `title`, `cwd`, `branch`, `agent`, `mode`, `space_id`, `repo`). Targets open agent/chat panes (`--pane ID`).
 - **`issue`**: `fire.issue` (`number`, `title`, `body`, `url`, `labels`, `repo`). Targets selected issues (`--issue [REPO#]N`) or open issues ranked by importance.
 - **`repo`**: `fire.repo` (`path`, `name`, `default_branch`, `slug`). Targets selected repos (`--repo PATH`) or registered repositories.
@@ -136,7 +201,7 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 
 | Step | Does |
 | --- | --- |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in an existing space/directory with `space`/`cwd`, and send its prompt(s) |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, reuse?, read_only?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in an existing space/directory with `space`/`cwd`, and send its prompt(s); with `reuse = true`, prompt the agent the script started there before while it is still open; with `read_only = true`, start a Claude chat that cannot run commands, edit, reach the network, or load project settings |
 | `issue_agents { harness, mode?, prompt\|prompts, follow_ups?, base?, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open GitHub issues, sort them (default `importance`), skip already-handled issues, and start new workspaces/worktrees with native chats or terminal agents |
 | `notify("text")` | Post a notification |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open GitHub PRs that have an opened agent tab and prompt matching idle agents (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, or `any`) |

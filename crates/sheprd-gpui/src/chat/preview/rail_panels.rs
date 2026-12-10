@@ -1,4 +1,5 @@
-//! The `rail-panels`, `rail-panels-customize`, `rail-panels-empty`,
+//! The `rail-panels`, `rail-panels-checks`, `rail-panels-checks-running`,
+//! `rail-panels-customize`, `rail-panels-empty`,
 //! `rail-panels-worktree`, and `rail-panels-worktree-customize` preview cases:
 //! native screenshots of the enriched GitHub PR stats, agent-authored and
 //! worktree-scoped `RailPanel` components, `Sections` customize/reorder panel,
@@ -16,6 +17,13 @@ const REPO: &str = "sheprd-labs/sheprd"; // i18n: data
 pub(super) fn apply(transcript: &mut Transcript, case: &str) {
     if case == "rail-panels-empty" {
         transcript.entries.clear();
+        return;
+    }
+    if case.starts_with("rail-panels-checks") {
+        let running = case.ends_with("running");
+        transcript.rail_panels = crate::chat::rail_run::preview::panel(running)
+            .into_iter()
+            .collect();
         return;
     }
     if case.starts_with("rail-panels-worktree") {

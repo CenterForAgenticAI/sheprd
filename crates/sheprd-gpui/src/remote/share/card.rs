@@ -11,7 +11,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use gpui::{prelude::*, *};
 use sheprd_remote_control::control::sharing::{
-    ShareCard, ShareCreated, ShareHistory, SharePreview, ShareSummary,
+    ShareCard, ShareCreated, ShareHistory, ShareMode, SharePreview, ShareSummary,
 };
 use std::sync::Arc;
 
@@ -177,7 +177,7 @@ impl SheprdWindow {
             (PreviewState::Failed(_), _) => None,
         };
         let mut notes = div().flex().flex_col().flex_1().min_w(px(0.)).gap(px(4.));
-        if dialog.history == ShareHistory::FromNow {
+        if dialog.mode == ShareMode::Live && dialog.history == ShareHistory::FromNow {
             notes = notes.child(note(fl!("remote-share-card-from-now")));
         }
         notes = notes.child(note(fl!("remote-share-card-note")));
