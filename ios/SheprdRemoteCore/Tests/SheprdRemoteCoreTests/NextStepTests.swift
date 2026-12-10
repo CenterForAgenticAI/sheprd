@@ -19,6 +19,7 @@ import Testing
             case let .markdown(blocks), let .bubble(_, blocks): "\(blocks)"
             case let .interaction(item): item.title + "|" + item.body
             case let .cue(cue): cue.rawValue
+            case let .buttons(row): row.map(\.markdown).joined(separator: " ")
             }
         }.joined(separator: " ")
     }

@@ -95,6 +95,7 @@ impl SettingsWindow {
             }
             "status-network-quality" => c.show_network_quality != d.show_network_quality,
             "status-hosts" => c.status_bar.hosts != d.status_bar.hosts,
+            "status-device-tags" => c.status_bar.device_tags != d.status_bar.device_tags,
             "status-keep-awake" => {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
@@ -299,6 +300,12 @@ impl SettingsWindow {
                         c.status_bar.hosts,
                         Preference::StatusBar(crate::config::status_bar::Edit::Hosts(
                             !c.status_bar.hosts,
+                        )),
+                    ),
+                    "status-device-tags" => (
+                        c.status_bar.device_tags,
+                        Preference::StatusBar(crate::config::status_bar::Edit::DeviceTags(
+                            !c.status_bar.device_tags,
                         )),
                     ),
                     "status-keep-awake" => (

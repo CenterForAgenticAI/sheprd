@@ -56,6 +56,23 @@ class CreationTrackerTests {
     }
 
     @Test
+    fun `choices are remembered only once the workspace is made`() = runTest {
+        var made = 0
+        val statuses = ArrayDeque<() -> CreationStatus>(
+            listOf(
+                { CreationStatus("checking_out") },
+                { CreationStatus("done", created = Created(pane = "p1")) },
+            ),
+        )
+        val tracker = tracker(statuses = statuses)
+        tracker.start("mac", request, origin = "x", onMade = { made += 1 })
+        advanceTimeBy(501L)
+        assertEquals(0, made)
+        advanceTimeBy(500L)
+        assertEquals(1, made)
+    }
+
+    @Test
     fun `offered workspace leaves after a while`() = runTest {
         val statuses = ArrayDeque<() -> CreationStatus>(
             listOf({ CreationStatus("done", created = Created(pane = "p1")) }),

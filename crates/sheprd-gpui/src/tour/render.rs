@@ -152,9 +152,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        // An agent's card, such as a secret prompt, is never covered: the
-        // tour waits until it is answered.
-        if self.hosted || self.agent_interaction_shown(window, cx) {
+        // The tour stays off until enabled under Settings > Labs. An agent's
+        // card, such as a secret prompt, is never covered: the tour waits
+        // until it is answered.
+        if !self.config.features.onboarding_tour
+            || self.hosted
+            || self.agent_interaction_shown(window, cx)
+        {
             return false;
         }
         if self.menu.page.is_some() {
@@ -228,6 +232,17 @@ impl SheprdWindow {
     /// for it, then keeps the keyboard in an open tour: it covers the window,
     /// so nothing under it should take typing. Runs every tick.
     pub(crate) fn tick_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.config.features.onboarding_tour {
+            if self.tour_held(window, cx) {
+                if self.tour.stage().is_some() {
+                    self.tour.drop_hidden();
+                    cx.notify();
+                }
+            } else if self.tour.is_open() {
+                self.close_tour(window, cx);
+            }
+            return;
+        }
         if self.tour_held(window, cx) {
             return;
         }

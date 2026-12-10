@@ -220,6 +220,7 @@ fn status_mods_never_push_out_the_apps_controls(cx: &mut gpui::TestAppContext) {
                 Some(text(&label)),
             );
         }
+        view.config.status_bar.theme = crate::config::status_bar::Button::Label;
         view
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));

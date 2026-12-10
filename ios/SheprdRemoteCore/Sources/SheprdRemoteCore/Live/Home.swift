@@ -33,6 +33,9 @@ public struct Home: Codable, Hashable, Sendable {
     /// fetched only when it changes (`ShortcutSync`); older computers leave
     /// it out.
     public var shortcutsMs: UInt64?
+    /// What the last workspace a phone made here was made with; nil until
+    /// one is, and from older computers.
+    public var recentWorkspace: RecentWorkspace?
     /// The GitHub accounts this computer lends this phone, one per host
     /// (`GitHubLeases`); older computers leave it out, and lend none.
     public var githubHosts: [GitHubAccount]?
@@ -82,6 +85,7 @@ public struct Home: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case api, computer, fingerprint, github, connected, waiting, load, working, version, workspaces, tags, machines, displays
         case shortcutsMs = "shortcuts_ms"
+        case recentWorkspace = "recent_workspace"
         case githubHosts = "github_hosts"
     }
 

@@ -66,12 +66,19 @@ class CreationTracker(
     private val _items = MutableStateFlow<List<PendingCreation>>(emptyList())
     val items: StateFlow<List<PendingCreation>> = _items.asStateFlow()
     private var nextId = 0L
+    /** What each running creation does once it is made, by id. */
+    private val whenMade = java.util.concurrent.ConcurrentHashMap<Long, () -> Unit>()
 
     /**
      * Asks [device] to make [request] in the background. False when the
      * computer is too old to, and the caller waits for it instead.
      */
-    suspend fun start(device: String, request: NewWorkspaceRequest, origin: String): Boolean {
+    suspend fun start(
+        device: String,
+        request: NewWorkspaceRequest,
+        origin: String,
+        onMade: () -> Unit = {},
+    ): Boolean {
         val accepted = try {
             begin(device, request)
         } catch (e: RemoteStatusException) {
@@ -90,6 +97,7 @@ class CreationTracker(
                 step = accepted.step,
             )
         }
+        whenMade[item.id] = onMade
         _items.update { it + item }
         scope.launch { follow(item.id) }
         return true
@@ -99,10 +107,11 @@ class CreationTracker(
     fun retry(id: Long, origin: String) {
         val item = _items.value.firstOrNull { it.id == id } ?: return
         if ((item.outcome as? CreationOutcome.Failed)?.retryable != true) return
+        val onMade = whenMade[id] ?: {}
         dismiss(id)
         scope.launch {
             val failure = try {
-                if (start(item.device, item.request, origin)) {
+                if (start(item.device, item.request, origin, onMade)) {
                     null
                 } else {
                     "This computer's Sheprd is too old to create workspaces in the background. Update it, or create the workspace again."
@@ -113,12 +122,14 @@ class CreationTracker(
                 e.message ?: "The workspace could not be created."
             }
             if (failure != null) {
+                whenMade[item.id] = onMade
                 _items.update { it + item.copy(startedAtMs = now(), outcome = CreationOutcome.Failed(failure)) }
             }
         }
     }
 
     fun dismiss(id: Long) {
+        whenMade.remove(id)
         _items.update { list -> list.filterNot { it.id == id } }
     }
 
@@ -165,6 +176,7 @@ class CreationTracker(
             when {
                 status.step == "done" && created != null -> {
                     // Ready with no auto-dismiss yet: the screen decides whether it opens now.
+                    whenMade.remove(id)?.invoke()
                     update(id) { it.copy(step = status.step, waiting = false, outcome = CreationOutcome.Ready(created)) }
                     return
                 }

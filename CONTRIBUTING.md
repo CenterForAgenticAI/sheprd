@@ -23,8 +23,9 @@ human and agent contributors alike.
 
 ## Setup
 
-Install rustup and, on macOS, the Xcode command-line tools. On Ubuntu 24.04,
-run `bash scripts/install-linux-deps.sh` for build libraries and fonts;
+Install rustup and, on macOS, the Xcode command-line tools. On Ubuntu 24.04 or
+openSUSE Tumbleweed, run `bash scripts/install-linux-deps.sh` for build
+libraries and fonts;
 see [Linux builds](README.md#linux-builds) for runtime requirements and limitations.
 The toolchain is pinned in
 `rust-toolchain.toml` and GPUI is pinned to an exact version, so `rustup show`

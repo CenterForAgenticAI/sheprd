@@ -1,4 +1,10 @@
 use super::*;
+use sheprd_chat_protocol::EntryKind;
+
+/// The turns of a conversation loaded whole.
+fn turns(entries: &[Entry]) -> Vec<Turn> {
+    super::turns(std::iter::empty(), entries, None).0
+}
 
 fn user(id: u64, text: &str) -> Entry {
     Entry {
@@ -34,11 +40,11 @@ fn each_prompt_is_a_turn_with_the_start_of_its_reply() {
     let turns = turns(&entries());
     assert_eq!(turns.len(), 2);
     assert_eq!(turns[0].entry, EntryId(1));
-    assert_eq!(turns[0].index, 1);
+    assert_eq!(turns[0].index, Some(1));
     assert_eq!(turns[0].label, "first second line");
     assert_eq!(turns[0].summary, "The first reply.");
     // No reply yet.
-    assert_eq!(turns[1].index, 4);
+    assert_eq!(turns[1].index, Some(4));
     assert_eq!(turns[1].summary, "");
 }
 
@@ -55,11 +61,7 @@ fn a_long_prompt_is_cut_and_its_attachments_left_out() {
         },
     };
     let turns = turns(&[user(1, &long), files]);
-    assert!(
-        turns[0].label.chars().count() <= MAX_LABEL,
-        "{}",
-        turns[0].label
-    );
+    assert!(turns[0].label.chars().count() <= 80, "{}", turns[0].label);
     assert_eq!(turns[1].label, "look");
 }
 
@@ -91,11 +93,11 @@ fn a_prompt_of_attachments_alone_is_named_by_them() {
 #[test]
 fn the_turn_read_is_the_last_prompt_at_or_above_the_top() {
     let turns = turns(&entries());
-    assert_eq!(reading(&turns, 0, false).unwrap().index, 1);
-    assert_eq!(reading(&turns, 3, false).unwrap().index, 1);
-    assert_eq!(reading(&turns, 4, false).unwrap().index, 4);
+    assert_eq!(reading(&turns, 0, false).unwrap().index, Some(1));
+    assert_eq!(reading(&turns, 3, false).unwrap().index, Some(1));
+    assert_eq!(reading(&turns, 4, false).unwrap().index, Some(4));
     // Following the end: the latest, wherever the top is.
-    assert_eq!(reading(&turns, 0, true).unwrap().index, 4);
+    assert_eq!(reading(&turns, 0, true).unwrap().index, Some(4));
     assert!(reading(&[], 0, false).is_none());
 }
 
@@ -116,4 +118,73 @@ fn the_gutter_is_what_the_column_leaves_on_its_left() {
     assert_eq!(gutter(850., 800), MIN_GUTTER);
     assert_eq!(gutter(600., 800), MIN_GUTTER);
     assert_eq!(gutter(1200., 0), MIN_GUTTER);
+}
+
+#[test]
+fn prompts_not_loaded_come_first_and_count() {
+    let older = [1, 5].map(|id| OutlineTurn {
+        id: EntryId(id),
+        label: format!("old {id}"),
+        summary: "Done.".into(),
+    });
+    let (turns, total) = super::turns(older.iter(), &[agent(8, "tail"), user(9, "new")], None);
+    assert_eq!(total, 3);
+    assert_eq!(
+        turns
+            .iter()
+            .map(|turn| (turn.number, turn.entry.0, turn.index))
+            .collect::<Vec<_>>(),
+        [(1, 1, None), (2, 5, None), (3, 9, Some(1))]
+    );
+    // The top row belongs to the last prompt not loaded.
+    assert_eq!(reading(&turns, 0, false).unwrap().entry, EntryId(5));
+    assert_eq!(reading(&turns, 1, false).unwrap().entry, EntryId(9));
+}
+
+#[test]
+fn past_the_cap_a_marker_stands_for_those_between_the_first_and_the_newest() {
+    let entries: Vec<Entry> = (1..=MAX_TURNS as u64 + 5).map(|id| user(id, "q")).collect();
+    let (turns, total) = super::turns(std::iter::empty(), &entries, None);
+    assert_eq!(total, MAX_TURNS + 5);
+    assert_eq!(turns.len(), MAX_TURNS + 1);
+    assert_eq!(
+        turns[1].hidden,
+        Some(Hidden {
+            prompts: Some(5),
+            deleted: false
+        })
+    );
+    // It goes to the newest of them, and is marked while any is read.
+    assert_eq!(turns[1].entry, EntryId(6));
+    for row in 1..=5 {
+        assert_eq!(reading(&turns, row, false), Some(&turns[1]));
+    }
+    assert_eq!(reading(&turns, 0, false), Some(&turns[0]));
+    assert_eq!(reading(&turns, 6, false), Some(&turns[2]));
+    assert_eq!((turns[0].number, turns[2].number), (1, 7));
+    assert_eq!(turns.last().unwrap().number, total);
+}
+
+#[test]
+fn deleted_prompts_count_in_the_numbers_and_show_as_a_marker() {
+    let entries = [user(1, "first"), agent(2, "yes"), user(40, "later")];
+    let gap = |deleted| {
+        Some(OutlineGap {
+            after: EntryId(1),
+            deleted,
+            unnamed: 0,
+        })
+    };
+    let (turns, total) = super::turns(std::iter::empty(), &entries, gap(Some(7)));
+    assert_eq!(total, 9);
+    assert_eq!(
+        turns.iter().map(|turn| turn.number).collect::<Vec<_>>(),
+        [1, 0, 9]
+    );
+    assert_eq!(turns[1].hidden.unwrap().prompts, Some(7));
+    // The first reply is the first prompt's, not the marker's.
+    assert_eq!(reading(&turns, 1, false), Some(&turns[0]));
+    // Not counted, by an older program.
+    let (turns, _) = super::turns(std::iter::empty(), &entries, gap(None));
+    assert_eq!(turns[1].hidden.unwrap().prompts, None);
 }

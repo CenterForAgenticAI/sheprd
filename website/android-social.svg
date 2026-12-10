@@ -16,6 +16,6 @@
   <g transform="translate(805 64) rotate(8 160 280)">
     <rect x="8" y="13" width="320" height="622" rx="48" fill="#e3d5c2"/>
     <rect width="320" height="622" rx="48" fill="#23180f"/>
-    <image x="-90" y="-116" width="500" height="888" clip-path="url(#phone-screen)" preserveAspectRatio="xMidYMin slice" xlink:href="site/assets/shots/android-home.jpg"/>
+    <image x="10" y="10" width="300" height="667" clip-path="url(#phone-screen)" preserveAspectRatio="xMidYMin slice" xlink:href="site/assets/shots/android-home.webp"/>
   </g>
 </svg>

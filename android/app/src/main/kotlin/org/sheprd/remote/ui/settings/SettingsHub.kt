@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Computer
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import org.sheprd.model.AppAppearance
+import org.sheprd.model.AppFeedback
 import org.sheprd.model.LinkOpening
 import org.sheprd.model.ProviderUsageSummary
 import org.sheprd.remote.BuildConfig
@@ -69,7 +72,10 @@ import org.sheprd.remote.data.FleetUiState
 import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.data.UserSettings
 import org.sheprd.remote.SheprdApp
+import org.sheprd.remote.system.StoreReview
 import org.sheprd.remote.ui.components.ScrollToTopEffect
+import org.sheprd.remote.ui.components.openStorePage
+import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.design.SettingsBannerCard
 import org.sheprd.remote.ui.design.SettingsCardItem
 import org.sheprd.remote.ui.design.SettingsExpressiveGroup
@@ -492,6 +498,35 @@ internal fun LazyListScope.settingsSections(model: SettingsHubModel, actions: Se
                     },
                 )
             }
+        }
+    }
+
+    item(key = "sec_feedback") {
+        val context = LocalContext.current
+        SettingsSectionHeader(title = "Feedback")
+        SettingsExpressiveGroup {
+            // Google Play only takes ratings for an app it installed.
+            if (StoreReview.AVAILABLE) {
+                SettingsNavRow(
+                    icon = Icons.Rounded.Star,
+                    tint = SettingsAccents.Warning,
+                    title = "Rate Sheprd",
+                    subtitle = "Google Play",
+                    position = SettingsItemPosition.FIRST,
+                    onClick = { openStorePage(context) },
+                )
+            }
+            SettingsNavRow(
+                icon = Icons.Rounded.BugReport,
+                tint = SettingsAccents.Chats,
+                title = "Report a Problem",
+                subtitle = "Opens a public GitHub issue",
+                position = if (StoreReview.AVAILABLE) SettingsItemPosition.LAST else SettingsItemPosition.SINGLE,
+                onClick = {
+                    val url = AppFeedback.issueUrl(BuildConfig.VERSION_NAME, "Android ${Build.VERSION.RELEASE}")
+                    openWebLink(context, url, settings.linkOpening)
+                },
+            )
         }
     }
 

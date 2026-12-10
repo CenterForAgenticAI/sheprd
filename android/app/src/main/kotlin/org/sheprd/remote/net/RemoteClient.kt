@@ -42,6 +42,10 @@ import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
 import org.sheprd.model.InstallLink
+import org.sheprd.model.LibraryCursor
+import org.sheprd.model.LibraryListing
+import org.sheprd.model.LibraryPurged
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.MachineFrameResult
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.NewOptions
@@ -51,6 +55,7 @@ import org.sheprd.model.NewWorkspaceRequest
 import org.sheprd.model.ProviderUsage
 import org.sheprd.model.PullRequestChecks
 import org.sheprd.model.PushApiPayloads
+import org.sheprd.model.RecentWorkspace
 import org.sheprd.model.SearchAnswer
 import org.sheprd.model.SessionMessage
 import org.sheprd.model.SheprdJson
@@ -216,12 +221,57 @@ class RemoteClient(
         destFile: File,
         bearer: String,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): File = download("/api/v2/files/${seg(fileId)}", destFile, bearer, onProgress)
+
+    /** A page of this computer's Library (`GET /api/v2/library`), after [before]. */
+    suspend fun library(query: LibraryQuery, before: LibraryCursor?, limit: Int, bearer: String): LibraryListing =
+        withContext(Dispatchers.IO) {
+            LibraryListing.decode(executeRaw("GET", "/api/v2/library?${query.parameters(before, limit)}", null, bearer, 20))
+        }
+
+    /** A Library item's JPEG preview, or null when the computer has none. */
+    suspend fun libraryThumb(id: String, bearer: String): ByteArray? = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("$origin/api/v2/library/${seg(id)}/thumb")
+            .header("Authorization", "Bearer $bearer")
+            .build()
+        client.newBuilder().readTimeout(20, TimeUnit.SECONDS).build().newCall(req).execute().use { res ->
+            when {
+                res.code == 404 -> null
+                !res.isSuccessful -> throw RemoteStatusException(res.code, "Could not load the preview (HTTP ${res.code})")
+                else -> res.body?.source()?.let { source ->
+                    // A preview is at most 48 KiB; anything far larger is not one.
+                    if (source.request(MAX_THUMB + 1)) null else source.readByteArray()
+                }
+            }
+        }
+    }
+
+    /** The copy of a Library item kept on this computer: 410 once purged, 409 when another computer has it. */
+    suspend fun downloadLibraryFile(
+        id: String,
+        destFile: File,
+        bearer: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): File = download("/api/v2/library/${seg(id)}/file", destFile, bearer, onProgress)
+
+    /** Removes the copies this computer keeps of what was sent before [before], or with [dryRun] only sizes them. */
+    suspend fun purgeLibrary(before: Long, dryRun: Boolean, bearer: String): LibraryPurged {
+        val body = buildJsonObject { put("before", before); put("dry_run", dryRun) }.toString()
+        return send("POST", "/api/v2/library/purge", bodyJson = body, bearer = bearer, timeoutSec = 60)
+    }
+
+    private suspend fun download(
+        path: String,
+        destFile: File,
+        bearer: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File =
         withContext(Dispatchers.IO) {
             destFile.parentFile?.mkdirs()
             val partFile = File(destFile.parentFile, "${destFile.name}.part")
             val req = Request.Builder()
-                .url("$origin/api/v2/files/${seg(fileId)}")
+                .url(origin + path)
                 .header("Authorization", "Bearer $bearer")
                 .build()
             try {
@@ -435,6 +485,10 @@ class RemoteClient(
 
     suspend fun offerTags(tags: Home.Tags, bearer: String): Home.Tags =
         send("PUT", "/api/v2/tags", bodyJson = SheprdJson.encodeToString(Home.Tags.serializer(), tags), bearer = bearer)
+
+    /** Tells the computer what a workspace was just made with; an older computer answers 404. */
+    suspend fun madeWorkspace(made: RecentWorkspace, bearer: String): RecentWorkspace =
+        send("PUT", "/api/v2/new/recent", bodyJson = SheprdJson.encodeToString(RecentWorkspace.serializer(), made), bearer = bearer)
 
     suspend fun getShortcuts(bearer: String): TextShortcuts = send("GET", "/api/v2/shortcuts", bearer = bearer)
 
@@ -655,4 +709,8 @@ class RemoteClient(
 
     private fun seg(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
     private fun q(text: String): String = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
+    private companion object {
+        const val MAX_THUMB = 1024L * 1024
+    }
 }

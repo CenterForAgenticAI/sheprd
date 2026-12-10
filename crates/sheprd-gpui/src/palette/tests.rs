@@ -20,6 +20,7 @@ mod notes;
 mod plugin_selection;
 mod preview_layout;
 mod resume;
+mod tour;
 
 fn matches_query(text: &str, query: &str) -> bool {
     let entries = [Entry::new(

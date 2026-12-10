@@ -52,6 +52,8 @@ pub(crate) fn admit(join: &Join) -> Ask {
         // A phone joins only once it is paired, and pairing is the QR
         // code or nearby code comparison.
         method: Method::Qr,
+        // Only a computer's level counts.
+        level: 0,
     }
 }
 

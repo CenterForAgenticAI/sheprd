@@ -37,6 +37,7 @@ pub(crate) mod main_ci;
 pub(crate) mod modes;
 #[cfg(feature = "mockup")]
 pub(crate) mod notes;
+mod outline;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;
@@ -46,6 +47,7 @@ pub(crate) mod preview;
 pub(crate) mod pull_requests;
 pub(crate) mod rail_cli;
 pub(crate) mod rail_folds;
+pub(crate) mod rail_run;
 pub(crate) mod rail_state;
 mod reader;
 pub(crate) mod remote_route;

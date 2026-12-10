@@ -31,14 +31,15 @@ fn status_bar_controls_save_typed_edits(cx: &mut TestAppContext) {
             "status-system-load-detail-1",
             Edit::SystemLoad(Detail::Compact),
         ),
+        ("status-device-tags-toggle", Edit::DeviceTags(false)),
         ("status-keep-awake-toggle", Edit::KeepAwake(false)),
         (
             "status-keep-awake-on-launch-toggle",
             Edit::KeepAwakeOnLaunch(true),
         ),
-        ("status-theme-toggle", Edit::Theme(Button::Hidden)),
-        ("status-theme-style-1", Edit::Theme(Button::Icon)),
-        ("status-shortcuts-style-1", Edit::Shortcuts(Button::Icon)),
+        // Theme and Shortcuts start hidden, so their switches show them.
+        ("status-theme-toggle", Edit::Theme(Button::Label)),
+        ("status-shortcuts-toggle", Edit::Shortcuts(Button::Label)),
         (
             "status-report-issue-toggle",
             Edit::ReportIssue(Button::Hidden),
@@ -83,14 +84,29 @@ fn status_bar_controls_save_typed_edits(cx: &mut TestAppContext) {
         click(cx, "status-disk-detail-1"),
         Some(Preference::StatusBar(Edit::DiskDetail(Detail::Compact)))
     );
-    view.update(cx, |view, cx| {
-        view.config.status_bar.theme = Button::Hidden;
-        cx.notify();
-    });
+    // A hidden button's style cannot change until it shows.
     assert_eq!(click(cx, "status-theme-style-1"), None);
+    let show = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.config.status_bar.theme = Button::Label;
+            view.config.status_bar.shortcuts = Button::Label;
+            cx.notify();
+        })
+    };
+    show(cx);
+    assert_eq!(
+        click(cx, "status-theme-style-1"),
+        Some(Preference::StatusBar(Edit::Theme(Button::Icon)))
+    );
+    show(cx);
+    assert_eq!(
+        click(cx, "status-shortcuts-style-1"),
+        Some(Preference::StatusBar(Edit::Shortcuts(Button::Icon)))
+    );
+    show(cx);
     assert_eq!(
         click(cx, "status-theme-toggle"),
-        Some(Preference::StatusBar(Edit::Theme(Button::Label)))
+        Some(Preference::StatusBar(Edit::Theme(Button::Hidden)))
     );
 }
 

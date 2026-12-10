@@ -242,6 +242,10 @@ impl SheprdWindow {
             self.group_menu_key(event, window, cx);
             return;
         }
+        if self.menu.page == Some(Page::NavigationHistory) {
+            self.navigation_history_menu_key(event, window, cx);
+            return;
+        }
         if matches!(
             self.menu.page,
             Some(
@@ -456,6 +460,9 @@ impl SheprdWindow {
                     && self.menu.shortcut_editor.is_none() =>
             {
                 self.dismiss_menu(window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::PurgeLibrary) => {
+                self.confirm_library_purge(window, cx);
             }
             "enter"
                 if self.menu.page == Some(Page::RevokeDevice)

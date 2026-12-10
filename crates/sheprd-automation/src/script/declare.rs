@@ -1,12 +1,12 @@
-//! `sheprd.action`, `sheprd.at`, `sheprd.every`, `sheprd.cron`, `sheprd.manual`
-//! and `sheprd.caps`: what a script declares at its top level. Declaring is
+//! `sheprd.action`, `sheprd.at`, `sheprd.every`, `sheprd.cron`, `sheprd.manual`,
+//! `sheprd.on_commit` and `sheprd.caps`: what a script declares at its top level. Declaring is
 //! refused once the load is over, so a handler cannot add triggers while it runs.
 
 use crate::{
     Caps, Problem, Refusal,
     args::{Site, Text},
     report::InputKind,
-    schedule::{ClockTime, Cron, Days, Schedule, Zone},
+    schedule::{ClockTime, CommitEvent, Cron, Days, Schedule, Zone},
 };
 use mlua::{Function, Lua, MultiValue, Table, UserData, Value};
 use serde::Serialize;
@@ -15,6 +15,12 @@ use std::{cell::RefCell, fmt, rc::Rc, time::Duration};
 /// The shortest and longest interval `sheprd.every` accepts.
 const EVERY_MIN: Duration = Duration::from_secs(60);
 const EVERY_MAX: Duration = Duration::from_secs(30 * 86_400);
+
+/// How long `sheprd.on_commit` waits for commits to stop before it fires,
+/// unless `debounce` says otherwise, and the range `debounce` accepts.
+pub const COMMIT_DEBOUNCE: Duration = Duration::from_secs(90);
+const DEBOUNCE_MIN: Duration = Duration::from_secs(10);
+const DEBOUNCE_MAX: Duration = Duration::from_secs(3_600);
 
 /// The most triggers one script may declare.
 pub const MAX_TRIGGERS: usize = 16;
@@ -72,12 +78,30 @@ impl fmt::Display for Trigger {
         write!(f, "{}", self.schedule)?;
         match self.schedule {
             Schedule::At { .. } | Schedule::Cron { .. } => write!(f, " ({})", self.zone),
-            Schedule::Every { .. } | Schedule::Manual => Ok(()),
+            Schedule::Every { .. } | Schedule::Commit { .. } | Schedule::Manual => Ok(()),
         }?;
         if let Some(for_each) = self.for_each {
-            write!(f, ", {}", input_label(for_each, self.batch))?;
+            write!(
+                f,
+                ", {}",
+                trigger_input_label(&self.schedule, for_each, self.batch)
+            )?;
         }
         Ok(())
+    }
+}
+
+/// How a plan and a trigger's summary describe what a trigger runs on.
+pub(crate) fn trigger_input_label(
+    schedule: &Schedule,
+    kind: InputKind,
+    batch: bool,
+) -> &'static str {
+    match schedule {
+        Schedule::Commit { .. } => {
+            "in the open space whose new commit settled (or the selected spaces when started by hand)"
+        }
+        _ => input_label(kind, batch),
     }
 }
 
@@ -177,6 +201,7 @@ pub(super) fn install(lua: &Lua, declared: &Rc<RefCell<Declared>>) -> mlua::Resu
         Declare::Cron,
         Declare::Every,
         Declare::Manual,
+        Declare::OnCommit,
     ] {
         let declared = declared.clone();
         let function = lua.create_function(move |lua, args: MultiValue| {
@@ -201,6 +226,7 @@ enum Declare {
     Cron,
     Every,
     Manual,
+    OnCommit,
 }
 
 impl Declare {
@@ -212,6 +238,7 @@ impl Declare {
             Self::Cron => "cron",
             Self::Every => "every",
             Self::Manual => "manual",
+            Self::OnCommit => "on_commit",
         }
     }
 
@@ -224,6 +251,7 @@ impl Declare {
                 Self::Cron => "sheprd.cron",
                 Self::Every => "sheprd.every",
                 Self::Manual => "sheprd.manual",
+                Self::OnCommit => "sheprd.on_commit",
             },
         }
     }
@@ -254,10 +282,12 @@ impl Declare {
         };
 
         let (spec, options) = match (self, args.as_slice(), trailing_fn.is_some()) {
-            (Self::Action | Self::Manual, [], true) => (None, None),
-            (Self::Action | Self::Manual, [Value::Table(options)], true) => {
+            (Self::Action | Self::Manual | Self::OnCommit, [], true) => (None, None),
+            (Self::Action | Self::Manual | Self::OnCommit, [Value::Table(options)], true) => {
                 (None, Some(options.clone()))
             }
+            // `sheprd.on_commit { action = handle }` reuses an action's handler.
+            (Self::OnCommit, [Value::Table(options)], false) => (None, Some(options.clone())),
             (Self::At | Self::Cron | Self::Every, [spec], true) => (Some(spec.clone()), None),
             (Self::At | Self::Cron | Self::Every, [spec, Value::Table(options)], _) => {
                 (Some(spec.clone()), Some(options.clone()))
@@ -275,6 +305,9 @@ impl Declare {
                     expected: match self {
                         Self::Action => "sheprd.action([options,] function)",
                         Self::Manual => "sheprd.manual([options,] function)",
+                        Self::OnCommit => {
+                            "sheprd.on_commit([options,] function) or sheprd.on_commit { action = handle }"
+                        }
                         _ => "a schedule, optional options (with `action` or a trailing function)",
                     },
                 }));
@@ -294,6 +327,9 @@ impl Declare {
                 "name", "title", "tz", "accepts", "for_each", "batch", "action",
             ],
             Self::Every => &["name", "title", "accepts", "for_each", "batch", "action"],
+            Self::OnCommit => &[
+                "name", "title", "on", "debounce", "accepts", "for_each", "action",
+            ],
             Self::Caps => &[],
         };
         site.only(&options, allowed)?;
@@ -315,7 +351,19 @@ impl Declare {
 
         let name = site.optional_text(&options, Text::name("name"))?;
         let title = site.optional_text(&options, Text::name("title"))?;
-        let (for_each, batch) = read_input_options(site, &options)?;
+        let (mut for_each, batch) = read_input_options(site, &options)?;
+        if let Self::OnCommit = self {
+            // Each firing is about one space's new commit.
+            if for_each.is_some_and(|kind| kind != InputKind::Space) {
+                return Err(site.refuse(Problem::Range {
+                    field: "accepts",
+                    range: "`space`, the only input `sheprd.on_commit` gives",
+                }));
+            }
+            if !has_action {
+                for_each = Some(InputKind::Space);
+            }
+        }
         let zone = match site.optional_text(&options, Text::name("tz"))? {
             Some(tz) => Zone::named(&tz).ok_or_else(|| site.refuse(Problem::TimeZone(tz)))?,
             None => Zone::Local,
@@ -335,6 +383,15 @@ impl Declare {
                     range: "a handle returned by `sheprd.action` or the name of one",
                 })
             })?;
+            let base = &declared.triggers[declared.actions[action_id].trigger_index];
+            if matches!(self, Self::OnCommit)
+                && (base.for_each != Some(InputKind::Space) || base.batch)
+            {
+                return Err(site.refuse(Problem::Shape {
+                    field: "action",
+                    rule: "declared with `accepts = \"space\"` and no `batch` when `sheprd.on_commit` binds it: each commit is one space's",
+                }));
+            }
             let action_scheduled = declared.actions[action_id].scheduled;
             let base_index = declared.actions[action_id].trigger_index;
             if let Some(ref name) = name
@@ -486,6 +543,30 @@ fn parse_schedule(
                 site.duration(spec, "interval", EVERY_MIN, EVERY_MAX, "between 1m and 30d")?;
             Ok(Schedule::Every {
                 seconds: interval.as_secs(),
+            })
+        }
+        (Declare::OnCommit, _) => {
+            let on = match site.optional_text(options, Text::name("on"))? {
+                Some(text) => CommitEvent::parse(&text).ok_or_else(|| {
+                    site.refuse(Problem::Range {
+                        field: "on",
+                        range: "`commit` or `push`",
+                    })
+                })?,
+                None => CommitEvent::Commit,
+            };
+            let debounce = site
+                .optional_duration(
+                    options,
+                    "debounce",
+                    DEBOUNCE_MIN,
+                    DEBOUNCE_MAX,
+                    "between 10s and 1h",
+                )?
+                .unwrap_or(COMMIT_DEBOUNCE);
+            Ok(Schedule::Commit {
+                on,
+                debounce: debounce.as_secs(),
             })
         }
         _ => Ok(Schedule::Manual),

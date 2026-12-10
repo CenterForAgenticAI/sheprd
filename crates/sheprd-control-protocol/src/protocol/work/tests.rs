@@ -4,6 +4,7 @@ use crate::protocol::{Call, Caller, Request, Response};
 
 mod closed;
 mod kept;
+mod space_close;
 mod space_create;
 
 #[test]

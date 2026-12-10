@@ -199,3 +199,63 @@ fn pull_requests_lead_the_rail_above_the_changed_files(cx: &mut TestAppContext) 
         "pull requests {pulls:?} lead the changed files {files:?}"
     );
 }
+
+#[gpui::test]
+fn only_the_branchs_pull_request_leads_and_the_rest_are_mentioned(cx: &mut TestAppContext) {
+    const OWN: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1400";
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |view, _| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        let tree = snapshot.workspaces[0].worktree.as_mut().unwrap();
+        tree.key = crate::sidebar::layout_tests::REPO_KEY.into();
+    });
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Opened another.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    let pull = |url, action| {
+        let mut pull = PullRequest::parse(url).unwrap();
+        pull.actions = vec![action];
+        pull
+    };
+    // The newest, which the agent created, is not this branch's.
+    transcript.pull_requests = vec![
+        pull(OWN, PullRequestAction::Viewed),
+        pull(URL, PullRequestAction::Created),
+    ];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    let opens = |row: &'static str, cx: &mut gpui::VisualTestContext| {
+        let row = cx.debug_bounds(row).expect("row");
+        cx.simulate_click(row.center(), Modifiers::default());
+        poll(&view, &program, cx);
+        cx.opened_url()
+    };
+    // Until a lookup answers, none is known to be the branch's.
+    let heading = cx.debug_bounds("chat-rail-mentioned").expect("heading");
+    let first = cx.debug_bounds("chat-rail-pull-request-0").expect("row");
+    assert!(heading.top() < first.top());
+    assert_eq!(opens("chat-rail-pull-request-0", cx).as_deref(), Some(URL));
+
+    view.update(cx, |view, cx| {
+        let mut pr = crate::pull_request::fixture().unwrap();
+        pr.url = OWN.into();
+        view.seed_chat_own_pull_request("w1:p1", pr);
+        cx.notify();
+    });
+    poll(&view, &program, cx);
+    let own = cx.debug_bounds("chat-rail-pull-request-0").expect("row");
+    let heading = cx.debug_bounds("chat-rail-mentioned").expect("heading");
+    let other = cx.debug_bounds("chat-rail-pull-request-1").expect("row");
+    assert!(own.top() < heading.top() && heading.top() < other.top());
+    assert_eq!(opens("chat-rail-pull-request-0", cx).as_deref(), Some(OWN));
+    assert_eq!(opens("chat-rail-pull-request-1", cx).as_deref(), Some(URL));
+}
