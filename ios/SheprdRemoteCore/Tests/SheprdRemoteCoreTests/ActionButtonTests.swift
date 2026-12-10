@@ -144,4 +144,9 @@ import Testing
         #expect(message.gist() == "All done")
         #expect(message.allCues.isEmpty)
     }
+
+    @Test func aListExcerptKeepsALabelWithParentheses() {
+        #expect(AgentMessage.rowLine("Ready ::button[Review (optional)](https://example.com) now")
+            == "Ready Review (optional) now")
+    }
 }

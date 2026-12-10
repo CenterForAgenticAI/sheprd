@@ -82,7 +82,10 @@ public struct ActionButton: Hashable, Sendable {
         var rest = Substring(line)
         while let start = rest.range(of: "::button[") {
             out += rest[..<start.lowerBound]
-            guard let close = rest[start.upperBound...].firstIndex(of: ")"),
+            // A label may hold `(` and `)` but no `]`, and a destination no
+            // `)`: the label ends at the first `](`, the line at the next `)`.
+            guard let middle = rest[start.upperBound...].range(of: "]("),
+                  let close = rest[middle.upperBound...].firstIndex(of: ")"),
                   let button = ActionButton(line: String(rest[start.lowerBound...close]))
             else {
                 out += rest[start]

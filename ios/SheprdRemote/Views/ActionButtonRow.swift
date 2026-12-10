@@ -9,8 +9,6 @@ import SwiftUI
 /// browser follow the same rules.
 struct ActionButtonRow: View {
     let buttons: [ActionButton]
-    /// Whether the row holds the message's first button, which is primary.
-    var leadsMessage = true
     @Environment(\.openURL) private var openURL
     @State private var taps = 0
 
@@ -24,7 +22,7 @@ struct ActionButtonRow: View {
                     } label: {
                         Text(verbatim: button.label)
                     }
-                    .buttonStyle(ActionPillStyle(primary: leadsMessage && index == 0))
+                    .buttonStyle(ActionPillStyle(primary: index == 0))
                     .accessibilityAddTraits(.isLink)
                 }
             }
