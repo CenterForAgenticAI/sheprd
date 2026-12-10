@@ -278,6 +278,10 @@ final class ServerDeployModel {
 
     func refreshCatalog() async {
         guard hasAccount else { return }
+        #if DEBUG
+        // The demo's sample account has nothing to fetch.
+        if isDemoDeploy { return }
+        #endif
         let gen = accountGeneration
         loadingCatalog = true
         accountErrorMessage = nil
@@ -610,6 +614,13 @@ final class ServerDeployModel {
 
     func destroyDroplet(_ droplet: DropletSummary) async {
         guard !destroyingIDs.contains(droplet.id) else { return }
+        #if DEBUG
+        // The demo's servers are samples: destroying one only removes its row.
+        if isDemoDeploy {
+            catalog.droplets.removeAll { $0.id == droplet.id }
+            return
+        }
+        #endif
         let gen = accountGeneration
         destroyingIDs.insert(droplet.id)
         deployErrorMessage = nil

@@ -139,6 +139,23 @@ final class ServerDeployModelTests: XCTestCase {
         XCTAssertNil(model.accountErrorMessage)
     }
 
+    func testDemoDestroyAndRefreshStayOffline() async throws {
+        UserDefaults.standard.set(true, forKey: "demoServerDeploy")
+        defer { UserDefaults.standard.removeObject(forKey: "demoServerDeploy") }
+        let model = ServerDeployModel()
+        await model.loadSavedTokenAndCatalog()
+        let sample = try XCTUnwrap(model.catalog.droplets.first)
+
+        await model.refreshCatalog()
+        XCTAssertFalse(model.loadingCatalog)
+        XCTAssertNil(model.accountErrorMessage)
+
+        await model.destroyDroplet(sample)
+        XCTAssertTrue(model.catalog.droplets.isEmpty, "The sample row goes away without asking DigitalOcean")
+        XCTAssertNil(model.deployErrorMessage)
+        XCTAssertTrue(model.destroyingIDs.isEmpty)
+    }
+
     func testSizePageListsPresetsThenTiers() {
         let sizes = DropletSizing.sizes(in: "nyc3", from: ServerDeployDemo.catalog.sizes)
         let sections = ServerDeploySizePage.sections(sizes)
