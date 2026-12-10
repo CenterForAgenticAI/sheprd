@@ -124,6 +124,11 @@ final class AppModel {
         .flatMap({ try? JSONDecoder().decode(RecentWorkspace.Made.self, from: $0) }) {
         didSet { UserDefaults.standard.set(ownRecentWorkspace.flatMap { try? JSONEncoder().encode($0) }, forKey: "recentWorkspace") }
     }
+    /// Agents picked while a chat's agent answered, which each chat switches
+    /// to once that turn ends.
+    var nextAgents: [PaneKey: NextAgent] = [:]
+    /// Sends each chat's agent picks in order (`AgentPicks`).
+    @ObservationIgnored let agentPicks = AgentPicks()
     /// What new chats start with, by agent name, kept across launches.
     private(set) var startChoices = AppModel.savedStartChoices() {
         didSet {

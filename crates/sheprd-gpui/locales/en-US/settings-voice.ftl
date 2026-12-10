@@ -1,7 +1,9 @@
 settings-voice-lead = Your provider generates AI speech from the text you choose to read and bills your account. Pairing copies the active voice and key to a device without a voice account.
 settings-voice-provider = Speech provider
 settings-voice-id = Voice ID
+settings-voice-search-hint = Search voices...
 settings-voice-api-key = API key
+settings-voice-api-key-optional = API key (optional)
 settings-voice-code = Authorization code from OpenRouter
 settings-voice-sign-in = Sign in with OpenRouter
 settings-voice-active = Using { $provider }
@@ -31,10 +33,37 @@ settings-voice-transcription-derived = Speaking voice's provider ({ $provider })
 settings-voice-transcription-active = Using { $provider }
 settings-voice-transcription-none = None — choose one to use voice mode
 settings-voice-transcription-providers = Choose a transcription provider
+settings-voice-key-and-address = Address, key optional
 settings-voice-transcription-key-and-address = API key and address
 settings-voice-transcription-model = Model
 settings-voice-transcription-address = Address
 settings-voice-transcription-address-hint = Such as https://example.com/v1
+settings-voice-address = Address
+settings-voice-address-hint = Such as http://localhost:8000/v1
+settings-voice-model = Model
+# Grouped sections of the Custom (OpenAI-compatible) speech dialog.
+settings-voice-section-server = Server
+settings-voice-section-access = Access
+settings-voice-section-voice = Voice
+# Lists the models and voices a service of the user's own offers.
+settings-voice-discover = Discover Models
+# The short report Discover leaves in the settings notice. The labels are
+# the app's; the model and voice names are arguments, in the service's words.
+settings-voice-discover-no-models = No models listed
+# $models names the models that can speak.
+settings-voice-discover-speech = Speech: { $models }
+# $models names the models that write down speech.
+settings-voice-discover-transcription = Transcription: { $models }
+# $count is how many models the service lists, none of them for speech or transcription.
+settings-voice-discover-none-capable = { $count ->
+        [one] { $count } model, none for speech or transcription
+       *[other] { $count } models, none for speech or transcription
+    }
+settings-voice-discover-no-voices = Voices: the server lists none
+# $voices names the voices the service offers.
+settings-voice-discover-voices = Voices: { $voices }
+# A speaking voice at an address of the user's own, such as a local model server.
+settings-voice-custom-note = Any service answering OpenAI's speech API. Give its base address and the model it serves; leave Model empty for tts-1. Plain HTTP works only for a machine on your own network, and the key may be empty where the server asks for none.
 # $provider is the chosen transcription provider's name.
 settings-voice-transcription-footer = What you say in voice mode goes to { $provider } as audio and uses your credits. The key stays on this computer.
 settings-voice-transcription-save = Use This Provider

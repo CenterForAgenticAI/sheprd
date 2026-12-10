@@ -12,6 +12,7 @@ mod components;
 mod controls;
 #[cfg(feature = "greptile")]
 mod greptile;
+mod main_ci;
 pub(super) mod order;
 mod panels;
 pub(super) mod pull_requests;
@@ -96,7 +97,7 @@ pub(crate) fn short_path(path: &str) -> &str {
 }
 
 impl SheprdWindow {
-    fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
+    pub(crate) fn chat_rail_has_content(&self, chat: &ChatPane) -> bool {
         let transcript = chat.session.transcript();
         let has_greptile = {
             #[cfg(feature = "greptile")]
@@ -116,6 +117,7 @@ impl SheprdWindow {
             || !transcript.rail_panels.is_empty()
             || !transcript.worktree_rail_panels.is_empty()
             || self.chat_rail_has_automations(chat)
+            || self.chat_main_ci(chat).is_some()
             || has_greptile
     }
 
@@ -460,6 +462,9 @@ impl SheprdWindow {
         let busy = transcript.running().total() > 0;
 
         let mut sections: Vec<(String, Div)> = Vec::new();
+        if let Some(main_ci) = self.render_chat_rail_main_ci(chat, busy, cx) {
+            sections.push((section_key(RailSection::MainCi).to_owned(), main_ci));
+        }
         if let Some(pull_requests) = self.render_chat_rail_pull_requests(chat, busy, cx) {
             sections.push((
                 section_key(RailSection::PullRequests).to_owned(),

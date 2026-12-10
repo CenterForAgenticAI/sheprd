@@ -482,7 +482,7 @@ impl SheprdWindow {
         Some(super::view::Chats {
             program: program.clone(),
             choice: self.chats.program_choice,
-            env: self.config.chat.env.clone(),
+            env: self.app_chat_env(),
             agents: self
                 .config
                 .chat

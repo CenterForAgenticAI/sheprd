@@ -171,6 +171,8 @@ pub(crate) struct PaneStamp {
     pub(crate) tick_sec: u64,
     pub(crate) locale: Option<sheprd_i18n::Locale>,
     pub(crate) greptile_rev: u64,
+    /// The checkout's own pull request, which changes with its branch.
+    pub(crate) own_pull: Option<String>,
 }
 
 /// Window-side coordinator for the Luau chat rail.

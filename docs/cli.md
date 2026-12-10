@@ -115,6 +115,7 @@ Every command accepts:
 | `ui sidebar\|statusbar\|menubar [on\|off\|toggle]` | For this window and session. `menubar` is the in-window menu bar on Linux and Windows; macOS, whose menus are the system's, exits 8 |
 | `ui font-size +\|-\|reset\|POINTS` | The terminal font size for this session |
 | `ui traces [--host ID\|--tag TAG\|--all]` | Without options, read prepared replication status, the current `filter`, and indexed `hosts` with stable IDs and device tags. `peers` report `waiting`, `syncing`, `ready`, or `failed` (with `error`). With a filter, open Traces for that host or existing device label, or clear the source filter. Unknown hosts/tags exit 5; usual `--json` and `--window` targeting applies. Cached hosts remain filterable offline. For recent concurrency, daily peaks, and participants, use the companion’s [traces overlap command](traces.md#host-command-line). |
+| `ui tour [CHAPTER]` | Open the welcome tour over the window, at its first chapter or at `welcome`, `workspaces`, `chats`, `worktrees`, `pull-requests`, `machines`, `phone`, or `make-it-yours`. It only explains the app; the person reads and closes it. Requires `[features] onboarding_tour = true` (Settings > Labs). Exits 6 while a dialog that cannot close holds the window or an agent's card, such as a secret or code prompt, shows there; the tour never covers one. Exits 8 while the feature flag is off or in a Moonframe window |
 | `ui agent-group [NAME\|all]` | List the agents panel's coordinator groups, marking the one shown, or show one group's sessions with its coordinator first, or `all` of them, for this window and session. Exits 5 for a group no coordinator names and 8 unless `[sidebar] coordinator_suffix` is set and the agents panel is shown |
 | `ui panel workspaces\|overview\|pull-requests\|issues\|tasks\|security\|automations\|ports\|usage\|traces\|memory` | Show an activity bar section: Workspaces with the sidebar expanded, Overview of what needs you on every host, the focused workspace's pull requests or issues across the window, Beads tasks across the window's projects, the vulnerability reports and Dependabot alerts of your repositories, every host's automation scripts and runs, every port this computer's user listens on, every host's plan usage, local and replicated agent session history and connected-host sync status in [Traces](traces.md), or repository agent memory |
 | `run COMMAND` | Any app command by its `[keybindings]` name, as the palette runs it. `run new_tmux_terminal` (tmux-enabled builds) and `run new_core_terminal` open a terminal on that backend regardless of the default |
@@ -255,6 +256,8 @@ that chat.
 | `progress [status]`, `progress clear` | What your space shows now, or remove it |
 | `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker. A workspace on a main checkout another one already uses gets a fifth column, `shared:checkout`, or `shared:contended` while agents work in both; JSON has it as `shared_checkout` |
 | `space create [DIR] [--label NAME] [--backend BACKEND] [--focus\|--no-focus]` | Create a new space (workspace) in the background on the caller's host, or on the selected host outside a workspace. Without `--backend`, picks the backend you used last (`herdr`, `herdr-core`, or `tmux`) when the host can run it, else the backend with the most open spaces, else your terminal backend setting. Pass `--backend herdr`, `herdr-core`, or `tmux` to override (and remember it as your last-used backend). `DIR` defaults to the caller's or frontmost workspace folder (relative paths are resolved here, and local paths are checked off the UI thread); `--label` sets its display name; `--focus` switches the window to the new space (`--no-focus` is accepted for compatibility). Waits until the space's first terminal starts and opens its tab (returning the failure and cleaning up the workspace if the backend refuses); prints tab-separated `host`, `workspace`, `backend`, `label`, `path`, and `pane` (pass `pane` to `sheprd chat new --pane ID` on Herdr 1, Herdr 2, or tmux); `--json` returns `{host, workspace, backend, label, path, pane?}` |
+| `space list` | Every space Sheprd keeps on the caller's host, Git checkout or not (Herdr 2, tmux, and worktree spaces), in sidebar order: one tab-separated line each with ID, label, and folder, and `own` after the caller's own space; `--json` returns `{spaces: [{workspace, label, path, own?}], omitted}`; an answer too long for one message keeps the first spaces and counts the rest in `omitted`. Exits 4 when there are none. Herdr 1 workspaces are listed by `herdr workspace list` |
+| `space close ID... [--force] [--dry-run]` | Close other spaces Sheprd keeps on the caller's host (Herdr 2, tmux, and worktree spaces; IDs from `sheprd space list`), as each one's menu Close does: their tabs close and their terminals end. Never closes the caller's own space, and leaves a space with an agent working or waiting on the person open unless `--force`. `--dry-run` reports what would close. Prints one tab-separated line per ID: ID, outcome (`closed`, `would close`, `not found`, `caller's own`, `busy`), and label, then the busy terminals; `--json` returns `{spaces: [{workspace, label?, outcome, busy?}], dry_run}`. Exits 1 when any named space stays open. Herdr 1 workspaces close with `herdr workspace close` |
 | `space closed [list] [--repo PATH] [--gone] [--merged]` | The closed spaces the window's hosts keep: the dotted Spaces rows of folders whose last tab closed, kept so they can reopen. One tab-separated line each: ID, folder state (`exists`, `gone`, or `unknown` off this computer), last pull request (`#328 merged`), branch, label, and folder; JSON has `id`, `host`, `label`, `path`, `exists`, `branch`, `repository` (the Git directory), `linked`, and `pr` (`number`, `state`, `url`); an answer too long for one message keeps the first spaces and counts the rest in `omitted`. A `--repo` naming one space's folder stands for that space's whole repository. `--repo` keeps one repository's spaces (its main checkout, its Git directory, or a space's folder; relative paths are resolved here), `--gone` those whose folder no longer exists, `--merged` those whose pull request was merged; filters narrow together. Folders are checked off the UI thread. Exits 4 when none match |
 | `space closed forget ID... \| --gone \| --merged \| --repo PATH \| --all [--dry-run]` | Forget closed spaces so their rows leave every window's sidebar: those named by ID (all must exist, else exit 5 and nothing goes), those matching every filter given, or with `--all` every one. Only the reopen entry goes: no folder, branch, or terminal is touched, which is why nothing asks to confirm, as the sidebar's Remove Project does not. `--dry-run` prints what would go. Rows of linked worktrees whose checkout was removed also go by themselves while the app runs |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
@@ -274,7 +277,7 @@ that chat.
 | `chat shortcuts` | Your text shortcuts, the prompts every chat's composer offers (type `/`, or use the shortcuts button beside +), with pinned shortcuts first and the rest ordered by `most_used` (default) or `manual`: each label and its text. `--json` adds each one's `id`, `title`, `uses`, and `pinned`, the list's `sort` and `updated_ms`, and `complete`, false when the list holds more text than one answer carries. The list is the same on this computer, every connected SSH host with `sheprd-remote-control`, and the phones paired with them; Settings > Text Shortcuts edits it. The phones' issue worktree prompt template, kept in the same list, is left out. Exits 4 when there are none |
 | `chat favorite [on\|off\|toggle] [--pane ID]` | Star or unstar the agent in your pane (or ID, else the focused one; default: toggle). Favorites are listed first in the agents panel and on paired phones whatever the sort. Each host's `sheprd-remote-control` keeps its own agents' favorites, so every desktop and phone reaching it shows the same stars. From a Herdr 2 pane, your pane is your terminal, `core:` and its id. Exits 5 when the pane runs no agent the window can star |
 | `chat unread [on\|off\|toggle] [--pane ID]` | Mark the agent in your pane (or ID, else the focused one) unread (`on`) or read (`off`) (default: toggle). An agent is unread while it has a reply no one read on any device: the agents panel shows a dot, paired phones a dot and a bold row, and its next reply marks it again. Each host's `sheprd-remote-control` keeps what was read of its own agents. Exits 5 when the pane runs no agent the window can mark |
-| `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
+| `chat pr [list]` | Run as the agent of a `sheprd-acp` chat: the pull requests that chat's side rail lists, oldest first, each with its repository, address, and what was done to it (`created`, `pushed`, `edited`, `commented`, `reviewed`, `ready`, `merged`, `closed`, `reopened`, or `viewed` for one it only read). Reaches the chat named by `SHEPRD_CHAT_ENDPOINT`, which the chat sets on its agent, over the chat's own socket; Sheprd need not run. Exits 4 when there are none, 2 outside a chat, and 3 when the chat cannot be reached (see [Pull requests in a chat's rail](#pull-requests-in-a-chats-rail)) |
 | `chat pr add URL` | List a pull request (`https://github.com/OWNER/REPO/pull/N`) in your chat's rail, for one you changed without `gh`. Exits 2 for an address that is not a GitHub pull request |
 | `chat rail [list] [--worktree] [--cwd PATH]` | List structured panels in the chat's right sidebar. Without `--worktree`, lists the calling chat tab's panels over `SHEPRD_CHAT_ENDPOINT`. With `--worktree` (or `--cwd PATH`), lists worktree-shared panels visible across every chat tab in that worktree. Exits 4 when there are none |
 | `chat rail upsert [--worktree] [--cwd PATH] JSON\|-\|@FILE` | Create or replace a structured panel in the chat right sidebar by stable `id` (supports `progress`, `score`, `stat_strip`, `checklist`, `list`, `grid`, `metric`, `kv`, `callout`, `group`, `choice`, `toggle`, `actions`, `table`, `log`, `text`, `divider`). Pass `--worktree` (or `--cwd PATH`) to share the panel across every chat tab in the worktree (works from ACP chats, terminals, and automation `sh` steps) |
@@ -1057,21 +1060,42 @@ can hold.
 
 ## Pull requests in a chat's rail
 
-A `sheprd-acp` chat lists the pull requests its agent worked on in the
+A `sheprd-acp` chat lists the pull requests its agent worked on or read in the
 **Pull requests** section of its side rail, beside the plan and the changed
 files, on every client attached to it. The chat program reads them from the
 agent's finished commands: `gh pr create`, `edit`, `merge`, `comment`,
 `review`, `ready`, `close`, and `reopen`, `gh api` writes to
 `repos/OWNER/REPO/pulls/N`, and `git push` output that links to a pull
-request. Commands that only read, such as `gh pr view`, list nothing. Only
-`https://github.com/OWNER/REPO/pull/N` addresses are kept, at most 64 a chat.
+request. Only `https://github.com/OWNER/REPO/pull/N` addresses are kept, at
+most 64 a chat.
+
+`gh pr view`, `diff`, `checks`, and `checkout`, and a `gh api` `GET` of
+`repos/OWNER/REPO/pulls/N`, list a pull request as `viewed`, while the chat
+has fewer than 32. Reading one the chat already lists changes nothing.
+Automations, Greptile, and the phone's "finished" notification leave out one
+only read.
+`gh pr list` and `gh pr status` list nothing.
+
+A read names its pull request by address, by number with `--repo`, or by what
+it printed. A bare number, such as `gh pr diff 2882`, or the `number` of
+`gh pr view --json`, belongs to the repository `gh` would pick in the folder
+the command ran in (the call's own folder, else the chat's, then any plain
+`cd` before it), read from that checkout's Git configuration: the
+`gh repo set-default` choice, else the `upstream`, `github`, or `origin`
+remote, when it is on github.com. A read that gives no number and prints none,
+such as `gh pr diff` for the current branch, lists nothing.
+
 For a pull request changed another way, the agent runs
 `sheprd chat pr add URL`; the note sent ahead of the first prompt tells it
 so when a `sheprd` command is beside the chat program.
 
-Each row shows the number and title, colored as the pull request's badge is
-when Sheprd has looked it up for a workspace or lists it in the Pull
-requests section; a click opens it there, else its page on GitHub.
+The pull request of the branch the chat's workspace has out leads, colored as
+its sidebar badge is, whether or not the agent touched it. Every other one is
+under **Mentioned**, newest first, muted and without its checks, whatever the
+agent did to it. Which is the branch's comes from Sheprd's own lookup, so all
+are under Mentioned until that finds one: when not signed in to GitHub, or for
+a moment after the pull request is opened. Each row shows the number, and the
+title when Sheprd knows it; a click opens it there, else its page on GitHub.
 
 ## Recovering a kept Herdr 2 chat
 

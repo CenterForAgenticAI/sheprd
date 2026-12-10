@@ -93,7 +93,36 @@ pub struct Chat {
     pub changed: Vec<ChatChangedFile>,
     pub pull_requests: Vec<ChatPullRequest>,
     pub greptile: Option<ChatGreptile>,
+    /// CI on the default branch, when the chat's checkout has it out.
+    pub main_ci: Option<ChatMainCi>,
     pub labels: ChatLabels,
+}
+
+/// CI on the repository's default branch: its newest commit's checks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatMainCi {
+    /// The section's localized title, such as `CI on main`.
+    pub title: String,
+    /// The localized verdict, such as `2 failed` or `25/26 passed`.
+    pub summary: String,
+    /// `success`, `danger`, `accent`, or `muted`.
+    pub tone: String,
+    pub branch: String,
+    pub headline: String,
+    pub short_oid: String,
+    /// The branch's Actions runs on GitHub.
+    pub url: String,
+    /// The checks that failed or still run, failures first.
+    pub checks: Vec<ChatMainCiCheck>,
+}
+
+/// One check of [`ChatMainCi`] that needs a look.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatMainCiCheck {
+    pub name: String,
+    /// `danger` for a failure, `accent` while it runs.
+    pub tone: String,
+    pub url: Option<String>,
 }
 
 /// Greptile code review and Greptile Security findings for the chat's repo/PRs.
@@ -129,6 +158,7 @@ pub struct ChatGreptileFinding {
 pub struct ChatLabels {
     pub plan: String,
     pub pull_requests: String,
+    pub mentioned: String,
     pub subagents: String,
     pub shells: String,
     pub monitors: String,
@@ -197,6 +227,8 @@ pub struct ChatPullRequest {
     pub url: String,
     /// Optional theme tone (`success`, `accent`, `attention`, `muted`).
     pub tone: Option<String>,
+    /// Not the one of the branch the chat's checkout has out.
+    pub mentioned: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -411,6 +443,7 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
             row.raw_set("repo", pr.repo.as_str())?;
             row.raw_set("url", pr.url.as_str())?;
             row.raw_set("tone", pr.tone.as_deref())?;
+            row.raw_set("mentioned", pr.mentioned)?;
             Ok(frozen(row))
         })?,
     )?;
@@ -434,7 +467,32 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
         )?;
         table.raw_set("greptile", frozen(g))?;
     }
+    if let Some(ci) = &chat.main_ci {
+        table.raw_set("main_ci", main_ci_table(lua, ci)?)?;
+    }
     table.raw_set("labels", chat_labels(lua, &chat.labels)?)?;
+    Ok(frozen(table))
+}
+
+fn main_ci_table(lua: &Lua, ci: &ChatMainCi) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set("title", ci.title.as_str())?;
+    table.raw_set("summary", ci.summary.as_str())?;
+    table.raw_set("tone", ci.tone.as_str())?;
+    table.raw_set("branch", ci.branch.as_str())?;
+    table.raw_set("headline", ci.headline.as_str())?;
+    table.raw_set("short_oid", ci.short_oid.as_str())?;
+    table.raw_set("url", ci.url.as_str())?;
+    table.raw_set(
+        "checks",
+        list(lua, &ci.checks, |lua, check| {
+            let row = lua.create_table()?;
+            row.raw_set("name", check.name.as_str())?;
+            row.raw_set("tone", check.tone.as_str())?;
+            row.raw_set("url", check.url.as_deref())?;
+            Ok(frozen(row))
+        })?,
+    )?;
     Ok(frozen(table))
 }
 
@@ -455,6 +513,7 @@ fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
     let table = lua.create_table()?;
     table.raw_set("plan", labels.plan.as_str())?;
     table.raw_set("pull_requests", labels.pull_requests.as_str())?;
+    table.raw_set("mentioned", labels.mentioned.as_str())?;
     table.raw_set("subagents", labels.subagents.as_str())?;
     table.raw_set("shells", labels.shells.as_str())?;
     table.raw_set("monitors", labels.monitors.as_str())?;

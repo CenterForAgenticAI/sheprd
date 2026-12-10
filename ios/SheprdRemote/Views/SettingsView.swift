@@ -88,6 +88,7 @@ struct SettingsView: View {
                 Text("Terminals stay dark in either appearance.")
             }
             DeveloperSettingsSection()
+            FeedbackSection()
             Section {
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
             }
@@ -146,6 +147,36 @@ private struct SettingsLink: View {
             } label: {
                 Label { Text(title) } icon: { SettingsIcon(symbol: symbol, color: color) }
             }
+        }
+    }
+}
+
+/// A review for the App Store, or a problem for GitHub, whenever the person
+/// has one in mind: the rating prompt itself comes rarely (`ReviewPrompt`).
+private struct FeedbackSection: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Section {
+            row("Rate Sheprd", symbol: "star.fill", color: .yellow) {
+                // The App Store app, not the in-app browser.
+                UIApplication.shared.open(AppFeedback.reviewURL)
+            }
+            row("Report a Problem", symbol: "ladybug.fill", color: .green) {
+                let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+                let device = UIDevice.current
+                if let url = AppFeedback.issueURL(version: version, system: "\(device.systemName) \(device.systemVersion)") {
+                    openURL(url)
+                }
+            }
+        } footer: {
+            Text("Problems open as public GitHub issues.")
+        }
+    }
+
+    private func row(_ title: LocalizedStringKey, symbol: String, color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label { Text(title).foregroundStyle(Color.primary) } icon: { SettingsIcon(symbol: symbol, color: color) }
         }
     }
 }

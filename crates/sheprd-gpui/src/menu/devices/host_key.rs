@@ -21,7 +21,7 @@ impl SheprdWindow {
         claim: setup::Claim,
         cx: &mut Context<Self>,
     ) {
-        let Some(form) = &mut self.menu.device_setup else {
+        let Some(form) = &mut self.menu.add.device_setup else {
             return;
         };
         tracing::info!(category = "device_setup", "Fetching host key");
@@ -46,7 +46,7 @@ impl SheprdWindow {
         let Some(Setup {
             step: Step::FetchingKey(request),
             ..
-        }) = &self.menu.device_setup
+        }) = &self.menu.add.device_setup
         else {
             return;
         };
@@ -54,7 +54,7 @@ impl SheprdWindow {
         let target = request.target();
         let error = match result {
             Ok(HostKeyScan::New(key)) => {
-                if let Some(form) = &mut self.menu.device_setup {
+                if let Some(form) = &mut self.menu.add.device_setup {
                     form.step = Step::TrustKey(request, key);
                 }
                 cx.notify();
@@ -86,7 +86,7 @@ impl SheprdWindow {
             "Host key not offered for approval"
         );
         self.set_device_error(Some(error));
-        if let Some(form) = &mut self.menu.device_setup {
+        if let Some(form) = &mut self.menu.add.device_setup {
             form.step = Step::Confirm(request, Offer::Terminal);
         }
         cx.notify();
@@ -94,7 +94,7 @@ impl SheprdWindow {
 
     /// Save the approved key, then check the host again with it trusted.
     pub(super) fn trust_host_key(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = &mut self.menu.device_setup else {
+        let Some(form) = &mut self.menu.add.device_setup else {
             return;
         };
         let Step::TrustKey(request, key) = &form.step else {

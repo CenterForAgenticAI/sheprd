@@ -216,6 +216,50 @@ fn the_fleet_has_room_for_sixteen_computers() {
     admit(&mut log, &a, &phone(201));
 }
 
+/// A fleet of `count` computers founded by `a`, then two copies of it.
+fn twin_fleets(a: &Device, count: u8) -> (Log, Log) {
+    let mut log = found(a);
+    for seed in 2..=count {
+        admit(&mut log, a, &computer(seed));
+    }
+    let twin = copy(&log);
+    (log, twin)
+}
+
+fn computers(log: &Log) -> Vec<MemberId> {
+    log.state()
+        .members
+        .iter()
+        .filter(|(_, member)| member.bundle.kind == Kind::Computer)
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+#[test]
+fn two_computers_admitted_at_once_past_what_older_builds_take_keep_one() {
+    let (a, b) = (computer(1), computer(2));
+    let legacy = u8::try_from(LEGACY_MAX_COMPUTERS).unwrap();
+    // One short of what older builds take: each admitter sees room.
+    let (mut left, mut right) = twin_fleets(&a, legacy - 1);
+    admit(&mut left, &a, &computer(40));
+    admit(&mut right, &b, &computer(41));
+    sync(&mut left, &right);
+    sync(&mut right, &left);
+    // Only the first in order is seated, as an older build keeps it.
+    assert_eq!(computers(&left), computers(&right));
+    assert_eq!(computers(&left).len(), LEGACY_MAX_COMPUTERS);
+    assert!(
+        computers(&left).contains(&computer(40).id())
+            != computers(&left).contains(&computer(41).id())
+    );
+    // From a full older fleet, seen whole, admissions go on, even at once.
+    let mut right = copy(&left);
+    admit(&mut left, &a, &computer(42));
+    admit(&mut right, &b, &computer(43));
+    sync(&mut left, &right);
+    assert_eq!(computers(&left).len(), LEGACY_MAX_COMPUTERS + 2);
+}
+
 #[test]
 fn membership_operations_are_bounded_between_checkpoints() {
     let a = computer(1);

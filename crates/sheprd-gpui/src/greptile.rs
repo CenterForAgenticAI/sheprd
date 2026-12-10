@@ -54,6 +54,9 @@ pub(crate) struct GreptileStore {
     triggering: HashSet<InsightsKey>,
     failed_at: HashMap<InsightsKey, Instant>,
     signed_in: Option<bool>,
+    /// The saved sign-in was granted without a scope the reads need, which
+    /// only signing in again fixes.
+    needs_sign_in: bool,
     probing_auth: bool,
     revision: u64,
     /// Bumped by [`Self::invalidate`]; background work started under an
@@ -74,6 +77,11 @@ impl GreptileStore {
         self.signed_in.unwrap_or(false)
     }
 
+    /// Whether Greptile refused the saved sign-in for missing a permission.
+    pub(crate) fn needs_sign_in(&self) -> bool {
+        self.needs_sign_in
+    }
+
     /// Cached insights for `key`, if available.
     pub(crate) fn get(&self, key: &InsightsKey) -> Option<&ChatInsights> {
         self.entries.get(key).map(|entry| &entry.insights)
@@ -91,6 +99,7 @@ impl GreptileStore {
         self.triggering.clear();
         self.failed_at.clear();
         self.signed_in = None;
+        self.needs_sign_in = false;
         self.probing_auth = false;
         self.revision = self.revision.wrapping_add(1);
         self.generation = self.generation.wrapping_add(1);
@@ -149,6 +158,7 @@ impl GreptileStore {
         match result {
             Ok(insights) => {
                 self.failed_at.remove(&key);
+                self.needs_sign_in = false;
                 self.insert(key, insights);
                 true
             }
@@ -169,6 +179,12 @@ impl GreptileStore {
                     "Greptile chat insights fetch failed"
                 );
                 self.failed_at.insert(key, Instant::now());
+                let refused = matches!(error, sheprd_greptile::Error::InsufficientScope);
+                if refused && !self.needs_sign_in {
+                    self.needs_sign_in = true;
+                    self.revision = self.revision.wrapping_add(1);
+                    return true;
+                }
                 false
             }
         }
@@ -297,14 +313,14 @@ impl SheprdWindow {
         if !self.config.features.greptile {
             return None;
         }
-        // Only the chat's own pull requests: the Git menu's PR belongs to
+        // Only the chat's own pull requests, not those it only read: the Git menu's PR belongs to
         // whichever workspace that menu last opened on, not to this chat.
         // The transcript keeps github.com pull requests only, so GitLab merge
         // requests reach Greptile through `sheprd pr greptile URL` instead.
-        let pulls = &chat.session.transcript().pull_requests;
+        let pulls = chat.session.transcript().worked_pull_requests();
         let mut key = InsightsKey { pulls: Vec::new() };
         let mut targets = Vec::new();
-        for pull in pulls.iter().rev().take(4) {
+        for pull in pulls.rev().take(4) {
             let default_branch = self
                 .menu
                 .pr_cache

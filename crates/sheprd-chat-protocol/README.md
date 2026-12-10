@@ -137,7 +137,10 @@ threads: `Change::Thread`, `Transcript::thread`, and `EntryKind::Handoff`;
 revision 6 adds guests; revision 7 adds drafts: `Change::Draft` and
 `Transcript::draft`; revision 8 adds history pagination: `Command::LoadHistory`
 and `ServerMessage::History`. `Hello::drafts` asks for drafts whatever the revision,
-as the remote control daemon does for the phones that read them. A client
+as the remote control daemon does for the phones that read them. Revision 12
+adds `PullRequestAction::Viewed`: a client before it, which could take a pull
+request the agent only read for one it works on, is not sent those, unless
+`Hello::viewed` asks for them. A client
 that sends no revision always starts from a
 snapshot, and each change it could not read reaches it as `Change::Clients`
 with the count it already holds, so its cursor still moves one step at a time.

@@ -285,6 +285,7 @@ impl SheprdWindow {
             local_ports: Default::default(),
             local_ports_search,
             machines: Default::default(),
+            main_ci: Default::default(),
             mark_layer,
             marked: String::new(),
             marked_selection: None,
@@ -294,6 +295,7 @@ impl SheprdWindow {
             merged_cleanup: Default::default(),
             mod_panel_width: crate::panel_resize::MOD_PANEL,
             mods: Default::default(),
+            nav_history: Default::default(),
             #[cfg(feature = "integration-test")]
             navigations: Default::default(),
             network_quality_seen: 0,
@@ -386,6 +388,7 @@ impl SheprdWindow {
             titlebar_width: 0.,
             toast_motion: Default::default(),
             toasts_hidden: false,
+            tour: crate::tour::Tour::new(cx.focus_handle()),
             traces: Default::default(),
             tunnels: Default::default(),
             update_preview: None,

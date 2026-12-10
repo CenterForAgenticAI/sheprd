@@ -362,6 +362,28 @@ pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
             view.show_activity_panel(panel, window, cx);
             Response::done(format!("Showing {}", panel.name()))
         }
+        UiOp::Tour { chapter } => {
+            let chapter = chapter.unwrap_or_default();
+            if !view.config.features.onboarding_tour {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "The welcome tour is turned off: [features] onboarding_tour = false",
+                );
+            }
+            if view.hosted {
+                return Response::error(
+                    ErrorCode::Unsupported,
+                    "The tour shows in the classic window, not in Moonframe",
+                );
+            }
+            if !view.open_tour(chapter, window, cx) {
+                return Response::error(
+                    ErrorCode::WindowBusy,
+                    "A dialog or an agent's card is open in the window",
+                );
+            }
+            Response::done(format!("Showing the tour at {}", chapter.name()))
+        }
         UiOp::AgentGroups => agent_groups(view),
         UiOp::AgentGroup { name } => pick_agent_group(view, name, cx),
         UiOp::StatusBar { switch } => {

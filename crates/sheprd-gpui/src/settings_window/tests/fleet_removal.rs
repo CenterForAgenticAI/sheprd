@@ -16,6 +16,8 @@ fn view(admitted: usize) -> View {
     let mut members = vec![member("me".into(), None), member("bad".into(), Some("me"))];
     members.extend((0..admitted).map(|index| member(format!("m{index:02}"), Some("bad"))));
     View {
+        tunneled: Vec::new(),
+        online: Vec::new(),
         fleet: "f".repeat(64),
         me: "me".into(),
         members,

@@ -348,7 +348,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn start_device_discovery_with(&mut self, run: Runner, cx: &mut Context<Self>) {
-        let Some(setup) = &mut self.menu.device_setup else {
+        let Some(setup) = &mut self.menu.add.device_setup else {
             return;
         };
         let (sender, events) = mpsc::sync_channel(CHANNEL);
@@ -366,6 +366,7 @@ impl SheprdWindow {
                 let searching = this.update(cx, |this, cx| {
                     let searching = this
                         .menu
+                        .add
                         .device_setup
                         .as_mut()
                         .and_then(|setup| setup.discovery.as_mut())

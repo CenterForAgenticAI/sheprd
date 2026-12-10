@@ -16,7 +16,7 @@ use gpui::{prelude::*, *};
 const WIDTH: f32 = 400.;
 
 /// Where the chat runs, which picks the automations of its repository.
-pub(in crate::chat) fn chat_cwd(chat: &ChatPane) -> Option<&str> {
+pub(crate) fn chat_cwd(chat: &ChatPane) -> Option<&str> {
     chat.session
         .transcript()
         .session
@@ -72,7 +72,7 @@ impl SheprdWindow {
         let pane_id = chat.target.pane_id.clone();
         let scope = self.automations.chats.scope(&pane_id);
         let busy = self.chat_automation_busy(&machine);
-        let pull = chat.session.transcript().pull_requests.last();
+        let pull = chat.session.transcript().worked_pull_requests().next_back();
         let title = pull.map_or_else(
             || fl!("chat-automations-no-pr"),
             |pull| fl!("chat-automations-pr", number = pull.number),

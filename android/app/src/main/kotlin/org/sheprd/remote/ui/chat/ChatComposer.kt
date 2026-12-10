@@ -1,6 +1,7 @@
 package org.sheprd.remote.ui.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,8 +117,11 @@ internal fun ChatComposerCard(
                 ComposerAction.Send -> RoundButton(
                     Icons.Default.ArrowUpward,
                     "Send",
-                    background = if (canSend) colors.primary else colors.outlineVariant,
-                    tint = if (canSend) colors.onPrimary else colors.surface,
+                    // Disabled is an empty ring with a faint arrow, never a second filled
+                    // colour, so it can't be mistaken for ready at a glance.
+                    background = if (canSend) colors.primary else Color.Transparent,
+                    tint = if (canSend) colors.onPrimary else colors.onSurface.copy(alpha = 0.38f),
+                    border = if (canSend) null else colors.outline.copy(alpha = 0.5f),
                     enabled = canSend,
                     onClick = onSend,
                 )
@@ -156,6 +160,7 @@ private fun RoundButton(
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     enabled: Boolean = true,
     size: Dp = ButtonSize,
+    border: Color? = null,
     onClick: () -> Unit,
 ) {
     Box(
@@ -163,6 +168,7 @@ private fun RoundButton(
             .size(size)
             .clip(CircleShape)
             .background(background)
+            .then(if (border != null) Modifier.border(1.5.dp, border, CircleShape) else Modifier)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

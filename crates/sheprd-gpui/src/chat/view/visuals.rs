@@ -105,6 +105,7 @@ impl SheprdWindow {
                     Part::Screen(effect) => self
                         .render_chat_screen_replay(pane_id, entry, *effect, cx)
                         .into_any_element(),
+                    Part::Buttons(row) => self.render_chat_buttons(pane_id, entry, index, row, cx),
                     Part::Interaction(parsed) => self
                         .render_chat_interaction_chip(pane_id, entry, parsed, cx)
                         .into_any_element(),

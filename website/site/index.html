@@ -57,15 +57,17 @@
       <div class="hero-install" id="hero-install">
         <div class="ins-os" role="group" aria-label="Your system">
           <a href="/ios/" aria-label="iOS on the App Store">iOS</a>
+          <a href="/android/" aria-label="Android on Google Play beta">Android</a>
         </div>
         <p class="ins-fallback"><a class="btn" href="#get">Get Sheprd</a></p>
       </div>
-      <p class="hero-more"><a href="/testflight/">iPhone and iPad beta</a> · <a href="#get">Nix and other ways to install</a> · <a href="#ch2">Walk the loop</a></p>
+      <p class="hero-more"><a href="/testflight/">iPhone and iPad beta</a> · <a href="/android/">Android beta</a> · <a href="#get">Nix and other ways to install</a> · <a href="#ch2">Walk the loop</a></p>
     </div>
     <figure class="hero-shot">
-      <img src="assets/shots/workspaces.jpg" width="1800" height="1125" alt="The Sheprd window: a sidebar of workspaces with nested worktrees and their agents, an editor pane and two terminal panes showing git history and passing tests, a status bar with plan usage, CPU and memory.">
-      <div class="float float-a" aria-hidden="true"><span class="fdot fdot-done"></span> fix/rounding · done</div>
-      <div class="float float-b" aria-hidden="true"><span class="fdot fdot-blocked"></span> claude needs you</div>
+      <!-- Links like this one open the full-size image; site.js shows it in place. -->
+      <a class="zoom" href="assets/shots/chat-context-large.webp" aria-label="Enlarge the main screenshot"><img src="assets/shots/chat-context.webp" width="1800" height="1090" alt="The Sheprd window: a sidebar of three machines and their agents, a chat where Claude adds rate limiting to a login endpoint, and a Context pane with its pull request, tests at 7 of 9, a four-step plan, a running sub-agent and a shell."></a>
+      <div class="float float-a" aria-hidden="true"><span class="fdot fdot-done"></span> docs-site · done</div>
+      <div class="float float-b" aria-hidden="true"><span class="fdot fdot-blocked"></span> codex needs you</div>
     </figure>
   </section>
 
@@ -138,14 +140,8 @@
             <p class="caveat">Sign in to GitHub or GitLab to read their issues. Beads needs <code>bd</code> on the host.</p>
           </div>
           <figure class="panel-fig">
-            <div class="mock mock-issues" aria-hidden="true">
-              <div class="mock-bar"><span class="pill">GitHub · 4</span><span class="pill">GitLab · 2</span><span class="pill">Beads · 1</span><span class="mock-search">Filter: title, label…</span></div>
-              <div class="mock-row"><span class="dot"></span><span class="mt">Reject zero-amount postings</span><span class="ml">ledger-api · bug</span><span class="mbtn">Start agent</span></div>
-              <div class="mock-row is-hot"><span class="dot"></span><span class="mt">Support multiple currencies</span><span class="ml">ledger-api · feature</span><span class="mbtn">Start agent</span></div>
-              <div class="mock-row"><span class="dot"></span><span class="mt">Paginate the docs index</span><span class="ml">harbor-docs</span><span class="mbtn">Start agent</span></div>
-              <div class="mock-row"><span class="dot"></span><span class="mt">Sprite sheet export is slow</span><span class="ml">pixel-forge · perf</span><span class="mbtn">Start agent</span></div>
-            </div>
-            <figcaption>Simplified issue list with sample data.</figcaption>
+            <a class="zoom" href="assets/shots/issues-large.webp" aria-label="Enlarge the issues screenshot"><img src="assets/shots/issues.webp" width="1800" height="1090" loading="lazy" alt="The Issues section: Beads and GitHub issues from three projects, grouped by priority, each with labels, an author and a Start agent button."></a>
+            <figcaption>Beads and GitHub issues from three repositories, with sample data.</figcaption>
           </figure>
         </section>
 
@@ -162,16 +158,16 @@
             <p class="caveat">Smart Dispatch to other machines: macOS and Linux clients.</p>
           </div>
           <figure class="panel-fig">
-            <img src="assets/shots/layouts.jpg" width="1800" height="1162" loading="lazy" alt="Five sidebar layouts side by side, each showing the ledger-api checkout with its feat/multi-currency and fix/rounding worktrees nested beneath it, plus build-box and gpu-runner machines.">
-            <figcaption>Worktrees nest under their checkout, in any of the sidebar layouts.</figcaption>
+            <a class="zoom" href="assets/shots/worktrees-large.webp" aria-label="Enlarge the worktrees screenshot"><img src="assets/shots/worktrees.webp" width="1800" height="1090" loading="lazy" alt="The sidebar lists the acme-api checkout with feat/rate-limit, fix/billing-cents and docs/http-surface worktrees beneath it, each with its agent; the feat/rate-limit terminal shows an agent adding a login limit."></a>
+            <figcaption>Three worktrees under one checkout, one agent in each.</figcaption>
           </figure>
         </section>
 
         <section class="panel" role="tabpanel" id="p-agent" aria-labelledby="t-agent" tabindex="0" hidden>
           <div class="panel-text">
             <p class="step-kicker">Let it work</p>
-            <h3>Your agent CLI, in a native pane, with status you can trust.</h3>
-            <p>Claude Code, Codex, Gemini, OpenCode, Copilot and the rest run as they do in your terminal. Sheprd paints their panes natively and shows idle, working, blocked and done from the terminal server's own snapshot, so every client agrees. The Overview lists what needs you.</p>
+            <h3>Your agent, in a native chat or its own terminal.</h3>
+            <p>Run Claude Code, Codex, Gemini, OpenCode, Copilot and the rest as they run in your terminal, or talk to them over ACP in a native chat. Beside the chat, the <strong>Context</strong> pane keeps the plan, sub-agents, shells, pull requests and changed files in view. When an agent needs permission, the question waits above the reply box.</p>
             <ul class="agents" aria-label="Agents with brand icons">
               <li><img src="assets/agent-claude.svg" alt="" width="20" height="20">Claude Code</li>
               <li><img src="assets/agent-codex.svg" alt="" width="20" height="20">Codex</li>
@@ -182,8 +178,8 @@
             <p class="caveat">Native ACP chat view (Claude, Codex, Copilot, Gemini, OpenCode, Pi) is on by default, for local and SSH hosts.</p>
           </div>
           <figure class="panel-fig">
-            <img src="assets/shots/workspaces.jpg" width="1800" height="1125" loading="lazy" alt="Agents sidebar listing ledger-api, pixel-forge and harbor-docs with claude, codex and pi agents and colored status dots, beside an editor and a test run.">
-            <figcaption>The Agents list groups every running agent with its status dot.</figcaption>
+            <a class="zoom" href="assets/shots/chat-approval-large.webp" aria-label="Enlarge the approval request screenshot"><img src="assets/shots/chat-approval.webp" width="1800" height="1090" loading="lazy" alt="A Codex chat about moving billing amounts to integer cents, waiting on a request to run a migration with Allow, Always allow and Reject buttons, beside a Context pane listing the changed migration file."></a>
+            <figcaption>Codex asks before it runs the migration.</figcaption>
           </figure>
         </section>
 
@@ -196,11 +192,11 @@
               <li>"Viewed" marks, search, huge-diff handling</li>
               <li>Annotate terminal output the same way</li>
             </ul>
-            <p class="caveat">Review works on local checkouts.</p>
+            <p class="caveat">Review works on local checkouts. For an agent in a Herdr 2 terminal, the button copies the notes for you to paste.</p>
           </div>
           <figure class="panel-fig">
-            <img src="assets/shots/review.jpg" width="1800" height="1125" loading="lazy" alt="Review changes tab for feat/multi-currency: a diff of src/ledger.rs with two numbered notes in a side panel and a Send to agent button.">
-            <figcaption>Two notes on the diff, ready to send to Claude.</figcaption>
+            <a class="zoom" href="assets/shots/review-large.webp" aria-label="Enlarge the review screenshot"><img src="assets/shots/review.webp" width="1800" height="1090" loading="lazy" alt="Review changes tab for feat/rate-limit: a file tree, a diff of three files in src/auth with word-level highlights, and two numbered notes in a side panel."></a>
+            <figcaption>Two notes on the diff, numbered where they belong.</figcaption>
           </figure>
         </section>
 
@@ -242,18 +238,8 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
             <p class="caveat">Needs a GitHub sign-in. GitLab merge requests and GitHub Enterprise on the board: not yet.</p>
           </div>
           <figure class="panel-fig">
-            <div class="mock mock-git" aria-hidden="true">
-              <div class="mg-top"><span>feat/multi-currency</span><span class="add">+38</span><span class="del">−16</span><span class="badge-pr">#42</span></div>
-              <ul>
-                <li>Commit…</li>
-                <li>Push</li>
-                <li class="is-hot">Create pull request</li>
-                <li class="sep">Open PR #42 · checks passing</li>
-                <li>Comment…</li>
-                <li>Merge…</li>
-              </ul>
-            </div>
-            <figcaption>Title-bar Git menu, simplified. Labels match the app.</figcaption>
+            <a class="zoom" href="assets/shots/pull-requests-large.webp" aria-label="Enlarge the pull requests screenshot"><img src="assets/shots/pull-requests.webp" width="1800" height="1090" loading="lazy" alt="The Pull requests board for three projects, grouped into Fix, Ready to merge and Waiting, with status, review, checks and size for each pull request."></a>
+            <figcaption>The Pull requests board, grouped by what each one waits on. Sample data.</figcaption>
           </figure>
         </section>
       </div>
@@ -330,8 +316,8 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
             <p class="big">Sheprd ranks connected machines by spare cores and load, then creates the worktree on the best one, shipping a Git bundle when the host does not have the branch.</p>
             <p class="meta"><span class="st st-shipped">Shipped</span> <span class="where">macOS and Linux clients</span></p>
           </div>
-          <figure class="shot shot-small">
-            <img src="assets/shots/system-load.png" width="1388" height="280" loading="lazy" alt="Status bar showing a CPU sparkline and memory meter for the selected machine.">
+          <figure class="shot shot-narrow">
+            <img src="assets/shots/machine-load.webp" width="598" height="712" loading="lazy" alt="The sidebar listing Local, build-box and gpu-sprite, each with a CPU sparkline, a memory meter and its workspaces.">
             <figcaption>Load per machine feeds the ranking.</figcaption>
           </figure>
         </div>
@@ -371,23 +357,54 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
           <li><span class="st st-optin">Opt-in</span><div><strong>Pairing approved on both screens</strong><span>QR plus a matching six-digit code, then Allow on the desktop. Its own certificate authority, over your LAN or Tailscale.</span></div></li>
           <li><span class="st st-testflight">TestFlight beta</span><div><strong>Native iPhone and iPad app</strong><span>Merged home across computers, chat, dictation, a terminal with key rows, iPad split view. iOS 26. <a href="/testflight/">Join the beta</a>.</span></div></li>
           <li><span class="st st-experimental">Experimental</span><div><strong>Live Activities, widgets, Apple Watch, nearby pairing</strong><span>Built into TestFlight builds; not yet verified on real devices.</span></div></li>
-          <li><span class="st st-planned">Planned</span><div><strong>Native Android app</strong><span>Android uses the web app and Web Push today.</span></div></li>
+          <li><span class="st st-shipped">Google Play beta</span><div><strong>Native Android app</strong><span>Merged home across computers, chat, diffs, native terminal with key rows, GitHub PRs, and push notifications. <a href="/android/">Join the Android beta</a>.</span></div></li>
         </ul>
       </div>
       <figure class="phone-fig">
-        <div class="phone" aria-hidden="true">
-          <div class="phone-notch"></div>
-          <div class="phone-screen">
-            <p class="ph-time">9:41</p>
-            <div class="ph-card ph-card-warn"><span class="ph-dot"></span><div><b>ledger-api</b><small>claude asks: run the migration?</small></div></div>
-            <div class="ph-actions"><span>Allow once</span><span>Deny</span></div>
-            <div class="ph-card"><span class="ph-dot ph-ok"></span><div><b>pixel-forge</b><small>codex finished · 3 files</small></div></div>
-            <div class="ph-card"><span class="ph-dot ph-work"></span><div><b>harbor-docs</b><small>pi is working · 4m</small></div></div>
-          </div>
-        </div>
-        <figcaption>A sketch of the phone flow with demo projects. The real web app and iOS app differ in detail.</figcaption>
+        <img class="device" src="assets/shots/iphone-home.webp" width="720" height="1565" loading="lazy" alt="Sheprd on iPhone: a home list with a favorite chat, an agent asking to push a branch with Allow once, Always allow and Deny buttons, and a working agent.">
+        <figcaption>The iPhone app's demo mode. Answer the agent right from the list.</figcaption>
       </figure>
     </div>
+
+    <h3 class="sub-h" id="iphone">On iPhone and iPad</h3>
+    <div class="devices devices-ios">
+      <figure>
+        <img class="device" src="assets/shots/iphone-question.webp" width="720" height="1565" loading="lazy" alt="A chat on iPhone with a sheet asking whether the agent may run git push, with Deny, Allow once and Always allow.">
+        <figcaption>Answer what it is waiting on.</figcaption>
+      </figure>
+      <figure>
+        <img class="device" src="assets/shots/iphone-activity.webp" width="720" height="1565" loading="lazy" alt="The Activity sheet on iPhone, counting three pull requests, two running sub-agents and a shell.">
+        <figcaption>Pull requests, sub-agents and shells.</figcaption>
+      </figure>
+      <figure>
+        <img class="device device-tablet" src="assets/shots/ipad-chat.webp" width="1200" height="1600" loading="lazy" alt="Sheprd on iPad: the list of chats beside an open chat that explains a widget fix and its tests.">
+        <figcaption>On iPad, the list and the chat side by side.</figcaption>
+      </figure>
+    </div>
+    <p class="cta"><a class="btn" href="/testflight/">Join the iPhone and iPad beta</a></p>
+
+    <h3 class="sub-h" id="android">On Android</h3>
+    <p class="devices-dek">A native app for Android 10 and later, on phones, foldables and tablets. It pairs with your computer the same way and shows the same agents. It is in closed beta on Google Play, so you join the testers group first; signed APKs are on GitHub Releases too.</p>
+    <div class="devices">
+      <figure>
+        <img class="device device-android" src="assets/shots/android-home.webp" width="720" height="1600" loading="lazy" alt="Sheprd on Android: agents grouped into Needs you, Starred, Working and Idle, with buttons to allow or deny a git push.">
+        <figcaption>Every computer's agents in one list.</figcaption>
+      </figure>
+      <figure>
+        <img class="device device-android" src="assets/shots/android-chat.webp" width="720" height="1600" loading="lazy" alt="A chat with Claude on Android: a prompt, a formatted answer, a suggested next step and the reply box.">
+        <figcaption>The whole chat, and what to do next.</figcaption>
+      </figure>
+      <figure>
+        <img class="device device-android" src="assets/shots/android-workspaces.webp" width="720" height="1600" loading="lazy" alt="Workspaces on Android: two computers with CPU and memory meters, their repositories, worktrees and pull request badges.">
+        <figcaption>Workspaces, with each computer's load.</figcaption>
+      </figure>
+      <figure>
+        <img class="device device-android" src="assets/shots/android-github.webp" width="720" height="1600" loading="lazy" alt="The GitHub tab on Android: one pull request waiting for your review and two of your own, with checks and line counts.">
+        <figcaption>The pull requests that wait on you.</figcaption>
+      </figure>
+    </div>
+    <p class="cta"><a class="btn" href="/android/">Join the Android beta</a></p>
+    <p class="note">Phone screenshots show the apps' built-in demo, with sample projects.</p>
   </section>
 
   <section class="chapter wrap" id="ch5" aria-labelledby="ch5-h">
@@ -452,7 +469,7 @@ sheprd checkpoint restore &lt;id&gt;   # opens the dialog; you confirm</code></p
     <div class="get-panel" role="tabpanel" id="p-linux" aria-labelledby="t-linux" hidden><pre><code>curl -fsSL https://sheprd.org/install.sh | sh</code></pre><p>x86_64 and ARM64; APT, DNF, zypper or pacman. Current channel.</p></div>
     <div class="get-panel" role="tabpanel" id="p-win" aria-labelledby="t-win" hidden><pre><code>irm https://sheprd.org/install.ps1 | iex</code></pre><p>x86_64 and ARM64, per-user, no admin rights. Current channel.</p></div>
     <div class="get-panel" role="tabpanel" id="p-nix" aria-labelledby="t-nix" hidden><pre><code>nix run github:sheprd-labs/sheprd</code></pre><p>Builds from source on x86_64 and ARM64 Linux. Current channel.</p></div>
-    <div class="get-panel" role="tabpanel" id="p-phone" aria-labelledby="t-phone" hidden><p class="big-p"><strong>Any phone:</strong> turn on remote control in Settings and scan the QR code (opt-in).<br><strong>iPhone &amp; iPad:</strong> native app in TestFlight beta, iOS 26.</p><p><a class="btn btn-line" href="/testflight/">Join the TestFlight beta</a></p></div>
+    <div class="get-panel" role="tabpanel" id="p-phone" aria-labelledby="t-phone" hidden><p class="big-p"><strong>Any phone:</strong> turn on remote control in Settings and scan the QR code (opt-in).<br><strong>iPhone &amp; iPad:</strong> native app in TestFlight beta, iOS 26.<br><strong>Android:</strong> native app in Google Play closed beta, Android 10+.</p><p><a class="btn btn-line" href="/testflight/">Join the TestFlight beta</a> <a class="btn btn-line" href="/android/">Join the Android beta</a></p></div>
     
       <p class="sr-only" id="copy-status" aria-live="polite"></p>
       <p class="gh"><a class="btn btn-line" href="https://github.com/sheprd-labs/sheprd">github.com/sheprd-labs/sheprd</a></p>

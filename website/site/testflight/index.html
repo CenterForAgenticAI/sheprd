@@ -36,7 +36,8 @@
 </header>
 
 <main id="main" class="tf wrap">
-  <section class="tf-hero" aria-labelledby="tf-h">
+  <section class="tf-split" aria-labelledby="tf-h">
+    <div class="tf-hero">
     <p class="kicker"><span class="st st-testflight">TestFlight beta</span> iPhone and iPad · iOS 26</p>
     <h1 id="tf-h">Your agents, in your pocket.</h1>
     <p class="dek">See which agent needs you, answer it, read its chat and open its terminal from your phone. The app pairs with Sheprd on your computer; nothing runs on the phone itself.</p>
@@ -44,6 +45,10 @@
          only: the rest of the site and the desktop app link to this page. -->
     <p class="cta"><a class="btn" id="tf-join" href="https://testflight.apple.com/join/6nZes3NY">Join the TestFlight beta</a></p>
     <p class="tf-phone">On a computer? Open <strong>sheprd.org/testflight</strong> on your iPhone or iPad.</p>
+    </div>
+    <figure class="tf-shot">
+      <img src="/assets/shots/iphone-home.webp" width="720" height="1565" alt="Sheprd on iPhone: a favorite chat, an agent asking to push a branch with Allow once, Always allow and Deny buttons, and a working agent.">
+    </figure>
   </section>
 
   <ol class="tf-steps" aria-label="How to join">
@@ -64,6 +69,19 @@
     </li>
   </ol>
 
+  <section class="tf-gallery" aria-label="App screenshots">
+    <figure>
+      <img src="/assets/shots/iphone-question.webp" width="720" height="1565" loading="lazy" alt="A chat with a sheet asking whether the agent may run git push, with Deny, Allow once and Always allow.">
+    </figure>
+    <figure>
+      <img src="/assets/shots/iphone-activity.webp" width="720" height="1565" loading="lazy" alt="The Activity sheet, counting three pull requests, two running sub-agents and a shell.">
+    </figure>
+    <figure>
+      <img src="/assets/shots/iphone-workspaces.webp" width="720" height="1565" loading="lazy" alt="The workspaces screen: two computers with CPU and memory meters, their repositories and worktrees.">
+    </figure>
+  </section>
+
+  <p class="note tf-note">Screenshots show the app's built-in demo, with sample projects.</p>
   <p class="note tf-note">Beta builds can change or break between updates, and the invite link can change between betas: this page always has the current one. Found a problem? <a href="https://github.com/sheprd-labs/sheprd/issues/new/choose">Open an issue</a>.</p>
 </main>
 </body>

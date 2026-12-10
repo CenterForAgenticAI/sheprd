@@ -31,6 +31,7 @@ impl SheprdWindow {
     /// or that section. Picking the app moved it to the section's handle,
     /// which nothing else would move back.
     pub(crate) fn leave_mod_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.observe_nav_history(Some(window), cx);
         if self.activity.app.take().is_none() {
             return;
         }
@@ -41,10 +42,22 @@ impl SheprdWindow {
         if let Some(focus) = focus {
             window.focus(&focus, cx);
         }
+        self.observe_nav_history(Some(window), cx);
         cx.notify();
     }
 
     pub(crate) fn select_mod_app(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.observe_nav_history(Some(window), cx);
+        self.select_mod_app_without_recording(name, window, cx);
+        self.observe_nav_history(Some(window), cx);
+    }
+
+    pub(crate) fn select_mod_app_without_recording(
         &mut self,
         name: &str,
         window: &mut Window,

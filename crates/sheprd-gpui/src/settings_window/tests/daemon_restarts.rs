@@ -229,6 +229,8 @@ fn fleet_machines_restart_individual_and_all_services(cx: &mut TestAppContext) {
             let answer = match ask.as_ref() {
                 Ask::Status => Answer::Status {
                     view: Some(Box::new(View {
+                        tunneled: Vec::new(),
+                        online: Vec::new(),
                         fleet: "f".repeat(64),
                         me: "a".into(),
                         members: vec![MemberView {
