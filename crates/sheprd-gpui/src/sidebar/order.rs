@@ -28,7 +28,7 @@ impl SheprdWindow {
         index: usize,
         cx: &App,
     ) -> crate::session_model::Sessions {
-        let mut sessions = self.sessions(index);
+        let mut sessions = self.shown_sessions(index);
         let Some(endpoint) = self.endpoints.get(index) else {
             return sessions;
         };

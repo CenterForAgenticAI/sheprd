@@ -129,6 +129,9 @@ pub struct Stamp {
     agent_read: Arc<crate::agent_read::Sets>,
     agent_sort: AgentSort,
     agents_list: bool,
+    /// What the attached chats show of their agents; see
+    /// `chat_marks_stamp`.
+    chat_marks: u64,
     /// The chats holding a draft, replaced only as one comes or goes.
     chat_drafts: Arc<crate::chat::drafts::Marks>,
     /// Revision of attached/resting chat transcripts for row preview text.
@@ -180,6 +183,7 @@ impl PartialEq for Stamp {
             && Arc::ptr_eq(&self.agent_read, &other.agent_read)
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
+            && self.chat_marks == other.chat_marks
             && Arc::ptr_eq(&self.chat_drafts, &other.chat_drafts)
             && self.chat_previews == other.chat_previews
             && self.terminal_previews == other.terminal_previews
@@ -220,6 +224,7 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
     match panel {
         ActivityPanel::Automations => "automations",
         ActivityPanel::Issues => "issues",
+        ActivityPanel::Library => "library",
         ActivityPanel::Memory => "memory",
         ActivityPanel::Overview => "overview",
         ActivityPanel::Ports => "ports",
@@ -427,6 +432,7 @@ impl SheprdWindow {
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
             chat_drafts: self.chat_drafts.clone(),
+            chat_marks: self.chat_marks_stamp(),
             chat_previews: if self.config.features.moonframe_layouts {
                 self.chats.preview_revision()
             } else {

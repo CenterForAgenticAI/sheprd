@@ -1,0 +1,13 @@
+# kind|title or file name|detail, address, or content|chat|agent|minutes ago
+media|Variant A · glass pill|Matches the viewer's buttons|Settings button ideas|claude|4
+link|feat: jump through a long list from its edge|https://github.com/acme/storefront/pull/2170|List scrolling|claude|10
+media|Checkout on a narrow phone|Labels wrap, nothing clips|Checkout polish|codex|28
+mockup|Settings button · four directions||Settings button ideas|claude|37
+file|latency-report.csv|relay,p50,p95;eu,12,31;us,18,44;|Relay latency|codex|120
+media|Empty state, dark theme||Checkout polish|codex|180
+link|Motion guidelines|https://m3.material.io/styles/motion|Motion rules|codex|1320
+media|Split review, light theme|Unified diff with notes in the margin|Review page polish|claude|1620
+media|Chart before and after|The axis starts at zero now|Usage page|claude|1680
+mockup|Usage page · weekly heatmap||Usage page|claude|3060
+media|Five sidebar layouts||Sidebar density|claude|3180
+link|Search fields|https://developer.apple.com/design/human-interface-guidelines/search-fields|List scrolling|claude|3240

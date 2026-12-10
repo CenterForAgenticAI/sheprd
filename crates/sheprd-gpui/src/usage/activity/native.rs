@@ -1,7 +1,7 @@
 //! Native captures of the Cost and Tokens pages with a made-up summary;
 //! never reads a person's sessions. `HERDR_TEST_USAGE_ONLY=1` runs it from
 //! `--sidebar-test`; `HERDR_TEST_USAGE_CAPTURE=/abs/path` saves each frame
-//! (with the `mockup` feature).
+//! (with the `mockup` feature). The You page's captures follow.
 
 use crate::{SheprdWindow, capacity::Page, sidebar::ActivityPanel};
 use anyhow::{Result, ensure};
@@ -55,7 +55,7 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
         };
         capture(handle, &format!("{name}-{label}-{width}"), cx).await?;
     }
-    Ok(())
+    crate::usage::you::native::run(handle, cx, capture).await
 }
 
 async fn capture(handle: WindowHandle<SheprdWindow>, label: &str, cx: &mut AsyncApp) -> Result<()> {
@@ -67,7 +67,7 @@ async fn capture(handle: WindowHandle<SheprdWindow>, label: &str, cx: &mut Async
             .downcast::<SheprdWindow>()
             .map_err(|_| anyhow::anyhow!("unexpected root"))?;
         ensure!(view.read(cx).activity_section() == Some(ActivityPanel::Usage));
-        ensure!(view.read(cx).usage_activity_shown());
+        ensure!(view.read(cx).usage_activity_shown() || view.read(cx).usage_you_shown());
         window.draw(cx).clear(cx);
         window.refresh();
         Ok(())

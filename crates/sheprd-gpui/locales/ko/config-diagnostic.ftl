@@ -15,3 +15,7 @@ config-diagnostic-missing-weight = "{ $family }"에 { $weight } 굵기가 없어
 config-diagnostic-icon-font = 프롬프트 아이콘에는 Nerd Font가 필요한데, 설치된 것이 없습니다.
 config-diagnostic-icon-font-homebrew = Homebrew로 설치한 뒤 Sheprd를 다시 시작하세요:
 config-diagnostic-icon-font-download = nerdfonts.com에서 Symbols Nerd Font Mono를 설치한 뒤 Sheprd를 다시 시작하세요.
+config-diagnostic-code-token-start = config-gpui.local.toml: mode = "start"에서는 Sheprd가 토큰을 직접 만들므로 [code] token_file을 무시합니다
+config-diagnostic-code-token-replaced = config-gpui.local.toml: [code] url에 ?tkn=이 있지만 token_file이 그 값을 대신합니다
+config-diagnostic-code-token-unreadable = config-gpui.local.toml: [code] token_file { $path }을(를) 읽을 수 없습니다: { $reason }
+config-diagnostic-code-token-invalid = config-gpui.local.toml: [code] token_file { $path }에 연결 토큰이 없습니다

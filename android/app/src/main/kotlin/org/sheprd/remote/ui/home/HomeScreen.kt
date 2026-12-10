@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,7 +53,6 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,12 +79,16 @@ import org.sheprd.model.AgentSort
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ComputerTags
 import org.sheprd.model.HomeRow
+import org.sheprd.model.LibraryEntry
+import org.sheprd.model.LibraryQuery
 import org.sheprd.model.PaneKey
 import org.sheprd.model.RowLines
 import org.sheprd.model.RowText
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.model.sessionGroups
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.ui.account.LocalTabChrome
+import org.sheprd.remote.ui.account.TabAccountButton
 import org.sheprd.remote.ui.components.jsonSaver
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.FleetOfferCard
@@ -93,6 +97,14 @@ import org.sheprd.remote.ui.components.ScrollToTopEffect
 import org.sheprd.remote.ui.components.ScrollToTopFab
 import org.sheprd.remote.ui.components.shouldShowOfferCard
 import org.sheprd.remote.ui.design.AnswerCard
+import org.sheprd.remote.ui.library.LibraryBrowse
+import org.sheprd.remote.ui.library.LibraryViewer
+import org.sheprd.remote.ui.library.libraryFound
+import org.sheprd.remote.ui.library.open
+import org.sheprd.remote.ui.library.rememberLibraryFound
+import org.sheprd.remote.ui.design.EdgeIndexStrip
+import org.sheprd.remote.ui.design.SearchPill
+import org.sheprd.remote.ui.design.TabHeader
 
 @Serializable
 private sealed class AgentFilterScope {
@@ -120,6 +132,7 @@ fun HomeScreen(
     onOpenChat: (PaneKey, String) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
+    onOpenLibrary: (LibraryQuery) -> Unit,
     onOpenPair: () -> Unit,
     onOpenDeployServer: () -> Unit,
     onOpenVoice: () -> Unit,
@@ -134,6 +147,26 @@ fun HomeScreen(
 
     // Saved, so search, filters and folded sections come back after a pushed screen or a rotation.
     var query by rememberSaveable { mutableStateOf("") }
+    // Search is open from its first tap until it is closed: the Library shows before anything is typed.
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    fun closeSearch() {
+        focusManager.clearFocus()
+        query = ""
+        searching = false
+    }
+    BackHandler(enabled = searching) { closeSearch() }
+    val found = rememberLibraryFound(fleet, if (searching) query else "")
+    var openedItem by rememberSaveable(stateSaver = jsonSaver(LibraryEntry.serializer().nullable)) { mutableStateOf<LibraryEntry?>(null) }
+    openedItem?.let { entry ->
+        LibraryViewer(
+            entry,
+            found?.shown?.entries.orEmpty(),
+            fleet,
+            onOpenChat = { it.open(onOpenChat, onOpenTerm) },
+            onDismiss = { openedItem = null },
+        )
+    }
     var selectedTag by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDevice by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedScope by rememberSaveable(stateSaver = jsonSaver(AgentFilterScope.serializer().nullable)) {
@@ -239,22 +272,19 @@ fun HomeScreen(
     val allCollapsed = sections.size > 1 && sections.all { "${settings.agentSort.name}/${it.id}" in collapsedSections }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice (New workspace is the FAB)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(48.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        // Compact title-free action bar: search pill (with Sort/Filter; Collapse lives in the Sort menu), then Voice and the account (or Add, beside the rail)
+        TabHeader {
             if (state.hasComputers) {
                 // Search pill holding the Sort and Filter menus (one row, like iOS .searchable)
-                HomeSearchPill(
+                SearchPill(
                     query = query,
                     onQueryChange = { query = it },
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    placeholder = if (searching) "Agents, media, links" else "Search",
+                    onFocused = { searching = true },
                 ) {
+                    // They act on the agents, which the Library takes the place of until something is typed.
+                    if (searching && query.isBlank()) return@SearchPill
                     // Sort menu (iOS AgentSortMenu — distinct vertical arrows vs FilterList bars)
                     Box {
                         IconButton(onClick = { showSortMenu = true }, modifier = Modifier.size(36.dp)) {
@@ -403,9 +433,21 @@ fun HomeScreen(
                     }
                 }
 
-                IconButton(onClick = onOpenVoice) {
-                    Icon(Icons.Default.GraphicEq, contentDescription = "Talk to Sheprd")
+                if (searching) {
+                    IconButton(onClick = ::closeSearch) {
+                        Icon(Icons.Default.Close, contentDescription = "Close search")
+                    }
+                } else {
+                    IconButton(onClick = onOpenVoice) {
+                        Icon(Icons.Default.GraphicEq, contentDescription = "Talk to Sheprd")
+                    }
+                    if (!LocalTabChrome.current.floats) {
+                        IconButton(onClick = onNewWorkspace) {
+                            Icon(Icons.Default.Add, contentDescription = "New Workspace")
+                        }
+                    }
                 }
+                if (!searching) TabAccountButton()
             } else {
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onOpenPair) {
@@ -422,6 +464,20 @@ fun HomeScreen(
                 onExploreDemo = { fleet.startDemo() },
             )
             return
+        }
+
+        if (searching && query.isBlank()) {
+            LibraryBrowse(fleet, onOpenLibrary, onOpenChat, onOpenTerm)
+            return
+        }
+
+        // The list's items above its sections, which the edge index counts past.
+        val showFilterChips = state.demoMode || unreadCount > 0 || hasActiveFilter || state.machines.size > 1
+        val showFleetOffer = query.isEmpty() && state.fleetStatus.shouldShowOfferCard(state.demoMode)
+        val showNearby = nearbyComputers.any { it.pairing }
+        val leadingItems = listOf(showFilterChips, showFleetOffer, showNearby).count { it }
+        val index = remember(sections, collapsedSections, leadingItems) {
+            HomeIndex(sections, { "${settings.agentSort.name}/${it.id}" in collapsedSections }, leadingItems)
         }
 
         val pullState = rememberPullToRefreshState()
@@ -447,10 +503,9 @@ fun HomeScreen(
                         val pull = if (refreshing) 1f else pullState.distanceFraction.coerceIn(0f, 1.25f)
                         translationY = pull * 64.dp.toPx()
                     },
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 8.dp + LocalTabChrome.current.bottomInset),
             ) {
                 // Scrollable filter bar (Demo / Unread / Active scope / Hosts)
-                val showFilterChips = state.demoMode || unreadCount > 0 || hasActiveFilter || state.machines.size > 1
                 if (showFilterChips) {
                     item(key = "home-filters", contentType = "filter_bar") {
                         LazyRow(
@@ -513,7 +568,7 @@ fun HomeScreen(
                     }
                 }
 
-                if (query.isEmpty() && state.fleetStatus.shouldShowOfferCard(state.demoMode)) {
+                if (showFleetOffer) {
                     item(key = "home-fleet-offer", contentType = "fleet_offer") {
                         FleetOfferCard(
                             status = state.fleetStatus,
@@ -526,7 +581,7 @@ fun HomeScreen(
                     }
                 }
 
-                if (nearbyComputers.any { it.pairing }) {
+                if (showNearby) {
                     item(key = "nearby-banner", contentType = "banner") {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -548,7 +603,16 @@ fun HomeScreen(
                     }
                 }
 
-                if (sections.isEmpty()) {
+                if (sections.isEmpty() && found?.any == true) {
+                    item(key = "home-no-agents", contentType = "no_agents") {
+                        Text(
+                            "No matching agents",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+                        )
+                    }
+                } else if (sections.isEmpty()) {
                     item(key = "home-empty", contentType = "empty") {
                         val filtering = query.isNotBlank() || hasActiveFilter
                         EmptyStateView(
@@ -583,7 +647,7 @@ fun HomeScreen(
                     sections.forEachIndexed { sectionIndex, section ->
                         val sectionKey = "${settings.agentSort.name}/${section.id}"
                         val isFolded = sectionKey in collapsedSections
-                        item(key = "header:${section.id}", contentType = "section_header") {
+                        item(key = sectionHeaderKey(section), contentType = "section_header") {
                             AgentSectionHeader(
                                 section = section,
                                 folded = isFolded,
@@ -693,25 +757,28 @@ fun HomeScreen(
                         }
                     }
                 }
-                item(key = "home-spacer", contentType = "spacer") { Spacer(Modifier.height(88.dp)) }
+                found?.let { libraryFound(it, onOpenLibrary, onOpen = { entry -> openedItem = entry }) }
+                item(key = "home-spacer", contentType = "spacer") { Spacer(Modifier.height(72.dp)) }
             }
-            // Material puts the screen's main create action in a FAB, as Gmail's Compose;
-            // it shrinks to its icon while the list is scrolled down.
-            Column(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ScrollToTopFab(listState = listState)
-                val atTop by remember { derivedStateOf { listState.firstVisibleItemIndex == 0 } }
-                ExtendedFloatingActionButton(
-                    text = { Text("New workspace") },
-                    // Collapsed, the icon alone must still say what the button does.
-                    icon = { Icon(Icons.Rounded.Add, contentDescription = if (atTop) null else "New workspace") },
-                    expanded = atTop,
-                    onClick = onNewWorkspace,
+            if (index.isUseful) {
+                EdgeIndexStrip(
+                    parts = index.parts,
+                    label = index::labelOf,
+                    onJump = { target -> index.itemOf(target)?.let { item -> scope.launch { listState.scrollToItem(item) } } },
+                    haptics = settings.haptics,
+                    // Ends above the scroll-to-top button and the floating tab bar, with as much
+                    // room above, so the strip stays centered on the list.
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(vertical = 76.dp + LocalTabChrome.current.bottomInset),
                 )
             }
+            ScrollToTopFab(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp + LocalTabChrome.current.bottomInset),
+            )
         }
     }
 }

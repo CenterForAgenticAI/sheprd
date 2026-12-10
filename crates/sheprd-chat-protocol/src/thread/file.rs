@@ -23,10 +23,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Error, ThreadId,
-    index::{Index, Span},
+    index::{Index, Role, Span},
     page::{HistoryPage, entry_media_bytes, entry_text_bytes},
 };
-use crate::{Entry, EntryId, EntryKind};
+use crate::{Entry, EntryId, EntryKind, OutlineGap, OutlineTurn};
 
 /// The most bytes a transcript file holds.
 pub const MAX_FILE: u64 = 64 * 1024 * 1024;
@@ -49,9 +49,30 @@ enum Line {
 pub struct Trimmed {
     pub from: EntryId,
     pub to: EntryId,
+    /// How many of them were prompts; none from programs that did not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompts: Option<usize>,
 }
 
 impl Trimmed {
+    /// How many prompts went, when that is known. An entry gone alone was
+    /// too large to keep, as no prompt is.
+    pub(super) fn prompts(&self) -> Option<usize> {
+        self.prompts.or((self.from == self.to).then_some(0))
+    }
+
+    /// Takes in `next`, which starts no earlier.
+    pub(super) fn join(&mut self, next: Self) {
+        let overlap = next.from <= self.to;
+        self.prompts = match (self.prompts(), next.prompts()) {
+            // The same entries, recorded twice.
+            (Some(a), Some(b)) if overlap => Some(a.max(b)),
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            _ => None,
+        };
+        self.to = self.to.max(next.to);
+    }
+
     pub fn contains(&self, id: EntryId) -> bool {
         (self.from..=self.to).contains(&id)
     }
@@ -140,29 +161,35 @@ impl Contents {
     /// weigh at most `budget`, recording what went.
     fn trim(&mut self, budget: u64) -> Result<(), Error> {
         let pinned = self.pinned();
-        let mut lines: Vec<(EntryId, u64)> = Vec::with_capacity(self.entries.len());
+        let mut lines: Vec<(&Entry, u64)> = Vec::with_capacity(self.entries.len());
         for entry in &self.entries {
-            lines.push((entry.id, entry_line(entry)?.0.len() as u64));
+            lines.push((entry, entry_line(entry)?.0.len() as u64));
         }
         let mut total: u64 = lines.iter().map(|(_, size)| size).sum();
-        let mut gone = Vec::new();
-        for (id, size) in lines {
+        let mut gone: Vec<Trimmed> = Vec::new();
+        for (entry, size) in lines {
             if total <= budget {
                 break;
             }
-            if Some(id) == pinned {
+            if Some(entry.id) == pinned {
                 continue;
             }
             total -= size;
-            gone.push(id);
+            gone.push(Trimmed {
+                from: entry.id,
+                to: entry.id,
+                prompts: Some(usize::from(Role::of(entry) == Role::User)),
+            });
         }
         if gone.is_empty() {
             return Ok(());
         }
-        self.entries
-            .retain(|entry| gone.binary_search(&entry.id).is_err());
+        self.entries.retain(|entry| {
+            gone.binary_search_by_key(&entry.id, |gone| gone.from)
+                .is_err()
+        });
         let mut trimmed = std::mem::take(&mut self.trimmed);
-        trimmed.extend(gone.into_iter().map(|id| Trimmed { from: id, to: id }));
+        trimmed.extend(gone);
         self.trimmed = merge(trimmed, &self.entries);
         Ok(())
     }
@@ -184,6 +211,7 @@ impl Contents {
                 index.record_trimmed(Trimmed {
                     from: entry.id,
                     to: entry.id,
+                    prompts: Some(0),
                 });
             } else {
                 index.record_entry(
@@ -193,6 +221,7 @@ impl Contents {
                         len,
                         text_bytes: u32::try_from(entry_text_bytes(entry)).unwrap_or(u32::MAX),
                         media_bytes: u32::try_from(entry_media_bytes(entry)).unwrap_or(u32::MAX),
+                        role: Role::of(entry),
                     },
                 );
             }
@@ -211,7 +240,7 @@ fn merge(mut ranges: Vec<Trimmed>, entries: &[Entry]) -> Vec<Trimmed> {
                 .iter()
                 .any(|entry| entry.id > last.to && entry.id < range.from);
             if !between {
-                last.to = last.to.max(range.to);
+                last.join(range);
                 continue;
             }
         }
@@ -231,6 +260,7 @@ fn entry_line(entry: &Entry) -> Result<(Vec<u8>, bool), Error> {
         bytes = serde_json::to_vec(&Line::Trimmed(Trimmed {
             from: entry.id,
             to: entry.id,
+            prompts: Some(0),
         }))?;
         trimmed = true;
     }
@@ -311,6 +341,17 @@ impl Writer {
             .page_before_with_stats(&path, before, limit, exclude)
     }
 
+    /// Every prompt strictly older than `before`, skipping `exclude`, as the
+    /// conversation's outline names it, and what is missing among them.
+    pub fn outline_before(
+        &mut self,
+        before: EntryId,
+        exclude: &BTreeSet<EntryId>,
+    ) -> Result<(Vec<OutlineTurn>, Option<OutlineGap>), Error> {
+        let path = self.path.clone();
+        self.index()?.outline_before(&path, before, exclude)
+    }
+
     /// Reads only the entries named by `ids` via coalesced byte-range reads.
     pub fn read_entries(&mut self, ids: &[EntryId]) -> Result<Vec<Entry>, Error> {
         let path = self.path.clone();
@@ -349,6 +390,7 @@ impl Writer {
                             text_bytes: u32::try_from(entry_text_bytes(entry)).unwrap_or(u32::MAX),
                             media_bytes: u32::try_from(entry_media_bytes(entry))
                                 .unwrap_or(u32::MAX),
+                            role: Role::of(entry),
                         }),
                     ));
                 }
@@ -368,7 +410,11 @@ impl Writer {
             for (id, span) in updates {
                 match span {
                     Some(span) => index.record_entry(id, span),
-                    None => index.record_trimmed(Trimmed { from: id, to: id }),
+                    None => index.record_trimmed(Trimmed {
+                        from: id,
+                        to: id,
+                        prompts: Some(0),
+                    }),
                 }
             }
         }

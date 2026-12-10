@@ -47,7 +47,7 @@ enum HTMLFenceTab: String, Identifiable, CaseIterable {
     var id: Self { self }
 }
 
-private struct HTMLFenceViewer: View {
+struct HTMLFenceViewer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     let title: String

@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertArrayEquals
@@ -121,7 +122,13 @@ class PushRelayFixtureTests {
 
     @Test
     fun sealedAlertOpensAllDaemonFixtures() {
-        for (name in listOf("notify/alert.json", "notify/finished-pr.json", "notify/finished-next.json", "notify/test.json")) {
+        for (name in listOf(
+                "notify/alert.json",
+                "notify/finished-pr.json",
+                "notify/finished-next.json",
+                "notify/finished-nexts.json",
+                "notify/test.json",
+            )) {
             val fx = readJson(name)
             val devPriv = b64(fx["device_private_key"]!!.jsonPrimitive.content)
             val sealed = fx["apns"]!!.jsonObject["sealed"]!!.jsonPrimitive.content
@@ -152,6 +159,21 @@ class PushRelayFixtureTests {
             if (name == "notify/finished-next.json") {
                 assertEquals(SealedAlert.Kind.TURN_ENDED, alert.parsedKind)
                 assertEquals(expected["next"]!!.jsonPrimitive.content, alert.next)
+                assertEquals("Commit and open a PR", alert.nextStep)
+                assertFalse(alert.body.contains("::next"))
+            }
+            if (name == "notify/finished-next.json") {
+                // A single suggestion, from a computer that sends no `more`.
+                assertEquals(listOf("Commit and open a PR"), alert.nextSteps)
+            }
+            if (name == "notify/finished-nexts.json") {
+                assertEquals(SealedAlert.Kind.TURN_ENDED, alert.parsedKind)
+                assertEquals(expected["next"]!!.jsonPrimitive.content, alert.next)
+                assertEquals(expected["more"]!!.jsonArray.map { it.jsonPrimitive.content }, alert.more)
+                assertEquals(
+                    listOf("Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"),
+                    alert.nextSteps,
+                )
                 assertEquals("Commit and open a PR", alert.nextStep)
                 assertFalse(alert.body.contains("::next"))
             }

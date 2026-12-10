@@ -20,6 +20,18 @@ fn settle(cx: &mut VisualTestContext) {
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
 }
 
+/// A window whose Theme and Shortcuts buttons show, as they are hidden by
+/// default, so the bar has every button to shelve.
+fn labelled_window(
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<SheprdWindow>,
+) -> SheprdWindow {
+    let mut view = fixture_window(window, cx);
+    view.config.status_bar.theme = Button::Label;
+    view.config.status_bar.shortcuts = Button::Label;
+    view
+}
+
 fn bar(cx: &mut VisualTestContext) -> Bounds<Pixels> {
     cx.debug_bounds("connection-status")
         .expect("status bar drawn")
@@ -34,7 +46,7 @@ fn open_shelf(
     width: f32,
     cx: &mut TestAppContext,
 ) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = cx.add_window_view(labelled_window);
     cx.simulate_resize(size(px(width), px(600.)));
     settle(cx);
     let chip = cx
@@ -50,7 +62,7 @@ fn open_shelf(
 /// first, behind a "+N" button whose shelf draws them; a wide one keeps all.
 #[gpui::test]
 fn a_full_bar_moves_its_least_important_items_to_the_shelf(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = cx.add_window_view(labelled_window);
     cx.simulate_resize(size(px(1400.), px(600.)));
     settle(cx);
     assert!(cx.debug_bounds("report-issue").is_some());
@@ -91,7 +103,7 @@ fn a_full_bar_moves_its_least_important_items_to_the_shelf(cx: &mut TestAppConte
 /// `overflow = "shrink"` keeps every item in the bar, as before the shelf.
 #[gpui::test]
 fn a_shrinking_bar_keeps_every_item(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = cx.add_window_view(labelled_window);
     view.update(cx, |view, _| {
         view.config.status_bar.overflow = Overflow::Shrink
     });
@@ -137,7 +149,7 @@ fn escape_closes_the_shelf(cx: &mut TestAppContext) {
 /// that switch to icons, and now fit, come back to the bar.
 #[gpui::test]
 fn shelved_buttons_that_shrink_come_back(cx: &mut TestAppContext) {
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = cx.add_window_view(labelled_window);
     let shelved = |cx: &mut VisualTestContext| {
         ["status-theme", "status-keybinds", "report-issue"]
             .into_iter()
@@ -214,4 +226,42 @@ fn an_item_with_its_own_popover_keeps_the_shelf_open(cx: &mut TestAppContext) {
     assert!(!is_open(&view, cx));
     assert!(!view.read_with(cx, |view, _| view.hosts_popover));
     assert!(cx.debug_bounds("hosts-popover").is_none());
+}
+
+/// `[status_bar] device_tags` hides how tags stand with the phones.
+#[gpui::test]
+fn the_device_tags_item_follows_its_setting(cx: &mut TestAppContext) {
+    use crate::{
+        device_tags::DeviceTags,
+        remote::{Health, Supervisor},
+    };
+    use sheprd_remote_control::control::{self, Device};
+
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(size(px(1400.), px(600.)));
+    cx.update(|_, cx| {
+        Supervisor::fixture(cx, Default::default(), |_, _| Err(control::Error::NoAnswer));
+        let phone = Device {
+            id: control::DeviceId("phone".into()),
+            name: "Phone".into(),
+            created_ms: 0,
+            last_seen_ms: None,
+            push: true,
+            connected: false,
+            via: None,
+            hosts: Vec::new(),
+            share_github: true,
+        };
+        Supervisor::set_health(cx, Health::Off, Some(vec![phone]));
+        cx.set_global(DeviceTags::default());
+        DeviceTags::set(cx, "a", vec!["work".into()]);
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("device-tags-status").is_some());
+    view.update(cx, |view, cx| {
+        view.config.status_bar.device_tags = false;
+        cx.notify();
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("device-tags-status").is_none());
 }

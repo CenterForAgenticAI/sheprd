@@ -9,6 +9,7 @@ mod diagrams;
 mod history;
 mod input;
 mod launcher;
+mod origin_pull;
 mod remeasure;
 mod retry;
 mod room;
@@ -16,6 +17,7 @@ mod schedule;
 mod view_sync;
 
 pub(crate) use connect::connect;
+pub(in crate::chat) use history::HISTORY_PAGE_LIMIT;
 pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use launcher::{LauncherDeck, Toward};
 pub(crate) use room::{RowPreview, Seen};
@@ -82,6 +84,8 @@ pub(crate) struct ChatPane {
     pub(crate) code: super::code_choices::CodeChoices,
     /// Which slash-command completion is selected.
     pub(crate) completion: usize,
+    /// The agent message whose `::next` suggestions the person put away.
+    pub(crate) next_dismissed: Option<EntryId>,
     pub(crate) composer: Option<Entity<MultilineInput>>,
     /// When the current connection was started, and the snapshots applied
     /// by then, until it is live: what the log times attaching by.
@@ -116,6 +120,8 @@ pub(crate) struct ChatPane {
     pub(crate) list: ListState,
     list_history: super::session::HistoryState,
     list_keys: Vec<(EntryId, u64)>,
+    /// Where the pointer holds the scrollbar's thumb, from its top.
+    pub(crate) thumb_grab: f32,
     list_snapshots: u64,
     pub(crate) menu: Option<Menu>,
     /// The search field over a long menu while one is open, with the
@@ -125,6 +131,13 @@ pub(crate) struct ChatPane {
     pub(crate) mode_settled: Option<String>,
     /// The web pages live in the chat's messages, oldest first.
     pub(crate) pages: Vec<super::page::ChatPage>,
+    /// The agent picked while a turn ran, with that turn's start and the
+    /// command scheduling it, which the chat switches to once the turn ends.
+    pub(crate) pending_agent: Option<(
+        sheprd_chat_protocol::Agent,
+        u64,
+        sheprd_chat_protocol::CommandId,
+    )>,
     /// Trying again cannot help: the program speaks another version.
     permanent: bool,
     pub(crate) prepared: Prepared,
@@ -142,6 +155,8 @@ pub(crate) struct ChatPane {
     retry_at: Option<Instant>,
     /// Whether the table of running sub-agents and shells is open.
     pub(crate) running: crate::motion::Toggle,
+    /// The prompt the view is paging back to ([`Self::seek`]).
+    seek: Option<EntryId>,
     pub(crate) selection: super::selection::Selection,
     /// What the composer's round button does; the poll keeps it current as
     /// the composer changes, since typing does not redraw the window.
@@ -277,6 +292,7 @@ impl ChatPane {
             cache_saved_change: (0, 0),
             code: Default::default(),
             completion: 0,
+            next_dismissed: None,
             composer: None,
             composer_typed: None,
             dialed: None,
@@ -286,6 +302,7 @@ impl ChatPane {
             error: None,
             expanded: HashSet::new(),
             failures: 0,
+            thumb_grab: 0.,
             generation: 0,
             glide,
             history: Default::default(),
@@ -300,6 +317,7 @@ impl ChatPane {
             menu_search: None,
             mode_settled: None,
             pages: Vec::new(),
+            pending_agent: None,
             permanent: false,
             prepared,
             #[cfg(feature = "integration-test")]
@@ -311,6 +329,7 @@ impl ChatPane {
             read_only_focus: None,
             retry_at: None,
             running: Default::default(),
+            seek: None,
             selection: Default::default(),
             send: SendButton::Off,
             session: Session::default(),
@@ -469,6 +488,7 @@ impl ChatPane {
     /// Off screen (`shown` false) only the transcript follows: the list and
     /// prepared text, the costly part, catch up at once when it shows.
     fn poll(&mut self, now: Instant, shown: bool) -> bool {
+        self.check_seek();
         let caught_up = shown && std::mem::take(&mut self.view_stale);
         if caught_up {
             self.sync_view();
@@ -528,8 +548,14 @@ impl ChatPane {
             self.rail_folds
                 .follow(transcript.running().total() > 0, crate::motion::now());
         }
-        if shown && self.should_auto_load_history() {
-            changed |= self.load_earlier_history();
+        if shown {
+            self.load_outline();
+            if changed || caught_up {
+                self.continue_seek();
+            }
+            if self.should_auto_load_history() {
+                changed |= self.load_earlier_history(HISTORY_PAGE_LIMIT);
+            }
         }
         let now_loading = self.loading_at(now);
         let loading_changed = self.loading_shown != now_loading;
@@ -559,6 +585,8 @@ pub(crate) struct Chats {
     /// Stream epochs already offered the opt-in policy. Kept across detach
     /// and reconnect so a later manual toggle wins for that session.
     auto_accepted: HashSet<uuid::Uuid>,
+    /// Stream epochs already asked to list their checkout's pull request.
+    origin_pulls: HashSet<uuid::Uuid>,
     /// New terminal agents `[chat] auto_convert` moves into chats.
     pub(crate) auto_convert: super::auto_convert::Tracker,
     /// The brief of the chat being started by the call in progress; set
@@ -566,6 +594,9 @@ pub(crate) struct Chats {
     pub(crate) brief: Option<super::brief::Brief>,
     /// Whether the app's local disk transcript cache is active.
     cache_enabled: bool,
+    /// New chats start with their right-hand pane closed (`[chat]
+    /// rail_starts_open = false`).
+    rail_starts_closed: bool,
     /// Snapshots queued for the disk cache when panes are rested.
     pending_cache_writes: Vec<(Target, super::cache::CachedTranscript)>,
     /// Per-route pacing for background remote dials.

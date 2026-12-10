@@ -18,7 +18,7 @@ enum class VaultKeyState {
 }
 
 /** Why the biometric sheet is shown; the sheet's wording follows it. */
-enum class VaultPurpose { CREATE, SAVE, VIEW }
+enum class VaultPurpose { CREATE, SAVE, VIEW, DELIVER }
 
 /** Shows the biometric prompt that authorizes [cipher] for one operation and returns the authorized cipher. */
 fun interface VaultAuthorizer {

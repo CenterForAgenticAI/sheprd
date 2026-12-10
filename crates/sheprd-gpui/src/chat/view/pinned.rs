@@ -115,6 +115,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(pane) = self.chats.pane_mut(pane_id) {
+            pane.cancel_seek();
             pane.list.scroll_to(ListOffset {
                 item_ix: index,
                 offset_in_item: px(0.),

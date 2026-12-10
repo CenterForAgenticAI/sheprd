@@ -343,7 +343,7 @@ Visual Studio C++ build tools and Windows SDK for the MSVC Rust toolchain.
 Without `just`: `cargo install --locked --force --path crates/sheprd-gpui --bin sheprd`.
 
 Running `cargo test` or `just ci` on Unix also requires `python3` and `jq` on
-PATH: the usage-provider tests exercise each JSON parser explicitly. The Ubuntu
+PATH: the usage-provider tests exercise each JSON parser explicitly. The Linux
 dependency helper below installs both; on macOS, use `brew install python jq`.
 
 ### Linux Builds
@@ -353,11 +353,15 @@ new tab and Ctrl+Shift+C/V for copy/paste, and Windows uses the same profile.
 Customize them from **Sheprd > Keyboard Shortcuts**; see
 [keyboard shortcuts](crates/sheprd-gpui/README.md#keyboard-shortcuts).
 
-On Ubuntu 24.04 (x86_64 or ARM64), run `bash scripts/install-linux-deps.sh`
-before building. This installs GPUI's X11/Wayland/font development dependencies
-and `libasound2-dev` for Rodio/CPAL native audio. CI and release builds use the
-same script. Linux binaries require the system ALSA shared library (`libasound2t64`
-on Ubuntu 24.04), a configured default audio device, and Vulkan for rendering.
+On Ubuntu 24.04 (x86_64 or ARM64) or openSUSE Tumbleweed, run
+`bash scripts/install-linux-deps.sh` before building. It installs the packages
+of the distribution's own manager, `apt-get` on Ubuntu and `zypper` on openSUSE.
+This installs GPUI's X11/Wayland/font development dependencies, GTK3 and
+WebKitGTK 4.1 for the browser panes, and the ALSA development package
+(`libasound2-dev`, `alsa-devel` on openSUSE) for Rodio/CPAL native audio. CI and
+release builds use the same script. Linux binaries require the system ALSA shared
+library (`libasound2t64` on Ubuntu 24.04, `libasound2` on openSUSE), a
+configured default audio device, and Vulkan for rendering.
 Audio normally routes through the desktop's ALSA plugin configuration; no CLI
 audio player is required. Terminal clipboard paste needs `wl-paste` (the
 `wl-clipboard` package) on Wayland or `xclip` on X11; the distribution packages

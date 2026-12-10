@@ -258,9 +258,13 @@ pub struct Listing {
     /// authors are named, so the lists can keep the reader's own; `None`
     /// when Azure DevOps did not say.
     pub viewer: Option<String>,
-    /// The canonical keys of the pull requests the token's owner created,
-    /// matched by identity id rather than by the name rows show.
+    /// The canonical keys of the pull requests and work items the token's
+    /// owner created, matched by identity id rather than by the name rows
+    /// show.
     pub authored: HashSet<String>,
+    /// The canonical keys of the work items assigned to the token's owner,
+    /// matched by identity id.
+    pub assigned: HashSet<String>,
     /// Each active pull request's review verdict, by repository and number,
     /// as the shared status map keys them. Never stored.
     pub statuses: HashMap<(String, u64), super::PrStatus>,
@@ -304,8 +308,8 @@ pub fn list(
     fetch: &mut impl FnMut(Call) -> super::Result<Vec<u8>>,
 ) -> super::Result<Listing> {
     let repository = Repository::of(source)?;
-    let (work_items, complete) = work_items(&repository, fetch)?;
-    let mut listing = list_pull_requests(source, previous, fetch)?;
+    let (work_items, people, complete) = work_items(&repository, fetch)?;
+    let mut listing = read_pull_requests(source, previous, &people, fetch)?;
     listing.items.splice(0..0, work_items);
     listing.complete &= complete;
     Ok(listing)
@@ -316,6 +320,17 @@ pub fn list(
 pub fn list_pull_requests(
     source: &SourceKey,
     previous: Option<&Checkpoint>,
+    fetch: &mut impl FnMut(Call) -> super::Result<Vec<u8>>,
+) -> super::Result<Listing> {
+    read_pull_requests(source, previous, &[], fetch)
+}
+
+/// [`list_pull_requests`], also matching the reader to the creators and
+/// assignees of the work items `people` names.
+fn read_pull_requests(
+    source: &SourceKey,
+    previous: Option<&Checkpoint>,
+    people: &[work_item::People],
     fetch: &mut impl FnMut(Call) -> super::Result<Vec<u8>>,
 ) -> super::Result<Listing> {
     let started = Utc::now();
@@ -335,7 +350,8 @@ pub fn list_pull_requests(
     items.retain(|item| !later.contains(&item.key.native_id));
     items.extend(settled);
     let reader = reader(repository.organization, fetch)?;
-    let authored = reader.id.as_deref().map_or_else(HashSet::new, |me| {
+    let me = reader.id.as_deref();
+    let authored = me.map_or_else(HashSet::new, |me| {
         items
             .iter()
             .filter(|item| {
@@ -346,6 +362,19 @@ pub fn list_pull_requests(
                     == Some(me)
             })
             .map(|item| item.key.canonical())
+            .chain(
+                people
+                    .iter()
+                    .filter(|person| person.creator.as_deref() == Some(me))
+                    .map(|person| person.key.clone()),
+            )
+            .collect()
+    });
+    let assigned = me.map_or_else(HashSet::new, |me| {
+        people
+            .iter()
+            .filter(|person| person.assignee.as_deref() == Some(me))
+            .map(|person| person.key.clone())
             .collect()
     });
     let viewer = reader.name;
@@ -362,6 +391,7 @@ pub fn list_pull_requests(
         complete,
         viewer,
         authored,
+        assigned,
         statuses,
     })
 }
@@ -458,7 +488,7 @@ fn pull_requests(
 fn work_items(
     repository: &Repository<'_>,
     fetch: &mut impl FnMut(Call) -> super::Result<Vec<u8>>,
-) -> super::Result<(Vec<Item>, bool)> {
+) -> super::Result<(Vec<Item>, Vec<work_item::People>, bool)> {
     let query = serde_json::json!({ "query": work_item::QUERY });
     let reply: work_item::QueryReply = parse(&fetch(Call::Post(repository.query_url()?, query))?)?;
     let complete = reply.work_items.len() < work_item::MAX_OPEN;
@@ -466,6 +496,7 @@ fn work_items(
     let web = repository.web()?;
     let project = repository.project_source();
     let mut items = Vec::with_capacity(ids.len());
+    let mut people = Vec::with_capacity(ids.len());
     for chunk in ids.chunks(BATCH) {
         let batch: work_item::Batch = parse(&fetch(Call::Get(repository.work_items_url(chunk)?))?)?;
         // The batch comes back in id order; keep the query's.
@@ -476,9 +507,12 @@ fn work_items(
                 .position(|id| *id == node.id())
                 .unwrap_or(usize::MAX)
         });
-        items.extend(nodes.into_iter().map(|node| node.into_item(&project, &web)));
+        for node in nodes {
+            people.push(node.people(&project));
+            items.push(node.into_item(&project, &web));
+        }
     }
-    Ok((items, complete))
+    Ok((items, people, complete))
 }
 
 /// What a listing learns of each pull request beyond its item, by id: who

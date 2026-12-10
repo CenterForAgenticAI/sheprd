@@ -18,6 +18,7 @@ use std::time::Instant;
 mod attach;
 mod attachments;
 mod menu_keys;
+mod origin_pulls;
 pub(super) mod space_title;
 pub(super) mod visuals;
 
@@ -140,9 +141,11 @@ impl SheprdWindow {
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
-        let monitors = self.running_monitor_counts();
+        let marks = self.chat_marks_stamp();
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
+        self.chats
+            .set_rail_starts_closed(!self.config.chat.rail_starts_open);
         let mut changed = self.chats.reconcile_prioritized(
             targets,
             &resting_known,
@@ -192,6 +195,7 @@ impl SheprdWindow {
         );
         self.settle_chat_modes(cx);
         changed |= self.chats.auto_accept(self.config.chat.auto_accept);
+        changed |= self.list_chat_origin_pulls();
         // Observed panes, whether a discovered agent or a `[chat.mirrors]`
         // entry, take their status from the daemon; live chats ignore it.
         for pane in self.chats.panes_mut() {
@@ -338,10 +342,10 @@ impl SheprdWindow {
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
         changed |= self.poll_chat_rail(window, cx);
-        // Running-monitor counts feed the cached sidebar's workspace rows,
+        // The cached sidebar and the tab strip show where each chat stands,
         // which a terminal-only redraw deliberately skips.
-        if self.running_monitor_counts() != monitors {
-            self.sidebar_view.update(cx, |_, cx| cx.notify());
+        if self.chat_marks_stamp() != marks {
+            cx.notify();
         }
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.

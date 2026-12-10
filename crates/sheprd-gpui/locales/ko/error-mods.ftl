@@ -4,3 +4,4 @@ error-mods-disabled-name = `[mods] disabled`에 올바르지 않은 이름 `{ $n
 error-mods-not-running = 실행 중인 { $name } Mod가 없습니다
 error-mods-spawn = { $name } Mod의 스레드를 시작하지 못했습니다
 error-mods-too-many-disabled = `[mods] disabled`에 Mod가 { $limit }개보다 많습니다
+error-mods-command-unavailable = 이 Mod의 명령에는 터미널 패인이 필요한데, 이 워크스페이스에는 패인이 없습니다

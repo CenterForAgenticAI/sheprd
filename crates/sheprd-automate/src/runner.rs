@@ -14,8 +14,8 @@ use crate::{
 };
 use passes::{Pass, choose_passes, nothing_to_do};
 use sheprd_automation::{
-    BatchValues, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan, PrValues,
-    RepoValues, Source, SpaceValues, Values, Verdict, Walker,
+    BatchValues, CommitEvent, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan,
+    PrValues, RepoValues, Schedule, Source, SpaceValues, Values, Verdict, Walker,
     report::{InputKind, RunInput, RunState, StepState},
 };
 use std::{
@@ -152,6 +152,36 @@ pub fn execute(
             });
         }
     };
+    // Every space pass knows its commit; an `on_commit` pass reviews the one
+    // the daemon saw settle, from the last commit a run completed on there.
+    let commit = job.input.as_ref().and_then(|input| input.commit.as_deref());
+    // The checkout and commit each `on_commit` pass reviews, recorded as the
+    // next review's start once the run completes.
+    let mut reviews = Vec::new();
+    let passes = passes
+        .into_iter()
+        .map(|pass| match pass {
+            Pass::Space(mut space) => {
+                if let Schedule::Commit { on, .. } = trigger.schedule {
+                    let checkout = crate::commits::stamp_pass(
+                        &store,
+                        &job.path,
+                        job.trigger,
+                        on,
+                        commit,
+                        &mut space,
+                    );
+                    if let Some(checkout) = checkout {
+                        reviews.push((checkout, space.head.clone()));
+                    }
+                } else {
+                    crate::commits::fill(&mut space, CommitEvent::Commit);
+                }
+                Pass::Space(space)
+            }
+            other => other,
+        })
+        .collect::<Vec<_>>();
     let mut position = 0u32;
     let mut stopped = Vec::new();
     for pass in passes {
@@ -381,6 +411,11 @@ pub fn execute(
     } else {
         RunState::Stopped
     };
+    if state == RunState::Completed {
+        for (checkout, head) in &reviews {
+            let _ = store.record_reviewed_commit(&job.path, job.trigger, checkout, head, now());
+        }
+    }
     notes.extend(stopped);
     Ok(Ended {
         state,

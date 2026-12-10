@@ -368,6 +368,7 @@ impl SheprdWindow {
             }))
             .children(self.render_chat_agent_advice(chat, small, cx))
             .children(self.render_chat_automation_strip(chat, cx))
+            .children(self.render_chat_next_steps(chat, cx))
             .child(card)
             .children(
                 chat.menu

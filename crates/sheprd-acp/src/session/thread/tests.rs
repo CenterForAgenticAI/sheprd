@@ -6,10 +6,12 @@ fn trimmed_ids_are_counted_after_what_an_agent_saw() {
         Trimmed {
             from: EntryId(1),
             to: EntryId(1),
+            prompts: Some(0),
         },
         Trimmed {
             from: EntryId(3),
             to: EntryId(9),
+            prompts: Some(0),
         },
     ];
     assert_eq!(count(&trimmed, None), 8);

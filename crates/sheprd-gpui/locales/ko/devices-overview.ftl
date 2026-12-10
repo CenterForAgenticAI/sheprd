@@ -54,3 +54,4 @@ devices-overview-this-machine = 이 컴퓨터
 devices-overview-session = 세션 { $name }
 devices-overview-ssh = ssh { $target }
 devices-overview-wsl = WSL · { $distro }
+devices-overview-demo = 데모 · { $host }

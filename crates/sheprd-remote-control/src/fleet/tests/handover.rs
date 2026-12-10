@@ -110,15 +110,19 @@ async fn two_fleets_handing_over_at_once_keep_their_own_history() {
     assert_eq!(c.ask(Ask::Found), Answer::Done);
     let (first, second) = (a.view().fleet, c.view().fleet);
     for (by, fleet) in [(&a, &first), (&c, &second)] {
-        let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+        let Answer::Bundle {
+            bundle, signature, ..
+        } = b.ask(Ask::Bundle {
             fleet: fleet.clone(),
-        }) else {
+        })
+        else {
             panic!("no bundle");
         };
         by.ask(Ask::Admit {
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         });
     }
     let named = |fleet: &str, ops: &[Op], heads: Vec<String>| {
@@ -187,9 +191,12 @@ async fn an_invitation_cut_off_after_admission_resumes() {
     let (a, b) = (Node::new(http, 1).await, Node::new(http, 2).await);
     assert_eq!(a.ask(Ask::Found), Answer::Done);
     let fleet = a.view().fleet;
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -197,6 +204,7 @@ async fn an_invitation_cut_off_after_admission_resumes() {
             bundle: bundle.clone(),
             signature: signature.clone(),
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -207,6 +215,7 @@ async fn an_invitation_cut_off_after_admission_resumes() {
     let Answer::Bundle {
         bundle: fresh,
         signature: fresh_signature,
+        ..
     } = ask::answer(
         &b.state,
         &b.fleet,
@@ -229,6 +238,7 @@ async fn an_invitation_cut_off_after_admission_resumes() {
                 bundle: fresh.clone(),
                 signature: sync::text(&[0u8; 64]),
                 method: crate::control::fleet::Method::Ssh,
+                level: crate::control::fleet::exchange::LEVEL,
             },
             now_ms() + 60_000,
         )
@@ -239,6 +249,7 @@ async fn an_invitation_cut_off_after_admission_resumes() {
             bundle: fresh,
             signature: fresh_signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -274,9 +285,12 @@ async fn a_scrubbed_fleet_is_not_restored_by_unsolicited_apply_until_reinvited()
     assert!(ask::view(&reloaded).is_none());
     // An explicit re-invite/join (`Ask::Bundle`) clears the scrub guard
     // and resumes admission + handover.
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -284,6 +298,7 @@ async fn a_scrubbed_fleet_is_not_restored_by_unsolicited_apply_until_reinvited()
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -298,9 +313,12 @@ async fn a_members_own_host_record_never_admits_a_different_fleet_key_as_shared(
     let (a, b) = (Node::new(http, 1).await, Node::new(http, 2).await);
     assert_eq!(a.ask(Ask::Found), Answer::Done);
     let fleet = a.view().fleet;
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -308,6 +326,7 @@ async fn a_members_own_host_record_never_admits_a_different_fleet_key_as_shared(
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -333,9 +352,12 @@ async fn scrubbing_an_interrupted_join_blocks_automatic_handover() {
     let (a, b) = (Node::new(http, 1).await, Node::new(http, 2).await);
     assert_eq!(a.ask(Ask::Found), Answer::Done);
     let fleet = a.view().fleet;
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -343,6 +365,7 @@ async fn scrubbing_an_interrupted_join_blocks_automatic_handover() {
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );
@@ -573,9 +596,12 @@ async fn automatic_bundle_keeps_a_saved_scrub_guard_intact() {
     assert!(reloaded.apply(&handover, now_ms()).is_err());
 
     // An explicit invitation (`Ask::Bundle`) still lifts the guard for `second`.
-    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+    let Answer::Bundle {
+        bundle, signature, ..
+    } = b.ask(Ask::Bundle {
         fleet: second.clone(),
-    }) else {
+    })
+    else {
         panic!("no bundle");
     };
     assert_eq!(
@@ -583,6 +609,7 @@ async fn automatic_bundle_keeps_a_saved_scrub_guard_intact() {
             bundle,
             signature,
             method: crate::control::fleet::Method::Ssh,
+            level: crate::control::fleet::exchange::LEVEL,
         }),
         Answer::Done
     );

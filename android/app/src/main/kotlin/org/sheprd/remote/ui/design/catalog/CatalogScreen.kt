@@ -49,7 +49,7 @@ import org.sheprd.remote.ui.design.settingsPositionFor
 enum class CatalogPage(val id: String, val title: String, val subtitle: String, val icon: ImageVector) {
     FOUNDATIONS("foundations", "Foundations", "Colors, type, spacing, radii, icon sizes", Icons.Rounded.Palette),
     STATUS("status", "Status and identity", "Agent icons, badges, orbit, rails, pills", Icons.Rounded.SmartToy),
-    LISTS("lists", "Lists", "Agent rows, section headers, grouped rows", Icons.AutoMirrored.Rounded.ViewList),
+    LISTS("lists", "Lists", "Agent rows, section headers, grouped rows, Library", Icons.AutoMirrored.Rounded.ViewList),
     CONTROLS("controls", "Controls", "Buttons, search, chips, segments, composer", Icons.Rounded.ToggleOn),
     SURFACES("surfaces", "Surfaces and feedback", "Needs-you card, banners, toasts, empty state, sheet", Icons.Rounded.Layers),
     SPECIMEN_HOME("specimen-home", "Specimen · Home", "A Home screen from catalog parts", Icons.Rounded.Home),

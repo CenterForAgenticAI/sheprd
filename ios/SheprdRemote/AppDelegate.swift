@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         // ActivityKit can wake a locked phone without creating a SwiftUI scene.
         model.tokens.start()
         AppModel.current = model
+        CrashReports.shared.start()
         UNUserNotificationCenter.current().delegate = self
         Task { await NotificationCategories.register(.finished) }
         // Late copies of alerts the extension could not drop, at launch and
@@ -129,8 +130,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         let permission = (info[AlertKeys.permission] as? NSNumber).map { PermissionId($0.uint64Value) }
         let text = (response as? UNTextInputNotificationResponse)?.userText
         let next = info[AlertKeys.next] as? String
+        let more = info[AlertKeys.more] as? [String] ?? []
         guard let command = AlertPresentation.command(
-            action: response.actionIdentifier, permission: permission, text: text, next: next
+            action: response.actionIdentifier, permission: permission, text: text, next: next, more: more
         ) else { return }
         do {
             try await BackgroundCommands.send(command, computer: computer, pane: pane)
