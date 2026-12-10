@@ -88,6 +88,17 @@ id order within bounded entry, text, and media caps. Older programs reject
 `Command::LoadHistory` with `Rejection::Unsupported` without dropping the
 connection.
 
+**Outline** (`outline`, revision 13): so a client shows a long conversation's
+whole timeline before paging any of it back, `Command::LoadOutline { before }`
+asks for every prompt older than `before` in that file. The program answers the
+requesting connection with `ServerMessage::Outline { id, turns, gap }` followed by
+`Ack`: each prompt's entry id, the start of its text, and the start of its
+reply, oldest first, within `MAX_OUTLINE_TURNS` and `MAX_OUTLINE_SUMMARIES`.
+The ids are those `LoadHistory` pages bring. Prompts trimmed from the file, or
+past the cap, are not named: `gap` counts each kind after the first,
+which is always kept, as each trimmed range in the file counts its prompts. Older programs reject it as they
+do `LoadHistory`.
+
 Sub-agents and background shells the agent started are `Activity` records
 in `activities`, keyed by the tool call that started them: a label (the
 sub-agent's description or the shell's command), when it started and ended,
@@ -140,7 +151,8 @@ and `ServerMessage::History`. `Hello::drafts` asks for drafts whatever the revis
 as the remote control daemon does for the phones that read them. Revision 12
 adds `PullRequestAction::Viewed`: a client before it, which could take a pull
 request the agent only read for one it works on, is not sent those, unless
-`Hello::viewed` asks for them. A client
+`Hello::viewed` asks for them. Revision 13 adds the outline:
+`Command::LoadOutline` and `ServerMessage::Outline`. A client
 that sends no revision always starts from a
 snapshot, and each change it could not read reaches it as `Change::Clients`
 with the count it already holds, so its cursor still moves one step at a time.
