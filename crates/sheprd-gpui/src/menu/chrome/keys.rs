@@ -262,25 +262,6 @@ impl SheprdWindow {
             window.prevent_default();
             return;
         }
-        if self
-            .menu
-            .page
-            .and_then(crate::menu::devices::rail::Source::of)
-            .is_some()
-            && self.add_device_rail_key(event, window, cx)
-        {
-            cx.stop_propagation();
-            window.prevent_default();
-            return;
-        }
-        if self.menu.page == Some(Page::AddWsl) {
-            self.add_wsl_key(event, window, cx);
-            return;
-        }
-        if self.menu.page == Some(Page::AddNearby) {
-            self.add_nearby_key(event, window, cx);
-            return;
-        }
         if self.menu.page == Some(Page::RemoveMerged) {
             self.merged_sweep_key(event, window, cx);
             return;
@@ -293,26 +274,8 @@ impl SheprdWindow {
             self.sessions_key(event, window, cx);
             return;
         }
-        if matches!(self.menu.page, Some(Page::Devices | Page::AddDevice)) {
+        if self.menu.page == Some(Page::Devices) {
             self.devices_key(event, window, cx);
-            return;
-        }
-        #[cfg(feature = "cloud")]
-        if let Some(Page::AddCloud(provider)) = self.menu.page {
-            self.add_cloud_key(provider, event, window, cx);
-            return;
-        }
-        #[cfg(feature = "cloud")]
-        if self.menu.page == Some(Page::AddProvider) {
-            self.add_provider_key(event, window, cx);
-            return;
-        }
-        #[cfg(feature = "coder")]
-        if self.menu.page == Some(Page::AddCoder) {
-            if self.coder_key(event, window, cx) {
-                cx.stop_propagation();
-                window.prevent_default();
-            }
             return;
         }
         if self.menu.page == Some(Page::CodeSearch) {

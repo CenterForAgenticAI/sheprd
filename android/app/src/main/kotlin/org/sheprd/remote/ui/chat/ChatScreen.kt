@@ -72,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -118,6 +119,7 @@ import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
 import org.sheprd.model.WorkspaceKey
 import org.sheprd.remote.data.FleetController
+import org.sheprd.remote.data.MachineLinkState
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.EmptyStateView
 import org.sheprd.remote.ui.components.JumpToLatestFab
@@ -132,6 +134,9 @@ private data class ChatScreenMeta(
     val workspace: Home.Workspace? = null,
     val activeMachine: Home.Machine? = null,
     val title: String = "",
+    val link: MachineLinkState? = null,
+    val computerName: String = "",
+    val linkDiagnostic: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -153,12 +158,17 @@ fun ChatScreen(
             val foundItem = st.chatItems.firstOrNull { it.key == key }
             val foundTerm = st.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
             val ws = foundItem?.workspace ?: foundTerm?.workspace
-            val machine = st.machines
-                .firstOrNull { it.computer.device == key.device }
-                ?.home
-                ?.liveTargetFor(key.pane, ws?.id)
+            val computer = st.machines.firstOrNull { it.computer.device == key.device }
+            val machine = computer?.home?.liveTargetFor(key.pane, ws?.id)
             val resolvedTitle = foundItem?.chat?.title?.takeIf { it.isNotBlank() } ?: foundTerm?.title ?: fallbackTitle
-            ChatScreenMeta(foundItem, foundTerm, ws, machine, resolvedTitle)
+            ChatScreenMeta(
+                foundItem, foundTerm, ws, machine, resolvedTitle,
+                // The raw link, not presentedStatus: a stale "needs update" must
+                // never hide that the computer went offline or unpaired.
+                link = computer?.status.takeUnless { st.demoMode },
+                computerName = computer?.computer?.name.orEmpty(),
+                linkDiagnostic = computer?.diagnostic,
+            )
         }.distinctUntilChanged()
     }
     val meta by metaFlow.collectAsState(initial = ChatScreenMeta(title = fallbackTitle))
@@ -301,12 +311,34 @@ fun ChatScreen(
         }
     }
 
+    // The latest prompt pins over the chat once scrolled above it; a title that only repeats
+    // its start merges the two into the session ribbon, as on iOS.
+    val latestPromptIndex = remember(flatItems) { flatItems.indexOfLast { it is ChatListItem.Prompt } }
+    val latestPrompt = (flatItems.getOrNull(latestPromptIndex) as? ChatListItem.Prompt)?.text
+    val promptAbove by remember(latestPromptIndex) {
+        derivedStateOf { latestPromptIndex >= 0 && listState.firstVisibleItemIndex > latestPromptIndex }
+    }
+    val ribbonLine = transcript?.let { tr ->
+        val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
+            (opt.kind as? OptionKind.Select)?.let { sel -> sel.choices.firstOrNull { it.id == sel.current }?.name ?: sel.current }
+        }
+        val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
+        listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
+    }
+    val promptVisible = !hideSessionRibbon && !promptsOnly && promptAbove && latestPrompt != null
+    val promptMerged = promptVisible && !ribbonLine.isNullOrEmpty() && latestPrompt?.let { ChatTitle.repeats(title, it) } == true
+    fun revealLatestPrompt() {
+        if (latestPromptIndex >= 0) scope.launch { listState.animateScrollToItem(latestPromptIndex) }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             TopAppBar(
                 title = {
                     Column {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        if (!promptMerged || workspace == null) {
+                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        }
                         if (workspace != null) {
                             Text(
                                 workspace.label,
@@ -364,11 +396,7 @@ fun ChatScreen(
 
             // Session subtitle ribbon ("Claude Opus · Default")
             transcript?.let { tr ->
-                val modelName = tr.options.firstOrNull { it.category == OptionCategory.MODEL }?.let { opt ->
-                    (opt.kind as? OptionKind.Select)?.let { sel -> sel.choices.firstOrNull { it.id == sel.current }?.name ?: sel.current }
-                }
-                val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
-                val ribbon = listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
+                val ribbon = ribbonLine.orEmpty()
                 AnimatedVisibility(
                     visible = !hideSessionRibbon,
                     enter = expandVertically() + fadeIn(),
@@ -378,30 +406,50 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (tr.answering) WorkingOrbit(size = 11.dp)
-                            Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (tr.runningActivities > 0) {
-                                Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Column {
+                            AnimatedVisibility(
+                                visible = promptMerged,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                latestPrompt?.let { prompt ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp),
+                                    ) {
+                                        PinnedPromptText(prompt, ::revealLatestPrompt, Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                                    }
+                                }
                             }
-                            if (favoriteKey != null) {
-                                IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
-                                    Icon(
-                                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
-                                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
-                                    )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (tr.answering) WorkingOrbit(size = 11.dp)
+                                Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (tr.runningActivities > 0) {
+                                    Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                if (favoriteKey != null) {
+                                    IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
+                                        Icon(
+                                            if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                            tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+
+            ChatLinkBanner(meta.link, meta.computerName.ifBlank { "this computer" }, meta.linkDiagnostic)
 
             // Live VM session preview card (zero frames fetched while collapsed)
             if (showLiveMachine && activeMachine != null) {
@@ -561,6 +609,14 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = promptVisible && !promptMerged,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                    modifier = Modifier.align(Alignment.TopCenter),
+                ) {
+                    latestPrompt?.let { prompt -> PinnedPromptCard(prompt, ::revealLatestPrompt) }
                 }
                 if (transcript != null) {
                     JumpToLatestFab(

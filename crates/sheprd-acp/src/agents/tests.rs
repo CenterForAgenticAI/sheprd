@@ -51,7 +51,7 @@ fn a_missing_agent_is_named_by_its_last_candidate() {
 #[test]
 fn kimi_uses_its_own_acp_server() {
     assert_eq!(
-        launch(Agent::Kimi, None, false),
+        launch(Agent::Kimi, None, false, None),
         Launch::Acp("kimi".into(), vec!["acp".into()])
     );
 }
