@@ -24,6 +24,11 @@ fn a_reply_offers_up_to_three_suggestions_main_first() {
     );
     assert_eq!(steps("```\n::next Commit\n```\n::next Run it"), ["Run it"]);
     assert!(steps("Nothing to suggest.").is_empty());
+    // A fence opened beside a bubble's effect name holds code too.
+    assert_eq!(
+        steps(":::slam ```text\n::next Example\n```\n:::\n::next Commit"),
+        ["Commit"]
+    );
 }
 
 #[test]

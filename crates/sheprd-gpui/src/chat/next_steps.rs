@@ -5,6 +5,7 @@
 use super::rich::Fence;
 use sheprd_chat_protocol::{
     Author, EntryId, EntryKind, Status, Transcript,
+    directive::{self, Directive},
     next_step::{collect, next_line},
 };
 
@@ -34,6 +35,13 @@ pub(crate) fn steps(text: &str) -> Vec<String> {
                 fence = Fence::open(line);
                 if fence.is_some() {
                     return None;
+                }
+                // Text beside a bubble's effect name may open a code fence;
+                // the opening line itself is still prose.
+                if let Some(Directive::Bubble(opening)) = directive::line(line)
+                    && !opening.closed
+                {
+                    fence = Fence::open(opening.text);
                 }
             }
         }
