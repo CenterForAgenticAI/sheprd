@@ -591,6 +591,9 @@ pub(crate) struct Chats {
     pub(crate) brief: Option<super::brief::Brief>,
     /// Whether the app's local disk transcript cache is active.
     cache_enabled: bool,
+    /// New chats start with their right-hand pane closed (`[chat]
+    /// rail_starts_open = false`).
+    rail_starts_closed: bool,
     /// Snapshots queued for the disk cache when panes are rested.
     pending_cache_writes: Vec<(Target, super::cache::CachedTranscript)>,
     /// Per-route pacing for background remote dials.

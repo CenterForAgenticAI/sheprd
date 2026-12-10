@@ -639,6 +639,10 @@ message_effects = true
 # Command line: sheprd config set chat.max_width 0
 # max_width = 800
 #
+# Open the right-hand pane beside each new chat when it has something to show.
+# false keeps it closed until you click the panel button in the chat's header.
+# rail_starts_open = true
+#
 # Scroll smoothly to a streaming reply's new text, rather than jumping to it
 # as each chunk lands. Settings > General edits this while ACP chats are on.
 # glide = false
