@@ -144,6 +144,8 @@ impl SheprdWindow {
         let monitors = self.running_monitor_counts();
         self.chats
             .set_cache_enabled(super::cache::TranscriptCache::is_enabled(cx));
+        self.chats
+            .set_rail_starts_closed(!self.config.chat.rail_starts_open);
         let mut changed = self.chats.reconcile_prioritized(
             targets,
             &resting_known,

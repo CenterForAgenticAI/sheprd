@@ -551,6 +551,32 @@ final class RemoteClient: Sendable {
         try await send("PUT", "/api/v2/shortcuts", body: shortcuts, bearer: bearer)
     }
 
+    // MARK: Vault
+
+    /// Pending secret requests there, as the daemon parsed them. A computer
+    /// too old for the vault answers 404.
+    func vaultRequests(bearer: String) async throws -> [VaultRequest] {
+        let answer: VaultRequestsResponse = try await send("GET", "/api/v2/vault/requests", bearer: bearer)
+        return answer.requests
+    }
+
+    /// Sends values; one receipt per item, in order, never a value.
+    func vaultDeliver(_ request: VaultDeliverRequest, bearer: String) async throws -> [VaultDeliverReceipt] {
+        let answer: VaultDeliverResponse = try await send("POST", "/api/v2/vault/deliver", body: request, bearer: bearer)
+        return answer.receipts
+    }
+
+    func vaultRemove(_ request: VaultRemoveRequest, bearer: String) async throws -> [VaultRemoveReceipt] {
+        let answer: VaultRemoveResponse = try await send("POST", "/api/v2/vault/remove", body: request, bearer: bearer)
+        return answer.receipts
+    }
+
+    /// What the computer holds from this phone.
+    func vaultHeld(bearer: String) async throws -> [VaultHeld] {
+        let answer: VaultHeldResponse = try await send("GET", "/api/v2/vault/held", bearer: bearer)
+        return answer.held
+    }
+
     // MARK: Terminals
 
     /// Keys in Herdr's syntax (`TermInput`), at most 64.

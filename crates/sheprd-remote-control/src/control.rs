@@ -33,6 +33,7 @@ pub mod sharing;
 pub mod shortcuts;
 pub mod tags;
 pub mod usage;
+pub mod vault;
 pub mod voice;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -96,6 +97,7 @@ fn response_timeout(request: &Request) -> Duration {
         // Opening an install link may wait for a relay to start listening.
         Request::InstallLink { .. }
         | Request::ShareCreate { .. }
+        | Request::ShareRelayInfo { .. }
         | Request::SharePreview {
             source: Some(_), ..
         } => SHARE_TIMEOUT,
@@ -468,6 +470,8 @@ pub enum Request {
     SharePreview {
         pane: String,
         #[serde(default)]
+        mode: sharing::ShareMode,
+        #[serde(default)]
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
@@ -486,6 +490,8 @@ pub enum Request {
     ShareCreate {
         pane: String,
         #[serde(default)]
+        mode: sharing::ShareMode,
+        #[serde(default)]
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
@@ -501,6 +507,12 @@ pub enum Request {
         endpoint: Option<sheprd_chat_protocol::EndpointId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<sharing::ShareSource>,
+    },
+    /// Queries a configured HTTPS relay's `/v1/info` capabilities for sharing
+    /// (such as its static snapshot maximum duration).
+    ShareRelayInfo {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<String>,
     },
     /// Revokes one grant on `share`, or stops the whole share when `grant` is
     /// omitted.
@@ -613,6 +625,10 @@ pub enum Response {
     },
     SharePreview(sharing::SharePreview),
     ShareCreated(sharing::ShareCreated),
+    ShareRelayInfo {
+        relay: String,
+        static_share_max_secs: Option<u32>,
+    },
     DisplayFrameAsks {
         asks: Vec<displays::DisplayFrameAsk>,
     },
@@ -745,6 +761,10 @@ pub struct RelayStatus {
     /// one shared with it. An older daemon leaves it out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub token: bool,
+    /// Longest lifetime (seconds) this relay holds static snapshots, when
+    /// known from `/v1/info`; absent on older daemons or relays without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_share_max_secs: Option<u32>,
 }
 
 impl From<RelayState> for RelayStatus {
@@ -753,6 +773,7 @@ impl From<RelayState> for RelayStatus {
             label: crate::relay_label::RelayLabel::default(),
             state,
             token: false,
+            static_share_max_secs: None,
         }
     }
 }

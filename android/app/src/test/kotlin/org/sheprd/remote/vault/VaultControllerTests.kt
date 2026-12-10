@@ -17,55 +17,6 @@ import org.sheprd.vault.VaultProblem
 import javax.crypto.Cipher
 
 class VaultControllerTests {
-    private class FakeKeys : VaultKeys {
-        var keyState = VaultKeyState.ABSENT
-        var key: ByteArray? = null
-        var prompts = 0
-        var gate: CompletableDeferred<Unit>? = null
-        var failure: VaultAccessException? = null
-
-        override fun state() = keyState
-
-        override suspend fun create(authorizer: VaultAuthorizer) {
-            prompt()
-            key = ByteArray(32) { it.toByte() }
-            keyState = VaultKeyState.PRESENT
-        }
-
-        override suspend fun <T> withKey(authorizer: VaultAuthorizer, purpose: VaultPurpose, block: (VaultKey) -> T): T {
-            prompt()
-            return VaultKey(requireNotNull(key)).use(block)
-        }
-
-        override fun reset() {
-            key = null
-            keyState = VaultKeyState.ABSENT
-        }
-
-        private suspend fun prompt() {
-            prompts++
-            gate?.await()
-            failure?.let { throw it }
-        }
-    }
-
-    private class FakeStorage(var file: VaultFile? = null) : VaultStorage {
-        var loads = 0
-
-        override fun load(): VaultFile? {
-            loads++
-            return file
-        }
-
-        override fun save(file: VaultFile) {
-            this.file = file
-        }
-
-        override fun delete() {
-            file = null
-        }
-    }
-
     private val noPrompt = VaultAuthorizer { cipher: Cipher, _ -> cipher }
     private val test = TestScope(StandardTestDispatcher())
     private val keys = FakeKeys()

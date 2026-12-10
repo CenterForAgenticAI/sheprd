@@ -5,6 +5,7 @@
 
 use super::PreviewState;
 use crate::{
+    SheprdWindow,
     chat::{self, Route, Surface},
     teleport::Host,
 };
@@ -14,7 +15,7 @@ use sheprd_remote_control::control::{
     ErrorCode,
     sharing::{HostRequest, HostResponse, ShareAttach, ShareSource, ShareSummary, ShareTransport},
 };
-use std::{sync::atomic::AtomicBool, time::Duration};
+use std::{collections::BTreeMap, sync::atomic::AtomicBool, time::Duration};
 
 /// Maximum JSON answer read from `sheprd-remote-control share` on a host.
 const OUTPUT: u64 = 256 * 1024;
@@ -180,11 +181,69 @@ impl RemoteTarget {
     }
 }
 
+impl SheprdWindow {
+    pub(super) fn remote_share_target(&self, target: &chat::Target) -> Option<RemoteTarget> {
+        if target.is_local() {
+            return None;
+        }
+        let endpoint = match &target.surface {
+            Surface::RemoteCore {
+                host: crate::core_terminals::Host::Remote(scope),
+                ..
+            } => self
+                .endpoints
+                .iter()
+                .find(|endpoint| endpoint.id == scope.as_str()),
+            _ => match &target.route {
+                Route::Remote(connect) => self
+                    .endpoints
+                    .iter()
+                    .find(|endpoint| endpoint.connection.target == *connect),
+                Route::Ssh(ssh_target) => self
+                    .endpoints
+                    .get(self.selected_endpoint)
+                    .filter(|endpoint| {
+                        matches!(
+                            &endpoint.connection.target,
+                            ConnectTarget::Ssh { target, .. } if target == ssh_target
+                        )
+                    })
+                    .or_else(|| {
+                        self.endpoints.iter().find(|endpoint| {
+                            matches!(
+                                &endpoint.connection.target,
+                                ConnectTarget::Ssh { target, .. } if target == ssh_target
+                            )
+                        })
+                    }),
+                Route::Local => return None,
+            },
+        };
+        let host_name = endpoint
+            .map(|endpoint| endpoint.label.clone())
+            .or_else(|| target.route.remote_name().map(str::to_owned))
+            .unwrap_or_else(|| "remote".to_owned());
+        let connect = match &target.route {
+            Route::Remote(connect) => connect.clone(),
+            Route::Ssh(ssh_target) => endpoint
+                .map(|endpoint| endpoint.connection.target.clone())
+                .filter(|connect| matches!(connect, ConnectTarget::Ssh { .. }))
+                .unwrap_or_else(|| ConnectTarget::Ssh {
+                    target: ssh_target.clone(),
+                    session: String::new(),
+                }),
+            Route::Local => return None,
+        };
+        Some(RemoteTarget::from_chat(target, host_name, connect))
+    }
+}
+
 /// Outcome of probing the remote host for Option 2 delegation.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Delegation {
     UseHost {
         relays: Vec<String>,
+        relay_static_max: BTreeMap<String, u32>,
         active: Vec<ShareSummary>,
         preview: PreviewState,
     },
@@ -196,6 +255,7 @@ pub(crate) enum Delegation {
 pub(crate) fn decide(answer: Result<Option<HostResponse>, Error>) -> Delegation {
     let Ok(Some(HostResponse::Probe {
         relays,
+        relay_static_max,
         active,
         preview,
         preview_error,
@@ -217,6 +277,7 @@ pub(crate) fn decide(answer: Result<Option<HostResponse>, Error>) -> Delegation 
     };
     Delegation::UseHost {
         relays,
+        relay_static_max,
         active,
         preview,
     }
@@ -278,6 +339,7 @@ mod tests {
         };
         let decision = decide(Ok(Some(HostResponse::Probe {
             relays: vec!["https://relay.example.test".into()],
+            relay_static_max: BTreeMap::from([("https://relay.example.test".into(), 3600)]),
             active: Vec::new(),
             preview: Some(preview.clone()),
             preview_error: None,
@@ -286,6 +348,7 @@ mod tests {
             decision,
             Delegation::UseHost {
                 relays: vec!["https://relay.example.test".into()],
+                relay_static_max: BTreeMap::from([("https://relay.example.test".into(), 3600)]),
                 active: Vec::new(),
                 preview: PreviewState::Ready(preview),
             }
@@ -299,6 +362,7 @@ mod tests {
         assert_eq!(
             decide(Ok(Some(HostResponse::Probe {
                 relays: Vec::new(),
+                relay_static_max: BTreeMap::new(),
                 active: Vec::new(),
                 preview: Some(SharePreview {
                     entries: Vec::new(),
@@ -313,6 +377,7 @@ mod tests {
         assert_eq!(
             decide(Ok(Some(HostResponse::Probe {
                 relays: vec!["https://relay.example.test".into()],
+                relay_static_max: BTreeMap::new(),
                 active: Vec::new(),
                 preview: None,
                 preview_error: Some(HostError {

@@ -66,8 +66,8 @@ struct AccountAvatar: View {
     }
 }
 
-/// The avatar's dot: green when every computer is connected, gray while
-/// one connects, and orange with an exclamation mark when one needs a
+/// The avatar's dot: green when the computers within reach are connected,
+/// gray while one connects or when none is reachable, and orange with an exclamation mark when one needs a
 /// look, so the one that asks for something is not told by color alone.
 private struct AccountDot: View {
     var link: AccountLink
@@ -92,7 +92,7 @@ private struct AccountDot: View {
     private var color: Color {
         switch link {
         case .connected: Tokens.Status.idle
-        case .connecting: Tokens.Status.unknown
+        case .connecting, .offline: Tokens.Status.unknown
         case .attention: Tokens.Tone.held
         }
     }
@@ -178,18 +178,32 @@ struct QuickTile: View {
     }
 }
 
-/// New Workspace as a round glass button under the thumb, at the trailing
-/// end above a phone's tab bar.
-struct NewWorkspaceButton: View {
+/// New Workspace in the bar above a phone's tabs (`tabViewBottomAccessory`):
+/// its label across the bar, or only + while the tabs are minimized beside
+/// it after scrolling down.
+struct NewWorkspaceAccessory: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
 
     var body: some View {
-        Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
-            .labelStyle(.iconOnly)
-            .font(.title2.weight(.semibold))
-            .foregroundStyle(.white)
-            .frame(width: 56, height: 56)
-            .glassEffect(.regular.tint(.accentColor).interactive(), in: .circle)
-            .disabled(!model.hasComputers)
+        Button {
+            model.creating = .workspace(device: nil)
+        } label: {
+            Group {
+                if placement == .inline {
+                    Image(systemName: "plus")
+                } else {
+                    Label("New Workspace", systemImage: "plus").labelStyle(.titleAndIcon)
+                }
+            }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.accentColor)
+        .disabled(!model.hasComputers)
+        .accessibilityLabel("New Workspace")
+        .accessibilityIdentifier("newWorkspace")
     }
 }

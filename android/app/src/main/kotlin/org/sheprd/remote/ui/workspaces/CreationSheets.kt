@@ -174,6 +174,8 @@ fun NewWorkspaceSheet(
     fleet: FleetController,
     initialDevice: String? = null,
     initialFolder: String? = null,
+    /** Where the person stands, so the workspace opens by itself only if they stay. */
+    origin: String = "",
     onDismiss: () -> Unit,
     onCreated: (PaneKey?) -> Unit,
 ) {
@@ -264,7 +266,8 @@ fun NewWorkspaceSheet(
                 prompt = prompt.trim(),
                 title = trimmed.takeIf { !worktree && it.isNotEmpty() },
             )
-            fleet.createWorkspace(device, request).onSuccess { pane ->
+            // Kept only once the workspace exists.
+            val remember = {
                 val home = fleet.state.value.machines.firstOrNull { it.computer.device == device }?.home
                 fleet.rememberWorkspace(
                     RecentWorkspace.Made(
@@ -279,6 +282,22 @@ fun NewWorkspaceSheet(
                         ),
                     ),
                 )
+            }
+            // The form closes once the computer accepts it; a toast follows
+            // each step and the workspace opens when it is made.
+            val background = fleet.startCreation(device, request, origin, onMade = remember)
+            if (background.getOrNull() == true) {
+                onDismiss()
+                return@launch
+            }
+            background.exceptionOrNull()?.let {
+                error = it.message ?: "Could not create workspace"
+                busy = false
+                return@launch
+            }
+            // An older computer: wait for it here, as before.
+            fleet.createWorkspace(device, request).onSuccess { pane ->
+                remember()
                 onCreated(pane)
                 onDismiss()
             }.onFailure {

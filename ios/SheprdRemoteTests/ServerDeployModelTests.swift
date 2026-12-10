@@ -5,12 +5,13 @@ import XCTest
 
 @MainActor
 final class ServerDeployModelTests: XCTestCase {
-    func testDeploySetsPendingStateSynchronouslyAndCancelClearsIt() {
+    func testDeploySetsPendingStateSynchronouslyAndCancelClearsIt() async {
         UserDefaults.standard.set(true, forKey: "demoServerDeploy")
         defer { UserDefaults.standard.removeObject(forKey: "demoServerDeploy") }
 
         let model = ServerDeployModel()
         let appModel = AppModel()
+        await model.loadSavedTokenAndCatalog()
 
         XCTAssertNil(model.activeStep)
         XCTAssertFalse(model.isDeploying)
@@ -34,11 +35,12 @@ final class ServerDeployModelTests: XCTestCase {
         XCTAssertFalse(model.hasWorkspaceEntry)
     }
 
-    func testDeployingServerAppearsInWorkspacesImmediatelyAndClearsOnCancel() {
+    func testDeployingServerAppearsInWorkspacesImmediatelyAndClearsOnCancel() async {
         UserDefaults.standard.set(true, forKey: "demoServerDeploy")
         defer { UserDefaults.standard.removeObject(forKey: "demoServerDeploy") }
 
         let appModel = AppModel()
+        await appModel.serverDeploy.loadSavedTokenAndCatalog()
         appModel.serverDeploy.serverName = "sheprd-nyc3-test"
         appModel.serverDeploy.region = "nyc3"
         appModel.serverDeploy.selectedSizeSlug = "c-8"
@@ -76,6 +78,91 @@ final class ServerDeployModelTests: XCTestCase {
         appModel.serverDeploy.cancelDeploy()
         let afterCancel = WorkspacesListState.build(model: appModel)
         XCTAssertFalse(afterCancel.sections.contains { if case .deploying = $0.kind { true } else { false } })
+    }
+
+    func testDeployNeedsASavedAccount() {
+        let model = ServerDeployModel()
+        model.token = "dop_v1_typed_but_not_saved"
+        XCTAssertFalse(model.canDeploy)
+        model.deploy(into: AppModel())
+        XCTAssertFalse(model.isDeploying, "A typed token must be saved before deploying")
+    }
+
+    func testPriceIsApproximateUntilTheCatalogLoads() async {
+        let model = ServerDeployModel()
+        let fast = ServerPreset.fast.fallbackSize
+        XCTAssertEqual(model.price(of: fast), "~$168/mo")
+
+        UserDefaults.standard.set(true, forKey: "demoServerDeploy")
+        defer { UserDefaults.standard.removeObject(forKey: "demoServerDeploy") }
+        await model.loadSavedTokenAndCatalog()
+        XCTAssertEqual(model.price(of: fast), "$168/mo")
+        XCTAssertEqual(model.price(of: ServerPreset.max.fallbackSize), "$1,260/mo")
+    }
+
+    func testSignInShowsAtOnceAndCancelEndsIt() async {
+        UserDefaults.standard.set(true, forKey: "demoServerDeploy")
+        UserDefaults.standard.set("signedOut", forKey: "demoServerDeployState")
+        defer {
+            UserDefaults.standard.removeObject(forKey: "demoServerDeploy")
+            UserDefaults.standard.removeObject(forKey: "demoServerDeployState")
+        }
+        let model = ServerDeployModel()
+        await model.loadSavedTokenAndCatalog()
+        XCTAssertFalse(model.tokenSaved)
+
+        await model.signInWithDigitalOcean()
+        XCTAssertTrue(model.signingIn)
+        XCTAssertFalse(model.canDeploy)
+
+        model.cancelSignIn()
+        XCTAssertFalse(model.signingIn)
+        XCTAssertFalse(model.tokenSaved)
+    }
+
+    func testRejectedTokenShowsItsErrorAndAcceptedOneSaves() async {
+        UserDefaults.standard.set(true, forKey: "demoServerDeploy")
+        UserDefaults.standard.set("signedOut", forKey: "demoServerDeployState")
+        defer {
+            UserDefaults.standard.removeObject(forKey: "demoServerDeploy")
+            UserDefaults.standard.removeObject(forKey: "demoServerDeployState")
+        }
+        let model = ServerDeployModel()
+        model.token = "dop_v1_wrong"
+        await model.saveTokenAndRefresh()
+        XCTAssertFalse(model.tokenSaved)
+        XCTAssertEqual(model.accountErrorMessage, DigitalOceanClient.Failure.unauthorized.localizedDescription)
+
+        model.token = "demo"
+        await model.saveTokenAndRefresh()
+        XCTAssertTrue(model.tokenSaved)
+        XCTAssertNil(model.accountErrorMessage)
+    }
+
+    func testDemoDestroyAndRefreshStayOffline() async throws {
+        UserDefaults.standard.set(true, forKey: "demoServerDeploy")
+        defer { UserDefaults.standard.removeObject(forKey: "demoServerDeploy") }
+        let model = ServerDeployModel()
+        await model.loadSavedTokenAndCatalog()
+        let sample = try XCTUnwrap(model.catalog.droplets.first)
+
+        await model.refreshCatalog()
+        XCTAssertFalse(model.loadingCatalog)
+        XCTAssertNil(model.accountErrorMessage)
+
+        await model.destroyDroplet(sample)
+        XCTAssertTrue(model.catalog.droplets.isEmpty, "The sample row goes away without asking DigitalOcean")
+        XCTAssertNil(model.deployErrorMessage)
+        XCTAssertTrue(model.destroyingIDs.isEmpty)
+    }
+
+    func testSizePageListsPresetsThenTiers() {
+        let sizes = DropletSizing.sizes(in: "nyc3", from: ServerDeployDemo.catalog.sizes)
+        let sections = ServerDeploySizePage.sections(sizes)
+        // Suggested first, then each tier in the order its smallest size appears.
+        XCTAssertEqual(sections.map(\.title), ["Suggested", "Basic", "General Purpose", "Memory-Optimized"])
+        XCTAssertEqual(sections.first?.sizes.map(\.slug), ServerPreset.allCases.map(\.slug))
+        XCTAssertTrue(ServerDeploySizePage.sections(DropletSizing.search(sizes, query: "zzz")).isEmpty)
     }
 
     func testNewlyDeployedCloudServerAppearsInWorkspacesEvenWithNoWorkspacesYet() throws {

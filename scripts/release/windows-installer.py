@@ -291,12 +291,20 @@ def smoke(installer, signed=False):
         env = {**os.environ, "HERDR_AUTOMATE_HOME": str(Path(temp).resolve() / "automate")}
         # Uninstall even when a check fails, so the user PATH and the
         # uninstall entry never point into the deleted scratch directory.
+        cores = []
         try:
             check_installation(app, installer if signed else None)
             daemon = start_automate(app, env)
             legacy_launcher = app / "herdr-gpui-launcher.exe"
             enable_startup(legacy_launcher)
+            cores = start_core(app, env)
+            check_terminal_answers(app, env, start_terminal(app, env, "before-update"))
             check_update_relaunches(installer, app, env)
+            check_core_kept(app, cores)
+            # The terminal the core held through the update still runs, and
+            # the core moved aside still starts new ones.
+            check_terminal_answers(app, env, "before-update")
+            check_terminal_answers(app, env, start_terminal(app, env, "after-update"))
             check_automate_restarted(app, daemon)
             check_startup_preserved(legacy_launcher)
         finally:
@@ -304,7 +312,11 @@ def smoke(installer, signed=False):
             # without Herdr 1 installed. Setup and the uninstaller never stop
             # a core, whose terminals outlive the app; this scratch install's
             # cores are the test's own, so it ends them before uninstalling.
+            subprocess.run([str(app / "herdr-core.exe"), "server", "stop"], capture_output=True,
+                           timeout=120, env=env)
             stop_processes_at(app / "herdr-core.exe")
+            for pid in cores:
+                subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True, timeout=60)
             # With the daemon still running, so the uninstaller has to stop it.
             try:
                 uninstall(app, env)
@@ -397,6 +409,59 @@ def check_automate_restarted(app, before):
         time.sleep(1)
 
 
+def start_core(app, env):
+    """Start the installed herdr-core as the app does, and return the ids of
+    its processes: an update must succeed around it (#1308)."""
+    core = app / "herdr-core.exe"
+    subprocess.run([str(core), "server", "start", "--json"], stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, check=True, timeout=120, env=env)
+    if not (running := processes_at(core)):
+        raise ValueError("herdr-core server start left no core running from the installation")
+    return running
+
+
+def check_core_kept(app, before):
+    """Setup moved the running core aside rather than ending it or aborting,
+    and installed the new copy in its place."""
+    still = [pid for pid in before if pid in all_process_ids()]
+    if still != before:
+        raise ValueError(f"The update ended the running herdr-core: {before}, now {still}")
+    if not (app / "herdr-core.exe").is_file() or not list(app.glob("herdr-core-*.old")):
+        raise ValueError("Setup did not move the running herdr-core.exe aside and install a new one")
+
+
+def start_terminal(app, env, name):
+    """Start a cmd.exe terminal in the running core, and return its name."""
+    subprocess.run([str(app / "herdr-core.exe"), "run", "--bg", "--no-parent", "--name", name,
+                    "--json", "cmd.exe", "/Q", "/K"], capture_output=True, check=True,
+                   timeout=120, env=env)
+    return name
+
+
+def check_terminal_answers(app, env, name):
+    """Type a command into the terminal and require its output on screen.
+    The typed line holds the marker in two halves, so only the echo joins them."""
+    core = str(app / "herdr-core.exe")
+    head, tail = "answered", f"-{name}-{time.monotonic_ns()}"
+    marker = head + tail
+    # Two lines: cmd.exe expands %A% when it reads a line, before its sets run.
+    for line in (f"set A={head}& set B={tail}", "echo %A%%B%"):
+        subprocess.run([core, "send", name, line], capture_output=True, check=True, timeout=120, env=env)
+    deadline = time.monotonic() + 60
+    while marker not in (screen := subprocess.run([core, "read", name], capture_output=True, text=True,
+                                                  timeout=120, env=env).stdout):
+        if time.monotonic() > deadline:
+            raise ValueError(f"herdr-core terminal {name} did not answer:\n{screen}")
+        time.sleep(1)
+
+
+def all_process_ids():
+    output = subprocess.run(["powershell", "-NoProfile", "-Command",
+                             "Get-CimInstance Win32_Process | ForEach-Object ProcessId"],
+                            capture_output=True, text=True, check=True, timeout=60).stdout
+    return {int(line) for line in output.split()}
+
+
 def check_update_relaunches(installer, app, env):
     """Run Setup over the installation as the app's in-app update does
     (sheprd-updater/src/windows.rs), and require it to start the app again."""
@@ -404,7 +469,7 @@ def check_update_relaunches(installer, app, env):
     if processes_at(gui):
         raise ValueError("A silent install started the app without /RELAUNCH=1")
     subprocess.run([str(installer), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
-                    "/CLOSEAPPLICATIONS", "/RELAUNCH=1", f"/DIR={app}",
+                    "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS", "/RELAUNCH=1", f"/DIR={app}",
                     f"/LOG={app.parent / 'update.log'}"], check=True, timeout=600, env=env)
     try:
         deadline = time.monotonic() + 60

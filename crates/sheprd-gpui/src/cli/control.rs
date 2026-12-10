@@ -36,7 +36,7 @@ pub use crate::control::{
 pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
-pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatRailCommand};
+pub use chat::{BriefSource, ChatCommand, ChatPrCommand, ChatRailCommand, ChatRailRun};
 pub use demo::DemoCommand;
 #[cfg(test)]
 pub use demo::DemoResetOverrides;

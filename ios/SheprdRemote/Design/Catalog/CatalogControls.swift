@@ -63,6 +63,10 @@ struct CatalogControls: View {
             }
             CatalogSection(title: "Next step", note: "Tap to send, ✕ to dismiss, long press to edit.") {
                 NextStepPill(text: "Run the full test suite", send: {}, edit: {}, dismiss: {})
+                NextStepCard(
+                    texts: ["Commit and open a PR", "Run it 50 times to confirm", "Apply the fix to iOS too"],
+                    send: { _ in }, edit: { _ in }, dismiss: {}
+                )
             }
             CatalogAccount()
         }
@@ -75,7 +79,7 @@ private struct CatalogAccount: View {
     @State private var speaks = true
 
     var body: some View {
-        CatalogSection(title: "Account", note: "The avatar ends each phone tab's bar: GitHub's mark while loading, the picture, the initial when it fails, a portrait with no GitHub. Its dot: connected, connecting, needs a look.") {
+        CatalogSection(title: "Account", note: "New Workspace sits in the bar above a phone's tabs. The avatar ends each phone tab's bar: GitHub's mark while loading, the picture, the initial when it fails, a portrait with no GitHub. Its dot: connected, connecting, needs a look.") {
             HStack(spacing: Tokens.Space.xl) {
                 AccountAvatar(face: .unnamed, link: .connected, size: 36)
                 AccountAvatar(face: .of(own: .signedIn(login: "octocat", access: .unknown), leases: [], lendings: []), link: .connected, size: 36)
@@ -92,10 +96,10 @@ private struct CatalogAccount: View {
                     QuickTile(title: "Reconnect", value: "2 of 2 online", symbol: "arrow.clockwise", busy: true) {}
                 }
             }
-            HStack {
-                Spacer()
-                NewWorkspaceButton()
-            }
+            // The tab bar's accessory, as it draws over the tabs.
+            NewWorkspaceAccessory()
+                .frame(height: Tokens.Size.tapTargetIOS)
+                .glassEffect(.regular, in: .capsule)
         }
     }
 }

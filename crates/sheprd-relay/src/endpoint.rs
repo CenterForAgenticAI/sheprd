@@ -324,6 +324,10 @@ pub struct Info {
     /// This relay serves the same-origin v0 browser guest.
     #[serde(default)]
     pub share_viewer: bool,
+    /// Longest lifetime (in seconds) this relay holds encrypted static session
+    /// snapshots, when enabled (`None` when disabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_share_max_secs: Option<u32>,
     /// Whether listeners must present the operator's token. Dialers never
     /// need one.
     pub listen_token: bool,
