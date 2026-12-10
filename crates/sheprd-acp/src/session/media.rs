@@ -591,6 +591,7 @@ impl<R: FnMut(Update)> Session<R> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use base64::Engine as _;
