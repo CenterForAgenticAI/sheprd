@@ -1,7 +1,7 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Session C: the chat's name, cards for the context, the mode, effort,
+/// Session C: the chat's name, cards for the context, the mode, thinking,
 /// the session's other settings, and auto-accept, then closing the chat.
 struct SessionSheet: View {
     @Environment(AppModel.self) private var model
@@ -16,7 +16,6 @@ struct SessionSheet: View {
     /// The chat's pane is gone; the chat screen leaves with the sheet.
     let onClosed: () -> Void
     @State private var problem: String?
-    @State private var effort: Double?
     @State private var confirmingClose = false
     @State private var closing = false
     /// The name being typed; `nil` until the field is edited.
@@ -46,13 +45,10 @@ struct SessionSheet: View {
                             // A prompt this phone sent starts a turn before its echo arrives.
                             agentTiles(harnesses, idle: !transcript.answering && store.outgoing.isEmpty)
                         }
-                        if let modes = transcript.modes, !modes.available.isEmpty { modeTiles(modes) }
-                        if let option = transcript.options.first(where: { $0.category == .thoughtLevel }),
-                           case let .select(choices, current) = option.kind, choices.count > 1 {
-                            effortCard(option, choices: choices, current: current)
-                        }
-                        let others = transcript.options.filter { $0.category != .thoughtLevel }
-                        if !others.isEmpty { optionsCard(others) }
+                        let settings = SessionSettings(transcript)
+                        if let mode = settings.mode { choiceCard(mode) }
+                        if let thinking = settings.thinking { choiceCard(thinking) }
+                        if !settings.others.isEmpty { optionsCard(settings.others) }
                         autoAcceptCard(transcript)
                         closeButton(transcript)
                         if let problem { Text(problem).font(.footnote).foregroundStyle(.red) }
@@ -217,63 +213,10 @@ struct SessionSheet: View {
         }
     }
 
-    private func modeTiles(_ modes: Modes) -> some View {
+    private func choiceCard(_ setting: SessionSettings.Picker) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Mode").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                ForEach(modes.available, id: \.id) { mode in
-                    let selected = mode.id == modes.current
-                    Button {
-                        send(.setMode(mode.id))
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(mode.name).font(.subheadline.weight(.semibold))
-                            if let description = mode.description {
-                                Text(description).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                                    .multilineTextAlignment(.leading)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-                        .padding(12)
-                        .background(selected ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(.fill.quinary), in: .rect(cornerRadius: 14))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(.clear), lineWidth: 1.5)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .haptic(.selection, trigger: modes.current)
-                }
-            }
-        }
-        .card()
-    }
-
-    private func effortCard(_ option: ConfigOption, choices: [Choice], current: String) -> some View {
-        let index = Double(choices.firstIndex { $0.id == current } ?? 0)
-        let shown = Int((effort ?? index).rounded())
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(option.name).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Text(choices[min(max(shown, 0), choices.count - 1)].name).font(.subheadline.weight(.semibold))
-            }
-            Slider(
-                value: Binding(get: { effort ?? index }, set: { effort = $0 }),
-                in: 0...Double(choices.count - 1),
-                step: 1
-            ) { editing in
-                guard !editing, let effort else { return }
-                let choice = choices[min(max(Int(effort.rounded()), 0), choices.count - 1)]
-                self.effort = nil
-                if choice.id != current { send(.setOption(id: option.id, value: .choice(choice.id))) }
-            }
-            .accessibilityLabel(option.name)
-            HStack {
-                Text(choices.first?.name ?? "").font(.caption2).foregroundStyle(.tertiary)
-                Spacer()
-                Text(choices.last?.name ?? "").font(.caption2).foregroundStyle(.tertiary)
-            }
+            Text(setting.name).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            SessionChoicePicker(setting: setting) { send(setting.command($0)) }
         }
         .card()
     }

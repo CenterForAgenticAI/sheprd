@@ -187,6 +187,7 @@ dependencies {
     implementation(libs.zxing.core)
 
     implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
     implementation(libs.firebase.messaging)
     implementation(libs.androidx.profileinstaller)
     implementation(libs.okhttp)

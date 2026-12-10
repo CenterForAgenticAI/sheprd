@@ -11,7 +11,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,19 +29,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Terminal
@@ -52,18 +45,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,11 +86,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.sheprd.model.AgentActivityKind
+import org.sheprd.github.GitHubPullSummary
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatItem
 import org.sheprd.model.Home
@@ -109,7 +99,6 @@ import org.sheprd.model.NextStep
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
-import org.sheprd.model.PlanStatus
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
@@ -150,6 +139,7 @@ fun ChatScreen(
     onBack: () -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenTerm: (PaneKey, String) -> Unit,
+    onOpenPullRequest: (GitHubPullSummary) -> Unit,
 ) {
     // Scope observation strictly to this chat's metadata so unrelated workspace updates across
     // the fleet never recompose an open conversation.
@@ -739,10 +729,25 @@ fun ChatScreen(
     }
 
     if (showActivityPanel && transcript != null) {
-        AgentActivityPanelSheet(
+        val pullRequests by remember(fleet) {
+            fleet.state.map { it.pullRequests }.distinctUntilChanged()
+        }.collectAsState(initial = fleet.state.value.pullRequests)
+        AgentActivitySheet(
             transcript = transcript,
+            pullRequests = pullRequests,
             onDismiss = { showActivityPanel = false },
-            onStopActivity = { callId -> scope.launch { fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)) } },
+            onOpenPullRequest = { pull ->
+                showActivityPanel = false
+                onOpenPullRequest(pull)
+            },
+            // Awaited in the chat's scope, so a failure still shows once the sheet is closed.
+            onStopActivity = { callId ->
+                scope.async {
+                    fleet.stopActivity(key, callId).also { error ->
+                        if (error != null && !showActivityPanel) sendError = error
+                    }
+                }.await()
+            },
         )
     }
 
@@ -809,73 +814,6 @@ private fun ToolStepsCard(tools: List<Tool>) {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AgentActivityPanelSheet(
-    transcript: Transcript,
-    onDismiss: () -> Unit,
-    onStopActivity: (String) -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { Text("Agent Activity", style = MaterialTheme.typography.titleLarge) }
-
-            val subagents = transcript.activityGroup(AgentActivityKind.SUBAGENT)
-            if (!subagents.isEmpty) {
-                item { Text("Sub-agents", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(subagents.running + subagents.ended, key = { it.callId }) { act ->
-                    ListItem(
-                        headlineContent = { Text(act.label) },
-                        supportingContent = { Text(act.detail ?: act.state.wire) },
-                        trailingContent = {
-                            if (act.isRunning && act.stoppable) {
-                                TextButton(onClick = { onStopActivity(act.callId) }) { Text("Stop") }
-                            }
-                        },
-                    )
-                }
-            }
-
-            if (transcript.plan.isNotEmpty()) {
-                item { Text("Plan", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(transcript.plan) { step ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            if (step.status == PlanStatus.COMPLETED) Icons.Default.CheckCircle else Icons.Default.Schedule,
-                            contentDescription = null,
-                            tint = if (step.status == PlanStatus.COMPLETED) SheprdColors.StatusDone else SheprdColors.StatusWorking,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(step.content, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-
-            val changed = transcript.changedFiles
-            if (changed.isNotEmpty()) {
-                item { Text("Changed Files (${changed.size})", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(changed, key = { it.path }) { f ->
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(f.path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
-                    }
-                }
-            }
-
-            if (transcript.pullRequests.isNotEmpty()) {
-                item { Text("Pull Requests", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary) }
-                items(transcript.pullRequests, key = { it.url }) { pr ->
-                    Text("${pr.repo}#${pr.number}", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
