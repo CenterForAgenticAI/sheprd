@@ -18,7 +18,9 @@ import org.sheprd.remote.ui.account.accountPerson
 import org.sheprd.remote.ui.account.computerLine
 import org.sheprd.remote.ui.account.tightestAccounts
 import org.sheprd.remote.ui.account.usageLine
+import org.sheprd.remote.ui.design.AccountFace
 import org.sheprd.remote.ui.design.AccountLink
+import org.sheprd.remote.ui.design.AccountPerson
 
 class AccountModelsTests {
     private val studio = Computer(device = "studio", name = "studio", origins = emptyList(), fingerprint = Fingerprint.parse("aa".repeat(32))!!)
@@ -72,6 +74,23 @@ class AccountModelsTests {
         assertNull(accountPerson(UserSettings(githubHost = "git.example.org"), emptyList(), lease("octocat", "git.example.org"))?.photo)
         assertNull(accountPerson(UserSettings(), emptyList(), lease("../evil"))?.photo)
         assertNull(accountPerson(UserSettings(), emptyList(), lease("app[bot]"))?.photo)
+    }
+
+    @Test
+    fun `GitHub connected without a name is not the same as no connection`() {
+        assertNull(accountPerson(UserSettings(), listOf(MachineState(studio)), null))
+        assertEquals(AccountPerson(login = null), accountPerson(UserSettings(githubToken = "t"), emptyList(), null))
+        assertEquals(AccountPerson(login = null), accountPerson(UserSettings(), emptyList(), lease("")))
+    }
+
+    @Test
+    fun `the avatar shows GitHub's mark only while a picture may still come`() {
+        val pictured = AccountPerson("octocat", photo = "https://github.com/octocat.png")
+        assertEquals(AccountFace.FIGURE, AccountFace.of(null, photoFailed = false))
+        assertEquals(AccountFace.GITHUB, AccountFace.of(AccountPerson(login = null), photoFailed = false))
+        assertEquals(AccountFace.GITHUB, AccountFace.of(pictured, photoFailed = false))
+        assertEquals(AccountFace.INITIAL, AccountFace.of(pictured, photoFailed = true))
+        assertEquals(AccountFace.INITIAL, AccountFace.of(AccountPerson("octocat"), photoFailed = false))
     }
 
     @Test

@@ -274,9 +274,10 @@ internal fun SurfacesPage() {
         Toast("relay-fix is ready", ToastLead.Glyph(Icons.Rounded.CheckCircle, Tokens.Status.idle.current), actionLabel = "Open", onAction = {})
         Toast("Could not create relay-fix", ToastLead.Glyph(Icons.Rounded.Warning, Tokens.Status.blocked.current), detail = "The branch already exists", actionLabel = "Retry", onAction = {})
     }
-    CatalogSection("Account button · connected, connecting, needs a look, no account") {
+    CatalogSection("Account button · connected, connecting, needs a look, loading, no GitHub") {
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.l)) {
             AccountLink.entries.forEach { AccountButton(AccountPerson("octocat"), it, onClick = {}) }
+            AccountButton(AccountPerson(login = null), AccountLink.CONNECTED, onClick = {})
             AccountButton(null, AccountLink.CONNECTED, onClick = {})
         }
     }

@@ -51,18 +51,19 @@ private val gitHubLogin = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:_[A-Za-z0-9
 
 /**
  * Who the GitHub account in use belongs to: the one signed in on this phone, else
- * the one a computer lent, else one a computer offers to lend. Only github.com
- * serves pictures to anyone, so an account elsewhere keeps its initial.
+ * the one a computer lent, else one a computer offers to lend. Null with no GitHub
+ * connection, and without a login while a connection has not named its account.
+ * Only github.com serves pictures to anyone, so an account elsewhere has none.
  */
 internal fun accountPerson(settings: UserSettings, machines: List<MachineState>, lease: GitHubLeaseInfo?): AccountPerson? {
     val host = settings.githubHost.ifBlank { "github.com" }
-    val login = settings.githubLogin.takeIf { settings.githubToken.isNotBlank() && it.isNotBlank() }
-        ?: lease?.takeIf { it.host.equals(host, ignoreCase = true) }?.login?.takeIf { it.isNotBlank() }
-        ?: machines.firstNotNullOfOrNull { machine ->
-            machine.home?.githubHosts.orEmpty().firstOrNull { it.host.equals(host, ignoreCase = true) }?.login?.takeIf { it.isNotBlank() }
-        }
-        ?: return null
-    val pictured = host.equals("github.com", ignoreCase = true) && gitHubLogin.matches(login)
+    val signedIn = settings.githubToken.isNotBlank()
+    val lent = lease?.takeIf { it.host.equals(host, ignoreCase = true) }
+    val offered = machines.flatMap { it.home?.githubHosts.orEmpty() }.filter { it.host.equals(host, ignoreCase = true) }
+    if (!signedIn && lent == null && offered.isEmpty()) return null
+    val login = (listOf(settings.githubLogin.takeIf { signedIn }, lent?.login) + offered.map { it.login })
+        .firstOrNull { !it.isNullOrBlank() }
+    val pictured = login != null && host.equals("github.com", ignoreCase = true) && gitHubLogin.matches(login)
     return AccountPerson(login, photo = if (pictured) "https://github.com/$login.png?size=192" else null)
 }
 
