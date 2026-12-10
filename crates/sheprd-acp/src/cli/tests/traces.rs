@@ -87,6 +87,28 @@ fn traces_commands_and_their_options() {
         parse(args(&["traces", "usage", "--range", "1y"])),
         Err(Error::MissingValue("--range"))
     );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--range", "365d", "--json"])),
+        Ok(Parsed::Traces(Command::Habits {
+            range: sheprd_traces::habits::Range::Year,
+            host: None,
+            card: None,
+            json: true,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--card", "/tmp/you.png"])),
+        Ok(Parsed::Traces(Command::Habits {
+            range: sheprd_traces::habits::Range::Month,
+            host: None,
+            card: Some("/tmp/you.png".into()),
+            json: false,
+        }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "habits", "--range", "24h"])),
+        Err(Error::MissingValue("--range"))
+    );
     assert_eq!(parse(args(&["traces", "--help"])), Ok(Parsed::Help));
 }
 

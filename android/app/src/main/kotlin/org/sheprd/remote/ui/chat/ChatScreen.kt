@@ -103,7 +103,6 @@ import org.sheprd.model.PaneKey
 import org.sheprd.model.ScreenEffect
 import org.sheprd.model.SharedFileLink
 import org.sheprd.model.TerminalItem
-import org.sheprd.model.TextShortcut
 import org.sheprd.model.Tool
 import org.sheprd.model.ToolContent
 import org.sheprd.model.ToolStatus
@@ -279,30 +278,6 @@ fun ChatScreen(
 
     val dismissedNext = NextStepDismissals.of(key)
     val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
-    val offeredShortcuts = remember(settings.shortcuts) { settings.shortcuts.offered() }
-
-    fun recordShortcutUse(id: String) {
-        scope.launch {
-            fleet.repository.updateSettings { s ->
-                s.copy(shortcuts = s.shortcuts.recordingUse(id, System.currentTimeMillis()))
-            }
-        }
-    }
-
-    // Sends the shortcut at once when nothing is drafted; otherwise adds it to the draft, so
-    // pictures and typed words go with it. Sent from the draft, so a failed send keeps it.
-    fun useShortcut(shortcut: TextShortcut) {
-        recordShortcutUse(shortcut.id)
-        if (composerEmpty) {
-            draft = shortcut.expansion
-            submit(shortcut.expansion.trim(), emptyList()) { draft = draft.removePrefix(shortcut.expansion) }
-        } else {
-            draft = shortcut.addedTo(draft)
-            composerFocus.requestFocus()
-            keyboard?.show()
-        }
-    }
-
     val nextStep = remember(transcript, composerEmpty, dismissedNext) {
         NextStep.shown(transcript, composerEmpty = composerEmpty, dismissedEntry = dismissedNext)
     }
@@ -735,7 +710,13 @@ fun ChatScreen(
                         onDraftChange = { next ->
                             draft = if (next.endsWith(" ")) {
                                 val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
-                                if (matchedId != null) recordShortcutUse(matchedId)
+                                if (matchedId != null) {
+                                    scope.launch {
+                                        fleet.repository.updateSettings { s ->
+                                            s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
+                                        }
+                                    }
+                                }
                                 "$expanded "
                             } else {
                                 next
@@ -748,9 +729,23 @@ fun ChatScreen(
                         canSend = !sending && !pasting && !composerEmpty,
                         onAttach = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onPaste = ::pastePhotos,
-                        shortcuts = offeredShortcuts,
-                        shortcutsEnabled = !sending && !pasting,
-                        onShortcut = ::useShortcut,
+                        shortcuts = remember(settings.shortcuts) { settings.shortcuts.usable() },
+                        onUseShortcut = { shortcut ->
+                            scope.launch {
+                                fleet.repository.updateSettings { s ->
+                                    s.copy(shortcuts = s.shortcuts.recordingUse(shortcut.id, System.currentTimeMillis()))
+                                }
+                            }
+                            // Sent at once into an empty, idle composer; otherwise added, so typed words and
+                            // photos go with it. The draft was never touched, so nothing is cleared after the
+                            // send: words typed while it is in flight stay.
+                            if (draft.isEmpty() && pickedImages.isEmpty() && !sending && !pasting) {
+                                submit(shortcut.expansion, emptyList()) {}
+                            } else {
+                                draft = shortcut.appendedTo(draft)
+                                composerFocus.requestFocus()
+                            }
+                        },
                         onClearImages = {
                             val cleared = pickedImages
                             pickedImages = emptyList()
