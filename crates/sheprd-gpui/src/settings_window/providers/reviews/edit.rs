@@ -88,7 +88,7 @@ impl SettingsWindow {
         if let Some(slot) = reviews.services.iter_mut().find(|s| s.id == service.id) {
             *slot = service;
         }
-        if moved {
+        if moved && reviews.check().is_ok() {
             // A token issued by the old server must not reach the new one.
             self.providers.reviews.source = None;
             self.providers.reviews.identity = None;
@@ -161,6 +161,12 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         if self.providers.reviews.saving {
+            return;
+        }
+        // Settings that will not save must not cost the working sign-in.
+        if let Err(error) = reviews.check() {
+            self.providers.reviews.error = Some(error.to_string());
+            cx.notify();
             return;
         }
         let store = select_store(reviews.allow_plaintext_credentials);
