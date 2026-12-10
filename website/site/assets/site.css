@@ -370,16 +370,21 @@ tr[data-s="idle"] .s { box-shadow: inset 0 0 0 1.5px var(--idle); }
 .ph-actions span { text-align: center; padding: .45rem; border-radius: 12px; background: var(--slate); color: #fff; font-size: .78rem; font-weight: 650; }
 .ph-actions span + span { background: #fff; color: var(--slate); }
 
-/* The TestFlight page at /testflight/: the one place the invite link lives. */
+/* The TestFlight and Android beta pages at /testflight/ and /android/. */
 .tf { padding: clamp(3rem, 7vw, 5.5rem) 0 4rem; }
 .tf-hero { max-width: 44rem; }
 .tf-hero .kicker { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; }
+.tf-split { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr); gap: clamp(2rem, 5vw, 4rem); align-items: center; }
+.tf-shot { margin: 0; justify-self: center; max-width: 19rem; }
+.tf-shot img, .tf-gallery img { border-radius: 18px; border: 1px solid var(--rule); box-shadow: 0 28px 60px -28px rgba(42, 22, 11, .45); }
 .tf-phone { font: 500 .9rem/1.5 var(--sans); color: var(--ink-2); margin: 1rem 0 0; }
 .tf-steps { list-style: none; margin: 3.5rem 0 2rem; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
 .tf-steps li { position: relative; background: #fffdf9; border: 1px solid var(--rule); border-radius: 14px; padding: 1.4rem 1.4rem 1.2rem; }
 .tf-n { display: inline-grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; background: var(--ink); color: var(--paper); font: 700 .9rem/1 var(--sans); }
 .tf-steps h2 { font: 600 1.35rem/1.2 var(--serif); margin: .9rem 0 .4rem; }
 .tf-steps p { font: 400 .98rem/1.6 var(--sans); color: var(--ink-2); margin: 0; }
+.tf-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; margin: 2.5rem 0 2rem; }
+.tf-gallery figure { margin: 0; }
 .tf-note { max-width: 44rem; }
 /* The app's privacy and support pages at /privacy/ and /support/. */
 .legal > h2 { font: 600 1.5rem/1.25 var(--serif); margin: 2.6rem 0 .7rem; max-width: 44rem; }
@@ -389,7 +394,8 @@ tr[data-s="idle"] .s { box-shadow: inset 0 0 0 1.5px var(--idle); }
 .legal dt { font-weight: 600; color: var(--ink); margin-top: 1rem; }
 .legal dd { margin: .25rem 0 0; }
 @media (max-width: 52rem) {
-  .tf-steps { grid-template-columns: minmax(0, 1fr); }
+  .tf-split, .tf-steps, .tf-gallery { grid-template-columns: minmax(0, 1fr); }
+  .tf-shot { max-width: 17rem; }
 }
 
 /* The relay deploy page at /relay/: creates DigitalOcean droplets from the browser. */
