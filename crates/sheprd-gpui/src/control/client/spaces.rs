@@ -1,10 +1,10 @@
-//! `space create`, `space close`, and `space closed [list|forget]`.
+//! `space create`, `space list`, `space close`, and `space closed [list|forget]`.
 use super::{Context, Output, unexpected};
 use crate::{
     cli::control::SpaceCommand,
     control::protocol::{
         Request, Response,
-        work::{ClosedSpaceInfo, Reply, SpaceCloseInfo, SpaceInfo, WorkOp},
+        work::{ClosedSpaceInfo, KeptSpaceInfo, Reply, SpaceCloseInfo, SpaceInfo, WorkOp},
     },
 };
 
@@ -21,6 +21,7 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             backend,
             focus,
         },
+        SpaceCommand::List => WorkOp::SpaceList {},
         SpaceCommand::Close {
             ids,
             force,
@@ -60,6 +61,17 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
             })
         }
         Response::Work {
+            reply: Reply::KeptSpaces { spaces },
+        } => {
+            let json = serde_json::json!({ "spaces": spaces });
+            let output = Output::data(list_lines(&spaces), &json)?;
+            Ok(if spaces.is_empty() {
+                output.nothing()
+            } else {
+                output
+            })
+        }
+        Response::Work {
             reply: Reply::SpacesClosed { spaces, dry_run },
         } => {
             let json = serde_json::json!({ "spaces": spaces, "dry_run": dry_run });
@@ -73,6 +85,28 @@ pub(super) fn space(command: SpaceCommand, context: &Context) -> crate::Result<O
         }
         response => Err(unexpected(response)),
     }
+}
+
+/// One line per kept space, tab-separated: ID, label, and folder, with
+/// `own` after the caller's own space.
+pub(super) fn list_lines(spaces: &[KeptSpaceInfo]) -> String {
+    let clean = |text: &str| -> String { text.chars().filter(|ch| !ch.is_control()).collect() };
+    spaces
+        .iter()
+        .map(|space| {
+            let mut line = format!(
+                "{}\t{}\t{}",
+                clean(&space.workspace),
+                clean(&space.label),
+                clean(&space.path),
+            );
+            if space.own {
+                line.push_str("\town");
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// One line per space named, tab-separated: ID, what happened, label, and

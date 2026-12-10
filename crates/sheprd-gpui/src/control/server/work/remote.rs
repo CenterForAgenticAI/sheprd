@@ -248,9 +248,9 @@ impl SheprdWindow {
                 ErrorCode::Unsupported,
                 "Creating a space works from this computer; run `sheprd space create` there",
             ),
-            WorkOp::SpaceClose { .. } => Response::error(
+            WorkOp::SpaceList {} | WorkOp::SpaceClose { .. } => Response::error(
                 ErrorCode::Unsupported,
-                "Closing spaces works from this computer; run `sheprd space close` there",
+                "Listing and closing spaces works from this computer; run `sheprd space list` or `sheprd space close` there",
             ),
             WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         };

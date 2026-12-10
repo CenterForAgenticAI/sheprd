@@ -134,3 +134,42 @@ fn space_close_closes_other_kept_spaces_but_never_the_callers_or_a_busy_one(
         })
     });
 }
+
+#[gpui::test]
+fn space_list_names_every_kept_space_git_or_not_and_marks_the_callers(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            let (own, other) = if cfg!(windows) {
+                ("C:/notes/own", "C:/notes/other")
+            } else {
+                ("/notes/own", "/notes/other")
+            };
+            let own_id = kept(view, own, "t1", window, cx);
+            let other_id = kept(view, other, "t2", window, cx);
+            let caller = Caller {
+                terminal_id: Some("t1".into()),
+                ..caller(None)
+            };
+            let Response::Work {
+                reply: Reply::KeptSpaces { spaces },
+            } = close::list(view, &caller, cx)
+            else {
+                panic!("space list answer")
+            };
+            let listed: Vec<_> = spaces
+                .iter()
+                .map(|space| (space.workspace.as_str(), space.path.as_str(), space.own))
+                .collect();
+            assert!(listed.contains(&(own_id.as_str(), own, true)), "{listed:?}");
+            assert!(
+                listed.contains(&(other_id.as_str(), other, false)),
+                "{listed:?}"
+            );
+        })
+    });
+}

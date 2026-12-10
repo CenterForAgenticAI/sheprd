@@ -1,4 +1,4 @@
-//! `space create`, `space close`, and `space closed [list|forget]`.
+//! `space create`, `space list`, `space close`, and `space closed [list|forget]`.
 use super::{Args, CliError, unknown};
 use crate::{
     cli::args::utf8,
@@ -21,6 +21,8 @@ pub enum SpaceCommand {
         backend: Option<TerminalBackend>,
         focus: bool,
     },
+    /// Every space the app keeps on the caller's host, Git or not.
+    List,
     /// Close spaces the app keeps on the caller's host, ending their
     /// terminals; never the caller's own, and a busy one only with `force`.
     Close {
@@ -37,12 +39,13 @@ pub enum SpaceCommand {
 pub(super) fn space(args: &mut Args) -> Result<SpaceCommand, CliError> {
     match args.verb() {
         Some(verb) if verb == "create" => create(args),
+        Some(verb) if verb == "list" => Ok(SpaceCommand::List),
         Some(verb) if verb == "close" => close(args),
         Some(verb) if verb == "closed" => closed(args),
         Some(verb) => Err(unknown("space", verb)),
         None => Err(CliError::MissingArgument {
             command: "space",
-            what: "create|close|closed",
+            what: "create|list|close|closed",
         }),
     }
 }

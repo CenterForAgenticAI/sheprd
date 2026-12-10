@@ -63,6 +63,9 @@ pub enum WorkOp {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         focus: bool,
     },
+    /// Every space (workspace) the app keeps on the caller's host, Git or
+    /// not: the IDs `SpaceClose` takes.
+    SpaceList {},
     /// Close spaces (workspaces) the app keeps on the caller's host, as
     /// each one's menu Close does: their tabs close and their terminals
     /// end. Never the caller's own; one with an agent working or waiting
@@ -212,12 +215,31 @@ pub enum Reply {
     Space {
         space: Box<SpaceInfo>,
     },
+    /// The spaces the app keeps on the caller's host (`sheprd space list`).
+    KeptSpaces {
+        spaces: Vec<KeptSpaceInfo>,
+    },
     /// What `sheprd space close` did to each space named, in order.
     SpacesClosed {
         spaces: Vec<SpaceCloseInfo>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dry_run: bool,
     },
+}
+
+/// The most spaces one `space list` answer carries.
+pub const MAX_LIST_SPACES: usize = 512;
+
+/// One space the app keeps on the caller's host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptSpaceInfo {
+    pub workspace: String,
+    pub label: String,
+    /// Where its new terminals start.
+    pub path: String,
+    /// The caller's own space, which `space close` never closes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 /// The most spaces one `space close` names.

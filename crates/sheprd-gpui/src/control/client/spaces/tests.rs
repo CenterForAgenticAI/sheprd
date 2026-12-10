@@ -116,3 +116,25 @@ fn space_close_prints_one_line_per_id_with_busy_terminals() {
          space-3\tnot found\t-"
     );
 }
+
+#[test]
+fn space_list_prints_every_kept_space_and_marks_the_callers() {
+    let spaces = [
+        KeptSpaceInfo {
+            workspace: "space-1".into(),
+            label: "notes\u{1b}[2J".into(),
+            path: "/tmp/notes".into(),
+            own: false,
+        },
+        KeptSpaceInfo {
+            workspace: "space-2".into(),
+            label: "fix".into(),
+            path: "/src/app".into(),
+            own: true,
+        },
+    ];
+    assert_eq!(
+        list_lines(&spaces),
+        "space-1\tnotes[2J\t/tmp/notes\nspace-2\tfix\t/src/app\town"
+    );
+}

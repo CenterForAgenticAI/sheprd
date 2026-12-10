@@ -1,5 +1,6 @@
-//! `space close`: closes spaces the app keeps on the caller's host, as each
-//! one's menu Close does, from another space's terminal. The caller's own
+//! `space list` and `space close`: lists the spaces the app keeps on the
+//! caller's host, Git or not, and closes them, as each one's menu Close
+//! does, from another space's terminal. The caller's own
 //! space never closes this way, and one with an agent working or waiting on
 //! the person only with `--force`.
 use super::{find, in_window};
@@ -7,11 +8,43 @@ use crate::SheprdWindow;
 use crate::control::{
     protocol::{
         Caller, ErrorCode, Response,
-        work::{MAX_CLOSE_SPACES, Reply, SpaceCloseInfo, SpaceCloseOutcome},
+        work::{
+            KeptSpaceInfo, MAX_CLOSE_SPACES, MAX_LIST_SPACES, Reply, SpaceCloseInfo,
+            SpaceCloseOutcome,
+        },
     },
     server::tabs::finished::busy_terminals,
 };
 use gpui::{App, Context, Window};
+
+/// Every space `view` keeps on the caller's host, in the user's order: the
+/// IDs [`close`] takes, the caller's own marked.
+pub(super) fn list(view: &SheprdWindow, caller: &Caller, cx: &App) -> Response {
+    let found = match find(view, caller) {
+        Ok(found) => found,
+        Err(error) => return error,
+    };
+    let own = found.workspace.id.clone();
+    let scope = crate::browser::scope(&view.endpoints[found.index]);
+    let spaces = cx
+        .try_global::<crate::browser::Store>()
+        .map(|store| {
+            store
+                .kept_workspaces(&scope)
+                .take(MAX_LIST_SPACES)
+                .map(|workspace| KeptSpaceInfo {
+                    workspace: workspace.id.clone(),
+                    label: workspace.label.clone(),
+                    path: workspace.cwd.clone(),
+                    own: workspace.id == own,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Response::Work {
+        reply: Reply::KeptSpaces { spaces },
+    }
+}
 
 pub(super) fn close(
     caller: &Caller,

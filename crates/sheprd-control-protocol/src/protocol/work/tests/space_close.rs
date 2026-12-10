@@ -51,3 +51,34 @@ fn only_closed_and_would_close_close() {
         assert!(!outcome.closes());
     }
 }
+
+#[test]
+fn space_list_has_a_stable_wire_form() {
+    let op = WorkOp::SpaceList {};
+    let text = serde_json::to_string(&op).unwrap();
+    assert_eq!(text, r#"{"op":"space_list"}"#);
+    assert_eq!(serde_json::from_str::<WorkOp>(&text).unwrap(), op);
+
+    let reply = Reply::KeptSpaces {
+        spaces: vec![
+            KeptSpaceInfo {
+                workspace: "space-1".into(),
+                label: "notes".into(),
+                path: "/tmp/notes".into(),
+                own: true,
+            },
+            KeptSpaceInfo {
+                workspace: "space-2".into(),
+                label: "fix".into(),
+                path: "/src/app".into(),
+                own: false,
+            },
+        ],
+    };
+    let text = serde_json::to_string(&reply).unwrap();
+    assert_eq!(
+        text,
+        r#"{"kind":"kept_spaces","spaces":[{"workspace":"space-1","label":"notes","path":"/tmp/notes","own":true},{"workspace":"space-2","label":"fix","path":"/src/app"}]}"#
+    );
+    assert_eq!(serde_json::from_str::<Reply>(&text).unwrap(), reply);
+}

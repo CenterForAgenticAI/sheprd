@@ -1,4 +1,4 @@
-//! `notes`, `progress`, `worktree`, `space close`, `space closed`, `checkpoint restore`,
+//! `notes`, `progress`, `worktree`, `space list`, `space close`, `space closed`, `checkpoint restore`,
 //! `scripts`, `teleport`, and `fan-out`.
 //!
 //! Every command acts on the caller's checkout: the workspace of the caller's
@@ -142,6 +142,9 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
             )
         }),
         WorkOp::KeptList {} => in_window(&caller, cx, |view, _, _| worktrees::list(view, &caller)),
+        WorkOp::SpaceList {} => {
+            in_window(&caller, cx, |view, _, cx| close::list(view, &caller, cx))
+        }
         WorkOp::KeptCreate {
             branch,
             backend,

@@ -52,3 +52,9 @@ fn close_needs_an_id_and_at_most_128() {
 fn close_refuses_unknown_flags() {
     assert_eq!(space(&["close", "space-1", "--all"]), Err(()));
 }
+
+#[test]
+fn list_takes_no_arguments() {
+    assert_eq!(space(&["list"]), Ok(control::SpaceCommand::List));
+    assert!(space(&["list", "space-1"]).is_err());
+}
