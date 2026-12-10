@@ -45,6 +45,8 @@ mod scroll;
 mod selection;
 mod states;
 mod steps;
+mod turns;
+use turns::{earlier_turns, tool_entries};
 
 const PANE: &str = "rich-chat-preview";
 const WAIT: Duration = Duration::from_secs(20);
