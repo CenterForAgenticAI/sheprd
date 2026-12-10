@@ -113,3 +113,21 @@ async fn usage_activity_requires_auth_and_checks_its_range() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn your_use_and_its_card_need_a_signed_in_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path());
+    for path in ["/api/v2/usage/you", "/api/v2/usage/you/card?range=7d"] {
+        let (status, _, _) = send(&state, get(path)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    // A bad range is refused before anything is read.
+    let (_, token) = signed_in(&state, 1);
+    let (status, _, _) = send(
+        &state,
+        terminal::authorized(get("/api/v2/usage/you/card?range=1y"), &token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

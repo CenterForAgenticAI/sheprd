@@ -20,6 +20,22 @@ pub(super) fn work() -> PathBuf {
     std::env::temp_dir()
 }
 
+/// The thread in `dir`, once the chat that held it has let go. Its lock is
+/// an OS file lock, and a child process another test is starting holds a
+/// copy of every open file until it runs its program, so a lock just
+/// dropped can stay held for a moment.
+pub(super) fn reopen(dir: &std::path::Path, id: ThreadId) -> ThreadStart {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match ThreadStart::read(dir.to_owned(), id) {
+            Err(thread::Error::Locked) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result.unwrap(),
+        }
+    }
+}
+
 /// [`kept`], opening with `history` from the agent's own log.
 fn kept_with(
     dir: &std::path::Path,
@@ -32,7 +48,7 @@ fn kept_with(
         cwd: work(),
         history,
         load: load.map(str::to_owned),
-        thread: Some(ThreadStart::read(dir.to_owned(), id).unwrap()),
+        thread: Some(reopen(dir, id)),
         ..config()
     });
     harness.session.start();
