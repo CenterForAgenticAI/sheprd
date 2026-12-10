@@ -40,18 +40,21 @@ import org.sheprd.vault.VaultMatching
 /** Which sheet the card has open. */
 private enum class SecretSheet { CHOOSE, ENTER }
 
-/** One model per card, kept while the chat scrolls so a write or refusal stays shown. */
+/**
+ * One model per card, kept while the chat scrolls so a write or refusal stays shown. The
+ * transcript row is part of the key: a later request for the same secret is its own card.
+ */
 private object SecretCardModels {
-    private data class Key(val device: String, val pane: String, val key: String, val dest: String)
+    private data class Key(val device: String, val pane: String, val row: String, val key: String, val dest: String)
 
     private val scope = MainScope()
     private val models = object : LinkedHashMap<Key, SecretRequestModel>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, SecretRequestModel>): Boolean = size > 32
     }
 
-    fun model(fleet: FleetController, vault: VaultController, pane: PaneKey, key: String, dest: String): SecretRequestModel =
+    fun model(fleet: FleetController, vault: VaultController, pane: PaneKey, row: String, key: String, dest: String): SecretRequestModel =
         synchronized(models) {
-            models.getOrPut(Key(pane.device, pane.pane, key, dest)) {
+            models.getOrPut(Key(pane.device, pane.pane, row, key, dest)) {
                 SecretRequestModel(pane.device, pane.pane, key, dest, FleetVaultDaemon(fleet), vault, scope)
             }
         }
@@ -63,6 +66,7 @@ private object SecretCardModels {
 internal fun SecretRequestCard(
     fleet: FleetController,
     pane: PaneKey,
+    row: String,
     interaction: AgentInteraction,
     secret: InteractionPayload.Secret,
     activity: FragmentActivity?,
@@ -70,7 +74,9 @@ internal fun SecretRequestCard(
 ) {
     val context = LocalContext.current
     val vault = remember { SheprdApp.from(context).vault }
-    val model = remember(pane, secret.key, secret.dest) { SecretCardModels.model(fleet, vault, pane, secret.key, secret.dest) }
+    val model = remember(pane, row, secret.key, secret.dest) {
+        SecretCardModels.model(fleet, vault, pane, row, secret.key, secret.dest)
+    }
     val state by model.state.collectAsState()
     val vaultState by vault.state.collectAsState()
     val authorizer = remember(activity) {
@@ -83,7 +89,10 @@ internal fun SecretRequestCard(
         if (vault.state.value.phase == VaultPhase.Loading) vault.load()
         model.refresh()
     }
-    DisposableEffect(model) { onDispose { model.forget() } }
+    DisposableEffect(model) {
+        model.shown()
+        onDispose { model.forget() }
+    }
 
     val request = (state.phase as? SecretCardPhase.Ready)?.request
     val vaultReady = vaultState.phase == VaultPhase.Ready

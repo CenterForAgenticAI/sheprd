@@ -276,6 +276,47 @@ class SecretRequestModelTests {
     }
 
     @Test
+    fun leavingTheScreenWhileSendingForgetsTheValueOnceTheDeliveryFails() {
+        readyVault()
+        ready()
+        daemon.gate = CompletableDeferred()
+        daemon.deliverFailure = VaultDaemonException.Offline()
+        model.enterOnce(SecretValue("typed"), save = false, authorizer = noPrompt)
+        test.runCurrent()
+        model.forget()
+        assertEquals(SecretCardStep.SENDING, model.state.value.step)
+        daemon.gate?.complete(Unit)
+        test.runCurrent()
+        assertFalse((model.state.value.outcome as SecretCardOutcome.Error).canRetry)
+
+        // Back on screen, there is nothing left to send.
+        model.shown()
+        model.retry()
+        test.runCurrent()
+        assertEquals(1, daemon.delivered.size)
+    }
+
+    @Test
+    fun aLaterRequestForTheSameSecretIsAnsweredByItsOwnCard() {
+        readyVault()
+        ready()
+        daemon.receipts += written()
+        model.enterOnce(SecretValue("typed"), save = false, authorizer = noPrompt)
+        test.runCurrent()
+
+        val later = SecretRequestModel(device, "p-12", "STRIPE_TEST_KEY", "env-file:.env.local", daemon, vault, test)
+        daemon.requests = listOf(request.copy(id = "rq-2"))
+        later.refresh()
+        test.runCurrent()
+        assertTrue(later.state.value.answerable)
+        daemon.receipts += written()
+        later.enterOnce(SecretValue("rotated"), save = false, authorizer = noPrompt)
+        test.runCurrent()
+        assertEquals("rq-2", daemon.delivered.last().second.single().request)
+        assertEquals(SecretCardOutcome.Written("Written to .env.local"), later.state.value.outcome)
+    }
+
+    @Test
     fun anOlderDaemonAtDeliveryTurnsTheCardUnsupported() {
         readyVault()
         ready()

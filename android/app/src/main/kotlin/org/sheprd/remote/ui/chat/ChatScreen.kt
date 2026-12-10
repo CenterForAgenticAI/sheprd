@@ -501,7 +501,7 @@ fun ChatScreen(
                                         interaction = row.interaction,
                                         onQuickReply = { reply -> scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) } },
                                         secretCard = { secret ->
-                                            SecretRequestCard(fleet, key, row.interaction, secret, activity, settings.requireBiometricLock)
+                                            SecretRequestCard(fleet, key, row.id, row.interaction, secret, activity, settings.requireBiometricLock)
                                         },
                                     )
 

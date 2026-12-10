@@ -81,6 +81,7 @@ class SecretRequestModel(
 
     private var pending: Pending? = null
     private var refreshing = false
+    private var onScreen = true
 
     /** Fetches the computer's pending requests and finds this card's. Skipped while a step runs or after a write. */
     fun refresh() {
@@ -160,17 +161,27 @@ class SecretRequestModel(
         resend(allowTracked = pending?.allowTracked ?: false)
     }
 
-    /** Drops a kept value when the card leaves the screen; a step in flight keeps its own. */
+    /** The card is on screen: a failed step may keep its value for a retry again. */
+    fun shown() {
+        onScreen = true
+    }
+
+    /** Drops a kept value when the card leaves the screen: now, or as the step in flight ends. */
     fun forget() {
-        if (state.value.step != null) return
+        onScreen = false
+        if (state.value.step == null) drop()
+    }
+
+    private fun drop() {
         pending = null
-        mutableState.update {
-            when (val outcome = it.outcome) {
-                is SecretCardOutcome.Refused -> it.copy(outcome = outcome.copy(canWriteAnyway = false))
-                is SecretCardOutcome.Error -> it.copy(outcome = outcome.copy(canRetry = false))
-                else -> it
-            }
-        }
+        mutableState.update { it.copy(outcome = withoutResend(it.outcome)) }
+    }
+
+    /** [outcome] with no way to send the value again, as it is gone. */
+    private fun withoutResend(outcome: SecretCardOutcome?): SecretCardOutcome? = when (outcome) {
+        is SecretCardOutcome.Refused -> outcome.copy(canWriteAnyway = false)
+        is SecretCardOutcome.Error -> outcome.copy(canRetry = false)
+        else -> outcome
     }
 
     private fun resend(allowTracked: Boolean) {
@@ -270,7 +281,10 @@ class SecretRequestModel(
         return started
     }
 
-    private fun finish(outcome: SecretCardOutcome?) = mutableState.update { it.copy(step = null, outcome = outcome) }
+    private fun finish(outcome: SecretCardOutcome?) {
+        mutableState.update { it.copy(step = null, outcome = outcome) }
+        if (!onScreen) drop()
+    }
 
     private fun computerName(request: VaultRequest) = request.computer.ifBlank { "the computer" }
 
