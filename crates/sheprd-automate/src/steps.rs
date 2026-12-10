@@ -186,6 +186,7 @@ pub fn execute(
             space,
             cwd,
             wait,
+            reuse,
         } => agents::execute_agent(
             context,
             &log,
@@ -200,6 +201,7 @@ pub fn execute(
                 space: space.as_deref(),
                 cwd: cwd.as_deref(),
                 wait: wait.then_some(timeout),
+                reuse: *reuse,
             },
             until,
         ),

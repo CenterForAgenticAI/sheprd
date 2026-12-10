@@ -14,8 +14,8 @@ use crate::{
 };
 use passes::{Pass, choose_passes, nothing_to_do};
 use sheprd_automation::{
-    BatchValues, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan, PrValues,
-    RepoValues, Source, SpaceValues, Values, Verdict, Walker,
+    BatchValues, CommitEvent, End, FileValues, IssueValues, Kind, Limits, PaneValues, Plan,
+    PrValues, RepoValues, Schedule, Source, SpaceValues, Values, Verdict, Walker,
     report::{InputKind, RunInput, RunState, StepState},
 };
 use std::{
@@ -152,6 +152,23 @@ pub fn execute(
             });
         }
     };
+    // Every space pass knows its commit; an `on_commit` pass also knows the
+    // commit it fired on last, so its review covers everything since.
+    let passes = passes
+        .into_iter()
+        .map(|pass| match pass {
+            Pass::Space(mut space) => {
+                match trigger.schedule {
+                    Schedule::Commit { on, .. } => {
+                        crate::commits::stamp(&store, &job.path, job.trigger, on, &mut space);
+                    }
+                    _ => crate::commits::fill(&mut space, CommitEvent::Commit),
+                }
+                Pass::Space(space)
+            }
+            other => other,
+        })
+        .collect::<Vec<_>>();
     let mut position = 0u32;
     let mut stopped = Vec::new();
     for pass in passes {

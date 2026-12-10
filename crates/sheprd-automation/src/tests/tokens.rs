@@ -62,6 +62,7 @@ fn resolving_a_call_fills_every_field() {
             space: None,
             cwd: None,
             wait: false,
+            reuse: false,
         },
         check: true,
         timeout: None,
@@ -79,6 +80,7 @@ fn resolving_a_call_fills_every_field() {
             space: None,
             cwd: None,
             wait: false,
+            reuse: false,
         }
     );
     assert!(resolved.env.is_empty());

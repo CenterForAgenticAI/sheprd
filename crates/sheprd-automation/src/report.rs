@@ -355,6 +355,8 @@ pub enum Reason {
     Late,
     /// Someone started it.
     Manual,
+    /// A space settled on a new commit (`sheprd.on_commit`).
+    Commit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

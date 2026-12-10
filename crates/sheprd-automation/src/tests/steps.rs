@@ -47,6 +47,7 @@ fn each_step_reads_its_arguments() {
             space: None,
             cwd: None,
             wait: true,
+            reuse: false,
         },
         Step::Notify {
             text: "done".to_owned(),

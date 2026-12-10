@@ -101,6 +101,10 @@ pub enum Step {
         cwd: Option<String>,
         /// Whether the step waits for the agent to finish.
         wait: bool,
+        /// Prompt the agent this script started in the same space or
+        /// directory, when it is still open, instead of starting another.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reuse: bool,
     },
     IssueAgents {
         harness: String,
@@ -473,11 +477,13 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             "space",
             "cwd",
             "wait",
+            "reuse",
             "check",
             "timeout",
         ],
     )?;
     let (prompt, follow_ups) = read_prompts(site, table)?;
+    let reuse = site.optional_bool(table, "reuse")?.unwrap_or(false);
     let space = site.optional_text(table, Text::name("space"))?;
     let cwd = site.optional_text(table, Text::body("cwd", 4_096))?;
     let worktree = site.optional_text(table, Text::reference("worktree"))?;
@@ -494,6 +500,12 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             rule: "given without `worktree` and `base`: the agent opens in that existing directory",
         }));
     }
+    if reuse && space.is_none() && cwd.is_none() {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "reuse",
+            rule: "given with `space` or `cwd`: it reuses the agent started there",
+        }));
+    }
     Ok(Step::Agent {
         harness: site.required_text(table, Text::identifier("harness"))?,
         mode: read_mode(site, table, AgentMode::Terminal)?,
@@ -504,6 +516,7 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
         space,
         cwd,
         wait: site.optional_bool(table, "wait")?.unwrap_or(false),
+        reuse,
     })
 }
 
@@ -660,6 +673,7 @@ impl fmt::Display for Call {
                 space,
                 cwd,
                 wait,
+                reuse,
             } => {
                 if *mode == AgentMode::Chat {
                     write!(f, "agent chat {harness}")?;
@@ -674,6 +688,9 @@ impl fmt::Display for Call {
                 }
                 if let Some(base) = base {
                     write!(f, " off {base}")?;
+                }
+                if *reuse {
+                    f.write_str(", or the one it started there if still open")?;
                 }
                 write!(f, ", prompt {} chars", prompt.chars().count())?;
                 if !follow_ups.is_empty() {

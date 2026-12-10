@@ -2,6 +2,7 @@
 //! prompting, and the `prompt_agent`, `pr_agents`, and `issue_agents` steps.
 
 mod discovery;
+mod reuse;
 
 pub use discovery::{discover_open_agents, expand_issue_prompt, expand_pr_prompt};
 pub(crate) use discovery::{find_agent_for_pr, git_branch, git_common_dir, git_default_branch};
@@ -55,6 +56,8 @@ pub struct LaunchAgent<'a> {
     /// An existing directory to start the agent in instead of a new worktree.
     pub cwd: Option<&'a str>,
     pub wait: Option<Duration>,
+    /// Prompt the agent this script started there before, if still open.
+    pub reuse: bool,
 }
 
 /// Parameters for `pr_agents`.
@@ -93,6 +96,11 @@ pub fn execute_agent(
     step: &LaunchAgent<'_>,
     until: Until<'_>,
 ) -> Outcome {
+    if step.reuse
+        && let Some(reused) = reuse::prompt_reused(context, log, step, until)
+    {
+        return reused;
+    }
     let space = step.space.filter(|space| !space.is_empty());
     let cwd = step.cwd.filter(|cwd| !cwd.is_empty());
     let launched = match (space, cwd) {

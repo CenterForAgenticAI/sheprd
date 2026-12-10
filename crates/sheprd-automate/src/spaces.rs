@@ -181,6 +181,7 @@ pub(crate) fn choose_core_refs(wanted: &[ItemRef]) -> Spaces {
                     branch,
                     repo,
                     keeper: "herdr-core".to_owned(),
+                    ..SpaceValues::default()
                 });
             }
             None => {
@@ -274,6 +275,7 @@ fn values(workspace: &Workspace) -> SpaceValues {
         path,
         repo,
         keeper: "herdr1".to_owned(),
+        ..SpaceValues::default()
     }
 }
 

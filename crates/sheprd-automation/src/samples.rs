@@ -236,6 +236,49 @@ sheprd.action({ name = "security-check", title = "Security Check", accepts = "sp
 end)
 "#,
     },
+    Sample {
+        id: "local-review",
+        name: "Local review on every commit",
+        filename: "local-review.luau",
+        category: "Review",
+        schedule: "on every commit",
+        summary: "An agent reviews each new commit and lists its findings, with Fix buttons, in the right pane of every chat in the worktree.",
+        description: "Watches every open space of the repository. When a commit settles for 90 seconds, a reviewer chat (one per space, reused for every commit) reviews what changed since the last review without touching files, then publishes a Review panel to the worktree's right pane: findings by severity with a Fix button that drafts the fix into the chat you click from, or a Clean result. Change REVIEWER to pick the agent and WHEN to review on push instead.",
+        source: r#"-- Who reviews: "claude", "codex", or any agent harness Sheprd knows.
+local REVIEWER = "claude"
+-- When: "commit" reviews each new commit, "push" each push.
+local WHEN = "commit"
+
+sheprd.caps { agents_per_run = 1, tokens_per_day = 3_000_000, wall_time = "1h" }
+
+local review = sheprd.action({ name = "local-review", title = "Local review", accepts = "space" }, function(fire)
+  agent {
+    harness = REVIEWER,
+    mode = "chat",
+    space = fire.space.id,
+    cwd = fire.space.path,
+    reuse = true,
+    wait = true,
+    check = false,
+    prompt = [[Review commit {space_head_short} ("{space_subject}") on branch {space_branch}.
+
+Review only what changed since the last review: `git diff {space_since} {space_head}` (when that range is empty or invalid, `git show {space_head}`). Read files as of that commit with `git show {space_head}:PATH`, not from the working tree, which may have moved on. Do not edit, stage, commit, or push anything.
+
+Look for correctness bugs, security issues, unbounded resource use, missing error handling, and missing tests for changed behavior. Skip style nits. Rank each finding P0 (must fix: data loss, security, crash), P1 (likely bug), or P2 (worth fixing).
+
+Then publish the result with the sheprd-rail MCP tool `rail_upsert`, using `scope: "worktree"` and `id: "local-review"`, replacing the previous panel:
+- `title`: "Review", `pinned`: true.
+- With findings: `badge` the count, tone "danger" when any P0 or P1, else "warning". Body: a `text` line "{space_head_short} · N findings" (muted), then one `list` whose items are the findings, most severe first: `title` the problem in a few words, `subtitle` "PATH:LINE", `mono`: true, `badge` {text: "P0"/"P1"/"P2", tone: "danger"/"warning"/"accent"}, and `action` {kind: "draft", prompt: a self-contained instruction to fix it, naming the file, line, problem, and the fix you suggest}. When two or more findings are P0 or P1, end with an `actions` component holding one button "Fix all P0/P1" whose `draft` prompt lists them all.
+- With no findings: `badge` {text: "Clean", tone: "success"}, body one `callout` with tone "success", title "Clean", text "Reviewed {space_head_short}: no findings".
+- First call `rail_list` with `scope: "worktree"`: if the previous panel listed findings this commit fixed, add a `text` line "✓ N fixed since the last review" (tone "success").
+
+Reply in this chat with a one-line summary.]],
+  }
+end)
+
+sheprd.on_commit { action = review, on = WHEN }
+"#,
+    },
 ];
 
 /// Looks up a built-in sample by its identifier.
